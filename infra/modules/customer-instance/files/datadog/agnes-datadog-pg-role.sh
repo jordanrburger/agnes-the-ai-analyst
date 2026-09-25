@@ -57,7 +57,7 @@ PW=$(cat "$PW_FILE")
 for cid in $(docker ps -q --filter label=com.docker.compose.project=agnes 2>/dev/null); do
     image=$(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null) || continue
     case "$image" in
-        postgres:* | */postgres:*) ;;
+        postgres:* | postgres@* | */postgres:* | */postgres@*) ;;
         *) continue ;;
     esac
     # The superuser differs per side-car (agnes / kai), so read it off the

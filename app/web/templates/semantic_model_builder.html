@@ -193,7 +193,6 @@
   var conv = [];
   var convBusy = false;
   var convErr = null;
-  var convChips = [];
   var convEngine = null;
   var convDraft = '';
   var DEFAULT_CHIPS = [
@@ -201,7 +200,15 @@
     'Track revenue and active customers',
     'Just describe the orders and customers tables for now'
   ];
-  convChips = DEFAULT_CHIPS.slice();
+  /* STARTERS ONLY — the model's follow-up suggestions used to replace these
+     after every turn. A chip is a command whose effect cannot be known until
+     after the click, and these ones rewrite a model that already exists. The
+     starters stay because they are page-authored, shown only before the
+     author has said anything, and each is an example of what to BUILD. Same
+     rule on every builder — see skills.html. */
+  function startersApply() {
+    return !conv.some(function (m) { return m.role === 'user'; });
+  }
 
   /* ── The document Save sends ───────────────────────────────────────────────
      Optional keys are omitted rather than emitted empty: an empty string is
@@ -286,6 +293,7 @@
       id: 'smb-conv',
       rows: [{ role: 'assistant', text: openingMessage() }].concat(conv),
       busy: convBusy,
+      about: aboutHtml(),
       err: convErr,
     });
   }
@@ -294,6 +302,23 @@
      "the shell owns the turn" pattern every sibling builder follows. */
   var _llmUnavailable = false;
   function llmUnavailable() { return _llmUnavailable; }
+
+  /* The "what is this thing" card every other builder shows under its
+     greeting. This page was the only one without one — the greeting says what
+     to type and nothing said what a semantic model IS, which is the harder
+     question of the two for a first-time author. */
+  var ABOUT_ICO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/>' +
+    '<path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>';
+  function aboutHtml() {
+    return BuilderShell.about({
+      iconSvg: ABOUT_ICO,
+      html: '<p>A <strong>semantic model</strong> is the agreed description of what your tables mean — ' +
+        'which ones matter, what each column is, and how a metric like revenue is actually calculated. ' +
+        'Agents read it before they answer, so everyone gets the same number.</p>',
+    });
+  }
 
   function openingMessage() {
     return 'Hi! I will help you draft a semantic model. Tell me which tables it should describe — ' +
@@ -310,7 +335,11 @@
         placeholder: llmUnavailable()
           ? 'No AI is configured here — fill the configuration on the right by hand.'
           : 'Tell me what this model should describe…',
-        chips: (!convBusy && !llmUnavailable()) ? convChips : [],
+        chips: (!convBusy && !llmUnavailable() && startersApply()) ? DEFAULT_CHIPS : [],
+        prefillChips: true,
+        /* While a turn runs, Send becomes Stop. Every builder routes through
+           BuilderShell.turn, so every one of them can be got out of. */
+        stoppable: true,
       });
   }
 
@@ -367,7 +396,7 @@
   function sendBuilderTurn(text) {
     if (convBusy) return;
     conv.push({ role: 'user', text: text });
-    convBusy = true; convErr = null; convDraft = ''; convChips = [];
+    convBusy = true; convErr = null; convDraft = '';
     /* What the panel held when this turn was dispatched — a scalar field the
        author edits while the turn is in flight belongs to them, not to the
        reply (same rule /agents' builder applies). Datasets/metrics are
@@ -384,7 +413,6 @@
       conv.push({ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') });
       conv = BuilderShell.trimHistory(conv);
       convEngine = body.engine || null;
-      convChips = (body.suggestions && body.suggestions.length) ? body.suggestions : [];
       var patch = body.patch || {};
       if (typeof patch.name === 'string' && draft.name === sentName) draft.name = patch.name;
       if (typeof patch.description === 'string' && draft.description === sentDescription) draft.description = patch.description;
@@ -393,6 +421,9 @@
     }).catch(function (err) {
       if (err.kind === 'llm_unavailable') _llmUnavailable = true;
       convErr = err.message;
+    /* The author's own doing, not a failure to report back at them — the
+       composer coming alive with their work in it says everything. */
+    if (err.kind === 'stopped') convErr = null;
       /* Hand the message back — it was cleared optimistically and, on a
          failure, existed nowhere the author could retrieve it. */
       if (text) {
@@ -755,8 +786,16 @@
     if (t.id === 'smb-pkglink-open') { loadPackagePicker(); return; }
     if (t.id === 'smb-pkglink-go') { linkToPackage(); return; }
 
+    if (t.closest('[data-ag-stop]')) {
+      /* The shell rejects the in-flight promise with kind `stopped`; the
+         catch hands the message back like any other failure. */
+      BuilderShell.abortTurn();
+      return;
+    }
     if (t.closest('[data-ag-chip]')) {
-      sendBuilderTurn(t.closest('[data-ag-chip]').getAttribute('data-ag-chip'));
+      /* Pre-fills, never sends — same as every other builder. The author
+         reads what they are about to ask for before it is asked. */
+      convDraft = BuilderShell.prefillComposer(app, 'chat', t.closest('[data-ag-chip]').getAttribute('data-ag-chip'));
       return;
     }
     if (t.closest('[data-ag-send]')) {

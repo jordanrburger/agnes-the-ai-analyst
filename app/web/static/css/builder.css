@@ -136,13 +136,13 @@ body.ag-building .idx > footer { display: none; }
 /* Softer rule, more room, rounder. The border was a full-strength
    `--ds-border` on a white card, which made every input the loudest thing in
    its section and the column a stack of identical boxes. */
-.ag-field input[type=text], .ag-field textarea { width: 100%; padding: 10px 13px;
+.ag-field input[type=text], .ag-field input[type=password], .ag-field textarea { width: 100%; padding: 10px 13px;
   border: 1px solid color-mix(in srgb, var(--ds-border) 78%, transparent);
   border-radius: 10px; font: inherit; font-size: 14px; background: var(--ds-surface);
   color: var(--ds-text-primary); resize: vertical;
   transition: border-color var(--ds-motion-fast) var(--ds-ease-standard),
               box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
-.ag-field input[type=text]:hover, .ag-field textarea:hover { border-color: var(--ds-border); }
+.ag-field input[type=text]:hover, .ag-field input[type=password]:hover, .ag-field textarea:hover { border-color: var(--ds-border); }
 /* A halo, not a 2px inset outline. The outline drew a hard second rectangle
    1px inside the border — two edges on one control, and the thing that most
    dated the form the moment you clicked into it. */
@@ -151,7 +151,7 @@ body.ag-building .idx > footer { display: none; }
   box-shadow: 0 0 0 3px var(--ds-primary-light); }
 .ag-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .ag-chip { font-size: 13px; font-weight: 500; padding: 5px 13px; border-radius: var(--ds-radius-pill); border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; font-family: inherit; }
-.ag-chip.on { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); font-weight: 600; }
+.ag-chip.on, .ag-chip[aria-pressed="true"] { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); font-weight: 600; }
 
 /* Ingredient rows (knowledge / capabilities / surfaces). */
 .ag-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--ds-border); }
@@ -539,6 +539,191 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-send:hover { background: var(--ds-assistant-dark); }
 .ag-send:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .ag-send[disabled] { opacity: 0.55; cursor: progress; }
+/* Send, while a turn runs. Same circle in the same place so the composer
+   does not change shape mid-thought; the glyph and the label carry the
+   change. Quieter than Send — stopping is a way out, not the main move. */
+.ag-send--stop { background: var(--ds-text-muted); cursor: pointer; }
+.ag-send--stop:hover { background: var(--ds-text-secondary); }
+.ag-send--stop svg { width: 13px; height: 13px; }
+
+/* Attach a file to the conversation.
+   A ghost circle the same 34px as `.ag-send` so the two ends of the input
+   balance, but on the box's own surface — the send button is the commit and
+   must stay the only filled thing in here. The box's 16px left gutter exists
+   to set the caret off the border; with a control there the control provides
+   it, so the padding drops to match the right-hand side. */
+.ag-comp-box:has(.ag-attach) { padding-left: 5px; }
+.ag-attach { width: 34px; height: 34px; flex-shrink: 0; border: none; padding: 0;
+  display: grid; place-items: center; border-radius: var(--ds-radius-pill);
+  background: none; color: var(--ds-text-muted); cursor: pointer;
+  transition: background var(--ds-motion-fast) var(--ds-ease-standard),
+              color var(--ds-motion-fast) var(--ds-ease-standard); }
+.ag-attach svg { width: 17px; height: 17px; display: block; }
+.ag-attach:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.ag-attach:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+.ag-attach[disabled] { opacity: 0.4; cursor: default; }
+.ag-attach[disabled]:hover { background: none; color: var(--ds-text-muted); }
+
+/* The attached file, in the row the suggestion chips would otherwise hold.
+   Reads as a card rather than a chip: a chip is something you click to say,
+   and this is a thing you have given — clicking it does nothing, only its
+   remove control acts. */
+.ag-attached { display: flex; align-items: center; gap: 10px; margin-bottom: 12px;
+  border: 1px solid var(--ds-border); border-radius: 11px; padding: 8px 8px 8px 11px;
+  background: var(--ds-surface); }
+.ag-attached-ico { flex-shrink: 0; display: grid; place-items: center; color: var(--ds-text-muted); }
+.ag-attached-ico svg { width: 15px; height: 15px; display: block; }
+.ag-attached-txt { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ag-attached-name { font-size: 13px; color: var(--ds-text-primary); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ag-attached-meta { font-size: 12px; color: var(--ds-text-muted); }
+/* What this door means, before the turn rather than after it. */
+.ag-attached-note { flex-basis: 100%; font-size: 11.5px; line-height: 1.45; color: var(--ds-text-muted); }
+.ag-attached-rm { flex-shrink: 0; width: 24px; height: 24px; border: none; background: none;
+  border-radius: var(--ds-radius-pill); color: var(--ds-text-muted); font-size: 17px; line-height: 1;
+  cursor: pointer; display: grid; place-items: center; }
+.ag-attached-rm:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.ag-attached-rm:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+
+/* The chat pane while a file is over it. Mirrors `#sk-drop.is-dragover` on
+   the panel side — one page, one drop treatment. */
+.ag-pane.is-dragover { outline: 2px dashed var(--ds-primary); outline-offset: -6px; border-radius: 12px; position: relative; }
+/* The two zones on this screen mean OPPOSITE things — the panel's is "this
+   IS the skill" and replaces; this one is "read this and help me". An
+   identical dashed outline on both hid the distinction at the exact moment
+   the reader is choosing between them, so this one says which it is. The
+   panel zone carries its own standing words already (".md … up to 512 KB"). */
+.ag-pane.is-dragover::after {
+  content: "Read as source material";
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  background: var(--ds-primary); color: var(--ds-text-inverse);
+  font-size: 12.5px; font-weight: 600; padding: 7px 14px;
+  border-radius: var(--ds-radius-pill); pointer-events: none; white-space: nowrap;
+}
+
+/* An offer the author has not accepted yet: what an attachment turn WOULD
+   write over work they already have. Sits under the reply, above the
+   composer, in the same quiet register as the patch receipt it replaces —
+   this is a receipt for something that has not happened. */
+.ag-offer { margin: 10px 22px 0; border: 1px solid var(--ds-border); border-radius: 10px;
+  padding: 12px 14px; background: var(--ds-surface); }
+/* The claim. One step up in size and colour from the rest of the card —
+   it is the sentence the decision is about, and it was set at the same
+   weight as the footnote under the buttons. */
+.ag-offer-text { font-size: 13.5px; line-height: 1.5; color: var(--ds-text-primary); margin: 0 0 5px; }
+/* The two things a reader scans this card for. The filename carries weight
+   because it answers "which file"; the size is a measurement, so it gets the
+   same mono chip the receipt's `−5 +2 lines` uses — one vocabulary for
+   "how much" across the pane. */
+.ag-offer-src { font-weight: 600; }
+.ag-offer-size { display: inline-block; margin-right: 4px; font-family: var(--ds-font-mono);
+  font-size: 11px; font-weight: 600; color: var(--ds-text-secondary);
+  background: var(--ds-surface-sunken); border-radius: 5px; padding: 1px 6px;
+  vertical-align: 0; }
+/* Reassurance is a different kind of statement from the claim, so it gets its
+   own quiet line instead of being appended to the sentence. */
+.ag-offer-reassure { font-size: 12.5px; line-height: 1.5; color: var(--ds-text-muted); margin: 0 0 11px; }
+/* The third control, in the row it belongs to. Named for what it does rather
+   than phrased as an instruction, and set as a quiet text button so the two
+   buttons that decide something keep the weight. `margin-left: auto` pushes
+   it to the far end: read is not a third option in the choice, it is the way
+   to inform the choice. */
+.ag-offer-read { margin-left: auto; padding: 5px 2px; border: none; background: none;
+  font-family: inherit; font-size: 12.5px; font-weight: 500; color: var(--ds-text-secondary);
+  cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.ag-offer-read:hover { color: var(--ds-text-primary); }
+.ag-offer-read:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+/* What Replace would actually write, in full.
+   SCROLLS rather than grows: the two buttons live directly under this box,
+   and a card that expands to fit a 40-line proposal pushes them off a laptop
+   screen at exactly the moment the reader needs them. It was `overflow:
+   hidden` with a six-line cut, which meant a proposal could not be read at
+   all before an irreversible choice — and the "…" marking the cut was itself
+   clipped, so nothing on screen said there was more. */
+.ag-offer-peek { margin: 0 0 9px; padding: 8px 10px; border-radius: 7px;
+  background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
+  font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.5;
+  color: var(--ds-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere;
+  /* Lower than it was. Even expanded, the card must leave the conversation
+     visible behind it — at 300px plus the sentence, the note, two buttons and
+     the stakes line it filled the pane on a laptop. */
+  max-height: min(26vh, 200px); overflow-y: auto; overscroll-behavior: contain; }
+.ag-offer-peek:focus-visible { outline: var(--ds-focus-outline); outline-offset: 1px; }
+/* A scrollable region has to be reachable without a mouse; `tabindex="0"` on
+   the element does the rest. Firefox needs the scrollbar to stay visible for
+   the affordance to read at all, and macOS overlay scrollbars hide until
+   touched — which is why the proposal's size is stated in the sentence above
+   rather than left to the scrollbar to imply. */
+.ag-offer-meta { margin: -4px 0 9px; font-size: 11.5px; color: var(--ds-text-muted); }
+/* What the button commits to, before it is pressed. */
+.ag-offer-stakes { margin: 11px 0 0; padding-top: 9px; border-top: 1px solid var(--ds-border);
+  font-size: 11.5px; line-height: 1.5; color: var(--ds-text-muted); }
+/* `scroll-margin-bottom` so the auto-scroll that reveals these (see
+   renderLeftPane) leaves them a gutter rather than flush against the edge —
+   and enough of it to clear the stakes line that sits under them. */
+.ag-offer-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  scroll-margin-bottom: 44px; }
+
+/* "Keep mine", after the fact. The proposal is shut, not destroyed — one
+   quiet line that can be reopened, rather than a card that has to be earned
+   back by finding the file on disk and paying another turn for it. */
+.ag-offer--shut { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; }
+.ag-offer-shut-txt { flex: 1; min-width: 0; font-size: 12.5px; color: var(--ds-text-muted); }
+/* Done with it entirely. Quiet, because it throws the proposal away and the
+   file behind it is gone — not a third button competing with the two that
+   decide something. */
+.ag-offer-x { flex-shrink: 0; width: 24px; height: 24px; border: none; background: none;
+  border-radius: var(--ds-radius-pill); color: var(--ds-text-muted); font-size: 17px; line-height: 1;
+  cursor: pointer; display: grid; place-items: center; }
+.ag-offer-x:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.ag-offer-x:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+
+/* The page's own account of a turn, under the message it belongs to. Muted
+   and smaller than the reply: this is a margin note about the work, not more
+   speech from the assistant. It rides the message so it survives the next
+   turn — scrolling back should reconstruct what happened to the draft. */
+.ag-msg-note { display: block; margin-top: 5px; font-size: 12px; line-height: 1.5;
+  color: var(--ds-text-muted); }
+/* A row the PAGE wrote, not the model — a resumed draft, a routed .zip, a
+   file lost to a reload. Same shape, hollow dot, so a reader can tell which
+   sentences came from a model and which are the product talking. */
+.ag-msg--page .ag-msg-dot { background: none; border: 1.5px solid var(--ds-border); }
+
+/* What the turn did, how big it was, how to look at it, how to undo it —
+   one quiet row under the reply, in the order the questions arrive. */
+.ag-receipt { margin: 2px 22px 0; }
+.ag-receipt-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+/* The number that would have said five rules had gone. Monospaced so the
+   figure reads as a measurement rather than prose. */
+.ag-receipt-shape { font-family: var(--ds-font-mono); font-size: 11.5px; font-weight: 600;
+  color: var(--ds-text-secondary); background: var(--ds-surface-sunken);
+  border-radius: 5px; padding: 1px 7px; }
+.ag-receipt-link { padding: 0; border: none; background: none; font-family: inherit;
+  font-size: 12.5px; font-weight: 500; color: var(--ds-primary); cursor: pointer;
+  text-decoration: underline; text-underline-offset: 2px; }
+.ag-receipt-link:hover { color: var(--ds-primary-dark, var(--ds-primary)); }
+.ag-receipt-link:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+.ag-undo { display: inline-block; }
+
+/* The diff itself. Scrolls rather than grows, like the proposal preview, so
+   the composer stays where it was. Signs carry the meaning as well as the
+   tint — a diff that only works in colour does not work. */
+.ag-diff { margin: 9px 0 0; padding: 8px 10px; border-radius: 7px;
+  background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
+  font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.55;
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text-secondary);
+  max-height: min(34vh, 260px); overflow-y: auto; overscroll-behavior: contain; }
+.ag-diff:focus-visible { outline: var(--ds-focus-outline); outline-offset: 1px; }
+.ag-diff-del { display: block; color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
+.ag-diff-add { display: block; color: var(--ds-accent-success-ink, var(--ds-text-primary)); background: var(--ds-accent-success-bg, var(--ds-primary-light)); }
+.ag-diff-same { display: block; color: var(--ds-text-muted); }
+.ag-diff-gap { display: block; color: var(--ds-text-muted); text-align: center; letter-spacing: 2px; }
+.ag-offer-act { font-size: 12.5px; font-weight: 500; padding: 5px 12px; border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary);
+  cursor: pointer; font-family: inherit; }
+.ag-offer-act:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+.ag-offer-act--go { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); }
+.ag-offer-act:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
 /* Configuration pane. */
 /* Column, so an optional second line (the interview's progress) sits UNDER
@@ -561,7 +746,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 
 /* What the last turn wrote — the page's own account, under the transcript.
    Muted and small: it is a receipt, not another thing said. */
-.sk-patch-note { font-size: 12px; color: var(--ds-text-muted); margin: 2px 22px 0; text-align: center; }
+.sk-patch-note { font-size: 12px; color: var(--ds-text-muted); margin: 2px 22px 0; text-align: left; }
 
 /* "writes" marker on an MCP tool row — a warning tint, not the accent, so it
    reads as a property of the tool rather than as decoration. */
@@ -731,3 +916,68 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
    caps each at `70vh` so it keeps its own scroll region (see the media block
    above) — which is exactly what `.la-prev-body` needs. An `overflow: visible`
    override here would defeat that cap and give the page one long scroll. */
+
+/* Sharing, stated rather than offered — the editing path cannot change it.
+   See `accessReadOnlyBody` in skills.html. */
+.sk-access-ro { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
+
+
+/* ── One card per turn ──
+   What the turn did and what it proposes, in one object with one border.
+   They were three blocks in three registers, about different fields, with
+   "Undo — put the description back" sitting above "Keep mine" and nothing
+   saying the two were unrelated. */
+.ag-turn { margin: 10px 22px 0; border: 1px solid var(--ds-border); border-radius: 10px;
+  background: var(--ds-surface); overflow: hidden; }
+/* Rows, separated by a hairline so two fields cannot read as one decision. */
+.ag-turn-row { display: flex; gap: 10px; padding: 11px 14px; }
+.ag-turn-row + .ag-turn-row { border-top: 1px solid var(--ds-border); }
+/* A glyph, not colour alone: done and open-question have to be tellable
+   apart without it. */
+.ag-turn-mark { flex-shrink: 0; width: 17px; height: 17px; margin-top: 1px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 10px; font-weight: 700; line-height: 1;
+  background: var(--ds-surface-sunken); color: var(--ds-text-muted); }
+.ag-turn-mark--done { background: var(--ds-accent-success-bg, var(--ds-primary-light)); color: var(--ds-accent-success-ink, var(--ds-primary)); }
+.ag-turn-mark--ask { background: var(--ds-primary-light); color: var(--ds-primary); }
+.ag-turn-main { flex: 1; min-width: 0; }
+.ag-turn-line { margin: 0; font-size: 13px; line-height: 1.45; color: var(--ds-text-primary); }
+.ag-turn-sub { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: var(--ds-text-muted); }
+/* The file that drove the row — the thing a reader scans for. */
+.ag-turn-src { font-weight: 600; }
+/* A measurement, in the one mono chip this pane uses for "how much". */
+.ag-turn-size { display: inline-block; font-family: var(--ds-font-mono); font-size: 11px;
+  font-weight: 600; color: var(--ds-text-secondary); background: var(--ds-surface-sunken);
+  border-radius: 5px; padding: 1px 6px; }
+.ag-turn-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px;
+  scroll-margin-bottom: 44px; }
+.ag-turn-link { padding: 0; border: none; background: none; font-family: inherit; font-size: 12.5px;
+  font-weight: 500; color: var(--ds-primary); cursor: pointer; text-decoration: underline;
+  text-underline-offset: 2px; }
+.ag-turn-link:hover { color: var(--ds-primary-dark, var(--ds-primary)); }
+.ag-turn-link:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+/* Reading is not a third option in the choice; it goes to the far end. */
+.ag-turn-link--end { margin-left: auto; color: var(--ds-text-secondary); }
+.ag-turn-link--end:hover { color: var(--ds-text-primary); }
+/* A proposal put down but not thrown away reads quieter than a live one. */
+.ag-turn-row--shut .ag-turn-line { color: var(--ds-text-muted); font-size: 12.5px; }
+/* What the buttons commit to, once, under everything. */
+.ag-turn-foot { margin: 0; padding: 9px 14px; border-top: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken); font-size: 11.5px; line-height: 1.5; color: var(--ds-text-muted); }
+
+/* ── Cards the engine-backed conversation parks on ──
+   A question (AskUserQuestion) or an approval, drawn after the last message
+   by BuilderShell.question / BuilderShell.approval. Same family as .ag-msg:
+   the transcript's own surface, one step quieter than the composer. */
+.ag-q, .ag-appr { margin: 10px 0 0 22px; padding: 12px 14px; border: 1px solid var(--ds-border); border-radius: 12px; background: var(--ds-surface); }
+.ag-q-one + .ag-q-one { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ds-border); }
+.ag-q-head { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-muted); margin-bottom: 4px; }
+.ag-q-text { font-size: 13.5px; line-height: 1.5; color: var(--ds-text-primary); margin-bottom: 8px; }
+.ag-q-opts { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+.ag-q-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; font-size: 13px; font-weight: 500; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; font-family: inherit; max-width: 100%; }
+.ag-q-opt:hover { border-color: var(--ds-text-muted); }
+.ag-q-opt.is-on, .ag-q-opt[aria-pressed="true"] { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); font-weight: 600; }
+.ag-q-desc { font-size: 11.5px; font-weight: 400; color: var(--ds-text-muted); }
+.ag-q-other { flex: 1 1 160px; min-width: 120px; font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--ds-border); background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.ag-q-other:focus { outline: none; border-color: var(--ds-primary); }
+.ag-q-acts { display: flex; gap: 8px; margin-top: 12px; }
+.ag-appr-cmd { font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--ds-surface-sunken); color: var(--ds-text-secondary); max-height: 160px; overflow: auto; }

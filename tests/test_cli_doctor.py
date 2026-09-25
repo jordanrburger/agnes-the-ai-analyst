@@ -66,8 +66,22 @@ SUPPORT_PAYLOAD = {
         "analytics_db_bytes": 2_000_000,
     },
     "process": {"status": "ok", "state_backend": "duckdb", "roles": ["api"], "python": "3.12.0"},
+    "support_mirror": {
+        "status": "warning",
+        "outbound_gap": [{"variable": "AGNES_SUPPORT_CUTOVER_AT", "why": "the ISO-8601 instant"}],
+        "inbound_configured": True,
+    },
     "secrets": {"ANTHROPIC_API_KEY": True, "SENDGRID_API_KEY": False},
 }
+
+
+def _mirror(**overrides):
+    """A `support_mirror` section, one field at a time."""
+    return {**SUPPORT_PAYLOAD["support_mirror"], **overrides}
+
+
+def _payload_with_mirror(mirror):
+    return {**SUPPORT_PAYLOAD, "support_mirror": mirror}
 
 
 @pytest.fixture(autouse=True)
@@ -99,6 +113,19 @@ def _route(support_status=200):
             if support_status == 200:
                 return _resp(200, SUPPORT_PAYLOAD)
             return _resp(support_status, {"detail": "Admin access required"})
+        return _resp(404, {})
+
+    return side_effect
+
+
+def _route_with(payload):
+    """`_route`, but serving a caller-supplied support payload."""
+
+    def side_effect(path, **kwargs):
+        if path == "/api/health/detailed":
+            return _resp(200, {"status": "healthy", "caller_role": "admin"})
+        if path == "/api/admin/doctor/support":
+            return _resp(200, payload)
         return _resp(404, {})
 
     return side_effect
@@ -236,3 +263,78 @@ class TestBundleFilename:
             runner.invoke(app, ["doctor"])
         name = _bundle_file(tmp_env).name
         assert re.fullmatch(r"agnes-doctor-\d{8}-\d{6}Z\.md", name), name
+
+
+class TestSupportMirrorSection:
+    """`agnes doctor` renders the mirror's state, in the same three verdicts
+    the new-instance doctor grades.
+
+    The bundle is what an operator attaches to a ticket, and on the instance
+    in #2655 it structurally could not show the broken thing. A half-set
+    mirror is the state worth reading there: reports are accepted, none of
+    them leaves, and nothing else in the file says so.
+    """
+
+    def _render(self, tmp_path, mirror):
+        with patch("cli.commands.doctor.api_get", side_effect=_route_with(_payload_with_mirror(mirror))):
+            result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == 0, result.output
+        return _bundle_file(tmp_path).read_text()
+
+    def test_a_half_configured_mirror_is_a_warning_that_names_the_variable(self, tmp_env):
+        text = self._render(tmp_env, _mirror())
+        assert "### Support mirror (issue reports out of this instance)" in text
+        assert "[WARN] outbound: PART configured" in text
+        assert "AGNES_SUPPORT_CUTOVER_AT: the ISO-8601 instant" in text
+
+    def test_a_working_mirror_is_ok_and_lists_nothing(self, tmp_env):
+        text = self._render(tmp_env, _mirror(status="ok", outbound_gap=[]))
+        assert "[OK] outbound: configured" in text
+        assert "AGNES_SUPPORT_CUTOVER_AT" not in text
+
+    def test_an_instance_that_mirrors_nowhere_says_so_without_listing_three_variables(self, tmp_env):
+        """The common case. Naming all three there is three lines of nothing
+        in every bundle from every instance that never wanted the feature."""
+        text = self._render(
+            tmp_env,
+            _mirror(
+                status="info",
+                outbound_gap=[{"variable": "AGNES_SUPPORT_INTAKE_URL", "why": "the https endpoint"}],
+            ),
+        )
+        assert "[INFO] outbound: not configured" in text
+        assert "AGNES_SUPPORT_INTAKE_URL" not in text
+
+    def test_the_inbound_half_is_reported_separately(self, tmp_env):
+        assert "[OK] inbound: changes are accepted" in self._render(tmp_env, _mirror())
+        assert "[INFO] inbound: changes are not accepted" in self._render(tmp_env, _mirror(inbound_configured=False))
+
+    def test_where_each_secret_resolves_from_is_rendered(self, tmp_env):
+        sources = {"AGNES_SUPPORT_INTAKE_SECRET": "vault", "AGNES_SUPPORT_PUSH_SECRET": "env"}
+        out = self._render(tmp_env, _mirror(secret_sources=sources))
+        assert "secrets: AGNES_SUPPORT_INTAKE_SECRET from vault, AGNES_SUPPORT_PUSH_SECRET from env" in out
+
+    def test_a_server_without_secret_sources_renders_no_sources_line(self, tmp_env):
+        assert "secrets: AGNES_SUPPORT" not in self._render(tmp_env, _mirror())
+
+    def test_an_unrecognized_verdict_renders_rather_than_crashing(self, tmp_env):
+        """A newer server could grade a state this CLI has no wording for.
+        The bundle must still be produced - that is the whole contract."""
+        text = self._render(tmp_env, _mirror(status="degraded"))
+        assert "outbound: unknown state" in text
+
+    def test_a_crashed_section_says_so_instead_of_rendering_a_blank_verdict(self, tmp_env):
+        text = self._render(tmp_env, {"status": "error", "detail": "section crashed: boom"})
+        assert "unavailable: section crashed: boom" in text
+
+    def test_a_server_too_old_to_have_the_section_is_not_reported_as_a_crash(self, tmp_env):
+        """`agnes doctor` can point at any server, and a version skew is not
+        an exception — an operator sent after a server-side traceback that
+        never happened is the same misdirection this section exists to end."""
+        payload = {k: v for k, v in SUPPORT_PAYLOAD.items() if k != "support_mirror"}
+        with patch("cli.commands.doctor.api_get", side_effect=_route_with(payload)):
+            result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == 0, result.output
+        text = _bundle_file(tmp_env).read_text()
+        assert "not reported by this server" in text
+        assert "crashed" not in text

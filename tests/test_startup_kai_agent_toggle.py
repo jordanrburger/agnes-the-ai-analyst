@@ -25,7 +25,12 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _startup_template_vars import BASE_VARS  # noqa: E402
+from _tf_template import render_template  # noqa: E402
 
 MODULE = Path("infra/modules/customer-instance")
 TPL = MODULE / "startup-script.sh.tpl"
@@ -52,7 +57,11 @@ def test_main_tf_forwards_per_vm_toggle_into_templatefile():
     # Per-VM: read off each.value, mirroring dispatcher_enabled.
     assert re.search(r"kai_agent_enabled\s*=\s*each\.value\.kai_agent_enabled", body)
     assert not re.search(r"kai_agent_enabled\s*=\s*var\.kai_agent_enabled", body)
-    assert re.search(r"kai_agent_image\s*=\s*var\.kai_agent_image", body)
+    # The engine image is the per-VM override when set, the module pin otherwise.
+    assert re.search(
+        r'kai_agent_image\s*=\s*each\.value\.kai_agent_image != "" \? each\.value\.kai_agent_image : var\.kai_agent_image',
+        body,
+    )
     assert re.search(r"kai_agent_jwt_secret\s*=\s*var\.kai_agent_jwt_secret", body)
     assert re.search(r"kai_agent_e2b_key_secret\s*=\s*var\.kai_agent_e2b_key_secret", body)
 
@@ -532,3 +541,202 @@ def test_kai_agent_env_docs_point_at_the_flag_not_the_manual_pairing():
         "the kai_agent_env docs must point at the flag that completes the pairing"
     )
     assert "only when the instance also enables the app-side" not in block
+
+
+# --- kai_sandbox_backend = "docker": the engine's chat sandboxes as local containers ---
+
+
+def test_sandbox_backend_is_a_per_vm_field_with_a_module_image():
+    body = (MODULE / "variables.tf").read_text()
+    # Per-VM on both instance object types (a dev-first enable never moves
+    # prod), defaulting to the engine's own E2B backend; the engine image
+    # override sits beside it so one VM can run a build that has the selector.
+    assert len(re.findall(r'kai_sandbox_backend\s*=\s*optional\(string,\s*"e2b"\)', body)) == 2
+    assert len(re.findall(r'kai_agent_image\s*=\s*optional\(string,\s*""\)', body)) == 2
+    # The gateway flag is tri-state (null = follows the backend) so a VM can
+    # roll its DEFAULT back to e2b while keeping the gateway for chats on it.
+    assert len(re.findall(r"kai_sandbox_gateway_enabled\s*=\s*optional\(bool\)", body)) == 2
+    assert not re.search(r'variable\s+"kai_sandbox_backend"\s*\{', body)
+    # The sandbox image is module-wide, like kai_agent_image.
+    assert re.search(r'variable\s+"kai_sandbox_image"\s*\{', body)
+
+
+def test_main_tf_forwards_and_validates_the_sandbox_backend():
+    body = (MODULE / "main.tf").read_text()
+    assert re.search(r"kai_sandbox_backend\s*=\s*each\.value\.kai_sandbox_backend", body)
+    assert re.search(r"kai_sandbox_image\s*=\s*var\.kai_sandbox_image", body)
+    # Plan-time: only the two known values; a gateway (explicit, or implied by
+    # the docker backend) needs an engine + an image; docker + gateway=false is
+    # a contradiction.
+    assert 'contains(["e2b", "docker"], each.value.kai_sandbox_backend)' in body
+    assert "coalesce(each.value.kai_sandbox_gateway_enabled, each.value.kai_sandbox_backend == \"docker\")" in body
+    assert 'each.value.kai_agent_enabled && var.kai_sandbox_image != ""' in body
+    assert '!(each.value.kai_sandbox_backend == "docker" && each.value.kai_sandbox_gateway_enabled == false)' in body
+    # The template receives the RESOLVED gateway flag.
+    assert (
+        'kai_sandbox_gateway_enabled = each.value.kai_sandbox_gateway_enabled == null ? each.value.kai_sandbox_backend == "docker" : each.value.kai_sandbox_gateway_enabled'
+        in body
+    )
+
+
+def test_tpl_docker_backend_wires_both_halves_off_one_key():
+    body = TPL.read_text()
+    # The engine half: the e2b SDK is pointed at the sidecar's gateway. The
+    # engine's own env names for its gateway backend are `SANDBOX_KEBOOLA_*`
+    # (keboola/ui#8516) and stay so — an `OPERATOR_GATEWAY` rename there would
+    # need a coordinated migration.
+    for line in (
+        "SANDBOX_BACKEND_DEFAULT=keboola",
+        "SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b",
+        "SANDBOX_KEBOOLA_SANDBOX_URL=http://apps-runner:8600/e2b",
+        "SANDBOX_KEBOOLA_API_KEY=$KAI_SANDBOX_GATEWAY_KEY",
+        "SANDBOX_KEBOOLA_TEMPLATE=kai",
+    ):
+        assert line in body, line
+    # The sidecar half: the same key + the image reach the app .env, which
+    # docker-compose.yml interpolates into apps-runner's environment.
+    assert "KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY" in body
+    assert "KAI_SANDBOX_IMAGE=${kai_sandbox_image}" in body
+    # The warm pool is a TF field for the reason kai_agent_mem_limit is one:
+    # .env is rewritten from scratch on every boot, so a hand-set value would
+    # silently drop back to 0 at the next one.
+    assert "KAI_SANDBOX_WARM_POOL=${kai_sandbox_warm_pool}" in body
+    # One key, minted once, e2b-shaped (the SDK refuses any other format), and
+    # preserved across reboots like APPS_RUNNER_TOKEN.
+    assert body.count('KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl rand -hex 20)"') == 1
+    assert "grep -E '^KAI_SANDBOX_GATEWAY_KEY=' \"$APP_DIR/.env\"" in body
+    # The GATEWAY (sidecar key default, mint + pre-pull, engine URLs/key, app
+    # .env, metadata hardening) is gated on the resolved gateway flag; only the
+    # DEFAULT for new chats follows the backend. Never on kai_agent_enabled
+    # alone (whose block count another test pins).
+    assert body.count("%{ if kai_sandbox_gateway_enabled ~}") == 5
+    assert body.count('%{ if kai_sandbox_backend == "docker" ~}') == 1
+    assert "SANDBOX_BACKEND_DEFAULT=keboola\n%{ endif ~}" in body
+    assert '!kai_sandbox_backend' not in body and "!kai_sandbox_gateway_enabled" not in body
+    # set -u: the shell var exists before the .env heredoc names it, even on a
+    # boot that skips the engine (no public origin) and never mints it.
+    assert body.index('KAI_SANDBOX_GATEWAY_KEY=""') < body.index('KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl')
+    assert body.index('KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl') < body.index("KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY")
+    # The sandbox image is pre-pulled best-effort with the same registry helper
+    # as the engine image; a failed pull is a WARN, never a boot abort.
+    assert 'docker pull "${kai_sandbox_image}"' in body
+    assert "gcloud auth configure-docker $KAI_SANDBOX_IMAGE_HOST failed" in body
+
+
+def test_the_warm_pool_is_a_per_vm_field_on_both_instance_types():
+    """A pool nothing reads is a memory ceiling an operator believes they set,
+    so the size is a per-VM field guarded at plan time — and it has to exist on
+    both instance object types or one VM shape cannot set it at all."""
+    body = Path("infra/modules/customer-instance/variables.tf").read_text()
+    assert len(re.findall(r"kai_sandbox_warm_pool\s*=\s*optional\(number, 0\)", body)) == 2
+
+    main = Path("infra/modules/customer-instance/main.tf").read_text()
+    assert "kai_sandbox_warm_pool = each.value.kai_sandbox_warm_pool" in main
+    # Refused when the gateway that would read it is not running, and refused
+    # for a fractional or negative count.
+    assert "each.value.kai_sandbox_warm_pool == 0 || coalesce(" in main
+    assert "floor(each.value.kai_sandbox_warm_pool) == each.value.kai_sandbox_warm_pool" in main
+    # 64 is the gateway's own ceiling, and `_env_float` falls back to the
+    # DEFAULT outside its range — so an over-large value would not clamp, it
+    # would silently run no pool at all. Refused where the operator can see it.
+    assert "each.value.kai_sandbox_warm_pool <= 64" in main
+    gateway = Path("services/apps_runner/kai_sandbox_gateway.py").read_text()
+    assert 'KAI_SANDBOX_WARM_POOL", 0, minimum=0, maximum=64' in gateway, (
+        "the plan-time bound above mirrors the gateway's; move both together"
+    )
+
+
+def test_auto_upgrade_keeps_the_apps_profile_for_the_docker_backend():
+    # The recurring tick derives `--profile apps` from .env alone, so the key
+    # the startup script writes only for this backend is its signal.
+    body = Path("scripts/ops/agnes-auto-upgrade.sh").read_text()
+    assert '[ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && APPS_PROFILE_WANTED=1' in body
+
+
+def test_compose_attaches_the_sidecar_to_the_sandbox_bridge():
+    body = Path("docker-compose.yml").read_text()
+    # The gateway reaches each sandbox's envd by IP on a bridge the sidecar
+    # must itself be on; the network is compose-owned (the sidecar refuses to
+    # create one it would not be attached to), and it is NOT internal.
+    #
+    # `agnes-apps` is deliberately absent: the sidecar reaches the containers
+    # it manages through the Docker socket and opens no socket to one, so
+    # being on the apps' bridge only let an app reach the process holding that
+    # socket (TEAG-138).
+    assert "networks: [default, agnes-kai-sandbox]" in body
+    assert "  agnes-kai-sandbox:\n    name: agnes-kai-sandbox\n" in body
+    assert "- KAI_SANDBOX_NETWORK=agnes-kai-sandbox" in body
+    assert "- KAI_SANDBOX_GATEWAY_KEY=${KAI_SANDBOX_GATEWAY_KEY:-}" in body
+    assert "- KAI_SANDBOX_IMAGE=${KAI_SANDBOX_IMAGE:-}" in body
+
+
+def _render_engine(**overrides) -> str:
+    variables = dict(BASE_VARS)
+    variables.update(
+        enable_datadog=False,
+        datadog_api_key_secret="",
+        datadog_agent_version="",
+        datadog_files_b64={},
+        kai_agent_enabled=True,
+        kai_agent_image="example.registry/kai-agent:1",
+        kai_agent_jwt_secret="kai-host-jwt-secret",
+        kai_agent_e2b_key_secret="e2b-api-key",
+    )
+    variables.update(overrides)
+    # main.tf resolves the gateway flag from the backend unless pinned.
+    if "kai_sandbox_gateway_enabled" not in overrides:
+        variables["kai_sandbox_gateway_enabled"] = variables["kai_sandbox_backend"] == "docker"
+    return render_template(TPL.read_text(), variables)
+
+
+# The GATEWAY half — rendered whenever the gateway is on, whichever backend
+# new chats get (SANDBOX_BACKEND_DEFAULT is asserted separately).
+DOCKER_BACKEND_LINES = (
+    "SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b",
+    "SANDBOX_KEBOOLA_API_KEY=$KAI_SANDBOX_GATEWAY_KEY",
+    "SANDBOX_KEBOOLA_TEMPLATE=kai",
+    "KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY",
+    "KAI_SANDBOX_IMAGE=example.registry/kai-sandbox:1",
+    'docker pull "example.registry/kai-sandbox:1"',
+    'COMPOSE_PROFILES_ARG="$COMPOSE_PROFILES_ARG --profile apps"',
+    "APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN",
+)
+
+
+def test_rendered_docker_backend_boot_wires_engine_sidecar_and_profile():
+    rendered = _render_engine(kai_sandbox_backend="docker", kai_sandbox_image="example.registry/kai-sandbox:1")
+    for line in DOCKER_BACKEND_LINES:
+        assert line in rendered, line
+    assert "SANDBOX_BACKEND_DEFAULT=keboola" in rendered
+    # The sandbox bridge is cut off from the cloud metadata server at boot.
+    assert '"$APP_DIR/scripts/ops/agnes-metadata-harden.sh" agnes-kai-sandbox "kai sandbox"' in rendered
+    # The engine still speaks to E2B's key format and keeps E2B_API_KEY (its
+    # env validation requires it) — the backend switch is additive.
+    assert "E2B_API_KEY=$KAI_E2B_API_KEY" in rendered
+    # Not a data-apps VM: the sidecar runs, the feature does not.
+    assert "AGNES_DATA_APPS_ENABLED=true" not in rendered
+    assert rendered.count("APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN") == 1
+    bash = shutil.which("bash")
+    if bash:
+        proc = subprocess.run([bash, "-n"], input=rendered, capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, proc.stderr
+
+
+def test_rendered_e2b_backend_boot_carries_nothing_of_the_docker_backend():
+    rendered = _render_engine(kai_sandbox_backend="e2b", kai_sandbox_image="")
+    for token in ("SANDBOX_KEBOOLA", "SANDBOX_BACKEND_DEFAULT", "KAI_SANDBOX_", "--profile apps", "agnes-metadata-harden"):
+        assert token not in rendered, token
+    # An engine VM without the sidecar mints no runner token.
+    assert "APPS_RUNNER_TOKEN=$(openssl" not in rendered
+
+
+def test_rendered_rollback_keeps_the_gateway_for_chats_already_on_it():
+    """kai_sandbox_backend back to e2b, gateway kept: new chats go to E2B, the
+    engine can still reach every chat whose sandbox is a local container."""
+    rendered = _render_engine(
+        kai_sandbox_backend="e2b", kai_sandbox_gateway_enabled=True, kai_sandbox_image="example.registry/kai-sandbox:1"
+    )
+    for line in DOCKER_BACKEND_LINES:
+        assert line in rendered, line
+    assert "SANDBOX_BACKEND_DEFAULT=keboola" not in rendered
+    assert 'agnes-metadata-harden.sh" agnes-kai-sandbox' in rendered

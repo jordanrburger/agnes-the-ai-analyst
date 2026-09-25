@@ -146,6 +146,42 @@ class TestRegisterTable:
         assert result.exit_code == 0
         assert "Registered: orders" in result.output
 
+    def test_register_table_prints_unverified_note(self):
+        """TCRD-277 item 2: a `status: "registered_unverified"` body must be
+        surfaced — otherwise the CLI operator has no way to tell a table
+        registered with no backing connection apart from a real one."""
+        body = {"id": "t1", "name": "orders", "status": "registered_unverified"}
+        with patch("cli.commands.admin.api_post", return_value=_resp(201, body)):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "register-table",
+                    "orders",
+                    "--source-type",
+                    "databricks",
+                    "--bucket",
+                    "sales",
+                    "--query-mode",
+                    "materialized",
+                ],
+            )
+        assert result.exit_code == 0
+        assert "Registered: orders" in result.output
+        assert "no databricks connection is configured" in result.output
+
+    def test_register_table_no_unverified_note_when_verified(self):
+        with patch(
+            "cli.commands.admin.api_post",
+            return_value=_resp(201, {"id": "t1", "name": "orders", "status": "registered"}),
+        ):
+            result = runner.invoke(
+                app,
+                ["admin", "register-table", "orders", "--source-type", "keboola", "--bucket", "in.c-crm"],
+            )
+        assert result.exit_code == 0
+        assert "is configured on this instance" not in result.output
+
     def test_register_table_already_exists(self):
         with patch("cli.commands.admin.api_post", return_value=_resp(409, {"detail": "exists"})):
             result = runner.invoke(app, ["admin", "register-table", "orders"])

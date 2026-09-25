@@ -1,4 +1,4 @@
-"""Tests for `agnes admin usage` CLI subcommands.
+"""Tests for `agnes admin telemetry` CLI subcommands.
 
 Pattern mirrors tests/test_cli_admin_activity.py: patch cli.client helpers
 to route through a FastAPI TestClient with a seeded DB, then invoke the

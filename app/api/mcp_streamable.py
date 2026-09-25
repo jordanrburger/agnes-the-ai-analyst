@@ -62,7 +62,14 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.foundation_tools import SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.mcp_oauth import AgnesMCPOAuthProvider
-from app.auth.public_url import mcp_issuer_url, pinned_public_base_url, public_base_url
+from app.auth.public_url import (
+    alias_hosts,
+    alias_public_base_url,
+    mcp_issuer_url,
+    mcp_resource_url,
+    pinned_public_base_url,
+    public_base_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +147,37 @@ def _current_caller_id() -> str | None:
         return None
     sub = payload.get("sub")
     return str(sub) if sub else None
+
+
+def _current_caller_agent_id() -> str | None:
+    """The agent the current tool call runs for, for the agent credential
+    vault — ``None`` for every ordinary MCP client.
+
+    Only a token minted server-side for a chat session carries a
+    ``chat_session_id`` claim: the kai engine bridge (``/api/kai/mcp``) mints
+    one for a passthrough agent's owner. Resolution goes through the one
+    shared helper (``app.api.mcp_policy.credential_agent_id``) the REST
+    passthrough uses, which also requires the token's subject to own the
+    session's agent. Restricted (agent-session) tokens stay refused on this
+    transport exactly as before — their synthetic ``sub`` owns no agent.
+    """
+    access = get_access_token()
+    if access is None or not access.token:
+        return None
+    try:
+        from app.auth.jwt import verify_token
+
+        payload = verify_token(access.token) or {}
+    except Exception:
+        logger.exception("Streamable MCP: caller agent resolution failed")
+        return None
+    session_id = payload.get("chat_session_id")
+    sub = payload.get("sub")
+    if not session_id or not sub or payload.get("typ") == "agent_session":
+        return None
+    from app.api.mcp_policy import credential_agent_id
+
+    return credential_agent_id(str(sub), chat_session_id=str(session_id))
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
@@ -263,7 +301,16 @@ def _patch_revocation_route_for_public_clients(app: Starlette, provider: AgnesMC
 
 
 def _oauth_metadata_for_request(request: Request):
-    """Build OAuth AS + protected-resource metadata for the incoming host."""
+    """Build OAuth AS + protected-resource metadata for the incoming host.
+
+    The issuer — and therefore every AS endpoint URL — is always the
+    canonical public origin; login, consent and token exchange only exist
+    there. The protected resource's ``resource`` value is the one exception:
+    it follows the dialled host when (and only when) that host is the
+    configured ``DOMAIN_ALIAS`` (see ``mcp_resource_url``), so a connector
+    still configured with a legacy hostname keeps discovering itself under
+    the URL it was set up with.
+    """
     from urllib.parse import urlparse
 
     from mcp.server.auth.routes import build_metadata, build_resource_metadata_url
@@ -292,7 +339,7 @@ def _oauth_metadata_for_request(request: Request):
             as_metadata.revocation_endpoint_auth_methods_supported = _rev_supported + ["none"]
 
     pr_metadata = ProtectedResourceMetadata(
-        resource=issuer,
+        resource=AnyHttpUrl(mcp_resource_url(request=request)),
         authorization_servers=[issuer],
         scopes_supported=["read"],
         resource_name="Agnes",
@@ -315,6 +362,12 @@ def _mcp_oauth_discovery_routes() -> list:
     documents are derived from the request host when ``AGNES_BASE_URL`` /
     ``SERVER_URL`` are unset, so production behind a TLS proxy advertises the
     public connector URL without requiring a separate env var.
+
+    When a ``DOMAIN_ALIAS`` host is configured and dialled, the
+    protected-resource document's ``resource`` follows THAT host instead
+    (see ``_oauth_metadata_for_request`` / ``mcp_resource_url``); the AS
+    document — issuer and every endpoint below — stays on the canonical host
+    regardless of which hostname served the request.
 
     Because the authorization-server issuer carries a path component
     (``/api/mcp/http``), RFC 8414 §3 says a compliant client builds the
@@ -384,8 +437,7 @@ class _ServeStreamableAtMountRootMiddleware:
             # the mount prefix in root_path — compare the mount-relative part.
             root_path = scope.get("root_path", "")
             route_path = scope.get("path", "")
-            if route_path.startswith(root_path):
-                route_path = route_path[len(root_path) :]
+            route_path = route_path.removeprefix(root_path)
             if route_path in ("", "/"):
                 new_path = f"{root_path}/mcp"
                 scope = {**scope, "path": new_path, "raw_path": new_path.encode()}
@@ -427,25 +479,46 @@ def mount_root_route(streamable_app: ASGIApp, mount_path: str = "/api/mcp/http")
 
 
 class _FixMcpOAuthResourceMetadataMiddleware:
-    """Rewrite ``WWW-Authenticate`` resource_metadata for proxied deployments.
+    """Rewrite ``WWW-Authenticate`` resource_metadata for the dialled host.
 
-    The MCP SDK pins ``resource_metadata`` at app-build time from
-    ``AuthSettings.issuer_url``. When neither ``AGNES_BASE_URL`` nor
-    ``SERVER_URL`` is set, that defaults to ``http://localhost:8000`` even
-    though clients reach us at the public host. Derive the correct URL from
-    the incoming ASGI scope instead.
+    Two independent jobs share this one rewrite site, since both need the
+    same string surgery on the same header:
+
+    1. Unpinned proxy fix (original): the MCP SDK pins ``resource_metadata``
+       at app-build time from ``AuthSettings.issuer_url``. When neither
+       ``AGNES_BASE_URL`` nor ``SERVER_URL`` is set, that defaults to
+       ``http://localhost:8000`` even though clients reach us at the public
+       host — so when unpinned, derive the URL from the incoming ASGI scope.
+    2. Alias-aware challenge (domain move): when pinned AND the request was
+       dialled at the configured ``DOMAIN_ALIAS`` host, the challenge must
+       point at THAT host's protected-resource document — a client
+       configured with the legacy hostname must not be handed a
+       ``resource_metadata`` URL for a host it never asked about.
+
+    Any other case (pinned + canonical host, or pinned + an unrecognized
+    host) passes through untouched — the SDK's own pinned-issuer value is
+    already correct there.
     """
 
     def __init__(self, app: ASGIApp):
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or pinned_public_base_url() is not None:
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
         request = Request(scope)
-        correct_metadata_url = f"{public_base_url(request=request)}/.well-known/oauth-protected-resource/api/mcp/http"
+        origin: str | None
+        if pinned_public_base_url() is None:
+            origin = public_base_url(request=request)
+        else:
+            origin = alias_public_base_url(request=request)
+        if origin is None:
+            await self.app(scope, receive, send)
+            return
+
+        correct_metadata_url = f"{origin}{_MCP_OAUTH_PROTECTED_RESOURCE_PATH}"
 
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
@@ -541,10 +614,23 @@ def _make_streamable_app() -> ASGIApp:
     # The MCP endpoint URL — clients paste this into their connector config.
     mcp_url = mcp_issuer_url()
 
+    legacy_hosts = alias_hosts()
+    if legacy_hosts:
+        logger.info(
+            "Streamable MCP: also serving the connector on legacy hostname(s) %s "
+            "(DOMAIN_ALIAS) — the OAuth issuer stays %s",
+            ", ".join(sorted(legacy_hosts)),
+            mcp_url,
+        )
+
     provider = AgnesMCPOAuthProvider()
 
     auth = AuthSettings(
         issuer_url=AnyHttpUrl(mcp_url),
+        # The RFC 8707 audience check lives in load_access_token (which maps
+        # every indicator this server serves onto this canonical URL and refuses
+        # the rest), not in the SDK: the locked SDK has none, and a newer one's
+        # exact-match check then holds for DOMAIN_ALIAS and indicator-less tokens.
         resource_server_url=AnyHttpUrl(mcp_url),
         client_registration_options=_oauth_client_registration_options(),
         revocation_options=_oauth_revocation_options(),
@@ -557,10 +643,13 @@ def _make_streamable_app() -> ASGIApp:
         # DNS-rebinding/Host-header protection is disabled deliberately: this is
         # a REMOTE connector reached through a TLS-terminating reverse proxy on a
         # fixed FQDN (operators set AGNES_BASE_URL to that host), and the proxy
-        # rewrites Host. The SDK's allowed-hosts check would otherwise reject the
-        # legitimate proxied Host. Every request is still OAuth-bearer-gated
-        # before reaching a tool, so a rebound origin gains nothing without a
-        # valid token. Mirrors the SSE server's stance in mcp_http.py.
+        # rewrites Host. A configured DOMAIN_ALIAS adds a second, equally
+        # legitimate hostname (Caddy proxies the MCP surface from there too — see
+        # the repo-root Caddyfile's alias site block). The SDK's allowed-hosts
+        # check would otherwise reject either proxied Host. Every request is
+        # still OAuth-bearer-gated before reaching a tool, so a rebound origin
+        # gains nothing without a valid token. Mirrors the SSE server's stance in
+        # mcp_http.py.
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
         auth=auth,
         auth_server_provider=provider,
@@ -606,7 +695,9 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
         return
     names: list[str] = []
     try:
-        names = register_passthrough_tools(mcp, caller_id_fn=_current_caller_id)
+        names = register_passthrough_tools(
+            mcp, caller_id_fn=_current_caller_id, caller_agent_fn=_current_caller_agent_id
+        )
         if names:
             logger.info("Streamable MCP: registered %d passthrough tools", len(names))
     except Exception:
@@ -616,7 +707,9 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
     # Pass the registered names so the filter's hide-set is fixed at install
     # time and a runtime grant-resolution error fails closed (see the helper).
     try:
-        install_grant_filtered_list_tools(mcp, caller_id_fn=_current_caller_id, passthrough_names=names)
+        install_grant_filtered_list_tools(
+            mcp, caller_id_fn=_current_caller_id, passthrough_names=names, caller_agent_fn=_current_caller_agent_id
+        )
     except Exception:
         logger.exception("Streamable MCP: grant-filtered tools/list install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool call,

@@ -34,13 +34,19 @@ Because the mismatch check runs first, by the time the write mode / guards
 below execute, `principal.agent` (resolved from the path `{id}` by
 `require_session_principal`) IS the calling agent — no separate "look up
 the claim's session" round-trip is needed.
+
+Agent-less sessions (spec 2026-09-15): `require_session_principal` now
+resolves a SOLO session with `agent_id IS NULL` to
+`principal.agent is None`. Such a conversation has no notebook, so this
+route answers `409 no_agent` — after the C2 mismatch check above, never
+before it, and before any `principal.agent[...]` dereference.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -49,7 +55,9 @@ from pydantic import BaseModel, field_validator
 from app.api.agent_sessions import SessionRuntimePrincipal, require_session_principal
 from app.auth.access import require_agent_profiles_enabled
 from app.chat.config import ChatConfig
-from src.repositories import agent_memories_repo, audit_repo
+from app.chat.turn_context import read_turn, started_no_later_than
+from src.audit_helpers import log_safe
+from src.repositories import agent_memories_repo
 
 logger = logging.getLogger(__name__)
 
@@ -90,26 +98,34 @@ def _audit(
     action: str,
     result: str,
     user_id: str,
-    agent_id: str,
+    agent_id: str | None,
     session_id: str,
-    extra: Dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     """Best-effort audit log for a memory-write call — success or deny.
 
-    Mirrors `app.api.broker`'s own deny-audit pattern (e.g.
-    `_require_scope`'s `broker_ticket_scope_mismatch` log): wrapped in
-    try/except so a logging failure is a gap in the audit trail, never a
-    reason to fail a legitimate write or to let a denied one appear to
-    succeed. The C2 `session_mismatch` deny in particular is a
+    Goes through `src.audit_helpers.log_safe`, the one place the
+    "a failed audit write never fails the request it describes" policy
+    lives. The C2 `session_mismatch` deny in particular is a
     prompt-injection signal worth a durable record — a broker-replayed
     request whose claimed calling session doesn't match the path it
     targeted.
+
+    `agent_id` is nullable: a denial on a SOLO agent-less session
+    (`principal.agent is None`, spec 2026-09-15) still gets an audit row,
+    with the field recorded as null rather than the row being dropped.
+
+    Wrapped in try/except even though `log_safe` itself already swallows
+    a broken `audit_repo()` write: this guards the same policy end-to-end
+    against a caller (or test) that replaces `log_safe` itself with
+    something that raises, so a broken audit path can never turn a
+    legitimate deny (e.g. `409 no_agent`) into a `500`.
     """
+    params: dict[str, Any] = {"agent_id": agent_id, "session_id": session_id}
+    if extra:
+        params.update(extra)
     try:
-        params: Dict[str, Any] = {"agent_id": agent_id, "session_id": session_id}
-        if extra:
-            params.update(extra)
-        audit_repo().log(user_id=user_id, action=action, params=params, result=result, client_kind="agent")
+        log_safe(user_id=user_id, action=action, params=params, result=result, client_kind="agent")
     except Exception:
         logger.exception("agent memory audit log failed (action=%s, result=%s)", action, result)
 
@@ -120,7 +136,7 @@ async def remember(
     body: RememberBody,
     request: Request,
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     # C2: the calling session (from a broker-minted chat JWT, if present)
     # must match the path id — see the module docstring. Absent a claim
     # (interactive owner token / agent PAT — neither is broker-routed), the
@@ -131,11 +147,32 @@ async def remember(
             action="agent.memory.write",
             result="denied:session_mismatch",
             user_id=principal.user["id"],
-            agent_id=principal.agent["id"],
+            agent_id=principal.agent["id"] if principal.agent is not None else None,
             session_id=session_id,
             extra={"calling_session_id": calling_session_id},
         )
         raise _err(403, "session_mismatch")
+
+    # Spec 2026-09-15: a SOLO agent-less session has no notebook to write
+    # into. Deliberately AFTER the C2 mismatch check — a broker-replayed
+    # request that targeted the wrong session must produce the injection
+    # signal, not a friendlier 409 that hides it — and BEFORE every
+    # `principal.agent[...]` dereference below.
+    if principal.agent is None:
+        _audit(
+            action="agent.memory.write",
+            result="denied:no_agent",
+            user_id=principal.user["id"],
+            agent_id=None,
+            session_id=session_id,
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "no_agent",
+                "hint": "this conversation runs without an agent profile; memories need one",
+            },
+        )
 
     agent = principal.agent
     mode = agent.get("memory_write_mode") or "propose"
@@ -167,7 +204,7 @@ async def remember(
     # steady-state growth, not a hard guarantee never to exceed the
     # configured limit by the number of requests racing at once.
     repo = agent_memories_repo()
-    since = datetime.now(timezone.utc) - timedelta(hours=1)
+    since = datetime.now(UTC) - timedelta(hours=1)
     if repo.count_recent(agent["id"], since) >= cfg.agent_memory_writes_per_hour:
         _audit(
             action="agent.memory.write",
@@ -200,6 +237,19 @@ async def remember(
 
     status = "active" if mode == "auto" else "pending"
     memory_id = str(uuid4())
+    # Memory provenance (design 2026-09-08 §3.5, finding B): fill the source
+    # turn/message from the session's live chat turn, but only a turn that
+    # is BOTH still open (``is_open()`` — closed, or a legacy record with no
+    # ``ended_at`` key to say either way, means "no", never "assume open")
+    # AND not newer than this write (``started_no_later_than``, the same
+    # rule the broker applies to a late completion, finding A). A write
+    # that happens outside any live turn — an owner note through the API, a
+    # curator job — must never borrow whatever stale or unrelated turn
+    # `read_turn` still has to return; no provenance is honest, a wrong one
+    # is not.
+    write_started_at = datetime.now(UTC)
+    turn = read_turn(session_id)
+    attribute_turn = turn is not None and turn.is_open() is True and started_no_later_than(turn, write_started_at)
     repo.create(
         id=memory_id,
         agent_id=agent["id"],
@@ -207,6 +257,8 @@ async def remember(
         content=body.content,
         source_session_id=session_id,
         status=status,
+        source_turn_id=turn.turn_id if attribute_turn else None,
+        source_message_id=turn.message_id if attribute_turn else None,
     )
     _audit(
         action="agent.memory.write",
@@ -215,6 +267,11 @@ async def remember(
         agent_id=agent["id"],
         session_id=session_id,
         # content length only — never the content itself.
-        extra={"memory_id": memory_id, "status": status, "content_length": len(body.content)},
+        extra={
+            "memory_id": memory_id,
+            "status": status,
+            "content_length": len(body.content),
+            "turn_id": turn.turn_id if attribute_turn else None,
+        },
     )
     return {"id": memory_id, "status": status}

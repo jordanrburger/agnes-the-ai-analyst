@@ -384,7 +384,7 @@ def download_attachment(
             detail={
                 "code": "attachment_table_server_only",
                 "hint": (
-                    "the catalogue table is marked server_only — its attachments "
+                    "the catalog table is marked server_only — its attachments "
                     "stay on the server just as its parquet does"
                 ),
             },
@@ -438,7 +438,7 @@ def download_attachment(
             status_code=503,
             detail={
                 "code": "catalogue_unavailable",
-                "hint": "the attachment catalogue could not be queried; retry",
+                "hint": "the attachment catalog could not be queried; retry",
             },
         ) from exc
     if not row_exists:
@@ -465,7 +465,7 @@ def download_attachment(
                 detail={
                     "code": "attachment_unreadable",
                     "hint": (
-                        "the catalogued attachment file exists but could not be "
+                        "the cataloged attachment file exists but could not be "
                         "opened (permissions or I/O); server-side misconfiguration — "
                         "see server logs"
                     ),
@@ -477,7 +477,7 @@ def download_attachment(
             detail={
                 "code": "attachment_not_stored",
                 "hint": (
-                    "the catalogue row exists but the server holds no bytes for it "
+                    "the catalog row exists but the server holds no bytes for it "
                     "(over-size skip, transform-time miss, or removed since); "
                     "fetch it from the upstream system directly"
                 ),

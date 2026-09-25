@@ -22,9 +22,12 @@ the artifacts repo factory. No real sandbox, no real engine, no sockets.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
-from datetime import datetime, timezone
+import re
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -55,32 +58,54 @@ OTHER = {"id": "user_other", "email": "other@test.com", "is_admin": False}
 
 
 class _FakeEntry:
-    def __init__(self, name: str, is_dir: bool = False) -> None:
+    def __init__(
+        self, name: str, is_dir: bool = False, size: int | None = None, mtime: int | None = None
+    ) -> None:
         self.name = name
         self.type = "DIR" if is_dir else "FILE"
+        #: The sidecar reports a size AND an mtime on every listing entry (both
+        #: free from the tar header); the harvest needs both to skip re-reading
+        #: a large unchanged file — mirrored here so this fake behaves like the
+        #: provider it stands in for.
+        self.size = size
+        self.mtime = mtime
 
 
 class _FakeFiles:
     """The sandbox file API surface the harvest consumes (``.list``/``.read``)."""
 
-    def __init__(self, outputs: dict[str, bytes] | None) -> None:
+    def __init__(self, outputs: dict[str, bytes] | None, *, mtime: float | None = None) -> None:
         self._outputs = dict(outputs) if outputs is not None else None
         self.list_calls: list[str] = []
         self.read_calls: list[str] = []
+        # A real listing carries an mtime per file; writing through `write`
+        # advances it, exactly as a rewrite inside the sandbox would.
+        base = mtime if mtime is not None else time.time() - 3600
+        self._mtimes: dict[str, float] = dict.fromkeys(self._outputs or {}, base)
 
     async def list(self, path: str) -> list[_FakeEntry]:
         self.list_calls.append(path)
         if self._outputs is None:
             raise FileNotFoundError(path)
-        return [_FakeEntry(name) for name in self._outputs]
+        return [
+            _FakeEntry(
+                name,
+                size=len(data),
+                # None, never 0: "this listing reports no mtime" and "the epoch"
+                # are different answers, and the harvest treats them differently.
+                mtime=int(self._mtimes[name]) if name in self._mtimes else None,
+            )
+            for name, data in self._outputs.items()
+        ]
 
-    async def read(self, path: str, format: str = "bytes") -> bytes:  # noqa: A002 - SDK kwarg name
+    async def read(self, path: str, format: str = "bytes") -> bytes:
         self.read_calls.append(path)
         return self._outputs[path.rsplit("/", 1)[-1]]  # type: ignore[index]
 
-    def write(self, name: str, data: bytes) -> None:
+    def write(self, name: str, data: bytes, *, mtime: float | None = None) -> None:
         assert self._outputs is not None
         self._outputs[name] = data
+        self._mtimes[name] = mtime if mtime is not None else time.time() + 1
 
 
 class _FakeStore:
@@ -121,7 +146,7 @@ class _FakeArtifactsRepo:
             "size_bytes": size_bytes,
             "content_type": content_type,
             "md5": md5,
-            "created_at": datetime.now(timezone.utc),
+            "created_at": datetime.now(UTC),
         }
 
     def get(self, id):
@@ -198,8 +223,8 @@ def _seat_live(mgr: ChatManager, chat_id: str, email: str, sink, files: _FakeFil
         user_email=email,
         state=SessionState.ACTIVE,
         handle=handle,
-        started_at=datetime.now(timezone.utc),
-        last_activity=datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
+        last_activity=datetime.now(UTC),
         surface=Surface.WEB.value,
         sinks=[SinkEntry(participant_email=email, sink=sink)],
     )
@@ -253,9 +278,14 @@ def test_budget_counts_what_earlier_turns_already_harvested(fake_repo: _FakeArti
     assert chat_session_budget(CHAT_ID) == (CHAT_ARTIFACT_MAX_BYTES - 1024, CHAT_ARTIFACT_MAX_FILES - 1)
 
 
-def test_budget_exhausted_stops_harvesting_and_says_so(
+def test_a_session_at_its_file_cap_keeps_a_budget_for_rewrites(
     fake_repo: _FakeArtifactsRepo, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Devin review round 9: at the cap the budget used to be `None`, which
+    stopped the harvest before it could tell a NEW file from a rewrite of one
+    the session already has — so the deliverable the user was still correcting
+    stayed stale forever. The budget survives with zero room for new names;
+    the refusal happens per file, by name, inside the harvest."""
     from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_FILES, chat_session_budget
 
     for i in range(CHAT_ARTIFACT_MAX_FILES):
@@ -270,8 +300,11 @@ def test_budget_exhausted_stops_harvesting_and_says_so(
             content_type=None,
             md5="m",
         )
-    with caplog.at_level(logging.WARNING, logger="app.chat.artifact_harvest"):
-        assert chat_session_budget(CHAT_ID) is None
+    with caplog.at_level(logging.INFO, logger="app.chat.artifact_harvest"):
+        budget = chat_session_budget(CHAT_ID)
+    assert budget is not None, "a session at its cap must still be able to replace what it has"
+    _remaining_bytes, remaining_files = budget
+    assert remaining_files == 0, "no room for a NEW file"
     assert any("cap" in r.message.lower() for r in caplog.records), caplog.text
     # Never eviction: everything harvested earlier is still there.
     assert len(fake_repo.list_for_session(CHAT_ID)) == CHAT_ARTIFACT_MAX_FILES
@@ -299,22 +332,32 @@ def test_turn_end_harvests_the_outputs_dir(
 
         rows = fake_repo.list_for_session(session.id)
         assert [r["filename"] for r in rows] == ["report.docx"]
-        assert fake_store.objects[f"agent-artifacts/{session.id}/report.docx"][0] == b"deliverable bytes"
+        key = f"agent-artifacts/{session.id}/{hashlib.md5(b'deliverable bytes').hexdigest()}/report.docx"
+        assert fake_store.objects[key][0] == b"deliverable bytes"
 
     asyncio.run(_run())
 
 
-def test_unchanged_outputs_are_not_re_read_on_the_next_turn(
+def test_a_large_unchanged_output_is_not_re_read_on_the_next_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:
-    """Harvesting every turn is only affordable if an unchanged file costs one
-    directory listing, never a re-read + re-upload of its bytes."""
+    """Harvesting every turn is only affordable if a big unchanged file costs
+    one directory listing, never a re-read + re-upload of its bytes.
+
+    Narrowed from "no unchanged file is ever re-read" (Devin review round 6):
+    a file that is skipped unread can never be noticed when the agent rewrites
+    it in place, so the free pass now applies only above
+    `_CHEAP_REREAD_BYTES`, where the size the listing reports is the evidence.
+    Small files are re-read and hashed — see the test below."""
     _stub_owner_lookup(monkeypatch)
 
     async def _run() -> None:
+        from app.chat.artifact_harvest import _CHEAP_REREAD_BYTES
+
         mgr = _make_manager(tmp_path)
         session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
-        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        big = b"x" * (_CHEAP_REREAD_BYTES + 1)
+        files = _FakeFiles({"report.docx": big})
         live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
 
         await mgr._harvest_turn_artifacts(live)
@@ -330,6 +373,379 @@ def test_unchanged_outputs_are_not_re_read_on_the_next_turn(
         await mgr._harvest_turn_artifacts(live)
         assert {r["filename"] for r in fake_repo.list_for_session(session.id)} == {"report.docx", "chart.png"}
         assert len(files.read_calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_a_large_same_size_rewrite_is_still_harvested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 7: the cheap skip used to key on size alone, so a
+    rewrite of a LARGE file that preserved its length was never read again and
+    the download served the first version forever. Size is not identity — the
+    mtime is what says the file was touched, and both must look unchanged
+    before the bytes are trusted."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        from app.chat.artifact_harvest import _CHEAP_REREAD_BYTES
+
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        size = _CHEAP_REREAD_BYTES + 64
+        files = _FakeFiles({"report.csv": b"a" * size})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        await mgr._harvest_turn_artifacts(live)
+        assert len(files.read_calls) == 1
+
+        # Same length, different bytes, touched — as an in-place rewrite is.
+        files.write("report.csv", b"b" * size)
+        await mgr._harvest_turn_artifacts(live)
+
+        rows = fake_repo.list_for_session(session.id)
+        assert len(rows) == 2, "the same-size rewrite was skipped — the download would stay stale"
+        keys = [r["object_key"] for r in rows]
+        assert fake_store.objects[keys[-1]][0] == b"b" * size
+        assert fake_store.objects[keys[0]][0] == b"a" * size
+
+        # Untouched since: the cheap skip applies again and nothing is re-read.
+        # The mtime is set back deliberately — a file nobody has touched since
+        # the last harvest is exactly what that looks like a minute later, and
+        # `_MTIME_SKEW_S` means a just-written file stays "touched" for a few
+        # seconds on purpose.
+        files._mtimes["report.csv"] = time.time() - 60
+        reads = len(files.read_calls)
+        await mgr._harvest_turn_artifacts(live)
+        assert len(files.read_calls) == reads, "an untouched large file was re-read"
+        assert len(fake_repo.list_for_session(session.id)) == 2
+
+    asyncio.run(_run())
+
+
+def test_a_listing_without_an_mtime_reads_every_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The cheap skip needs BOTH halves of the change token. A backend whose
+    listing reports no mtime (the engine adapter) therefore reads and hashes
+    every file, however large — correctness over a free listing, and the cost
+    is written down in `harvest_session_artifacts`'s docstring."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        from app.chat.artifact_harvest import _CHEAP_REREAD_BYTES
+
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"a" * (_CHEAP_REREAD_BYTES + 64)})
+        files._mtimes = {}  # a listing that carries no mtime at all
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        await mgr._harvest_turn_artifacts(live)
+        await mgr._harvest_turn_artifacts(live)
+
+        assert len(files.read_calls) == 2, "a file with no mtime must be re-read, not trusted"
+        assert len(fake_repo.list_for_session(session.id)) == 1, "unchanged bytes must not add a row"
+
+    asyncio.run(_run())
+
+
+def test_delete_waits_for_an_in_flight_turn_end_harvest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 6: deleting right after `done` could overlap the
+    background turn-end harvest with the delete's own — duplicate rows, or a
+    teardown that truncates the background read. `quiesce_harvests` joins the
+    in-flight one and closes the session to new ones before teardown.
+
+    Gated, not slept on: the harvest is parked inside its file read while the
+    delete path runs."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"deliverable"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        gate = asyncio.Event()
+        entered = asyncio.Event()
+        real_read = files.read
+
+        async def _gated_read(path: str, format: str = "bytes") -> bytes:
+            entered.set()
+            await gate.wait()
+            return await real_read(path, format)
+
+        files.read = _gated_read  # type: ignore[method-assign]
+
+        mgr._schedule_artifact_harvest(live)  # the turn-end harvest, now parked
+        task = mgr._harvest_tasks[session.id]
+        await asyncio.wait_for(entered.wait(), timeout=5)
+
+        quiesce = asyncio.create_task(mgr.quiesce_harvests(session.id))
+        await asyncio.sleep(0.05)
+        assert not quiesce.done(), "the delete path did not wait for the in-flight harvest"
+
+        gate.set()
+        await quiesce
+        assert task.done()
+
+        # And the session is closed to further turn-end harvests, so a `done`
+        # frame landing before `kill()` cannot start one under the teardown.
+        mgr._schedule_artifact_harvest(live)
+        assert session.id not in mgr._harvest_tasks or mgr._harvest_tasks[session.id] is task
+
+        # The delete's own harvest still runs, and adds nothing new.
+        rows_before = len(fake_repo.list_for_session(session.id))
+        await mgr.harvest_session_now(session.id)
+        assert len(fake_repo.list_for_session(session.id)) == rows_before == 1
+
+    asyncio.run(_run())
+
+
+def test_shutdown_waits_for_in_flight_harvests_instead_of_tearing_down_under_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 6: `_harvest_tasks` sat outside the shutdown drain,
+    so a harvest could still be uploading — with its row not yet written —
+    while the process tore its storage down. The drain waits for them."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"deliverable"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        gate = asyncio.Event()
+        entered = asyncio.Event()
+        real_read = files.read
+
+        async def _gated_read(path: str, format: str = "bytes") -> bytes:
+            entered.set()
+            await gate.wait()
+            return await real_read(path, format)
+
+        files.read = _gated_read  # type: ignore[method-assign]
+        mgr._schedule_artifact_harvest(live)
+        task = mgr._harvest_tasks[session.id]
+        await asyncio.wait_for(entered.wait(), timeout=5)
+
+        drain = asyncio.create_task(mgr.shutdown())
+        await asyncio.sleep(0.05)
+        assert not drain.done(), "shutdown did not wait for the in-flight harvest"
+
+        gate.set()
+        await drain
+        assert task.done() and not task.cancelled()
+        assert len(fake_repo.list_for_session(session.id)) == 1, "the harvest's row never landed"
+
+    asyncio.run(_run())
+
+
+def test_correcting_one_deliverable_does_not_exhaust_the_session_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 8: every corrected version added a row and every row
+    counted against the per-session cap, so a session that kept fixing ONE
+    report ran out after `CHAT_ARTIFACT_MAX_FILES` corrections and silently
+    stopped harvesting the very file it was working on. Only the newest
+    version of each filename counts now."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_FILES, chat_session_budget
+
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"v0"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        # More corrections than the cap has slots, one file throughout.
+        versions = CHAT_ARTIFACT_MAX_FILES + 5
+        for i in range(versions):
+            files.write("report.csv", f"version {i}".encode())
+            await mgr._harvest_turn_artifacts(live)
+
+        rows = fake_repo.list_for_session(session.id)
+        assert len(rows) == versions, "each correction should be its own version"
+        assert {r["filename"] for r in rows} == {"report.csv"}
+
+        budget = chat_session_budget(session.id)
+        assert budget is not None, "one file's history exhausted a cap counted in FILES"
+        _remaining_bytes, remaining_files = budget
+        assert remaining_files == CHAT_ARTIFACT_MAX_FILES - 1, "only the live version should count"
+
+        # And the newest correction is the one a download would serve.
+        newest = max(rows, key=lambda r: r["created_at"])
+        assert fake_store.objects[newest["object_key"]][0] == f"version {versions - 1}".encode()
+
+    asyncio.run(_run())
+
+
+def test_the_history_cap_still_stops_an_endlessly_rewritten_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Counting live versions only must not become an unbounded store: the
+    whole history is still bounded, just more loosely."""
+    _stub_owner_lookup(monkeypatch)
+
+    from app.chat.artifact_harvest import (
+        _HISTORY_CAP_MULTIPLIER,
+        CHAT_ARTIFACT_MAX_FILES,
+        chat_session_budget,
+    )
+
+    session_id = "chat_history_cap"
+    for i in range(CHAT_ARTIFACT_MAX_FILES * _HISTORY_CAP_MULTIPLIER):
+        fake_repo.create(
+            id=f"art-{i}",
+            session_id=session_id,
+            agent_id=None,
+            owner_user_id=OWNER["id"],
+            filename="report.csv",
+            object_key=f"agent-artifacts/{session_id}/{i}/report.csv",
+            size_bytes=1,
+            content_type="text/csv",
+            md5=f"m{i}",
+        )
+
+    assert chat_session_budget(session_id) is None, "the history cap never fired"
+
+
+def test_a_turn_finishing_mid_shutdown_does_not_start_a_new_harvest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 8: the drain closed only the sessions that HAD a
+    harvest running when it started. A session still answering at that moment
+    has none — so its `done` a moment later passed the check and started a
+    harvest against a sandbox the drain was already tearing down.
+
+    Every live session is closed up front now. The `done` still arrives; it
+    simply harvests nothing."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"deliverable"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        # No harvest in flight: this session is mid-answer when shutdown starts.
+        assert session.id not in mgr._harvest_tasks
+
+        await mgr.shutdown()
+
+        # The turn's `done` lands during/after the drain.
+        mgr._schedule_artifact_harvest(live)
+        assert session.id not in mgr._harvest_tasks, "a harvest started against a session the drain tore down"
+        assert files.read_calls == [], "the sandbox was read after shutdown began"
+
+    asyncio.run(_run())
+
+
+def test_shutdown_settles_a_harvest_scheduled_by_the_one_it_was_waiting_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Settling is a loop, not one pass: the harvest the drain waits for can
+    itself have a deferred re-run queued behind it, and that re-run must not
+    outlive the drain."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"deliverable"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        gate = asyncio.Event()
+        entered = asyncio.Event()
+        real_read = files.read
+
+        async def _gated_read(path: str, format: str = "bytes") -> bytes:
+            entered.set()
+            await gate.wait()
+            return await real_read(path, format)
+
+        files.read = _gated_read  # type: ignore[method-assign]
+        mgr._schedule_artifact_harvest(live)
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        # A second turn ends while that harvest is parked: a re-run is queued.
+        mgr._schedule_artifact_harvest(live)
+        assert session.id in mgr._harvest_rerun
+
+        drain = asyncio.create_task(mgr.shutdown())
+        await asyncio.sleep(0.05)
+        gate.set()
+        await drain
+
+        assert not mgr._harvest_rerun, "a deferred re-run survived the drain"
+        assert all(t.done() for t in mgr._harvest_tasks.values())
+
+    asyncio.run(_run())
+
+
+def test_shutdown_cancels_a_harvest_that_outlives_the_drain_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The wait is bounded by the same budget as the rest of the drain: a
+    harvest that will not finish must not hold the lifespan open until the
+    container SIGKILLs it, which would drain nothing at all."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"deliverable"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        never = asyncio.Event()
+
+        async def _wedged_read(path: str, format: str = "bytes") -> bytes:
+            await never.wait()
+            raise AssertionError("unreachable")
+
+        files.read = _wedged_read  # type: ignore[method-assign]
+        mgr._schedule_artifact_harvest(live)
+        task = mgr._harvest_tasks[session.id]
+
+        await mgr.shutdown(budget_s=0.1)
+
+        assert task.done(), "the wedged harvest was left running past the drain"
+
+    asyncio.run(_run())
+
+
+def test_a_rewritten_output_reaches_the_listing_as_a_new_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 6: a later turn overwriting a deliverable used to be
+    skipped by name before its bytes were read, so every download served the
+    first version forever. Same length on purpose — the size alone cannot tell
+    these apart, which is why a small file is hashed rather than trusted."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"draft.."})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        await mgr._harvest_turn_artifacts(live)
+        files.write("report.csv", b"final!!")  # same length, different bytes
+        await mgr._harvest_turn_artifacts(live)
+
+        rows = fake_repo.list_for_session(session.id)
+        assert [r["filename"] for r in rows] == ["report.csv", "report.csv"]
+        keys = [r["object_key"] for r in rows]
+        assert keys[0] != keys[1], "the new version overwrote the old one's bytes"
+        assert fake_store.objects[keys[-1]][0] == b"final!!"
+        assert fake_store.objects[keys[0]][0] == b"draft.."
+
+        # Nothing changed since: no third row.
+        await mgr._harvest_turn_artifacts(live)
+        assert len(fake_repo.list_for_session(session.id)) == 2
 
     asyncio.run(_run())
 
@@ -577,7 +993,8 @@ def test_an_engine_backed_session_harvests_through_the_adapter(
 
         rows = fake_repo.list_for_session(session.id)
         assert [r["filename"] for r in rows] == ["deck.pptx"]
-        assert fake_store.objects[f"agent-artifacts/{session.id}/deck.pptx"][0] == b"deck"
+        key = f"agent-artifacts/{session.id}/{hashlib.md5(b'deck').hexdigest()}/deck.pptx"
+        assert fake_store.objects[key][0] == b"deck"
 
     asyncio.run(_run())
 
@@ -598,7 +1015,14 @@ class _FakeChatRepo:
         email = self._sessions.get(chat_id)
         if email is None:
             return None
-        return SimpleNamespace(id=chat_id, user_email=email)
+        # These sessions model a conversation that already ran a turn (that
+        # is the whole point of this module: harvesting artifacts a turn
+        # produced), so ``sandbox_id`` is set even where the engine handler
+        # below then answers 404/unreachable for it — that models the
+        # sandbox having existed and since gone away, not a chat the engine
+        # has never heard of. The no-sandbox-yet gate itself is unit-tested
+        # in tests/test_chat_session_files.py.
+        return SimpleNamespace(id=chat_id, user_email=email, sandbox_id=f"kai-engine:{chat_id}")
 
 
 def _files_app(
@@ -786,3 +1210,592 @@ def test_a_harvested_file_previews_after_the_sandbox_is_gone(tmp_path: Path, mon
     body = client.get(f"/api/chat/sessions/{CHAT_ID}/files/preview", params={"path": "outputs/notes.md"}).json()
     assert body["kind"] == "text"
     assert "heading" in body["text"]
+
+
+# ---------------------------------------------------------------------------
+# `harvest_session_now` — the ONE helper both the turn end and
+# `DELETE /api/v1/sessions/{id}` run (spec 2026-09-15)
+# ---------------------------------------------------------------------------
+
+
+def _stub_owner_lookup_by_email(monkeypatch: pytest.MonkeyPatch, table: dict[str, str | None]) -> None:
+    """`users_repo().get_by_email` over an explicit email -> user_id table, so
+    a test can prove WHICH email the harvest attributed to."""
+    import app.chat.manager as mgr_mod
+
+    def _get_by_email(email: str):
+        if email not in table:
+            return None
+        user_id = table[email]
+        return {"id": user_id} if user_id else None
+
+    monkeypatch.setattr(mgr_mod, "users_repo", lambda: SimpleNamespace(get_by_email=_get_by_email))
+
+
+def test_harvest_session_now_attributes_to_the_session_creator_not_the_live_email(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Alice owns the agent, Bob created the session: the files are Bob's.
+    Attribution comes from the SESSION row, never from whoever is live or
+    whoever is deleting."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"], OTHER["email"]: OTHER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OTHER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        # Seat the live entry under a DIFFERENT email than the session's
+        # creator — the exact skew the old `live.user_email` attribution got
+        # wrong.
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped is None
+        assert summary.owner_user_id == OTHER["id"]
+        assert summary.agent_id is None
+        assert [a["filename"] for a in summary.artifacts] == ["report.docx"]
+        assert [r["owner_user_id"] for r in fake_repo.list_for_session(session.id)] == [OTHER["id"]]
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_carries_the_sessions_agent_id_when_there_is_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.API, agent_id="agent-7")
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"a.txt": b"x"}))
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.agent_id == "agent-7"
+        assert [r["agent_id"] for r in fake_repo.list_for_session(session.id)] == ["agent-7"]
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_skips_when_the_creator_has_no_user_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Never fall back to some other identity: no row, no harvest."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: None})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"bytes"})
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "no_user_row"
+        assert summary.artifacts == []
+        assert fake_repo.list_for_session(session.id) == []
+        assert files.list_calls == []
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_checks_the_object_store_before_reading_the_session_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """An instance with no object store configured must spend no DB read
+    per turn — the check runs BEFORE `self._repo.get_session`, so `agent_id`
+    on the skip summary is `None` (the session row was never read)."""
+    import app.chat.artifact_harvest as ah
+
+    monkeypatch.setattr(ah, "object_store", lambda: None)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+
+        def _tripwire(session_id: str):
+            raise AssertionError("get_session must not be called when there is no object store")
+
+        monkeypatch.setattr(mgr._repo, "get_session", _tripwire)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "no_object_store"
+        assert summary.agent_id is None
+        assert summary.owner_user_id is None
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_skips_a_session_that_is_not_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Already torn down / never spawned a sandbox — a no-op, never a raise."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "not_live"
+        assert summary.artifacts == []
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_on_a_session_at_its_cap_takes_rewrites_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """At the cap a NEW file is refused — by name, before its bytes are read —
+    while a rewrite of a file the session already has is still harvested
+    (Devin review round 9). Nothing already stored is touched either way."""
+    from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_FILES
+
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        for i in range(CHAT_ARTIFACT_MAX_FILES):
+            fake_repo.create(
+                id=f"old{i}",
+                session_id=session.id,
+                agent_id=None,
+                owner_user_id=OWNER["id"],
+                filename=f"old{i}.txt",
+                object_key=f"agent-artifacts/{session.id}/old{i}.txt",
+                size_bytes=1,
+                content_type="text/plain",
+                md5="d",
+            )
+        files = _FakeFiles({"new.txt": b"new"})
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped is None, "the harvest must run — it is what tells a rewrite from a new file"
+        assert summary.artifacts == [], "a NEW file at the cap is still refused"
+        assert files.read_calls == [], "and refused by name, before its bytes are read"
+        assert len(fake_repo.list_for_session(session.id)) == CHAT_ARTIFACT_MAX_FILES
+
+        # The file the user is still correcting IS harvested, and the live set
+        # does not grow: old0.txt replaces its own earlier version.
+        files.write("old0.txt", b"corrected")
+        summary2 = await mgr.harvest_session_now(session.id)
+        assert [a["filename"] for a in summary2.artifacts] == ["old0.txt"]
+        rows = fake_repo.list_for_session(session.id)
+        assert len(rows) == CHAT_ARTIFACT_MAX_FILES + 1, "the superseded version is kept, not evicted"
+        assert len({r["filename"] for r in rows}) == CHAT_ARTIFACT_MAX_FILES, "the LIVE set did not grow"
+
+    asyncio.run(_run())
+
+
+def test_the_budget_never_exceeds_what_the_history_ceiling_can_absorb(
+    fake_repo: _FakeArtifactsRepo,
+) -> None:
+    """Devin review round 9: the live remainder says what a session may HOLD,
+    the history ceiling what it may have written in total. Handing out the
+    live remainder unclamped let one harvest near the ceiling overshoot it by
+    a whole budget before the next call noticed."""
+    from app.chat.artifact_harvest import (
+        _HISTORY_CAP_MULTIPLIER,
+        CHAT_ARTIFACT_MAX_FILES,
+        chat_session_budget,
+    )
+
+    # One row short of the history ceiling, with plenty of LIVE room (every
+    # row is a version of the same file).
+    for i in range(CHAT_ARTIFACT_MAX_FILES * _HISTORY_CAP_MULTIPLIER - 1):
+        fake_repo.create(
+            id=f"v{i}",
+            session_id=CHAT_ID,
+            agent_id=None,
+            owner_user_id=OWNER["id"],
+            filename="report.csv",
+            object_key=f"agent-artifacts/{CHAT_ID}/{i}/report.csv",
+            size_bytes=1,
+            content_type="text/csv",
+            md5=f"m{i}",
+        )
+
+    budget = chat_session_budget(CHAT_ID)
+    assert budget is not None
+    _remaining_bytes, remaining_files = budget
+    assert remaining_files == 1, "the budget must not exceed the one row the history ceiling still allows"
+
+
+def test_live_versions_are_picked_by_the_repositorys_own_order(
+    fake_repo: _FakeArtifactsRepo,
+) -> None:
+    """One harvest writes several rows with the same `created_at`, so the
+    budget has to break ties the way the repository does — `(created_at, id)`
+    — or it disagrees with what a download serves."""
+    from datetime import UTC, datetime
+
+    from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_BYTES, CHAT_ARTIFACT_MAX_FILES, chat_session_budget
+
+    stamp = datetime(2026, 9, 19, 12, 0, 0, tzinfo=UTC)
+    for artifact_id, size in (("a-older", 10), ("b-newer", 4)):
+        fake_repo.create(
+            id=artifact_id,
+            session_id=CHAT_ID,
+            agent_id=None,
+            owner_user_id=OWNER["id"],
+            filename="report.csv",
+            object_key=f"agent-artifacts/{CHAT_ID}/{artifact_id}/report.csv",
+            size_bytes=size,
+            content_type="text/csv",
+            md5=artifact_id,
+        )
+        fake_repo.rows[artifact_id]["created_at"] = stamp  # same instant, as one harvest writes
+
+    remaining_bytes, remaining_files = chat_session_budget(CHAT_ID)  # type: ignore[misc]
+    assert remaining_files == CHAT_ARTIFACT_MAX_FILES - 1, "two versions of one file are ONE live file"
+    # `b-newer` sorts last on (created_at, id), so 4 bytes are live, not 10.
+    assert remaining_bytes == CHAT_ARTIFACT_MAX_BYTES - 4
+
+
+def test_the_history_ceiling_is_the_one_hard_stop_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """`at_cap` still exists as an outcome — it just means the version history
+    ceiling now, not "the live set is full" (round 9)."""
+    from app.chat.artifact_harvest import _HISTORY_CAP_MULTIPLIER, CHAT_ARTIFACT_MAX_FILES
+
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        for i in range(CHAT_ARTIFACT_MAX_FILES * _HISTORY_CAP_MULTIPLIER):
+            fake_repo.create(
+                id=f"v{i}",
+                session_id=session.id,
+                agent_id=None,
+                owner_user_id=OWNER["id"],
+                filename="report.csv",
+                object_key=f"agent-artifacts/{session.id}/{i}/report.csv",
+                size_bytes=1,
+                content_type="text/csv",
+                md5=f"m{i}",
+            )
+        files = _FakeFiles({"report.csv": b"one more correction"})
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "at_cap"
+        assert files.list_calls == [], "past the history ceiling nothing is even listed"
+
+    asyncio.run(_run())
+
+
+def test_a_smaller_rewrite_is_harvested_even_at_the_byte_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """A replacement is charged the DIFFERENCE against the version it
+    supersedes, so a rewrite that shrinks a file is harvestable with the byte
+    budget already spent."""
+    from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_BYTES
+
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        fake_repo.create(
+            id="big",
+            session_id=session.id,
+            agent_id=None,
+            owner_user_id=OWNER["id"],
+            filename="report.csv",
+            object_key=f"agent-artifacts/{session.id}/big/report.csv",
+            size_bytes=CHAT_ARTIFACT_MAX_BYTES,
+            content_type="text/csv",
+            md5="big",
+        )
+        files = _FakeFiles({"report.csv": b"trimmed"})
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert [a["filename"] for a in summary.artifacts] == ["report.csv"], (
+            "a rewrite that shrinks the file must fit — it frees more than it spends"
+        )
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_uses_the_engine_adapter_for_a_handle_without_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Under `provider: kai-agent` the live handle has no `.files` at all —
+    the shared helper must go through `EngineFilesHandle`, which is precisely
+    what the old DELETE-only harvest (reading `live.handle` directly) could
+    not do."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/sandbox/files"):
+            return httpx.Response(
+                200,
+                json={"entries": [{"name": "deck.pptx", "path": "outputs/deck.pptx", "type": "file", "size": 4}]},
+            )
+        return httpx.Response(200, content=b"deck")
+
+    import app.chat.kai_engine_files as kef
+    from app.api import kai
+
+    monkeypatch.setattr(kai, "mint_engine_session_token", lambda email, chat_id: ("engine-jwt", 0))
+    real_cls = kef.EngineFilesHandle
+    monkeypatch.setattr(
+        kef,
+        "EngineFilesHandle",
+        lambda **kw: real_cls(**{**kw, "transport": httpx.MockTransport(handler)}),
+    )
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path, provider="kai-agent")
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), None)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped is None
+        assert [a["filename"] for a in summary.artifacts] == ["deck.pptx"]
+        key = f"agent-artifacts/{session.id}/{hashlib.md5(b'deck').hexdigest()}/deck.pptx"
+        assert fake_store.objects[key][0] == b"deck"
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_never_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """It hangs off a completed turn and off a delete — neither may become an
+    error because a harvest blew up."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"a.txt": b"x"}))
+
+        async def _explode(*args, **kwargs):
+            raise RuntimeError("store exploded")
+
+        import app.chat.artifact_harvest as ah
+
+        monkeypatch.setattr(ah, "harvest_session_artifacts", _explode)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "error"
+        assert summary.artifacts == []
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_survives_get_session_raising(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The DB call most likely to fail (an unreachable system DB) must not
+    escape `harvest_session_now` — this is what a DELETE route (Task 4) will
+    `await` before tearing the sandbox down, and an escaped exception there
+    would turn a delete into a 500."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"a.txt": b"x"}))
+
+        def _boom(session_id: str):
+            raise RuntimeError("system DB unreachable")
+
+        monkeypatch.setattr(mgr._repo, "get_session", _boom)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "error"
+        assert summary.artifacts == []
+        assert summary.agent_id is None
+        assert summary.owner_user_id is None
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_skip_reasons_are_all_in_the_closed_vocabulary() -> None:
+    """Every literal `_skip(...)` reason `harvest_session_now` can emit must
+    be in `HARVEST_SKIP_REASONS` — the reviewer's own check for the closed
+    vocabulary the module docstring promises."""
+    import inspect
+
+    from app.chat.artifact_harvest import HARVEST_SKIP_REASONS
+    from app.chat.manager import ChatManager
+
+    source = inspect.getsource(ChatManager._harvest_session_locked)
+    emitted = set(re.findall(r'_skip\(\s*"([a-z_]+)"', source))
+
+    assert emitted, "no _skip(...) calls found — did the method get renamed?"
+    assert emitted <= set(HARVEST_SKIP_REASONS), emitted - set(HARVEST_SKIP_REASONS)
+
+
+def test_turn_end_harvest_still_goes_through_the_shared_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """One code path, not two: the turn-end wrapper must delegate, so a fix in
+    the helper reaches both call sites."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"a.txt": b"x"}))
+
+        seen: list[str] = []
+        real = mgr.harvest_session_now
+
+        async def _spy(session_id: str):
+            seen.append(session_id)
+            return await real(session_id)
+
+        monkeypatch.setattr(mgr, "harvest_session_now", _spy)
+
+        await mgr._harvest_turn_artifacts(live)
+
+        assert seen == [session.id]
+        assert [r["filename"] for r in fake_repo.list_for_session(session.id)] == ["a.txt"]
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# PR #2487 review: cross-replica teardown, and two harvests racing each other
+# ---------------------------------------------------------------------------
+
+
+def test_a_forwarded_kill_harvests_on_the_owner_before_tearing_the_sandbox_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """A DELETE landing on a NON-owning replica harvests nothing there (no
+    local `LiveSession` — `not_live`) and only forwards a `control:kill`. The
+    OWNER must therefore harvest before it destroys the sandbox, or every
+    unharvested file in `outputs/` is lost with it."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"report.docx": b"deliverable"}))
+
+        killed: list[tuple[str, str]] = []
+
+        async def _spy_kill(chat_id: str, *, reason: str) -> None:
+            killed.append((chat_id, reason))
+            mgr._live.pop(chat_id, None)
+
+        monkeypatch.setattr(mgr, "kill", _spy_kill)
+
+        await mgr._remote_kill(session.id, reason="agent_api_delete")
+
+        # The row exists, which can only be true if the harvest ran while the
+        # session was still live — i.e. BEFORE the kill.
+        assert [a["filename"] for a in fake_repo.list_for_session(session.id)] == ["report.docx"]
+        assert killed == [(session.id, "agent_api_delete")]
+
+    asyncio.run(_run())
+
+
+def test_the_inbound_consumer_routes_a_control_kill_through_the_harvesting_path() -> None:
+    """The dispatch itself, not just the helper: a `control:kill` entry must
+    not reach the bare `kill()` that skips the harvest."""
+    import inspect
+
+    from app.chat.manager import ChatManager
+
+    source = inspect.getsource(ChatManager._inbound_consumer_loop)
+    assert "await self._remote_kill(chat_id" in source
+    assert "await self.kill(chat_id" not in source
+
+
+def test_two_concurrent_harvests_of_one_session_do_not_duplicate_artifact_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """A delete racing the turn-end harvest: both snapshot `outputs/` before
+    either writes its rows, so without a shared per-session gate each inserts
+    a row for the same file — a duplicate deliverable that also burns the
+    session's file budget."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    class _SlowFiles(_FakeFiles):
+        """Listing yields to the loop, so an ungated second caller reliably
+        gets inside before the first has written anything."""
+
+        async def list(self, path: str):
+            await asyncio.sleep(0.05)
+            return await super().list(path)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _SlowFiles({"report.docx": b"deliverable"}))
+
+        await asyncio.gather(
+            mgr.harvest_session_now(session.id),
+            mgr.harvest_session_now(session.id),
+        )
+
+        assert [a["filename"] for a in fake_repo.list_for_session(session.id)] == ["report.docx"]
+        # The gate registry is self-cleaning: no entry outlives its callers.
+        assert mgr._harvest_gates == {}
+
+    asyncio.run(_run())
+
+
+def test_a_headless_turn_harvest_racing_a_delete_does_not_duplicate_artifact_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The headless one-shot path harvests on its own (`app/chat/headless.py`
+    ::`_harvest_after_turn`, with its own `agent_api_artifact_*` caps and its
+    own explicit attribution) — the SAME `done` frame also fires the manager's
+    turn-end harvest, and a delete can land on top. All of them must queue
+    behind one per-session gate, or each lists `outputs/` before any has
+    written its rows and files the same deliverable twice."""
+    from app.chat.headless import _harvest_after_turn
+
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    class _SlowFiles(_FakeFiles):
+        async def list(self, path: str):
+            await asyncio.sleep(0.05)
+            return await super().list(path)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.API)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _SlowFiles({"report.csv": b"one,two"}))
+
+        await asyncio.gather(
+            _harvest_after_turn(mgr, session.id, None, OWNER["id"]),
+            mgr.harvest_session_now(session.id),
+        )
+
+        assert [a["filename"] for a in fake_repo.list_for_session(session.id)] == ["report.csv"]
+        assert mgr._harvest_gates == {}
+
+    asyncio.run(_run())
+
+
+def test_the_headless_harvest_holds_the_managers_gate() -> None:
+    """One entry point for the mutex, not a second private copy: the headless
+    harvest must reach it through `ChatManager.harvest_gate`."""
+    import inspect
+
+    from app.chat import headless
+
+    assert "harvest_gate" in inspect.getsource(headless._harvest_after_turn)
+    assert 'getattr(manager, "harvest_gate", None)' in inspect.getsource(headless._harvest_gate)

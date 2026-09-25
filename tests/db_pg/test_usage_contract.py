@@ -11,11 +11,10 @@ the repo's own write methods (upsert_summary / upsert_events).
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
-
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -34,6 +33,7 @@ def _make_duckdb_repo(tmp_path):
 
 def _make_pg_repo(pg_engine, monkeypatch):
     from pathlib import Path
+
     from alembic import command
     from alembic.config import Config
 
@@ -44,7 +44,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
     command.upgrade(cfg, "head")
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     engine = db_pg.get_engine()
@@ -78,6 +78,7 @@ def _seed_summary(
     *,
     session_file,
     username,
+    session_id=None,
     user_id=None,
     started_at,
     primary_model="claude-x",
@@ -90,22 +91,30 @@ def _seed_summary(
     mcp_calls=0,
     subagent_dispatches=0,
     user_messages=0,
+    distinct_tools=0,
+    active_seconds=10,
+    wall_seconds=20,
 ):
     repo.upsert_summary(
         {
             "session_file": session_file,
-            "session_id": session_file.rsplit("/", 1)[-1],
+            # The id the transcript's own turns carry. An exported chat file
+            # is named `chat-<that id>.jsonl`, which is the signature the
+            # surface filter tests — so a test that wants a chat export must
+            # pass the matching id, not inherit the filename.
+            "session_id": session_id or session_file.rsplit("/", 1)[-1].removesuffix(".jsonl"),
             "username": username,
             "user_id": user_id,
             "started_at": started_at,
             "ended_at": started_at,
-            "active_seconds": 10,
-            "wall_seconds": 20,
+            "active_seconds": active_seconds,
+            "wall_seconds": wall_seconds,
             "user_messages": user_messages,
             "tool_calls": tool_calls,
             "tool_errors": tool_errors,
             "mcp_calls": mcp_calls,
             "subagent_dispatches": subagent_dispatches,
+            "distinct_tools": distinct_tools,
             "primary_model": primary_model,
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
@@ -202,7 +211,7 @@ def test_upsert_summary_reprocessing_same_session_file_is_stable(usage_repo):
     correct — the scenario that used to force an ART index delete+insert
     on username/user_id/started_at every ~10 minutes."""
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(
         repo,
         session_file="reprocess/s1.jsonl",
@@ -236,7 +245,7 @@ def test_upsert_summary_backfills_late_resolved_identity(usage_repo):
     backfill). Removing those columns from the DO UPDATE SET would regress
     this (Devin review, PR #943), so it is locked in here on both engines."""
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # First pass: identity not yet resolvable.
     _seed_summary(
         repo,
@@ -267,7 +276,7 @@ def test_upsert_summary_backfills_late_resolved_identity(usage_repo):
 
 def test_count_events(usage_repo):
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     assert repo.count_events() == 0
     _seed_event(repo, event_id="e1", username="alice", session_file="alice/s1.jsonl", occurred_at=now)
     _seed_event(repo, event_id="e2", username="alice", session_file="alice/s1.jsonl", occurred_at=now)
@@ -276,7 +285,7 @@ def test_count_events(usage_repo):
 
 def test_reset_all_zeroes_tables_and_returns_counts(usage_repo):
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(repo, session_file="bob/s1.jsonl", username="bob", user_id="uid-bob", started_at=now)
     _seed_summary(repo, session_file="bob/s2.jsonl", username="bob", user_id="uid-bob", started_at=now)
     _seed_event(repo, event_id="r1", username="bob", session_file="bob/s1.jsonl", occurred_at=now)
@@ -306,7 +315,7 @@ def test_reset_all_clear_processors_clears_state_and_usage_together(usage_repo):
     SAME transaction as the usage tables (the reprocess_usage atomicity fix),
     scoped to the named processors only."""
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_event(repo, event_id="e1", username="bob", session_file="bob/s1.jsonl", occurred_at=now)
     _seed_processor_state(repo, "usage", "bob/s1.jsonl")
     _seed_processor_state(repo, "verification", "bob/s1.jsonl")  # must survive
@@ -328,7 +337,7 @@ def test_reset_all_without_clear_processors_omits_state_rows(usage_repo):
 
 def test_list_sessions_for_user_admin_filters_on_user_id_or_username(usage_repo):
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # Matches via user_id.
     _seed_summary(repo, session_file="u/s1.jsonl", username="legacyname", user_id="uid-1", started_at=now)
     # Matches via username.
@@ -361,7 +370,7 @@ def test_list_sessions_for_user_self_filters_on_user_id_only(usage_repo):
     a same-email row belonging to another account must not leak, and a row
     whose username was written under a different display value still shows."""
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(repo, session_file="d/s1.jsonl", username="dave@example.com", user_id="uid-x", started_at=now)
     # Same display email, DIFFERENT account — must NOT appear.
     _seed_summary(repo, session_file="d/s2.jsonl", username="dave@example.com", user_id="uid-other", started_at=now)
@@ -401,7 +410,7 @@ def test_get_session_summary_projects_the_token_counters_on_both_backends(usage_
     the same assertion, which is the point of this file.
     """
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(
         repo,
         session_file="tk/s1.jsonl",
@@ -434,7 +443,7 @@ def test_tool_call_totals_include_mcp_and_subagent_on_both_backends(usage_repo):
     total and the `tool_calls` sort key sum all three.
     """
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(
         repo,
         session_file="mc/s1.jsonl",
@@ -494,7 +503,7 @@ def test_sessions_listing_carries_the_token_counters_on_both_backends(usage_repo
     `_SESSION_COLS`, so a backend that lists the column but never selects it
     would render an empty token cell rather than fail."""
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(
         repo,
         session_file="tk/s2.jsonl",
@@ -523,7 +532,7 @@ def test_sessions_listing_carries_the_token_counters_on_both_backends(usage_repo
 
 def test_tokens_totals_and_by_model(usage_repo):
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(
         repo,
         session_file="t/s1.jsonl",
@@ -566,7 +575,7 @@ def test_tokens_totals_and_by_model(usage_repo):
 
 def test_tokens_top_sessions_orders_by_total(usage_repo):
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(
         repo,
         session_file="ts/small.jsonl",
@@ -596,7 +605,7 @@ def test_tokens_top_sessions_orders_by_total(usage_repo):
 
 def test_tokens_daily_series_window(usage_repo):
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(
         repo,
         session_file="ds/s1.jsonl",
@@ -618,7 +627,7 @@ def test_tokens_daily_series_filters_user_id_and_days(usage_repo):
     window) and a current other-user row must both be excluded, so the series
     reflects only the requested user's in-window totals."""
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(
         repo,
         session_file="ds/current.jsonl",
@@ -659,7 +668,7 @@ def test_self_reads_ignore_the_username_column(usage_repo):
     every one of them — otherwise the /me/activity panels would attribute
     another account's tokens to the caller."""
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(
         repo,
         session_file="mine/s1.jsonl",
@@ -693,7 +702,7 @@ def test_self_reads_drop_legacy_rows_without_user_id(usage_repo):
     NOT backfilled: they simply fall out of the caller's own views. They stay
     reachable through the admin variant, which also matches on ``username``."""
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_summary(
         repo,
         session_file="uid-judy/current.jsonl",
@@ -739,7 +748,7 @@ def test_delete_older_than_removes_only_events_before_cutoff(usage_repo):
     returned count is the number actually removed — on both backends (guards the
     dialect-specific interval arithmetic)."""
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_event(
         repo, event_id="old", username="alice", session_file="retention/old.jsonl", occurred_at=now - timedelta(days=40)
     )
@@ -866,7 +875,7 @@ def test_rebuild_rollups_daily_fact_identical_across_backends(usage_repo):
     """Same seed -> identical usage_marketplace_item_daily row on both engines."""
     repo, conn, backend = usage_repo
     _seed_curated_plugin(repo, conn, backend, "myplug")
-    today = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
     for i in range(3):
         _seed_full_event(
             repo,
@@ -912,7 +921,7 @@ def test_rebuild_rollups_stale_entity_removed_identically_across_backends(usage_
     repo, conn, backend = usage_repo
     _seed_curated_plugin(repo, conn, backend, "myplug")
     _seed_curated_plugin(repo, conn, backend, "otherplug", marketplace_id="mp2")
-    today = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
     _seed_full_event(
         repo,
         conn,
@@ -966,7 +975,7 @@ def test_rebuild_rollups_since_day_none_is_full_rebuild(usage_repo):
     fact table when since_day is omitted."""
     repo, conn, backend = usage_repo
     _seed_curated_plugin(repo, conn, backend, "myplug")
-    old_day = datetime.now(timezone.utc) - timedelta(days=20)
+    old_day = datetime.now(UTC) - timedelta(days=20)
     _seed_full_event(
         repo,
         conn,
@@ -997,7 +1006,7 @@ def test_rebuild_rollups_explicit_cutoff_is_incremental(usage_repo):
     cutoff is 'today'."""
     repo, conn, backend = usage_repo
     _seed_curated_plugin(repo, conn, backend, "myplug")
-    today = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
     old_day = today - timedelta(days=20)
     _seed_full_event(
         repo,
@@ -1022,7 +1031,7 @@ def test_rebuild_rollups_explicit_cutoff_is_incremental(usage_repo):
 def test_rebuild_rollups_force_30d_populates_window(usage_repo):
     repo, conn, backend = usage_repo
     _seed_curated_plugin(repo, conn, backend, "myplug")
-    today = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
     _seed_full_event(
         repo,
         conn,
@@ -1062,7 +1071,7 @@ def test_rebuild_rollups_30d_throttled_until_force(usage_repo):
     force_30d=True advances it."""
     repo, conn, backend = usage_repo
     _seed_curated_plugin(repo, conn, backend, "myplug")
-    today = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
     _seed_full_event(
         repo,
         conn,
@@ -1102,9 +1111,9 @@ def test_home_stats_identical_across_backends(usage_repo):
     """home_stats must return the same sessions/prompts/tokens/projects
     dict on DuckDB and Postgres."""
     repo, _, _ = usage_repo
-    since = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    after = datetime(2026, 6, 1, tzinfo=timezone.utc)
-    before = datetime(2025, 12, 1, tzinfo=timezone.utc)  # outside window
+    since = datetime(2026, 1, 1, tzinfo=UTC)
+    after = datetime(2026, 6, 1, tzinfo=UTC)
+    before = datetime(2025, 12, 1, tzinfo=UTC)  # outside window
 
     _seed_summary(
         repo,
@@ -1217,7 +1226,7 @@ def test_home_stats_identical_across_backends(usage_repo):
 
 def test_export_events_and_count_identical_across_backends(usage_repo):
     repo, _, _ = usage_repo
-    base = datetime(2026, 5, 10, 10, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 5, 10, 10, 0, tzinfo=UTC)
     for i in range(3):
         _seed_event(
             repo,
@@ -1250,7 +1259,7 @@ def test_export_events_and_count_identical_across_backends(usage_repo):
 
 def test_execute_readonly_select_identical_across_backends(usage_repo):
     repo, _, _ = usage_repo
-    base = datetime(2026, 5, 10, 10, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 5, 10, 10, 0, tzinfo=UTC)
     for i in range(2):
         _seed_event(
             repo,
@@ -1282,7 +1291,7 @@ def pg_repo_skewed_tz(pg_engine, monkeypatch):
     repo, _ = _make_pg_repo(pg_engine, monkeypatch)
     # UTC hour >= 12 -> UTC+14 is already tomorrow; else UTC-12 is yesterday.
     # (POSIX Etc/GMT signs are inverted: Etc/GMT-14 == UTC+14.)
-    tz = "Etc/GMT-14" if datetime.now(timezone.utc).hour >= 12 else "Etc/GMT+12"
+    tz = "Etc/GMT-14" if datetime.now(UTC).hour >= 12 else "Etc/GMT+12"
 
     def _set_tz(dbapi_conn, _record):
         cur = dbapi_conn.cursor()
@@ -1301,7 +1310,7 @@ def pg_repo_skewed_tz(pg_engine, monkeypatch):
 
 def test_pg_day_bucketing_is_utc_regardless_of_session_timezone(pg_repo_skewed_tz):
     repo = pg_repo_skewed_tz
-    utc_now = datetime.now(timezone.utc)
+    utc_now = datetime.now(UTC)
     utc_day = utc_now.date()
 
     # Sanity: the session clock really is on the other side of midnight.
@@ -1359,7 +1368,7 @@ def test_pg_day_bucketing_is_utc_regardless_of_session_timezone(pg_repo_skewed_t
 def test_upsert_summary_uploaded_at_first_arrival_wins(usage_repo):
     """PR-C contract: uploaded_at stamps at first ingest; re-processing the
     same session keeps the original arrival stamp (both backends)."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     repo, _, _ = usage_repo
     base = {
@@ -1367,11 +1376,11 @@ def test_upsert_summary_uploaded_at_first_arrival_wins(usage_repo):
         "session_id": "arr",
         "username": "arr@example.com",
         "user_id": "u-9",
-        "started_at": datetime.now(timezone.utc),
+        "started_at": datetime.now(UTC),
     }
     repo.upsert_summary(dict(base), processor_version=1)
     rows = repo.sessions_list(
-        {"since": datetime(2000, 1, 1, tzinfo=timezone.utc), "anchor": "uploaded"},
+        {"since": datetime(2000, 1, 1, tzinfo=UTC), "anchor": "uploaded"},
         sort_col="uploaded_at",
         direction="desc",
         limit=10,
@@ -1381,7 +1390,7 @@ def test_upsert_summary_uploaded_at_first_arrival_wins(usage_repo):
     assert first is not None
     repo.upsert_summary(dict(base), processor_version=2)
     rows = repo.sessions_list(
-        {"since": datetime(2000, 1, 1, tzinfo=timezone.utc), "anchor": "uploaded"},
+        {"since": datetime(2000, 1, 1, tzinfo=UTC), "anchor": "uploaded"},
         sort_col="uploaded_at",
         direction="desc",
         limit=10,
@@ -1394,10 +1403,10 @@ def test_upsert_summary_uploaded_at_first_arrival_wins(usage_repo):
 def test_session_file_basenames_since_windows_on_arrival(usage_repo):
     """PR-C: the reconciliation target — basenames of ingested summaries,
     windowed on COALESCE(uploaded_at, started_at). Both backends."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     repo, _, _ = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for sid, uploaded in (("new1", now), ("new2", now)):
         repo.upsert_summary(
             {
@@ -1502,10 +1511,10 @@ def _seed_registered_table(
 def test_query_telemetry_flags_unregistered_table_names(usage_repo):
     """A parsed name absent from table_registry must be marked, not silently
     presented as a real table. Both backends."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     repo, conn, backend = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_registered_table(repo, backend, conn, "orders")
     _seed_query_audit(
         repo,
@@ -1527,10 +1536,10 @@ def test_query_telemetry_flags_unregistered_table_names(usage_repo):
 def test_query_telemetry_counts_failures_per_table(usage_repo):
     """`failed` must be reported alongside `queries` so a name that never
     succeeded is distinguishable from real usage. Both backends."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     repo, conn, backend = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_query_audit(
         repo,
         backend,
@@ -1559,10 +1568,10 @@ def test_query_telemetry_ranks_by_successful_queries(usage_repo):
     every few minutes put a table that does not exist at the top of the
     ranking, above every table anyone actually queried.
     """
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     repo, conn, backend = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rows = [
         {"id": f"g{i}", "ts": now, "action": "query.local", "resource": "table:ghost", "result": "error.400"}
         for i in range(3)
@@ -1591,10 +1600,10 @@ def test_query_telemetry_keeps_same_named_tables_in_different_projects_distinct(
     """`proj_a.ds1.orders` and `proj_b.ds2.orders` are different tables. They
     must not share a row, and neither may inherit `registered` from an
     unrelated registry id that happens to be `orders`. Both backends."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     repo, conn, backend = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_registered_table(repo, backend, conn, "orders")
     _seed_query_audit(
         repo,
@@ -1640,10 +1649,10 @@ def test_query_telemetry_marks_a_registry_gated_bq_path_registered(usage_repo):
     """A direct `bq."dataset"."table"` reference only executes because the
     registry gate resolved it, so it must report as the registered table it
     reached — under the registry id, not the path. Both backends."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     repo, conn, backend = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_registered_table(
         repo,
         backend,
@@ -1702,7 +1711,7 @@ def test_query_telemetry_resolves_the_full_path_of_a_row_without_bq_fqn(usage_re
     spelling is therefore gated and executable, and must fold onto the registry
     id rather than showing up as a second, unregistered row. Both backends.
     Devin Review on this PR."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from connectors.bigquery.access import get_bq_access
 
@@ -1712,7 +1721,7 @@ def test_query_telemetry_resolves_the_full_path_of_a_row_without_bq_fqn(usage_re
     monkeypatch.setenv("BIGQUERY_PROJECT", "my-project-123")
     get_bq_access.cache_clear()
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_registered_table(
         repo,
         backend,
@@ -1758,10 +1767,10 @@ def test_query_telemetry_still_flags_a_genuinely_unregistered_qualified_path(usa
     """Resolution must not become a rubber stamp: a path no registry row owns
     stays flagged, and stays spelled the way the query wrote it. Both
     backends."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     repo, conn, backend = usage_repo
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed_registered_table(
         repo,
         backend,
@@ -1799,3 +1808,1112 @@ def test_query_telemetry_still_flags_a_genuinely_unregistered_qualified_path(usa
     assert by_id["ledger"]["registered"] is True
     assert by_id["other-project.finance.gl_entries"]["registered"] is False
     assert by_id["not_a_table"]["registered"] is False
+
+
+def test_tokens_by_model_for_users_groups_both_backends_the_same(usage_repo):
+    """The windowed by-model read added for the leaderboard's bulk pricing.
+
+    Both engines spell this query themselves, and the numbers it returns are
+    priced into a dollar figure an admin reads — so a split that groups
+    differently on one backend shows a different bill on that instance. Drives
+    both through one assertion: grouping, the user filter, the window, and the
+    POPULATION — which for a pricing read includes `<synthetic>` rows, empty
+    placeholders among them. `REAL_SESSION_PREDICATE` is the adoption reads'
+    convention, not this one; see the comments on the seeded rows below.
+    """
+    repo, _, _ = usage_repo
+    now = datetime.now(UTC)
+    old = now - timedelta(days=90)
+
+    # Two models for one user, one for another, one out of window, one for a
+    # user we do not ask about, and one synthetic row that must never price.
+    _seed_summary(
+        repo,
+        session_file="bm/a1.jsonl",
+        username="a",
+        user_id="u-a",
+        started_at=now,
+        primary_model="m1",
+        input_tokens=10,
+        output_tokens=1,
+    )
+    _seed_summary(
+        repo,
+        session_file="bm/a2.jsonl",
+        username="a",
+        user_id="u-a",
+        started_at=now,
+        primary_model="m1",
+        input_tokens=5,
+        output_tokens=0,
+    )
+    _seed_summary(
+        repo,
+        session_file="bm/a3.jsonl",
+        username="a",
+        user_id="u-a",
+        started_at=now,
+        primary_model="m2",
+        input_tokens=7,
+        output_tokens=2,
+    )
+    _seed_summary(
+        repo,
+        session_file="bm/b1.jsonl",
+        username="b",
+        user_id="u-b",
+        started_at=now,
+        primary_model="m1",
+        input_tokens=100,
+        output_tokens=0,
+    )
+    _seed_summary(
+        repo,
+        session_file="bm/a-old.jsonl",
+        username="a",
+        user_id="u-a",
+        started_at=old,
+        primary_model="m1",
+        input_tokens=999,
+        output_tokens=0,
+    )
+    _seed_summary(
+        repo,
+        session_file="bm/c1.jsonl",
+        username="c",
+        user_id="u-c",
+        started_at=now,
+        primary_model="m1",
+        input_tokens=555,
+        output_tokens=0,
+    )
+    # Two `<synthetic>` rows, and this read counts BOTH — which is the
+    # population contract, not an oversight. It is a PRICING read, and none
+    # of the four summary reads the per-user pricing path uses
+    # (`tokens_totals`, `tokens_by_model`, `tokens_daily_series`,
+    # `list_sessions_for_user_self`) applies `REAL_SESSION_PREDICATE`; the
+    # predicate belongs to the ADOPTION reads, which count activity. An
+    # earlier revision applied it here, and the leaderboard's cost column
+    # then dropped a token-bearing placeholder that the drill-down's cost
+    # still priced — the two surfaces disagreeing about one user's spend
+    # (Devin Review on #2520). The cross-surface guard is
+    # `tests/test_usage_surfaces_agree.py`.
+    _seed_summary(
+        repo,
+        session_file="bm/syn.jsonl",
+        username="a",
+        user_id="u-a",
+        started_at=now,
+        primary_model="<synthetic>",
+        input_tokens=777,
+        output_tokens=0,
+    )
+
+    # The EMPTY placeholder specifically — synthetic AND no tool calls AND no
+    # active time — the one shape `REAL_SESSION_PREDICATE` would have
+    # dropped. Seeded with a distinctive count so the assertion below proves
+    # which way this read goes on both backends rather than leaving it
+    # untested.
+    _seed_summary(
+        repo,
+        session_file="bm/syn-empty.jsonl",
+        username="a",
+        user_id="u-a",
+        started_at=now,
+        primary_model="<synthetic>",
+        input_tokens=424242,
+        output_tokens=0,
+        active_seconds=0,
+        wall_seconds=0,
+    )
+
+    rows = repo.tokens_by_model_for_users(now - timedelta(days=30), ["u-a", "u-b"])
+    got = {(r["user_id"], r["model"]): (r["input"], r["output"]) for r in rows}
+
+    assert got.get(("u-a", "m1")) == (15, 1), "two sessions on one model must fold into one row"
+    assert got.get(("u-a", "m2")) == (7, 2), "a second model is its own row — prices differ per model"
+    assert got.get(("u-b", "m1")) == (100, 0)
+    assert ("u-c", "m1") not in got, "a user outside the requested ids must not appear"
+    # Both synthetic rows, folded into the one `<synthetic>` group: the
+    # working one (777) and the empty placeholder (424242). A pricing read
+    # must see the same rows the per-user pricing path sees, or the
+    # leaderboard and the drill-down report different money for this user.
+    assert got.get(("u-a", "<synthetic>")) == (777 + 424242, 0), (
+        "this is a PRICING read, so its population must match the per-user "
+        "pricing path's — which applies no REAL_SESSION_PREDICATE. Dropping "
+        "the empty placeholder here is what made the two surfaces disagree "
+        "(Devin Review on #2520)."
+    )
+    assert 999 not in [i for i, _o in got.values()], "a session outside the window must not be counted"
+
+
+def test_tokens_by_model_for_users_is_empty_for_no_ids(usage_repo):
+    """An empty page must not turn into an unfiltered scan of the table."""
+    repo, _, _ = usage_repo
+    assert repo.tokens_by_model_for_users(datetime.now(UTC) - timedelta(days=30), []) == []
+
+
+def test_list_server_events_reads_back_what_emit_wrote(usage_repo):
+    repo, _raw, _backend = usage_repo
+    since = datetime.now(UTC) - timedelta(minutes=1)
+    repo.emit_server_event(
+        event_type="chat.next_action.accept", user_id="u1", username="a@x", props={"turn_id": "t1", "edited": False}
+    )
+    repo.emit_server_event(
+        event_type="chat.next_action.accept", user_id="u2", username="b@x", props={"turn_id": "t2", "edited": True}
+    )
+    repo.emit_server_event(event_type="chat.message", user_id="u1", username="a@x", props={"surface": "web"})
+    rows = repo.list_server_events("chat.next_action.accept", since)
+    assert [r["user_id"] for r in rows] == ["u1", "u2"]
+    assert rows[0]["props"] == {"turn_id": "t1", "edited": False}
+    assert rows[1]["props"]["edited"] is True
+    assert rows[0]["username"] == "a@x"
+    assert repo.list_server_events("chat.next_action.accept", datetime.now(UTC) + timedelta(days=1)) == []
+    assert len(repo.list_server_events("chat.next_action.accept", since, limit=1)) == 1
+
+
+def test_list_server_events_pages_with_a_keyset_cursor_and_emit_is_idempotent_by_id(usage_repo):
+    repo, _raw, _backend = usage_repo
+    since = datetime.now(UTC) - timedelta(minutes=1)
+    ids = [
+        repo.emit_server_event(event_type="chat.next_action.offer", user_id=f"u{i}", username="x", props={"n": i})
+        for i in range(5)
+    ]
+    assert len(set(ids)) == 5
+    page1 = repo.list_server_events("chat.next_action.offer", since, limit=2)
+    assert [r["props"]["n"] for r in page1] == [0, 1]
+    cursor = (page1[-1]["occurred_at"], page1[-1]["id"])
+    page2 = repo.list_server_events("chat.next_action.offer", since, limit=2, after=cursor)
+    assert [r["props"]["n"] for r in page2] == [2, 3]
+    cursor = (page2[-1]["occurred_at"], page2[-1]["id"])
+    page3 = repo.list_server_events("chat.next_action.offer", since, limit=2, after=cursor)
+    assert [r["props"]["n"] for r in page3] == [4]
+    # The same event identity emitted twice is ONE row.
+    first = repo.emit_server_event(
+        event_type="chat.next_action.offer", user_id="u9", username="x", props={"n": 9}, event_id="nao_fixed"
+    )
+    second = repo.emit_server_event(
+        event_type="chat.next_action.offer", user_id="u9", username="x", props={"n": 9}, event_id="nao_fixed"
+    )
+    assert first == second == "nao_fixed"
+    rows = repo.list_server_events("chat.next_action.offer", since, limit=100)
+    assert [r["id"] for r in rows].count("nao_fixed") == 1
+
+
+def test_get_server_event_reads_one_row_by_its_idempotent_id(usage_repo):
+    repo, _raw, _backend = usage_repo
+    repo.emit_server_event(
+        event_type="chat.next_action.offer", user_id="u1", username="x", props={"item_id": "km_1"}, event_id="nao_one"
+    )
+    got = repo.get_server_event("nao_one")
+    assert got is not None and got["id"] == "nao_one" and got["props"] == {"item_id": "km_1"} and got["user_id"] == "u1"
+    assert repo.get_server_event("nao_missing") is None
+    assert repo.get_server_event("") is None
+
+
+# ---------------------------------------------------------------------------
+# Stage 1 of #2649 — the surface filter, the token sort key, and the
+# per-model token totals the cost KPI is priced from. Both engines answer
+# these identically or the sessions page tells two different stories about
+# the same window depending on which backend an instance runs.
+# ---------------------------------------------------------------------------
+
+
+def test_the_source_filter_splits_chat_exports_from_cli_sessions(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u1/chat-abc.jsonl", username="a@x", started_at=now, session_id="abc")
+    _seed_summary(repo, session_file="u1/9f3c-claude.jsonl", username="a@x", started_at=now)
+    # The prefix is anchored at the BASENAME: a CLI session whose own id
+    # contains "chat-" is not a chat export.
+    _seed_summary(repo, session_file="u1/dead-chat-notes.jsonl", username="a@x", started_at=now)
+    since = now - timedelta(days=1)
+
+    def _files(source):
+        rows = repo.sessions_list(
+            {"since": since, "source": source},
+            sort_col="started_at",
+            direction="DESC",
+            limit=50,
+            offset=0,
+        )
+        return {r["session_file"] for r in rows}
+
+    assert _files("chat") == {"u1/chat-abc.jsonl"}
+    assert _files("cli") == {"u1/9f3c-claude.jsonl", "u1/dead-chat-notes.jsonl"}
+    assert _files(None) == _files("chat") | _files("cli")
+    # The counts and KPIs read through the same predicate.
+    assert repo.sessions_count({"since": since, "source": "chat"}) == 1
+    assert repo.sessions_kpis({"since": since, "source": "cli"})["sessions_total"] == 2
+
+
+def test_sorting_by_total_tokens_sums_all_four_counters(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    # Big only in CACHE — a sort over input + output alone reverses these.
+    _seed_summary(
+        repo, session_file="t/big.jsonl", username="a@x", started_at=now, input_tokens=1, cache_read_tokens=99_000
+    )
+    _seed_summary(
+        repo, session_file="t/small.jsonl", username="a@x", started_at=now, input_tokens=500, output_tokens=500
+    )
+
+    rows = repo.sessions_list(
+        {"since": now - timedelta(days=1)},
+        sort_col="total_tokens",
+        direction="DESC",
+        limit=10,
+        offset=0,
+    )
+    files = [r["session_file"] for r in rows]
+    assert files.index("t/big.jsonl") < files.index("t/small.jsonl")
+
+
+def test_token_totals_come_back_grouped_by_model(usage_repo):
+    """Grouped, never pooled: the caller prices each group on its own model,
+    so the grouping IS the correctness of the cost figure."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(
+        repo,
+        session_file="g/opus1.jsonl",
+        username="a@x",
+        started_at=now,
+        primary_model="claude-opus-5",
+        input_tokens=1_000,
+        cache_read_tokens=10,
+    )
+    _seed_summary(
+        repo,
+        session_file="g/opus2.jsonl",
+        username="a@x",
+        started_at=now,
+        primary_model="claude-opus-5",
+        input_tokens=2_000,
+        output_tokens=7,
+    )
+    _seed_summary(
+        repo,
+        session_file="g/haiku.jsonl",
+        username="a@x",
+        started_at=now,
+        primary_model="claude-haiku-4-5",
+        input_tokens=4_000,
+    )
+    groups = {g["model"]: g for g in repo.sessions_token_totals_by_model({"since": now - timedelta(days=1)})}
+    assert set(groups) == {"claude-opus-5", "claude-haiku-4-5"}
+    assert groups["claude-opus-5"]["input_tokens"] == 3_000
+    assert groups["claude-opus-5"]["output_tokens"] == 7
+    assert groups["claude-opus-5"]["cache_read_tokens"] == 10
+    assert groups["claude-haiku-4-5"]["input_tokens"] == 4_000
+    # The filters are the listing's own, so a narrowed window narrows the bill.
+    narrowed = repo.sessions_token_totals_by_model({"since": now - timedelta(days=1), "model": "claude-haiku-4-5"})
+    assert [g["model"] for g in narrowed] == ["claude-haiku-4-5"]
+
+
+def test_facets_report_the_surfaces_with_counts(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="f/chat-one.jsonl", username="a@x", started_at=now, session_id="one")
+    _seed_summary(repo, session_file="f/cli-one.jsonl", username="a@x", started_at=now)
+    _seed_summary(repo, session_file="f/cli-two.jsonl", username="b@x", started_at=now)
+
+    facets = repo.sessions_facets(now - timedelta(days=1))
+    assert {s["value"]: s["count"] for s in facets["sources"]} == {"chat": 1, "cli": 2}
+
+
+def test_token_totals_report_how_many_sessions_were_actually_measured(usage_repo):
+    """A window of unprocessed summaries sums to a perfectly ordinary 0.0.
+    The counts are what let the caller tell that from "spent nothing"."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(
+        repo,
+        session_file="m/measured.jsonl",
+        username="a@x",
+        started_at=now,
+        primary_model="claude-haiku-4-5",
+        input_tokens=10,
+    )
+    _seed_summary(repo, session_file="m/blank1.jsonl", username="a@x", started_at=now, primary_model="claude-haiku-4-5")
+    _seed_summary(repo, session_file="m/blank2.jsonl", username="a@x", started_at=now, primary_model="claude-haiku-4-5")
+
+    (group,) = repo.sessions_token_totals_by_model({"since": now - timedelta(days=1)})
+    assert group["sessions"] == 3
+    assert group["measured_sessions"] == 1
+
+
+def test_facets_window_on_the_same_anchor_as_the_listing(usage_repo):
+    """A chat exported today from a month-old conversation is IN the default
+    (arrival-anchored) listing, so its surface has to be offerable for that
+    window — a facet on `started_at` alone would drop it."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    old = now - timedelta(days=30)
+    repo.upsert_summary(
+        {
+            "session_file": "u-9/chat-late.jsonl",
+            "session_id": "late",  # NOT `chat-late.jsonl`'s signature id…
+            "username": "late@example.com",
+            "started_at": old,
+            "ended_at": old,
+            "uploaded_at": now,
+            "active_seconds": 10,
+            "wall_seconds": 20,
+            "user_messages": 1,
+            "tool_calls": 0,
+            "tool_errors": 0,
+            "primary_model": "claude-sonnet-4-6",
+        },
+        processor_version=1,
+    )
+    since = now - timedelta(days=1)
+
+    arrival = repo.sessions_facets(since)
+    assert "late@example.com" in {u["value"] for u in arrival["users"]}
+    assert "chat" in {s["value"] for s in arrival["sources"]}
+    # …and the listing it filters agrees, which is the whole point.
+    rows = repo.sessions_list(
+        {"since": since, "anchor": "uploaded"},
+        sort_col="started_at",
+        direction="DESC",
+        limit=10,
+        offset=0,
+    )
+    assert "u-9/chat-late.jsonl" in {r["session_file"] for r in rows}
+
+    # The session's own clock still excludes it under the 'started' anchor.
+    started = repo.sessions_facets(since, anchor="started")
+    assert "late@example.com" not in {u["value"] for u in started["users"]}
+
+
+def test_the_surface_split_keys_on_the_export_signature_not_the_filename(usage_repo):
+    """An exported chat file is named after the id its own turns carry, so
+    `chat-<session_id>.jsonl` identifies one. A laptop session someone named
+    `chat-notes.jsonl` carries its own id and is NOT an export — the same
+    test `services/session_processors/facets.py` applies when deciding which
+    driver owns a file, and the two must not disagree about one row."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="s/chat-abc.jsonl", username="a@x", started_at=now, session_id="abc")
+    _seed_summary(repo, session_file="s/chat-notes.jsonl", username="a@x", started_at=now, session_id="9f3c-real")
+    since = now - timedelta(days=1)
+
+    def _files(source):
+        return {
+            r["session_file"]
+            for r in repo.sessions_list(
+                {"since": since, "source": source}, sort_col="started_at", direction="DESC", limit=50, offset=0
+            )
+        }
+
+    assert _files("chat") == {"s/chat-abc.jsonl"}
+    assert _files("cli") == {"s/chat-notes.jsonl"}
+
+
+def test_a_verdict_filter_is_supported_on_pg_and_refused_on_duckdb(usage_repo):
+    """The verdict filter is an EXISTS against `session_facets`, which only
+    Postgres has. The DuckDB sibling must REFUSE rather than ignore the key:
+    dropping the term would answer with an unfiltered list that looks
+    filtered, which is worse than an error. (The API raises the same typed
+    error before reaching here; this is the backstop.)"""
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo, _raw, backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="v/one.jsonl", username="a@x", started_at=now, session_id="one")
+    filters = {"since": now - timedelta(days=1), "outcome": "failed"}
+
+    if backend == "duckdb":
+        with pytest.raises(RequiresPostgresBackend):
+            repo.sessions_list(filters, sort_col="started_at", direction="DESC", limit=10, offset=0)
+        with pytest.raises(RequiresPostgresBackend):
+            repo.sessions_count(filters)
+        return
+
+    # On Postgres the term is applied: no facet row exists, so nothing matches.
+    assert repo.sessions_count(filters) == 0
+    assert repo.sessions_count({"since": now - timedelta(days=1), "outcome": "unknown"}) == 1
+
+
+# ---------------------------------------------------------------------------
+# Stage 3 of #2649 — the trend, the spread and the failing tools behind the
+# window's headline numbers. All three read the SAME filter set as the
+# listing, or the panels would describe a different window than the table.
+# ---------------------------------------------------------------------------
+
+
+def test_the_bucketed_series_groups_by_period_and_model(usage_repo):
+    """Grouped by model as well as period for the same reason the KPI is:
+    the caller prices each group on its own model, and a pooled token count
+    per day would charge a mixed day at one rate."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    _seed_summary(
+        repo,
+        session_file="t/a.jsonl",
+        username="a@x",
+        started_at=now,
+        session_id="a",
+        primary_model="claude-opus-5",
+        input_tokens=100,
+        tool_calls=4,
+        tool_errors=1,
+    )
+    _seed_summary(
+        repo,
+        session_file="t/b.jsonl",
+        username="a@x",
+        started_at=now,
+        session_id="b",
+        primary_model="claude-haiku-4-5",
+        input_tokens=200,
+        tool_calls=6,
+    )
+    _seed_summary(
+        repo,
+        session_file="t/old.jsonl",
+        username="a@x",
+        started_at=now - timedelta(days=3),
+        session_id="old",
+        primary_model="claude-opus-5",
+        input_tokens=50,
+        tool_calls=2,
+    )
+
+    rows = repo.sessions_bucketed_series({"since": now - timedelta(days=7)}, unit="day")
+    by_key = {(str(r["bucket"])[:10], r["model"]): r for r in rows}
+    today = str(now.date())
+    assert by_key[(today, "claude-opus-5")]["sessions"] == 1
+    assert by_key[(today, "claude-opus-5")]["tool_errors"] == 1
+    assert by_key[(today, "claude-haiku-4-5")]["input_tokens"] == 200
+    # The older day is its own bucket, not folded into today.
+    assert len({k[0] for k in by_key}) == 2
+
+
+def test_the_series_honours_the_listing_filters(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="t/keep.jsonl", username="keep@x", started_at=now, session_id="keep")
+    _seed_summary(repo, session_file="t/drop.jsonl", username="drop@x", started_at=now, session_id="drop")
+
+    rows = repo.sessions_bucketed_series({"since": now - timedelta(days=1), "username": "keep@x"}, unit="day")
+    assert sum(r["sessions"] for r in rows) == 1
+
+
+def test_duration_percentiles_describe_the_spread(usage_repo):
+    """A mean hides the long session that is actually worth opening."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    for i, secs in enumerate([10, 20, 30, 40, 1000]):
+        _seed_summary(
+            repo, session_file=f"p/{i}.jsonl", username="a@x", started_at=now, session_id=f"p{i}", active_seconds=secs
+        )
+
+    p = repo.sessions_duration_percentiles({"since": now - timedelta(days=1)})
+    assert p["p50"] == 30
+    assert 40 < p["p95"] <= 1000
+
+    # An empty window has no spread to report — None, never 0, which would
+    # read as "every session was instant".
+    empty = repo.sessions_duration_percentiles({"since": now + timedelta(days=1)})
+    assert empty["p50"] is None and empty["p95"] is None
+
+
+def test_failing_tools_rank_by_failures_within_the_filtered_sessions(usage_repo):
+    """Scoped to the sessions the listing is showing, via `session_file` —
+    a window-wide tool ranking beside a filtered table describes a different
+    population than the one on screen."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="ft/keep.jsonl", username="keep@x", started_at=now, session_id="keep")
+    _seed_summary(repo, session_file="ft/other.jsonl", username="other@x", started_at=now, session_id="other")
+    repo.upsert_events(
+        [
+            # (session, tool, errored) — Bash fails twice in the kept session,
+            # Read once; the other user's failures must not be counted.
+            {
+                "id": "e1",
+                "session_id": "keep",
+                "session_file": "ft/keep.jsonl",
+                "username": "keep@x",
+                "event_type": "tool_use",
+                "tool_name": "Bash",
+                "is_error": True,
+                "source": "jsonl",
+                "occurred_at": now,
+            },
+            {
+                "id": "e2",
+                "session_id": "keep",
+                "session_file": "ft/keep.jsonl",
+                "username": "keep@x",
+                "event_type": "tool_use",
+                "tool_name": "Bash",
+                "is_error": True,
+                "source": "jsonl",
+                "occurred_at": now,
+            },
+            {
+                "id": "e3",
+                "session_id": "keep",
+                "session_file": "ft/keep.jsonl",
+                "username": "keep@x",
+                "event_type": "tool_use",
+                "tool_name": "Bash",
+                "is_error": False,
+                "source": "jsonl",
+                "occurred_at": now,
+            },
+            {
+                "id": "e4",
+                "session_id": "keep",
+                "session_file": "ft/keep.jsonl",
+                "username": "keep@x",
+                "event_type": "tool_use",
+                "tool_name": "Read",
+                "is_error": True,
+                "source": "jsonl",
+                "occurred_at": now,
+            },
+            {
+                "id": "e5",
+                "session_id": "other",
+                "session_file": "ft/other.jsonl",
+                "username": "other@x",
+                "event_type": "tool_use",
+                "tool_name": "Grep",
+                "is_error": True,
+                "source": "jsonl",
+                "occurred_at": now,
+            },
+        ],
+        processor_version=2,
+    )
+
+    tools = repo.sessions_failing_tools({"since": now - timedelta(days=1), "username": "keep@x"}, limit=5)
+    assert [t["tool_name"] for t in tools] == ["Bash", "Read"]
+    assert tools[0] == {"tool_name": "Bash", "invocations": 3, "errors": 2}
+    assert "Grep" not in {t["tool_name"] for t in tools}
+
+    # A tool that never failed is not in a list of failing tools.
+    clean = repo.sessions_failing_tools({"since": now + timedelta(days=1)}, limit=5)
+    assert clean == []
+
+
+def test_the_bucket_boundary_is_utc_on_both_engines(usage_repo):
+    """Review of #2683. `date_trunc` reads the SESSION time zone, and the
+    two backends store this column differently — naive UTC in DuckDB,
+    `timestamptz` in Postgres — so the expression that gives UTC on one
+    gives local time on the other. Both must land on the same naive-UTC
+    boundary, or the API's generated empty buckets match neither.
+    """
+    repo, _raw, _backend = usage_repo
+    # 23:30 UTC: in any zone east of UTC this is already "tomorrow" locally,
+    # so a session-zone truncation lands on a different day.
+    when = datetime(2026, 3, 10, 23, 30, tzinfo=UTC)
+    _seed_summary(repo, session_file="tz/one.jsonl", username="a@x", started_at=when, session_id="tz-one")
+
+    rows = repo.sessions_bucketed_series({"since": when - timedelta(days=1), "anchor": "started"}, unit="day")
+    assert rows, "the seeded session must land in a bucket"
+    bucket = rows[0]["bucket"]
+    assert bucket.tzinfo is None, f"buckets are naive UTC; got {bucket!r}"
+    assert (bucket.year, bucket.month, bucket.day) == (2026, 3, 10)
+    assert (bucket.hour, bucket.minute) == (0, 0)
+
+
+def test_every_bucket_carries_its_measured_count(usage_repo):
+    """A bucket of unprocessed sessions prices to $0 without this, which is
+    a measurement the data does not support — the API draws a gap."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="mc/measured.jsonl", username="a@x", started_at=now, session_id="mc-1")
+    _seed_summary(repo, session_file="mc/unmeasured.jsonl", username="a@x", started_at=now, session_id="mc-2")
+    repo.upsert_summary(
+        {
+            "session_file": "mc/measured.jsonl",
+            "session_id": "mc-1",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "primary_model": "claude-sonnet-4-6",
+            "input_tokens": 500,
+        },
+        processor_version=2,
+    )
+
+    rows = repo.sessions_bucketed_series({"since": now - timedelta(days=1)}, unit="day")
+    assert rows
+    assert sum(r["sessions"] for r in rows) == 2
+    assert sum(r["measured_sessions"] for r in rows) == 1
+
+
+def test_a_closed_window_excludes_what_arrives_after_it(usage_repo):
+    """Review of #2683: the KPI endpoint makes four reads, each on its own
+    connection, so a session arriving between them was counted by the later
+    ones only and the trend stopped summing to the headline. Pinning the
+    upper edge once per request makes all four describe one interval."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(
+        repo,
+        session_file="cw/before.jsonl",
+        username="a@x",
+        started_at=now - timedelta(hours=1),
+        session_id="cw-before",
+    )
+    _seed_summary(
+        repo,
+        session_file="cw/after.jsonl",
+        username="a@x",
+        started_at=now + timedelta(minutes=5),
+        session_id="cw-after",
+    )
+
+    window = {"since": now - timedelta(days=1), "anchor": "started"}
+    assert repo.sessions_count(window) == 2, "an open window sees both"
+
+    closed = {**window, "until": now}
+    assert repo.sessions_count(closed) == 1
+    files = {
+        r["session_file"]
+        for r in repo.sessions_list(closed, sort_col="started_at", direction="DESC", limit=10, offset=0)
+    }
+    assert files == {"cw/before.jsonl"}
+    # And every read that takes the same filters agrees with it.
+    series = repo.sessions_bucketed_series(closed, unit="day")
+    assert sum(r["sessions"] for r in series) == 1
+
+
+def test_the_call_total_follows_the_rows_processor_version(usage_repo):
+    """Review of #2683. `compute_summary` counted `tool_calls` as native-only
+    until 2f1ee29e8 widened it to {tool_use, mcp_call, subagent} and bumped
+    USAGE_PROCESSOR_VERSION 9 -> 10, making the other two BREAKDOWNS of it.
+    Adding all three is right for a row written before that and double-counts
+    every MCP and subagent call on one written after — which inflates the
+    denominator of the tool-error rate, the direction that makes a failing
+    instance look healthier than it is.
+    """
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+
+    # Old row: tool_calls is native-only, so the breakdowns add to it.
+    repo.upsert_summary(
+        {
+            "session_file": "pv/old.jsonl",
+            "session_id": "pv-old",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "tool_calls": 2,
+            "mcp_calls": 18,
+            "subagent_dispatches": 1,
+            "tool_errors": 3,
+        },
+        processor_version=9,
+    )
+    # A v10 row is ALSO native-only: two branches bumped 9 -> 10 at the same
+    # time and the merge that reconciled them landed the widened definition
+    # at 11, so v10 carries either meaning and only v11+ is inclusive.
+    repo.upsert_summary(
+        {
+            "session_file": "pv/ambiguous.jsonl",
+            "session_id": "pv-ambiguous",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "tool_calls": 2,
+            "mcp_calls": 18,
+            "subagent_dispatches": 1,
+            "tool_errors": 3,
+        },
+        processor_version=10,
+    )
+    # Current row: tool_calls already counts all three kinds.
+    repo.upsert_summary(
+        {
+            "session_file": "pv/new.jsonl",
+            "session_id": "pv-new",
+            "username": "a@x",
+            "started_at": now,
+            "ended_at": now,
+            "uploaded_at": now,
+            "tool_calls": 21,
+            "mcp_calls": 18,
+            "subagent_dispatches": 1,
+            "tool_errors": 3,
+        },
+        processor_version=11,
+    )
+
+    window = {"since": now - timedelta(days=1)}
+    rows = {
+        r["session_file"]: r
+        for r in repo.sessions_list(window, sort_col="started_at", direction="DESC", limit=10, offset=0)
+    }
+    # Both sessions really made 21 calls; only the bookkeeping differs.
+    assert rows["pv/old.jsonl"]["tool_calls_total"] == 21
+    assert rows["pv/ambiguous.jsonl"]["tool_calls_total"] == 21
+    assert rows["pv/new.jsonl"]["tool_calls_total"] == 21
+
+    # And the KPI denominator counts 63, not 90.
+    kpis = repo.sessions_kpis(window)
+    assert kpis["tool_calls_total"] == 63
+
+
+# ---------------------------------------------------------------------------
+# Stage 4 of #2649 — what a HUMAN decided about a session. `session_annotations`
+# is Postgres-only (0138), so these follow the verdict filter's contract: PG
+# applies them, DuckDB refuses rather than answering an unfiltered list.
+# ---------------------------------------------------------------------------
+
+
+def _annotate(session_file: str, **fields):
+    from src.repositories import session_annotations_repo
+
+    return session_annotations_repo().upsert(session_file, actor_id="u1", actor_email="a@x", **fields)
+
+
+def test_annotation_filters_are_supported_on_pg_and_refused_on_duckdb(usage_repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo, _raw, backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="an/one.jsonl", username="a@x", started_at=now, session_id="an-one")
+    since = now - timedelta(days=1)
+
+    if backend == "duckdb":
+        for filters in (
+            {"since": since, "tag": "billing"},
+            {"since": since, "review": "needs_review"},
+            {"since": since, "rating": "bad"},
+        ):
+            with pytest.raises(RequiresPostgresBackend):
+                repo.sessions_list(filters, sort_col="started_at", direction="DESC", limit=10, offset=0)
+            with pytest.raises(RequiresPostgresBackend):
+                repo.sessions_count(filters)
+        return
+
+    _annotate("an/one.jsonl", tags=["billing", "escalation"], rating="bad", review_state="reviewed")
+    assert repo.sessions_count({"since": since, "tag": "billing"}) == 1
+    assert repo.sessions_count({"since": since, "tag": "bill"}) == 0, "a tag match is exact, not a prefix"
+    assert repo.sessions_count({"since": since, "rating": "bad"}) == 1
+    assert repo.sessions_count({"since": since, "rating": "good"}) == 0
+    assert repo.sessions_count({"since": since, "review": "reviewed"}) == 1
+    assert repo.sessions_count({"since": since, "review": "unreviewed"}) == 0
+
+
+def test_unreviewed_covers_the_session_nobody_has_touched(usage_repo):
+    """Two different absences — no annotation at all, and one that says
+    nothing about review — are the same answer to "has anybody looked"."""
+    repo, _raw, backend = usage_repo
+    if backend == "duckdb":
+        pytest.skip("session_annotations is Postgres-only")
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="un/none.jsonl", username="a@x", started_at=now, session_id="un-none")
+    _seed_summary(repo, session_file="un/tagged.jsonl", username="a@x", started_at=now, session_id="un-tagged")
+    _annotate("un/tagged.jsonl", tags=["noise"])  # tagged, but never reviewed
+    since = now - timedelta(days=1)
+
+    files = {
+        r["session_file"]
+        for r in repo.sessions_list(
+            {"since": since, "review": "unreviewed"}, sort_col="started_at", direction="DESC", limit=10, offset=0
+        )
+    }
+    assert files == {"un/none.jsonl", "un/tagged.jsonl"}
+
+
+def test_the_review_queue_holds_what_the_extraction_flagged(usage_repo):
+    """The queue is not merely a stored flag: a conversation the extraction
+    itself flagged is waiting for a human whether or not anyone pressed a
+    button, and what removes it is somebody saying "reviewed"."""
+    repo, _raw, backend = usage_repo
+    if backend == "duckdb":
+        pytest.skip("session_facets and session_annotations are Postgres-only")
+    from src.repositories import session_facets_repo
+
+    now = datetime.now(UTC)
+    for name, thread in (("flagged", "q-flagged"), ("clean", "q-clean"), ("asked", "q-asked")):
+        _seed_summary(repo, session_file=f"q/{name}.jsonl", username="a@x", started_at=now, session_id=thread)
+
+    def _facet(thread_id: str, *, confidence: float, label: str | None):
+        session_facets_repo().upsert(
+            {
+                "source": "analyst",
+                "thread_id": thread_id,
+                "conversation_start": now,
+                "conversation_end": now,
+                "extracted_at": now,
+                "model": "claude-haiku-4-5",
+                "prompt_version": 1,
+                "task_succeeded": True,
+                "task_category": "analysis",
+                "task_label": label,
+                "task_summary": "something",
+                "task_success_confidence": confidence,
+                "success_signal_source": "llm_verdict",
+            }
+        )
+
+    _facet("q-flagged", confidence=0.2, label="Low confidence one")  # trips low_confidence
+    _facet("q-clean", confidence=0.95, label="Clean one")
+    _facet("q-asked", confidence=0.95, label="Clean but asked about")
+    _annotate("q/asked.jsonl", review_state="needs_review")
+
+    since = now - timedelta(days=1)
+
+    def _queue():
+        return {
+            r["session_file"]
+            for r in repo.sessions_list(
+                {"since": since, "review": "needs_review"},
+                sort_col="started_at",
+                direction="DESC",
+                limit=10,
+                offset=0,
+            )
+        }
+
+    # The machine flagged one; a human asked about another; the clean one waits for nobody.
+    assert _queue() == {"q/flagged.jsonl", "q/asked.jsonl"}
+
+    # Signing off takes the machine-flagged one out — without editing the facet.
+    _annotate("q/flagged.jsonl", review_state="reviewed")
+    assert _queue() == {"q/asked.jsonl"}
+
+
+def test_the_queue_uses_the_audit_pages_own_definition_of_flagged(usage_repo):
+    """One definition, compiled — not restated. If these drift, the queue
+    and /admin/session-analysis disagree about which rows are flagged and
+    nothing says which is right."""
+    _repo, _raw, backend = usage_repo
+    if backend == "duckdb":
+        pytest.skip("session_facets is Postgres-only")
+    from src.repositories import session_facets_repo
+    from src.repositories.session_facets_pg import SessionFacetsPgRepository, any_flag_sql
+
+    now = datetime.now(UTC)
+    session_facets_repo().upsert(
+        {
+            "source": "analyst",
+            "thread_id": "flagsql-1",
+            "conversation_start": now,
+            "conversation_end": now,
+            "extracted_at": now,
+            "model": "claude-haiku-4-5",
+            "prompt_version": 1,
+            "task_succeeded": True,
+            "task_category": "analysis",
+            "task_label": "Labeled",
+            "task_summary": "summarized",
+            "task_success_confidence": SessionFacetsPgRepository.LOW_CONFIDENCE_BELOW - 0.1,
+            "success_signal_source": "llm_verdict",
+        }
+    )
+    sql = any_flag_sql()
+    # The compiled predicate carries the same thresholds the audit page uses…
+    assert str(SessionFacetsPgRepository.LOW_CONFIDENCE_BELOW) in sql
+    # …and selects the row the drill-through's own `flag='any'` selects.
+    rows = session_facets_repo().list_facets(source=None, category=None, succeeded=None, flag="any", limit=50, offset=0)
+    assert "flagsql-1" in {r["thread_id"] for r in rows}
+
+
+# ---------------------------------------------------------------------------
+# summary_active_days_by_user — /me/activity's "Your activity" strip and the
+# activity_leaderboard community section. Sibling of summary_top_users /
+# summary_dau (per-user activity over usage_session_summary rather than
+# usage_events).
+# ---------------------------------------------------------------------------
+
+
+def test_active_days_counts_distinct_calendar_dates_not_sessions(usage_repo):
+    """Two sessions on the same day count as one active day; a session on a
+    different day adds a second."""
+    repo, _raw, _backend = usage_repo
+    day1 = datetime(2026, 9, 1, 9, 0, tzinfo=UTC)
+    day1_later = datetime(2026, 9, 1, 20, 0, tzinfo=UTC)
+    day2 = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
+    _seed_summary(repo, session_file="ad/1.jsonl", username="ivan", user_id="u-ivan", started_at=day1)
+    _seed_summary(repo, session_file="ad/2.jsonl", username="ivan", user_id="u-ivan", started_at=day1_later)
+    _seed_summary(repo, session_file="ad/3.jsonl", username="ivan", user_id="u-ivan", started_at=day2)
+
+    since = datetime(2026, 8, 1, tzinfo=UTC)
+    rows = repo.summary_active_days_by_user(since)
+    row = next(r for r in rows if r["user_id"] == "u-ivan")
+    assert row["active_days"] == 2
+    assert row["sessions"] == 3
+
+
+def test_active_days_respects_the_since_cutoff(usage_repo):
+    """A session before ``since`` does not count toward the window."""
+    repo, _raw, _backend = usage_repo
+    in_window = datetime(2026, 9, 10, tzinfo=UTC)
+    out_of_window = datetime(2026, 1, 1, tzinfo=UTC)
+    _seed_summary(repo, session_file="ad/w1.jsonl", username="mona", user_id="u-mona", started_at=in_window)
+    _seed_summary(repo, session_file="ad/w2.jsonl", username="mona", user_id="u-mona", started_at=out_of_window)
+
+    since = datetime(2026, 9, 1, tzinfo=UTC)
+    rows = repo.summary_active_days_by_user(since)
+    row = next(r for r in rows if r["user_id"] == "u-mona")
+    assert row["active_days"] == 1
+    assert row["sessions"] == 1
+
+
+def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
+    """``prompts`` sums user_messages, ``prompted_sessions`` counts sessions
+    with at least one, and ``tools_used`` sums each session's own
+    distinct_tools count."""
+    repo, _raw, _backend = usage_repo
+    now = datetime(2026, 9, 5, tzinfo=UTC)
+    _seed_summary(
+        repo,
+        session_file="ad/p1.jsonl",
+        username="dev",
+        user_id="u-dev",
+        started_at=now,
+        user_messages=5,
+        distinct_tools=2,
+    )
+    _seed_summary(
+        repo,
+        session_file="ad/p2.jsonl",
+        username="dev",
+        user_id="u-dev",
+        started_at=now,
+        user_messages=0,
+        distinct_tools=0,
+    )
+    _seed_summary(
+        repo,
+        session_file="ad/p3.jsonl",
+        username="dev",
+        user_id="u-dev",
+        started_at=now,
+        user_messages=3,
+        distinct_tools=1,
+    )
+
+    since = datetime(2026, 9, 1, tzinfo=UTC)
+    rows = repo.summary_active_days_by_user(since)
+    row = next(r for r in rows if r["user_id"] == "u-dev")
+    assert row["prompts"] == 8
+    assert row["prompted_sessions"] == 2
+    assert row["tools_used"] == 3
+
+
+def test_active_days_excludes_sessions_with_no_user_id(usage_repo):
+    """Legacy rows with no ``user_id`` are excluded — same rule as
+    ``list_sessions_for_user_self``."""
+    repo, _raw, _backend = usage_repo
+    now = datetime(2026, 9, 5, tzinfo=UTC)
+    _seed_summary(repo, session_file="ad/legacy.jsonl", username="ghost", user_id=None, started_at=now)
+
+    since = datetime(2026, 9, 1, tzinfo=UTC)
+    rows = repo.summary_active_days_by_user(since)
+    assert all(r["user_id"] for r in rows)
+    assert not any(r["sessions"] and r["user_id"] is None for r in rows)
+
+
+def test_active_days_user_id_filter_narrows_to_one_row(usage_repo):
+    """Passing ``user_id`` returns only that user's row — the shape the
+    self-scoped strip needs without scanning every user."""
+    repo, _raw, _backend = usage_repo
+    now = datetime(2026, 9, 5, tzinfo=UTC)
+    _seed_summary(repo, session_file="ad/f1.jsonl", username="a", user_id="u-a", started_at=now)
+    _seed_summary(repo, session_file="ad/f2.jsonl", username="b", user_id="u-b", started_at=now)
+
+    since = datetime(2026, 9, 1, tzinfo=UTC)
+    rows = repo.summary_active_days_by_user(since, user_id="u-a")
+    assert {r["user_id"] for r in rows} == {"u-a"}
+
+
+def test_active_days_returns_no_row_for_a_user_with_no_sessions_in_window(usage_repo):
+    repo, _raw, _backend = usage_repo
+    since = datetime(2026, 9, 1, tzinfo=UTC)
+    rows = repo.summary_active_days_by_user(since, user_id="u-nobody")
+    assert rows == []
+
+
+def test_tokens_top_sessions_since_narrows_to_the_window(usage_repo):
+    """``since`` keeps a session started at or after it and drops an older
+    one, on both backends; ``since=None`` stays the lifetime read. The
+    Activity center's Tokens view passes its period here, so a lifetime
+    heaviest-session under a 7-day label was a contradiction (Devin Review
+    on #2756)."""
+    repo, _raw, _backend = usage_repo
+    recent = datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
+    old = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    _seed_summary(
+        repo, session_file="tw/recent.jsonl", username="tia", user_id="uid-tia", started_at=recent, input_tokens=10
+    )
+    _seed_summary(
+        repo, session_file="tw/old.jsonl", username="tia", user_id="uid-tia", started_at=old, input_tokens=999
+    )
+
+    lifetime = [r["session_file"] for r in repo.tokens_top_sessions("uid-tia")]
+    assert lifetime == ["tw/old.jsonl", "tw/recent.jsonl"]
+
+    windowed = [r["session_file"] for r in repo.tokens_top_sessions("uid-tia", since=datetime(2026, 9, 1, tzinfo=UTC))]
+    assert windowed == ["tw/recent.jsonl"]
+
+    # An exact-boundary start is inside the window (>=, not >).
+    at_boundary = [r["session_file"] for r in repo.tokens_top_sessions("uid-tia", since=recent)]
+    assert at_boundary == ["tw/recent.jsonl"]
+
+
+def test_tokens_daily_series_since_is_the_windows_opening_instant(usage_repo):
+    """``since`` replaces the rolling cutoff on both backends: a session at
+    the boundary is in, one a second earlier is out — the Activity center's
+    calendar-day window (Devin Review on #2756)."""
+    repo, _raw, _backend = usage_repo
+    boundary = datetime(2026, 9, 18, 0, 0, tzinfo=UTC)
+    _seed_summary(
+        repo, session_file="ds/at.jsonl", username="ola", user_id="uid-ola", started_at=boundary, input_tokens=5
+    )
+    _seed_summary(
+        repo,
+        session_file="ds/before.jsonl",
+        username="ola",
+        user_id="uid-ola",
+        started_at=boundary - timedelta(seconds=1),
+        input_tokens=7,
+    )
+    days = repo.tokens_daily_series("uid-ola", 7, since=boundary)
+    assert [d["day"] for d in days] == ["2026-09-18"]
+    assert days[0]["input"] == 5
+    assert days[0]["sessions"] == 1
+
+
+class TestBothBackendsCoverTheListingVocabulary:
+    """Review of #2690. Saved-view validation used to import
+    `usage_pg._SESSION_SORT_KEYS` — one backend's private name — which tied
+    the saved-view contract to the Postgres implementation on a page that
+    serves both. The names now live in `src/session_listing.py`, and this is
+    what keeps that from becoming a third, drifting copy."""
+
+    def test_the_postgres_map_covers_exactly_the_public_keys(self):
+        from src.repositories.usage_pg import _SESSION_SORT_KEYS
+        from src.session_listing import SESSION_SORT_KEYS
+
+        assert set(_SESSION_SORT_KEYS) == set(SESSION_SORT_KEYS)
+
+    def test_the_duckdb_map_covers_exactly_the_public_keys(self):
+        from src.repositories.usage import UsageRepository
+        from src.session_listing import SESSION_SORT_KEYS
+
+        assert set(UsageRepository._SESSION_SORT_KEYS) == set(SESSION_SORT_KEYS)
+
+    def test_the_default_sort_is_one_the_backends_can_serve(self):
+        from src.session_listing import (
+            DEFAULT_SESSION_SORT,
+            SESSION_SORT_DIRECTIONS,
+            SESSION_SORT_KEYS,
+        )
+
+        column, _, direction = DEFAULT_SESSION_SORT.partition(":")
+        assert column in SESSION_SORT_KEYS
+        assert direction in SESSION_SORT_DIRECTIONS

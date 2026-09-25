@@ -44,7 +44,7 @@ anonymize/extract) — that lives outside this repo (spec §9, §7.1). Probes
 | `AGNES_ADMIN_TOKEN` | all | Admin bearer token (PAT or scheduler shared secret) |
 | `AGNES_E2E_TOKEN_A` | 01 (optional), 03 | Bearer token for persona A (a non-admin analyst account) |
 | `AGNES_E2E_TOKEN_B` | 01 (optional), 03 | Bearer token for persona B — must NOT share persona A's group memberships |
-| `AGNES_E2E_GROUP_A` | 03 (optional — narrows scope if unset) | Agnes group id persona A belongs to and persona B does **not**. Find it via `GET /api/admin/access/groups` or `/admin/access` |
+| `AGNES_E2E_GROUP_A` | 03 (optional — narrows scope if unset) | Agnes group id persona A belongs to and persona B does **not**. Find it via `GET /api/admin/groups` or `/admin/access` |
 | `AGNES_E2E_PLANTED` | 04 | A string known to have existed in the **pre-anonymization** source content, that should now appear nowhere in Agnes |
 | `AGNES_E2E_ANON_COLLECTION_ID` | 04 (optional — narrows scope if unset) | Collection id backing an anonymize-marked scope, to walk its files' `/preview` and `/raw` endpoints |
 | `AGNES_E2E_ANON_SAMPLE_LIMIT` | 04 (optional, default `300`) | Cap on how many subjects' claims probe 04 samples — it is a **bounded sample**, not exhaustive, on a large corpus |
@@ -118,7 +118,7 @@ pass before you spend time chasing a false failure.
 | `403 anonymization_not_declared` on a batch you did NOT expect to be anonymize-marked | A stale SharePoint scope from a prior test run, or a real connection's scope config | `GET /api/admin/sharepoint/connections/{id}/scopes` — check `anonymize` per row |
 | `501 requires_postgres_backend` on any facts endpoint | The instance is DuckDB-backed | Facts is PG-only by design (A3 ratchet) — point the pack at a PG-backed instance, or expect 02/03/04's facts-dependent checks to SKIP/fail clean, never crash |
 | `404` on every `/api/facts/*` call | `facts.enabled` is off | Check via 01's flag report, or `POST /api/admin/server-config` with `{"facts": {"enabled": true}}` |
-| 05 SKIPs with "sharepoint.enabled is off" | Feature flag off by default | `instance.yaml`'s `extraction:` block, or `AGNES_SHAREPOINT_ENABLED=1` |
+| 05 SKIPs with "sharepoint.enabled is off" | Feature flag off by default | `instance.yaml`'s `sharepoint: enabled:` key, or `AGNES_SHAREPOINT_ENABLED=1` |
 | 05 fails with `extraction_dependencies_missing` | `sharepoint.enabled` is on but the `extraction` optional extra is not installed on this process | `pip install 'agnes[extraction]'` (or an image built with `--build-arg EXTRA_EXTRAS=,extraction`) |
 | 03 SKIPs "full plant-based probes" | `AGNES_E2E_GROUP_A` not set | Only the baseline 404-parity check runs; set the group id for full S1/S2/S3 coverage |
 | 03's setup step times out waiting for indexing | Ingestion pipeline (chunking) is stalled or slow on this instance | Check worker logs / job queue depth; retry with a longer wait by editing `_INDEX_TIMEOUT_SECONDS` locally, or investigate the instance directly |

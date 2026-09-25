@@ -261,3 +261,60 @@ def test_install_script_aborts_on_unreadable_config(tmp_path):
     cfg.chmod(0o644)  # restore so we can read it back
     assert r.returncode != 0
     assert cfg.read_text() == original  # untouched, not clobbered
+
+
+# --- build-stamped versions (scripts/ci/stamp_build_version.py) ---------------
+#
+# CI appends the CalVer build id to the package version as a PEP 440 local
+# segment, so the wheel served here is `agnes_…-0.101.0+2026.9.124-…whl`.
+# Both surfaces below used to assume a version with no `+` in it, and each
+# degraded silently rather than erroring — the failure mode that let #2330
+# freeze every analyst's CLI unnoticed for nine days.
+
+
+def test_cli_latest_reports_a_stamped_version(monkeypatch, tmp_path):
+    """The version `agnes self-upgrade` compares must survive the `+`."""
+    wheel = tmp_path / "agnes_the_ai_analyst-0.101.0+2026.9.124-py3-none-any.whl"
+    wheel.write_bytes(b"PK\x03\x04fake-wheel-bytes")
+    monkeypatch.setenv("AGNES_CLI_DIST_DIR", str(tmp_path))
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    resp = TestClient(app).get("/cli/latest")
+    assert resp.status_code == 200
+    assert resp.json()["version"] == "0.101.0+2026.9.124"
+
+
+def test_a_stamped_version_orders_as_an_upgrade():
+    """`/cli/latest`'s value has to be strictly newer than the installed one,
+    or the upgrade never fires. That ordering is the whole point of the stamp."""
+    from packaging.version import Version
+
+    assert Version("0.101.0+2026.9.123") < Version("0.101.0+2026.9.124")
+
+
+def test_install_script_announces_the_stamped_version_not_dev(monkeypatch):
+    """`_SAFE_VERSION_RE` rejected `+`, so every real version fell back to the
+    literal string "dev" in the generated installer."""
+    monkeypatch.setenv("AGNES_VERSION", "0.101.0+2026.9.124")
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app, base_url="https://agnes.example.com")
+    body = client.get("/cli/install.sh", headers={"host": "agnes.example.com"}).text
+    assert "0.101.0+2026.9.124" in body
+    assert "version: dev" not in body
+
+
+def test_install_script_still_refuses_an_injected_version(monkeypatch):
+    """Widening the allowlist for `+` must not admit shell metacharacters."""
+    monkeypatch.setenv("AGNES_VERSION", "1.0.0; rm -rf /")
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app, base_url="https://agnes.example.com")
+    body = client.get("/cli/install.sh", headers={"host": "agnes.example.com"}).text
+    assert "rm -rf /" not in body

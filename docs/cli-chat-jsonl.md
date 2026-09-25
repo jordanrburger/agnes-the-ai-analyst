@@ -35,9 +35,23 @@ agnes chat <slug> --jsonl [--protocol N]        new session with agent <slug>, m
 agnes chat --agent <slug> --jsonl               same, unambiguous when <slug> collides with a subcommand
 agnes chat --session <id> --jsonl               resume an existing session, machine mode
 agnes chat --session <id>                       resume in the human REPL
-agnes chat sessions [--limit N] [--json]        list my conversations (GET /api/chat/sessions)
+agnes chat sessions [--limit N] [--cursor T] [--json]   list my conversations (GET /api/chat/sessions)
 ```
 
+- The human REPL (`agnes chat <slug>` with no `--jsonl`/`--once`) reads
+  stdin through a single shared line queue, so a pending approval/question
+  card can take a line without racing the ordinary prompt for it (Decision
+  12). The queue's one reader thread still reads the real terminal through
+  `input()`, so GNU readline line-editing (history, arrow-key recall,
+  Ctrl-A/E/W) is unchanged — only the prompt text itself ("> ", or a card's
+  own rendered text) is printed by whichever side is about to take a line,
+  rather than by `input()`. Not a `--jsonl`-mode concern either way, since
+  machine mode never used `input()`. GNU readline holds the tty for as long
+  as the reader thread is inside it, which is effectively the whole session
+  — typing while the agent's response is streaming can visibly garble the
+  display (readline's own redisplay computes from a cursor position the
+  streamed text has since moved), an inherent cost of the single-reader
+  design rather than a bug to chase.
 - `--jsonl` is mutually exclusive with `--once` and `--json` (exit 2).
 - `--session <id>` is mutually exclusive with a positional slug and with
   `--agent` (exit 2). On resume the agent comes from the server; a `SESSION`
@@ -50,6 +64,16 @@ agnes chat sessions [--limit N] [--json]        list my conversations (GET /api/
   CLI speaks its current major (`1`) and the client decides after `HELLO` —
   by then a session may already exist, so a client that cares should pass
   the flag.
+- `sessions --limit N` is, for now, a **local cut of the full response**:
+  `GET /api/chat/sessions` takes no limit/cursor parameters yet, so every
+  row is fetched and the command slices it — and says so (`source: server
+  (showing N of M)`, or a `note:` line on stderr with `--json`), because a
+  silent partial scope is forbidden. It switches to server-side paging when
+  the route gains it, with no change in what the flag means.
+- `sessions` is server-only and has no `--scope`: conversations live in the
+  server's app-state and are never mirrored locally, so there is no local
+  scope to select (see the command-UX playbook's server-only exemption
+  list). Output ends with `source: server`.
 - `sessions` is a subcommand name, like `skills` and `upload`; an agent whose
   slug collides with a subcommand name is addressed with `--agent <slug>`.
   Rows with `agent_id: null` are web conversations that cannot be resumed
@@ -64,20 +88,34 @@ instead and does not get that early-resolution treatment.
 
 ## Framing
 
-Both directions: UTF-8, one JSON **object** per line, `\n`-terminated,
+Both directions: UTF-8, one JSON **object** per line, `\n`-terminated
+(a client may send `\r\n`; exactly one terminator — `\r\n` or `\n`, never
+a bare `\r` and never two — is stripped before parsing and is not counted
+against `stdin_line_bytes`, so anything else, including a trailing bare
+`\r`, is payload),
 `ensure_ascii=False`, no ANSI escapes. stdout is flushed after every record.
 Additive fields and unknown record types must be tolerated by clients — a
 new protocol major is cut only for a breaking change.
 
 | limit (published in `HELLO.limits`) | value | behavior when exceeded |
 |---|---|---|
-| `stdin_line_bytes` | 1 MiB | `bad_request reason=line_too_long`; the rest of the line is discarded |
+| `stdin_line_bytes` | 1 MiB | measured on the line's **payload**, excluding its `\n` or `\r\n` terminator; over it: `bad_request reason=line_too_long` and the rest of the line is discarded |
+| `op_id_bytes` | 128 | `bad_request reason=op_id_too_long` (uncorrelated, `op_id: null`); the id is not remembered |
 | `history_messages` | 200 | most recent kept, `history_truncated: true` |
 | `message_content_bytes` | 256 KiB | per history message, `content` cut, `content_truncated: true` on that message |
 | `event_payload_bytes` | 4 MiB | a single SSE payload above this is not emitted; replaced by `EVENT{event:{type:"<original type>", truncated:true, bytes:N}}` and counted in `TURN_END.dropped_records` |
 
 Every stdin command carries a required, non-empty, process-unique string
-`op_id`. Records not caused by a command (`HELLO`, `SESSION`, `CLI_EXIT`,
+`op_id` of at most `op_id_bytes` UTF-8 bytes. Uniqueness is checked against
+a **window of the last 4096 accepted ids**, not the whole session: an id
+recycled after more than 4096 later commands is accepted again (it is no
+longer a correlation handle anything can be waiting on), which is what
+keeps the duplicate memory bounded on both axes. Forgetting is end to end —
+when the window drops an id the CLI drops every trace of that op with it,
+so the recycled command behaves exactly like a fresh one. An id still
+referenced by live state (the running turn, a queued `history`/`upload`,
+the uncertain turn, a pending cancel or its target) is never forgotten
+while it still means something, and stays a `duplicate_op_id`. Records not caused by a command (`HELLO`, `SESSION`, `CLI_EXIT`,
 `FATAL`, uncorrelated validation errors) carry `op_id: null`. `op_id` gives
 correlation only — it is not an idempotency key and never triggers a retry.
 Responses to different commands may arrive in any order; only records of one
@@ -101,27 +139,52 @@ Responses to different commands may arrive in any order; only records of one
      reason=fatal`. `session_id` is set when the POST created a session but
      the following GET failed, so the client can resume it later instead of
      leaking it.
-3. Commands may be sent from the moment `HELLO` is read; until `SESSION` is
-   out, `run_jsonl` has not started reading stdin yet, so anything written
-   in the meantime simply sits in the OS pipe buffer (64 KiB+, far beyond
-   any realistic burst of early commands) and is executed in order, exactly
-   as if it had been typed after `SESSION`, once the session is up — there
-   is no separate bounded queue on the CLI side. `exit`, EOF and signals
-   during startup abort it (the created session, if any, is reported in
-   `CLI_EXIT.session_id`). Clients should wait for `SESSION` before ordinary
-   work — early submission exists only so a client need not special-case the
-   startup window.
+3. Commands may be sent from the moment `HELLO` is read. The CLI reads
+   stdin from before the first session call, so early commands buffer and
+   are executed in order, exactly as if they had been typed after
+   `SESSION`, once the session is up. An over-eager client is
+   **backpressured, never rejected**: the reader's hand-off queue is
+   bounded (64 lines) and, once it is full, the reader stops reading, so
+   the writer blocks on the OS pipe like it would on any slow consumer.
+   There is no `startup_queue_full` response — `bad_request.reason` has no
+   such value. `exit`, EOF and signals
+   during startup abort it: startup is checked for a buffered **valid**
+   `exit` — valid by the very same parser the main loop uses, so every
+   limit applies (a line with no `op_id`, an `op_id` over `op_id_bytes`,
+   or one that is not JSON is not a shutdown trigger; it stays a
+   `bad_request` the main loop emits once the session is up, and a
+   command's validity never depends on when it arrived) — or EOF around
+   each session call, signal first, and an abort emits `CLI_EXIT` (`reason=exit`
+   or `eof`, exit code 0) with **no** `SESSION` record — the created
+   session, if any, is reported in `CLI_EXIT.session_id` so the client can
+   resume or delete it rather than leak it. An abort supersedes anything
+   else buffered: commands queued before the `exit` get no records at all.
+   Clients should wait for `SESSION` before ordinary work — early
+   submission exists only so a client need not special-case the startup
+   window.
 
 ## stdin commands
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `send` | `input` (non-empty str) | one turn: `POST /sessions/{id}/messages`, streamed |
+| `send` | `input` (non-empty str), `interactive` (bool, default `false`) | one turn: `POST /sessions/{id}/messages`, streamed |
 | `cancel` | `target_op_id` (str, the `send` to cancel) | see [Cancel](#cancel) |
 | `upload` | `path` (str), `kind` (`data`\|`image`\|`document`, default `data`), `as_table` (str, optional) | `POST /api/chat/uploads` |
 | `history` | none | `GET /sessions/{id}` |
+| `approve` | `request_id` (str), `decision` (`allow`\|`allow_session`\|`deny`) | answer a pending approval card: `POST /sessions/{id}/approvals/{request_id}` |
+| `answer` | `request_id` (str), exactly one of `answers` (non-empty object) or `dismissed: true` | answer or dismiss a pending question card: `POST /sessions/{id}/questions/{request_id}` |
+| `artifacts` | `cursor`? (string), `limit`? (int 1–200) | `GET /sessions/{id}/artifacts` |
 | `delete` | none | exclusive: refuse further `send`s, `DELETE /sessions/{id}`, then shutdown |
 | `exit` | none | shutdown, **session kept** |
+
+`interactive: true` on a `send` tells the server this client can answer a
+card. Without it (the default) an approval or an AskUserQuestion raised
+mid-turn is resolved server-side as `unattended` — a deny — exactly as
+today, so a client that has not implemented cards is never parked waiting
+for a human that does not exist. `HELLO.capabilities` listing
+`approve`/`answer`/`artifacts` says the OPS are available in this CLI, not
+that the client on the other end draws cards; that claim is `interactive`
+on each `send`.
 
 `history` and `upload` each run on a background worker lane rather than the
 main loop: two shared daemon threads for `history`, plus `upload`'s own
@@ -130,18 +193,82 @@ A command that would overflow its lane's queue is refused immediately with
 `bad_request reason=queue_full` rather than blocking the stdin reader.
 `upload` having exactly one thread is what makes "at most one upload in
 flight" hold without a separate semaphore — a second `upload` simply queues
-behind the first. A `send` whose prompt depends on a file an `upload` is
+behind the first. At its deadline (see the env-var
+table below — every lane's deadline is a wall clock from dispatch) the lane
+is freed for the next queued upload and this one is abandoned, which is the
+one case where a previous upload's request may still be in flight — its
+late result is discarded and writes nothing. A `send` whose prompt depends on a file an `upload` is
 still registering as a table must wait for that upload's `OP_RESULT` first:
 `send` has no visibility into a still-running upload, so sequencing that
 dependency is the client's job.
 
+`approve`, `answer` and `artifacts` do **not** run on the control lane
+(`cancel`/`delete`'s unbounded FIFO) and are not pool ops either: they get
+their own bounded, single-flight lane (one daemon thread, queue depth
+`ANSWER_QUEUE_MAX = 4`) so a burst of them can never delay a `cancel`/
+`delete` dispatch, and so a `cancel`/`delete`'s own latency is unaffected by
+how many approval/question cards are in flight. Past that depth the op is
+refused outright — never queued — with `bad_request reason=busy`, since a
+human looking at a card needs a prompt answer, not a silently growing
+backlog. `approve`/`answer` use the same deadline as `cancel`
+(`CANCEL_DEADLINE_S`, default 10 s): a card the user already answered on
+screen must not sit for a minute waiting on a stalled server. `artifacts`
+uses the `history`/`upload` pools' deadline (`HISTORY_DEADLINE_S`, default
+60 s) and returns the server's envelope verbatim.
+
+An `APPROVAL_RESOLVED`/`QUESTION_RESOLVED` event means the card is retired and
+carries the decision that was SUBMITTED for it, never that the runtime applied
+it. On the embedded engine it is emitted as soon as the decision is claimed,
+before the hand-over to the engine — so a tool line never completes under a
+card that still has live buttons. If that hand-over fails, a following
+`RUN_ERROR` event carries the same `request_id` with
+`card_state: "delivery_failed"`; the card stays retired, and re-answering it is
+not possible.
+
+An answer's `OP_RESULT` and the matching `APPROVAL_RESOLVED`/
+`QUESTION_RESOLVED` `EVENT` arrive **in either order** and a client must
+tolerate both: the `OP_RESULT` is an HTTP response on the answer lane, the
+event rides the SSE stream of the turn, and there is no ordering between two
+connections. Reconcile by `request_id`; the event is the authoritative
+outcome, the `OP_RESULT` only says what the server accepted.
+
+`result.delivered` is **acceptance, not application**: the server took the
+decision onto the runner's stdin or the cross-gateway control stream. It is
+never proof a runner was still parked on that request. `outcome` is one of
+`accepted_local`, `published`, `no_destination`, `failed`; a `failed` means
+delivery was not confirmed within the bound — it may already have been
+applied; do not re-POST; wait for the matching `APPROVAL_RESOLVED`/
+`QUESTION_RESOLVED` event. A `failed` outcome may carry
+`reason: "unknown_request"` (the card was already resolved, or the id
+belongs to the other card kind), passed through from the server verbatim
+when present.
+
+Artifacts are harvested by a detached server-side task AFTER the turn's
+`done`, so there is no live "artifacts updated" event. Poll `artifacts`
+after `TURN_END` with bounded backoff — 1, 2, 4, 8 s, then stop — and offer
+a manual refresh. Two empty polls do not prove the turn produced nothing;
+discovery is eventual by design.
+
+The listing is **paged**: `artifacts` takes an optional `cursor` and `limit`
+(1–200), both forwarded to the route, and both omitted asks for the server's
+own first page at its own default size. When a result has `has_more: true`,
+send its `next_cursor` back as `cursor` on the next `artifacts` op to read
+the rest — a client that ignores the cursor sees only the first page. A
+malformed `cursor`, or a `limit` outside the range, is rejected at parse time
+as `bad_request reason=invalid_field`, like every other op's fields.
+
 Validation precedence for a stdin line: line length, UTF-8, JSON object,
-`op_id` present (string, non-empty), `op_id` unique, `op` known, fields
-present with the right type and non-empty, unknown fields ignored. The first
-failure wins; its `bad_request` record carries `reason` from the closed
-list: `line_too_long`, `invalid_utf8`, `not_json_object`, `missing_op_id`,
-`duplicate_op_id`, `unknown_op`, `missing_field`, `invalid_field`,
-`queue_full`, `closing`. Lines failing before `op_id`
+`op_id` present (string, non-empty), `op_id` within `op_id_bytes`, `op_id`
+unique, `op` known, fields present with the right type and non-empty,
+unknown fields ignored. The first failure wins; its `bad_request` record
+carries `reason` from the closed list: `line_too_long`, `invalid_utf8`,
+`not_json_object`, `missing_op_id`, `op_id_too_long`, `duplicate_op_id`,
+`unknown_op`, `missing_field`, `invalid_field`, `queue_full`, `busy`,
+`unavailable`, `closing` (`busy` is the answer lane's own overflow reason —
+see above — never `queue_full`, which is the `history`/`upload` pools'
+reason; `unavailable` is the answer lane not existing at all, distinct from
+`busy` so a client does not retry forever against a lane that was never
+wired up — normally unreachable outside tests). Lines failing before `op_id`
 is known produce an uncorrelated error (`op_id: null`, plus
 `rejected_op_id` for a duplicate). Rejected commands have exactly one
 `CLI_ERROR` and no lifecycle.
@@ -159,7 +286,7 @@ command, not a failed HTTP call.
 | `SESSION` | `session_id`, `agent_id`, `agent_slug`, `state`, `resumed`, `messages`, `history_truncated` | second line on success |
 | `EVENT` | `sse_id` (str or null), `event` (the server's AG-UI object, verbatim) | one per SSE record of an admitted `send` |
 | `TURN_END` | `outcome`, `request_state`, `remote_state`, `stream_complete`, `dropped_records`, `error` (object or null) | exactly once per admitted `send`, always its last record |
-| `OP_RESULT` | `op`, `ok: true`, `result` (object) | `cancel`, `upload`, `history` success; `delete` success |
+| `OP_RESULT` | `op`, `ok: true`, `result` (object) | `cancel`, `upload`, `history`, `approve`, `answer`, `artifacts`, `delete` success |
 | `CLI_ERROR` | `op` (nullable — `null` for a rejection caught before `op` is known, e.g. `not_json_object`, `missing_op_id`, or a `duplicate_op_id` whose `op_id` is also `null` with `rejected_op_id` set instead), `code`, `message`, `reason`?, `status`?, `body`?, `rejected_op_id`? | one per failed command (never for an admitted `send` — those end in `TURN_END`) |
 | `FATAL` | `code`, `message`, `status`?, `body`?, `session_id`? | a process-fatal condition; always followed by `CLI_EXIT` |
 | `CLI_EXIT` | `reason`, `exit_code`, `session_id` | the last record whenever stdout is writable |
@@ -178,12 +305,33 @@ previous record's value.
 - `cancel`: `{request_sent: bool, applied: bool|null}` (`applied` is `null`
   when the CLI cannot tell — see Cancel).
 - `delete`: `{confirmed: bool}`.
+- `approve`/`answer`: `{delivered: bool, outcome: str, reason?: str}` — the
+  answer route's `202` body, `reason` present only when the server sent one.
+- `artifacts`: `{data: [...], has_more: bool, next_cursor: str|null}` — the
+  server's artifact-listing envelope verbatim.
+
+`approve`/`answer`/`artifacts` fail closed on a malformed server body: if the
+`202`/`200` response is missing a required field or mistypes one (`delivered`
+not a bool, `outcome` not a string, `data` not a list, `has_more` not a bool,
+`next_cursor` neither a string nor null), the op ends in
+`CLI_ERROR code=http_error reason="malformed_response"` instead of a
+defaulted re-projection — a client must never read a fabricated `delivered:
+false` or an invented empty `data: []` as if the server had actually said so.
 
 `CLI_ERROR.code` (closed): `bad_request`, `turn_in_flight`,
 `session_uncertain`, `session_archived`, `session_deleting`, `stale_target`,
 `cancel_pending`, `upload_failed`, `http_error`, `transport_error`.
 `status`/`body` accompany `http_error` and any code that wraps a server
-response. Non-JSON error bodies are passed as `{"text": "<first 4 KiB>"}`.
+response. A `transport_error`'s `reason` distinguishes *why* the op ended:
+`deadline` only when the wall-clock deadline expired, `abandoned_backlog`
+when the op was refused without being sent, `internal` for an unexpected
+exception, `closing` for shutdown — a plain httpx failure
+(connection refused, reset, DNS) carries **no** `reason`, so a client can
+tell an immediate network failure from an abandoned one. This is one
+vocabulary across every lane: `approve`, `answer` and `artifacts` follow it
+exactly as `cancel`/`history`/`delete`/`upload` do. Non-JSON error bodies are passed as `{"text": "<first 4 KiB>"}`.
+`http_error`'s `reason` is unset for most cases (the status/body already say
+enough) except `reason="malformed_response"` above.
 `CLI_ERROR code=transport_error reason="internal"` is a narrower case than
 the ordinary `transport_error` (`AgnesTransportError`, an httpx failure): it
 is a `cancel` whose `POST /cancel` call raised some other unexpected
@@ -204,7 +352,12 @@ traceback to stderr).
 
 `stream_complete` is `false` when any SSE record was skipped as malformed or
 replaced for size (`dropped_records > 0`) — the client must then treat the
-answer as possibly incomplete even on `outcome=finished`.
+answer as possibly incomplete even on `outcome=finished`. It is also `false`
+on every `outcome=cancelled_locally`: shutdown claimed the turn before the
+stream reached a terminal event, so by definition the CLI does not have the
+whole answer. `dropped_records` is counted as records are dropped, not
+summarised at the end, so a `TURN_END` written by shutdown reports the drops
+that already happened rather than zero.
 
 | `outcome` | `request_state` | `remote_state` | Meaning |
 |---|---|---|---|
@@ -216,7 +369,7 @@ answer as possibly incomplete even on `outcome=finished`.
 | `transport_error` | `unknown` | `unknown` | httpx failure before the response headers: the request may or may not have been delivered |
 | `transport_error` | `admitted` | `unknown` | httpx failure after the stream started |
 | `truncated` | `admitted` | `unknown` | the stream closed without a terminal event |
-| `cancelled_locally` | `admitted` or `unknown` | `unknown` | shutdown began while this send was in flight |
+| `cancelled_locally` | `admitted` or `unknown` | `unknown` | shutdown began while this send was in flight (always `stream_complete: false`) |
 
 `TURN_END` means "the CLI has finished handling this send" — `remote_state:
 stopped` is asserted only on `RUN_FINISHED`; everything else is `unknown` or
@@ -274,6 +427,11 @@ stopped` is asserted only on `RUN_FINISHED`; everything else is `unknown` or
   where the CLI genuinely cannot tell either way.
 - While a pending cancel is unresolved, a new `send` is refused with
   `cancel_pending`.
+- If shutdown resolves a pending cancel, `request_sent` reports whether the
+  `POST /cancel` was actually going out — a cancel still queued behind
+  another control job (or still latched) resolves with
+  `request_sent: false`, so a client is never told the server was asked to
+  stop a turn that is in fact still running.
 - Target is the **uncertain** turn: dispatch `/cancel`, clear `uncertain`,
   `OP_RESULT{request_sent:true, applied:null}`.
 - Target was **rejected** (including a 409), already **finished**
@@ -292,7 +450,10 @@ Triggers: `exit`, `delete`, stdin EOF, `SIGINT`, `SIGTERM`, `EPIPE` on
 stdout, and any `FATAL`. A daemon hard-deadline timer (`AGNES_CHAT_JSONL_
 HARD_EXIT_S`, default 2.0s) is armed the instant a trigger fires and force-
 exits regardless of a stuck writer or lock — final records are therefore
-best-effort under backpressure. `exit`/EOF/signals **keep the session** and
+best-effort under backpressure. During startup that same deadline writes
+`CLI_EXIT` itself before exiting, so a signal sent while a session call is
+still in flight (which can outlast the deadline by a lot) is framed rather
+than looking like an unhandled process death. `exit`/EOF/signals **keep the session** and
 do **not** cancel a running turn (a REPL disconnect does the same today); a
 client that wants the run stopped sends `cancel` with the turn's `op_id`,
 waits for that turn's `TURN_END`, then `exit`.
@@ -341,17 +502,41 @@ current route.
 
 | variable | default | controls |
 |---|---|---|
-| `AGNES_CHAT_JSONL_CANCEL_DEADLINE_S` | `10.0` | control-worker deadline for `POST /cancel` |
+| `AGNES_CHAT_JSONL_CANCEL_DEADLINE_S` | `10.0` | control-worker deadline for `POST /cancel`; also the answer lane's deadline for `approve`/`answer` |
 | `AGNES_CHAT_JSONL_DELETE_DEADLINE_S` | `60.0` | control-worker deadline for `DELETE /sessions/{id}` |
 | `AGNES_CHAT_JSONL_HISTORY_DEADLINE_S` | `60.0` | pool-worker deadline for `GET /sessions/{id}` |
 | `AGNES_CHAT_JSONL_UPLOAD_DEADLINE_S` | `600.0` | upload-lane deadline for `POST /api/chat/uploads` |
 | `AGNES_CHAT_JSONL_HARD_EXIT_S` | `2.0` | the shutdown hard-deadline timer |
 | `AGNES_CHAT_JSONL_STDIN_POLL_S` | `0.25` | how often the main loop checks for a pending signal while stdin is idle (the stdin reader thread itself blocks in `readline`, not on this poll) |
 
-A deadline expiry yields `CLI_ERROR transport_error reason=deadline` with
-`side_effects: "possible"` — the underlying request is not cancelled
-(Python cannot kill a blocked thread), only abandoned; its late result is
-discarded.
+Every override must be a finite, strictly positive number; anything else
+(`nan`, `inf`, `0`, a negative, unparsable text) is ignored and the default
+above applies.
+
+Every one of these deadlines is a **wall clock measured from dispatch**, not
+an httpx inactivity timeout (which a response that keeps trickling resets
+forever). A deadline expiry yields `CLI_ERROR transport_error
+reason=deadline` with `side_effects: "possible"`: the request is cancelled
+as far as a client can cancel one — that call's own HTTP connection is
+closed so the blocked request unwinds instead of holding a thread, a socket
+and (for `upload`) an open file — but the server may already have acted on
+it, so its late result is discarded rather than trusted, and the lane
+(control worker, pool thread, upload lane) is freed for the next command
+immediately. If a request somehow survives even that, it is counted: once
+8 such calls are still unwinding, the next command on any lane is refused
+outright with `CLI_ERROR transport_error reason=abandoned_backlog` and
+nothing is sent. `delete` is the one
+exception to the record shape: because a `delete` always ends the process,
+its expiry resolves as `OP_RESULT {confirmed: false, error: {message,
+side_effects}}` followed by `CLI_EXIT reason=deleted exit_code=1`, not a
+bare `CLI_ERROR`.
+
+A request that FAILS at the transport level (connection refused, reset, TLS
+error) is a different thing from one that outran its wall clock, and on the
+`approve`/`answer`/`artifacts` lanes it is labelled as such: `CLI_ERROR
+transport_error reason=transport`, still with `side_effects: "possible"`
+(a POST can fail after the server accepted it). `reason=deadline` means only
+"abandoned at the deadline, possibly still running".
 
 ## Client obligations
 
@@ -379,6 +564,18 @@ A client driving `--jsonl` must:
   malformed-SSE warning (`cli/client.py::api_post_sse`) and crash
   tracebacks (`fatal_from_worker`'s `internal` path); an undrained 64 KiB
   pipe can wedge the child the same way an undrained stdout can.
+- **Tolerate the five card events** (`APPROVAL_REQUEST`, `APPROVAL_RESOLVED`,
+  `QUESTION_REQUEST`, `QUESTION_RESOLVED`, `CONFIRMATION_REQUIRED`) inside
+  `EVENT.event` — none is terminal, and `CONFIRMATION_REQUIRED` is followed
+  by the turn's own `RUN_FINISHED`. Retire every outstanding card on any
+  terminal event.
+- **Never send `send.interactive: true` unless you will actually render the
+  cards and answer them.** A card nobody answers parks the turn until the
+  server-side timeout.
+- **Treat `RUN_ERROR.code` as informational and unstable.** Tolerate unknown
+  values; never infer execution state from one.
+- **Expect `: keepalive` SSE comment lines on the server stream.** The CLI
+  already drops them; they never appear as a stdout record.
 
 ## Golden transcripts
 
@@ -397,7 +594,21 @@ should accept:
 | `fatal_version_floor.jsonl` | the server's version-floor headers on a second `send` produce `FATAL code=version_floor`, `exit_code=2` |
 | `death_without_exit.jsonl` | the process is killed (`kill -9`) mid-turn: the transcript ends after an `EVENT`, no `CLI_EXIT` is ever written — the case client obligation #2 above exists for |
 | `validation_errors.jsonl` | three rejected stdin lines back to back — `not_json_object`, `missing_op_id`, `duplicate_op_id` (`op` and `op_id` both `null`, `rejected_op_id` set) — proving none of them disturb the loop, then `exit` |
+| `approval_allow.jsonl` | an interactive turn, an `APPROVAL_REQUEST`, an `approve` op, its `OP_RESULT`, the `APPROVAL_RESOLVED` event, `TURN_END` |
+| `question_dismissed.jsonl` | same shape for a `QUESTION_REQUEST` dismissed via an `answer` op with `{"dismissed": true}` |
 
 Both cancel files share the same scenario and differ only in which of the
 fake server's held responses (the `/cancel` reply vs. the turn's own
 stream) is released first — proving both legal orderings the spec allows.
+
+The macOS desktop client copies these fixtures (all ten, including the two
+new ones) into its own test suite rather than hand-authoring equivalents —
+that copy is what keeps its parser honest against protocol drift here.
+
+There is deliberately **no** `approval_timeout_after_disconnect` fixture.
+The outcome of a client disconnecting with a card pending is server-side and
+time-dependent (the sink is pruned, attendance is re-derived, and an
+API-origin session denies immediately as `unattended`), so a recorded
+transcript would pin a race rather than a contract. The behavior is
+documented above (see `interactive`) and asserted in
+`tests/test_chat_manager.py` instead.

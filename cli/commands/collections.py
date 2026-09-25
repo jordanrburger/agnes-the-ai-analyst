@@ -6,6 +6,7 @@ Commands:
   list    [--json]
   show    <id>       [--limit N] [--offset N] [--q TERM] [--json]
   upload    <id> <path...>   (multipart POST per file)
+  cat       <id> <file_id>   [--offset N] [--limit N] [--json]  (whole file by default)
   reingest  <id> <file_id>   (re-run ingestion for one file)
   rm        <id>       [--yes]
   rm-file   <id> <file_id>   [--yes]
@@ -15,7 +16,6 @@ from __future__ import annotations
 
 import json as json_lib
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -36,9 +36,19 @@ collections_app = typer.Typer(help="Manage file collections (upload corpora)")
 # ---------------------------------------------------------------------------
 
 
+def _source_label(col: dict) -> str:
+    """The connected system a collection mirrors, as the server labels it
+    (``source.label`` — "SharePoint · Corp · Shared Documents/00_Customers"),
+    or "uploaded" for a collection people add files to by hand. Shown on
+    every list/show line so an analyst (and an agent reading the output)
+    can tell a SharePoint mirror from an upload without opening it."""
+    source = col.get("source") or {}
+    return source.get("label") or "uploaded"
+
+
 def _fmt_collection(col: dict) -> str:
     desc = col.get("description") or ""
-    return f"{col['id']:20s}  {col.get('slug', ''):20s}  {col['name']}  {desc}"
+    return f"{col['id']:20s}  {col.get('slug', ''):20s}  {_source_label(col):32s}  {col['name']}  {desc}"
 
 
 # ---------------------------------------------------------------------------
@@ -49,8 +59,8 @@ def _fmt_collection(col: dict) -> str:
 @collections_app.command("create")
 def create_collection(
     name: str = typer.Option(..., "--name", help="Collection name"),
-    description: Optional[str] = typer.Option(None, "--description", "-d", help="Description"),
-    slug: Optional[str] = typer.Option(None, "--slug", help="URL-safe slug (auto-generated if omitted)"),
+    description: str | None = typer.Option(None, "--description", "-d", help="Description"),
+    slug: str | None = typer.Option(None, "--slug", help="URL-safe slug (auto-generated if omitted)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Create a new file collection (any signed-in user; you own what you create)."""
@@ -85,15 +95,15 @@ def create_collection(
 @collections_app.command("edit")
 def edit_collection(
     collection_id: str = typer.Argument(..., help="Collection id (col_...) from `collections list`"),
-    name: Optional[str] = typer.Option(None, "--name", help="New display name"),
-    description: Optional[str] = typer.Option(
+    name: str | None = typer.Option(None, "--name", help="New display name"),
+    description: str | None = typer.Option(
         None,
         "--description",
         "-d",
         help='New description; pass an empty string ("") to clear it',
     ),
-    slug: Optional[str] = typer.Option(
-        None, "--slug", help="New URL slug (normalised to [a-z0-9-]); changes the /library/<slug> URL"
+    slug: str | None = typer.Option(
+        None, "--slug", help="New URL slug (normalized to [a-z0-9-]); changes the /library/<slug> URL"
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -159,7 +169,7 @@ def list_collections(
     if not items:
         typer.echo("No collections found.")
         return
-    typer.echo(f"{'ID':20s}  {'SLUG':20s}  NAME")
+    typer.echo(f"{'ID':20s}  {'SLUG':20s}  {'SOURCE':32s}  NAME")
     for col in items:
         typer.echo(_fmt_collection(col))
 
@@ -173,13 +183,29 @@ def list_collections(
 def search_collections(
     query: str = typer.Argument(..., help="Search query"),
     k: int = typer.Option(10, "--k", "--limit", help="Max results"),
-    collection_id: Optional[str] = typer.Option(None, "--collection", "-c", help="Restrict to one collection id"),
+    collection_id: str | None = typer.Option(None, "--collection", "-c", help="Restrict to one collection id"),
+    path_prefix: str | None = typer.Option(
+        None,
+        "--path-prefix",
+        help="Restrict to files under this folder path (e.g. '00_Customers/Acme/')",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Hybrid search across your accessible collections (RBAC-filtered)."""
+    """Hybrid search across your accessible collections (RBAC-filtered).
+
+    `--path-prefix` narrows to one folder inside the collections in scope. A
+    crawled bucket is routinely ONE collection holding every client's
+    documents, so `--collection` alone cannot separate them; list the files
+    first (`agnes collections show <id> --q <client>`) to see the paths.
+    """
     params: dict = {"q": query, "k": k}
     if collection_id:
         params["corpus_id"] = collection_id
+    # Blank means "no filter", never "match nothing" — same rule as `--q` on
+    # `collections show` and as `corpus_id` server-side.
+    prefix_clean = (path_prefix or "").strip()
+    if prefix_clean:
+        params["path_prefix"] = prefix_clean
     try:
         body = api_get_json("/api/collections/search", **params)
     except V2ClientError as exc:
@@ -191,7 +217,18 @@ def search_collections(
         return
     results = body.get("results", [])
     if not results:
-        typer.echo("No matches.")
+        # Name the narrowing that was in effect. The command-UX standard's
+        # "silent partial scope is forbidden" rule applies here even though
+        # the user asked for the narrowing: a bare "No matches." cannot be
+        # told apart from "your prefix matched no folder", which sends
+        # someone rewording a query when the path was the problem.
+        if prefix_clean:
+            typer.echo(f"No matches under '{prefix_clean}'.")
+            typer.echo("  (searched only files whose path starts with that prefix — it is matched")
+            typer.echo("   literally and is case-sensitive. Drop --path-prefix to search everything,")
+            typer.echo("   or `agnes collections show <id> --q <term>` to see the real paths.)")
+        else:
+            typer.echo("No matches.")
         return
     for r in results:
         loc = r.get("filename") or r.get("file_id")
@@ -208,7 +245,7 @@ def show_collection(
     collection_id: str = typer.Argument(..., help="Collection ID (e.g. col_abc123)"),
     limit: int = typer.Option(25, "--limit", help="Max files to show in this page (server clamps to 1-200)"),
     offset: int = typer.Option(0, "--offset", help="Skip this many files (for pagination)"),
-    q: Optional[str] = typer.Option(None, "--q", help="Filter files by a filename/path substring (case-insensitive)"),
+    q: str | None = typer.Option(None, "--q", help="Filter files by a filename/path substring (case-insensitive)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show detail + a page of files for a collection.
@@ -258,6 +295,7 @@ def show_collection(
     typer.echo(f"Name:        {detail['name']}")
     if detail.get("description"):
         typer.echo(f"Description: {detail['description']}")
+    typer.echo(f"Source:      {_source_label(detail)}")
     typer.echo(f"Created by:  {detail.get('created_by', '')}")
 
     typer.echo(f"\nFiles ({total}):")
@@ -269,8 +307,7 @@ def show_collection(
             # the line above and read as an empty collection, which is the
             # expensive thing to misdiagnose (Devin Review on #2062).
             typer.echo(
-                f"  (no files at --offset {page_offset} — the collection holds {total}; "
-                f"use --offset 0 to start over)"
+                f"  (no files at --offset {page_offset} — the collection holds {total}; use --offset 0 to start over)"
             )
         else:
             typer.echo("  (none)")
@@ -301,7 +338,7 @@ def upload_files(
         readable=True,
         help="One or more local file paths to upload",
     ),
-    logical_path: Optional[str] = typer.Option(
+    logical_path: str | None = typer.Option(
         None,
         "--path",
         help="Logical id for upsert (single file only). Re-uploading the same "
@@ -363,48 +400,101 @@ def upload_files(
 # ---------------------------------------------------------------------------
 
 
+# One page of a file's text as the server hands it out — the per-call cap
+# `GET …/preview` enforces so a single read cannot flood a context window.
+# `cat` follows `next_offset` across pages, so this is a page size, not a
+# limit on what the command prints.
+PREVIEW_PAGE_CHARS = 20_000
+
+
 @collections_app.command("cat")
 def cat_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
-    as_json: bool = typer.Option(False, "--json", help="Emit the raw preview payload"),
+    offset: int = typer.Option(0, "--offset", min=0, help="Character offset to start reading from"),
+    limit: int | None = typer.Option(
+        None, "--limit", min=1, help="Print at most N characters (default: the whole file)"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit one page of the raw preview payload"),
 ):
-    """Print one file's extracted text (requires access to the collection).
+    """Print one file's extracted text — the whole file (requires access to the collection).
 
     The companion to `collections search`: search finds a file when you know
-    a word inside it, this reads one you can already name. The server caps
-    the text at ~20k characters — a truncated read says so on stderr rather
-    than handing back a silent prefix.
+    a word inside it, this reads one you can already name. The server hands
+    the text out in pages of ~20k characters; `cat` follows them to the end
+    and prints everything. `--offset N` starts N characters in, `--limit N`
+    stops after N characters (and says so on stderr rather than handing back
+    a silent prefix), `--json` emits a single page as the server sent it.
     """
-    try:
-        out = api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview")
-    except V2ClientError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+    path = f"/api/collections/{collection_id}/files/{file_id}/preview"
+
+    def _page(at: int, want: int | None) -> dict:
+        params: dict = {"offset": at}
+        if want is not None:
+            params["limit"] = min(want, PREVIEW_PAGE_CHARS)
+        try:
+            return api_get_json(path, **params)
+        except V2ClientError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1)
 
     if as_json:
-        typer.echo(json_lib.dumps(out, indent=2, default=str))
+        typer.echo(json_lib.dumps(_page(offset, limit), indent=2, default=str))
         return
 
+    out = _page(offset, limit)
     # Key on the TEXT, not on `kind`. `kind` is the browser modal's switch
     # (draw an image, embed a PDF, print text) — a PDF comes back
     # `kind="pdf"` and still carries the ingested text a reader here wants.
     # Gating on `kind == "text"` refused exactly the format this command
     # exists for.
     text = out.get("text")
-    if not text:
+    if text is None or out.get("reason"):
         # `reason` is the server's own sentence for "indexed yet?", "rejected",
         # "no extractable text" — relaying it beats inventing a summary.
         typer.echo(out.get("reason") or "No text preview is available for this file.", err=True)
         raise typer.Exit(1)
-
-    typer.echo(text)
-    if out.get("truncated"):
+    total = out.get("total_chars") or 0
+    if not text and total and offset >= total:
+        # An empty PAGE of a file that has text is the caller's offset past
+        # the end — not "no text", which is what the sentence above claims.
         typer.echo(
-            f"\n[truncated] Showing the first {len(text)} characters. "
-            f"Use `agnes collections search <term> --collection {collection_id}` to reach the rest.",
+            f"Offset {offset} is past the end of this file's text "
+            f"({total} characters; valid offsets are 0..{total - 1}).",
             err=True,
         )
+        raise typer.Exit(1)
+
+    at = offset
+    remaining = limit
+    printed = 0
+    while True:
+        text = out.get("text") or ""
+        typer.echo(text, nl=False)
+        printed += len(text)
+        if remaining is not None:
+            remaining -= len(text)
+        nxt = out.get("next_offset")
+        # Stop at the end, at the caller's limit, or on a server that does
+        # not advance — a page that points at itself must not spin us.
+        if nxt is None or nxt <= at or (remaining is not None and remaining <= 0):
+            break
+        at = nxt
+        out = _page(at, remaining)
+    typer.echo()
+
+    if out.get("truncated"):
+        nxt = out.get("next_offset")
+        if nxt is not None:
+            hint = f"Re-run with `--offset {nxt}` to continue, or without `--limit` for the whole file."
+        else:
+            # The server's own byte window on a very large plain-text file:
+            # the text goes on, but not through this endpoint.
+            hint = (
+                "The server reads only the beginning of a very large text file; use "
+                f"`agnes collections search <term> --collection {collection_id}` to reach the rest."
+            )
+        typer.echo(f"\n[truncated] Printed {printed} characters from offset {offset}. {hint}", err=True)
 
 
 @collections_app.command("reingest")

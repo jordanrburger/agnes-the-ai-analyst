@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "notes": "web.selector is set only where verified by grep against the named web.file at authoring time (null otherwise); the server-side plan's T12 task is responsible for completing null selectors once it builds the rendered-page assertion this field feeds. Every key text is verified against the web's actual source; a string the web does not render moves to desktop_only with a rationale, or is deleted. 'vars' names the required interpolation placeholders.",
+  "notes": "web.selector is set only where verified by grep against the named web.file at authoring time (null otherwise); the server-side plan's T12 task is responsible for completing null selectors once it builds the rendered-page assertion this field feeds. Every key text is verified against the web's actual source; a string the web does not render moves to desktop_only with a rationale, or is deleted. 'vars' names the required interpolation placeholders. Server-side addendum (Task 12, fix round 1): `web.selector` and `web.js` are independent checks, not exclusive modes \u2014 a `null` selector always requires `js: true` (the string exists only inside a <script> block or a standalone .js file, checked as an anchored JS-string-literal match), but a NON-null selector paired with `js: true` means the same text is rendered from BOTH a static Jinja location and a JS fallback literal for the same string, and the web-side test checks both independently so either one drifting fails the guard (equivalent to a `sources: [\"rendered\", \"js\"]` shape without adding a new field).",
   "paths": {
     "profile": "/me/profile",
     "change_password": "/auth/password/change",
@@ -72,7 +72,7 @@
       }
     },
     "rail.search_placeholder": {
-      "text": "Search data, knowledge, documents…",
+      "text": "Search data, knowledge, documents\u2026",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
@@ -112,7 +112,7 @@
       ],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#rail-getstarted-title"
+        "selector": ".rail-getstarted-title"
       }
     },
     "rail.continue_setup": {
@@ -120,7 +120,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#rail-getstarted-title"
+        "selector": ".rail-getstarted-title"
       }
     },
     "rail.collapse_toggle": {
@@ -164,7 +164,7 @@
       }
     },
     "menu.my_activity": {
-      "text": "My activity",
+      "text": "Activity center",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
@@ -187,26 +187,6 @@
       "web": {
         "file": "app/web/templates/_app_rail.html",
         "selector": "#userMenu a[href='/how-it-works']"
-      }
-    },
-    "chat.ask_anything": {
-      "text": "Ask {brand} anything",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".rdb-ask-heading"
-      }
-    },
-    "chat.ask_anything_lede": {
-      "text": "{brand} answers from your company's own data, documents and shared memory — and shows you where each answer came from.",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cld-lede"
       }
     },
     "chat.greeting_morning": {
@@ -239,73 +219,9 @@
         "selector": ".cld-greet-txt"
       }
     },
-    "chat.suggested_for_you": {
-      "text": "Suggested for you",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#rdb-actions h2"
-      }
-    },
-    "chat.suggestions_empty_title": {
-      "text": "No suggested actions yet",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#rdb-actions-empty .rdb-actions-empty-title"
-      }
-    },
-    "chat.suggestions_empty_lede": {
-      "text": "Ask {brand} anything below, or add more relevant sources and capabilities to your Stack.",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#rdb-actions-empty .rdb-panel-note"
-      }
-    },
-    "chat.door_see_what_agnes_knows": {
-      "text": "See what {brand} knows",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cld-door--know .cld-door-t"
-      }
-    },
-    "chat.door_see_what_agnes_knows_lede": {
-      "text": "Data packages, skills, memory and agents you can reach",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cld-door--know .cld-door-d"
-      }
-    },
-    "chat.trust_line": {
-      "text": "Secure. Private. Always in sync.",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cld-trust-claim"
-      }
-    },
-    "chat.see_how_agnes_works": {
-      "text": "See how {brand} works",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cld-trust-link"
-      }
-    },
     "chat.composer_placeholder": {
-      "text": "Ask {brand} anything... (try: summarize revenue trends)",
-      "vars": [
-        "brand"
-      ],
+      "text": "Ask a question\u2026",
+      "vars": [],
       "web": {
         "file": "app/web/templates/chat.html",
         "selector": "#chat-input"
@@ -348,7 +264,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/chat.js",
-        "selector": ".msg-copy"
+        "selector": null,
+        "js": true
       }
     },
     "chat.ask_again": {
@@ -356,25 +273,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/chat.js",
-        "selector": ".msg-regenerate"
-      }
-    },
-    "chat.agent_intro_eyebrow": {
-      "text": "You’re chatting with",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#chat-agent-intro .cld-agent-intro-eyebrow"
-      }
-    },
-    "chat.agent_intro_heading": {
-      "text": "{name} agent",
-      "vars": [
-        "name"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "library.title": {
@@ -402,7 +302,7 @@
       }
     },
     "library.browse_definitions": {
-      "text": "Browse definitions →",
+      "text": "Browse definitions \u2192",
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
@@ -410,7 +310,7 @@
       }
     },
     "library.search_placeholder": {
-      "text": "Search library…",
+      "text": "Search library\u2026",
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
@@ -430,7 +330,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": "#lib-filter-menu .fbar-menu__opt-text"
+        "selector": "#lib-filter-menu .fbar-menu__opt-text",
+        "js": true
       }
     },
     "library.agents_use_it": {
@@ -438,7 +339,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": "#lib-stack-toggle"
+        "selector": "#lib-stack-toggle",
+        "js": true
       }
     },
     "library.add_menu": {
@@ -486,7 +388,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": "[data-sort-key='name']"
+        "selector": ".lib-table thead .lib-sort[data-sort-key='name']"
       }
     },
     "library.column_owner": {
@@ -494,7 +396,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": "[data-sort-key='owner']"
+        "selector": ".lib-table thead .lib-sort[data-sort-key='owner']"
       }
     },
     "library.column_sharing": {
@@ -502,7 +404,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": "[data-sort-key='sharing']"
+        "selector": ".lib-table thead .lib-sort[data-sort-key='sharing']"
       }
     },
     "library.column_access": {
@@ -510,15 +412,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": ".lib-cell-actions .lib-sr"
-      }
-    },
-    "library.access_in_stack": {
-      "text": "Your agents use this",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".lib-instack .lib-stackpill__rest"
+        "selector": ".lib-table thead .lib-cell-actions .lib-sr"
       }
     },
     "library.access_add": {
@@ -526,7 +420,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": ".lib-addstack .lib-stackpill__rest"
+        "selector": ".lib-addstack .lib-stackpill__rest",
+        "js": true
       }
     },
     "library.access_remove": {
@@ -534,7 +429,16 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": null
+        "selector": ".lib-instack .lib-stackpill__alt",
+        "js": true
+      }
+    },
+    "library.access_in_stack": {
+      "text": "Agents can query this",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": ".lib-instack .lib-stackpill__rest"
       }
     },
     "library.empty": {
@@ -550,7 +454,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": "#lib-noresults [data-empty-title]"
+        "selector": "#lib-noresults [data-empty-title]",
+        "js": true
       }
     },
     "agents.title": {
@@ -562,7 +467,7 @@
       }
     },
     "agents.lede": {
-      "text": "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Describe what you need and the builder configures it, grounded in anything you can access. Try it in Preview before you mark it ready.",
+      "text": "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable \u2014 and never more than you can reach yourself. Describe what you need and the builder configures it, grounded in anything you can access. Try it in Preview before you mark it ready.",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
@@ -574,15 +479,17 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-group-h h2"
+        "selector": null,
+        "js": true
       }
     },
     "agents.ready_lede": {
-      "text": "Click one to open its builder — Chat starts a conversation.",
+      "text": "Click one to open its builder \u2014 Chat starts a conversation.",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-group-h p"
+        "selector": null,
+        "js": true
       }
     },
     "agents.drafts": {
@@ -590,31 +497,35 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-group-h h2"
+        "selector": null,
+        "js": true
       }
     },
     "agents.drafts_lede": {
-      "text": "Still being built — click one to keep going.",
+      "text": "Still being built \u2014 click one to keep going.",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-group-h p"
+        "selector": null,
+        "js": true
       }
     },
     "agents.status_ready": {
-      "text": "● Ready",
+      "text": "\u25cf Ready",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-status--ready"
+        "selector": null,
+        "js": true
       }
     },
     "agents.status_draft": {
-      "text": "○ Draft",
+      "text": "\u25cb Draft",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-status--draft"
+        "selector": null,
+        "js": true
       }
     },
     "agents.untitled": {
@@ -622,27 +533,17 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "agents.no_role": {
-      "text": "No role yet — open to configure.",
+      "text": "No role yet \u2014 open to configure.",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-card-role"
-      }
-    },
-    "agents.counts": {
-      "text": "{knowledge} knowledge · {tools} tools · {surfaces} surfaces",
-      "vars": [
-        "knowledge",
-        "tools",
-        "surfaces"
-      ],
-      "web": {
-        "file": "app/web/templates/agents.html",
-        "selector": ".ag-card-count"
+        "selector": null,
+        "js": true
       }
     },
     "agents.chat": {
@@ -650,7 +551,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-chat"
+        "selector": null,
+        "js": true
       }
     },
     "agents.delete": {
@@ -658,7 +560,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-del"
+        "selector": null,
+        "js": true
       }
     },
     "agents.default": {
@@ -666,7 +569,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-card-locked"
+        "selector": null,
+        "js": true
       }
     },
     "agents.shared_with_you": {
@@ -674,7 +578,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-card-locked"
+        "selector": null,
+        "js": true
       }
     },
     "agents.owned_by": {
@@ -684,7 +589,8 @@
       ],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-card-locked"
+        "selector": null,
+        "js": true
       }
     },
     "agents.empty_title": {
@@ -692,15 +598,17 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-empty h3"
+        "selector": null,
+        "js": true
       }
     },
     "agents.empty_lede": {
-      "text": "Build your first agent — pick what it knows from what you have, what it can do from your plugins, and where it runs.",
+      "text": "Build your first agent \u2014 pick what it knows from what you have, what it can do from your plugins, and where it runs.",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-empty p"
+        "selector": null,
+        "js": true
       }
     },
     "agents.build_one": {
@@ -708,7 +616,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-empty [data-ag-new]"
+        "selector": null,
+        "js": true
       }
     },
     "agents.new": {
@@ -716,7 +625,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
-        "selector": ".ag-new span"
+        "selector": null,
+        "js": true
       }
     },
     "chats.show_archived": {
@@ -732,7 +642,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/components/chat_row_menu.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "chats.unpin": {
@@ -740,7 +651,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/components/chat_row_menu.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "chats.rename": {
@@ -748,7 +660,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/components/chat_row_menu.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "chats.archive": {
@@ -756,7 +669,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/components/chat_row_menu.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "chats.unarchive": {
@@ -764,7 +678,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/components/chat_row_menu.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "chats.delete": {
@@ -772,7 +687,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/components/chat_row_menu.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "chats.delete_permanently_confirmation": {
@@ -782,7 +698,8 @@
       ],
       "web": {
         "file": "app/web/static/js/chats_page.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "search.no_results": {
@@ -790,7 +707,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
-        "selector": ".rail-search-empty"
+        "selector": null,
+        "js": true
       }
     },
     "search.failed": {
@@ -798,7 +716,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
-        "selector": ".rail-search-empty"
+        "selector": null,
+        "js": true
       }
     },
     "library.sort_recently_added": {
@@ -818,7 +737,7 @@
       }
     },
     "library.sort_name_asc": {
-      "text": "Name A–Z",
+      "text": "Name A\u2013Z",
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
@@ -826,7 +745,7 @@
       }
     },
     "library.sort_name_desc": {
-      "text": "Name Z–A",
+      "text": "Name Z\u2013A",
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
@@ -834,7 +753,7 @@
       }
     },
     "library.sort_owner_asc": {
-      "text": "Owner A–Z",
+      "text": "Owner A\u2013Z",
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
@@ -842,7 +761,7 @@
       }
     },
     "library.sort_owner_desc": {
-      "text": "Owner Z–A",
+      "text": "Owner Z\u2013A",
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
@@ -850,7 +769,7 @@
       }
     },
     "library.sort_sharing_asc": {
-      "text": "Sharing A–Z",
+      "text": "Sharing A\u2013Z",
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
@@ -858,7 +777,7 @@
       }
     },
     "library.sort_sharing_desc": {
-      "text": "Sharing Z–A",
+      "text": "Sharing Z\u2013A",
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
@@ -869,16 +788,16 @@
       "text": "Knowledge",
       "vars": [],
       "web": {
-        "file": "app/web/router.py",
-        "selector": null
+        "file": "app/web/templates/library.html",
+        "selector": "#lib-tabs .fbar-seg__btn[data-own='knowledge'] span"
       }
     },
     "library.tab_capabilities": {
       "text": "Capabilities",
       "vars": [],
       "web": {
-        "file": "app/web/router.py",
-        "selector": null
+        "file": "app/web/templates/library.html",
+        "selector": "#lib-tabs .fbar-seg__btn[data-own='capabilities'] span"
       }
     },
     "library.detail_skills": {
@@ -886,7 +805,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/marketplace_plugin_detail.html",
-        "selector": "#struct-skills h3"
+        "selector": null,
+        "js": true
       }
     },
     "library.detail_agents": {
@@ -894,7 +814,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/marketplace_plugin_detail.html",
-        "selector": "#struct-agents h3"
+        "selector": null,
+        "js": true
       }
     },
     "library.detail_commands": {
@@ -902,7 +823,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/marketplace_plugin_detail.html",
-        "selector": "#struct-commands h3"
+        "selector": null,
+        "js": true
       }
     },
     "library.detail_mcp_servers": {
@@ -910,7 +832,8 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/marketplace_plugin_detail.html",
-        "selector": "#struct-mcps h3"
+        "selector": null,
+        "js": true
       }
     },
     "library.detail_use_cases": {
@@ -926,15 +849,15 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/catalog_package_detail.html",
-        "selector": null
+        "selector": ".detail-section__title"
       }
     },
     "chats.default_agent": {
       "text": "Default agent",
       "vars": [],
       "web": {
-        "file": "app/web/router.py",
-        "selector": null
+        "file": "app/web/templates/chats.html",
+        "selector": ".ch-agent"
       }
     },
     "common.time_just_now": {
@@ -942,7 +865,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/datetime.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "common.time_minutes_ago": {
@@ -952,7 +876,8 @@
       ],
       "web": {
         "file": "app/web/static/js/datetime.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "common.time_hours_ago": {
@@ -962,7 +887,8 @@
       ],
       "web": {
         "file": "app/web/static/js/datetime.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "common.time_days_ago": {
@@ -972,7 +898,8 @@
       ],
       "web": {
         "file": "app/web/static/js/datetime.js",
-        "selector": null
+        "selector": null,
+        "js": true
       }
     },
     "chat.stop": {
@@ -1004,7 +931,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
-        "selector": ".rail-search-group"
+        "selector": null,
+        "js": true
       }
     },
     "search.group_metric": {
@@ -1012,7 +940,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
-        "selector": ".rail-search-group"
+        "selector": null,
+        "js": true
       }
     },
     "search.group_glossary": {
@@ -1020,7 +949,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
-        "selector": ".rail-search-group"
+        "selector": null,
+        "js": true
       }
     },
     "search.group_plugin": {
@@ -1028,7 +958,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
-        "selector": ".rail-search-group"
+        "selector": null,
+        "js": true
       }
     },
     "search.group_knowledge": {
@@ -1036,7 +967,8 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
-        "selector": ".rail-search-group"
+        "selector": null,
+        "js": true
       }
     },
     "search.group_chunk": {
@@ -1044,60 +976,21 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
-        "selector": ".rail-search-group"
-      }
-    },
-    "library.load_more": {
-      "text": "Load more",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/activity_center.html",
-        "selector": "#obs-loadmore"
-      }
-    },
-    "chats.load_more": {
-      "text": "Load more",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/activity_center.html",
-        "selector": "#obs-loadmore"
-      }
-    },
-    "chat.agent_intro_role_fallback": {
-      "text": "One of your agents, with its own knowledge and permissions.",
-      "vars": [],
-      "web": {
-        "file": "app/web/static/js/chat.js",
-        "selector": "#chat-agent-intro-role"
-      }
-    },
-    "library.filter_yours": {
-      "text": "Created by you",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "[data-cat=\"ownership\"] input[value=\"mine\"] + .fbar-menu__opt-text"
-      }
-    },
-    "library.filter_shared": {
-      "text": "Shared with you",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "[data-cat=\"ownership\"] input[value=\"shared_with_me\"] + .fbar-menu__opt-text"
+        "selector": null,
+        "js": true
       }
     }
   },
   "desktop_only": {
     "desktop.settings": {
-      "text": "Desktop settings…",
+      "text": "Desktop settings\u2026",
       "vars": [],
       "rationale": "The desktop's own CLI path and developer switch; the web has no such screen."
     },
     "desktop.settings_heading": {
       "text": "Desktop settings",
       "vars": [],
-      "rationale": "Fix round 1, Minor 1: the screen's own heading needs an ellipsis-free key distinct from desktop.settings, whose trailing '…' belongs to the menu item that opens it, not to a page title."
+      "rationale": "Fix round 1, Minor 1: the screen's own heading needs an ellipsis-free key distinct from desktop.settings, whose trailing '\u2026' belongs to the menu item that opens it, not to a page title."
     },
     "desktop.settings_lede": {
       "text": "Connect the desktop app to the Agnes CLI already configured on this Mac.",
@@ -1120,7 +1013,7 @@
       "rationale": "The executable-path field's placeholder text; no web counterpart."
     },
     "desktop.cli_choose": {
-      "text": "Choose…",
+      "text": "Choose\u2026",
       "vars": [],
       "rationale": "Opens the file picker for the CLI executable; no web counterpart."
     },
@@ -1167,7 +1060,7 @@
     "desktop.developer": {
       "text": "Developer",
       "vars": [],
-      "rationale": "Menu-bar menu for the hidden developer surfaces (spec 3.6). Permanent — no task retires this; the developer surface is intentionally outside the vocabulary migration."
+      "rationale": "Menu-bar menu for the hidden developer surfaces (spec 3.6). Permanent \u2014 no task retires this; the developer surface is intentionally outside the vocabulary migration."
     },
     "desktop.developer.show_tools": {
       "text": "Show developer tools",
@@ -1190,9 +1083,9 @@
       "rationale": "The isolated `agnes chat --once` runner; no web counterpart. Permanent, per above."
     },
     "desktop.one_shot_run_menu_item": {
-      "text": "One-shot run…",
+      "text": "One-shot run\u2026",
       "vars": [],
-      "rationale": "Fix round 2, Minor N5: the Developer menu ITEM that opens the window carries the spec's ellipsis (macOS HIG: a menu item that opens a window takes '…'), distinct from desktop.one_shot_run, which is the window title and in-view header — the same split M1 introduced for desktop.settings / desktop.settings_heading."
+      "rationale": "Fix round 2, Minor N5: the Developer menu ITEM that opens the window carries the spec's ellipsis (macOS HIG: a menu item that opens a window takes '\u2026'), distinct from desktop.one_shot_run, which is the window title and in-view header \u2014 the same split M1 introduced for desktop.settings / desktop.settings_heading."
     },
     "desktop.one_shot_run_lede": {
       "text": "Runs one prompt in an isolated session through `agnes chat --once`; not a conversation.",
@@ -1202,12 +1095,12 @@
     "desktop.opens_in_your_browser": {
       "text": "Opens in your browser",
       "vars": [],
-      "rationale": "The spec's required explanation on every browser-located control (spec 2.6). Permanent — a native chrome affordance with no web analogue by construction."
+      "rationale": "The spec's required explanation on every browser-located control (spec 2.6). Permanent \u2014 a native chrome affordance with no web analogue by construction."
     },
     "desktop.manage_agent": {
       "text": "Manage agent",
       "vars": [],
-      "rationale": "The task label for the web builder jump; the web's own control is the card body. Permanent — native single-agent jump label."
+      "rationale": "The task label for the web builder jump; the web's own control is the card body. Permanent \u2014 native single-agent jump label."
     },
     "desktop.sign_out": {
       "text": "Sign out",
@@ -1220,7 +1113,7 @@
       "rationale": "The spec's explicit scope copy (spec 3.8)."
     },
     "desktop.sign_in": {
-      "text": "Sign in…",
+      "text": "Sign in\u2026",
       "vars": [],
       "rationale": "Runs `agnes auth login`; the web signs in through its own pages."
     },
@@ -1250,7 +1143,7 @@
       "rationale": "The spec's wording for the Files drawer without the `artifacts` op."
     },
     "desktop.copying": {
-      "text": "Copying…",
+      "text": "Copying\u2026",
       "vars": [],
       "rationale": "Shown while Copy transcript fetches the whole thread (spec 3.2)."
     },
@@ -1260,7 +1153,7 @@
       "rationale": "A failed fetch is never the empty state (spec 3.2)."
     },
     "desktop.offline_notice": {
-      "text": "Couldn't refresh just now — showing what was last loaded.",
+      "text": "Couldn't refresh just now \u2014 showing what was last loaded.",
       "vars": [],
       "rationale": "Replaces the trust line after a failed refresh (spec 3.2/3.9)."
     },
@@ -1295,7 +1188,7 @@
       "rationale": "The desktop's own executable-location failure."
     },
     "desktop.loading": {
-      "text": "Loading…",
+      "text": "Loading\u2026",
       "vars": [],
       "rationale": "Generic in-flight state for a native list."
     },
@@ -1351,12 +1244,12 @@
     "chats.delete_permanently": {
       "text": "Delete permanently",
       "vars": [],
-      "rationale": "The web has no separate soft/permanent delete distinction on chats.html — destroy() always hits the /permanent endpoint — so there is no verbatim web menu label for this desktop-only action, offered only from the archived view per spec 3.5. Reused verbatim for the confirmation dialog's title and confirm-button text too: the web's own permanent-delete dialog (chats_page.js::confirmDelete) titles itself \"Delete this conversation?\" with a \"Delete\" button, but that dialog belongs to the web's ordinary (always-permanent) Delete — there is no web dialog for *this* action to be verbatim with, so one desktop string fills all three roles rather than inventing two more unverifiable ones."
+      "rationale": "The web has no separate soft/permanent delete distinction on chats.html \u2014 destroy() always hits the /permanent endpoint \u2014 so there is no verbatim web menu label for this desktop-only action, offered only from the archived view per spec 3.5. Reused verbatim for the confirmation dialog's title and confirm-button text too: the web's own permanent-delete dialog (chats_page.js::confirmDelete) titles itself \"Delete this conversation?\" with a \"Delete\" button, but that dialog belongs to the web's ordinary (always-permanent) Delete \u2014 there is no web dialog for *this* action to be verbatim with, so one desktop string fills all three roles rather than inventing two more unverifiable ones."
     },
     "desktop.library_access_locked": {
       "text": "Locked",
       "vars": [],
-      "rationale": "Last-resort Access-cell label when a locked row carries no server label at all (spec 3.3 access model) — the server is expected to always send one, so this only guards a malformed response."
+      "rationale": "Last-resort Access-cell label when a locked row carries no server label at all (spec 3.3 access model) \u2014 the server is expected to always send one, so this only guards a malformed response."
     },
     "desktop.library_detail_version": {
       "text": "Version",
@@ -1383,7 +1276,7 @@
       "vars": [
         "count"
       ],
-      "rationale": "Composes the web label with the server-provided count into one toggle label (spec 3.3: \"Agents use it toggle with the server-provided count\") — the web renders the count as a separate badge next to the static label, which a single native toggle control cannot reproduce."
+      "rationale": "Composes the web label with the server-provided count into one toggle label (spec 3.3: \"Agents use it toggle with the server-provided count\") \u2014 the web renders the count as a separate badge next to the static label, which a single native toggle control cannot reproduce."
     },
     "desktop.library_view_table": {
       "text": "Table view",
@@ -1403,7 +1296,7 @@
     "desktop.agents_load_failed": {
       "text": "Couldn't load your agents.",
       "vars": [],
-      "rationale": "Same per-surface load-failure headline as desktop.library_load_failed, for the Agents screen (Task 5 fix round 1, Important 5) — the raw CLI/decoder message is demoted to secondary detail text, never the headline."
+      "rationale": "Same per-surface load-failure headline as desktop.library_load_failed, for the Agents screen (Task 5 fix round 1, Important 5) \u2014 the raw CLI/decoder message is demoted to secondary detail text, never the headline."
     },
     "desktop.retry": {
       "text": "Try again",
@@ -1415,7 +1308,7 @@
       "vars": [
         "n"
       ],
-      "rationale": "Spec 5.3 pages chat sessions via --limit/--cursor; the desktop shows this disclosure whenever ChatsBrowseModel.hasMoreRows (the server's own next_cursor) says there is another page, alongside a \"Load more\" control (chats.load_more) that fetches it — deferred wave, section B3."
+      "rationale": "Spec 5.3 pages chat sessions via --limit/--cursor; the desktop shows this disclosure whenever ChatsBrowseModel.hasMoreRows (the server's own next_cursor) says there is another page, alongside a \"Load more\" control (chats.load_more) that fetches it \u2014 deferred wave, section B3."
     },
     "desktop.chat_start_new_conversation": {
       "text": "Start a new conversation",
@@ -1448,7 +1341,7 @@
       "rationale": "Explains ChatTranscriptMessage.contentTruncated, a protocol-level limit (HELLO.limits.message_content_bytes) with no web analogue."
     },
     "desktop.chat_history_truncated_notice": {
-      "text": "Only the most recent messages are shown — this conversation is longer than the protocol's history cap.",
+      "text": "Only the most recent messages are shown \u2014 this conversation is longer than the protocol's history cap.",
       "vars": [],
       "rationale": "Explains HELLO.limits.history_messages, a protocol-level cap with no web analogue."
     },
@@ -1460,7 +1353,7 @@
     "desktop.chat_send": {
       "text": "Send",
       "vars": [],
-      "rationale": "The web's send button (app/web/templates/chat.html:764, .cloud-chat-send-btn) is SVG-only — the text lives only in aria-label, per its own comment (\"aria-label carries the 'Send' name the visible text used to provide\") — so it cannot be verified by the web-side rendered-text check (same precedent as desktop.library_view_table)."
+      "rationale": "The web's send button (app/web/templates/chat.html:764, .cloud-chat-send-btn) is SVG-only \u2014 the text lives only in aria-label, per its own comment (\"aria-label carries the 'Send' name the visible text used to provide\") \u2014 so it cannot be verified by the web-side rendered-text check (same precedent as desktop.library_view_table)."
     },
     "desktop.file_download": {
       "text": "Download",
@@ -1470,7 +1363,7 @@
     "desktop.row_more_actions": {
       "text": "More actions",
       "vars": [],
-      "rationale": "Fix round 1 (C2): the icon-only overflow menu (ellipsis.circle) on Library and Chats rows, which holds Remove / Rename / Delete / Delete permanently — the review found it announces as an unnamed \"pop up button\" otherwise, indistinguishable from any other row's overflow. One key shared by both rows: the control means the same thing in both places."
+      "rationale": "Fix round 1 (C2): the icon-only overflow menu (ellipsis.circle) on Library and Chats rows, which holds Remove / Rename / Delete / Delete permanently \u2014 the review found it announces as an unnamed \"pop up button\" otherwise, indistinguishable from any other row's overflow. One key shared by both rows: the control means the same thing in both places."
     },
     "desktop.attachment_remove": {
       "text": "Remove attachment",
@@ -1483,159 +1376,180 @@
       "rationale": "Fix round 1 (C2): the Library detail sheet's dismiss control is icon-only (xmark.circle.fill); no web equivalent (the web page has no modal sheet for this content)."
     },
     "chat.gate_starting_conversation": {
-      "text": "Starting a conversation…",
+      "text": "Starting a conversation\u2026",
       "vars": [],
-      "rationale": "Deferred wave, B5: why a \"Suggested for you\" chip cannot be tapped right now (Task 7 fix round 1, Critical 1) — the desktop-specific moment between tapping a chip and the new conversation actually starting; the web has no equivalent client-side transition state to word."
+      "rationale": "Deferred wave, B5: why a \"Suggested for you\" chip cannot be tapped right now (Task 7 fix round 1, Critical 1) \u2014 the desktop-specific moment between tapping a chip and the new conversation actually starting; the web has no equivalent client-side transition state to word."
     },
     "chat.gate_no_default_agent": {
       "text": "No default agent is available yet.",
       "vars": [],
-      "rationale": "Deferred wave, B5: same gate as chat.gate_starting_conversation, for the case no default agent has resolved yet — a desktop-only precondition on tapping a suggestion chip."
+      "rationale": "Deferred wave, B5: same gate as chat.gate_starting_conversation, for the case no default agent has resolved yet \u2014 a desktop-only precondition on tapping a suggestion chip."
     },
     "desktop.send_blocked_not_connected": {
       "text": "Not connected to the Agnes CLI.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.notConnected — a CLI-subprocess connection state with no web analogue (the web talks to a WebSocket, never a local process)."
+      "rationale": "Deferred wave, B5: SendBlockedReason.notConnected \u2014 a CLI-subprocess connection state with no web analogue (the web talks to a WebSocket, never a local process)."
     },
     "desktop.send_blocked_session_not_ready": {
       "text": "The session is not ready to send yet.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.sessionNotReady — the protocol handshake window before HELLO, specific to the desktop CLI-subprocess transport."
+      "rationale": "Deferred wave, B5: SendBlockedReason.sessionNotReady \u2014 the protocol handshake window before HELLO, specific to the desktop CLI-subprocess transport."
     },
     "desktop.send_blocked_fatal": {
       "text": "The session failed; start a new conversation to keep going.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.fatal — the desktop protocol session's own fatal-state recovery text (carried from #2488)."
+      "rationale": "Deferred wave, B5: SendBlockedReason.fatal \u2014 the desktop protocol session's own fatal-state recovery text (carried from #2488)."
     },
     "desktop.send_blocked_read_only": {
       "text": "This conversation is read-only.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.readOnly — short form of desktop.chat_read_only_notice, shown as the Send button's disabled reason/.help() text rather than the composer banner."
+      "rationale": "Deferred wave, B5: SendBlockedReason.readOnly \u2014 short form of desktop.chat_read_only_notice, shown as the Send button's disabled reason/.help() text rather than the composer banner."
     },
     "desktop.send_blocked_uncertain": {
       "text": "Resolve the previous request before sending another.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.uncertain — the protocol's uncertain-outcome recovery gate (carried from #2488), specific to the desktop CLI-subprocess transport."
+      "rationale": "Deferred wave, B5: SendBlockedReason.uncertain \u2014 the protocol's uncertain-outcome recovery gate (carried from #2488), specific to the desktop CLI-subprocess transport."
     },
     "desktop.send_blocked_turn_running": {
       "text": "A response is still running.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.turnRunning — a protocol-level in-flight-turn state with no web analogue (the web disables its own send button with no reason text)."
+      "rationale": "Deferred wave, B5: SendBlockedReason.turnRunning \u2014 a protocol-level in-flight-turn state with no web analogue (the web disables its own send button with no reason text)."
     },
     "desktop.send_blocked_cancel_pending": {
       "text": "Waiting for the cancel to be acknowledged.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.cancelPending — the desktop protocol's own cancel-acknowledgement window."
+      "rationale": "Deferred wave, B5: SendBlockedReason.cancelPending \u2014 the desktop protocol's own cancel-acknowledgement window."
     },
     "desktop.send_blocked_upload_pending": {
       "text": "Waiting for the upload to finish.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.uploadPending — the desktop's own attachment-upload gate on the composer."
+      "rationale": "Deferred wave, B5: SendBlockedReason.uploadPending \u2014 the desktop's own attachment-upload gate on the composer."
     },
     "desktop.send_blocked_empty_draft": {
       "text": "Type a message to send.",
       "vars": [],
-      "rationale": "Deferred wave, B5: SendBlockedReason.emptyDraft — the ordinary empty-composer disabled reason."
+      "rationale": "Deferred wave, B5: SendBlockedReason.emptyDraft \u2014 the ordinary empty-composer disabled reason."
     },
     "desktop.inspector_tab_turn": {
       "text": "Turn",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_tab_session": {
       "text": "Session",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_tab_raw": {
       "text": "Raw",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_state": {
       "text": "State",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_pending_cancel": {
       "text": "Pending cancel",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_pending_upload": {
       "text": "Pending upload",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_pending_history": {
       "text": "Pending history",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_execution_may_continue": {
       "text": "Execution may continue",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_agent": {
       "text": "Agent",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_resumed": {
       "text": "Resumed",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_retained_stdout": {
       "text": "Retained stdout",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_history_truncated": {
       "text": "History truncated",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_fatal": {
       "text": "Fatal",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_disconnected": {
       "text": "Disconnected",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_stderr_tail": {
       "text": "stderr tail",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_no_raw_title": {
       "text": "No raw records yet",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "desktop.inspector_no_raw_message": {
       "text": "Tool calls, unknown events and refused commands appear here.",
       "vars": [],
-      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
-    "desktop.account_offline_cached_token": {
-      "text": "Offline — showing your last known sign-in.",
+    "library.filter_yours": {
+      "text": "Yours",
       "vars": [],
-      "rationale": "Final review, I2: cli/commands/auth.py whoami falls back to decoding the stored JWT locally when the server is totally unreachable (source: cached_token) — the desktop renders this as its own unavailable state rather than crashing on the shape or treating it as a normal, fully-populated signed-in identity. The web has no offline JWT-decode fallback of its own."
+      "rationale": "Final review, C2: the single \"Yours or shared\" filter sent a token pair the server can never satisfy (yours + shared intersect to nothing \u2014 app/library_model.py). Replaced by the two independent CLI filter tokens the server actually supports; the web has no single verified chrome string for this exact partition (its own ownership facet is Created by you / Shared by you / Shared with you), so this is the CLI tokens own vocabulary word, not a rendered web string."
     },
-    "desktop.chat_files_truncated": {
-      "text": "Listing truncated — not every file is shown.",
+    "library.filter_shared": {
+      "text": "Shared",
       "vars": [],
-      "rationale": "Final review, M5: SessionFilesResponse.truncated (cli/commands/chat.py:1151-1152 prints the same fact to stderr as \"(listing truncated — not every file is shown)\") — the desktop Files drawer says the same rather than reading a truncated listing as complete. No web equivalent (the web Files drawer has no truncation notice of its own)."
+      "rationale": "Final review, C2: the counterpart to library.filter_yours \u2014 see its rationale."
     },
-    "desktop.account_identity_incomplete": {
-      "text": "Couldn't confirm your account — showing your last known sign-in.",
+    "agents.counts": {
+      "text": "{knowledge} knowledge \u00b7 {tools} tools \u00b7 {surfaces} surfaces",
+      "vars": [
+        "knowledge",
+        "tools",
+        "surfaces"
+      ],
+      "rationale": "The web computes this string entirely in agentCounts() (app/web/templates/agents.html) with its own shape ('N knowledge \u00b7 N tool(s) \u00b7 web chat[ \u00b7 N planned]', pluralized and with a fixed 'web chat' clause) that does not match this fixed three-clause template verbatim for any input; kept as the CLI/desktop's own summary wording, not claimed as a verified web string (moved here per the T12 web-location audit)."
+    },
+    "library.load_more": {
+      "text": "Load more",
       "vars": [],
-      "rationale": "Residual round, N1: a whoami body that decodes (I2s tolerant init(from:)) but is missing account_id/instance (not the labelled cached_token fallback, just a degenerate or truncated 200 body) must not be announced as a workspace (the I1 phantom-key failure mode) or rendered as a blank-named signed-in identity. No web equivalent — the web trusts /api/me unconditionally."
+      "rationale": "No 'Load more' control exists on library.html or its JS \u2014 the desktop catalog originally pointed this at activity_center.html's #obs-loadmore, which belongs to the unrelated /admin/activity page. Task 12's web-location audit found no verified library pagination control carrying this text; kept as the desktop's own wording pending a real one."
+    },
+    "chats.load_more": {
+      "text": "Load more",
+      "vars": [],
+      "rationale": "Same audit finding as library.load_more: no 'Load more' control exists on chats.html or its JS. The desktop catalog originally pointed this at activity_center.html's #obs-loadmore (the unrelated /admin/activity page)."
+    },
+    "chat.agent_intro_heading": {
+      "text": "{name} agent",
+      "vars": [
+        "name"
+      ],
+      "rationale": "The name and the 'agent' suffix are two separate DOM nodes: chat.js sets #chat-agent-intro-name.textContent = name at runtime, while 'agent' is a static span (.cld-agent-intro-kind) in chat.html. No single literal '{name} agent' string exists anywhere in the web source to be verbatim with; kept as the desktop's own composed heading."
     }
   }
 }

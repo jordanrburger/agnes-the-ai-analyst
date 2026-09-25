@@ -1,5 +1,5 @@
 {% extends "base_ds.html" %}
-{% block title %}{{ (entity.title if entity else None) or plugin_name }} — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}{{ ((entity.title if entity else None) or plugin_name) | store_display_name }} — {{ config.INSTANCE_NAME }}{% endblock %}
 {% block body_attrs %}class="detail-page"{% endblock %}
 
 {% block head_extra %}
@@ -688,7 +688,8 @@
 {% else %}
   {% set _b = detail_back('plugin',
                           '/marketplace?tab=' ~ ('curated' if source == 'curated' else 'flea'),
-                          'Curated Marketplace' if source == 'curated' else 'Flea Market') %}
+                          'Curated Marketplace' if source == 'curated' else 'Flea Market',
+                          marketplace_tab=marketplace_tab | default(none)) %}
   {% set _back = _b.href %}
   {% set _back_label = _b.label %}
 {% endif %}
@@ -801,7 +802,7 @@
 
 {% call detail.hero(
      cls='plugin-detail',
-     kind='plugin', name=(entity.title if entity else None) or plugin_name,
+     kind='plugin', name=((entity.title if entity else None) or plugin_name) | store_display_name,
      name_id='hero-name', icon_id='hero-icon', type_label='Plugin',
      trust=(_trust_level if detail.redesign else None), trust_own=is_owner,
      menu=_menu|trim, body_slot=_hero_slot, panel=_hero_panel|trim,
@@ -929,7 +930,7 @@
       {% else %}
         {{ ds.button('Archive (not applicable while ' ~ entity.visibility_status ~ ')',
                      variant='danger', size='sm', type='button', disabled=True,
-                     attrs='title="Archive is only available for approved entities. Use Override (in quarantine banner) to publish, Rescan to re-evaluate, or Hard delete to purge."') }}
+                     attrs='title="Archive is only available for approved entities. Open this submission in the admin review queue (Admin → Store → Submissions) to Override and publish, Rescan to re-evaluate, or Hard delete to purge."') }}
       {% endif %}
       {% call ds.button(variant='danger', size='sm', type='button',
                         id='owner-hard-delete-btn',

@@ -1,0 +1,927 @@
+"""Postgres-backed repository for ``session_facets`` (0122_session_facets).
+
+PG-ONLY under the A3 PG-first ratchet — no DuckDB sibling, no DuckDB
+``_REGISTRY`` backend. Resolving ``session_facets_repo()`` on a DuckDB
+instance raises ``RequiresPostgresBackend`` and the handler in
+``app/main.py`` answers a typed ``501``.
+
+Aggregation happens in SQL, not in Python. The admin page's summary is five
+GROUP BYs over a table that grows with every conversation the instance ever
+had; pulling rows into the process to count them would be the obvious way to
+make this page the slowest one in the admin area.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Engine
+
+from src.models.session_facets import SessionFacet
+
+#: Hard ceiling on a single list_facets page, whatever the caller asks for.
+MAX_PAGE = 500
+
+
+class SessionFacetsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    # -- writes ---------------------------------------------------------
+
+    def upsert(self, row: dict[str, Any]) -> bool:
+        """Insert or replace one conversation's facets, keyed (source, thread_id).
+
+        Re-extraction is a REPLACE, never an append: a conversation has one
+        current set of facets, and a prompt-version bump must not leave two
+        generations of the same conversation double-counted in the aggregate.
+
+        The replace is guarded on ``conversation_end`` so a SLOWER extraction
+        of an OLDER state cannot win. Two jobs can be in flight over the same
+        corpus — and each reads and extracts independently, so completion
+        order is not read order. (The job queue's idempotency key dedupes
+        against a RUNNING job too — see the partial unique index in
+        ``src/repositories/jobs_pg.py`` — but two jobs can still overlap when
+        one was enqueued under a different key, so this guard is not
+        redundant.) Job A reads a thread ending 10:00, a turn lands, job B
+        reads and stores the 10:05 version, then A finishes last. An unguarded upsert
+        would leave A's stale facets stored permanently, because B has already
+        advanced the watermark past that conversation and nothing revisits it.
+
+        Freshness is the PAIR ``(conversation_end, prompt_version)``, compared
+        lexicographically — not ``conversation_end`` alone. The two dimensions
+        are independent: ``conversation_end`` orders the states of a
+        conversation, ``prompt_version`` orders extraction generations OF one
+        state. Accepting every equal-``conversation_end`` write (the obvious
+        reading of "equal state, so not stale") is wrong across a prompt
+        rollout, where two writers at the same ``conversation_end`` are
+        running DIFFERENT prompts: worker A at v1 and worker B at v2 both read
+        the 10:05 state, B stores v2 and advances the version-scoped
+        ``session_facets:v2`` watermark, then A lands last and replaces it
+        with v1 — permanently, since nothing at v2 revisits it.
+
+        A prompt-version BUMP rewrites the row outright at the same
+        ``conversation_end`` — that rewrite is the entire point of the bump.
+        Within ONE generation a re-extraction is an equivalent result and
+        still writes, with one exception: it may not replace an
+        ``explicit_feedback`` verdict with anything else. An extraction that
+        read the conversation before a thumb arrived, and lands after the
+        late-feedback sweep reconciled it, carries exactly this equal pair;
+        letting it through would restore the pre-feedback verdict for good,
+        since feedback moves neither freshness field and the sweep's
+        watermark is already past that update. Rule 1's precedence, expressed
+        at the storage layer. An extraction that DID see the feedback
+        reconciles to ``explicit_feedback`` itself and is unaffected.
+
+        Null policy — ``conversation_end`` is genuinely absent for a chat
+        session whose last records carry no timestamp. A stored NULL is
+        overwritten by anything (any observation beats none); an incoming NULL
+        never overwrites a stored timestamp (it cannot be shown to be newer).
+
+        Returns True when the row was written, False when an existing NEWER row
+        was kept. A False is worth logging by the caller: the conversation is
+        already current, so it is not an error, but a persistent one would mean
+        ``conversation_end`` moving backwards, which no supported path does.
+        """
+        table = SessionFacet.__table__
+        insert = pg_insert(table).values(**row)
+
+        # The VERDICT and the FACETS have different freshness clocks, and this
+        # is the verdict's.
+        #
+        # Two writers produce verdicts — a full extraction and the
+        # late-feedback sweep — and both read a feedback snapshot first. The
+        # conversation's own freshness pair cannot order them: an extraction
+        # that snapshotted a thumbs-down and then blocked in its LLM call
+        # writes at the same `(conversation_end, prompt_version)` as the sweep
+        # that has meanwhile applied the thumbs-up replacing it. Neither can
+        # `success_signal_source`, since BOTH rows say `explicit_feedback`.
+        # Whoever lands last wins, which is not a policy.
+        #
+        # `feedback_seen_at` is the version each verdict was computed from, so
+        # "newer feedback wins" becomes decidable. NULL orders below every
+        # timestamp — no feedback seen, an analyst row, or a row predating the
+        # column. Only the six verdict columns are held back: a stale-feedback
+        # extraction may still carry a genuinely newer transcript, and those
+        # facets should land.
+        #
+        # Deliberately NOT conditioned on `prompt_version`. The two are
+        # independent clocks: the prompt version orders MODEL-derived facets,
+        # `feedback_seen_at` orders the verdict. A newer generation that read
+        # the conversation before a thumb landed is still newer as an
+        # extraction and still rewrites every model facet — but it saw older
+        # feedback, and nothing about a prompt bump makes an older snapshot
+        # authoritative. A bump that saw the same feedback (or newer) does
+        # re-decide the verdict, which is what a bump is for.
+        keeps_stored_verdict = sa.and_(
+            table.c.feedback_seen_at.isnot(None),
+            sa.or_(
+                insert.excluded.feedback_seen_at.is_(None),
+                insert.excluded.feedback_seen_at < table.c.feedback_seen_at,
+            ),
+        )
+        verdict_cols = (
+            "task_succeeded",
+            "failure_type",
+            "failure_detail",
+            "failure_category",
+            "is_technical_failure",
+            "success_signal_source",
+            # Travels WITH the verdict it describes. Leaving it out would let
+            # a refused write still lower the row's recorded feedback version,
+            # and the next equally-stale write would then compare as fresh.
+            "feedback_seen_at",
+        )
+        update_cols = {
+            c.name: (
+                sa.case((keeps_stored_verdict, table.c[c.name]), else_=insert.excluded[c.name])
+                if c.name in verdict_cols
+                else insert.excluded[c.name]
+            )
+            for c in table.columns
+            if c.name not in ("source", "thread_id")
+        }
+        stmt = insert.on_conflict_do_update(
+            index_elements=["source", "thread_id"],
+            set_=update_cols,
+            where=sa.or_(
+                table.c.conversation_end.is_(None),
+                sa.and_(
+                    insert.excluded.conversation_end.isnot(None),
+                    sa.or_(
+                        insert.excluded.conversation_end > table.c.conversation_end,
+                        # Same state: the newer EXTRACTION GENERATION wins,
+                        # and an equivalent re-extraction at the same
+                        # generation still writes — the verdict it carries is
+                        # policed by `keeps_stored_verdict` above rather than
+                        # by refusing the whole row, so its facets land either
+                        # way.
+                        sa.and_(
+                            insert.excluded.conversation_end == table.c.conversation_end,
+                            insert.excluded.prompt_version >= table.c.prompt_version,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        # RETURNING, not `rowcount`: the driver reports 0 for this statement
+        # even when it inserts, so a rowcount test would call every successful
+        # write a refusal. With `ON CONFLICT ... DO UPDATE ... WHERE`, a row
+        # comes back exactly when the insert or the guarded update happened.
+        stmt = stmt.returning(table.c.thread_id)
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).first() is not None
+
+    def update_reconciliation(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        expected_conversation_end: datetime | None,
+        expected_prompt_version: int | None,
+        extracted_at: datetime,
+        task_succeeded: bool,
+        failure_type: str,
+        failure_detail: str,
+        failure_category: str | None,
+        is_technical_failure: bool,
+        success_signal_source: str,
+        feedback_seen_at: datetime | None = None,
+    ) -> bool:
+        """Rewrite ONLY the reconciled verdict on one already-stored row.
+
+        The late-feedback sweep's write (``app/worker/kinds_session_facets.py``).
+        A thumb landing after extraction changes the verdict but nothing the
+        model said, so this deliberately is not :meth:`upsert`: re-writing the
+        whole row would hand the sweep's *stale copy* of every LLM-extracted
+        column back to the database. That is a live race, not a hypothetical
+        one — a concurrent fresh extraction at the SAME ``(conversation_end,
+        prompt_version)`` passes :meth:`upsert`'s freshness guard (the version
+        comparison there is ``>=``), so an equal-pair rewrite would silently
+        undo it and the guard could not tell. Touching six columns cannot.
+
+        The compare-and-set on ``(conversation_end, prompt_version)`` covers
+        the other direction: a fresh extraction that moved the row on between
+        the sweep's read and this write. The verdict was computed against a
+        row that no longer exists, so it is dropped rather than applied —
+        returning False.
+
+        A False is NOT a benign outcome the caller may ignore. The obvious
+        reading — "a newer row replaced it, and that extraction reconciled
+        the same feedback itself" — is false whenever the extraction read the
+        conversation BEFORE the thumb landed: its newer ``conversation_end``
+        wins outright in :meth:`upsert` (the equal-pair downgrade rule above
+        does not apply), so the stored verdict never saw the feedback. The
+        caller re-reads and re-decides against whatever row actually won, and
+        holds its cursor while any remain unresolved.
+
+        ``IS NOT DISTINCT FROM``, not ``=``: ``conversation_end`` is
+        genuinely NULL for a session whose messages carry no timestamp, and
+        ``= NULL`` is never true — such a row could never be swept at all.
+        """
+        table = SessionFacet.__table__
+        # Built in Python rather than as a bare SQL literal: a NULL bind with
+        # no type attached makes Postgres refuse the statement outright
+        # ("could not determine data type"). A caller with no observed
+        # feedback can only win against a row that has none either.
+        feedback_at_least_as_new = (
+            table.c.feedback_seen_at.is_(None)
+            if feedback_seen_at is None
+            else sa.or_(
+                table.c.feedback_seen_at.is_(None),
+                sa.literal(feedback_seen_at, sa.DateTime(timezone=True)) >= table.c.feedback_seen_at,
+            )
+        )
+        stmt = (
+            sa.update(table)
+            .where(
+                sa.and_(
+                    table.c.source == source,
+                    table.c.thread_id == thread_id,
+                    table.c.conversation_end.is_not_distinct_from(expected_conversation_end),
+                    table.c.prompt_version.is_not_distinct_from(expected_prompt_version),
+                    # The conversation pair alone cannot order two SWEEPS of
+                    # the same unchanged conversation. Sweep A reads a
+                    # thumbs-down and stalls; the user flips to thumbs-up and
+                    # sweep B stores it; A then finishes, its pair still
+                    # matches, and it restores the withdrawn failure. Both
+                    # handlers can genuinely be in flight (the queue dedupes a
+                    # pending key, not a running one, and the manual enqueue
+                    # path has no key at all). So the same feedback ordering
+                    # `upsert` applies is applied here: a verdict computed
+                    # from older feedback never replaces one computed from
+                    # newer.
+                    feedback_at_least_as_new,
+                )
+            )
+            .values(
+                extracted_at=extracted_at,
+                task_succeeded=task_succeeded,
+                failure_type=failure_type,
+                failure_detail=failure_detail,
+                failure_category=failure_category,
+                is_technical_failure=is_technical_failure,
+                success_signal_source=success_signal_source,
+                # The feedback version this verdict was computed from — what
+                # later writers order themselves against.
+                feedback_seen_at=feedback_seen_at,
+            )
+            .returning(table.c.thread_id)
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).first() is not None
+
+    # -- reads ----------------------------------------------------------
+
+    def rows_for_threads(self, source: str, thread_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Stored rows for an explicit list of thread ids, keyed by thread id.
+
+        The late-feedback sweep's read. It needs the WHOLE row (the stored
+        verdict, its provenance, and the freshness pair to compare-and-set
+        on), for a handful of ids the feedback table named — so neither
+        :meth:`get_cache_keys` (keys only, whole corpus) nor
+        :meth:`list_facets` (no thread filter) answers it.
+
+        Scoped by ``source`` because ``thread_id`` alone is not the key: the
+        two corpora mint ids independently. Ids with no stored row are simply
+        absent from the result — that conversation has not been extracted
+        yet, and the main walk will pick it up with the feedback already
+        folded in.
+        """
+        if not thread_ids:
+            return {}
+        table = SessionFacet.__table__
+        stmt = sa.select(table).where(sa.and_(table.c.source == source, table.c.thread_id.in_(list(thread_ids))))
+        with self._engine.connect() as conn:
+            return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
+
+    def get_cache_keys(self, source: str) -> dict[str, tuple[datetime | None, int | None]]:
+        """``{thread_id: (conversation_end, prompt_version)}`` for one corpus.
+
+        Read once per driver tick rather than once per conversation — a
+        per-conversation existence check is one round trip per candidate and
+        was the obvious source of a slow tick.
+
+        ``prompt_version`` is part of the key, not decoration. Bumping the
+        processor's ``version`` makes the session-pipeline framework re-offer
+        every file, and the same bump raises ``PROMPT_VERSION`` — but if the
+        cache compared only ``conversation_end``, every re-offered session
+        would match its stored row and be skipped, so a deliberate prompt
+        change would silently rewrite nothing. Comparing the version too is
+        what makes a bump actually reprocess the backlog.
+        """
+        table = SessionFacet.__table__
+        stmt = sa.select(table.c.thread_id, table.c.conversation_end, table.c.prompt_version).where(
+            table.c.source == source
+        )
+        with self._engine.connect() as conn:
+            return {r.thread_id: (r.conversation_end, r.prompt_version) for r in conn.execute(stmt)}
+
+    def get_cache_key(self, source: str, thread_id: str) -> tuple[datetime | None, int | None] | None:
+        """The cache key for ONE conversation, or ``None`` if it has none.
+
+        The analyst driver is handed one session at a time by the runner, so
+        it must not call :meth:`get_cache_keys` — that selects every stored
+        key for the corpus, and doing it per candidate makes a tick read the
+        whole corpus once per session (20k rows x a 500-session cap is 10M
+        rows transferred to answer 500 one-row questions). The chat driver
+        walks a page itself and correctly loads the map once; this is the
+        per-session equivalent, served by the (source, conversation_end)
+        index.
+        """
+        table = SessionFacet.__table__
+        stmt = sa.select(table.c.conversation_end, table.c.prompt_version).where(
+            sa.and_(table.c.source == source, table.c.thread_id == thread_id)
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).first()
+        return (row.conversation_end, row.prompt_version) if row else None
+
+    def count_rows(self, source: str | None) -> int:
+        table = SessionFacet.__table__
+        stmt = sa.select(sa.func.count()).select_from(table)
+        if source:
+            stmt = stmt.where(table.c.source == source)
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar_one())
+
+    def summary(self, since: datetime | None, source: str | None) -> dict[str, Any]:
+        """Aggregates for the admin page, computed in SQL."""
+        table = SessionFacet.__table__
+
+        def _filtered(stmt):
+            if since is not None:
+                stmt = stmt.where(table.c.conversation_start >= since)
+            if source:
+                stmt = stmt.where(table.c.source == source)
+            return stmt
+
+        succeeded_sum = sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0))
+
+        # Count the technical/behavioral split from the STORED column, not
+        # from a second copy of the failure-type vocabulary. Reconciliation
+        # already decided this per row (`is_technical_failure`); anything
+        # that re-derives it — including the admin page's JavaScript — is a
+        # duplicate definition that silently diverges the first time the
+        # vocabulary changes.
+        technical_sum = sa.func.sum(sa.case((table.c.is_technical_failure.is_(True), 1), else_=0))
+        behavioral_sum = sa.func.sum(
+            sa.case(
+                (
+                    sa.and_(
+                        table.c.task_succeeded.is_(False),
+                        table.c.is_technical_failure.is_(False),
+                    ),
+                    1,
+                ),
+                else_=0,
+            )
+        )
+        totals_stmt = _filtered(
+            sa.select(
+                sa.func.count().label("total"),
+                succeeded_sum.label("succeeded"),
+                technical_sum.label("technical"),
+                behavioral_sum.label("behavioral"),
+            )
+        )
+
+        # NULL and an empty string are the same thing to a reader — both
+        # render as one `unclassified` row — so they must be ONE group. Left
+        # separate, they produced two identically-labelled rows that each
+        # drilled through to their union, so neither row's count matched the
+        # list it opened.
+        category_key = sa.func.nullif(sa.func.trim(sa.func.coalesce(table.c.task_category, "")), "")
+
+        by_category_stmt = (
+            _filtered(
+                sa.select(
+                    category_key.label("task_category"),
+                    sa.func.count().label("total"),
+                    succeeded_sum.label("succeeded"),
+                    # Volume, spend and breakage per category, so the page can
+                    # be re-ranked by what a category COSTS or where it breaks
+                    # rather than only by how often it appears.
+                    #
+                    # Tokens and cost are BOTH reported and are not
+                    # interchangeable: model prices differ, so token volume is
+                    # not a stand-in for spend. Both are nullable (the analyst
+                    # corpus records neither per conversation), so they are
+                    # coalesced rather than dropping the row — a zero here
+                    # means "not recorded", which the page says out loud.
+                    sa.func.coalesce(sa.func.sum(table.c.total_tokens), 0).label("tokens"),
+                    sa.func.coalesce(sa.func.sum(table.c.total_cost), 0.0).label("cost"),
+                    sa.func.coalesce(sa.func.sum(table.c.tool_error_count), 0).label("tool_errors"),
+                )
+            )
+            .group_by(category_key)
+            .order_by(sa.desc(sa.func.count()))
+        )
+
+        by_failure_stmt = (
+            _filtered(sa.select(table.c.failure_type, sa.func.count().label("total")))
+            .where(table.c.task_succeeded.is_(False))
+            .where(table.c.failure_type.isnot(None))
+            .where(table.c.failure_type != "")
+            .group_by(table.c.failure_type)
+            .order_by(sa.desc(sa.func.count()))
+        )
+
+        by_sentiment_stmt = _filtered(sa.select(table.c.user_sentiment, sa.func.count().label("total"))).group_by(
+            table.c.user_sentiment
+        )
+
+        by_source_stmt = _filtered(
+            sa.select(
+                table.c.source,
+                sa.func.count().label("total"),
+                succeeded_sum.label("succeeded"),
+            )
+        ).group_by(table.c.source)
+
+        with self._engine.connect() as conn:
+            totals = conn.execute(totals_stmt).one()
+            return {
+                "total": int(totals.total or 0),
+                "succeeded": int(totals.succeeded or 0),
+                "technical_failures": int(totals.technical or 0),
+                "behavioral_failures": int(totals.behavioral or 0),
+                "by_category": [
+                    {
+                        "task_category": r.task_category,
+                        "total": int(r.total),
+                        "succeeded": int(r.succeeded or 0),
+                        "tokens": int(r.tokens or 0),
+                        "cost": float(r.cost or 0.0),
+                        "tool_errors": int(r.tool_errors or 0),
+                    }
+                    for r in conn.execute(by_category_stmt)
+                ],
+                "by_failure_type": [
+                    {"failure_type": r.failure_type, "total": int(r.total)} for r in conn.execute(by_failure_stmt)
+                ],
+                "by_sentiment": [
+                    {"user_sentiment": r.user_sentiment, "total": int(r.total)} for r in conn.execute(by_sentiment_stmt)
+                ],
+                "by_source": [
+                    {
+                        "source": r.source,
+                        "total": int(r.total),
+                        "succeeded": int(r.succeeded or 0),
+                    }
+                    for r in conn.execute(by_source_stmt)
+                ],
+            }
+
+    def daily_trend(self, since: datetime, source: str | None) -> list[dict[str, Any]]:
+        """One row per DAY: conversations analysed and how many succeeded.
+
+        The aggregate panels answer "what is the mix"; this answers "is it
+        getting better or worse", which is the question an operator actually
+        returns to the page for. Bucketed in SQL — pulling rows out to count
+        them in Python would scale with the corpus rather than the window.
+
+        Days with no conversations are omitted rather than zero-filled; the
+        caller owns presentation and the chart reads better without a
+        server-invented zero on a day the instance was simply idle.
+        """
+        table = SessionFacet.__table__
+        day = sa.func.date_trunc("day", table.c.conversation_start).label("day")
+        stmt = (
+            sa.select(
+                day,
+                sa.func.count().label("total"),
+                sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0)).label("succeeded"),
+            )
+            .where(table.c.conversation_start.isnot(None))
+            .where(table.c.conversation_start >= since)
+        )
+        if source:
+            stmt = stmt.where(table.c.source == source)
+        stmt = stmt.group_by(day).order_by(day)
+        with self._engine.connect() as conn:
+            return [
+                {
+                    "day": r.day.date().isoformat() if r.day else None,
+                    "total": int(r.total),
+                    "succeeded": int(r.succeeded or 0),
+                }
+                for r in conn.execute(stmt)
+            ]
+
+    #: A verdict the model itself was unsure of. 0.6 is the threshold the
+    #: audit calls "low confidence" — chosen so it flags the bottom of the
+    #: range without flagging ordinary hedging, and surfaced in the API
+    #: response so the page states the number it used rather than implying a
+    #: universal truth.
+    LOW_CONFIDENCE_BELOW = 0.6
+
+    #: `estimated_satisfaction` at or below this reads as dissatisfied on the
+    #: 1-5 scale the extractor is asked for.
+    DISSATISFIED_AT_OR_BELOW = 2
+
+    #: ...and at or above this reads as satisfied. The gap between the two is
+    #: deliberate: 3 is neutral and contradicts nothing.
+    SATISFIED_AT_OR_ABOVE = 4
+
+    #: Sentinel a caller passes as `category` to mean "the rows with no
+    #: category at all". `task_category` is nullable, so the overview renders
+    #: those as one `unclassified` row; without a sentinel that row's filter
+    #: would be an empty string, which every layer treats as "no filter" and
+    #: which therefore returned the WHOLE corpus.
+    UNCLASSIFIED = "__unclassified__"
+
+    @classmethod
+    def _flag_conditions(cls) -> dict[str, Any]:
+        """Every Stage-1 quality check, defined ONCE.
+
+        `audit` counts these, `_facet_filters` selects by them, and the
+        sessions browser's review queue asks the same question from another
+        table through `any_flag_sql()` below. Two copies would let the number
+        on a card and the rows behind it drift apart, which is the one thing
+        a drill-through must never do.
+
+        A classmethod because that third caller has no repository instance —
+        and needs none: every threshold here is a class attribute.
+        """
+        table = SessionFacet.__table__
+        no_category = sa.or_(
+            table.c.task_category.is_(None),
+            sa.func.trim(table.c.task_category) == "",
+            table.c.task_category == "other",
+        )
+        return {
+            "low_confidence": sa.and_(
+                table.c.task_success_confidence.isnot(None),
+                table.c.task_success_confidence < cls.LOW_CONFIDENCE_BELOW,
+            ),
+            # A contradiction is the row disagreeing with ITSELF: the verdict
+            # says one thing while the sentiment and satisfaction the same
+            # extraction produced say the other. Explicit user feedback and
+            # an external outcome are not contradictions — reconciliation
+            # Rules 1-2 are SUPPOSED to override the model there, and
+            # counting that as a defect would flag the feature working
+            # correctly.
+            "contradiction": sa.and_(
+                table.c.success_signal_source.notin_(("explicit_feedback", "external_outcome")),
+                sa.or_(
+                    sa.and_(
+                        table.c.task_succeeded.is_(True),
+                        sa.or_(
+                            table.c.user_sentiment.in_(("negative", "frustrated")),
+                            table.c.estimated_satisfaction <= cls.DISSATISFIED_AT_OR_BELOW,
+                        ),
+                    ),
+                    # Symmetric with the branch above: EITHER opposing signal
+                    # is a contradiction, not both together. Requiring both
+                    # here meant a failed conversation the extraction scored
+                    # 5/5 went uncounted unless it also read as positive —
+                    # the single strongest disagreement a row can carry,
+                    # silently dropped from the count and the drill-through.
+                    sa.and_(
+                        table.c.task_succeeded.is_(False),
+                        sa.or_(
+                            table.c.user_sentiment == "positive",
+                            table.c.estimated_satisfaction >= cls.SATISFIED_AT_OR_ABOVE,
+                        ),
+                    ),
+                ),
+            ),
+            # Both "the model picked the catch-all" and "there is no category
+            # at all" mean the taxonomy failed to place the conversation,
+            # which is the question this check exists to answer.
+            "uncategorised": no_category,
+            "unlabelled": sa.or_(
+                table.c.task_label.is_(None),
+                sa.func.trim(table.c.task_label) == "",
+                table.c.task_summary.is_(None),
+                sa.func.trim(table.c.task_summary) == "",
+            ),
+        }
+
+    def audit(self, since: datetime | None, source: str | None) -> dict[str, Any]:
+        """Stage-1 quality checks over the stored facets.
+
+        Answers "can these numbers be trusted", which is a different question
+        from `summary`'s "what are the conversations about". A success rate is
+        only worth reading next to the share of verdicts that are the model's
+        unaided opinion, and a taxonomy is only worth reading next to the
+        share of conversations it could not place.
+
+        Every check is computed from stored columns. None of it re-runs the
+        model, and none of it needs clustering — these are the checks that
+        apply to facet extraction itself.
+        """
+        table = SessionFacet.__table__
+
+        def _filtered(stmt):
+            if since is not None:
+                stmt = stmt.where(table.c.conversation_start >= since)
+            if source:
+                stmt = stmt.where(table.c.source == source)
+            return stmt
+
+        def _count(condition) -> Any:
+            return sa.func.sum(sa.case((condition, 1), else_=0))
+
+        cond = self._flag_conditions()
+        # Not a defect on its own, but it is the difference between a measured
+        # success rate and a guessed one.
+        verdict_only = table.c.success_signal_source == "llm_verdict"
+        any_flag = sa.or_(*cond.values())
+
+        stmt = _filtered(
+            sa.select(
+                sa.func.count().label("total"),
+                _count(cond["low_confidence"]).label("low_confidence"),
+                _count(cond["contradiction"]).label("contradictions"),
+                _count(cond["uncategorised"]).label("uncategorised"),
+                _count(cond["unlabelled"]).label("unlabelled"),
+                _count(verdict_only).label("verdict_only"),
+                # The union, so the page can say how many ROWS sit behind the
+                # cards without summing counts that overlap.
+                _count(any_flag).label("flagged"),
+            )
+        )
+        with self._engine.connect() as conn:
+            r = conn.execute(stmt).one()
+        total = int(r.total or 0)
+        return {
+            "total": total,
+            "low_confidence": int(r.low_confidence or 0),
+            "contradictions": int(r.contradictions or 0),
+            "uncategorised": int(r.uncategorised or 0),
+            "unlabelled": int(r.unlabelled or 0),
+            "verdict_only": int(r.verdict_only or 0),
+            "flagged": int(r.flagged or 0),
+            "low_confidence_below": self.LOW_CONFIDENCE_BELOW,
+        }
+
+    def tool_usage(self, since: datetime | None, source: str | None, limit: int = 12) -> list[dict[str, Any]]:
+        """Most-used tools, summed across conversations.
+
+        `tool_count_by_name` is a JSONB map per row, so this expands it
+        server-side rather than shipping every row to the page to be summed
+        in JavaScript — the page renders a bar chart, not a dataset.
+        """
+        table = SessionFacet.__table__
+        # `json_each_text`, not `jsonb_each_text`: the column is declared JSON
+        # (src/models/session_facets.py), and the jsonb variant does not
+        # accept it — Postgres reports "no function matches" rather than
+        # coercing.
+        pair = sa.func.json_each_text(table.c.tool_count_by_name).table_valued("key", "value").render_derived()
+        stmt = sa.select(
+            pair.c.key.label("tool"),
+            sa.func.sum(sa.cast(pair.c.value, sa.Integer)).label("calls"),
+        ).select_from(table.join(pair, sa.true()))
+        if since is not None:
+            stmt = stmt.where(table.c.conversation_start >= since)
+        if source:
+            stmt = stmt.where(table.c.source == source)
+        stmt = stmt.group_by(pair.c.key).order_by(sa.desc("calls")).limit(max(1, limit))
+        with self._engine.connect() as conn:
+            return [{"tool": r.tool, "calls": int(r.calls or 0)} for r in conn.execute(stmt)]
+
+    #: The verdict fields the sessions browser shows beside a session. A
+    #: narrow projection on purpose: the listing renders a chip and a
+    #: tooltip, and the full facet set is one click away on
+    #: `/admin/session-analysis`.
+    _OUTCOME_COLUMNS = (
+        "task_succeeded",
+        "outcome_type",
+        "failure_type",
+        "task_category",
+        "task_success_confidence",
+        "success_signal_source",
+        "task_label",
+        # Carried so the sessions search can match the analysis pipeline's own
+        # one-line description of a conversation — PII-free by construction,
+        # already stored, and free to match compared with reading the file.
+        "task_summary",
+    )
+
+    def outcomes_for(self, keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+        """Verdicts for specific conversations, keyed ``(source, thread_id)``.
+
+        Batched because the caller has a page of sessions and one query per
+        row would make the listing's cost scale with its page size. Absent
+        keys are simply missing from the result: a conversation nobody has
+        analysed has no verdict, which is not the same as a failed one.
+        """
+        wanted = [(str(src), str(tid)) for src, tid in keys if src and tid]
+        if not wanted:
+            return {}
+        table = SessionFacet.__table__
+        stmt = sa.select(table.c.source, table.c.thread_id, *(table.c[c] for c in self._OUTCOME_COLUMNS)).where(
+            sa.tuple_(table.c.source, table.c.thread_id).in_(wanted)
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt).mappings().all()
+        return {
+            (r["source"], r["thread_id"]): {
+                "succeeded": bool(r["task_succeeded"]),
+                "outcome_type": r["outcome_type"],
+                "failure_type": r["failure_type"],
+                "category": r["task_category"],
+                "confidence": r["task_success_confidence"],
+                "decided_by": r["success_signal_source"],
+                "label": r["task_label"],
+                "summary": r["task_summary"],
+                "source": r["source"],
+            }
+            for r in rows
+        }
+
+    def _facet_filters(
+        self,
+        *,
+        source: str | None,
+        category: str | None,
+        succeeded: bool | None,
+        sentiment: str | None,
+        failure_type: str | None,
+        since: datetime | None,
+        flag: str | None,
+        thread_id: str | None = None,
+    ) -> list[Any]:
+        """The WHERE terms shared by `list_facets` and `count_facets`.
+
+        One definition, because a page whose row count disagrees with its
+        rows is worse than one with no count at all.
+        """
+        table = SessionFacet.__table__
+        terms: list[Any] = []
+        if thread_id:
+            terms.append(table.c.thread_id == thread_id)
+        if source:
+            terms.append(table.c.source == source)
+        if category == self.UNCLASSIFIED:
+            # The overview's `unclassified` row. Without this branch the row's
+            # filter was an empty string, which reads as "no filter" and
+            # returned every conversation instead of the three behind it.
+            terms.append(
+                sa.or_(
+                    table.c.task_category.is_(None),
+                    sa.func.trim(table.c.task_category) == "",
+                )
+            )
+        elif category:
+            terms.append(table.c.task_category == category)
+        if succeeded is not None:
+            terms.append(table.c.task_succeeded.is_(succeeded))
+        if sentiment:
+            terms.append(table.c.user_sentiment == sentiment)
+        if failure_type:
+            terms.append(table.c.failure_type == failure_type)
+        if since is not None:
+            terms.append(table.c.conversation_start >= since)
+        if flag:
+            cond = self._flag_conditions()
+            # `any` is the union the audit's own `flagged` count reports; a
+            # named check is the rows behind ONE card. Both come from the same
+            # definitions the audit counts, so a card's number and the table
+            # it opens cannot disagree.
+            terms.append(sa.or_(*cond.values()) if flag == "any" else cond[flag])
+        return terms
+
+    def list_facets(
+        self,
+        *,
+        source: str | None,
+        category: str | None,
+        succeeded: bool | None,
+        limit: int,
+        offset: int,
+        sentiment: str | None = None,
+        failure_type: str | None = None,
+        since: datetime | None = None,
+        flag: str | None = None,
+        thread_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """One page of rows, newest conversation first.
+
+        Each row carries a `flags` list naming the Stage-1 checks it trips,
+        evaluated by the SAME conditions `audit` counts with. The page used to
+        re-derive these in JavaScript, which is a second definition of every
+        check: a row selected by `unlabelled` showed no reason at all, because
+        the client only knew about two of the four. The server is the only
+        thing that can answer "why is this row here" without drifting.
+        """
+        table = SessionFacet.__table__
+        cond = self._flag_conditions()
+        stmt = sa.select(table, *(c.label(f"__flag_{name}") for name, c in cond.items()))
+        for term in self._facet_filters(
+            source=source,
+            category=category,
+            succeeded=succeeded,
+            sentiment=sentiment,
+            failure_type=failure_type,
+            since=since,
+            flag=flag,
+            thread_id=thread_id,
+        ):
+            stmt = stmt.where(term)
+        stmt = (
+            stmt.order_by(sa.desc(table.c.conversation_start))
+            .limit(max(1, min(limit, MAX_PAGE)))
+            .offset(max(0, offset))
+        )
+        with self._engine.connect() as conn:
+            rows = []
+            for r in conn.execute(stmt):
+                row = dict(r._mapping)
+                rows.append(
+                    {
+                        **{k: v for k, v in row.items() if not k.startswith("__flag_")},
+                        "flags": [name for name in cond if row.get(f"__flag_{name}")],
+                    }
+                )
+            return rows
+
+    def count_facets(
+        self,
+        *,
+        source: str | None,
+        category: str | None,
+        succeeded: bool | None,
+        sentiment: str | None = None,
+        failure_type: str | None = None,
+        since: datetime | None = None,
+        flag: str | None = None,
+        thread_id: str | None = None,
+    ) -> int:
+        """How many rows the same filters match, for paging."""
+        stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
+        for term in self._facet_filters(
+            source=source,
+            category=category,
+            succeeded=succeeded,
+            sentiment=sentiment,
+            failure_type=failure_type,
+            since=since,
+            flag=flag,
+            thread_id=thread_id,
+        ):
+            stmt = stmt.where(term)
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar() or 0)
+
+    def iter_text_facets(self):
+        """``(source, thread_id, task_label, task_summary)`` for every analysed row.
+
+        Only the fields that compose the embedded text (see
+        ``src/session_analysis/facet_text.py::compose_facet_text``), so the
+        clustering path never pulls the wide row it does not need.
+        """
+        stmt = sa.select(
+            SessionFacet.source,
+            SessionFacet.thread_id,
+            SessionFacet.task_label,
+            SessionFacet.task_summary,
+        ).order_by(SessionFacet.source, SessionFacet.thread_id)
+        with self._engine.connect() as conn:
+            for r in conn.execute(stmt):
+                yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3]}
+
+    def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
+        """One conversation's full facet row, or ``None``.
+
+        Used by the fit job to look up a topic medoid's ``task_label`` for
+        its provisional name — a single-row read, not a page.
+        """
+        stmt = sa.select(SessionFacet).where((SessionFacet.source == source) & (SessionFacet.thread_id == thread_id))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).mappings().first()
+        return dict(row) if row else None
+
+
+
+def any_flag_sql() -> str:
+    """"This conversation deserves a second look", as PostgreSQL text.
+
+    The sessions browser's review queue lives in another repository over
+    another table (`usage_session_summary`), and that query is built as SQL
+    strings rather than SQLAlchemy Core — so the only way for it to ask this
+    question WITHOUT restating the thresholds is to compile the conditions
+    that already exist here. Restating them is what the `_flag_conditions`
+    docstring forbids: the queue and the audit page would then disagree about
+    which conversations are flagged, and nothing would say which was right.
+
+    Literal binds are safe and necessary: every value inlined is a numeric
+    threshold or a vocabulary constant from this module — no caller input
+    reaches it — and a parameterized fragment cannot be embedded in another
+    repository's hand-built statement without colliding with its parameter
+    names.
+    """
+    condition = sa.or_(*SessionFacetsPgRepository._flag_conditions().values())
+    return str(
+        condition.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )

@@ -505,9 +505,13 @@ class TestSessionParsing:
 
         turns = parse_session(SESSIONS_DIR / "correction_churn_metric.jsonl")
         assert len(turns) == 4
-        assert turns[0]["role"] == "assistant"
-        assert turns[1]["role"] == "user"
-        assert "wrong" in turns[1]["content"].lower()
+        # The fixtures carry the shape production writes — role and content
+        # live under ``message``, never at the top level. See
+        # tests/test_verification_detector_turn_parsing.py for why that
+        # distinction is load-bearing.
+        assert turns[0]["message"]["role"] == "assistant"
+        assert turns[1]["message"]["role"] == "user"
+        assert "wrong" in turns[1]["message"]["content"].lower()
 
     def test_parse_empty_file(self, tmp_path):
         from services.session_pipeline.lib import parse_jsonl as parse_session
@@ -1597,9 +1601,50 @@ class TestDetectorWiresContradictionDetection:
         from services.session_pipeline.lib import compute_file_hash
         from src.repositories.session_processor_state import SessionProcessorStateRepository
 
+        from services.session_processors.verification import VERIFICATION_PROCESSOR_VERSION
+
         state_repo = SessionProcessorStateRepository(conn)
         h = compute_file_hash(session_dir / "s.jsonl")
-        assert state_repo.is_processed("verification", "alice/s.jsonl", h) is True
+        # The processor declares a version, so the state row stores it
+        # alongside the content hash — ask with the same version the runner
+        # wrote, or a versioned row reads as unprocessed.
+        assert (
+            state_repo.is_processed("verification", "alice/s.jsonl", h, version=VERIFICATION_PROCESSOR_VERSION)
+            is True
+        )
+        conn.close()
+
+
+class TestTheSessionScanLabelsItsLlmCalls:
+    """A scheduled session scan is a recurring, unattended cost. Every model
+    call it makes carries the ``verification`` workload, so the 15-minute
+    cadence is visible as one line in a cost report instead of scattered
+    unlabelled generations. The PURPOSE on this path is the detector's own
+    (``detector``): it is the innermost label, and inner wins."""
+
+    def test_the_extraction_call_runs_under_the_verification_workload(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        import services.session_processors.verification as verification_module
+        from src.observability.llm_context import current_llm_context
+
+        seen: list = []
+
+        class _RecordingExtractor:
+            def extract_json(self, **_kwargs):
+                seen.append(current_llm_context())
+                return {"verifications": []}
+
+        session_dir = tmp_path / "user_sessions" / "alice"
+        session_dir.mkdir(parents=True)
+        session_path = session_dir / "s.jsonl"
+        session_path.write_text(json.dumps({"role": "user", "content": "the number was wrong"}) + "\n")
+
+        processor = verification_module.VerificationProcessor(_RecordingExtractor())
+        processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
+
+        assert seen, "the detector was never called"
+        assert seen[0].workload == "verification"
+        assert seen[0].purpose == "detector"
         conn.close()
 
 

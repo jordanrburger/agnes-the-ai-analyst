@@ -97,6 +97,63 @@ def _turn_ok():
     }
 
 
+def _approval_turn(resolve: bool = False):
+    events = [
+        {"id": "s1:1", "data": {"type": "RUN_STARTED"}},
+        {
+            "id": "s1:2",
+            "data": {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "ls /work",
+                "reason": "shell command",
+                "timeout_seconds": 300,
+            },
+        },
+    ]
+    if resolve:
+        events.append(
+            {
+                "id": "s1:3",
+                "data": {"type": "APPROVAL_RESOLVED", "request_id": "appr-1", "decision": "allow"},
+            }
+        )
+    events.append({"id": "s1:4", "data": {"type": "TEXT_MESSAGE_END", "content": "done"}})
+    events.append({"id": "s1:5", "data": {"type": "RUN_FINISHED"}})
+    turn = {"events": events}
+    turn["hold_after"] = 2
+    return turn
+
+
+def _question_turn():
+    return {
+        "events": [
+            {"id": "s1:1", "data": {"type": "RUN_STARTED"}},
+            {
+                "id": "s1:2",
+                "data": {
+                    "type": "QUESTION_REQUEST",
+                    "request_id": "ques-1",
+                    "questions": [
+                        {
+                            "question": "Which environment?",
+                            "header": "Target",
+                            "options": [{"label": "staging"}, {"label": "prod"}],
+                            "multiSelect": False,
+                        }
+                    ],
+                    "timeout_seconds": 300,
+                },
+            },
+            {"id": "s1:3", "data": {"type": "QUESTION_RESOLVED", "request_id": "ques-1", "decision": "dismissed"}},
+            {"id": "s1:4", "data": {"type": "TEXT_MESSAGE_END", "content": "ok"}},
+            {"id": "s1:5", "data": {"type": "RUN_FINISHED"}},
+        ],
+        "hold_after": 2,
+    }
+
+
 _TRACEBACK_HINT_RE = re.compile(r"Full traceback: \S+")
 
 
@@ -150,6 +207,350 @@ def _record_transcript(records: list[dict], path) -> None:
     )
 
 
+class TestParseHumanInputOps:
+    def test_capabilities_list_the_three_new_ops(self):
+        import cli.commands.chat_jsonl as j
+
+        assert set(j.CAPABILITIES) >= {"approve", "answer", "artifacts"}
+        assert j.PROTOCOL == 1, "additive ops never cut a new protocol major"
+
+    def test_send_interactive_defaults_to_false(self):
+        import cli.commands.chat_jsonl as j
+
+        cmd = j.parse_command(b'{"op":"send","op_id":"t1","input":"hi"}', set())
+        assert cmd.fields["interactive"] is False
+
+    def test_send_interactive_must_be_a_bool(self):
+        import cli.commands.chat_jsonl as j
+
+        rej = j.parse_command(b'{"op":"send","op_id":"t1","input":"hi","interactive":"yes"}', set())
+        assert rej.reason == "invalid_field"
+
+    def test_approve_requires_a_known_decision(self):
+        import cli.commands.chat_jsonl as j
+
+        ok = j.parse_command(b'{"op":"approve","op_id":"a1","request_id":"appr-1","decision":"allow"}', set())
+        assert ok.fields == {"request_id": "appr-1", "decision": "allow"}
+        assert j.parse_command(b'{"op":"approve","op_id":"a2","request_id":"r","decision":"yes"}', set()).reason == (
+            "invalid_field"
+        )
+        assert j.parse_command(b'{"op":"approve","op_id":"a3","decision":"allow"}', set()).reason == "missing_field"
+        assert j.parse_command(b'{"op":"approve","op_id":"a4","request_id":"r"}', set()).reason == "missing_field"
+
+    def test_answer_takes_exactly_one_of_answers_or_dismissed(self):
+        import cli.commands.chat_jsonl as j
+
+        ok = j.parse_command(b'{"op":"answer","op_id":"q1","request_id":"ques-1","answers":{"Q":"A"}}', set())
+        assert ok.fields == {"request_id": "ques-1", "answers": {"Q": "A"}, "dismissed": False}
+        drop = j.parse_command(b'{"op":"answer","op_id":"q2","request_id":"ques-1","dismissed":true}', set())
+        assert drop.fields == {"request_id": "ques-1", "answers": None, "dismissed": True}
+        assert j.parse_command(b'{"op":"answer","op_id":"q3","request_id":"r"}', set()).reason == "missing_field"
+        both = b'{"op":"answer","op_id":"q4","request_id":"r","answers":{"Q":"A"},"dismissed":true}'
+        assert j.parse_command(both, set()).reason == "invalid_field"
+
+    def test_artifacts_paging_fields_are_optional_and_validated(self):
+        """Both fields are optional — omitting them asks the server for its
+        own first page, as every client did before the listing was paged."""
+        import cli.commands.chat_jsonl as j
+
+        assert j.parse_command(b'{"op":"artifacts","op_id":"f1"}', set()).fields == {"cursor": None, "limit": None}
+        paged = j.parse_command(b'{"op":"artifacts","op_id":"f2","cursor":"c1","limit":10}', set())
+        assert paged.fields == {"cursor": "c1", "limit": 10}
+        for bad in (
+            b'{"op":"artifacts","op_id":"f3","cursor":""}',
+            b'{"op":"artifacts","op_id":"f4","cursor":7}',
+            b'{"op":"artifacts","op_id":"f5","limit":0}',
+            b'{"op":"artifacts","op_id":"f6","limit":9999}',
+            b'{"op":"artifacts","op_id":"f7","limit":"ten"}',
+            b'{"op":"artifacts","op_id":"f8","limit":true}',
+        ):
+            assert j.parse_command(bad, set()).reason == "invalid_field", bad
+
+    def test_approval_decisions_matches_the_servers_own_vocabulary(self):
+        """Fix-round-1 (task-9 review, minor 4): a named, test-pinned copy of
+        the server-side vocabulary, not a bare inline literal — pinned
+        against both server-side copies so a future addition there is caught
+        here instead of silently drifting."""
+        import cli.commands.chat_jsonl as j
+        from app.chat import manager, runner
+
+        assert j.APPROVAL_DECISIONS == runner.APPROVAL_DECISIONS == manager.APPROVAL_DECISIONS
+
+    def test_answer_dismissed_must_be_a_bool(self):
+        """Fix-round-1 (task-9 review, minor 5): a non-bool `dismissed` used
+        to be silently reinterpreted as "not dismissed" instead of rejected —
+        the same class of input `interactive` already rejects two branches up."""
+        import cli.commands.chat_jsonl as j
+
+        rej = j.parse_command(
+            b'{"op":"answer","op_id":"q1","request_id":"r","answers":{"Q":"A"},"dismissed":"yes"}', set()
+        )
+        assert rej.reason == "invalid_field"
+
+    def test_answer_answers_must_be_an_object(self):
+        """Fix-round-1 (task-9 review, minor 5): a wrong-typed `answers` is a
+        type error, not the generic arity message."""
+        import cli.commands.chat_jsonl as j
+
+        rej = j.parse_command(b'{"op":"answer","op_id":"q1","request_id":"r","answers":"text"}', set())
+        assert rej.reason == "invalid_field"
+
+
+class TestHumanInput:
+    def test_an_interactive_send_asks_the_server_for_interactivity(self, fake, child_factory):
+        fake.script["turns"] = [_turn_ok()]
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "send", "op_id": "t1", "input": "ping", "interactive": True})
+        c.read_until("TURN_END", "t1")
+        body = next(b for m, p, b in fake.requests if m == "POST" and p.endswith("/messages"))
+        assert body["interactive"] is True
+
+    def test_a_plain_send_sends_no_interactive_field(self, fake, child_factory):
+        """`interactive` omitted must keep today's request byte-for-byte."""
+        fake.script["turns"] = [_turn_ok()]
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "send", "op_id": "t1", "input": "ping"})
+        c.read_until("TURN_END", "t1")
+        body = next(b for m, p, b in fake.requests if m == "POST" and p.endswith("/messages"))
+        assert body == {"input": "ping"}
+
+    def test_approve_posts_the_decision_and_reports_the_outcome(self, fake, child_factory):
+        fake.script["turns"] = [_approval_turn()]
+        fake.script["approve_body"] = {"delivered": True, "outcome": "accepted_local"}
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "send", "op_id": "t1", "input": "run it", "interactive": True})
+        c.read_until("EVENT", "t1")  # RUN_STARTED
+        c.read()  # APPROVAL_REQUEST
+        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
+        recs = c.read_until("OP_RESULT", "a1")
+        assert recs[-1]["result"] == {"delivered": True, "outcome": "accepted_local"}
+        posted = [(path, body) for m, path, body in fake.requests if m == "POST" and "/approvals/" in path]
+        assert posted == [("/api/v1/sessions/s1/approvals/appr-1", {"decision": "allow"})]
+        fake.release.set()  # let the held turn finish so teardown is quiet
+        c.read_until("TURN_END", "t1")
+
+    def test_approve_result_carries_the_servers_reason_when_present(self, fake, child_factory):
+        """Fix-round-1 (task-9 review, Finding 3): a `failed` outcome's
+        `reason` (e.g. `unknown_request` for an id the destination no longer
+        recognizes, spec Decision 5) is the client's only signal for "this
+        card is gone, do not re-POST" — it must not be dropped."""
+        fake.script["approve_body"] = {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
+        recs = c.read_until("OP_RESULT", "a1")
+        assert recs[-1]["result"] == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+    def test_a_request_id_is_percent_encoded_into_the_path(self, fake, child_factory):
+        """`request_id` is server-supplied but reaches us over the wire — it is
+        never interpolated raw into a URL."""
+        fake.script["turns"] = [_turn_ok()]
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "approve", "op_id": "a1", "request_id": "a/../b?x=1", "decision": "deny"})
+        c.read_until("OP_RESULT", "a1")
+        paths = [p for m, p, _ in fake.requests if m == "POST" and "/approvals/" in p]
+        assert paths == ["/api/v1/sessions/s1/approvals/a%2F..%2Fb%3Fx%3D1"]
+
+    def test_answer_posts_answers_and_a_dismissal(self, fake, child_factory):
+        fake.script["turns"] = [_turn_ok()]
+        fake.script["answer_body"] = {"delivered": True, "outcome": "accepted_local"}
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "answer", "op_id": "q1", "request_id": "ques-1", "answers": {"Which?": "staging"}})
+        c.read_until("OP_RESULT", "q1")
+        c.send({"op": "answer", "op_id": "q2", "request_id": "ques-1", "dismissed": True})
+        c.read_until("OP_RESULT", "q2")
+        bodies = [b for m, p, b in fake.requests if m == "POST" and "/questions/" in p]
+        assert bodies == [{"answers": {"Which?": "staging"}}, {"dismissed": True}]
+
+    def test_answer_result_carries_unknown_request_for_a_card_the_engine_dropped(self, fake, child_factory):
+        """Devin review round 2: the question route now reports
+        `failed`/`unknown_request` for an engine id the handle no longer holds
+        (it used to claim `accepted_local` for an answer the engine silently
+        dropped). End to end, the client must see that reason on the op."""
+        fake.script["turns"] = [_turn_ok()]
+        fake.script["answer_body"] = {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "answer", "op_id": "q1", "request_id": "ques-gone", "answers": {"Which?": "staging"}})
+        rec = c.read_until("OP_RESULT", "q1")[-1]
+        assert rec["result"] == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+    def test_artifacts_walks_a_second_page_with_the_servers_cursor(self, fake, child_factory):
+        """Devin review round 4: the listing is paged, so an `artifacts` op
+        with no cursor could only ever return page one and everything past it
+        was unreachable from this client. The op takes `cursor`/`limit`, and
+        the envelope (including `next_cursor`) still passes through verbatim."""
+        fake.script["turns"] = [_turn_ok()]
+        fake.script["artifacts_pages"] = {
+            None: {"data": [{"id": "ar1"}, {"id": "ar2"}], "has_more": True, "next_cursor": "cur-2"},
+            "cur-2": {"data": [{"id": "ar3"}], "has_more": False, "next_cursor": None},
+        }
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+
+        c.send({"op": "artifacts", "op_id": "f1", "limit": 2})
+        first = c.read_until("OP_RESULT", "f1")[-1]
+        assert first["result"]["has_more"] is True
+        assert first["result"]["next_cursor"] == "cur-2"
+        assert [row["id"] for row in first["result"]["data"]] == ["ar1", "ar2"]
+
+        c.send({"op": "artifacts", "op_id": "f2", "cursor": first["result"]["next_cursor"]})
+        second = c.read_until("OP_RESULT", "f2")[-1]
+        assert [row["id"] for row in second["result"]["data"]] == ["ar3"]
+        assert second["result"]["has_more"] is False
+        assert second["result"]["next_cursor"] is None
+
+        paths = [p for m, p, _ in fake.requests if m == "GET" and "/artifacts" in p]
+        assert any("limit=2" in p for p in paths), "limit was not forwarded as a query parameter"
+        assert any("cursor=cur-2" in p for p in paths), "cursor was not forwarded as a query parameter"
+
+    def test_artifacts_rejects_a_bad_cursor_or_limit_at_parse_time(self, fake, child_factory):
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        for op_id, extra in (
+            ("f1", {"cursor": ""}),
+            ("f2", {"cursor": 7}),
+            ("f3", {"limit": 0}),
+            ("f4", {"limit": 5000}),
+            ("f5", {"limit": "many"}),
+            ("f6", {"limit": True}),
+        ):
+            c.send({"op": "artifacts", "op_id": op_id, **extra})
+            rec = c.read_until("CLI_ERROR", op_id)[-1]
+            assert rec["code"] == "bad_request" and rec["reason"] == "invalid_field", rec
+
+    def test_an_http_error_on_approve_is_a_cli_error_not_an_op_result(self, fake, child_factory):
+        fake.script["turns"] = [_turn_ok()]
+        fake.script["approve_status"] = 400
+        fake.script["approve_body"] = {"detail": {"code": "invalid_decision"}}
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
+        rec = c.read_until("CLI_ERROR", "a1")[-1]
+        assert rec["code"] == "http_error" and rec["status"] == 400
+
+    def test_artifacts_returns_the_server_envelope_verbatim(self, fake, child_factory):
+        fake.script["artifacts_body"] = {
+            "data": [
+                {
+                    "id": "ar1",
+                    "filename": "report.csv",
+                    "size_bytes": 12,
+                    "content_type": "text/csv",
+                    "created_at": "2026-09-15T10:00:00+00:00",
+                }
+            ],
+            "has_more": False,
+            "next_cursor": None,
+        }
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "artifacts", "op_id": "f1"})
+        rec = c.read_until("OP_RESULT", "f1")[-1]
+        assert rec["result"] == fake.script["artifacts_body"]
+
+    def test_both_the_op_result_and_the_resolution_event_arrive(self, fake, child_factory):
+        """Order between them is NOT a contract — the `OP_RESULT` is an HTTP
+        response on the answer lane and the `*_RESOLVED` rides the turn's SSE
+        stream, two connections with no ordering between them (documented in
+        `docs/cli-chat-jsonl.md`, deliberately not asserted). What IS pinned:
+        the client gets both, and reconciles them by `request_id`."""
+        fake.script["turns"] = [_approval_turn(resolve=True)]
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "send", "op_id": "t1", "input": "run it", "interactive": True})
+        seen = list(c.read_until("EVENT", "t1"))  # RUN_STARTED
+        seen.append(c.read())  # APPROVAL_REQUEST; the server now holds
+        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
+        seen.extend(c.read_until("OP_RESULT", "a1"))
+        fake.release.set()
+        seen.extend(c.read_until("TURN_END", "t1"))
+
+        results = [r for r in seen if r["type"] == "OP_RESULT" and r["op_id"] == "a1"]
+        assert results and results[0]["result"]["delivered"] is True
+        resolved = [r for r in seen if r["type"] == "EVENT" and r["event"]["type"] == "APPROVAL_RESOLVED"]
+        assert resolved and resolved[0]["event"]["request_id"] == "appr-1"
+
+
+def _read_op_results_for(c: Child, op_ids: set, timeout: float = 10) -> None:
+    """Consume records until an `OP_RESULT` has been seen for every `op_ids`.
+
+    Order-independent, unlike chaining `Child.read_until` per id: once the
+    answer lane's hold is released, several queued jobs can finish and race
+    a `cancel`'s own ack with no ordering between them, and `read_until`
+    silently drops any non-matching record it passes on the way to its own
+    target — a record for a LATER id in the loop would be discarded before
+    that later call ever runs.
+    """
+    remaining = set(op_ids)
+    deadline = time.monotonic() + timeout
+    while remaining:
+        left = deadline - time.monotonic()
+        assert left > 0, f"never saw OP_RESULT for {remaining!r}"
+        rec = c.read(timeout=left)
+        if rec.get("type") == "OP_RESULT":
+            remaining.discard(rec["op_id"])
+
+
+class TestAnswerLane:
+    """Fix-round-1 (task-9 review): `approve`/`answer`/`artifacts` moved off
+    the control lane onto their own bounded, single-flight lane (Finding 1),
+    so a backlog of them can never delay a `cancel`/`delete` dispatch.
+    """
+
+    def test_cancel_is_not_delayed_by_a_backlog_of_slow_answers(self, fake, child_factory):
+        fake.script["answer_hold"] = threading.Event()
+        fake.script["turns"] = [_held_turn()]
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "send", "op_id": "t1", "input": "x"})
+        c.read_until("EVENT", "t1")
+        c.read()  # two events out, server now holds the turn
+        # Three slow answers: the first occupies the lane's single worker
+        # (blocked on `answer_hold`), the other two sit in its bounded queue.
+        for i in range(3):
+            c.send({"op": "answer", "op_id": f"q{i}", "request_id": "ques-1", "dismissed": True})
+        c.send({"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
+        assert fake.cancel_received.wait(5), "cancel was delayed behind the answer-lane backlog"
+        fake.script["answer_hold"].set()
+        _read_op_results_for(c, {"q0", "q1", "q2", "c1"})
+        fake.release.set()
+        c.read_until("TURN_END", "t1")
+
+    def test_overflow_past_the_bound_is_rejected_with_busy(self, fake, child_factory):
+        import cli.commands.chat_jsonl as j
+
+        fake.script["answer_hold"] = threading.Event()
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "approve", "op_id": "a0", "request_id": "r", "decision": "allow"})
+        # Wait for `a0` to actually be dequeued and its POST dispatched
+        # (visible on `fake.requests` the instant the request arrives, before
+        # `answer_hold` blocks the response) — otherwise a fast-enough test
+        # process could submit every op before the lane's one worker thread
+        # gets scheduled to dequeue the first, overflowing the bounded queue
+        # one op earlier than the boundary this test means to pin.
+        deadline = time.monotonic() + 5
+        while not any(p.endswith("/approvals/r") for _, p, _ in fake.requests):
+            assert time.monotonic() < deadline, "the first approve never reached the server"
+            time.sleep(0.01)
+        # `a0` is now running (blocked on `answer_hold`); the queue can hold
+        # `ANSWER_QUEUE_MAX` more before it is full.
+        ids = [f"a{i}" for i in range(1, j.ANSWER_QUEUE_MAX + 1)]
+        for op_id in ids:
+            c.send({"op": "approve", "op_id": op_id, "request_id": "r", "decision": "allow"})
+        c.send({"op": "approve", "op_id": "overflow", "request_id": "r", "decision": "allow"})
+        rec = c.read_until("CLI_ERROR", "overflow")[-1]
+        assert rec["reason"] == "busy"
+        fake.script["answer_hold"].set()
+        _read_op_results_for(c, {"a0", *ids})
+
+
 class TestStartup:
     def test_hello_before_any_request_then_session(self, fake, child_factory):
         c = child_factory("bot", "--jsonl")
@@ -189,22 +590,27 @@ class TestStartup:
         recs = c.read_until("CLI_EXIT")
         assert recs[1]["type"] == "FATAL" and recs[1]["session_id"] == "s1" and c.exit_code() == 1
 
-    def test_exit_during_slow_create_aborts(self, fake, child_factory):
+    def test_signal_during_slow_create_aborts_with_cli_exit(self, fake, child_factory):
         fake.script["create_hold"] = threading.Event()  # server blocks POST /sessions until set
         c = child_factory("bot", "--jsonl")
         c.read()
-        c.send({"op": "exit", "op_id": "e"})
-        # the CLI has not read stdin yet (SESSION not out); SIGTERM is the client's way to abort a slow startup
+        # SIGTERM is the client's way to abort a slow startup. Nothing is
+        # written to stdin here on purpose: `exit` is also a startup-abort
+        # trigger now, so sending both would make which one ends startup
+        # (and therefore `CLI_EXIT.reason`) a race.
         c.proc.send_signal(signal.SIGTERM)
-        # `exit_code()` is the raw, unnormalized return code: signal
-        # handlers are installed right after HELLO (before any network
-        # call), so the handler runs immediately, and since `_open_session`
-        # is still blocked on the held POST, it's the hard deadline that
-        # forces a real `os._exit(143)` — a positive 143. An unhandled raw
-        # kill (handler never installed, or never ran) would show up as the
-        # negative `-15` instead; `signaled()` makes that distinction explicit.
-        code = c.exit_code(timeout=5)
-        assert code == 143
+        # Signal handlers are installed BEFORE HELLO is written (and before
+        # any network call), so reading HELLO above is proof they are armed.
+        # `_open_session` is still blocked on the held POST, so the startup
+        # deadline fires — and, per the protocol, it writes the framed
+        # `CLI_EXIT` itself rather than force-exiting silently.
+        rec = c.read(timeout=5)
+        assert rec["type"] == "CLI_EXIT" and rec["reason"] == "sigterm" and rec["exit_code"] == 143
+        # `exit_code()` is the raw, unnormalized return code: a real
+        # `os._exit(143)` is a positive 143, while an unhandled raw kill
+        # (handler never installed, or never ran) would show up as the
+        # negative `-15`; `signaled()` makes that distinction explicit.
+        assert c.exit_code(timeout=5) == 143
         assert c.signaled() is None
         fake.script["create_hold"].set()
 
@@ -285,6 +691,35 @@ class TestTurns:
         assert recs[-1]["stream_complete"] is False and recs[-1]["dropped_records"] == 4
         assert any(r["type"] == "EVENT" and r["event"].get("truncated") for r in recs)
 
+    def test_shutdown_reports_drops_already_seen(self, fake, child_factory):
+        """Devin round 5: a `TURN_END` written by shutdown used to hard-code
+        `dropped_records: 0` / `stream_complete: true`, so a client trusted
+        an answer the CLI already knew was incomplete. The oversized record
+        below is dropped, the server then holds the stream, and the `exit`
+        arrives before any terminal event."""
+        fake.script["turns"] = [
+            {
+                "events": [
+                    {"id": "s1:1", "data": {"type": "TOOL_CALL_END", "result": "y" * (4 * 1024 * 1024 + 1)}},
+                    {"id": "s1:2", "data": {"type": "RUN_FINISHED"}},
+                ],
+                "hold_after": 1,  # the second event is never written until `release`
+            }
+        ]
+        c = self._open(fake, child_factory)
+        try:
+            c.send({"op": "send", "op_id": "t1", "input": "x"})
+            # the placeholder EVENT is proof the drop was already counted
+            ev = c.read_until("EVENT", "t1", timeout=30)[-1]
+            assert ev["event"]["truncated"] is True
+            c.send({"op": "exit", "op_id": "e1"})
+            te = c.read_until("TURN_END", "t1", timeout=10)[-1]
+            assert te["outcome"] == "cancelled_locally"
+            assert te["dropped_records"] == 1 and te["stream_complete"] is False
+            assert c.read()["type"] == "CLI_EXIT" and c.exit_code() == 0
+        finally:
+            fake.release.set()  # let the held handler thread finish
+
 
 class TestCancel:
     def _open(self, fake, child_factory):
@@ -345,6 +780,16 @@ class TestCancel:
         c.send({"op": "send", "op_id": "t1", "input": "x"})
         c.read_until("EVENT", "t1")
         c.send({"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
+        # Same barrier as `test_golden_cancel_turn_end_first`, and for the
+        # same reason: `cancel_received` is set by the fake the instant the
+        # `/cancel` request arrives, which can only happen after the
+        # coordinator reserved the pending-cancel slot AND its control
+        # worker re-validated the target as still running. Releasing t1
+        # before that re-validation lets the turn finish first, and
+        # `_dispatch_cancel` then correctly resolves the cancel as
+        # `stale_target` without ever POSTing — which is the product
+        # behaving as designed, but not the scenario under test here.
+        assert fake.cancel_received.wait(5), "the CLI never dispatched /cancel"
         fake.release.set()  # let t1 continue and finish naturally while /cancel is held
         c.read_until("TURN_END", "t1")
         c.send({"op": "send", "op_id": "t2", "input": "y"})
@@ -388,6 +833,33 @@ class TestNonTurnAndShutdown:
         assert c.read_until("CLI_ERROR", "u2")[-1]["code"] == "upload_failed"
         c.send({"op": "history", "op_id": "h1"})
         assert c.read_until("OP_RESULT", "h1")[-1]["result"]["state"] == "active"
+
+    def test_upload_deadline_frees_the_lane_over_a_real_socket(self, fake, child_factory, tmp_path):
+        """Devin round 3: an expired call must cancel its own request, not
+        leak the thread and socket. Over a real socket: the upload deadline
+        expires while the server holds the response, the op resolves, and
+        the session keeps working — including a second upload on the same
+        (single-threaded) lane."""
+        f = tmp_path / "d.csv"
+        f.write_text("a\n1\n")
+        hold = threading.Event()
+        fake.script["upload_hold"] = hold  # server sits on the response
+        c = child_factory("bot", "--jsonl", env_extra={"AGNES_CHAT_JSONL_UPLOAD_DEADLINE_S": "0.3"})
+        c.read()
+        c.read()
+        try:
+            c.send({"op": "upload", "op_id": "u1", "path": str(f)})
+            r = c.read_until("CLI_ERROR", "u1")[-1]
+            assert r["code"] == "transport_error" and r["reason"] == "deadline"
+            fake.script["upload_hold"] = None  # the next upload is answered normally
+            hold.set()  # release the held handler thread
+            c.send({"op": "upload", "op_id": "u2", "path": str(f)})
+            assert c.read_until("OP_RESULT", "u2")[-1]["result"] == {"ok": True}
+        finally:
+            fake.script["upload_hold"] = None
+            hold.set()
+        c.send({"op": "exit", "op_id": "e1"})
+        assert c.read_until("CLI_EXIT")[-1]["exit_code"] == 0 and c.exit_code() == 0
 
     def test_cancel_is_answered_while_upload_is_held(self, fake, child_factory, tmp_path):
         f = tmp_path / "d.csv"
@@ -444,14 +916,39 @@ class TestNonTurnAndShutdown:
         assert c.read_until("CLI_EXIT")[-1]["reason"] == reason and c.exit_code() == code
 
     def test_epipe_exits_without_hang(self, fake, child_factory):
+        """stdout closed by the client mid-turn: the next record the CLI
+        writes gets EPIPE and the process must exit 1, not sit there.
+
+        Two distinct races had to be closed to make this deterministic, and
+        both presented as the same "child did not exit within timeout".
+
+        It is synchronised on the SERVER being parked at its hold point
+        (`fake.holding`), not on "an EVENT arrived": reading one record
+        proves nothing about whether anything is still to come, and if the
+        turn had already finished there would be no write left to fail on —
+        the child would simply keep running and the assertion below would
+        blame the product for the test's own race (CI run 35409252138,
+        shard 3).
+
+        And it closes stdout through `close_stdout()`, which joins the
+        harness's reader thread first, rather than closing `proc.stdout`
+        underneath it: on Linux that parked `select()` holds the pipe's
+        read end open for as long as the syscall lasts, so the child's
+        remaining records were written *successfully* into a pipe the test
+        believed it had closed — no EPIPE, no exit, and a dump of the hung
+        child showed exactly that, an idle `_main_loop` with the turn long
+        finished. See `Child.close_stdout`.
+        """
         turn = _turn_ok()
         turn["hold_after"] = 2
         fake.script["turns"] = [turn]
         c = self._open(fake, child_factory)
         c.send({"op": "send", "op_id": "t1", "input": "x"})
         c.read_until("EVENT", "t1")
-        c.proc.stdout.close()
-        fake.release.set()
+        assert fake.holding.wait(10), "the turn never parked — nothing would be written after the close"
+
+        c.close_stdout()
+        fake.release.set()  # the held events now flow into a closed pipe
         assert c.exit_code(timeout=10) == 1
 
     def test_undrained_stdout_still_exits_on_sigterm(self, fake, child_factory):
@@ -504,9 +1001,10 @@ class TestGoldenTranscripts:
     macOS desktop's Swift parser tests.
 
     Every scenario here mirrors an existing one above (`TestTurns`,
-    `TestCancel`, `TestNonTurnAndShutdown`) with the same `fake.script`
-    setups; this class exists only to pin the exact resulting wire records
-    into fixture files via `_record_transcript`. Regenerate all eight with:
+    `TestCancel`, `TestNonTurnAndShutdown`, `TestHumanInput`) with the same
+    `fake.script` setups; this class exists only to pin the exact resulting
+    wire records into fixture files via `_record_transcript`. Regenerate all
+    ten with:
 
         AGNES_REGEN_GOLDENS=1 .venv/bin/pytest tests/test_cli_chat_jsonl.py -k Golden -q
 
@@ -661,3 +1159,35 @@ class TestGoldenTranscripts:
         c.send({"op": "exit", "op_id": "e1"})
         records.extend(c.read_until("CLI_EXIT"))
         _record_transcript(records, FIXTURES / "validation_errors.jsonl")
+
+    def test_golden_approval_allow(self, fake, child_factory):
+        fake.script["turns"] = [_approval_turn(resolve=True)]
+        fake.script["approve_body"] = {"delivered": True, "outcome": "accepted_local"}
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.send({"op": "send", "op_id": "t1", "input": "run it", "interactive": True})
+        records.extend(c.read_until("EVENT", "t1"))  # RUN_STARTED
+        records.append(c.read())  # APPROVAL_REQUEST; the server now holds
+        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
+        records.extend(c.read_until("OP_RESULT", "a1"))
+        fake.release.set()
+        records.extend(c.read_until("TURN_END", "t1"))
+        c.send({"op": "exit", "op_id": "e1"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "approval_allow.jsonl")
+
+    def test_golden_question_dismissed(self, fake, child_factory):
+        fake.script["turns"] = [_question_turn()]
+        fake.script["answer_body"] = {"delivered": True, "outcome": "accepted_local"}
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.send({"op": "send", "op_id": "t1", "input": "deploy", "interactive": True})
+        records.extend(c.read_until("EVENT", "t1"))
+        records.append(c.read())  # QUESTION_REQUEST; the server now holds
+        c.send({"op": "answer", "op_id": "q1", "request_id": "ques-1", "dismissed": True})
+        records.extend(c.read_until("OP_RESULT", "q1"))
+        fake.release.set()
+        records.extend(c.read_until("TURN_END", "t1"))
+        c.send({"op": "exit", "op_id": "e1"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "question_dismissed.jsonl")

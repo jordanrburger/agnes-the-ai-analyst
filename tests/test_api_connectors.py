@@ -55,7 +55,6 @@ def _gws_creds(
         "client_id": client_id if configured else "",
         "client_secret": secret if configured else "",
         "project_id": project_id if configured else "",
-        "oauthlib_insecure_transport": "1",
         "configured": configured,
     }
 
@@ -314,7 +313,7 @@ def test_bundled_seed_files_present():
 
 # ---------------------------------------------------------------------------
 # GET /api/connectors/{slug}/prompt — the on-demand connector setup prompt
-# (the install prompt references it via `agnes connectors show <slug>`
+# (the install prompt references it via `agnes tools show <slug>`
 # instead of inlining every SKILL.md body).
 # ---------------------------------------------------------------------------
 

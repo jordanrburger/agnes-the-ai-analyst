@@ -13,10 +13,14 @@ name: Daily release cut
 # `[Unreleased]` empty on a given day is not an error — the run is a no-op
 # and no PR is opened.
 #
-# Merging main triggers release.yml's `:stable` image build automatically
-# (push-to-main trigger). Tagging + the GitHub Release are a separate,
-# deliberately manual step after merge — see the PR body this workflow
-# writes, or docs/RELEASING.md § Release workflow.
+# This workflow deliberately does NOT arm auto-merge (see the comment after
+# `gh pr create` below). release-cut-approve.yml approves the PR against the
+# exact commit it verified and starts its parked CI run; a person then queues
+# it, and the merge to main triggers release.yml's `:stable` image build AND
+# tag-release.yml, which creates the vX.Y.Z tag, publishes the GitHub Release
+# and pushes server.json to the MCP registry off the version bump this PR
+# carries. Queueing the PR is the one step left to a person — see
+# docs/RELEASING.md § What is automatic, and the one step that is not.
 
 on:
   schedule:
@@ -45,21 +49,62 @@ jobs:
   cut:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
 
-      - name: Skip if an open release-cut PR already exists
+      # Two open cut PRs would fight over the same CHANGELOG rename, so one at
+      # a time is right — but "skip while one is open" on its own has no way
+      # out. A cut PR is authored by github-actions[bot]; the Devin bridge
+      # excludes bots by design and `main` requires an approving review, so an
+      # unnoticed cut waits for a human click forever and takes every
+      # following cut with it (#2330 sat 9 days and froze 137 fragments behind
+      # it). A cut is disposable and regenerable — 8 of the 15 before it were
+      # closed and re-cut — so past STALE_AFTER_DAYS we close it and cut fresh
+      # on current `main` rather than wait indefinitely.
+      - name: Skip, or replace a stale one, if an open release-cut PR exists
         id: existing
         env:
           GH_TOKEN: ${{ github.token }}
+          STALE_AFTER_DAYS: "3"
         run: |
           set -euo pipefail
-          COUNT=$(gh pr list --repo "${{ github.repository }}" --label release-cut --state open --json number --jq 'length')
-          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
-          if [ "$COUNT" -gt 0 ]; then
-            echo "An open release-cut PR already exists — skipping until it is merged or closed."
+          # The label alone does not identify a cut — anyone can apply it, and
+          # closing someone's hand-labelled PR after three days would be a
+          # nasty surprise. A cut is additionally this workflow's own output:
+          # authored by github-actions[bot] on the deterministic
+          # `release-cut/vX.Y.Z` branch it force-pushes. Both must match before
+          # anything is closed.
+          OPEN=$(gh pr list --repo "$GITHUB_REPOSITORY" --label release-cut --state open \
+                   --json number,createdAt,author,headRefName)
+          COUNT=$(printf '%s' "$OPEN" | jq 'length')
+          if [ "$COUNT" -eq 0 ]; then
+            echo "count=0" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          CUTOFF=$(date -u -d "-${STALE_AFTER_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
+          STALE=$(printf '%s' "$OPEN" | jq -r --arg cutoff "$CUTOFF" '
+                    [ .[]
+                      | select(.createdAt < $cutoff)
+                      | select(.author.login == "github-actions" or .author.login == "github-actions[bot]")
+                      | select(.headRefName | startswith("release-cut/v"))
+                    ] | .[].number')
+          if [ -z "$STALE" ]; then
+            echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+            echo "An open release-cut PR already exists (fresh, or not this workflow's own) — skipping until it is merged or closed."
+            exit 0
+          fi
+
+          for N in $STALE; do
+            echo "Retiring #$N: open longer than ${STALE_AFTER_DAYS} days, re-cutting on current main."
+            gh pr close "$N" --repo "$GITHUB_REPOSITORY" --comment \
+              "Retired by the daily cut after more than ${STALE_AFTER_DAYS} days open: its fold is stale against current \`main\`. A fresh cut follows in this run, and nothing is lost — every fragment this one carried is still in \`changelog.d/\` and rides the new one."
+          done
+
+          # Whatever is still open after the sweep is fresh and keeps the lock.
+          REMAINING=$(gh pr list --repo "$GITHUB_REPOSITORY" --label release-cut --state open --json number --jq 'length')
+          echo "count=$REMAINING" >> "$GITHUB_OUTPUT"
 
       - name: Compute the cut
         if: steps.existing.outputs.count == '0'
@@ -72,7 +117,7 @@ jobs:
           echo "noop=$(jq -r .noop /tmp/plan.json)" >> "$GITHUB_OUTPUT"
           echo "version=$(jq -r .version /tmp/plan.json)" >> "$GITHUB_OUTPUT"
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         if: steps.existing.outputs.count == '0' && steps.plan.outputs.noop == 'false'
       - name: Re-lock after the version bump
         # uv.lock records the project's own version, and the image installs from
@@ -111,7 +156,7 @@ jobs:
 
           # Idempotent: the label may already exist from a previous run.
           gh label create release-cut --color 0e8a16 \
-            --description "Automated daily version bump + CHANGELOG rename — a human merges it, never auto-merged" \
+            --description "Daily version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it" \
             2>/dev/null || true
 
           # GitHub caps a PR body at 65,536 characters. The 0.93.0 cut carried
@@ -145,17 +190,34 @@ jobs:
               }
             '
             echo
-            echo "**Merge this PR yourself when ready — it is never auto-merged.**"
+            echo "**Queue this PR once its checks are green — that is the only thing it needs from you.**"
             echo
-            echo "After merging, tag + publish the GitHub Release (there is no tag-on-merge automation on \`main\` — see docs/RELEASING.md):"
+            echo "With \`RELEASE_CUT_APPROVE_TOKEN\` configured, \`release-cut-approve.yml\` approves this PR against the verified commit and starts its CI; without it, approve it and click **Approve workflows to run** yourself. Then queue it — **Merge when ready**, or \`gh pr merge <N> --merge\` — once the approval names the current head (auto-merge is deliberately not armed). Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
+            echo
+            echo "If that automatic run ever fails, the repair is the same command it would have run:"
             echo
             echo '```'
             echo "gh workflow run tag-release.yml -f tag=v${VERSION}"
             echo '```'
           } > /tmp/pr-body.md
 
-          gh pr create --repo "${{ github.repository }}" \
+          PR_URL=$(gh pr create --repo "${{ github.repository }}" \
             --base main --head "$BRANCH" \
             --title "release: ${VERSION}" \
             --label release-cut \
-            --body-file /tmp/pr-body.md
+            --body-file /tmp/pr-body.md)
+          echo "opened $PR_URL"
+
+          # Deliberately NOT arming auto-merge. Auto-merge is a standing
+          # instruction to merge whenever the gates pass, and `main` does not
+          # dismiss reviews on push — so a force-push to this branch after it
+          # was approved would inherit both the approval and the instruction,
+          # and land content nothing checked (CWE-863). `release-cut-approve.yml`
+          # approves the exact commit it verified, and a person queues the PR.
+          # A queue entry is pinned to the commit it was made at, so a branch
+          # that moves is dropped from the queue rather than riding a check it
+          # never had.
+          #
+          # Where that workflow has no credential and does nothing, the person
+          # also approves it — deciding to merge it with the diff in front of
+          # them.

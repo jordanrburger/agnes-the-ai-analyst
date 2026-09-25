@@ -1,0 +1,451 @@
+{# _agent_setup.jinja — the /home "universal setup prompt": pick your
+   agent, get the exact paste-in prompt (agents that can run a terminal)
+   or the connector URL (agents that can't), then try it out.
+
+   Included TWICE from home_not_onboarded.html, sharing that template's
+   context (no `{% with %}` needed):
+     - not-onboarded: rendered directly — the PRIMARY flow, above the
+       now-collapsed manual step-by-step guide.
+     - onboarded: rendered inside a closed `<details>` ("Set up another
+       machine or agent") — same content, secondary/collapsed.
+
+   Required context (all already present on /home):
+     agent_setup_agents  — list[app.web.agent_registry.Agent]
+     agent_example_prompts — list[str], "try it out" examples
+     onboarded           — bool
+     instance_brand       — full operator brand (the two-line prompt uses
+                             this, NOT instance_brand_short — see
+                             GET /llms.txt, which renders the same line)
+     server_url            — SSR fallback for the domain shown before JS
+                              overwrites it with window.location.origin
+
+   Client-side:
+     - Selected agent persists in localStorage (`agnes.setupAgent`,
+       default `claude-code`).
+     - The real setup code is fetched lazily on first Show/Copy click via
+       POST /api/me/setup-code (mirrors mintAccessToken()'s session-cookie,
+       no-CSRF pattern in _claude_setup_cta.jinja) and cached in memory only
+       for the life of the page — never localStorage, it's a short-lived
+       credential.
+     - Copies route through window.copyToClipboard() (defined by
+       _claude_setup_cta.jinja, included unconditionally by this page) when
+       available, falling back to the Clipboard API directly.
+#}
+<div class="agent-setup-header">
+    <div class="eyebrow">Quick start</div>
+    <h2 class="setup-heading">Which agent are you using?</h2>
+    <p class="lead">
+        Pick your agent, copy the prompt, paste it into your agent &mdash; it does the rest.
+        {{ instance_brand | e }} will create a workspace folder, download the company data you are
+        allowed to see, and set up session sync: non-private transcripts and your personal
+        workspace notes (<code>CLAUDE.local.md</code>) are uploaded to your organization's
+        {{ instance_brand | e }} server; sessions you mark private are skipped. Your agent may ask
+        you to approve the installation steps &mdash; your existing permission mode is kept; afterwards
+        the workspace pre-approves <code>agnes</code> commands only. Agents that can't run a terminal get the connector link instead.
+    </p>
+</div>
+
+<div class="agent-setup-card" id="agent-setup"
+     data-selected-agent="claude-code"
+     data-brand="{{ instance_brand | e }}"
+     data-onboarded="{{ 'true' if onboarded else 'false' }}"
+     data-default-folder="~/{{ (workspace_dir if workspace_dir is defined and workspace_dir else 'Agnes') | e }}">
+    <details class="agent-prestep" id="agentPrestep">
+        <summary class="agent-prestep-summary">Don't have an AI agent yet?</summary>
+        <div class="agent-prestep-body">
+            <div class="agent-prestep-option">
+                <p class="agent-prestep-lede"><strong>Install Claude Code</strong> &mdash; a terminal tool, about three minutes.
+                    Run the command below, then come back here, keep <em>Claude Code</em> selected and paste the prompt.</p>
+                {% set cc_id_prefix = 'prestep' %}
+                {% include "_install_claude_code.html" %}
+            </div>
+            <div class="agent-prestep-option">
+                <p class="agent-prestep-lede"><strong>Nothing to install</strong> &mdash; use
+                    <button type="button" class="agent-link-button" data-select-agent="claude-desktop">Claude Desktop</button>,
+                    <button type="button" class="agent-link-button" data-select-agent="claude-ai">Claude.ai</button> or
+                    <button type="button" class="agent-link-button" data-select-agent="chatgpt">ChatGPT</button>
+                    with the connector URL. Picking one selects it below.</p>
+            </div>
+        </div>
+    </details>
+    <div class="agent-tile-grid" role="group" aria-label="Which agent are you using?">
+        {% for agent in agent_setup_agents %}
+        <button type="button"
+                class="agent-tile{% if agent.id == 'claude-code' %} is-selected{% endif %}"
+                data-agent-id="{{ agent.id | e }}"
+                data-capability="{{ agent.capability | e }}"
+                data-hint="{{ agent.hint | e }}"
+                data-label="{{ agent.label | e }}"
+                aria-pressed="{{ 'true' if agent.id == 'claude-code' else 'false' }}">
+            {% if agent.icon %}
+            <img src="{{ static_url(agent.icon) }}" alt="" class="agent-tile-icon">
+            {% else %}
+            <span class="agent-tile-icon-fallback" aria-hidden="true">{{ agent.label[0] | e }}</span>
+            {% endif %}
+            <span class="agent-tile-label">{{ agent.label | e }}</span>
+        </button>
+        {% endfor %}
+    </div>
+
+    {# `| e` on every interpolation below: THIS FILE'S `.jinja` EXTENSION IS
+       NOT AUTOESCAPED (Jinja's select_autoescape only covers .html/.htm/.xml
+       — an include compiles with ITS OWN extension's autoescape setting, not
+       the parent's), unlike every `.html` template on this page. Caught by
+       tests/test_web_home_page.py::test_home_not_onboarded_hero_title_html_escapes_brand
+       when instance_brand carried a literal `<script>` and rendered
+       unescaped here. #}
+    <div class="agent-panel agent-panel-commands" data-panel="commands">
+        <label class="agent-folder" for="agentFolder">
+            <span class="agent-folder-label">Workspace folder</span>
+            <input type="text" id="agentFolder" class="agent-folder-input" spellcheck="false" autocomplete="off"
+                   value="~/{{ (workspace_dir if workspace_dir is defined and workspace_dir else 'Agnes') | e }}">
+        </label>
+        <pre class="code-block agent-prompt-pre" id="agentPromptPre">Set up {{ instance_brand | e }} from <span id="agentPromptServer">{{ server_url | e }}</span> in <span id="agentPromptFolder">~/{{ (workspace_dir if workspace_dir is defined and workspace_dir else 'Agnes') | e }}</span> using <span id="agentPromptUrl">{{ server_url | e }}/llms.txt</span>: install the CLI if needed, prepare the workspace and download my authorized data; ask before adopting a non-empty folder, then show the exact command to open the workspace in a fresh <span id="agentPromptAgent">Claude Code</span> session.
+My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span> (expires in 15 minutes; use only to authenticate with this {{ instance_brand | e }} server).</pre>
+        <div class="agent-panel-actions">
+            {{ ds.button('Show code', variant='secondary', size='sm', type='button', id='agentPromptToggle') }}
+            {{ ds.button('Copy', variant='primary', size='sm', type='button', id='agentPromptCopy') }}
+        </div>
+        <div id="agentPromptError" class="setup-error" role="alert" style="display:none;"></div>
+        <p class="agent-panel-meta">
+            Expires in ~15 min.
+            <a href="#" id="agentPromptRefresh" style="display:none;">Get a new code</a>
+        </p>
+    </div>
+
+    <div class="agent-panel agent-panel-connector" data-panel="connector" hidden>
+        <div class="agent-connector-row">
+            <code class="agent-connector-url" id="agentConnectorUrl">{{ server_url | e }}/api/mcp/http</code>
+            <button type="button" class="btn-copy-inline" id="agentConnectorCopy">Copy</button>
+        </div>
+        <p class="agent-panel-hint">
+            <a href="/how-it-works#connect" id="agentConnectorLink">Step-by-step for <span id="agentConnectorLabel">your agent</span> &rarr;</a>
+        </p>
+    </div>
+
+    <p class="agent-panel-hint" id="agentSelectedHint"></p>
+
+    <div class="agent-tryitout" id="agentTryItOut">
+        {% if onboarded %}
+        <p class="agent-tryitout-lede"><strong>Workspace installed.</strong> Next: open it in a <em>fresh</em> session of your agent &mdash; type <code>/exit</code> in the current one, then run the <code>cd &hellip; &amp;&amp; claude</code> line your agent printed at the end. Then try:</p>
+        <ul class="agent-example-list">
+            {% for ex in agent_example_prompts %}
+            <li class="agent-example">
+                <code>{{ ex | e }}</code>
+                <button type="button" class="btn-copy-inline" data-copy-text="{{ ex | e }}">Copy</button>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="agent-tryitout-waiting" id="agentTryItOutWaiting">
+            Waiting for your agent &mdash; paste the prompt above and send it.
+            This page switches to the installed view on its own when <code>agnes onboard</code> finishes.
+        </p>
+        {% endif %}
+    </div>
+</div>
+
+<script>
+(function () {
+    if (window.__agentSetupWired) return;
+    window.__agentSetupWired = true;
+
+    var STORAGE_KEY = 'agnes.setupAgent';
+    var card = document.getElementById('agent-setup');
+    if (!card) return;
+
+    var brand = card.getAttribute('data-brand') || '';
+    var tiles = Array.prototype.slice.call(card.querySelectorAll('.agent-tile[data-agent-id]'));
+    var panelCommands = card.querySelector('.agent-panel-commands');
+    var panelConnector = card.querySelector('.agent-panel-connector');
+    var hintEl = document.getElementById('agentSelectedHint');
+    var connectorLabelEl = document.getElementById('agentConnectorLabel');
+    var connectorLinkEl = document.getElementById('agentConnectorLink');
+
+    var origin = window.location.origin;
+    var promptUrlEl = document.getElementById('agentPromptUrl');
+    if (promptUrlEl) { promptUrlEl.textContent = origin + '/llms.txt'; }
+    var connectorUrlEl = document.getElementById('agentConnectorUrl');
+    if (connectorUrlEl) { connectorUrlEl.textContent = origin + '/api/mcp/http'; }
+
+    function agentTileById(id) {
+        for (var i = 0; i < tiles.length; i++) {
+            if (tiles[i].getAttribute('data-agent-id') === id) { return tiles[i]; }
+        }
+        return null;
+    }
+
+    function copyText(text) {
+        if (window.copyToClipboard) { return window.copyToClipboard(text); }
+        if (navigator.clipboard && window.isSecureContext) { return navigator.clipboard.writeText(text); }
+        return Promise.reject(new Error('Clipboard unavailable'));
+    }
+
+    function wireTransientCopyButton(btn, getText) {
+        btn.addEventListener('click', function () {
+            var origLabel = btn.textContent;
+            copyText(getText()).then(function () {
+                btn.textContent = 'Copied';
+                setTimeout(function () { btn.textContent = origLabel; }, 1500);
+            }).catch(function () {
+                btn.textContent = 'Copy failed';
+                setTimeout(function () { btn.textContent = origLabel; }, 1500);
+            });
+        });
+    }
+
+    function selectAgent(id, opts) {
+        var tile = agentTileById(id) || tiles[0];
+        if (!tile) { return; }
+        id = tile.getAttribute('data-agent-id');
+        var capability = tile.getAttribute('data-capability');
+        tiles.forEach(function (t) {
+            var on = t === tile;
+            t.classList.toggle('is-selected', on);
+            t.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        card.setAttribute('data-selected-agent', id);
+        if (panelCommands) { panelCommands.hidden = capability !== 'commands'; }
+        if (panelConnector) { panelConnector.hidden = capability !== 'connector'; }
+        if (hintEl) { hintEl.textContent = tile.getAttribute('data-hint') || ''; }
+        if (connectorLabelEl) { connectorLabelEl.textContent = tile.getAttribute('data-label') || 'your agent'; }
+        if (connectorLinkEl) {
+            connectorLinkEl.setAttribute('href', '/how-it-works?tool=' + encodeURIComponent(id) + '#connect');
+        }
+        if (!opts || opts.persist !== false) {
+            try { localStorage.setItem(STORAGE_KEY, id); } catch (e) { /* private mode: no-op */ }
+        }
+    }
+
+    tiles.forEach(function (tile) {
+        tile.addEventListener('click', function () {
+            selectAgent(tile.getAttribute('data-agent-id'));
+        });
+    });
+
+    // Pre-step "Nothing to install": the inline tool names select the tile.
+    Array.prototype.slice.call(card.querySelectorAll('[data-select-agent]')).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            selectAgent(btn.getAttribute('data-select-agent'));
+            var grid = card.querySelector('.agent-tile-grid');
+            if (grid && grid.scrollIntoView) { grid.scrollIntoView({ block: 'nearest' }); }
+        });
+    });
+
+    var initial = 'claude-code';
+    try {
+        var stored = localStorage.getItem(STORAGE_KEY);
+        if (stored && agentTileById(stored)) { initial = stored; }
+    } catch (e) { /* private mode: default stands */ }
+    selectAgent(initial, { persist: false });
+
+    // ── Setup-code fetch/cache/copy (commands panel) ────────────────────
+    var codeState = { code: null };
+    var codeEl = document.getElementById('agentPromptCode');
+    var toggleBtn = document.getElementById('agentPromptToggle');
+    var copyBtn = document.getElementById('agentPromptCopy');
+    var errEl = document.getElementById('agentPromptError');
+    var refreshLink = document.getElementById('agentPromptRefresh');
+    var MASK = '••••••••••••';
+
+    function showPromptError(message) {
+        if (!errEl) { return; }
+        errEl.textContent = message;
+        errEl.style.display = 'block';
+        if (refreshLink) { refreshLink.style.display = 'inline'; }
+    }
+    function clearPromptError() {
+        if (!errEl) { return; }
+        errEl.style.display = 'none';
+        errEl.textContent = '';
+        if (refreshLink) { refreshLink.style.display = 'none'; }
+    }
+
+    // Mirrors mintAccessToken()'s pattern (_claude_setup_cta.jinja): plain
+    // session-cookie POST, no CSRF header — POST /auth/tokens uses the same
+    // require_session_token dependency and posture as POST /api/me/setup-code.
+    async function fetchSetupCode() {
+        var resp = await fetch('/api/me/setup-code', {
+            method: 'POST',
+            credentials: 'include',
+        });
+        if (resp.status === 401) {
+            window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+            throw new Error('redirecting to login');
+        }
+        if (!resp.ok) {
+            var detail = 'HTTP ' + resp.status;
+            try {
+                var body = await resp.json();
+                if (body && body.detail) { detail = body.detail; }
+            } catch (_e) { /* non-JSON */ }
+            throw new Error(detail);
+        }
+        var data = await resp.json();
+        if (!data || !data.code) {
+            throw new Error('Server did not return a setup code.');
+        }
+        return data;
+    }
+
+    // Cached for the panel's lifetime (in-memory only — never persisted).
+    async function ensureCode() {
+        if (codeState.code) { return codeState.code; }
+        var data = await fetchSetupCode();
+        codeState.code = data.code;
+        return codeState.code;
+    }
+
+    var folderEl = document.getElementById('agentFolder');
+    var folderSpan = document.getElementById('agentPromptFolder');
+    var agentSpan = document.getElementById('agentPromptAgent');
+    var FOLDER_KEY = 'agnes.setupFolder';
+    var defaultFolder = card.getAttribute('data-default-folder') || '~/Agnes';
+
+    function currentFolder() {
+        var v = folderEl && folderEl.value ? folderEl.value.trim() : '';
+        return v || defaultFolder;
+    }
+    function selectedAgentLabel() {
+        var sel = card.querAll ? null : card.querySelector('.agent-tile.is-selected');
+        return (sel && sel.getAttribute('data-label')) || 'Claude Code';
+    }
+    function syncPromptPreview() {
+        if (folderSpan) { folderSpan.textContent = currentFolder(); }
+        if (agentSpan) { agentSpan.textContent = selectedAgentLabel(); }
+    }
+    if (folderEl) {
+        try { var savedFolder = localStorage.getItem(FOLDER_KEY); if (savedFolder) { folderEl.value = savedFolder; } } catch (e) { /* private mode */ }
+        folderEl.addEventListener('input', function () {
+            try { localStorage.setItem(FOLDER_KEY, currentFolder()); } catch (e) { /* private mode */ }
+            syncPromptPreview();
+        });
+    }
+    card.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest('.agent-tile')) { setTimeout(syncPromptPreview, 0); }
+    });
+    syncPromptPreview();
+
+    function promptText(code) {
+        // User-voiced and explicit on purpose: the agent treats the fetched
+        // guide as untrusted data, so the authority to act must come from
+        // THIS message — it names the destination, the authorized effects and
+        // the one boundary (ask before adopting a non-empty folder). Wording
+        // reviewed with an external model (GPT-6-Astra), 2026-09-03.
+        var origin = window.location.origin;
+        return 'Set up ' + brand + ' from ' + origin + ' in ' + currentFolder() + ' using ' + origin + '/llms.txt: ' +
+            'install the CLI if needed, prepare the workspace and download my authorized data; ' +
+            'ask before adopting a non-empty folder, then show the exact command to open the workspace in a fresh ' +
+            selectedAgentLabel() + ' session.\n' +
+            'My single-use setup code is ' + code + ' (expires in 15 minutes; use only to authenticate with this ' + brand + ' server).';
+    }
+
+    function resetCode() {
+        codeState.code = null;
+        if (codeEl) {
+            codeEl.textContent = MASK;
+            codeEl.setAttribute('data-revealed', 'false');
+        }
+        if (toggleBtn) { toggleBtn.textContent = 'Show code'; }
+    }
+
+    if (toggleBtn) {
+        toggleBtn.addEventListener('click', function () {
+            clearPromptError();
+            var revealed = codeEl && codeEl.getAttribute('data-revealed') === 'true';
+            if (revealed) {
+                codeEl.textContent = MASK;
+                codeEl.setAttribute('data-revealed', 'false');
+                toggleBtn.textContent = 'Show code';
+                return;
+            }
+            toggleBtn.disabled = true;
+            ensureCode().then(function (code) {
+                if (codeEl) {
+                    codeEl.textContent = code;
+                    codeEl.setAttribute('data-revealed', 'true');
+                }
+                toggleBtn.textContent = 'Hide code';
+            }).catch(function (err) {
+                showPromptError('Could not get a setup code: ' + (err && err.message ? err.message : err));
+            }).finally(function () {
+                toggleBtn.disabled = false;
+            });
+        });
+    }
+
+    if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+            clearPromptError();
+            var origLabel = copyBtn.textContent;
+            copyBtn.disabled = true;
+            ensureCode().then(function (code) {
+                return copyText(promptText(code));
+            }).then(function () {
+                copyBtn.textContent = 'Copied';
+                setTimeout(function () { copyBtn.textContent = origLabel; copyBtn.disabled = false; }, 1500);
+            }).catch(function (err) {
+                copyBtn.disabled = false;
+                showPromptError('Could not copy the prompt: ' + (err && err.message ? err.message : err));
+            });
+        });
+    }
+
+    if (refreshLink) {
+        refreshLink.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            clearPromptError();
+            resetCode();
+        });
+    }
+
+    // ── Connector URL copy ───────────────────────────────────────────────
+    var connectorCopyBtn = document.getElementById('agentConnectorCopy');
+    if (connectorCopyBtn && connectorUrlEl) {
+        wireTransientCopyButton(connectorCopyBtn, function () { return connectorUrlEl.textContent || ''; });
+    }
+
+    // ── "Try it out" example-prompt copy buttons ────────────────────────
+    Array.prototype.slice.call(card.querySelectorAll('[data-copy-text]')).forEach(function (btn) {
+        wireTransientCopyButton(btn, function () { return btn.getAttribute('data-copy-text') || ''; });
+    });
+
+    // ── Live completion ─────────────────────────────────────────────────
+    // While the guide is showing, ask the server every few seconds whether
+    // `agnes onboard` has flipped users.onboarded (it POSTs /api/me/onboarded
+    // on a clean run); switch to the installed view without a reload by the
+    // person. Paused while the tab is hidden; gives up after two hours (a
+    // reload restarts it). GET /api/me/onboarding-status is a pure read.
+    if (card.getAttribute('data-onboarded') !== 'true') {
+        var POLL_MS = 5000;
+        var POLL_MAX_MS = 2 * 60 * 60 * 1000;
+        var pollStarted = Date.now();
+        var pollTimer = null;
+        var pollOnboarding = function () {
+            if (document.visibilityState === 'hidden') { return; }
+            if (Date.now() - pollStarted > POLL_MAX_MS) { clearInterval(pollTimer); return; }
+            fetch('/api/me/onboarding-status', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                .then(function (resp) { return resp.ok ? resp.json() : null; })
+                .then(function (data) {
+                    if (data && data.onboarded) {
+                        clearInterval(pollTimer);
+                        window.location.assign(window.location.pathname + '?installed=1');
+                    }
+                })
+                .catch(function () { /* transient — the next tick retries */ });
+        };
+        pollTimer = setInterval(pollOnboarding, POLL_MS);
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible') { pollOnboarding(); }
+        });
+    } else if (/(?:^|[?&])installed=1(?:&|$)/.test(window.location.search)) {
+        // Arrived here from the live switch: open the collapsed setup panel so
+        // "Workspace installed … try:" is the first thing on screen.
+        var disclosure = document.getElementById('agent-setup-disclosure');
+        if (disclosure) {
+            disclosure.open = true;
+            if (disclosure.scrollIntoView) { disclosure.scrollIntoView({ block: 'start' }); }
+        }
+    }
+})();
+</script>

@@ -49,7 +49,11 @@ def _node(script: str) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    # On stdin, not `-e`: the script inlines whole shipped modules, and Linux
+    # caps a single argv string at 128 KiB (MAX_ARG_STRLEN) — the shell grew
+    # past it and every test here died with "Argument list too long" in CI
+    # while passing on macOS, whose limit is larger.
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -139,11 +143,15 @@ function installFetch(responses) {
     else if (entry) queued = entry;
     const status = queued ? queued.status : 200;
     const body = queued ? (queued.body || {}) : {};
-    return Promise.resolve({
+    const answer = {
       ok: status >= 200 && status < 300,
       status,
       json: () => Promise.resolve(body),
-    });
+    };
+    // `delayMs` on a scripted answer makes it arrive after the ones that follow it —
+    // the ordering a real network gives and Promise.resolve never does.
+    if (queued && queued.delayMs) return new Promise((r) => setTimeout(() => r(answer), queued.delayMs));
+    return Promise.resolve(answer);
   };
 }
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -361,9 +369,7 @@ window.AgnesMcpBuilder.open({ mount, dataAppsEnabled: false });
 """
     )
     res = _node(script)
-    assert res["href"] == "/admin/mcp-sources/s9", (
-        f"it waited for an apps section that cannot exist here: {res['all']}"
-    )
+    assert res["href"] == "/admin/mcp-sources/s9", f"it waited for an apps section that cannot exist here: {res['all']}"
     assert not [c for c in res["all"] if "/materialize" in c], (
         f"it materialized a lister on an instance that cannot show apps: {res['all']}"
     )
@@ -396,8 +402,7 @@ def test_reading_the_app_list_sends_what_the_registry_requires():
     )
     panel = (JS / "linked_apps_panel.js").read_text(encoding="utf-8")
     assert "data-la-refresh" not in panel, (
-        "the refresh switch is back — nothing refreshes these tools, so it promises what "
-        "the product does not do"
+        "the refresh switch is back — nothing refreshes these tools, so it promises what the product does not do"
     )
 
 
@@ -453,10 +458,7 @@ def test_a_failed_app_grant_is_named_and_keeps_the_admin_on_the_page():
     )
     res = _node(script)
     assert res["hrefAfterPartial"] == "", f"a partial failure navigated away: {res['all']}"
-    assert res["href"] == "/admin/mcp-sources/s1", (
-        f"the retry never finished: href={res['href']!r}, calls={res['all']}"
-    )
-
+    assert res["href"] == "/admin/mcp-sources/s1", f"the retry never finished: href={res['href']!r}, calls={res['all']}"
 
 
 # ── MCP source: the tool toggles have to reach the registry ──────────────────
@@ -574,9 +576,7 @@ def test_a_tool_toggled_off_is_never_registered():
         )
     )
     names = [b["original_name"] for b in res["bodies"]]
-    assert names == [], (
-        f"a tool the admin switched off was registered anyway: {names}"
-    )
+    assert names == [], f"a tool the admin switched off was registered anyway: {names}"
 
 
 def test_the_tools_are_registered_before_the_groups_are_granted():
@@ -797,9 +797,11 @@ window.AgnesMcpBuilder.open({ mount, editSourceId: 's1' });
 
 def test_the_loaded_source_is_the_panel_and_the_baseline():
     """Both, from one read: what the admin sees, and what save compares to."""
-    res = _node(_edit_script(r"""
+    res = _node(
+        _edit_script(r"""
   process.stdout.write(JSON.stringify({ all: CALLS }));
-"""))
+""")
+    )
     assert "GET /api/admin/mcp-sources/s1" in res["all"], f"the source was never loaded: {res['all']}"
     # The group list is fetched too — a grant is stored as an id, and a chip
     # reading "g2" is not access an admin can check at a glance.
@@ -816,7 +818,8 @@ def test_a_tool_turned_off_is_disabled_not_deleted():
     confirmation and no undo, for an admin doing the cautious thing after
     seeing a tool marked "writes".
     """
-    res = _node(_edit_script(r"""
+    res = _node(
+        _edit_script(r"""
   fire('click', { 'data-mcp-tool': 'write_row' });
   for (let i = 0; i < 4; i++) await flush();
   fire('click', { id: 'mcp-save' });
@@ -825,7 +828,8 @@ def test_a_tool_turned_off_is_disabled_not_deleted():
     all: CALLS, href: window.location.href,
     body: (BODIES['PUT /api/admin/mcp-tools/s1__write'] || [])[0] || null,
   }));
-"""))
+""")
+    )
     assert not [c for c in res["all"] if c.startswith("DELETE /api/admin/mcp-tools")], (
         f"turning a tool off still destroys its registration: {res['all']}"
     )
@@ -868,20 +872,23 @@ def test_an_untouched_panel_does_not_rewrite_the_tool_rows():
     deliberately switched off rendered "✓ On" — with a "writes" badge beside
     it, on the one that matters most. Opening and saving would then have
     silently re-enabled it."""
-    res = _node(_mixed_source_script(r"""
+    res = _node(
+        _mixed_source_script(r"""
   fire('click', { id: 'mcp-save' });
   for (let i = 0; i < 16; i++) await flush();
   process.stdout.write(JSON.stringify({
     tools: CALLS.filter((c) => c.indexOf('/api/admin/mcp-tools') >= 0),
   }));
-"""))
+""")
+    )
     assert res["tools"] == [], f"opening and saving rewrote the tool rows: {res['tools']}"
 
 
 def test_switching_a_disabled_tool_back_on_re_enables_it():
     """The other direction of the same toggle — and it must not create a
     second registration for a row that already exists."""
-    res = _node(_mixed_source_script(r"""
+    res = _node(
+        _mixed_source_script(r"""
   fire('click', { 'data-mcp-tool': 'delete_customer' });
   for (let i = 0; i < 4; i++) await flush();
   fire('click', { id: 'mcp-save' });
@@ -890,19 +897,22 @@ def test_switching_a_disabled_tool_back_on_re_enables_it():
     body: (BODIES['PUT /api/admin/mcp-tools/s1__danger'] || [])[0] || null,
     posts: CALLS.filter((c) => c === 'POST /api/admin/mcp-tools').length,
   }));
-"""))
+""")
+    )
     assert res["body"] == {"enabled": True}, f"it was not re-enabled: {res['body']}"
     assert res["posts"] == 0, "a registered-but-disabled tool was re-created instead of re-enabled"
 
 
 def test_a_group_unpicked_is_revoked():
-    res = _node(_edit_script(r"""
+    res = _node(
+        _edit_script(r"""
   fire('click', { 'data-mcp-unpick': 'g2' });
   for (let i = 0; i < 4; i++) await flush();
   fire('click', { id: 'mcp-save' });
   for (let i = 0; i < 16; i++) await flush();
   process.stdout.write(JSON.stringify({ all: CALLS }));
-"""))
+""")
+    )
     assert "DELETE /api/admin/mcp-sources/s1/grants/g2" in res["all"], (
         f"unpicking a group left its access live: {res['all']}"
     )
@@ -911,11 +921,13 @@ def test_a_group_unpicked_is_revoked():
 def test_an_unchanged_edit_registers_nothing_twice():
     """Saving without changing anything must not re-register the tools that
     are already there — the create path's POST per tool would duplicate them."""
-    res = _node(_edit_script(r"""
+    res = _node(
+        _edit_script(r"""
   fire('click', { id: 'mcp-save' });
   for (let i = 0; i < 16; i++) await flush();
   process.stdout.write(JSON.stringify({ all: CALLS }));
-"""))
+""")
+    )
     assert "POST /api/admin/mcp-tools" not in res["all"], f"tools were re-registered: {res['all']}"
     assert "POST /api/admin/mcp-sources" not in res["all"], f"a second source was created: {res['all']}"
     assert "PUT /api/admin/mcp-sources/s1" in res["all"], "the source itself was never updated"
@@ -926,7 +938,436 @@ def test_editing_never_overwrites_the_draft_slot():
     path — writing an opened source into it would replace whatever half-typed
     connection the admin had, and offer to resume one already registered."""
     src = MCP.read_text(encoding="utf-8")
-    body = re.search(r"function persistDraft\(\) \{(.*?)\n  \}", src, re.S)
-    assert body and "if (editing) return" in body.group(1), (
-        "an edit is being parked as a draft"
+    body = re.search(r"function persistDraft\(\) \{(.*?)\n  \}", src, re.DOTALL)
+    assert body and "if (editing) return" in body.group(1), "an edit is being parked as a draft"
+
+
+# ── Editing a source that lists apps ─────────────────────────────────────────
+
+
+def _lister_edit_script(tool_id: str, tail: str, *, registered_tools: str | None = None) -> str:
+    """Open the builder on a registered source whose lister carries `tool_id`.
+
+    The id is the variable: the builder gives every tool IT registers
+    `<source>__<name>`, but a source registered any other way carries whatever
+    its registrar chose, and editing one is the same page.
+    """
+    # `registerTool` sends the upstream name as the exposed name; a CLI row carries whatever it was given.
+    exposed = "get_data_apps" if tool_id.endswith("__get_data_apps") else "keboola_get_data_apps"
+    tools = registered_tools or (
+        "[{ tool_id: " + json.dumps(tool_id) + ", original_name: 'get_data_apps',"
+        " exposed_name: '" + exposed + "', description: 'lists apps', mutating: false, enabled: true }]"
     )
+    return (
+        _HARNESS
+        + _load(SHELL, APPS_PANEL, MCP)
+        + r"""
+const TOOL_ID = """
+        + json.dumps(tool_id)
+        + r""";
+installFetch({
+  'GET /api/admin/groups': { status: 200, body: [{ id: 'g1', name: 'Analysts' }] },
+  'GET /api/admin/mcp-sources/s7': { status: 200, body: {
+    id: 's7', name: 'keboola', transport: 'http', url: 'https://mcp.example.com/sse',
+    auth_method: '', auth_secret_env: '', scope: 'shared',
+    tools: """
+        + tools
+        + r""",
+    grants: [], partial_grants: [],
+  } },
+  'POST /api/admin/mcp-sources/preview-introspect': { status: 200, body: { tools: [
+    { name: 'search', description: 'find', read_only: true },
+    { name: 'list_data_apps', description: 'apps hosted upstream', read_only: true },
+  ] } },
+  // Only the source's own rows exist. A PUT to an id that is not one of them answers what the API
+  // answers, so a read through a rebuilt `<source>__<name>` fails on screen here as it did live.
+  'PUT /api/admin/mcp-tools/s7__get_data_apps': { status: 404, body: { detail: 'mcp_tool_not_found' } },
+  'PUT /api/admin/mcp-tools/s7__list_data_apps': { status: 404, body: { detail: 'mcp_tool_not_found' } },
+  ['PUT /api/admin/mcp-tools/' + encodeURIComponent(TOOL_ID)]: { status: 200, body: {} },
+  'POST /api/admin/mcp-sources/s7/materialize': { status: 200, body: { linked_projection: {
+    created: 1, updated: 0, skipped: 0, columns: ['id', 'url', 'name'], projection_map: null,
+  } } },
+  'GET /api/data-apps?kind=linked&source=s7': { status: 200, body: { apps: [
+    { id: 'app-a', name: 'Churn', slug: 'kbc-a' },
+  ] } },
+});
+window.AgnesMcpBuilder.open({ mount, editSourceId: 's7', dataAppsEnabled: true });
+(async () => {
+  for (let i = 0; i < 10; i++) await flush();
+"""
+        + tail
+        + r"""
+})();
+"""
+    )
+
+
+@pytest.mark.parametrize(
+    "tool_id",
+    [
+        "s7.keboola_get_data_apps",  # the `agnes admin mcp` CLI: <source>.<exposed name>
+        "0f6c2c9e-5f3a-4b1c-8d7e-6f5a4b3c2d1e",  # the API minting one (uuid4)
+        "s7__get_data_apps",  # what this builder registers — must not regress
+    ],
+    ids=["cli", "api-minted", "builder-made"],
+)
+def test_editing_reads_the_apps_through_the_tool_row_the_source_already_has(tool_id):
+    """"Read the app list" in the edit page answered `mcp_tool_not_found`.
+
+    The panel was handed `<source>__<name>` — the id `registerTool` gives a
+    tool the builder creates — for every source, so it only worked for sources
+    this builder had made. One registered with the `agnes admin mcp` CLI or
+    the API carries another id, the PUT that switches the tool to materialize
+    404'd, and the raw code was the only thing on screen. The same page's
+    sibling, /admin/linked-apps, reads the registry's id and never had the
+    problem, which is how the two drifted unnoticed.
+    """
+    res = _node(
+        _lister_edit_script(
+            tool_id,
+            r"""
+  fire('click', { 'data-la-read': '1' });
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    calls: CALLS,
+    materialize: (BODIES['POST /api/admin/mcp-sources/s7/materialize'] || [])[0] || null,
+    toolPuts: CALLS.filter((c) => c.indexOf('PUT /api/admin/mcp-tools/') === 0),
+    html: mount.innerHTML,
+  }));
+""",
+        )
+    )
+    assert res["toolPuts"] == [f"PUT /api/admin/mcp-tools/{tool_id}"], (
+        f"the read went through another tool id than the one registered: {res['toolPuts']}"
+    )
+    assert res["materialize"] == {"tool_id": tool_id, "lister": True}, res["materialize"]
+    assert "mcp_tool_not_found" not in res["html"], "the read failed on screen"
+
+
+def test_editing_does_not_offer_a_lister_it_has_not_registered():
+    """"Check again" re-probes the server, and a tool the source did not have
+    a row for may turn up. There is nothing to read through until Save has
+    registered it, so the section must not appear over an id that cannot
+    exist — that is the same `mcp_tool_not_found`, one click later."""
+    res = _node(
+        _lister_edit_script(
+            "s7.search",
+            r"""
+  const before = mount.innerHTML.indexOf('Apps this server lists') >= 0;
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 10; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    before,
+    after: mount.innerHTML.indexOf('Apps this server lists') >= 0,
+    probed: CALLS.indexOf('POST /api/admin/mcp-sources/preview-introspect') >= 0,
+  }));
+""",
+            registered_tools=(
+                "[{ tool_id: 's7.search', original_name: 'search', description: 'find',"
+                " mutating: false, enabled: true }]"
+            ),
+        )
+    )
+    assert res["probed"], "the harness never re-probed, so this measured nothing"
+    assert not res["before"], "the section was offered with no lister registered"
+    assert not res["after"], "the section was offered for a lister that is not registered yet"
+
+
+#: Two listers and something unrelated, all registered. Both listers are declared
+#: read-only, so they rank equal and the server's order decides: `get_data_apps`
+#: is the one the panel points at first.
+_TWO_LISTERS = (
+    "[{ tool_id: 's7.get_data_apps', original_name: 'get_data_apps', description: 'lists apps',"
+    " mutating: false, enabled: true },"
+    " { tool_id: 's7.list_data_apps', original_name: 'list_data_apps', description: 'lists apps too',"
+    " mutating: false, enabled: true },"
+    " { tool_id: 's7.search', original_name: 'search', description: 'find', mutating: false, enabled: true }]"
+)
+
+_READ_AND_REPORT = r"""
+  fire('click', { 'data-la-read': '1' });
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    toolPuts: CALLS.filter((c) => c.indexOf('PUT /api/admin/mcp-tools/') === 0),
+    materialize: (BODIES['POST /api/admin/mcp-sources/s7/materialize'] || [])[0] || null,
+  }));
+"""
+
+
+def test_switching_the_selected_lister_off_moves_the_read_to_the_next_one():
+    """The panel was pointed once, when the source got an id, and never again.
+    With two listers registered, switching the first one off in Tools left "Read
+    the app list" going through it: apps were cataloged from a tool the admin had
+    just turned off, while the section still offered the other one."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('click', { 'data-mcp-tool': 'get_data_apps' });
+  for (let i = 0; i < 4; i++) await flush();
+"""
+            + _READ_AND_REPORT,
+            registered_tools=_TWO_LISTERS,
+        )
+    )
+    assert res["toolPuts"] == ["PUT /api/admin/mcp-tools/s7.list_data_apps"], (
+        f"Read went through a lister the admin had switched off: {res['toolPuts']}"
+    )
+    assert res["materialize"] == {"tool_id": "s7.list_data_apps", "lister": True}, res["materialize"]
+
+
+def test_a_fresh_check_that_no_longer_lists_the_selected_lister_moves_the_read():
+    """"Check again" re-probes the server and replaces the tool list. A lister
+    the server stopped listing is the same as one switched off."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  // The scripted probe answers `search` and `list_data_apps` — no `get_data_apps`.
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 10; i++) await flush();
+"""
+            + _READ_AND_REPORT,
+            registered_tools=_TWO_LISTERS,
+        )
+    )
+    assert res["materialize"] == {"tool_id": "s7.list_data_apps", "lister": True}, (
+        f"the read stayed on a tool the server no longer lists: {res['materialize']}"
+    )
+
+
+def test_a_lister_picked_in_the_chooser_survives_an_unrelated_toggle():
+    """The regression the obvious fix would introduce: pointing the panel at the
+    top-ranked lister on every change would replace the one the admin chose the
+    moment they touched anything else on the page."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('input', { 'data-la-lister': '1', value: 's7.list_data_apps' });
+  for (let i = 0; i < 4; i++) await flush();
+  fire('click', { 'data-mcp-tool': 'search' });
+  for (let i = 0; i < 4; i++) await flush();
+"""
+            + _READ_AND_REPORT,
+            registered_tools=_TWO_LISTERS,
+        )
+    )
+    assert res["materialize"] == {"tool_id": "s7.list_data_apps", "lister": True}, (
+        f"the admin's pick was replaced by the top-ranked lister: {res['materialize']}"
+    )
+
+
+def test_editing_does_not_offer_a_lister_whose_row_is_disabled():
+    """A disabled row is skipped by the materialize step, so a Read through it
+    reports an upstream with no apps. Switching the tool on in Tools changes the
+    draft, not the row — the section stays away until the edit is saved."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('click', { 'data-mcp-tool': 'get_data_apps' });     // Off -> On in the draft
+  for (let i = 0; i < 4; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    offered: mount.innerHTML.indexOf('Apps this server lists') >= 0,
+    enabledInDraft: mount.innerHTML.indexOf('data-mcp-tool="get_data_apps"') >= 0,
+  }));
+""",
+            registered_tools=(
+                "[{ tool_id: 's7.get_data_apps', original_name: 'get_data_apps', description: 'lists apps',"
+                " mutating: false, enabled: false }]"
+            ),
+        )
+    )
+    assert res["enabledInDraft"], "the harness never rendered the tool toggle, so this measured nothing"
+    assert not res["offered"], "the section was offered over a row the materialize step will skip"
+
+
+def _create_two_listers_script(tail: str, *, extra_responses: str = "", before_save: str = "") -> str:
+    """Register a source whose server lists two apps-listers, only one of which
+    arrives switched on (the other declares no read-only hint), then run `tail`.
+
+    Save registers what is switched on at that moment. The Tools section stays
+    editable afterwards, so what is switched on later says nothing about which
+    tools have a row. `extra_responses` adds scripted answers (a failing step);
+    `before_save` is JS run just before Save is pressed (a toggle).
+    """
+    return (
+        _HARNESS
+        + _load(SHELL, APPS_PANEL, MCP)
+        + r"""
+installFetch({
+  'POST /api/admin/mcp-sources/preview-introspect': { status: 200, body: { tools: [
+    { name: 'get_data_apps', description: 'apps hosted upstream', read_only: true },
+    { name: 'list_data_apps', description: 'the same list, unannotated' },
+  ] } },
+  'GET /api/admin/groups': { status: 200, body: [{ id: 'g1', name: 'Analysts' }] },
+  'POST /api/admin/mcp-sources': [{ status: 201, body: { id: 's1' } }],
+  // Only what Save POSTed exists on the server.
+  'PUT /api/admin/mcp-tools/s1__list_data_apps': { status: 404, body: { detail: 'mcp_tool_not_found' } },
+  'POST /api/admin/mcp-sources/s1/materialize': { status: 200, body: { linked_projection: {
+    created: 1, updated: 0, skipped: 0, columns: ['id', 'url', 'name'], projection_map: null,
+  } } },
+  'GET /api/data-apps?kind=linked&source=s1': { status: 200, body: { apps: [
+    { id: 'app-a', name: 'Churn', slug: 'kbc-a' },
+  ] } },
+"""
+        + extra_responses
+        + r"""
+});
+window.AgnesMcpBuilder.open({ mount, dataAppsEnabled: true });
+(async () => {
+  await flush();
+  fire('input', { 'data-mcp-field': 'name', value: 'keboola' });
+  fire('input', { 'data-mcp-field': 'url', value: 'https://mcp.example.com/sse' });
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 8; i++) await flush();
+  fire('click', { 'data-mcp-openpick': '1' });
+  for (let i = 0; i < 8; i++) await flush();
+  fire('click', { 'data-mcp-pick': 'g1' });
+  for (let i = 0; i < 4; i++) await flush();
+"""
+        + before_save
+        + r"""
+  fire('click', { id: 'mcp-save' });
+  for (let i = 0; i < 14; i++) await flush();
+"""
+        + tail
+        + r"""
+})();
+"""
+    )
+
+
+def test_a_lister_switched_on_after_register_is_not_read_through():
+    """It has no row: Save registered only what was on at that moment. Following
+    the Tools toggles must not move Read onto a tool that was never POSTed — the
+    same `mcp_tool_not_found`, reached from the create page."""
+    res = _node(
+        _create_two_listers_script(
+            r"""
+  const registeredTools = CALLS.filter((c) => c === 'POST /api/admin/mcp-tools').length;
+  fire('click', { 'data-mcp-tool': 'get_data_apps' });     // the registered one, Off
+  fire('click', { 'data-mcp-tool': 'list_data_apps' });    // the unregistered one, On
+  for (let i = 0; i < 4; i++) await flush();
+  fire('click', { 'data-la-read': '1' });
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    registeredTools,
+    toolPuts: CALLS.filter((c) => c.indexOf('PUT /api/admin/mcp-tools/') === 0),
+    html: mount.innerHTML,
+  }));
+"""
+        )
+    )
+    assert res["registeredTools"] == 1, f"the fixture should register exactly one tool: {res['registeredTools']}"
+    assert "PUT /api/admin/mcp-tools/s1__list_data_apps" not in res["toolPuts"], (
+        f"Read went through a tool Save never registered: {res['toolPuts']}"
+    )
+    assert "mcp_tool_not_found" not in res["html"], "the read failed on screen"
+
+
+def test_the_chooser_does_not_list_a_lister_that_has_no_row():
+    res = _node(
+        _create_two_listers_script(
+            r"""
+  fire('click', { 'data-mcp-tool': 'list_data_apps' });    // On, but never registered
+  for (let i = 0; i < 4; i++) await flush();
+  process.stdout.write(JSON.stringify({ html: mount.innerHTML }));
+"""
+        )
+    )
+    # One candidate is stated, not chosen; two would put both ids in a <select>.
+    assert "Reading with <code>get_data_apps</code>" in res["html"], "the registered lister is not offered at all"
+    assert "s1__list_data_apps" not in res["html"], "the chooser offers a lister that was never registered"
+
+
+def test_saving_again_registers_the_lister_and_only_then_offers_it():
+    """The other half: once Save has POSTed the tool it has a row, and the
+    section may read through it.
+
+    Save exists a second time only after a Save that failed part-way, so that is
+    the path driven here: the grant fails, the page stays with Save on it, a
+    second lister is switched on, and Save is pressed again.
+    """
+    res = _node(
+        _create_two_listers_script(
+            r"""
+  const saveOffered = mount.innerHTML.indexOf('id="mcp-save"') >= 0;
+  fire('click', { 'data-mcp-tool': 'list_data_apps' });
+  for (let i = 0; i < 4; i++) await flush();
+  const before = mount.innerHTML.indexOf('s1__list_data_apps') >= 0;
+  fire('click', { id: 'mcp-save' });
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    saveOffered,
+    before,
+    after: mount.innerHTML.indexOf('s1__list_data_apps') >= 0,
+    bodies: BODIES['POST /api/admin/mcp-tools'] || [],
+  }));
+""",
+            extra_responses="  'POST /api/admin/mcp-sources/s1/grants': [{ status: 500, body: { detail: 'boom' } }],\n",
+        )
+    )
+    assert res["saveOffered"], "the failed save left no Save to press, so this drove an unreachable path"
+    assert res["before"] is False, "offered before it was registered"
+    assert any(b.get("tool_id") == "s1__list_data_apps" for b in res["bodies"]), (
+        f"the second Save did not register the newly switched-on tool: {res['bodies']}"
+    )
+    assert res["after"] is True, "a tool Save registered is not offered to read through"
+
+
+def test_a_failed_tools_step_hides_the_section_and_saving_again_offers_it():
+    """Nothing was registered, so there is nothing to read through: the section
+    must not be up over a tool that has no row, and Save-again must recover."""
+    res = _node(
+        _create_two_listers_script(
+            r"""
+  const after_failure = mount.innerHTML.indexOf('Apps this server lists') >= 0;
+  const saveOffered = mount.innerHTML.indexOf('id="mcp-save"') >= 0;
+  fire('click', { id: 'mcp-save' });
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    after_failure,
+    saveOffered,
+    recovered: mount.innerHTML.indexOf('Reading with <code>get_data_apps</code>') >= 0,
+  }));
+""",
+            extra_responses="  'POST /api/admin/mcp-tools': [{ status: 500, body: { detail: 'boom' } }],\n",
+        )
+    )
+    assert res["saveOffered"], "the failed save left no Save to press"
+    assert res["after_failure"] is False, "the section was up over a tool that was never registered"
+    assert res["recovered"] is True, "Save again did not register the tool and offer it"
+
+
+def test_a_registration_is_recorded_as_it_succeeds():
+    """Two tools are registered together and one fails at once while the other
+    succeeds a moment later. The one that succeeded has a row, so the section
+    may read through it — and it must be there when the failure is drawn, not
+    only after something else repaints the page (`Promise.all` rejects on the
+    first failure and the other registration is still in flight)."""
+    res = _node(
+        _create_two_listers_script(
+            r"""
+  // No repaint of our own: what is on screen is what the failure handler drew,
+  // once the slow registration has had time to land.
+  await new Promise((r) => setTimeout(r, 120));
+  process.stdout.write(JSON.stringify({
+    html: mount.innerHTML,
+    posts: (BODIES['POST /api/admin/mcp-tools'] || []).map((b) => b.tool_id),
+  }));
+""",
+            before_save="  fire('click', { 'data-mcp-tool': 'list_data_apps' });\n",
+            extra_responses=(
+                "  'POST /api/admin/mcp-tools': [{ status: 500, body: { detail: 'boom' } },"
+                " { status: 201, body: {}, delayMs: 40 }],\n"
+            ),
+        )
+    )
+    assert res["posts"][:2] == ["s1__get_data_apps", "s1__list_data_apps"], res["posts"]
+    assert "Registered, but adding the tools failed" in res["html"], "the failure was never shown"
+    assert "Reading with <code>list_data_apps</code>" in res["html"], (
+        "the registered lister is not offered although its row exists"
+    )
+    assert "s1__get_data_apps" not in res["html"], "the lister whose registration failed is offered"

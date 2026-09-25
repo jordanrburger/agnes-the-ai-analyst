@@ -73,6 +73,10 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/registry/{table_id}/docs": "table_registry.docs_update",
     "POST /api/admin/configure": "instance.configure",
     "POST /api/admin/discover-and-register": "table_registry.discover_and_register",
+    "POST /api/admin/sessions/views": "admin.session_view_saved",
+    "DELETE /api/admin/sessions/views/{view_id}": "admin.session_view_deleted",
+    "PUT /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotated",
+    "DELETE /api/admin/sessions/{username}/{session_file}/annotation": "admin.session_annotation_cleared",
     "POST /api/admin/register-table": "register_table",
     "POST /api/admin/register-table/precheck": "table_registry.register_precheck",
     "POST /api/admin/registry/rebuild": "rebuild_registry",
@@ -179,6 +183,15 @@ POSTURE: dict[str, str] = {
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
     "POST /api/admin/facts/stats/rebuild": "facts.stats.rebuild",
+    # -- app.api.admin_session_analysis --
+    # A dry-run diagnostic: reports what a backfill would cost, spends and
+    # writes nothing. POST only because it takes no cacheable identity.
+    "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
+    "POST /api/admin/session-analysis/run": "session_analysis.run",
+    # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
+    # The handler writes nothing itself — AuditFallbackMiddleware emits this
+    # action on its behalf, same shape as `run` immediately above.
+    "POST /api/admin/session-analysis/topics/refit": "session_topics_refit",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -293,6 +306,9 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_slack_secrets -------------------------------------------
     "DELETE /api/admin/slack-secrets/{name}": "slack.secret.clear",
     "PUT /api/admin/slack-secrets/{name}": "slack.secret.set",
+    # -- app.api.admin_support_secrets -----------------------------------------
+    "DELETE /api/admin/support-secrets/{name}": "support.secret.clear",
+    "PUT /api/admin/support-secrets/{name}": "support.secret.set",
     # -- app.api.admin_source_connections --------------------------------------
     "DELETE /api/admin/source-connections/{connection_id}": "source_connection.delete",
     "DELETE /api/admin/source-connections/{connection_id}/chat-tools": "source_connection.chat_tools_disable",
@@ -317,25 +333,46 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/users/{user_id}/revoke-sessions": "user.revoke_sessions",
     # -- app.api.agent_builder -------------------------------------------------
     "POST /api/agents/{agent_id}/builder/turn": "agent.builder_turn",
+    "POST /api/agents/{agent_id}/builder/engine-reply": "agent.builder_turn",
     # -- app.api.agent_memory --------------------------------------------------
     "POST /api/v1/sessions/{session_id}/memories": "agent.memory.write",
     # -- app.api.agent_runtime -------------------------------------------------
     "POST /api/v1/agents/{slug}/responses": "agent.invoke",
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
+    "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
+    "POST /api/v1/agents/{slug}/runs/{run_id}/outcome": "agent.run_outcome.record",
     # -- app.api.agent_schedules -----------------------------------------------
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.delete",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
     "POST /api/v1/agents/run-due": "agent_schedules.run_due.tick",
     "POST /api/v1/agents/{slug}/schedules": "agent_schedules.create",
+    # -- app.api.agent_triggers ------------------------------------------------
+    # The handlers write their own log_safe rows (with the agent id the
+    # middleware cannot derive); the declared action is what those rows use.
+    "POST /api/v1/agents/{slug}/triggers": "agent_trigger.create",
+    "PATCH /api/v1/agents/{slug}/triggers/{trigger_id}": "agent_trigger.update",
+    "DELETE /api/v1/agents/{slug}/triggers/{trigger_id}": "agent_trigger.delete",
+    "POST /api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": "agent_trigger.rotate_secret",
+    # Public, unauthenticated (an external system is the caller) — carries no
+    # user identity, so AuditFallbackMiddleware never fires for it; the
+    # entire audit signal is the handler's own log_safe(user_id=None, ...)
+    # rows (agent_trigger.fire / agent_trigger.rejected), exactly like
+    # "POST /api/webhooks/sharepoint/{connection_id}" above.
+    "POST /api/v1/triggers/{trigger_id}/fire": "agent_trigger.fire",
     # -- app.api.agent_sessions ------------------------------------------------
     "DELETE /api/v1/sessions/{session_id}": "agent.session.delete",
     "POST /api/v1/agents/{slug}/sessions": "agent.session.create",
     "POST /api/v1/sessions/{session_id}/cancel": "agent.session.cancel",
     "POST /api/v1/sessions/{session_id}/messages": "agent.session.message",
+    "POST /api/v1/sessions/{session_id}/approvals/{request_id}": "agent.session.approval",
+    "POST /api/v1/sessions/{session_id}/questions/{request_id}": "agent.session.question",
     # -- app.api.agent_webhooks ------------------------------------------------
     "DELETE /api/v1/agents/{slug}/webhooks/{webhook_id}": "agent.webhook.delete",
     "POST /api/v1/agents/{slug}/webhooks": "agent.webhook.create",
+    # -- app.api.admin_agents --------------------------------------------------
+    "DELETE /api/admin/agents/{agent_id}": "agent.admin_delete",
+    "POST /api/admin/agents/{agent_id}/revoke-tokens": "agent.admin_tokens_revoke",
     # -- app.api.agents_admin --------------------------------------------------
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
@@ -344,6 +381,11 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/tokens": "agent.token_create",
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
+    "PUT /api/v1/agents/{agent_id}/tool-approvals": "agent.tool_approvals.update",
+    "PUT /api/v1/agents/{agent_id}/execution-profile": "agent.execution_profile.update",
+    # -- app.api.agent_credentials ---------------------------------------------
+    "PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}": "agent.credential.set",
+    "DELETE /api/v1/agents/{agent_id}/credentials/{kind}/{ref}": "agent.credential.delete",
     # -- app.api.authoring_suggestions -----------------------------------------
     "POST /api/admin/authoring-suggestions/{sid}/approve": "authoring_suggestion.approved",
     "POST /api/admin/authoring-suggestions/{sid}/reject": "authoring_suggestion.dynamic",
@@ -358,6 +400,10 @@ POSTURE: dict[str, str] = {
     "POST /api/broker/anthropic/{subpath:path}": "broker_llm_auth_failure",
     "POST /api/broker/data-apps": "broker_admin_route_rejected",
     "POST /api/broker/data-apps.git/{slug}/{path:path}": "broker_data_apps_git_rejected",
+    # Git broker for agents (§D). The handler writes its own row
+    # (`agent.git.fetch` for upload-pack, `agent.git.push` for receive-pack,
+    # incl. refusals); the middleware never can — a ticket is no user auth.
+    "POST /api/broker/git/{host}/{owner}/{repo}/{path:path}": "agent.git.push",
     "POST /api/broker/otlp/v1/{signal}": "broker_ticket_scope_mismatch",
     # -- app.api.cache_warmup --------------------------------------------------
     "POST /api/admin/cache-warmup/run": "cache_warmup.run",
@@ -367,7 +413,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/chat/sessions/{chat_id}": "chat.session.archive",
     "DELETE /api/chat/sessions/{chat_id}/permanent": "chat.session.delete",
     "POST /api/chat/sessions": "chat.session.create",
+    "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
+    "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
+    "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
+    "POST /api/chat/status/ticket": "chat.status.ticket",
     "PUT /api/chat/journey": "chat.journey_update",
     "PUT /api/chat/sessions/{chat_id}/archived": "chat.session.archive",
     "PUT /api/chat/sessions/{chat_id}/pin": "chat.session.pin_set",
@@ -409,6 +459,11 @@ POSTURE: dict[str, str] = {
     # (owner|viewer — app/api/data_apps.py::patch_data_app); the handler
     # always writes its own row(s), so the fallback here is never used.
     "PATCH /api/data-apps/{slug}": "data_app.set_description",
+    # The primary/success action. The `repo_mode='linked'` branch (#2345)
+    # writes its own cataloged `data_app.link_create` row instead — a
+    # different domain effect (a catalogue entry for an app running
+    # elsewhere, no repo and no container), and the posture contract names
+    # one action per route, not one per branch.
     "POST /api/data-apps": "data_app.create",
     "POST /api/data-apps/reap-idle": "data_app.reap_idle",
     # apps-runner's own report-back channel (Wave 2 — Task 3): a single route
@@ -424,6 +479,15 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
+    # -- app.api.data_apps_tables (app-owned tables, task C) --------------------
+    # `POST /api/data-apps/compact-tables` (task G): nightly (or manually
+    # triggered) compaction sweep over EVERY declared app-owned table across
+    # every app — `require_admin`-gated, called by the scheduler whose bearer
+    # resolves to a synthetic Admin, same shape as `data_app.reap_idle` above.
+    "POST /api/data-apps/compact-tables": "data_app.tables_compact",
+    "DELETE /api/data-apps/{slug}/tables/{table}": "data_app.table_delete",
+    "POST /api/data-apps/{slug}/tables/{table}/rows": "data_app.table_rows_append",
+    "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",
     # -- app.api.data_apps_git -------------------------------------------------
     # Same fetch-vs-push shape as app.marketplace_server.git_router above,
     # applied to one app's own repo instead of the aggregated marketplace.
@@ -483,6 +547,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/knowledge-digests/{digest_id}": "knowledge_digest.delete",
     "POST /api/admin/knowledge-digests": "knowledge_digest.create",
     "PUT /api/admin/knowledge-digests/{digest_id}": "knowledge_digest.update",
+    # -- app.api.library ---------------------------------------------------
+    "DELETE /api/library/{kind}/{item_id:path}/membership": "library.membership_removed",
+    "POST /api/library/{kind}/{item_id:path}/membership": "library.membership_added",
     # -- app.api.marketplace ---------------------------------------------------
     "DELETE /api/marketplace/curated/{marketplace_id}/{plugin_name}/install": "marketplace.curated.uninstall",
     "POST /api/marketplace/curated/{marketplace_id}/{plugin_name}/install": "marketplace.curated.install",
@@ -515,6 +582,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/me/display-name": "user_display_name_updated",
     "POST /api/me/elevation": "admin_elevation_paused",
     "POST /api/me/onboarded": "user_onboarded",
+    "POST /api/me/setup-code": "setup_code_minted",
     # -- app.api.memory --------------------------------------------------------
     "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
     "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
@@ -583,6 +651,8 @@ POSTURE: dict[str, str] = {
     # -- app.api.package_builder -----------------------------------------------
     "POST /api/admin/data-packages/builder/turn": "data_package.builder_turn",
     # -- app.api.prompts -------------------------------------------------------
+    "PUT /api/admin/agents/{agent_id}/prompt-binding": "agent_prompt.bind",
+    "DELETE /api/admin/agents/{agent_id}/prompt-binding": "agent_prompt.unbind",
     "DELETE /api/admin/prompts/{kind}": "prompt.delete",
     "POST /api/admin/prompts/{kind}/bind-git": "prompt.bind_git",
     "POST /api/admin/prompts/{kind}/preview": "prompt.preview",
@@ -702,6 +772,8 @@ POSTURE: dict[str, str] = {
     # body) — named for the primary branch, same multi-action convention as
     # data_app.container_up above.
     "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_deactivate",
+    # Artifact audience (Task 4, wave 2 spec §2.1/§2.3).
+    "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "artifact.audience.update",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
@@ -754,6 +826,124 @@ POSTURE: dict[str, str] = {
     # not the emitter.
     "POST /admin/view-as": "view_as.start",
     "POST /admin/view-as/exit": "view_as.end",
+    # -- app.api.issues (issue reporting, step 1) -------------------------
+    "POST /api/issues": "issue.report",
+    "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
+    "POST /api/issues/{issue_id}/comments": "issue.comment",
+    "POST /api/issues/{issue_id}/comments/{comment_id}/uploads": "issue.comment_upload",
+    "DELETE /api/issues/{issue_id}/uploads/{upload_id}": "issue.comment_upload_delete",
+    "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
+    # -- app.api.artifacts / app.api.artifact_comments / design_systems /
+    # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
+    "POST /api/artifacts": "artifact.create",
+    "PATCH /api/artifacts/{artifact_id}": "artifact.settings.update",
+    "PUT /api/artifacts/{artifact_id}/visibility": "artifact.visibility.update",
+    "PUT /api/artifacts/{artifact_id}/password": "artifact.password.set",
+    "DELETE /api/artifacts/{artifact_id}/password": "artifact.password.clear",
+    "POST /api/artifacts/{artifact_id}/rotate-link": "artifact.link.rotate",
+    "DELETE /api/artifacts/{artifact_id}": "artifact.trash",
+    "POST /api/artifacts/{artifact_id}/restore": "artifact.restore",
+    "DELETE /api/artifacts/{artifact_id}/purge": "artifact.purge",
+    "POST /api/artifacts/{artifact_id}/versions": "artifact.version.submit",
+    "DELETE /api/artifacts/{artifact_id}/versions/{number}": "artifact.version.delete",
+    "PUT /api/artifacts/{artifact_id}/head": "artifact.head.pin",
+    # Compare modal, side by side: mints single-use 120 s codes the reader
+    # host redeems instead of its session cookie (a cross-site frame never
+    # carries it). A credential issuance, so it is a real action -- the
+    # fallback middleware writes the row; the codes themselves never reach
+    # `params`. Redemption rides the embed route's own posture below.
+    "POST /api/artifacts/{artifact_id}/embed-codes": "artifact.embed_code.create",
+    # Live data (Task 4, wave 2 spec §2.1/§2.3).
+    "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
+    "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",
+    "POST /api/artifacts/{artifact_id}/code-review/rerun": "artifact.code_review.rerun",
+    # Comments — passage and document alike (migration 0156). Each handler
+    # writes its own row (thread id, kind, version, size — never the body).
+    "POST /api/artifacts/{artifact_id}/comments": "artifact.comment.create",
+    "POST /api/artifacts/{artifact_id}/comments/{thread_id}/replies": "artifact.comment.reply",
+    "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.status",
+    "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.delete",
+    "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
+    "POST /api/admin/artifacts/{artifact_id}/code-review": "artifact.code_review.override",
+    # The automatic-summaries switch — one overlay leaf with its own route
+    # because the `artifacts` section is not editable as a whole; the handler
+    # writes the same row a server-config save does (with the diff).
+    "PUT /api/admin/artifacts/summaries": "instance_config.update",
+    # Wave 2 Task 5 (spec §3): readership + change webhooks.
+    "POST /api/artifacts/{artifact_id}/webhooks": "artifact.webhook.create",
+    "DELETE /api/artifacts/{artifact_id}/webhooks/{webhook_id}": "artifact.webhook.delete",
+    "POST /api/artifacts/{artifact_id}/webhooks/{webhook_id}/test": "artifact.webhook.test",
+    # Personal tags: the caller's private labels on an artifact they can
+    # read. Tag values are the caller's content and never enter params.
+    "PUT /api/artifacts/{artifact_id}/tags": "artifact.tags.update",
+    # Readers' watches: a user's own channels and the artifacts routed into
+    # them (app.api.artifact_watches). Each handler writes its own row.
+    "POST /api/artifacts/{artifact_id}/webhooks/test-url": "artifact.webhook.test_url",
+    "POST /api/me/artifact-watch-channels": "artifact.watch_channel.create",
+    "PATCH /api/me/artifact-watch-channels/{channel_id}": "artifact.watch_channel.update",
+    "DELETE /api/me/artifact-watch-channels/{channel_id}": "artifact.watch_channel.delete",
+    "POST /api/me/artifact-watch-channels/{channel_id}/test": "artifact.watch_channel.test",
+    "POST /api/artifacts/{artifact_id}/watches": "artifact.watch.create",
+    "DELETE /api/artifacts/{artifact_id}/watches/{watch_id}": "artifact.watch.delete",
+    # Wave 3: a version's summary + keywords, edited after publishing. The
+    # text is the author's content and never enters params.
+    "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary": "artifact.version.summary.update",
+    "POST /api/artifacts/{artifact_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
+    "POST /api/design-systems": "design_system.create",
+    "PUT /api/design-systems/{ref}": "design_system.update",
+    "DELETE /api/design-systems/{ref}": "design_system.delete",
+    "POST /api/design-systems/{ref}/versions": "design_system.version",
+    "POST /api/design-systems/{ref}/fork": "design_system.fork",
+    # One bundle version of a design system, not the whole row -- no
+    # separate cataloged action exists for that narrower scope, so it
+    # shares "design_system.delete" with the whole-row DELETE above.
+    "DELETE /api/design-systems/{ref}/versions/{number}": "design_system.delete",
+    # Admin one-shot bootstrap: creates the shipped starter design systems.
+    # It writes one real "design_system.create" row PER created row itself,
+    # so the fallback middleware stays silent for the request; declaring the
+    # same action here keeps the posture honest about what the route does.
+    "POST /api/admin/design-systems/import-examples": "design_system.create",
+    # The chat/Library "Publish" actions -- same effect as POST
+    # /api/artifacts above (a new artifact, version 1), just sourced
+    # from an existing file instead of an inline body.
+    "POST /api/chat/sessions/{chat_id}/files/publish": "artifact.create",
+    "POST /api/collections/{collection_id}/files/{file_id}/publish": "artifact.create",
+    # -- app.api.artifacts_gc -------------------------------------------
+    "POST /api/admin/artifacts/gc": "artifact.gc",
+    # -- app.api.artifacts_reader (host) --------------------------------
+    # The artifacts reader host (spec 2026-09-15 §8). Paths carry the internal
+    # `/_pub` prefix the host middleware rewrites onto; they are unreachable
+    # on the main origin (every route depends on the host scope tag).
+    #
+    # The four comment mutations write their OWN row through `_audit_comment`,
+    # which says what the fallback middleware cannot: which thread (and, for
+    # a new one, its kind). Never both — the middleware only fires when the
+    # handler wrote nothing.
+    "POST /_pub/p/{share_id}/comments": "artifact.comment.create",
+    "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "artifact.comment.reply",
+    "POST /_pub/p/{share_id}/comments/{thread_id}/status": "artifact.comment.status",
+    "DELETE /_pub/p/{share_id}/comments/{thread_id}": "artifact.comment.delete",
+    # A successful unlock is a real, security-relevant effect (this browser
+    # proved it knows the password), so it is cataloged rather than exempt.
+    # FAILED attempts are deliberately not audited: the surface is anonymous
+    # by design, so a row per wrong guess is attributable to nobody and is
+    # exactly the flood spec §17 calls out -- the two rate limits (per IP,
+    # and the per-artifact hourly counter) are what actually bound
+    # guessing, and they are counters, not log lines.
+    # A refresh spends warehouse time under either the artifact's backing
+    # service account or the reader's own identity, so it is a real effect
+    # with an actor -- cataloged, never exempt. The handler writes the row
+    # for the SHARED path (it can name the job the middleware cannot); the
+    # viewer path runs inline and the fallback middleware covers it.
+    "POST /_pub/p/{share_id}/data/refresh": "artifact.data.refresh",
+    "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
+    # Signing out of the reader host ends a session the handoff started, so
+    # it carries the matching auth action (written by the handler, only when
+    # there was a session to end).
+    "POST /_pub/_signout": "artifact.viewer_session.end",
+    "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
+    # -- app.api.support -------------------------------------------------------
+    "POST /api/support/changes": "issue.external_changes_applied",
 }
 
 
@@ -877,10 +1067,25 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
     # -- app.api.admin_reports --
     "GET /api/admin/reports/marketplace-digest": "reports.marketplace_digest",
+    # -- app.api.admin_session_analysis --
+    "GET /api/admin/session-analysis/audit": "exempt:ui_support",
+    # NOT ui_support. That reason is defined as "list/lookup backing a page,
+    # no sensitive content", and this route returns per-conversation prose
+    # about OTHER USERS' conversations — task summaries, failure detail,
+    # what the user said. It is the same shape of access as
+    # `admin.sessions_browse` below, which is cataloged, so this is too.
+    "GET /api/admin/session-analysis/facets": "session_analysis.facets_browse",
+    "GET /api/admin/session-analysis/status": "exempt:ui_support",
+    "GET /api/admin/session-analysis/summary": "exempt:ui_support",
+    "GET /api/admin/session-analysis/tools": "exempt:ui_support",
+    "GET /api/admin/session-analysis/topics": "exempt:ui_support",
+    "GET /api/admin/session-analysis/topics/{topic_id}": "exempt:ui_support",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "exempt:ui_support",
     "GET /api/admin/sessions/kpis": "exempt:ui_support",
     "GET /api/admin/sessions/list": "admin.sessions_browse",
+    "GET /api/admin/sessions/search": "admin.sessions_search",
+    "GET /api/admin/sessions/views": "exempt:ui_support",
     "GET /api/admin/sessions/{username}/{session_file}/download": "session_download",
     "GET /api/admin/sessions/{username}/{session_file}/transcript": "session.transcript_view",
     # -- app.api.admin_extraction (extraction observability, 2026-08-31 design §9) --
@@ -967,6 +1172,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
+    # -- app.api.admin_support_secrets --
+    "GET /api/admin/support-secrets": "support.secret.read",
     # -- app.api.admin_source_connections --
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",
@@ -983,6 +1190,15 @@ READ_POSTURE: dict[str, str] = {
     # action rather than exempt:ui_support per the read-posture policy.
     "GET /api/admin/telemetry/chat-cost": "usage.chat_cost",
     "GET /api/admin/telemetry/export": "usage.export",
+    # Cross-workload cost/detail/feedback reads (LLM observability design
+    # 2026-09-08 §3.4/§3.5) — same cross-user disclosure class as chat-cost
+    # right above, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/llm-cost": "usage.llm_cost",
+    "GET /api/admin/telemetry/llm-calls": "usage.llm_calls",
+    "GET /api/admin/telemetry/feedback": "usage.feedback_list",
+    # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user
+    # aggregate like chat-cost, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/next-actions": "usage.next_actions",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "exempt:ui_support",
     "GET /api/admin/telemetry/kpis": "exempt:ui_support",
@@ -994,10 +1210,32 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/users/{user_id}/sessions/download-all": "session_bulk_download",
     "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download": "session_download",
     # -- app.api.agent_runtime --
+    # A caller reading their OWN agents' run history (the run detail's
+    # `prompt` is the prompt they or their own schedule supplied), and the
+    # attention feed is scoped to `owner_user_id` — so `self` throughout,
+    # same as `/usage` and `/schedules` beside it.
+    "GET /api/v1/agent-runs/attention": "exempt:self",
+    "GET /api/v1/agents/{slug}/runs": "exempt:self",
+    "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
-    "GET /api/v1/jobs/{job_id}": "exempt:noise",
+    # Not noise like the admin worker-queue read below: a completed read
+    # here hands back `result` -- the agent's actual answer, the owner's own
+    # content, not an ops status blip -- so it is a real, cataloged read
+    # action. Self-audited (not left to AuditFallbackMiddleware): PAT
+    # resolution can write its own `token.first_use_new_ip` row earlier in
+    # the SAME request (MCP transport auth records no client IP, so this
+    # route's localhost self-call from `agent_job_get` looks like a new IP
+    # to the token), which would leave the fallback's zero-counter check
+    # believing this route's own action already fired and skip it --
+    # exactly on the PAT-over-MCP path this route exists for.
+    "GET /api/v1/jobs/{job_id}": "agent.job_read",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
+    # -- app.api.agent_triggers --
+    # The owner's own trigger config (never the secret) and its delivery
+    # history (ids + statuses, never payloads).
+    "GET /api/v1/agents/{slug}/triggers": "exempt:self",
+    "GET /api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": "exempt:self",
     # -- app.api.agent_sessions --
     "GET /api/v1/sessions/{session_id}": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts": "exempt:self",
@@ -1008,6 +1246,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents": "exempt:self",
     "GET /api/v1/agents/{agent_id}": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/tool-approvals": "exempt:self",
+    # The owner's (or an admin's governance) read of one agent's execution
+    # profile — configuration of the same class as GET /api/v1/agents/{agent_id}.
+    "GET /api/v1/agents/{agent_id}/execution-profile": "exempt:self",
+    # -- app.api.agent_credentials -- (secret metadata: a real action, never exempt)
+    "GET /api/v1/agents/{agent_id}/credentials": "agent.credential.read",
     # -- app.api.attachments --
     "GET /api/attachments/{source}/{attachment_id}/download": "attachment.download",
     # -- app.api.authoring_suggestions --
@@ -1017,6 +1261,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v2/metadata-cache/status": "exempt:noise",
     # -- app.api.broker --
     "GET /api/broker/data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
+    "GET /api/broker/git/{host}/{owner}/{repo}/{path:path}": "agent.git.fetch",
     # -- app.api.cache_warmup --
     "GET /api/admin/cache-warmup/status": "exempt:noise",
     "GET /api/admin/cache-warmup/stream": "exempt:noise",
@@ -1024,11 +1269,44 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/catalog/metrics/{metric_path:path}": "exempt:ui_support",
     "GET /api/catalog/profile/{table_name}": "exempt:ui_support",
     "GET /api/catalog/tables": "exempt:ui_support",
+    # -- app.api.chat_citation --
+    # What the chat's citation panel shows for one `sources` chip (#2258). It
+    # composes reads that are each already declared here, and takes the
+    # WEAKEST-privilege classification of the set rather than inventing one:
+    # the catalog reads it fans out to are `exempt:ui_support`
+    # (`/api/catalog/tables`, `/api/catalog/profile/{table_name}` — which
+    # serves min/max/sample_values, strictly more than this does), as are the
+    # metric and glossary lookups.
+    #
+    # Deliberately NOT `catalog.schema`, and the distinction is the point:
+    # that action belongs to `GET /api/v2/schema/{table_id}`, the AGENT-facing
+    # schema API an analyst reaches with a durable credential. This route is
+    # browser-only by construction (see its `_EXEMPT` entry in
+    # tests/test_documentation_api_triple_surface.py) and its column list is
+    # the same one `/catalog/t/{table_id}` draws for the same caller through
+    # the same helper (`app.web.catalog_view.table_columns`) — and that route
+    # is declared `exempt:ui_support` a few hundred lines below. Classifying
+    # the panel harder than the page it mirrors would record one read under
+    # two names depending on which pixel the reader clicked.
+    #
+    # Nothing here is an audit gap: a document's TEXT is not served by this
+    # route — the client fetches it from
+    # `/api/collections/{id}/files/{id}/preview`, which is cataloged as
+    # `collection.file_preview` and writes its own row.
+    "GET /api/chat/citation": "exempt:ui_support",
     # -- app.api.chat --
     "GET /api/chat/journey": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    # A self-service read of the caller's OWN session's measured cost
+    # (TEAG-28) -- ownership-gated in the handler the same way as the
+    # messages/files reads right below, so it carries the same exemption.
+    "GET /api/chat/sessions/{chat_id}/cost": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
+    # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
+    # UI affordance over the caller's own turn, no sensitive content.
+    "GET /api/chat/sessions/{chat_id}/next-actions/memory": "exempt:ui_support",
     "GET /api/chat/skills": "exempt:ui_support",
+    "GET /api/chat/suggestions": "exempt:ui_support",
     # -- app.api.chat_copresence --
     "GET /api/chat/{session_id}/messages": "exempt:self",
     # -- app.api.chat_session_files --
@@ -1064,6 +1342,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/connectors/manifest": "exempt:ui_support",
     "GET /api/connectors/params": "exempt:ui_support",
     "GET /api/connectors/{slug}/prompt": "exempt:ui_support",
+    # -- app.api.conversations_export (design 2026-09-08 §3.12) --
+    # The evaluation-corpus pull. Real content (messages, tool calls), so a
+    # cataloged action rather than exempt -- same reasoning as
+    # `catalog.sample` / `collection.file_preview` above.
+    "GET /api/admin/conversations/corpus": "conversations.export",
     # -- app.api.cowork_bundle --
     "GET /api/user/setup-tokens": "exempt:self",
     # -- app.api.data --
@@ -1074,6 +1357,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/readiness": "exempt:health",
+    # -- app.api.data_apps_tables (app-owned tables, task C) --
+    # Declaration + running stats (row/size/part counts) only — no row
+    # content ever comes back from either GET.
+    "GET /api/data-apps/{slug}/tables": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     # -- app.api.data_apps_proxy --
@@ -1143,6 +1431,16 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/knowledge/digests": "exempt:ui_support",
     "GET /api/knowledge/digests/{digest_id}/content": "knowledge.digest_download",
     "GET /api/knowledge/search": "knowledge.search",
+    # -- app.api.library --
+    # Same posture as `GET /library` above: the same rows, over REST, for
+    # the same authorization context (spec 2026-09-15 desktop-web IA
+    # parity §2.3) — no content beyond what the page already renders to
+    # this caller.
+    "GET /api/library": "exempt:ui_support",
+    # Same posture — one Library row plus its kind's detail model, for the
+    # same authorization context; no content beyond what `/library`'s own
+    # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
+    "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     # -- app.api.marketplace --
     "GET /api/marketplace/categories": "exempt:ui_support",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:static",
@@ -1172,9 +1470,15 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/mcp/http": "exempt:noise",
     # -- app.api.mcp_user_secrets --
     "GET /api/mcp/sources/{source_id}/my-secret": "mcp_user_secret.read",
+    # -- app.api.llms_txt --
+    # Public, secret-free setup guide an agent fetches from the two-line
+    # prompt on /home — a served discovery document, like /.well-known/*.
+    "GET /llms.txt": "exempt:static",
     # -- app.api.me --
+    "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
+    "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
@@ -1228,6 +1532,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/ontology/drafts": "exempt:ui_support",
     "GET /api/admin/ontology/drafts/{draft_id}": "exempt:ui_support",
     # -- app.api.prompts --
+    "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
+    "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
     "GET /api/admin/prompts/iwt-files": "exempt:ui_support",
     "GET /api/admin/prompts/{kind}": "exempt:ui_support",
     # -- app.api.recipes --
@@ -1304,6 +1610,7 @@ READ_POSTURE: dict[str, str] = {
     # PAT summary (count/last_used_at/soonest expiry), the same sensitivity
     # class as the admin all-tokens listing above.
     "GET /api/admin/service-accounts": "token.list",
+    "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
     "GET /api/users/{user_id}": "exempt:ui_support",
@@ -1354,12 +1661,19 @@ READ_POSTURE: dict[str, str] = {
     "GET /_debug/error-surfaces": "exempt:noise",
     "GET /_debug/throw/exc": "exempt:noise",
     "GET /_debug/throw/http/{code:int}": "exempt:noise",
+    # A plain alias to GET /me/activity (design doc 2026-09-23, named browse
+    # destinations) — same posture as that route, since it is nothing but a
+    # redirect to it.
+    "GET /activity": "exempt:ui_support",
     "GET /activity-center": "exempt:ui_support",
     "GET /admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
+    # Lists other people's agents (owner, reach, grants, live tokens) — new
+    # admin reach, so a real read action rather than the HTML-shell exemption.
+    "GET /admin/agents": "admin.agents_browse",
     "GET /admin/agent-prompt": "exempt:ui_support",
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",
@@ -1377,7 +1691,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/groups": "exempt:ui_support",
     "GET /admin/groups/{group_id}": "exempt:ui_support",
     "GET /admin/initial-workspace": "exempt:ui_support",
+    # Renders a static shell; list/detail/reply/resolve all run client-side
+    # against the ALREADY-declared /api/issues* and /api/admin/issues* routes
+    # above, which carry their own posture.
+    "GET /admin/issues": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
+    "GET /_legacy/admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
@@ -1394,6 +1713,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
+    "GET /admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
@@ -1425,11 +1745,16 @@ READ_POSTURE: dict[str, str] = {
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
+    # Data packages — its own named destination when `named_browse_
+    # destinations` is on, folded into the Library (302) when it is off.
+    # Same posture as `GET /library` either way: the same rows, narrowed.
+    "GET /data-packages": "exempt:ui_support",
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
+    "GET /whats-new": "exempt:static",
     "GET /install": "exempt:ui_support",
     "GET /library": "exempt:ui_support",
     # The "search facets" typeahead JSON endpoint (round 3 of the 2026-09-03
@@ -1440,6 +1765,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
+    # The Facts section of `GET /library/{slug}`, split into its own HTML
+    # fragment so the page no longer waits on the fact-graph read. Same
+    # collection-access gate and same read as the section it replaced, so it
+    # inherits that route's posture rather than earning a new one.
+    "GET /library/{slug}/facts": "exempt:ui_support",
     # An HTML FRAGMENT of the collection page's own file rows, fetched by the
     # Library's live search (#2141). Same posture as the two pages above and
     # for the same reason — it renders rows the caller can already read on
@@ -1465,14 +1795,31 @@ READ_POSTURE: dict[str, str] = {
     "GET /marketplace/guide/curated": "exempt:ui_support",
     "GET /marketplace/guide/flea": "exempt:ui_support",
     "GET /mcp-connect": "exempt:ui_support",
-    "GET /me/activity": "exempt:ui_support",
+    # Self-scoped tabs would be `exempt:ui_support`, but with `activity_leaderboard`
+    # on the same page lists OTHER people's names, teams and activity counts —
+    # "another user's data" in the READ_POSTURE rule above — so the route carries a
+    # real action; the handler logs it only when a leaderboard actually rendered.
+    # Listed in READ_SELF_AUDITING below, so the fallback middleware never writes
+    # the action for a visit where NO cross-user data was read (switch off, or
+    # nothing to rank) — which is every visit on a default instance.
+    "GET /me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
+    # Renders a static shell; list/detail/comment all run client-side against
+    # the ALREADY-declared /api/issues* routes above, which carry their own
+    # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
+    "GET /me/issues": "exempt:ui_support",
+    "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
+    # Memory — its own named destination when `named_browse_destinations` is
+    # on, folded into the Library (302) when it is off; unconditionally
+    # replaces /corporate-memory's own redirect target when on. Same posture
+    # as /library either way.
+    "GET /memory": "exempt:ui_support",
     "GET /memory/d/{slug}": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
@@ -1492,6 +1839,125 @@ READ_POSTURE: dict[str, str] = {
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
     "GET /store/new": "exempt:ui_support",
+    # -- app.api.issues (issue reporting, step 1) -------------------------
+    "GET /api/admin/issues": "issue.queue_read",
+    "GET /api/issues/mine": "exempt:ui_support",
+    "GET /api/issues/{issue_id}": "issue.read",
+    "GET /api/issues/{issue_id}/screenshot": "issue.read",
+    # -- app.api.artifacts / app.api.artifact_comments / design_systems /
+    # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
+    "GET /api/artifacts": "artifact.read",
+    "GET /api/artifacts/tags": "exempt:self",
+    "GET /api/artifacts/{artifact_id}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/versions/{number}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/diff/{spec}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/comments": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
+    # Turning a reader link's share id into the API id (same read gate).
+    "GET /api/artifacts/by-share/{share_id}": "artifact.read",
+    # Readers' watches: the caller's own channels and watches. The admin-only
+    # `?all=true` branch of the per-artifact list writes its own
+    # `artifact.watch.list_all` row (another user's data).
+    "GET /api/me/artifact-watch-channels": "exempt:self",
+    "GET /api/me/artifact-watches": "exempt:self",
+    "GET /api/artifacts/{artifact_id}/watches": "exempt:self",
+    # Wave 2 Task 5 (spec §3): a distinct action from "artifact.read" —
+    # this is specifically the readership panel, not the document.
+    "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
+    # `/webhooks` (list) is left exempt: listing config a manager already has
+    # full write access to carries no additional read signal.
+    "GET /api/artifacts/{artifact_id}/webhooks": "exempt:ui_support",
+    "GET /api/artifacts/{artifact_id}/data-settings": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/code-review": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/data": "artifact.read",
+    "GET /api/admin/artifacts/usage": "artifact.usage",
+    # The switch's state + the configured provider/model name (never a key).
+    "GET /api/admin/artifacts/summaries": "exempt:ui_support",
+    # No cataloged read action exists for design systems (only their four
+    # mutations do -- src.audit_events.CATALOG); the catalogue is readable
+    # by every signed-in user (spec section 12) with nothing sensitive in a
+    # listing, so these are UI-support reads rather than a new action.
+    "GET /api/design-systems": "exempt:ui_support",
+    "GET /api/design-systems/{ref}": "exempt:ui_support",
+    # -- app.api.artifacts_reader (host) --------------------------------
+    # Spec §17 decides this whole surface: reader-host page views are
+    # `exempt:noise`, counted by statistics rather than by one audit row per
+    # anonymous view -- a published link is meant to be read by many people
+    # many times, and a row each would drown the trail that matters. That
+    # covers every representation of the document (the page, /raw, a specific
+    # version, the review frame, the Markdown export): they are all the same
+    # act of reading one link.
+    "GET /_pub/p/{share_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/raw": "exempt:noise",
+    "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
+    # The read-only preview the main origin's compare modal frames: the same
+    # act of reading one version as the route above, so the same posture.
+    "GET /_pub/p/{share_id}/v/{number}/embed": "exempt:noise",
+    "GET /_pub/p/{share_id}/source": "exempt:noise",
+    "GET /_pub/p/{share_id}/review": "exempt:noise",
+    "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
+    # Two exceptions to that blanket, and they are the repo-wide read
+    # policy's, not this spec's: a DOWNLOAD and a BUNDLE always get a real
+    # action (tests/test_audit_read_posture.py::test_sensitive_reads_are_
+    # not_exempt enforces it). An anonymous reader still produces no row --
+    # there is no identity to attribute one to -- so the flood spec §17
+    # worries about does not materialise from these two either.
+    "GET /_pub/p/{share_id}/export/markdown": "artifact.read",
+    "GET /_pub/p/{share_id}/meta": "exempt:noise",
+    "GET /_pub/p/{share_id}/live": "exempt:noise",
+    "GET /_pub/p/{share_id}/versions": "exempt:noise",
+    "GET /_pub/p/{share_id}/diff/{spec}": "exempt:noise",
+    "GET /_pub/p/{share_id}/comments": "exempt:noise",
+    # Live data (wave 2). A signed-in reader pulling an artifact's catalog
+    # rows IS a data read with a named identity, so it gets the real read
+    # action rather than the page view's `exempt:noise` -- the same rule that
+    # makes the Markdown export cataloged above. The job-status poll is the
+    # exception: it carries no data, only a state word.
+    "GET /_pub/p/{share_id}/data": "artifact.read",
+    "GET /_pub/p/{share_id}/data/{name}": "artifact.read",
+    "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
+    # The design-system gallery and its machine endpoints are brand
+    # presentation, public on the host by design (spec §12).
+    "GET /_pub/ds": "exempt:noise",
+    "GET /_pub/ds/{ref}": "exempt:noise",
+    "GET /_pub/ds/{ref}/versions": "exempt:noise",
+    "GET /_pub/ds/{ref}/bundle": "design_system.read",
+    "GET /_pub/ds/{ref}/tokens": "exempt:noise",
+    "GET /_pub/ds/{ref}/css": "exempt:noise",
+    "GET /_pub/ds/{ref}/starter": "exempt:noise",
+    "GET /_pub/ds/{ref}/guidance": "exempt:noise",
+    "GET /_pub/health": "exempt:health",
+    "GET /_pub/llms.txt": "exempt:static",
+    "GET /_pub/context": "exempt:static",
+    # The artifacts know-how (the built-in plugin's skills folded into one
+    # SKILL.md, and its subagent file): static feature docs, like /llms.txt.
+    "GET /_pub/skill": "exempt:static",
+    "GET /_pub/agent": "exempt:static",
+    "GET /_pub/_static/{name}": "exempt:static",
+    # The one reader-host GET that is NOT a read: redeeming the handoff code
+    # mints a 12-hour viewer session, so it declares the auth action and the
+    # handler writes that row itself (with the host, never the code or the
+    # nonce).
+    "GET /_pub/_handoff": "artifact.viewer_session",
+    # The sign-out confirmation page: a form, nothing read.
+    "GET /_pub/_signout": "exempt:ui_support",
+    # -- app.web.router (artifacts handoff, main origin) ----------------
+    # Step 2 of the handoff only MINTS a 60-second code. The row worth having
+    # is written where the outcome is known -- at redemption on the host,
+    # above -- because a code that is minted and never redeemed is not a
+    # session, and auditing both ends would put two rows on every sign-in.
+    "GET /artifacts/handoff": "exempt:noise",
+    # -- app.web.router artifacts pages (plan Task 11) -------------------
+    # List/gallery/detail pages assembled from the same PG-only repos the
+    # REST API reads -- no content beyond what a caller's own `GET /api/
+    # artifacts*` call would already return, so `ui_support` (same
+    # reasoning as every other page-backing list/lookup read above).
+    "GET /artifacts": "exempt:ui_support",
+    "GET /artifacts/design-systems": "exempt:ui_support",
+    "GET /artifacts/{artifact_id}": "exempt:ui_support",
+    "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
+    "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -1534,6 +2000,13 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/v2/schema/{table_id}",
         "GET /marketplace.zip",
         "GET /marketplace/cowork/{prefixed_name}.zip",
+        # Not a thread-offloaded handler — the one CONDITIONAL writer in the
+        # set. /me/activity writes usage.leaderboard_view itself, and only
+        # when the opt-in leaderboard actually rendered other people's rows;
+        # on every other visit nothing cross-user was read and the fallback
+        # must not claim otherwise. Verified by
+        # tests/test_web_me_activity_summary.py::TestLeaderboardAudit.
+        "GET /me/activity",
     }
 )
 
@@ -1574,6 +2047,9 @@ WS_POSTURE: dict[str, str] = {
     # wave 2 plan's self-review notes); both streams are owner/participant-scoped.
     "WS /api/chat/sessions/{chat_id}/stream": "exempt:self",
     "WS /api/chat/sessions/{session_id}/join": "exempt:self",
+    # The caller's OWN conversations' status changes (running / awaiting input /
+    # idle) — no content, no other user's data; its ticket issuance is audited.
+    "WS /api/chat/status/stream": "exempt:self",
     # -- app.api.mcp_streamable / app.api.mcp_sse --------------------------------
     # Transport-level mounts; the actual tool invocations they carry are audited
     # per-call elsewhere (`mcp.tool_call`, `mcp.passthrough_call`).
@@ -1674,7 +2150,40 @@ JOB_POSTURE: dict[str, str] = {
     "analytics-migrate": "job.run",
     "distribution-mirror": "job.run",
     "webhook-deliver": "job.run",
+    "artifact-webhook-deliver": "job.run",
+    # Readers' watch digests and the relay of a watch agent's answer.
+    "artifact-watch-deliver": "job.run",
+    "artifact-watch-relay": "job.run",
+    # Wave 3: the optional LLM summary of a version published without one.
+    # Its LLM call lands in the `llm_calls` ledger; the audit trail needs
+    # nothing beyond the generic `job.run` row.
+    "artifacts-summarize": "job.run",
+    # The viewer-data security review: its handler writes the more specific
+    # `artifact.code_review.complete` row per verdict (a genuine second row,
+    # see "Names a more specific action" above); the model call lands in the
+    # `llm_calls` ledger.
+    "artifacts-code-review": "artifact.code_review.complete",
+    "artifacts-refresh": "job.run",
     "knowledge-packaging": "job.run",
+    "conversation-export": "conversations.export",
+    # Chat-corpus facet extraction (design 2026-09-14, Task 9) writes no
+    # `log_safe` row of its own -- the generic `job.run` row `dispatch_job`
+    # already writes is the only one, so there is nothing more specific to
+    # name (see "Supplements" above).
+    "session-facets": "job.run",
+    # next-action-mining (spec 2026-09-16 §3) proposes pending knowledge
+    # items through the repository factory and writes no `log_safe` row of
+    # its own -- the generic `job.run` row `dispatch_job` writes is the only
+    # one, so there is nothing more specific to name (same reasoning as
+    # `corporate-memory` and `session-facets` above).
+    "next-action-mining": "job.run",
+    # Conversation-topic clustering (design 2026-09-16, Task 8), both halves
+    # -- same posture as session-facets directly above: neither
+    # `run_assign` nor `run_fit` (app/worker/kinds_session_topics.py) writes
+    # its own `log_safe` row, so the generic `job.run` row `dispatch_job`
+    # already writes is the only one.
+    "session-topics-assign": "job.run",
+    "session-topics-fit": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",
@@ -1690,12 +2199,32 @@ JOB_POSTURE: dict[str, str] = {
     # across these three transports), so `job.run` remains the correct
     # declaration here.
     "sharepoint-acl-sync": "job.run",
+    # Like sharepoint-acl-sync above: the generic row, but the handler also
+    # writes its own `issue.external_filed` per successful send.
+    "support-sync": "job.run",
     "sharepoint-subtree-sweep": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager
     # -- see register_all_kinds()'s docstring) but still a real, enumerable
     # kind name when it IS registered, so it still needs an entry here.
     "agent_response": "job.run",
+    # The conversation-corpus export push sink (design 2026-09-08 §3.12,
+    # Task 11) writes its OWN more-specific row -- `conversations.export`,
+    # `delivery="push"` -- via `log_safe` on every run (success, partial,
+    # or a caught mid-walk failure), same shape as the pull endpoint's own
+    # `conversations.export` row. Per the "Names a more specific action"
+    # bullet above, the generic `job.run` row still fires too.
+    # Artifacts GC (spec 2026-09-15, plan Task 8, spec §6/§18) -- three
+    # independent, idempotent sweeps the admin `POST /api/admin/artifacts/
+    # gc` route enqueues (app/api/artifacts_gc.py) and the daily
+    # scheduler tuple hits the same way. `artifacts-reconcile` ALSO
+    # writes its own more-specific `artifact.blob_missing` row per
+    # orphaned key found (src/artifacts/gc.py); per the "Names a more
+    # specific action" bullet above, the generic `job.run` row still fires
+    # too for all three.
+    "artifacts-blob-delete": "job.run",
+    "artifacts-reserved-expire": "job.run",
+    "artifacts-reconcile": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -1720,6 +2249,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_file_read": "collection.file_preview",
     "knowledge_search": "knowledge.search",
     "glossary_search": "exempt:ui_support",
+    "metrics_list": "exempt:ui_support",
+    "metric_get": "exempt:ui_support",
     "semantic_model_search": "exempt:ui_support",
     "semantic_model_get": "exempt:ui_support",
     "validate_semantic_query": "semantic_model.validate_query",
@@ -1766,6 +2297,15 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "effective_access": "exempt:self",
     "skills": "exempt:ui_support",
     "chat_skills": "exempt:ui_support",
+    # Desktop/web IA parity (spec 2026-09-15): proxies of GET /api/chat/
+    # suggestions, GET /api/me and the Library routes -- same posture as the
+    # route each one forwards to.
+    "chat_suggestions": "exempt:ui_support",
+    "whoami": "exempt:self",
+    "library_list": "exempt:ui_support",
+    "library_show": "exempt:ui_support",
+    "library_add": "library.membership_added",
+    "library_remove": "library.membership_removed",
     "stack_browse": "exempt:self",
     "stack_subscribe": "stack.subscribe",
     "stack_unsubscribe": "stack.unsubscribe",
@@ -1824,7 +2364,24 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    "agent_builder_propose": "agent.builder_turn",
+    # Non-admin owner-scoped job-status/result read — a thin HTTP self-call
+    # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
+    # exact action per the "names a more specific action" shape.
+    "agent_job_get": "agent.job_read",
     "agent_usage": "exempt:self",
+    # A caller reading their OWN agents' run history / attention feed —
+    # `self` for the same reason the REST siblings are (see the
+    # app.api.agent_runtime block in READ_POSTURE above). There is
+    # deliberately no acknowledge tool to declare: that write is REST+UI
+    # only (tests/test_documentation_api_triple_surface.py's
+    # _AGENT_RUN_ACK_REASON).
+    "agent_runs": "exempt:self",
+    "agent_run_get": "exempt:self",
+    # Thin HTTP self-call onto POST /api/v1/agents/{slug}/runs/{run_id}/outcome,
+    # which writes the same action itself.
+    "agent_run_report_outcome": "agent.run_outcome.record",
+    "agent_attention": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",
@@ -1834,6 +2391,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
     "data_app_set_description": "data_app.set_description",
+    # Catalogue an externally hosted app as a grantable linked row (#2345) —
+    # the same REST route as `data_app_create`, different domain effect and so
+    # a different action (see the POST /api/data-apps comment above).
+    "data_app_link": "data_app.link_create",
     # Owner-scoped sharing for the `data_app` resource type (TCRD-291) — same
     # posture as the underlying REST routes (`GET/PUT /api/sharing/...` in
     # HTTP_POSTURE above): the read is UI-support (no content, just group
@@ -1847,6 +2408,14 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # it gets its own cataloged action rather than piggybacking on
     # `data_app.set_description`.
     "data_app_set_data_identity": "data_app.data_identity_changed",
+    # Which data package(s) a linked app declares it's built on (issue #2554)
+    # — an access-relevant claim, so cataloged rather than exempted.
+    "data_app_set_data_package_ids": "data_app.set_data_package_ids",
+    # App-owned tables (data-apps write-back path, task C).
+    "data_app_tables_list": "exempt:ui_support",
+    "data_app_table_declare": "data_app.table_declare",
+    "data_app_table_append": "data_app.table_rows_append",
+    "data_app_table_delete": "data_app.table_delete",
     # Placeholder call (empty `url`) makes no server request at all; the
     # live-URL call is the one that mints the preview grant -- named primary.
     "agnes_data_app_preview": "data_app.preview_grant",
@@ -1854,6 +2423,94 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agnes_data_app_refresh": "mcp.tool_call",
     "agnes_data_app_close": "mcp.tool_call",
     "agnes_data_app_credentials": "exempt:ui_support",
+    # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
+    # reporting-step1-design.md) -- same actions as the REST routes each
+    # tool self-calls (app/api/issues.py, catalog entries added by Task 2).
+    "report_issue": "issue.report",
+    "list_my_issues": "exempt:ui_support",
+    "get_issue": "issue.read",
+    "issue_comment": "issue.comment",
+    "issue_queue_list": "issue.queue_read",
+    "issue_reply": "issue.comment",
+    "issue_resolve": "issue.resolved",
+    # Artifacts (spec 2026-09-15, plan Task 10) -- same posture as the
+    # underlying REST routes each tool self-calls (HTTP_POSTURE /
+    # READ_POSTURE above, "-- app.api.artifacts / ... -- (spec 2026-09-15,
+    # plan Task 6)" sections).
+    "artifact_create": "artifact.create",
+    "artifact_update": "artifact.version.submit",
+    "artifact_get": "artifact.read",
+    "artifact_list": "artifact.read",
+    "artifact_versions": "artifact.read",
+    "artifact_diff": "artifact.read",
+    "artifact_comments": "artifact.read",
+    "artifact_comment_get": "artifact.read",
+    "artifact_comment": "artifact.comment.create",
+    "artifact_comment_status": "artifact.comment.status",
+    # `PUT /api/sharing/artifact/{id}` self-writes `artifact.share.
+    # update` instead of the generic `sharing.state_update` every OTHER
+    # resource type's PUT falls back to (see app/api/sharing.py's module
+    # docstring) -- this tool always calls it with resource_type="artifact",
+    # so it reuses that specific action rather than the generic one
+    # `data_app_share` above reuses.
+    "artifact_share": "artifact.share.update",
+    "design_system_list": "exempt:ui_support",
+    "design_system_get": "exempt:ui_support",
+    "admin_artifacts_gc": "artifact.gc",
+    # wave 2: live data, readership, webhooks, audience
+    "artifact_data": "artifact.read",
+    "artifact_data_settings": "artifact.data_settings.update",
+    # Reads the review status; with `rerun=True` it self-calls the rerun
+    # route, whose own posture writes `artifact.code_review.rerun`.
+    "artifact_code_review": "artifact.read",
+    "artifact_refresh": "artifact.data.refresh",
+    "artifact_reads": "artifact.reads.read",
+    "artifact_webhook_add": "artifact.webhook.create",
+    "artifact_webhook_test": "artifact.webhook.test",
+    "artifact_tag": "artifact.tags.update",
+    "artifact_set_summary": "artifact.version.summary.update",
+    "artifact_suggest_summary": "artifact.version.summary.suggest",
+    "admin_artifacts_audience": "artifact.audience.update",
+    "admin_artifacts_code_review": "artifact.code_review.override",
+    # UI parity (wave 3, item 3) -- each tool self-calls the one REST route
+    # the web UI's own control calls, so it declares that route's posture.
+    # `artifact_settings` may also PUT `/visibility` first (its own
+    # `artifact.visibility.update` row); `artifact_password(clear=True)`
+    # writes `artifact.password.clear` -- the route itself emits the
+    # precise action in each case, these name the primary one.
+    "artifact_settings": "artifact.settings.update",
+    "artifact_share_get": "exempt:ui_support",
+    "artifact_unshare": "artifact.share.update",
+    "artifact_password": "artifact.password.set",
+    "artifact_rotate_link": "artifact.link.rotate",
+    "artifact_trash": "artifact.trash",
+    "artifact_restore": "artifact.restore",
+    "artifact_purge": "artifact.purge",
+    "artifact_version_delete": "artifact.version.delete",
+    "artifact_pin_head": "artifact.head.pin",
+    "artifact_comment_reply": "artifact.comment.reply",
+    "artifact_comment_delete": "artifact.comment.delete",
+    "artifact_webhook_list": "exempt:ui_support",
+    "artifact_webhook_remove": "artifact.webhook.delete",
+    "artifact_tag_list": "exempt:self",
+    "design_system_create": "design_system.create",
+    "design_system_version_add": "design_system.version",
+    "design_system_fork": "design_system.fork",
+    "design_system_delete": "design_system.delete",
+    "design_system_import_examples": "design_system.create",
+    "admin_artifacts_usage": "artifact.usage",
+    "admin_artifacts_transfer": "artifact.ownership.transfer",
+    # Readers' watches: the caller's own channels and watches.
+    "artifact_webhook_test_url": "artifact.webhook.test_url",
+    "artifact_watch_channel_add": "artifact.watch_channel.create",
+    "artifact_watch_channel_list": "exempt:self",
+    "artifact_watch_channel_update": "artifact.watch_channel.update",
+    "artifact_watch_channel_remove": "artifact.watch_channel.delete",
+    "artifact_watch_channel_test": "artifact.watch_channel.test",
+    "artifact_watch_add": "artifact.watch.create",
+    "artifact_watch_list": "exempt:self",
+    "artifact_watch_remove": "artifact.watch.delete",
+    "issue_unlink_external": "issue.external_unlinked",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

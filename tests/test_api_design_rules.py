@@ -86,6 +86,10 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/scripts/{script_id}/run",
         "/api/marketplaces/{marketplace_id}/sync",
         "/api/marketplaces/sync-all",
+        # Process a facet-extraction batch now. Same command-bus shape as
+        # /api/sync/trigger above: it dispatches the scheduled work early, it
+        # owns no resource, and there is no row whose state "ran" would be.
+        "/api/admin/session-analysis/run",
         # State transitions on governance resources
         "/api/memory/admin/approve",
         "/api/memory/admin/reject",
@@ -152,6 +156,10 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/catalog/profile/{table_name}/refresh",
         # BQ metadata cache refresh — on-demand operator trigger for a single registry row
         "/api/v2/metadata-cache/refresh",
+        # Artifact live-data refresh — enqueues one deduplicated worker job
+        # that re-runs the artifact's queries; same trigger shape as the
+        # profile/metadata-cache refreshes above (the reader host mirrors it).
+        "/api/artifacts/{artifact_id}/data/refresh",
         # Cache warmup — manual trigger (idempotent fire-and-forget)
         "/api/admin/cache-warmup/run",
         # Registry rebuild — fire-and-forget; rebuilds the extract + master
@@ -237,6 +245,12 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # call retries. An admin has to see WHICH, and a bodyless 204 cannot
         # say. response_model=SubscriptionTeardownResult.
         "/api/admin/sharepoint/connections/{connection_id}/subscriptions",
+        # Library membership remove returns the row's authoritative,
+        # post-removal `access` block (spec §5.2: "never the request's own
+        # optimistic guess") — the same reason `agnes library remove` prints
+        # the resulting state rather than a bare confirmation. A bodyless
+        # 204 cannot report that.
+        "/api/library/{kind}/{item_id}/membership",
     }
 )
 
@@ -291,6 +305,10 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/auth/logout",
         # Subscription upsert — sets per-table enabled flags, not a pure create
         "/api/sync/table-subscriptions",
+        # Saved-view upsert — saving a name that already exists REPLACES that
+        # view (two identical names in a dropdown are worse than an
+        # overwrite), so the same call is as often an edit as a create.
+        "/api/admin/sessions/views",
         # Auth flows — 200 is conventional for token/session responses
         "/auth/email/verify",
         "/auth/password/reset",
@@ -366,6 +384,11 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (app/api/sharepoint_webhooks.py). Mirrors app/main.py's
         # own _PUBLIC_API_PATHS.
         "/api/webhooks/sharepoint/{connection_id}",
+        # Inbound agent-trigger receiver — an external system is the caller,
+        # admitted by the trigger's HMAC signature, gated by
+        # agents.inbound_triggers.enabled (app/api/agent_triggers.py).
+        # Mirrors app/main.py's own _PUBLIC_API_PATHS.
+        "/api/v1/triggers/{trigger_id}/fire",
     }
 )
 
@@ -426,6 +449,7 @@ def test_admin_mutating_endpoints_all_require_admin():
     it without explicit security sign-off.
     """
     from fastapi.routing import APIRoute
+
     from app.auth.access import require_admin, require_admin_all_surface
     from app.main import create_app
 

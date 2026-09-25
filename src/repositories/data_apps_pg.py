@@ -18,7 +18,8 @@ Implementation differences vs. DuckDB:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import builtins
+from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -94,7 +95,7 @@ class DataAppsPgRepository:
             )
         return app_id
 
-    def get(self, app_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, app_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -106,7 +107,7 @@ class DataAppsPgRepository:
             )
         return dict(row) if row else None
 
-    def get_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
+    def get_by_slug(self, slug: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -121,13 +122,13 @@ class DataAppsPgRepository:
     def list(
         self,
         *,
-        owner_user_id: Optional[str] = None,
-        state: Optional[str] = None,
+        owner_user_id: str | None = None,
+        state: str | None = None,
         include_drafts: bool = True,
         limit: int = 1000,
-    ) -> List[Dict[str, Any]]:
-        clauses: List[str] = []
-        params: Dict[str, Any] = {"limit": limit}
+    ) -> builtins.list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: dict[str, Any] = {"limit": limit}
         if owner_user_id is not None:
             clauses.append("owner_user_id = :owner_user_id")
             params["owner_user_id"] = owner_user_id
@@ -188,7 +189,7 @@ class DataAppsPgRepository:
             )
         return app_id
 
-    def list_drafts(self, parent_app_id: str) -> List[Dict[str, Any]]:
+    def list_drafts(self, parent_app_id: str) -> builtins.list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -244,7 +245,7 @@ class DataAppsPgRepository:
                 {"id": app_id},
             )
 
-    def list_idle(self, older_than_s: int) -> List[Dict[str, Any]]:
+    def list_idle(self, older_than_s: int) -> builtins.list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -271,11 +272,17 @@ class DataAppsPgRepository:
     # ── linked (externally-hosted) apps — v108 ─────────────────────────────
 
     @staticmethod
-    def effective_description(row: Dict[str, Any]) -> str:
-        """Admin override wins over the synced description (linked apps)."""
-        return row.get("description_override") or row.get("description") or ""
+    def effective_description(row: dict[str, Any]) -> str:
+        """The description a reader sees — see
+        ``src/data_apps/description.py`` for the rule (an empty override is a
+        deliberate clear, ``None`` means no override). Kept as a staticmethod
+        on both repositories so existing callers are unaffected; the rule has
+        one definition."""
+        from src.data_apps.description import effective_description
 
-    def get_by_source_ref(self, source_ref: str) -> Optional[Dict[str, Any]]:
+        return effective_description(row)
+
+    def get_by_source_ref(self, source_ref: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -293,13 +300,16 @@ class DataAppsPgRepository:
         slug: str,
         name: str,
         external_url: str,
-        source_ref: str,
+        source_ref: Optional[str],
         description: str = "",
         owner_user_id: str = "system",
+        managed: bool = True,
     ) -> str:
         """Insert a ``repo_mode='linked'`` row (no git repo / runtime).
 
-        Mirrors ``DataAppsRepository.create_linked``.
+        Mirrors ``DataAppsRepository.create_linked``, including the
+        ``managed=False`` / ``source_ref=None`` shape an operator-linked app
+        (#2345) carries.
         """
         app_id = "app_" + uuid4().hex[:12]
         with self._engine.begin() as conn:
@@ -311,7 +321,7 @@ class DataAppsPgRepository:
                        managed, external_url, source_ref)
                     VALUES
                       (:id, :slug, :name, :description, :owner_user_id, 'linked', 'linked',
-                       true, :external_url, :source_ref)
+                       :managed, :external_url, :source_ref)
                     """
                 ),
                 {
@@ -320,6 +330,7 @@ class DataAppsPgRepository:
                     "name": name,
                     "description": description,
                     "owner_user_id": owner_user_id,
+                    "managed": managed,
                     "external_url": external_url,
                     "source_ref": source_ref,
                 },
@@ -335,7 +346,7 @@ class DataAppsPgRepository:
         external_url: str,
         description: str = "",
         owner_user_id: str = "system",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Insert-or-update a linked app keyed by ``source_ref``. Mirrors
         ``DataAppsRepository.upsert_linked`` (never touches
         ``description_override``)."""
@@ -370,12 +381,12 @@ class DataAppsPgRepository:
     def list_linked(
         self,
         *,
-        source_ref_prefix: Optional[str] = None,
+        source_ref_prefix: str | None = None,
         include_hidden: bool = False,
         limit: int = 1000,
-    ) -> List[Dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         clauses = ["repo_mode = 'linked'"]
-        params: Dict[str, Any] = {"limit": limit}
+        params: dict[str, Any] = {"limit": limit}
         if not include_hidden:
             clauses.append("state = 'linked'")
         if source_ref_prefix is not None:
@@ -393,15 +404,17 @@ class DataAppsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def soft_delete_missing_linked(self, *, source_ref_prefix: str, keep_source_refs: List[str]) -> int:
+    def soft_delete_missing_linked(self, *, source_ref_prefix: str, keep_source_refs: builtins.list[str]) -> int:
         """Hide active linked rows for one connection whose ``source_ref`` is not
-        kept. Mirrors ``DataAppsRepository.soft_delete_missing_linked``."""
+        kept. Mirrors ``DataAppsRepository.soft_delete_missing_linked``,
+        ``managed`` scope included — an operator-linked row (#2345) is never
+        swept."""
         with self._engine.connect() as conn:
             active = (
                 conn.execute(
                     sa.text(
                         "SELECT source_ref FROM data_apps WHERE repo_mode = 'linked' "
-                        "AND state = 'linked' AND source_ref LIKE :prefix"
+                        "AND state = 'linked' AND managed = true AND source_ref LIKE :prefix"
                     ),
                     {"prefix": source_ref_prefix + "%"},
                 )
@@ -415,19 +428,40 @@ class DataAppsPgRepository:
                 for sr in to_hide:
                     conn.execute(
                         sa.text(
-                            "UPDATE data_apps SET state = 'linked_hidden', updated_at = now() WHERE source_ref = :sr"
+                            "UPDATE data_apps SET state = 'linked_hidden', updated_at = now() "
+                            "WHERE managed = true AND source_ref = :sr"
                         ),
                         {"sr": sr},
                     )
         return len(to_hide)
 
-    def set_description_override(self, slug: str, text: Optional[str]) -> bool:
+    def set_description_override(self, slug: str, text: str | None) -> bool:
         """Set (or clear) the admin description override on a managed row.
         Returns False if the slug does not exist."""
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text("UPDATE data_apps SET description_override = :t, updated_at = now() WHERE slug = :slug"),
                 {"t": text, "slug": slug},
+            )
+            return (result.rowcount or 0) > 0
+
+    def set_data_package_ids(self, slug: str, ids: builtins.list[str]) -> bool:
+        """Set the declarative ``data_package_ids`` list on a row —
+        Postgres-only column (revision 0123); the DuckDB sibling raises
+        ``RequiresPostgresBackend``. Returns False if the slug does not
+        exist. ``ValueError`` if ``ids`` is not a list of strings — same
+        shape rule ``src.data_apps.packages.declared_package_ids_of``
+        enforces on read."""
+        import json
+
+        if not isinstance(ids, list) or not all(isinstance(v, str) for v in ids):
+            raise ValueError("data_package_ids must be a list of strings")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE data_apps SET data_package_ids = CAST(:v AS JSONB), updated_at = now() WHERE slug = :slug"
+                ),
+                {"v": json.dumps(ids), "slug": slug},
             )
             return (result.rowcount or 0) > 0
 

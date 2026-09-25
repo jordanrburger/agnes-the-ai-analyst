@@ -1601,6 +1601,29 @@
             justify-content: flex-end;
             margin-bottom: 16px;
         }
+
+        /* ── "Add to a data package" dialog ─────────────────────── */
+        .atp-tables { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 14px; }
+        .atp-tables span {
+            font-family:var(--ds-font-mono); font-size:12px; padding:2px 9px;
+            border:1px solid var(--ds-border); border-radius:var(--ds-radius-pill);
+            background:var(--ds-surface-dim); color:var(--ds-text-primary);
+        }
+        /* In the dialog's flow, not floated over it: the modal body clips an
+           absolutely-positioned list, and a dialog this small should simply
+           grow to show the choices under the field. */
+        .atp-options {
+            margin-top:6px; max-height:260px; overflow-y:auto; background:var(--ds-surface);
+            border:1px solid var(--ds-border); border-radius:var(--ds-radius-md);
+        }
+        .atp-opt { display:flex; flex-direction:column; gap:2px; padding:8px 12px; cursor:pointer; }
+        .atp-opt + .atp-opt { border-top:1px solid var(--ds-border-light); }
+        .atp-opt.is-active, .atp-opt:hover { background:var(--ds-surface-dim); }
+        .atp-opt--create .atp-opt__name { font-weight:600; }
+        .atp-opt--muted { color:var(--ds-text-secondary); cursor:default; }
+        .atp-opt__name { font-size:14px; color:var(--ds-text-primary); }
+        .atp-opt__sub { font-size:12px; color:var(--ds-text-secondary); }
+        .atp-error { color:var(--ds-accent-danger-ink); font-size:13px; margin:8px 0 0; }
     </style>
 {% endblock %}
 
@@ -1645,6 +1668,17 @@
             never on a row here.
           </span>
         </div>
+        {# `?assign_to=<pkg>` — arrived from a package with no tables. The
+           dialog does not list tables to tick, so the page says which package
+           is waiting and what the step is; the dialog then opens with that
+           package already chosen (see initAssignToFromQuery). #}
+        <div class="apg-strip" id="tbl-assign-to-strip" role="status" hidden>
+          <span class="apg-strip__mark" aria-hidden="true">{{ ico.icon('package', 15) }}</span>
+          <span>
+            Adding tables to <strong data-assign-to-name></strong> — tick the tables below,
+            then press the bar's button.
+          </span>
+        </div>
 
         {# An instance-level warning, stated once — filled by
            renderConnectorNotice() once the rows are known. It sits with the
@@ -1652,6 +1686,24 @@
            surface, and a strip below the controls put one of them between the
            toolbar and the rows it acts on. #}
         <div class="apg-strip apg-strip--warn" id="adminTablesConnectorNotice" hidden></div>
+
+        {# TEAG-45 Part 1c — nudges an admin off the legacy "every sweep
+           whether or not it changed" default onto `on_change` for any
+           Keboola `local` row with no `sync_schedule` set. Filled and
+           shown/hidden client-side by `_renderRefreshModeNudge()` once the
+           registry loads; dismissable for the session only (a per-viewer
+           convenience, not a persisted admin decision). #}
+        <div class="apg-strip apg-strip--warn" id="adminTablesRefreshModeNudge" hidden>
+          <span class="apg-strip__mark" aria-hidden="true">{{ ico.icon('sparkle', 15) }}</span>
+          <span id="adminTablesRefreshModeNudgeText"></span>
+          <span class="apg-strip__end">
+            <button type="button" class="btn btn-secondary btn-sm" id="adminTablesRefreshModeNudgeApply">
+              Switch to "When the data changes"
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="adminTablesRefreshModeNudgeDismiss"
+                    aria-label="Dismiss">Dismiss</button>
+          </span>
+        </div>
 
         {# ─── The auto-draft sweep, said out loud ───────────────────────────
            Agnes drafts a semantic model for tables with no coverage every 55
@@ -1901,10 +1953,9 @@
             <span class="fbar-bulk__sep" aria-hidden="true"></span>
             <button type="button" class="fbar-bulk__btn" id="bulkAssign">Add to a data package…</button>
             <button type="button" class="fbar-bulk__btn" id="bulkSync">Sync now</button>
-            {# Unregister is gated on the whole selection being unpackaged —
-               the rule the row menu enforces per row. Disabled rather than
-               absent, with the reason in the title, so the operator learns
-               why instead of watching a verb come and go. #}
+            {# Unregister works on packaged tables too — the DELETE cascades
+               the package memberships and grants away with the row — so this
+               is always enabled; the confirm dialog names what it takes down. #}
             <button type="button" class="fbar-bulk__btn is-danger" id="bulkDelete">Unregister…</button>
             <button type="button" class="fbar-bulk__clear" id="bulkClear">Clear</button>
           </div>
@@ -2124,7 +2175,7 @@
                         {% if 'keboola' not in (connected_sources or []) %}
                         <div class="alert-v2 alert-warning-v2" style="font-size:13px;">
                             <svg style="flex-shrink:0; margin-top:1px; color:var(--warning);" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                            <span>Keboola is not connected — <strong>Discover</strong> won't work. <a href="/admin/data-sources" style="color:inherit; text-decoration:underline;">Connect a Keboola project</a>, or fill in Bucket / Source Table by hand.</span>
+                            <span>Keboola is not connected — <strong>Discover</strong> won't work. <a href="/admin/data-sources?add=1" style="color:inherit; text-decoration:underline;">Connect a Keboola project</a>, or fill in Bucket / Source Table by hand.</span>
                         </div>
                         {% endif %}
                         <div class="form-group">
@@ -2233,11 +2284,40 @@
 
                         {# Live (remote) never syncs, so the schedule is hidden for it
                            (mirror of the Register wizard, whose `modeShape` drops the
-                           whole schedule row for `remote`). #}
+                           whole schedule row for `remote`).
+
+                           TEAG-45 Part 1c — refresh mode replaces the old
+                           free-text-only "Sync Schedule" field with a choice
+                           of THREE named refresh behaviours
+                           (`src.scheduler.classify_schedule`), stored right
+                           back into `sync_schedule` (no schema change): the
+                           schedule text input only shows for "On a
+                           schedule". #}
                         <div class="form-group editkb-synced-only">
-                            <label class="form-label" for="editKbSyncSchedule">Sync Schedule
-                                <span class="optional">(optional)</span></label>
-                            <input type="text" class="form-input" id="editKbSyncSchedule" placeholder="every 6h">
+                            <label class="form-label" for="editKbRefreshMode">Refresh</label>
+                            <select class="form-select ds-dropdown-native" id="editKbRefreshMode"
+                                    onchange="onEditKbRefreshModeChange()">
+                                <option value="on_change">When the data changes in Keboola</option>
+                                <option value="scheduled">On a schedule</option>
+                                <option value="manual">Manually only</option>
+                            </select>
+                            {{ ds.dropdown(
+                              id='editKbRefreshMode-dd', target='editKbRefreshMode',
+                              aria_label='Refresh', selected='on_change',
+                              options=[
+                                {'value': 'on_change', 'label': 'When the data changes in Keboola'},
+                                {'value': 'scheduled', 'label': 'On a schedule'},
+                                {'value': 'manual', 'label': 'Manually only'},
+                              ],
+                            ) }}
+                            <div class="form-hint" id="editKbRefreshModeHint"></div>
+                            <div class="editkb-refresh-schedule-input" id="editKbRefreshScheduleField" style="display:none; margin-top:8px;">
+                                <input type="text" class="form-input" id="editKbSyncSchedule" placeholder="every 6h">
+                                <div class="form-hint">
+                                    e.g. <code>every 6h</code>, <code>daily 03:00</code>,
+                                    <code>cron 0 */4 * * *</code>.
+                                </div>
+                            </div>
                         </div>
                         <div class="form-group">
                             <label class="form-label" for="editKbDescription">Description
@@ -3078,15 +3158,9 @@
         }
       });
 
-      // ── Bulk-assign tables → package ─────────────────────────
-      // Single round-trip per table on submit (the existing
-      // POST /api/admin/data-packages/{id}/tables endpoint takes one
-      // table_id per call) but parallel via Promise.allSettled so the
-      // user-visible latency is the slowest individual call rather
-      // than the sum. Idempotent on the server, so re-submitting after
-      // a partial failure only retries the ones that didn't land.
-      let _bulkAssignPackages = [];   // [{id, name, member_table_ids:Set}]
-      let _bulkAssignTables = [];     // [{id, name, source_type, bucket}]
+      // The "Add to a data package" dialog is further down in this script
+      // (search for "── Add to a data package"); the bucket factory below is
+      // the only other package-writing flow this page still carries.
 
       /* One-click factory: read table_registry → group by `bucket` →
          create one Data Package per distinct bucket (skipping any whose
@@ -3233,265 +3307,412 @@
         if (typeof loadDataPackagesSection === 'function') loadDataPackagesSection();
       }
 
-      async function openBulkAssignModal(preselectPkgId) {
-        document.getElementById('bulkAssignTablesModal').style.display = 'flex';
-        document.getElementById('bulk-assign-search').value = '';
-        // Load packages + tables in parallel.
-        const [pkgResp, tableResp] = await Promise.all([
-          fetch('/api/admin/data-packages', { credentials: 'same-origin' }),
-          fetch('/api/admin/registry', { credentials: 'same-origin' }),
-        ]);
-        const sel = document.getElementById('bulk-assign-package');
-        const list = document.getElementById('bulk-assign-list');
-        if (!pkgResp.ok) {
-          sel.innerHTML = '<option value="">Failed to load packages</option>';
-          list.innerHTML = '<div style="padding:12px; color:var(--ds-accent-danger-ink);">HTTP '
-            + pkgResp.status + ' on /api/admin/data-packages</div>';
-          return;
-        }
-        if (!tableResp.ok) {
-          sel.innerHTML = '<option value="">Failed to load tables</option>';
-          list.innerHTML = '<div style="padding:12px; color:var(--ds-accent-danger-ink);">HTTP '
-            + tableResp.status + ' on /api/admin/registry</div>';
-          return;
-        }
-        const pkgs = await pkgResp.json();
-        const tableBody = await tableResp.json();
-        // /api/admin/registry returns {tables, count}; defend against shape drift.
-        _bulkAssignTables = Array.isArray(tableBody)
-          ? tableBody
-          : (Array.isArray(tableBody.tables) ? tableBody.tables : []);
-        // Drop internal rows — same filter the /catalog empty-state uses.
-        _bulkAssignTables = _bulkAssignTables.filter(function(t) {
-          return (t.source_type || '') !== 'internal';
-        });
-        // Fetch each package's member tables in parallel so we can pre-check
-        // already-assigned rows (and gray them out — server is idempotent
-        // but skipping the no-op call keeps the audit log clean).
-        const memberFetches = pkgs.map(function(p) {
-          return fetch('/api/admin/data-packages/' + encodeURIComponent(p.id),
-                       { credentials: 'same-origin' })
-            .then(function(r) { return r.ok ? r.json() : null; })
-            .catch(function() { return null; });
-        });
-        const memberBodies = await Promise.all(memberFetches);
-        _bulkAssignPackages = pkgs.map(function(p, i) {
-          const det = memberBodies[i] || {};
-          const ids = new Set((det.tables || []).map(function(t) { return t.id; }));
-          return { id: p.id, name: p.name, member_table_ids: ids };
-        });
-        // Inline "+ Create new package…" as a sentinel value. The change
-        // handler below intercepts __create__ and opens the SAME shared
-        // drawer (js/components/package_drawer.js) the chip-input's own
-        // "+ Create new" tail row uses — name/slug/description/color, not
-        // a single-field prompt — so the user can spawn a target without
-        // leaving the bulk-assign workflow and without a second, thinner
-        // copy of the create form.
-        //
-        // v55 — also annotate each option with "(N of M tables already in)"
-        // so the admin sees the existing distribution before picking a
-        // target. M = number of visible/grantable tables in this modal;
-        // N = how many of those are already in that package. Surfaces the
-        // implicit "this package is half-full of what I'm about to assign"
-        // signal the admin previously had to derive by clicking through.
-        const totalVisible = _bulkAssignTables.length;
-        sel.innerHTML = '<option value="">— Choose a package —</option>'
-          + '<option value="__create__" style="font-weight:600;">+ Create new package…</option>'
-          + _bulkAssignPackages.map(function(p) {
-              let overlap = 0;
-              _bulkAssignTables.forEach(function(t) {
-                if (p.member_table_ids.has(String(t.id))) overlap++;
-              });
-              const distHint = overlap > 0
-                ? ' (' + overlap + ' of ' + totalVisible + ' already in)'
-                : '';
-              return '<option value="' + escapeHtmlAttr(p.id) + '">'
-                + escapeHtml(p.name) + escapeHtml(distHint) + '</option>';
-            }).join('');
-        sel.onchange = function() {
-          if (sel.value !== '__create__') { refreshBulkAssignAvailability(); return; }
-          // The drawer has no cancel callback of its own to hook, so drop
-          // the sentinel back to "— Choose a package —" the moment it
-          // opens rather than leaving it stuck on __create__ if the admin
-          // backs out without creating anything.
-          sel.value = '';
-          _syncDropdownRebuild(sel);
-          window.AgnesPackageDrawer.open({
-            onCreated: function (pkg) {
-              // Append to the in-memory list + the <select>; preserve any
-              // already-checked table rows by NOT re-rendering the list.
-              _bulkAssignPackages.push({
-                id: pkg.id, name: pkg.name,
-                member_table_ids: new Set(),
-              });
-              const opt = document.createElement('option');
-              opt.value = pkg.id;
-              opt.textContent = pkg.name;
-              sel.appendChild(opt);
-              sel.value = pkg.id;
-              _syncDropdownRebuild(sel);
-              refreshBulkAssignAvailability();
-            },
+      // ── Add to a data package ─────────────────────────────────
+      // The dialog behind a row's "In no package", the row menu's "Add to a
+      // data package…" and the bulk bar's button. The tables are the rows
+      // the admin ticked — read back at the top, never re-listed to tick
+      // again — and the one thing left to answer is the package: an existing
+      // one from the list, or a name no package has, which creates it. That
+      // is the whole form. Description, status and sharing are the package's
+      // own page's business once it exists; asking for them here (the old
+      // modal opened the full builder drawer over itself for "+ Create new
+      // package…") turned "put these three tables somewhere" into a second
+      // form with its own table picker.
+      //
+      // Membership rides the package list itself (`include_table_ids=true`),
+      // so "2 of 3 already in Sales" costs one request rather than one per
+      // package, and a table already in the chosen package is skipped and
+      // said so instead of re-posted.
+      let _atpTables = [];       // [{id, name}] — the selection this dialog is about
+      let _atpPackages = null;   // [{id, name, tableIds:Set}] — fetched per open; null = loading
+      let _atpChosen = null;     // {id, name} | {create: name} | null
+      let _atpActive = -1;       // highlighted option, -1 = none
+      let _atpBusy = false;
+      let _assignToPkg = '';     // ?assign_to=<id> — chosen up front when set
+
+      function _tableNameFor(id) {
+        var row = document.querySelector('#adminTablesFlat tr[data-table-id="' + CSS.escape(id) + '"]');
+        var a = row && row.querySelector('.tbl-name');
+        return (a && a.textContent.trim()) || id;
+      }
+
+      // Same derivation the builder drawer uses (package_drawer.js slugify),
+      // restated because this page cannot import it.
+      function _pkgSlug(name) {
+        return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      }
+
+      function _setAtpText(id, text) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = text || '';
+        el.hidden = !text;
+      }
+      function _setAtpError(text) { _setAtpText('bulk-assign-error', text); }
+      function _setAtpNote(text) { _setAtpText('bulk-assign-note', text); }
+
+      function _renderAtpTables() {
+        var host = document.getElementById('bulk-assign-tables');
+        if (!host) return;
+        host.innerHTML = _atpTables.map(function(t) {
+          return '<span title="' + escapeHtmlAttr(t.id) + '">' + escapeHtml(t.name) + '</span>';
+        }).join('');
+      }
+
+      async function openBulkAssignModal(tableIds, preselectPkgId) {
+        var ids = (tableIds || []).map(String).filter(Boolean);
+        if (!ids.length) return;
+        _atpTables = ids.map(function(id) { return { id: id, name: _tableNameFor(id) }; });
+        _atpPackages = null; _atpChosen = null; _atpActive = -1; _atpBusy = false;
+        var modal = document.getElementById('bulkAssignTablesModal');
+        var input = document.getElementById('bulk-assign-package');
+        document.getElementById('bulk-assign-title').textContent =
+          'Add ' + (ids.length === 1 ? _atpTables[0].name : ids.length + ' tables') + ' to a package';
+        _renderAtpTables();
+        _setAtpError('');
+        _setAtpNote('');
+        input.value = '';
+        modal.style.display = 'flex';
+        _renderAtpOptions(false);
+        _syncAtpSubmit();
+        input.focus();
+        // Packages, with membership, in one request.
+        try {
+          var r = await fetch('/api/admin/data-packages?include_table_ids=true&limit=5000',
+                              { credentials: 'same-origin' });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          var rows = await r.json();
+          _atpPackages = (Array.isArray(rows) ? rows : []).map(function(pkg) {
+            return {
+              id: String(pkg.id),
+              name: String(pkg.name || pkg.slug || pkg.id),
+              tableIds: new Set((pkg.table_ids || []).map(String)),
+            };
           });
-        };
-        if (preselectPkgId && _bulkAssignPackages.some(function(p) { return p.id === preselectPkgId; })) {
-          sel.value = preselectPkgId;
+        } catch (e) {
+          _atpPackages = [];
+          _setAtpError('Could not load the packages (' + e.message + ') — you can still type a name to create one.');
         }
-        _syncDropdownRebuild(sel);
-        renderBulkAssignList();
-        refreshBulkAssignAvailability();
+        var want = String(preselectPkgId || _assignToPkg || '');
+        var pre = want && _atpPackages.find(function(pkg) { return pkg.id === want; });
+        if (pre) _chooseAtp({ id: pre.id, name: pre.name });
+        else _renderAtpOptions(document.activeElement === input);
+        _syncAtpSubmit();
       }
 
       function closeBulkAssignModal() {
         document.getElementById('bulkAssignTablesModal').style.display = 'none';
-        // Drop the ?assign_to= query param so a manual refresh doesn't
-        // re-open the modal — but only when it was the param that opened
-        // us; otherwise leave the URL untouched.
-        if (window.location.search.indexOf('assign_to=') !== -1) {
-          history.replaceState(null, '', window.location.pathname + window.location.hash);
-        }
+        _renderAtpOptions(false);
       }
 
-      function renderBulkAssignList() {
-        const list = document.getElementById('bulk-assign-list');
-        if (!_bulkAssignTables.length) {
-          list.innerHTML = '<div style="padding:12px; color:var(--ds-text-secondary);">'
-            + 'No tables registered yet — use "+ Register new table" above.</div>';
-          return;
-        }
-        list.innerHTML = _bulkAssignTables.map(function(t) {
-          const id = String(t.id || '');
-          const name = String(t.name || id);
-          const st = String(t.source_type || '');
-          const bucket = String(t.bucket || '');
-          const meta = [st, bucket].filter(Boolean).join(' · ');
-          return ''
-            + '<label data-table-id="' + escapeHtmlAttr(id) + '" '
-            + '       data-table-name="' + escapeHtmlAttr(name.toLowerCase()) + '" '
-            + '       data-table-source="' + escapeHtmlAttr(st.toLowerCase()) + '" '
-            + '       style="display:flex; gap:8px; align-items:center; padding:6px; border-radius:4px; cursor:pointer;">'
-            + '  <input type="checkbox" class="bulk-assign-cb" value="' + escapeHtmlAttr(id) + '">'
-            + '  <span style="flex:1; font-family:var(--font-mono);">' + escapeHtml(name) + '</span>'
-            + (meta ? '  <span style="font-size:12px; color:var(--ds-text-secondary);">' + escapeHtml(meta) + '</span>' : '')
-            + '</label>';
-        }).join('');
+      // Names that START with the query lead, then the rest that contain it,
+      // each A–Z — so the highlighted first row for "Sa" is Sales, not a
+      // package that merely has "sa" somewhere in its name.
+      function _atpMatches(q) {
+        var needle = String(q || '').trim().toLowerCase();
+        var rank = function(pkg) {
+          var at = pkg.name.toLowerCase().indexOf(needle);
+          return at === -1 ? 2 : (at === 0 ? 0 : 1);
+        };
+        return (_atpPackages || []).filter(function(pkg) {
+          return !needle || rank(pkg) < 2;
+        }).sort(function(a, b) {
+          return (needle ? rank(a) - rank(b) : 0) || a.name.localeCompare(b.name);
+        }).slice(0, 50);
       }
 
-      // Re-render the per-row "already assigned" hints whenever the
-      // target package changes — keeps the UI in sync with reality
-      // without a re-fetch (member sets were cached at open time).
-      function refreshBulkAssignAvailability() {
-        const pkgId = document.getElementById('bulk-assign-package').value;
-        const pkg = _bulkAssignPackages.find(function(p) { return p.id === pkgId; });
-        const members = pkg ? pkg.member_table_ids : new Set();
-        document.querySelectorAll('#bulk-assign-list label').forEach(function(row) {
-          const tid = row.getAttribute('data-table-id');
-          const cb = row.querySelector('.bulk-assign-cb');
-          const already = members.has(tid);
-          // Wipe any existing badge before re-applying.
-          const oldBadge = row.querySelector('.bulk-assign-badge');
-          if (oldBadge) oldBadge.remove();
-          if (already) {
-            cb.checked = true;
-            cb.disabled = true;
-            row.style.opacity = '0.5';
-            const badge = document.createElement('span');
-            badge.className = 'bulk-assign-badge';
-            badge.textContent = 'already in package';
-            badge.style.cssText = 'font-size:11px; color:#10b77f; padding:2px 6px; '
-              + 'border:1px solid #10b77f33; border-radius:10px;';
-            row.appendChild(badge);
-          } else {
-            cb.disabled = false;
-            row.style.opacity = '';
-            // Only auto-uncheck rows that we previously force-checked —
-            // don't clobber the user's manual selection on package switch.
+      function _atpAlreadyIn(pkg) {
+        return _atpTables.filter(function(t) { return pkg.tableIds.has(t.id); }).length;
+      }
+
+      function _renderAtpOptions(open) {
+        var host = document.getElementById('bulk-assign-options');
+        var input = document.getElementById('bulk-assign-package');
+        if (!host || !input) return;
+        var q = input.value.trim();
+        var rows = [];
+        if (_atpPackages === null) {
+          rows.push('<div class="atp-opt atp-opt--muted">Loading packages…</div>');
+        } else {
+          var matches = _atpMatches(q);
+          matches.forEach(function(pkg, i) {
+            var already = _atpAlreadyIn(pkg);
+            var n = pkg.tableIds.size;
+            var sub = n + ' table' + (n === 1 ? '' : 's')
+              + (already ? ' · ' + already + ' of ' + _atpTables.length + ' already in' : '');
+            rows.push('<div class="atp-opt' + (i === _atpActive ? ' is-active' : '') + '" role="option"'
+              + ' data-pkg-id="' + escapeHtmlAttr(pkg.id) + '"'
+              + ' aria-selected="' + (i === _atpActive ? 'true' : 'false') + '">'
+              + '<span class="atp-opt__name">' + escapeHtml(pkg.name) + '</span>'
+              + '<span class="atp-opt__sub">' + escapeHtml(sub) + '</span></div>');
+          });
+          var exact = matches.some(function(pkg) { return pkg.name.toLowerCase() === q.toLowerCase(); });
+          if (q && !exact) {
+            var ci = matches.length;
+            rows.push('<div class="atp-opt atp-opt--create' + (ci === _atpActive ? ' is-active' : '') + '"'
+              + ' role="option" data-create="1"'
+              + ' aria-selected="' + (ci === _atpActive ? 'true' : 'false') + '">'
+              + '<span class="atp-opt__name">Create “' + escapeHtml(q) + '”</span>'
+              + '<span class="atp-opt__sub">A new package holding just these tables — share it afterwards from its page.</span></div>');
           }
-        });
+          if (!rows.length) {
+            rows.push('<div class="atp-opt atp-opt--muted">No packages yet — type a name to create the first one.</div>');
+          }
+        }
+        host.innerHTML = rows.join('');
+        host.hidden = !open;
+        input.setAttribute('aria-expanded', open ? 'true' : 'false');
       }
 
-      function filterBulkAssignList() {
-        const q = (document.getElementById('bulk-assign-search').value || '').toLowerCase();
-        document.querySelectorAll('#bulk-assign-list label').forEach(function(row) {
-          if (!q) { row.style.display = ''; return; }
-          const name = row.getAttribute('data-table-name') || '';
-          const src = row.getAttribute('data-table-source') || '';
-          row.style.display = (name.includes(q) || src.includes(q)) ? '' : 'none';
-        });
+      function _chooseAtp(choice) {
+        _atpChosen = choice;
+        _atpActive = -1;
+        var input = document.getElementById('bulk-assign-package');
+        input.value = choice.create ? choice.create : choice.name;
+        _renderAtpOptions(false);
+        _syncAtpSubmit();
       }
 
-      function toggleAllBulkAssign(checked) {
-        document.querySelectorAll('#bulk-assign-list label').forEach(function(row) {
-          if (row.style.display === 'none') return;
-          const cb = row.querySelector('.bulk-assign-cb');
-          if (cb && !cb.disabled) cb.checked = checked;
-        });
+      function _pickAtpOption(el) {
+        var input = document.getElementById('bulk-assign-package');
+        if (el.getAttribute('data-create') === '1') {
+          _chooseAtp({ create: input.value.trim() });
+        } else {
+          var pkg = (_atpPackages || []).find(function(x) { return x.id === el.getAttribute('data-pkg-id'); });
+          if (pkg) _chooseAtp({ id: pkg.id, name: pkg.name });
+        }
+        input.focus();
+      }
+
+      // What the field means right now: the picked option; else the
+      // highlighted row (the first match while typing); else the typed text —
+      // an exact name match is that package, anything else is a new one.
+      function _resolveAtpChoice() {
+        if (_atpChosen) return _atpChosen;
+        var q = document.getElementById('bulk-assign-package').value.trim();
+        if (!q) return null;
+        var matches = _atpMatches(q);
+        var exact = matches.find(function(pkg) { return pkg.name.toLowerCase() === q.toLowerCase(); });
+        // The highlighted row, when there is one: a package, or the create row
+        // that follows the matches.
+        if (_atpActive >= 0 && _atpActive < matches.length) {
+          return { id: matches[_atpActive].id, name: matches[_atpActive].name };
+        }
+        return exact ? { id: exact.id, name: exact.name } : { create: q };
+      }
+
+      // The plan Add will carry out: which package, which of the tables
+      // still need adding, and how many it already carries.
+      function _atpPlan() {
+        var choice = _resolveAtpChoice();
+        var toAdd = _atpTables.map(function(t) { return t.id; });
+        var already = 0;
+        if (choice && !choice.create) {
+          var pkg = (_atpPackages || []).find(function(x) { return x.id === choice.id; });
+          if (pkg) {
+            already = _atpAlreadyIn(pkg);
+            toAdd = toAdd.filter(function(id) { return !pkg.tableIds.has(id); });
+          }
+        }
+        return { choice: choice, toAdd: toAdd, already: already };
+      }
+
+      function _syncAtpSubmit() {
+        var btn = document.getElementById('bulk-assign-submit-btn');
+        if (!btn) return;
+        var plan = _atpPlan();
+        var note = '';
+        if (plan.choice && !plan.choice.create && plan.already) {
+          note = plan.toAdd.length
+            ? plan.already + ' of ' + _atpTables.length + ' already in ' + plan.choice.name + ' — they stay as they are.'
+            : (_atpTables.length === 1 ? 'It is' : 'All ' + _atpTables.length + ' are')
+              + ' already in ' + plan.choice.name + ' — nothing to add.';
+        }
+        _setAtpNote(note);
+        btn.disabled = _atpBusy || !plan.choice || !plan.toAdd.length;
+        btn.textContent = _atpBusy
+          ? (plan.choice && plan.choice.create ? 'Creating…' : 'Adding…')
+          : (plan.choice && plan.choice.create ? 'Create & add' : 'Add');
       }
 
       async function submitBulkAssign() {
-        const pkgId = document.getElementById('bulk-assign-package').value;
-        if (!pkgId) {
-          await alertModal('Pick a target Data Package first.');
-          return;
-        }
-        const pkg = _bulkAssignPackages.find(function(p) { return p.id === pkgId; });
-        const alreadyMembers = pkg ? pkg.member_table_ids : new Set();
-        const tableIds = Array.from(
-          document.querySelectorAll('#bulk-assign-list .bulk-assign-cb:checked')
-        )
-          .map(function(cb) { return cb.value; })
-          // Skip the disabled-already-member rows — the server would no-op,
-          // but avoiding the call keeps audit_log noise down.
-          .filter(function(id) { return !alreadyMembers.has(id); });
-        if (!tableIds.length) {
-          await alertModal('Nothing to assign — pick at least one table not already in the package.');
-          return;
-        }
-        const btn = document.getElementById('bulk-assign-submit-btn');
-        btn.disabled = true;
-        btn.textContent = 'Assigning ' + tableIds.length + '…';
+        var plan = _atpPlan();
+        if (!plan.choice) { _setAtpError('Pick a package, or type a name to create one.'); return; }
+        if (!plan.toAdd.length) { _setAtpError('Nothing to add — every table here is already in ' + plan.choice.name + '.'); return; }
+        _atpBusy = true;
+        _setAtpError('');
+        _syncAtpSubmit();
+        var pkg = plan.choice;
+        var created = false;
         try {
-          const calls = tableIds.map(function(tid) {
-            return fetch('/api/admin/data-packages/' + encodeURIComponent(pkgId) + '/tables', {
+          if (pkg.create) {
+            var slug = _pkgSlug(pkg.create);
+            if (!slug) { _setAtpError('That name has no letters or digits to make a URL slug from — give it some.'); return; }
+            var cr = await fetch('/api/admin/data-packages', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify({ name: pkg.create, slug: slug }),
+            });
+            if (cr.status === 409) {
+              // slug_exists — a package already answers to this name's slug.
+              _setAtpError('A package with this name already exists — pick it from the list, or use a different name.');
+              return;
+            }
+            if (!cr.ok) {
+              var cb = await cr.json().catch(function() { return {}; });
+              _setAtpError('Could not create the package: ' + (cb.detail || ('HTTP ' + cr.status)));
+              return;
+            }
+            var body = await cr.json();
+            pkg = { id: String(body.id), name: pkg.create };
+            created = true;
+            // It exists now: a retry after a failed add below must add to it,
+            // never create it again.
+            _atpPackages = (_atpPackages || []).concat([{ id: pkg.id, name: pkg.name, tableIds: new Set() }]);
+            _chooseAtp({ id: pkg.id, name: pkg.name });
+          }
+          var results = await Promise.all(plan.toAdd.map(function(tid) {
+            return fetch('/api/admin/data-packages/' + encodeURIComponent(pkg.id) + '/tables', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               credentials: 'same-origin',
               body: JSON.stringify({ table_id: tid }),
             }).then(function(r) { return { tid: tid, ok: r.ok, status: r.status }; })
-              .catch(function(e) { return { tid: tid, ok: false, status: 0, err: String(e) }; });
-          });
-          const results = await Promise.all(calls);
-          const fails = results.filter(function(r) { return !r.ok; });
+              .catch(function() { return { tid: tid, ok: false, status: 0 }; });
+          }));
+          var target = (_atpPackages || []).find(function(x) { return x.id === pkg.id; });
+          results.forEach(function(x) { if (x.ok && target) target.tableIds.add(x.tid); });
+          var fails = results.filter(function(x) { return !x.ok; });
+          var added = results.length - fails.length;
           if (fails.length) {
-            await alertModal(fails.length + ' of ' + results.length + ' failed. '
-              + 'First failure: ' + fails[0].tid + ' (HTTP ' + fails[0].status + ').');
+            // The package exists and the others landed; say exactly what did
+            // not, and leave the dialog open on a retry that skips them.
+            _setAtpError(fails.length + ' of ' + results.length + ' could not be added to ' + pkg.name
+              + ' (first: ' + fails[0].tid + ', HTTP ' + fails[0].status + ').'
+              + (added ? ' The other ' + added + ' landed — Add again retries only the rest.' : ''));
+            return;
           }
-          closeBulkAssignModal();
-          // Refresh the top-level grid so newly-bundled package counts update.
-          if (typeof loadDataPackagesSection === 'function') {
-            loadDataPackagesSection();
-          }
+          var msg = created
+            ? 'Created “' + pkg.name + '” with ' + added + ' table' + (added === 1 ? '' : 's')
+              + ' — not shared with anyone yet. Share it from the package’s page.'
+            : 'Added ' + added + ' table' + (added === 1 ? '' : 's') + ' to ' + pkg.name + '.';
+          // PACKAGE and REACHES are server-rendered (TABLE_DELIVERY): a
+          // client-side repaint kept saying "In no package" after an assign.
+          // Park the toast and reload, so the row says what the server says.
+          try { sessionStorage.setItem('agnes_tables_flash', JSON.stringify({ message: msg, type: 'success' })); } catch (e) { /* toast lost, rows still right */ }
+          // ...without the page's one-shot params. Every table name links to
+          // `?edit=<id>` and the page opens that editor on load without
+          // stripping it, so a plain reload re-opened the editor of whatever
+          // table the admin had last looked at. The filters stay.
+          var url = new URL(window.location.href);
+          ['edit', 'assign_to', 'edit_package', 'new_package', 'group_by_bucket'].forEach(function(k) {
+            url.searchParams.delete(k);
+          });
+          window.location.replace(url.toString());
         } finally {
-          btn.disabled = false;
-          btn.textContent = 'Assign selected';
+          _atpBusy = false;
+          _syncAtpSubmit();
         }
       }
 
-      // ── Auto-open Bulk Assign on ?assign_to=<pkg_id> ────────
-      // Lands here from the /catalog "0 tables — assign some →" CTA.
-      // Wait one tick so the loadDataPackagesSection hydrator has a
-      // chance to populate the package grid first (cosmetic — keeps
-      // the page background populated when the modal opens).
-      function initBulkAssignFromQuery() {
+      function _showTablesFlash() {
         try {
-          const params = new URLSearchParams(window.location.search);
-          const pid = params.get('assign_to');
-          if (pid) {
-            setTimeout(function() { openBulkAssignModal(pid); }, 50);
-          }
-        } catch (e) { /* no-op */ }
+          var raw = sessionStorage.getItem('agnes_tables_flash');
+          if (!raw) return;
+          sessionStorage.removeItem('agnes_tables_flash');
+          var flash = JSON.parse(raw);
+          if (flash && flash.message && typeof showToast === 'function') showToast(flash.message, flash.type || 'success');
+        } catch (e) { /* no flash */ }
       }
-      document.addEventListener('DOMContentLoaded', initBulkAssignFromQuery);
+
+      // ?assign_to=<pkg_id> — the "0 tables — assign some →" CTA on a package
+      // that has none. The dialog no longer lists tables, so opening it here
+      // with only a package chosen would be an empty question; the page names
+      // the package in a strip instead, ticking rows is the step, and the
+      // dialog opens with that package already chosen.
+      async function initAssignToFromQuery() {
+        var params = new URLSearchParams(window.location.search);
+        var pid = params.get('assign_to');
+        if (!pid) return;
+        var name = '';
+        try {
+          var r = await fetch('/api/admin/data-packages/' + encodeURIComponent(pid), { credentials: 'same-origin' });
+          if (r.ok) name = String((await r.json()).name || pid);
+        } catch (e) { /* named below by id */ }
+        if (!name) return;   // deleted meanwhile — nothing to add to
+        _assignToPkg = pid;
+        var strip = document.getElementById('tbl-assign-to-strip');
+        if (strip) {
+          var slot = strip.querySelector('[data-assign-to-name]');
+          if (slot) slot.textContent = name;
+          strip.hidden = false;
+        }
+        var btn = document.getElementById('bulkAssign');
+        if (btn) btn.textContent = 'Add to ' + name + '…';
+      }
+
+      // Bound after the DOM is parsed: this script sits ABOVE the dialog's
+      // markup in the document, so at parse time there is nothing to bind to.
+      function bindAddToPackage() {
+        var input = document.getElementById('bulk-assign-package');
+        var host = document.getElementById('bulk-assign-options');
+        var modal = document.getElementById('bulkAssignTablesModal');
+        if (!input || !host || !modal) return;
+        input.addEventListener('focus', function() { _renderAtpOptions(true); });
+        input.addEventListener('input', function() {
+          if (_atpChosen && input.value.trim() !== (_atpChosen.create || _atpChosen.name)) _atpChosen = null;
+          // The first row is highlighted while a query is typed, so Enter and
+          // the primary button act on it: "Sa" means Sales, not a new package
+          // called "Sa". The create row leads only when nothing matches; with
+          // matches on screen it is picked by arrowing to it or clicking it.
+          _atpActive = input.value.trim() ? 0 : -1;
+          _renderAtpOptions(true);
+          _syncAtpSubmit();
+        });
+        input.addEventListener('keydown', function(e) {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (host.hidden) _renderAtpOptions(true);
+            var count = host.querySelectorAll('[role="option"]').length;
+            if (!count) return;
+            _atpActive = e.key === 'ArrowDown'
+              ? Math.min(_atpActive + 1, count - 1)
+              : Math.max(_atpActive - 1, 0);
+            _renderAtpOptions(true);
+            var active = host.querySelector('.is-active');
+            if (active) active.scrollIntoView({ block: 'nearest' });
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            var picked = host.hidden ? null : host.querySelector('.is-active');
+            if (picked) { _pickAtpOption(picked); return; }
+            if (_resolveAtpChoice()) submitBulkAssign();
+          } else if (e.key === 'Escape') {
+            e.stopPropagation();
+            if (!host.hidden) _renderAtpOptions(false);
+            else closeBulkAssignModal();
+          }
+        });
+        input.addEventListener('blur', function() {
+          setTimeout(function() { if (document.activeElement !== input) _renderAtpOptions(false); }, 120);
+        });
+        // Keep the focus in the field while an option is clicked.
+        host.addEventListener('mousedown', function(e) { e.preventDefault(); });
+        host.addEventListener('click', function(e) {
+          var opt = e.target.closest('[role="option"]');
+          if (opt) _pickAtpOption(opt);
+        });
+        modal.addEventListener('click', function(e) { if (e.target === modal) closeBulkAssignModal(); });
+        document.addEventListener('keydown', function(e) {
+          if (e.key === 'Escape' && modal.style.display !== 'none' && document.activeElement !== input) closeBulkAssignModal();
+        });
+      }
+
+      document.addEventListener('DOMContentLoaded', function() {
+        bindAddToPackage();
+        _showTablesFlash();
+        initAssignToFromQuery();
+      });
     </script>
 
     {# (removed) Create Data Package RBAC step-2 modal — the per-group
@@ -3499,13 +3720,11 @@
        moved out of this page with it: it is the "Who gets it" section of
        js/components/package_drawer.js now. #}
 
-    <!-- ═══════════════ Bulk-assign tables → package ═══════════════
-         Replaces the 50-clicks workflow ("edit each table individually
-         and add it via the chip-input inside its modal") with one
-         dropdown + multi-select submit. Driven by the "Bulk assign
-         tables" button on the Data Packages section header AND by the
-         /catalog "0 tables — assign some →" CTA which lands here with
-         ?assign_to=<pkg_id> (see initBulkAssignFromQuery). -->
+    <!-- ═══════════════ Add to a data package ═══════════════
+         The dialog (`bulkAssignTablesModal`, further down) behind a row's
+         "In no package", the row menu's "Add to a data package…" and the
+         bulk bar. One question — which package — answered from the list or
+         with a new name; see "── Add to a data package" in the script. -->
     <!-- ═══════════════ Edit Data Package modal ═══════════════
          Opened from the Edit button on each card in the Data Packages
          section. Lets admin rename + change description / icon / color,
@@ -3712,55 +3931,36 @@
     </div>
 
     <div class="modal-overlay" id="bulkAssignTablesModal" style="display:none;">
-      <div class="modal" style="max-width:680px;">
+      <div class="modal" style="max-width:520px;">
         <div class="modal-header">
-          <h2>Bulk assign tables to package</h2>
-          <button class="modal-close" onclick="closeBulkAssignModal()">×</button>
+          <h2 id="bulk-assign-title">Add to a package</h2>
+          <button class="modal-close" onclick="closeBulkAssignModal()" aria-label="Close">×</button>
         </div>
         <div class="modal-body">
+          {# The rows the admin ticked, read back — the answer to "which
+             tables" was given on the page, so it is not asked again here. #}
+          <div id="bulk-assign-tables" class="atp-tables" aria-label="Tables being added"></div>
           <div class="form-group">
-            <label class="form-label" for="bulk-assign-package">Target Data Package</label>
-            <select id="bulk-assign-package" class="form-input ds-dropdown-native"
-                    style="width:100%;"
-                    onchange="refreshBulkAssignAvailability()">
-              <option value="">— Loading packages —</option>
-            </select>
-            {{ ds.dropdown(id='bulk-assign-package-dd', target='bulk-assign-package',
-                           aria_label='Target Data Package',
-                           options=[{'value': '', 'label': '— Loading packages —'}]) }}
-            <div class="form-hint">Pick the package the selected tables should be bundled into.</div>
+            <label class="form-label" for="bulk-assign-package">Package</label>
+            <input id="bulk-assign-package" type="text" class="form-input" role="combobox"
+                   aria-autocomplete="list" aria-expanded="false" aria-controls="bulk-assign-options"
+                   autocomplete="off" spellcheck="false"
+                   placeholder="Choose a package, or type a name to create one">
+            <div id="bulk-assign-options" class="atp-options" role="listbox" aria-label="Packages" hidden></div>
+            <div class="form-hint">An existing package, or a new name — a new package is created with
+              just these tables, and you share it afterwards from its page.</div>
           </div>
-          <div class="form-group">
-            <label class="form-label">Tables</label>
-            <div style="display:flex; gap:8px; align-items:center; margin:6px 0;">
-              <input id="bulk-assign-search" type="search" class="form-input"
-                     placeholder="Filter tables by name / source…"
-                     style="flex:1;" oninput="filterBulkAssignList()">
-              <button type="button" class="btn btn-secondary btn-sm"
-                      onclick="toggleAllBulkAssign(true)">Select visible</button>
-              <button type="button" class="btn btn-secondary btn-sm"
-                      onclick="toggleAllBulkAssign(false)">Clear</button>
-            </div>
-            <div id="bulk-assign-list"
-                 style="border:1px solid var(--border); border-radius:6px;
-                        max-height:50vh; overflow-y:auto; padding:6px;">
-              <div style="padding:12px; color:var(--ds-text-secondary);">Loading tables…</div>
-            </div>
-            <div class="form-hint" id="bulk-assign-hint">
-              Already-assigned tables are checked + disabled so re-submitting
-              this modal is a no-op against them.
-            </div>
-          </div>
+          <p id="bulk-assign-note" class="form-hint" hidden></p>
+          <p id="bulk-assign-error" class="atp-error" role="alert" hidden></p>
         </div>
         <div class="modal-footer">
           <button class="btn btn-secondary" onclick="closeBulkAssignModal()">Cancel</button>
           <button class="btn btn-primary" id="bulk-assign-submit-btn"
-                  onclick="submitBulkAssign()">
-            Assign selected
-          </button>
+                  onclick="submitBulkAssign()" disabled>Add</button>
         </div>
       </div>
     </div>
+    <!-- /bulkAssignTablesModal -->
 
     <!-- ═══════════════ Access Policy modal (table access policies, Task 15) ═══════════════
          Opened from the Access column (openAccessPolicyModal), not from the
@@ -3999,6 +4199,11 @@
     /* ═══════════════════════════════════════════════════════════════
        Admin Tables - JavaScript
        ═══════════════════════════════════════════════════════════════ */
+
+    // The cadence sweep's own interval (TEAG-45 Part 1c) — for the "When the
+    // data changes in Keboola" refresh-mode hint text only. The scheduler
+    // reads `SCHEDULER_DATA_REFRESH_INTERVAL` itself; this is display-only.
+    window.AGNES_SYNC_CYCLE_MINUTES = {{ sync_cycle_minutes | default(15) | tojson }};
 
     // ds_dropdown.js only pushes a selection FROM the custom button+menu ONTO
     // the paired native <select> — for a static option list (never rebuilt),
@@ -4975,6 +5180,52 @@
         if (mode === 'direct') onEditKbStrategyChange();
     }
 
+    // TEAG-45 Part 1c — mirrors `src.scheduler.classify_schedule` in JS so
+    // the modal can select the right refresh-mode option for a row's raw
+    // `sync_schedule` string without a round trip. Kept intentionally in
+    // lockstep with the Python original; `tests/test_admin_data_sources_
+    // page.py` pins both against the same fixtures.
+    function _kbClassifySchedule(schedule) {
+        var s = (schedule || '').trim().toLowerCase();
+        if (!s) return 'always';
+        if (s === 'on_change') return 'on_change';
+        if (s === 'manual') return 'manual';
+        return 'scheduled';
+    }
+
+    var EDIT_KB_REFRESH_HINTS = {
+        on_change: 'Agnes checks Keboola Storage on every sync cycle (every '
+            + (window.AGNES_SYNC_CYCLE_MINUTES || 15) + ' min on this instance) '
+            + 'and downloads only when the table changed.',
+        scheduled: 'Downloaded whenever the schedule below says it is due, whether or not it changed.',
+        manual: 'Never on the sweep — Sync now, the API, or a Keboola flow trigger.',
+    };
+
+    function onEditKbRefreshModeChange() {
+        var mode = document.getElementById('editKbRefreshMode').value;
+        var hint = document.getElementById('editKbRefreshModeHint');
+        if (hint) hint.textContent = EDIT_KB_REFRESH_HINTS[mode] || '';
+        var scheduleField = document.getElementById('editKbRefreshScheduleField');
+        if (scheduleField) scheduleField.style.display = (mode === 'scheduled') ? '' : 'none';
+    }
+
+    /** The `sync_schedule` value the current refresh-mode selection resolves
+     *  to — the ONE spot that turns the three-option UI back into the raw
+     *  string `table_registry.sync_schedule` stores (no schema change). */
+    function _getEditKbSyncScheduleValue() {
+        var mode = document.getElementById('editKbRefreshMode').value;
+        if (mode === 'on_change') return 'on_change';
+        if (mode === 'manual') return 'manual';
+        var expr = (document.getElementById('editKbSyncSchedule').value || '').trim();
+        if (mode === 'scheduled' && !expr) {
+            // An explicitly chosen "On a schedule" with no schedule would save
+            // the legacy empty string — i.e. "every sweep" — behind the admin's
+            // back. `saveKeboolaTabEdit` turns this into the error toast.
+            throw new Error('Enter a schedule (e.g. every 6h, daily 03:00) or choose another refresh mode.');
+        }
+        return expr || null;
+    }
+
     function _getEditKbStrategy() {
         var el = document.getElementById('editKbStrategy');
         return el ? el.value : 'full_refresh';
@@ -5025,7 +5276,17 @@
         _editKbApplyFilterSpecShape(_editKbFilterSpecShape(mode === 'custom' ? sourceQuery : ''));
         document.getElementById('editKbBucket').value = bucket;
         document.getElementById('editKbSourceTable').value = sourceTable;
-        document.getElementById('editKbSyncSchedule').value = table.sync_schedule || '';
+        // TEAG-45 Part 1c — map the row's raw `sync_schedule` back onto the
+        // refresh-mode selector. A legacy empty schedule ("every sweep")
+        // has no dedicated option — it lands on "On a schedule" with an
+        // empty expression, exactly its pre-existing behaviour.
+        var kbRefreshMode = _kbClassifySchedule(table.sync_schedule);
+        document.getElementById('editKbRefreshMode').value =
+            (kbRefreshMode === 'always') ? 'scheduled' : kbRefreshMode;
+        _syncDropdownFromSelect(document.getElementById('editKbRefreshMode'));
+        document.getElementById('editKbSyncSchedule').value =
+            (kbRefreshMode === 'scheduled' || kbRefreshMode === 'always') ? (table.sync_schedule || '') : '';
+        onEditKbRefreshModeChange();
         document.getElementById('editKbDescription').value = table.description || '';
         document.getElementById('editKbFolder').value = table.folder || '';
         document.getElementById('editKbPrimaryKey').value = (table.primary_key || []).join(', ');
@@ -5134,7 +5395,7 @@
                 primary_key: primaryKey,
                 sync_strategy: strategy,
                 server_only: serverOnly,
-                sync_schedule: (document.getElementById('editKbSyncSchedule').value || '').trim() || null,
+                sync_schedule: _getEditKbSyncScheduleValue(),
                 description: (document.getElementById('editKbDescription').value || '').trim() || null,
                 folder: (document.getElementById('editKbFolder').value || '').trim() || null,
                 // PUT requires explicit nulls to clear v26 fields when switching
@@ -5166,7 +5427,7 @@
             query_mode: 'materialized',
             primary_key: primaryKey,
             server_only: serverOnly,
-            sync_schedule: (document.getElementById('editKbSyncSchedule').value || '').trim() || null,
+            sync_schedule: _getEditKbSyncScheduleValue(),
             description: (document.getElementById('editKbDescription').value || '').trim() || null,
             folder: (document.getElementById('editKbFolder').value || '').trim() || null,
         };
@@ -6085,7 +6346,21 @@
     }
 
     async function deleteTable(tableId) {
-        if (!(await confirmModal('Are you sure you want to unregister "' + tableId + '"?\n\nThis will remove it from sync and clean up user subscriptions.'))) {
+        // Name the real consequence — unregister cascades: the DELETE removes
+        // the table's data-package memberships AND revokes its direct table
+        // grants (`resource_grants` for the table), atomically with the
+        // registry row (`TableRegistryRepository.unregister` ->
+        // `_delete_dependants`). Both branches name the grant revocation
+        // because it happens whether or not the table is in a package; the
+        // packaged branch also names the package removal. `packaged` is read
+        // from the freshly-loaded registry row.
+        var _row = (typeof _ADMIN_TABLES_BY_ID === 'object' && _ADMIN_TABLES_BY_ID) ? _ADMIN_TABLES_BY_ID[tableId] : null;
+        var _msg = 'Unregister "' + tableId + '"?\n\n'
+            + (_row && _row.packaged
+                ? 'It is in a data package. Unregistering removes it from sync and from every data package that includes it, and revokes any direct access grants on it.'
+                : 'This removes it from sync, revokes any direct access grants on it, and cleans up user subscriptions.')
+            + '\n\nThis cannot be undone.';
+        if (!(await confirmModal(_msg))) {
             return;
         }
 
@@ -6115,8 +6390,17 @@
     // sharing state would let one clobber the other's in-progress edit.
     let _apTable = null;
 
+    // Bumped on every open/close so a `_apLoadColumns` fetch or scheduled
+    // profiling retry that resolves after the modal moved on (closed, or
+    // reopened for a different table) can tell it is stale and discard
+    // itself instead of overwriting the now-current modal's state.
+    let _apColGeneration = 0;
+    let _apProfilingRetryTimer = null;
+
     function openAccessPolicyModal(table) {
         _apTable = table;
+        _apColGeneration += 1;
+        if (_apProfilingRetryTimer) { clearTimeout(_apProfilingRetryTimer); _apProfilingRetryTimer = null; }
         document.getElementById('apTableName').textContent = table.name || table.id;
         document.getElementById('apSql').value = table.access_policy_sql || '';
         document.getElementById('apNote').value = table.access_policy_note || '';
@@ -6154,13 +6438,15 @@
         _apRenderInterlockWarning();
         _apLoadHistory(table.id);
         apSwitchTab('builder');
-        _apLoadColumns(table.id);
+        _apLoadColumns(table.id, undefined, _apColGeneration);
         document.getElementById('accessPolicyModal').classList.add('active');
     }
 
     function closeAccessPolicyModal() {
         document.getElementById('accessPolicyModal').classList.remove('active');
         _apTable = null;
+        _apColGeneration += 1;
+        if (_apProfilingRetryTimer) { clearTimeout(_apProfilingRetryTimer); _apProfilingRetryTimer = null; }
         if (_apCompileTimer) { clearTimeout(_apCompileTimer); _apCompileTimer = null; }
     }
 
@@ -6423,20 +6709,55 @@
     let _apSqlFromBuilder = true;
     let _apStoredSqlAtOpen = '';
 
+    // Bounded retry delays (ms) for the "profiling in progress" poll below —
+    // at most 2 extra fetches, never an unbounded loop.
+    var _AP_PROFILING_RETRY_DELAYS_MS = [3000, 6000];
+
     // Real schema + samples for the builder (Task 2's endpoint) — fetched
     // once per modal open, independent of which tab is showing.
-    async function _apLoadColumns(tableId) {
+    //
+    // `retriesLeft` drives the on-demand profiling poll: when the endpoint
+    // answers `profiling: true` (no saved profile yet, but a background
+    // profile was just fired — see `policy_builder_columns`), this re-calls
+    // itself after a short delay, at most twice (3s then 6s), after which it
+    // falls back to a manual "Try again" link rather than polling forever.
+    // Saving the policy never waits on this — samples are purely an
+    // authoring aid, so `apSavePolicy` works identically with an empty
+    // `_apColumns[].samples` the whole time.
+    //
+    // `retriesLeft === undefined` marks a FRESH load (initial modal open, or
+    // the manual "Try again" link) — the only case allowed to reset
+    // `_apMaskState`. A scheduled retry (`retriesLeft` a number) is a
+    // background sample refresh over a builder the admin may already be
+    // editing: it merges new column metadata in without touching mask
+    // selections, and never shows the "Loading columns…" placeholder (Devin
+    // review: a poll used to erase in-progress mask picks every 3-9s).
+    //
+    // `generation` pins this call to the modal state it was started for —
+    // captured from `_apColGeneration` at open time and passed through every
+    // retry. `openAccessPolicyModal`/`closeAccessPolicyModal` bump the
+    // counter, so a response or scheduled retry that lands after the modal
+    // closed or reopened for another table (generation or table id no longer
+    // current) discards itself instead of clobbering the new modal (Devin
+    // review: an old table's retry could overwrite a newly opened one).
+    async function _apLoadColumns(tableId, retriesLeft, generation) {
+        var isFreshLoad = retriesLeft === undefined;
+        if (isFreshLoad) retriesLeft = _AP_PROFILING_RETRY_DELAYS_MS.length;
         var list = document.getElementById('apColList');
-        _apColumns = [];
-        _apMaskState = {};
-        list.innerHTML = '<div class="form-hint" style="margin:0; padding:10px;">Loading columns…</div>';
+        if (isFreshLoad) {
+            _apColumns = [];
+            _apMaskState = {};
+            list.innerHTML = '<div class="form-hint" style="margin:0; padding:10px;">Loading columns…</div>';
+        }
         try {
             var r = await fetch('/api/admin/registry/' + encodeURIComponent(tableId) + '/policy/columns');
+            if (generation !== _apColGeneration || !_apTable || _apTable.id !== tableId) return;
             if (!r.ok) {
                 list.innerHTML = '<div class="form-hint form-hint--danger" style="margin:0;">Could not load columns for this table.</div>';
                 return;
             }
             var body = await r.json();
+            if (generation !== _apColGeneration || !_apTable || _apTable.id !== tableId) return;
             _apColumns = body.columns || [];
             // `schema_available: false` means the DESCRIBE failed rather than
             // the table having no columns — the ordinary outcome for a remote
@@ -6446,7 +6767,29 @@
             // compile is attempted.
             _apSchemaAvailable = body.schema_available !== false;
             _apRenderColList();
+            if (body.profiling) {
+                var retryIndex = _AP_PROFILING_RETRY_DELAYS_MS.length - retriesLeft;
+                if (retriesLeft > 0) {
+                    var delayMs = _AP_PROFILING_RETRY_DELAYS_MS[retryIndex];
+                    list.insertAdjacentHTML(
+                        'beforeend',
+                        '<div class="form-hint" style="margin:8px 0 0; padding:0 10px;">Profiling sample values…</div>'
+                    );
+                    _apProfilingRetryTimer = setTimeout(function() {
+                        _apLoadColumns(tableId, retriesLeft - 1, generation);
+                    }, delayMs);
+                } else {
+                    list.insertAdjacentHTML(
+                        'beforeend',
+                        '<div class="form-hint" style="margin:8px 0 0; padding:0 10px;">'
+                        + 'Still profiling sample values. '
+                        + '<a href="#" onclick="_apLoadColumns(' + escapeHtmlAttr(JSON.stringify(tableId)) + ', undefined, _apColGeneration); return false;">Try again</a>.'
+                        + '</div>'
+                    );
+                }
+            }
         } catch (err) {
+            if (generation !== _apColGeneration || !_apTable || _apTable.id !== tableId) return;
             list.innerHTML = '<div class="form-hint form-hint--danger" style="margin:0;">Network error: '
                 + escapeHtml(err.message) + '</div>';
         }
@@ -7150,17 +7493,28 @@
             if (!proceed) return;
         }
 
+        // #access-policy-columns-server-only: fold the "Set server_only=true"
+        // step (`apMakeServerOnly`) into this same write instead of requiring
+        // it as a separate PUT first — §3.1 evaluates the interlock against
+        // the MERGED record, so a single PUT carrying `server_only: true`
+        // alongside the policy fields passes in one step. Never applies to a
+        // `query_mode='remote'` table (already eligible without it) or a
+        // table already `server_only` (nothing to change).
+        var needsServerOnly = !!sql && !_apIsEligible(_apTable) && _apTable.query_mode !== 'remote';
+
         var btn = document.getElementById('apSaveBtn');
         btn.disabled = true;
         btn.textContent = 'Saving...';
         try {
+            var putBody = {
+                access_policy_sql: sql || null,
+                access_policy_note: sql ? note : null,
+            };
+            if (needsServerOnly) putBody.server_only = true;
             var r = await fetch('/api/admin/registry/' + encodeURIComponent(_apTable.id), {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    access_policy_sql: sql || null,
-                    access_policy_note: sql ? note : null,
-                }),
+                body: JSON.stringify(putBody),
             });
             if (!r.ok) {
                 var d = await r.json().catch(function() { return {}; });
@@ -7177,6 +7531,10 @@
             }
             _apTable.access_policy_sql = sql || null;
             _apTable.access_policy_note = sql ? note : null;
+            // Same state update `apMakeServerOnly()` makes on its own PUT —
+            // keeps the banner/column-list re-render consistent even though
+            // the modal is about to close.
+            if (needsServerOnly) _apTable.server_only = true;
             showToast(sql ? 'Access policy saved' : 'Access policy cleared', 'success');
             closeAccessPolicyModal();
             if (typeof loadAdminTablesLayout === 'function') loadAdminTablesLayout();
@@ -8140,6 +8498,8 @@
                 ? registryBody
                 : (registryBody.tables || []);
 
+            _renderRefreshModeNudge(allTables);
+
             // Business tables first, Agnes internal bookkeeping last: internal
             // rows are read-only, never packaged and never synced, so they are
             // noise at the top of a list whose question is distribution.
@@ -8415,7 +8775,83 @@
           + '<span><strong>Keboola is not connected</strong> — ' + n + ' registered table'
           + (n === 1 ? '' : 's') + ' point at it and cannot sync until a project is '
           + 'connected.</span>'
-          + '<span class="apg-strip__end"><a href="/admin/data-sources">Connect a project →</a></span>';
+          + '<span class="apg-strip__end"><a href="/admin/data-sources?add=1">Connect a project →</a></span>';
+    }
+
+    // TEAG-45 Part 1c — the legacy "every sweep whether or not it changed"
+    // default is only worth flagging for Keboola `local` rows with an EMPTY
+    // `sync_schedule` (`refresh_mode === 'always'`, per `src.scheduler.
+    // classify_schedule` — `/api/admin/registry` stamps it server-side).
+    // Dismissable per-session only: `sessionStorage`, not `localStorage` —
+    // this is a "not now" for the current visit, not a standing preference
+    // that would hide the nudge from the operator who actually acts on it
+    // next week.
+    var REFRESH_MODE_NUDGE_DISMISS_KEY = 'agnes.adminTables.refreshModeNudgeDismissed';
+
+    function _renderRefreshModeNudge(tables) {
+        var host = document.getElementById('adminTablesRefreshModeNudge');
+        if (!host) return;
+        if (sessionStorage.getItem(REFRESH_MODE_NUDGE_DISMISS_KEY) === '1') {
+            host.hidden = true;
+            return;
+        }
+        // Keyed on the STORED schedule, not the display classification: a
+        // materialized row with none is labelled by its hourly fallback
+        // (`refresh_mode === 'scheduled'`) yet still exports without asking
+        // Storage, and the wizard's Whole table option creates exactly such
+        // rows — they are as much in need of the switch as local ones.
+        var stale = (tables || []).filter(function(t) {
+            return t.source_type === 'keboola'
+                && (t.query_mode === 'local' || t.query_mode === 'materialized')
+                && !((t.sync_schedule || '').trim());
+        });
+        if (!stale.length) { host.hidden = true; return; }
+        var textEl = document.getElementById('adminTablesRefreshModeNudgeText');
+        if (textEl) {
+            textEl.innerHTML = '<strong>' + stale.length + '</strong> Keboola table'
+              + (stale.length === 1 ? ' is' : 's are')
+              + ' downloaded on every sync cycle whether or not '
+              + (stale.length === 1 ? 'it' : 'they') + ' changed — switch '
+              + (stale.length === 1 ? 'it' : 'them') + ' to <em>When the data changes</em>.';
+        }
+        host.hidden = false;
+        var applyBtn = document.getElementById('adminTablesRefreshModeNudgeApply');
+        if (applyBtn) {
+            applyBtn.onclick = async function() {
+                applyBtn.disabled = true;
+                var failed = 0;
+                for (var i = 0; i < stale.length; i++) {
+                    try {
+                        var r = await fetch('/api/admin/registry/' + encodeURIComponent(stale[i].id), {
+                            method: 'PUT',
+                            credentials: 'same-origin',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ sync_schedule: 'on_change' }),
+                        });
+                        if (!r.ok) failed++;
+                    } catch (e) { failed++; }
+                }
+                if (failed) {
+                    // Keep the reminder: the tables that did not update are
+                    // still on every-sweep, and the admin retries from here
+                    // instead of having to start a new session to see it.
+                    showToast(failed + ' of ' + stale.length + ' table(s) could not be updated.', 'error');
+                    applyBtn.disabled = false;
+                    loadAdminTablesLayout();
+                    return;
+                }
+                sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY, '1');
+                host.hidden = true;
+                loadAdminTablesLayout();
+            };
+        }
+        var dismissBtn = document.getElementById('adminTablesRefreshModeNudgeDismiss');
+        if (dismissBtn) {
+            dismissBtn.onclick = function() {
+                sessionStorage.setItem(REFRESH_MODE_NUDGE_DISMISS_KEY, '1');
+                host.hidden = true;
+            };
+        }
     }
 
     // The row menu — ONE node for the table (see .tbl-more__menu). Built per
@@ -8423,8 +8859,6 @@
     function openTableRowMenu(btn) {
         var menu = document.getElementById('tbl-menu');
         var id = btn.dataset.tblMore;
-        var row = btn.closest('tr');
-        var packaged = row && row.getAttribute('data-f-unpackaged') === '0';
         var t = (_ADMIN_TABLES_BY_ID || {})[id];
         var items = ''
           + '<button type="button" class="tbl-more__item" data-act="edit">Edit table…</button>'
@@ -8439,14 +8873,16 @@
           // explains it.
           + '<button type="button" class="tbl-more__item" data-act="access">Who reaches this?</button>'
           + '<a class="tbl-more__item" href="/admin/sync">Sync history</a>';
-        // Unregister stays gated on being in NO package: deleting a table a
-        // package still lists would leave the package pointing at a row that
-        // no longer exists. Detach first.
-        if (!packaged) {
-            items += '<div class="tbl-more__sep"></div>'
-                  + '<button type="button" class="tbl-more__item tbl-more__item--danger" data-act="delete">'
-                  + 'Unregister table…</button>';
-        }
+        // Unregister is available whether or not the table is in a data
+        // package: DELETE /api/admin/registry/{id} removes the package
+        // memberships (and revokes the grants) atomically with the row —
+        // `TableRegistryRepository.unregister` → `_delete_dependants` — so
+        // there is never a dangling reference to detach first. The consequence
+        // (removal from packages + access revocation) is spelled out in the
+        // confirm dialog instead of hidden behind a disabled control.
+        items += '<div class="tbl-more__sep"></div>'
+              + '<button type="button" class="tbl-more__item tbl-more__item--danger" data-act="delete">'
+              + 'Unregister table…</button>';
         menu.innerHTML = items;
         menu.dataset.tableId = id;
         menu.hidden = false;
@@ -8505,28 +8941,10 @@
     // can sit in several packages, so "remove from package" has no single
     // answer here.
 
-    // Open bulk-assign modal pre-checking a single table — the "+ Add to
-    // package" CTA on each unpackaged row. Defers to the existing modal so
-    // the operator can pick the target package without leaving the page.
+    // A row's "In no package" / "Add to a data package…" — the same dialog
+    // the bulk bar opens, for this one table.
     function openBulkAssignFromRow(tableId) {
-        openBulkAssignModal('');
-        // Once the modal's table list has rendered, pre-check the requested
-        // row. The modal renders synchronously via renderBulkAssignList after
-        // its async fetches resolve, so poll briefly.
-        var tries = 0;
-        var tick = setInterval(function() {
-            tries += 1;
-            var cb = document.querySelector(
-                '#bulk-assign-list .bulk-assign-cb[value="' + tableId.replace(/"/g, '') + '"]'
-            );
-            if (cb) {
-                cb.checked = true;
-                cb.scrollIntoView({ block: 'center' });
-                clearInterval(tick);
-            } else if (tries > 50) {
-                clearInterval(tick);
-            }
-        }, 50);
+        openBulkAssignModal([tableId]);
     }
 
     // Backward-compat alias — Edit/Create/Delete-package flows declared
@@ -8771,24 +9189,10 @@
         document.getElementById('adminTablesBulkN').textContent =
             ids.length + ' selected';
 
-        // Unregister is gated on the whole selection being unpackaged: deleting
-        // a table a package still lists leaves the package pointing at a row
-        // that no longer exists. Disabled with the reason in its title rather
-        // than hidden, so the rule is learnable instead of a verb that blinks
-        // in and out as rows are ticked.
-        var packaged = ids.filter(function(id) {
-            var row = document.querySelector('#adminTablesFlat tr[data-table-id="' + CSS.escape(id) + '"]');
-            return row && row.getAttribute('data-f-unpackaged') === '0';
-        }).length;
-        var del = document.getElementById('bulkDelete');
-        if (del) {
-            del.disabled = packaged > 0;
-            del.title = packaged
-                ? packaged + ' of the selected tables ' + (packaged === 1 ? 'is' : 'are')
-                  + ' still in a data package — remove ' + (packaged === 1 ? 'it' : 'them')
-                  + ' from the package first.'
-                : '';
-        }
+        // Unregister stays enabled regardless of package membership: the
+        // DELETE cascades each table's package memberships and grants away with
+        // its row, so there is nothing to detach first. The confirm dialog
+        // names what it takes down (see the #bulkDelete handler).
 
         // The header box reflects the VISIBLE set: checked when all of it is
         // selected, indeterminate when only some is.
@@ -8825,25 +9229,8 @@
         }
 
         if (t.closest('#bulkAssign')) {
-            // Reuses the existing bulk-assign modal — it already takes a set of
-            // tables and one target package, which is exactly this verb.
-            var ids = selectedTableIds();
-            if (!ids.length) return;
-            openBulkAssignModal('');
-            var tries = 0;
-            var tick = setInterval(function() {
-                tries += 1;
-                var host = document.getElementById('bulk-assign-list');
-                if (host && host.querySelector('.bulk-assign-cb')) {
-                    ids.forEach(function(id) {
-                        var cb = host.querySelector('.bulk-assign-cb[value="' + id.replace(/"/g, '') + '"]');
-                        if (cb) cb.checked = true;
-                    });
-                    clearInterval(tick);
-                } else if (tries > 50) {
-                    clearInterval(tick);
-                }
-            }, 50);
+            // The ticked rows ARE the tables; the dialog only asks which package.
+            openBulkAssignModal(selectedTableIds());
             return;
         }
 
@@ -8869,24 +9256,14 @@
         if (t.closest('#bulkDelete')) {
             var delIds = selectedTableIds();
             if (!delIds.length) return;
-            // The rule the ⋯ menu enforces per row, enforced for the set: a
-            // table a package still lists cannot be unregistered, or the
-            // package is left pointing at a row that no longer exists.
-            var packaged = delIds.filter(function(id) {
-                var row = document.querySelector('#adminTablesFlat tr[data-table-id="' + CSS.escape(id) + '"]');
-                return row && row.getAttribute('data-f-unpackaged') === '0';
-            });
-            if (packaged.length) {
-                await alertModal(packaged.length + ' of the selected tables '
-                    + (packaged.length === 1 ? 'is' : 'are') + ' still in a data package. '
-                    + 'Remove ' + (packaged.length === 1 ? 'it' : 'them')
-                    + ' from the package first — deleting would leave the package '
-                    + 'pointing at a table that no longer exists.');
-                return;
-            }
+            // No package pre-check: the DELETE cascades each table's package
+            // memberships and grants away with its row, so a packaged table
+            // unregisters cleanly. The confirm names that consequence for the
+            // set rather than blocking it.
             if (!(await confirmModal('Unregister ' + delIds.length + ' table' +
-                    (delIds.length === 1 ? '' : 's') + '?\n\nThis removes them from sync '
-                    + 'and cleans up user subscriptions.'))) return;
+                    (delIds.length === 1 ? '' : 's') + '?\n\nThis removes them from sync, takes any that '
+                    + 'are in a data package out of it, and revokes any direct access grants on them. '
+                    + 'This cannot be undone.'))) return;
             for (var j = 0; j < delIds.length; j++) {
                 try {
                     await fetch('/api/admin/registry/' + encodeURIComponent(delIds[j]),

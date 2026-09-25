@@ -143,6 +143,7 @@ def _is_attached(mgr, chat_id: str) -> bool:
 
 async def _cmd_agnes(app, cmd: dict) -> None:
     from app.auth.access import can_access
+    from app.chat.config import concurrency_cap
     from app.chat.manager import ConcurrencyCapHit
     from app.chat.types import Surface
     from app.resource_types import ResourceType
@@ -205,7 +206,7 @@ async def _cmd_agnes(app, cmd: dict) -> None:
         except _CapHit:
             await send_ephemeral(
                 response_url,
-                f"You're at your session limit ({config.concurrency_per_user}); run `/agnes-new` to free one.",
+                f"You're at your session limit ({concurrency_cap(config)}); run `/agnes-new` to free one.",
             )
             return
         accepted = await _send_or_explain_limit_ephemeral(
@@ -229,7 +230,7 @@ async def _cmd_agnes(app, cmd: dict) -> None:
             slack_channel_id=im_channel,
         )
     except ConcurrencyCapHit:
-        cap = mgr._config.concurrency_per_user
+        cap = concurrency_cap(mgr._config)
         await send_ephemeral(
             response_url,
             f"You're at your session limit ({cap}); run `/agnes-new` to free one.",
@@ -368,6 +369,8 @@ async def _cmd_new(app, cmd: dict) -> None:
 
 
 async def _cmd_status(app, cmd: dict) -> None:
+    from app.chat.config import concurrency_cap
+
     repo = app.state.chat_repo
     mgr = app.state.chat_manager
     slack_user_id = cmd.get("user_id", "")
@@ -382,7 +385,7 @@ async def _cmd_status(app, cmd: dict) -> None:
 
     if mgr is not None:
         active = mgr.active_count_for_user(user_email)
-        cap = mgr._config.concurrency_per_user
+        cap = concurrency_cap(mgr._config)
     else:
         # api-role replica: every live session of this user is hosted on
         # SOME gateway and holds a chat:{id} routing lease this process
@@ -398,7 +401,7 @@ async def _cmd_status(app, cmd: dict) -> None:
         except Exception:
             logger.warning("producer-side session count failed for %s", user_email, exc_info=True)
             active = 0
-        cap = config.concurrency_per_user
+        cap = concurrency_cap(config)
     public_url = getattr(app.state, "public_url", "")
     chat_link = f"{public_url}/chat" if public_url else "/chat"
     await send_ephemeral(

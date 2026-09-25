@@ -433,4 +433,88 @@ final class ChatSessionRunnerTests: XCTestCase {
 
     XCTAssertEqual(first, second)
   }
+
+  // MARK: bounded stdout
+
+  /// Small caps so the tests exercise the real overflow paths without
+  /// allocating the production-sized buffers.
+  private static let tinyLimits = ChatStdoutLimits(maxFrameBytes: 16 * 1_024, maxBacklogBytes: 256 * 1_024)
+
+  /// Asserts the stream carried exactly one `.transportFailed`, followed
+  /// (bounded) by the child's `.processExited`, and returns the failure.
+  private func assertFailedAndReaped(
+    _ records: [ChatRecord], file: StaticString = #filePath, line: UInt = #line
+  ) -> ChatTransportError? {
+    let failures = records.compactMap { record -> ChatTransportError? in
+      if case .transportFailed(let error) = record { return error }
+      return nil
+    }
+    XCTAssertEqual(failures.count, 1, "expected exactly one transportFailed", file: file, line: line)
+    guard case .processExited = records.last else {
+      XCTFail(
+        "the child must be shut down after an overflow, got \(String(describing: records.last))",
+        file: file, line: line)
+      return failures.first
+    }
+    return failures.first
+  }
+
+  func testAnOversizedTerminatedFrameFailsTheConnectionAndShutsTheChildDown() async throws {
+    let runner = ChatSessionRunner(stdoutLimits: Self.tinyLimits)
+    let connection = try await runner.start(
+      launch: ChatLaunch(
+        executable: fakeChild, arguments: ["big-line", "65536", "hang"], environment: [:]))
+
+    let records = await collect(connection, upToTimeout: 20)
+
+    let failure = assertFailedAndReaped(records)
+    guard case .frameTooLarge(_, let limit) = failure else {
+      return XCTFail("expected frameTooLarge, got \(String(describing: failure))")
+    }
+    XCTAssertEqual(limit, Self.tinyLimits.maxFrameBytes)
+    XCTAssertFalse(
+      records.contains { if case .unknownRecord = $0 { return true } else { return false } },
+      "the oversized record must never be delivered, not even truncated")
+  }
+
+  func testAnEndlessUnterminatedLineFailsTheConnectionInsteadOfGrowingWithoutLimit() async throws {
+    let runner = ChatSessionRunner(stdoutLimits: Self.tinyLimits)
+    let connection = try await runner.start(
+      launch: ChatLaunch(executable: fakeChild, arguments: ["endless-line"], environment: [:]))
+
+    let records = await collect(connection, upToTimeout: 20)
+
+    let failure = assertFailedAndReaped(records)
+    guard case .frameTooLarge(let bytes, let limit) = failure else {
+      return XCTFail("expected frameTooLarge, got \(String(describing: failure))")
+    }
+    XCTAssertEqual(limit, Self.tinyLimits.maxFrameBytes)
+    XCTAssertGreaterThan(bytes, limit)
+  }
+
+  func testAConsumerThatFallsTooFarBehindFailsTheConnectionInsteadOfBufferingForever() async throws {
+    let runner = ChatSessionRunner(stdoutLimits: Self.tinyLimits)
+    let connection = try await runner.start(
+      launch: ChatLaunch(executable: fakeChild, arguments: ["flood-records"], environment: [:]))
+
+    // Nobody reads for a while: the child keeps writing small, valid records.
+    try await Task.sleep(nanoseconds: 1_500_000_000)
+    let records = await collect(connection, upToTimeout: 20)
+
+    let failure = assertFailedAndReaped(records)
+    guard case .backlogExceeded(_, let limit) = failure else {
+      return XCTFail("expected backlogExceeded, got \(String(describing: failure))")
+    }
+    XCTAssertEqual(limit, Self.tinyLimits.maxBacklogBytes)
+    // Everything that WAS delivered is whole and in order; delivery stops at
+    // the failure rather than skipping ahead.
+    let delivered = records.prefix { if case .transportFailed = $0 { return false } else { return true } }
+    XCTAssertFalse(delivered.isEmpty)
+    for (index, record) in delivered.enumerated() {
+      guard case .unknownRecord(_, let raw) = record else {
+        return XCTFail("record \(index) is not a flood record: \(record)")
+      }
+      XCTAssertEqual(raw["seq"]?.intValue, index)
+    }
+  }
 }

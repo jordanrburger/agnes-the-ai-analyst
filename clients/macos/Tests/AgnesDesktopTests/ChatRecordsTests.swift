@@ -65,7 +65,7 @@ final class ChatRecordsTests: XCTestCase {
 
     guard case .hello(let hello) = records[0] else { return XCTFail("record 0 is not HELLO") }
     XCTAssertEqual(hello.protocolMajor, 1)
-    XCTAssertEqual(hello.cliVersion, "0.89.1")
+    XCTAssertEqual(hello.cliVersion, "0.101.0")
     XCTAssertTrue(hello.capabilities.contains("send"))
     XCTAssertEqual(hello.limits.stdinLineBytes, 1_048_576)
 

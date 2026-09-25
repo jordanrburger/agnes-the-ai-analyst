@@ -1273,3 +1273,33 @@ def test_update_runs_global_step_when_flag_on(monkeypatch):
     update_module._step_global(report=report, quiet=True)
     assert len(called) == 1
     assert called[0]["want_hook"] is True and called[0]["force"] is False
+
+
+def test_step_pull_surfaces_access_policy_auto_snapshot_activity(tmp_path, monkeypatch):
+    """Devin review, PR #2618, round 2 finding 2: `agnes update --quiet` is
+    what the SessionStart hook runs, detached with stdout/stderr both
+    discarded -- the durable run report is the only channel that can ever
+    carry a policied table's auto-fetch/skip advisory on that path. Mirrors
+    the pre-existing `snapshot_views_blocked` precedent (#1129 review) in
+    the same function."""
+    import cli.lib.pull as pull
+
+    class _FakePullWithPolicyActivity:
+        errors: list = []
+        tables_updated = 2
+        parquets_total = 5
+        access_policy_auto_snapshots = ["orders"]
+        access_policy_auto_snapshot_skipped = [
+            {"table": "huge_orders", "reason": "cost_cap_exceeded", "hint": "note this table is too big"}
+        ]
+
+    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePullWithPolicyActivity())
+
+    report: list[dict] = []
+    upd._step_pull(tmp_path, server_url="http://server", token="tok", quiet=True, report=report)
+
+    assert len(report) == 1
+    detail = report[0]["detail"]
+    assert report[0]["status"] == "ok"
+    assert "auto-fetched your own filtered slice of 1 access-policied table" in detail
+    assert "note this table is too big" in detail

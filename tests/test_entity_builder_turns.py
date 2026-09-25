@@ -283,3 +283,83 @@ class TestTheTemplatePreviewAgent:
         assert TestClient(shared_app).post(
             "/api/store/entities/builder/preview-agent", json={"body": "x"}
         ).status_code in (401, 403)
+
+
+class TestNameAndDescriptionAreDerivedNotAsked:
+    """The builder fills name + description on its first substantive turn.
+
+    This class pins the INSTRUCTION, not the behaviour, and says so rather
+    than implying more: the behaviour belongs to the model, and every other
+    model-path test here fakes `_llm_turn` away — mocking the one thing a
+    prompt change acts on would assert nothing at all.
+
+    What the instruction is worth was measured against the live provider
+    (Vertex, claude-sonnet-5), same prompt, same schema, first turn on an
+    empty panel, three runs each:
+
+        no rule:      body 3/3, name+description 0/3
+        first wording: name+description 3/3, but body only 1/3 — the rule
+                       replaced the turn's work instead of adding to it, and
+                       an author got a filled-in name over an empty body
+        final wording: all three present 5/5, body 549-937 chars
+
+    The middle row is why the rule now says "IN ADDITION to the work of the
+    turn, never instead of it" and why a second rule states outright that the
+    body is the item. Filling `description` also satisfies the `purpose`
+    slot's `known` predicate, so the model had structural permission to treat
+    identity as the turn's whole output and move on.
+
+    So the pin exists to stop either rule being deleted silently.
+    """
+
+    def test_the_system_prompt_orders_them_derived_on_the_first_write(self):
+        from app.api.entity_builder import SYSTEM
+
+        # Collapsed, so re-wrapping the paragraph does not fail the pin —
+        # the rule is the words, not where the lines happen to break.
+        prose = " ".join(SYSTEM.split())
+
+        assert "NAME and DESCRIPTION are always derived, never asked" in prose
+        # The additive half. Without it the rule traded the body away.
+        assert "IN ADDITION to the work of the turn, never instead of it" in prose
+        assert "The BODY is the item" in prose
+
+    def test_both_fields_are_patchable_for_every_markdown_type(self):
+        """The rule is only obeyable if the patch can carry them."""
+        from app.api.entity_builder import PATCHABLE
+
+        for type_ in ("skill", "agent", "plugin"):
+            assert "name" in PATCHABLE[type_]
+            assert "description" in PATCHABLE[type_]
+
+
+def test_discarding_a_draft_leaves_for_the_library():
+    """Discard used to re-render the builder over a blank draft.
+
+    An empty form looks the same as a builder that failed to load and answers
+    none of "so what now". The Library is the destination rather than a type
+    picker because this page HAS no picker any more — Boot answers a bare
+    `/skills` with `window.location.replace('/library')`, and `type = null`
+    is now only the dead state `render()` keeps to catch a stale `?edit=`,
+    which paints a heading and a back link and nothing else. Landing there
+    was the first attempt at this fix, and it produced exactly that empty
+    page on a live instance.
+
+    Asserted against the template text the way `/library`'s own tier test
+    does — the handler is delegated inline JS with no seam to call.
+    """
+    from pathlib import Path
+
+    page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "skills.html").read_text()
+    handler = page.split("t.id === 'sk-discard'", 1)[1].split("\n    }", 1)[0]
+
+    assert "window.location.replace(HOME.href)" in handler, (
+        "discard left the author in the builder, or navigated somewhere it can press Back out of"
+    )
+    # The STATEMENT, not the prose: the comment above it names `type = null`
+    # to explain why the handler does not set it.
+    assert "type = null;" not in handler, "that state paints a heading and nothing else"
+    # The transcript belongs to the discarded draft; carrying it would open
+    # the next one mid-conversation about the thing just thrown away.
+    assert "convs[type] = []" in handler
+    assert "persist()" in handler, "localStorage outlives the navigation, so write before leaving"

@@ -949,3 +949,418 @@ def test_approximate_counts_for_collections_is_fast_at_200_collections(tmp_path,
     assert sum(c["edges"] for c in counts.values()) == n_collections * 250
     # The background noise (col_200..col_399) must never leak in.
     assert "col_200" not in counts
+
+
+# ---------------------------------------------------------------------------
+# Issue #2595 — "Never run" on a connection with a finished crawl behind it.
+#
+# Reported against an instance with 292 279 files indexed and an 805 143-fact
+# graph built out of them: `/admin/data-sources` read "Never run", with no
+# last run and no next run, while the Keboola connection beside it correctly
+# read "Healthy · ✓ 6 min ago".
+#
+# Two independent causes, both pinned here:
+#
+#   1. The card's only healthy rung (`_spStateChip`, data_sources_page.js)
+#      required `last_completed` AND `next_run_at`. `next_run_at` is `null`
+#      whenever the instance-wide sweep (`extraction.schedule`, shipped
+#      EMPTY — config/instance.yaml.example) is unconfigured or this
+#      connection's own cadence is `off`, which made the rung unreachable on
+#      a stock instance. The JS ladder itself is pinned in
+#      `tests/test_admin_data_sources_page.py`; what is pinned HERE is the
+#      server-side half of the same story — that `…/extraction/status` really
+#      does answer `last_completed` + `next_run_at: None` together for the
+#      reported configuration, so the ladder is what was wrong and not the
+#      data underneath it.
+#
+#   2. The card carried no server-rendered run state at all. `last_crawl`
+#      (`_sharepoint_pipeline_cell`) is the fix: the newest top-level
+#      `extraction_runs` row, batched across the page.
+# ---------------------------------------------------------------------------
+
+
+def _finished_crawl(connection_id: str, *, files_done: int = 292_279, status: str = "done") -> str:
+    """One complete top-level crawl on this connection, through the repo's
+    own `start`/`finish` — never a hand-written INSERT, so this fixture can
+    never drift from what the crawler actually records."""
+    from src.repositories import extraction_runs_repo
+
+    repo = extraction_runs_repo()
+    run_id = repo.start(connection_id=connection_id, job_id="job-1")
+    repo.finish(run_id, status=status, files_seen=files_done, files_done=files_done, report={"ok": True})
+    return run_id
+
+
+def test_source_card_carries_the_last_crawl_of_a_finished_connection(tmp_path, monkeypatch, pg_engine):
+    """#2595 acceptance: a connection with a completed crawl shows its last
+    checkpoint on the source card — server-rendered, with no poll involved."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+    run_id = _finished_crawl(conn_id)
+
+    from app.web.router import _source_pipelines
+
+    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    last_crawl = fs["last_crawl"]
+    assert last_crawl is not None, "a connection with a finished crawl must not render as never run"
+    assert last_crawl["id"] == run_id
+    assert last_crawl["status"] == "done"
+    assert last_crawl["files_done"] == 292_279
+    # The checkpoint the card prints — an ISO string, ready for `tojson`.
+    assert isinstance(last_crawl["finished_at"], str) and last_crawl["finished_at"]
+    assert isinstance(last_crawl["started_at"], str) and last_crawl["started_at"]
+
+
+def test_source_card_last_crawl_is_none_when_the_connection_never_ran(tmp_path, monkeypatch, pg_engine):
+    """The other half of the same claim: "never run" must still be sayable,
+    and must mean it. A fix that makes every card look healthy is not a fix."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+
+    from app.web.router import _source_pipelines
+
+    assert _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"] is None
+
+
+def test_source_card_last_crawl_reports_a_live_run_as_running(tmp_path, monkeypatch, pg_engine):
+    """A run still open reports `running` with no `finished_at` — the head
+    tile says "running now" rather than inventing a finish time."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+
+    from src.repositories import extraction_runs_repo
+
+    run_id = extraction_runs_repo().start(connection_id=conn_id, job_id="job-live")
+
+    from app.web.router import _source_pipelines
+
+    last_crawl = _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
+    assert last_crawl["id"] == run_id
+    assert last_crawl["status"] == "running"
+    assert last_crawl["finished_at"] is None
+
+
+def test_source_card_last_crawl_reports_a_failure_as_failed(tmp_path, monkeypatch, pg_engine):
+    """A connection whose last run FAILED must not read "Up to date" — the
+    chip's first-paint seed distinguishes the three outcomes, so the seed has
+    to carry the status honestly."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+    _finished_crawl(conn_id, files_done=3, status="failed")
+
+    from app.web.router import _source_pipelines
+
+    assert _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]["status"] == "failed"
+
+
+def test_source_card_last_crawl_is_the_newest_run_per_connection(tmp_path, monkeypatch, pg_engine):
+    """Two connections, two crawls, one batched `DISTINCT ON` — each card
+    gets its OWN newest run, never the fleet's."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_a = _create_sharepoint_connection_named("sp-conn-a", scopes=_TWO_SCOPES)
+    conn_b = _create_sharepoint_connection_named("sp-conn-b", scopes=_TWO_SCOPES)
+    _finished_crawl(conn_a, files_done=11)
+    newest_a = _finished_crawl(conn_a, files_done=22)
+    run_b = _finished_crawl(conn_b, files_done=33)
+
+    from app.web.router import _source_pipelines
+
+    cells = _source_pipelines(user=_admin_user())
+    assert cells[conn_a]["file_source"]["last_crawl"]["id"] == newest_a
+    assert cells[conn_a]["file_source"]["last_crawl"]["files_done"] == 22
+    assert cells[conn_b]["file_source"]["last_crawl"]["id"] == run_b
+    assert cells[conn_b]["file_source"]["last_crawl"]["files_done"] == 33
+
+
+def test_source_card_last_crawl_ignores_shard_children(tmp_path, monkeypatch, pg_engine):
+    """A sharded crawl's PARENT row is what "last run" means for a site — a
+    shard child must never surface as the card's own last run (the same
+    `parent_run_id IS NULL` contract `last_completed`/the history drawer
+    already hold)."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+
+    from src.repositories import extraction_runs_repo
+
+    repo = extraction_runs_repo()
+    parent = repo.start(connection_id=conn_id, job_id="job-sharded", shards_total=2)
+    child = repo.start(connection_id=conn_id, parent_run_id=parent, shard_key="s1", shard_label="Site A")
+    repo.finish(child, status="done", files_done=5)
+    repo.finish(parent, status="done", files_done=5)
+
+    from app.web.router import _source_pipelines
+
+    assert _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]["id"] == parent
+
+
+def test_extraction_status_answers_last_completed_with_no_next_run(tmp_path, monkeypatch, pg_engine):
+    """#2595's root cause, proved from the server side: on a stock instance
+    (`extraction.schedule` empty — the shipped default) the status endpoint
+    answers a real `last_completed` alongside `next_run_at: None`.
+
+    That combination is exactly what the card's ladder used to render as
+    "Never run", because its only healthy rung demanded both. The data was
+    never wrong; the rung was."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    monkeypatch.delenv("SCHEDULER_EXTRACTION_SCHEDULE", raising=False)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+    _finished_crawl(conn_id)
+
+    from app.api.admin_extraction import extraction_status
+
+    status = extraction_status(conn_id, _user=_admin_user())
+    assert status["last_completed"] is not None
+    assert status["last_completed"]["files_done"] == 292_279
+    assert status["running"] is None
+    assert status["next_run_at"] is None
+    assert status["runs_total"] == 1
+
+
+def test_last_crawl_costs_one_batched_query_for_the_whole_page(tmp_path, monkeypatch, pg_engine):
+    """The page fold must not grow a per-connection round trip (this module's
+    own history: a per-scope loop here once took the whole app down — see
+    `_sharepoint_pipeline_cell`'s `graph` note). `list_latest_for_connections`
+    is ONE indexed `DISTINCT ON` for every SharePoint card on the page."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    for n in range(4):
+        cid = _create_sharepoint_connection_named(f"sp-conn-{n}", scopes=_TWO_SCOPES)
+        _finished_crawl(cid, files_done=n + 1)
+
+    from src.repositories.extraction_runs_pg import ExtractionRunsPgRepository
+
+    calls: list[list[str]] = []
+    original = ExtractionRunsPgRepository.list_latest_for_connections
+
+    def _counting(self, connection_ids, **kwargs):
+        calls.append(list(connection_ids))
+        return original(self, connection_ids, **kwargs)
+
+    monkeypatch.setattr(ExtractionRunsPgRepository, "list_latest_for_connections", _counting)
+
+    from app.web.router import _source_pipelines
+
+    cells = _source_pipelines(user=_admin_user())
+
+    assert len(calls) == 1, f"expected ONE batched read for four connections, got {len(calls)}: {calls}"
+    assert sorted(calls[0]) == [f"sp-conn-{n}" for n in range(4)]
+    for n in range(4):
+        assert cells[f"sp-conn-{n}"]["file_source"]["last_crawl"]["files_done"] == n + 1
+
+
+def test_last_crawl_falls_back_to_a_scoped_read_for_an_isolated_call(tmp_path, monkeypatch, pg_engine):
+    """A direct call (a unit test, any caller outside the page fold) that
+    passes no precomputed map still gets the right answer, at the
+    one-connection cost — same contract the cell's three other batched inputs
+    already hold."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+    run_id = _finished_crawl(conn_id, files_done=7)
+
+    from app.web.router import _sharepoint_pipeline_cell
+    from src.repositories import source_connections_repo
+
+    conn = source_connections_repo().get(conn_id)
+    cell = _sharepoint_pipeline_cell(conn, _admin_user())
+    assert cell["last_crawl"]["id"] == run_id
+    assert cell["last_crawl"]["files_done"] == 7
+
+
+def test_last_crawl_degrades_to_none_when_the_repo_raises(tmp_path, monkeypatch, pg_engine):
+    """A status cell degrades; it never 500s the page. Same posture as every
+    other sub-block of this cell."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+    _finished_crawl(conn_id)
+
+    from src.repositories.extraction_runs_pg import ExtractionRunsPgRepository
+
+    def _boom(self, connection_ids, **kwargs):
+        raise RuntimeError("extraction_runs unavailable")
+
+    monkeypatch.setattr(ExtractionRunsPgRepository, "list_latest_for_connections", _boom)
+
+    from app.web.router import _source_pipelines
+
+    cells = _source_pipelines(user=_admin_user())
+    assert cells[conn_id]["file_source"]["last_crawl"] is None
+    # …and the rest of the cell is still there.
+    assert cells[conn_id]["file_source"]["crawl"]["documents"] == 0
+
+
+def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(tmp_path, monkeypatch, pg_engine):
+    """#2595, end to end over HTTP, the way the report was made: `GET
+    /admin/data-sources` as an admin, on a Postgres-backed instance whose
+    SharePoint connection has one finished crawl and NO configured sweep.
+
+    The reporter read this response's HTML directly and found "Never run".
+    The response must now carry the run — inside the inlined
+    `SOURCE_PIPELINES` the card's first paint reads — so the card is right
+    before any poll, and the browser-side ladder (pinned in
+    `tests/test_admin_data_sources_page.py::TestSharePointStateChipLadder`)
+    has the data it needs to say so."""
+    import json
+
+    from fastapi.testclient import TestClient
+
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    monkeypatch.delenv("SCHEDULER_EXTRACTION_SCHEDULE", raising=False)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+    run_id = _finished_crawl(conn_id)
+
+    from app.auth.jwt import create_access_token
+    from app.main import create_app
+
+    client = TestClient(create_app())
+    client.cookies.set("access_token", create_access_token("admin1", "admin1@test.com"))
+    resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+    assert resp.status_code == 200, resp.text
+
+    # `SOURCE_PIPELINES` is inlined as `{{ source_pipelines | tojson }}`; pull
+    # the object back out and assert on the DATA, not on incidental
+    # formatting of the surrounding HTML.
+    marker = "let SOURCE_PIPELINES = "
+    start = resp.text.index(marker) + len(marker)
+    end = resp.text.index("\n", start)
+    pipelines = json.loads(resp.text[start:end].rstrip(";"))
+
+    last_crawl = pipelines[conn_id]["file_source"]["last_crawl"]
+    assert last_crawl is not None, "the page must not serve a finished connection as never run"
+    assert last_crawl["id"] == run_id
+    assert last_crawl["status"] == "done"
+    assert last_crawl["files_done"] == 292_279
+    assert last_crawl["finished_at"]
+
+
+def test_admin_data_sources_page_costs_one_extraction_runs_statement(tmp_path, monkeypatch, pg_engine):
+    """The same bound the `claims` guard above holds, for the table #2595
+    added to the page fold: eight connections must cost ONE statement
+    against `extraction_runs`, never eight."""
+    import sqlalchemy as sa
+    from fastapi.testclient import TestClient
+
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    for i in range(8):
+        cid = _create_sharepoint_connection_named(f"sp-conn-many-{i}", scopes=_TWO_SCOPES)
+        _finished_crawl(cid, files_done=i + 1)
+
+    import src.db_pg as db_pg
+    from app.auth.jwt import create_access_token
+    from app.main import create_app
+
+    client = TestClient(create_app())
+    client.cookies.set("access_token", create_access_token("admin1", "admin1@test.com"))
+
+    statements: list = []
+
+    def _capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = db_pg.get_engine()
+    sa.event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", _capture)
+
+    assert resp.status_code == 200, resp.text
+    run_statements = [s for s in statements if "extraction_runs" in s]
+    assert len(run_statements) == 1, (
+        f"GET /admin/data-sources issued {len(run_statements)} statement(s) against `extraction_runs` "
+        f"for 8 connections — expected exactly 1 batched read: {run_statements[:3]!r}"
+    )
+
+
+# --- #2623 review: the server-rendered seed must not claim a dead crawl is live ---
+
+
+def test_last_crawl_reports_a_quiet_running_row_as_stalled(tmp_path, monkeypatch, pg_engine):
+    """A worker killed outright finalizes nothing, so a row can sit at
+    `running` forever. The card's own poll is gated on
+    `document.visibilityState`, so a background tab never reaches the endpoint
+    that would derive `stalled` — the server-rendered seed has to do it, or
+    the fix for #2595 buys back its own defect with the sign flipped.
+
+    Cheap by construction: the checkpoint-age half of `_derived_outcome`,
+    which needs no extra query at all (see `_crawl_liveness_status`)."""
+    import sqlalchemy as sa
+
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+
+    from src.repositories import extraction_runs_repo
+
+    run_id = extraction_runs_repo().start(connection_id=conn_id, job_id="job-dead")
+    # Drag the checkpoint back well past the stall threshold — the worker died
+    # two hours ago and wrote nothing since.
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as c:
+        c.execute(
+            sa.text("UPDATE extraction_runs SET checkpoint_at = now() - interval '2 hours' WHERE id = :id"),
+            {"id": run_id},
+        )
+
+    from app.web.router import _source_pipelines
+
+    last_crawl = _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
+    assert last_crawl["status"] == "stalled", "a quiet `running` row must not render as live work"
+    # The stored value is never rewritten — the DERIVATION is the reader's job,
+    # and the row keeps saying what it actually says.
+    assert last_crawl["stored_status"] == "running"
+
+
+def test_last_crawl_still_reports_a_fresh_running_row_as_running(tmp_path, monkeypatch, pg_engine):
+    """The other side of the same rule: a run that checkpointed a moment ago
+    is live, and must keep saying so."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+
+    from src.repositories import extraction_runs_repo
+
+    extraction_runs_repo().start(connection_id=conn_id, job_id="job-live")
+
+    from app.web.router import _source_pipelines
+
+    last_crawl = _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
+    assert last_crawl["status"] == "running"
+    assert last_crawl["stored_status"] == "running"
+
+
+def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(tmp_path, monkeypatch, pg_engine):
+    """`_crawl_liveness_status` returns immediately for any row that already
+    ended, so the common case (every connection idle) pays nothing for the
+    derivation — and it never reaches the `jobs` table on ANY path, which is
+    what keeps the page fold at its one batched read."""
+    import sqlalchemy as sa
+    from fastapi.testclient import TestClient
+
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    for i in range(4):
+        cid = _create_sharepoint_connection_named(f"sp-conn-idle-{i}", scopes=_TWO_SCOPES)
+        _finished_crawl(cid, files_done=i + 1)
+
+    import src.db_pg as db_pg
+    from app.auth.jwt import create_access_token
+    from app.main import create_app
+
+    client = TestClient(create_app())
+    client.cookies.set("access_token", create_access_token("admin1", "admin1@test.com"))
+
+    statements: list = []
+
+    def _capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = db_pg.get_engine()
+    sa.event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", _capture)
+
+    assert resp.status_code == 200, resp.text
+    assert len([s for s in statements if "extraction_runs" in s]) == 1
+    job_statements = [s for s in statements if " jobs" in s or "FROM jobs" in s]
+    assert not job_statements, (
+        f"the liveness derivation must never reach the `jobs` table on the page fold: {job_statements[:3]!r}"
+    )

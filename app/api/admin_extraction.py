@@ -1525,6 +1525,13 @@ def cancel_extraction_run(
        now-stale lease token and is a guaranteed no-op against the state
        this call just wrote — the same reclaim-race guard every stale
        worker call already respects.
+    A zombie handler that keeps running past this call is bounded by the
+    connection's run generation, not by this call: the NEXT trigger claims
+    a new one and the zombie raises ``CrawlSuperseded`` at its next
+    checkpoint (``connectors.sharepoint.crawler.claim_run_generation`` —
+    issue #2333). Until such a trigger arrives it is the cooperative flag
+    set in step 1 that stops it, exactly as for an ordinary stop.
+
     3. The ``extraction_runs`` row is closed HERE, immediately, as
        ``interrupted`` with ``interrupted_reason: "cancelled"`` — never
        waiting on the crawl to notice, because a genuinely stuck loop might
@@ -1569,7 +1576,10 @@ def cancel_extraction_run(
 
     from connectors.sharepoint.crawler import request_stop
 
-    stop_requested_at = request_stop(connection_id) if connection_id else None
+    # Aimed at the job that OWNS the run being cancelled — the exact
+    # identity the flag has to name so that this connection's NEXT,
+    # unrelated trigger clears it instead of inheriting it.
+    stop_requested_at = request_stop(connection_id, job_id=str(job_id) if job_id else None) if connection_id else None
 
     job_cancelled = False
     if job_id:
@@ -2008,6 +2018,41 @@ def extraction_status(
     }
 
 
+def _crawl_trigger_job_id_for_stop(connection_id: str) -> Optional[str]:
+    """The id of this connection's in-flight (``queued`` or ``running``)
+    ``corpus-extraction`` job, or ``None`` when there is none.
+
+    This is the identity a Stop request is AIMED at
+    (``connectors.sharepoint.crawler.request_stop``'s ``job_id`` ->
+    ``config.extraction.stop_job_id``): it is what lets the run that job
+    eventually becomes tell "this flag is mine" apart from "this flag is
+    leftover from an earlier run", WITHOUT comparing two wall clocks
+    written by two different roles (issue #2333 finding 3).
+
+    Deliberately the index-backed exact-key lookup
+    (``list_by_idempotency_prefix``) rather than :func:`_crawl_job_in_
+    flight`'s ``list(kind=…, status=…, limit=200)`` scan, for the same
+    reason ``crawler._shard_children_still_live`` uses it: a fleet busy
+    enough to have 200+ other connections' extraction jobs in the same
+    status would make that scan miss THIS connection's own job, and a miss
+    here silently un-aims the operator's stop. Best-effort — a repo failure
+    returns ``None`` (an unattributed flag, cleared by the next trigger)
+    rather than failing the Stop request, which still reaches any run
+    already in progress either way.
+    """
+    try:
+        from app.api.admin_sharepoint import _extraction_idempotency_key
+        from src.repositories import jobs_repo
+
+        key = _extraction_idempotency_key(connection_id)
+        for job in jobs_repo().list_by_idempotency_prefix(key, statuses=_CRAWL_JOB_LIVE_STATUSES):
+            if job.get("idempotency_key") == key and job.get("kind") == _CRAWL_JOB_KIND:
+                return str(job["id"])
+    except Exception as exc:  # noqa: BLE001 — best-effort attribution only
+        logger.debug("extraction stop: could not resolve the in-flight crawl job for %s: %s", connection_id, exc)
+    return None
+
+
 @router.post("/connections/{connection_id}/extraction/stop", status_code=202)
 def request_extraction_stop(
     connection_id: str,
@@ -2048,7 +2093,11 @@ def request_extraction_stop(
     _sharepoint_connection_or_404(connection_id)
     from connectors.sharepoint.crawler import request_stop
 
-    stop_requested_at = request_stop(connection_id)
+    # Aimed at whichever `corpus-extraction` job is in flight for this
+    # connection right now, so a stop pressed while that job is still
+    # QUEUED (or still planning a large site) survives that same run's
+    # own start-up clear — see `_crawl_trigger_job_id_for_stop`.
+    stop_requested_at = request_stop(connection_id, job_id=_crawl_trigger_job_id_for_stop(connection_id))
 
     note: Optional[str] = None
     try:
@@ -2105,6 +2154,13 @@ class FactsConfigPatch(BaseModel):
     #: `vertex` — harmless (accepted, stored, resolved, simply unused) on a
     #: connection pinned to (or inheriting) `anthropic`.
     vertex_region: Optional[str] = None
+    #: `cache_user_turn` follows the same PRESENT-in-body convention as
+    #: `transport`/`provider`/`vertex_region`: `true`/`false` sets the
+    #: override, an explicit `null` clears it, omitting it leaves it alone.
+    #: Per-connection because its break-even is — the 1.25x cache write is
+    #: paid per document and the 0.1x read only on a retried one, so it
+    #: pays exactly on a connection whose own retry rate clears 27.8%.
+    cache_user_turn: Optional[bool] = None
 
 
 @router.patch("/connections/{connection_id}/extraction/facts-config")
@@ -2165,7 +2221,9 @@ def patch_extraction_facts_config(
         resolve_effective_provider,
         resolve_provider,
         resolve_retry_mode,
+        _resolve_run_transport,
         resolve_transport,
+        resolve_user_turn_cache,
         resolve_vertex_region,
     )
 
@@ -2186,6 +2244,7 @@ def patch_extraction_facts_config(
             status_code=422,
             detail=f"provider must be one of {sorted(_VALID_PROVIDERS)} or null (to clear the override)",
         )
+    cache_user_turn_given = "cache_user_turn" in body.model_fields_set
     vertex_region_given = "vertex_region" in body.model_fields_set
     if (
         vertex_region_given
@@ -2245,6 +2304,11 @@ def patch_extraction_facts_config(
             facts_cfg.pop("provider", None)
         else:
             facts_cfg["provider"] = body.provider
+    if cache_user_turn_given:
+        if body.cache_user_turn is None:
+            facts_cfg.pop("cache_user_turn", None)
+        else:
+            facts_cfg["cache_user_turn"] = bool(body.cache_user_turn)
     if vertex_region_given:
         if body.vertex_region is None:
             facts_cfg.pop("vertex_region", None)
@@ -2261,6 +2325,23 @@ def patch_extraction_facts_config(
     provider_value, provider_source = resolve_provider(updated)
     effective_provider, effective_provider_source = resolve_effective_provider(updated)
     vertex_region_value, vertex_region_source = resolve_vertex_region(updated)
+    # Resolved with the retry mode AND transport this same call just
+    # settled: the breakpoint is arithmetic-disabled under `retry_mode:
+    # off` and inert on the batch transport, so the response must not
+    # advertise it as on in either case.
+    #
+    # The EFFECTIVE transport, through the one function that owns the rule
+    # — a vertex-resolved provider has no Batches API and is downgraded to
+    # sync, where the breakpoint does run. Reading the configured value
+    # here would tell an admin with `provider: vertex, transport: batch`
+    # the exact opposite of what their passes do.
+    effective_transport = _resolve_run_transport(
+        connection_id=connection_id,
+        transport=None,
+        connection=updated,
+        effective_provider=effective_provider,
+    )
+    cache_user_turn_value, cache_user_turn_source = resolve_user_turn_cache(mode, updated, effective_transport)
 
     # More than the fallback middleware can say (it sees only path params
     # and the response status, never the body) — the VALUE an admin set or
@@ -2277,6 +2358,9 @@ def patch_extraction_facts_config(
             "transport": body.transport if transport_given else "(untouched)",
             "transport_resolved": transport_value,
             "transport_source": transport_source,
+            "cache_user_turn": body.cache_user_turn if cache_user_turn_given else "(untouched)",
+            "cache_user_turn_resolved": cache_user_turn_value,
+            "cache_user_turn_source": cache_user_turn_source,
             "provider": body.provider if provider_given else "(untouched)",
             "provider_resolved": provider_value,
             "provider_source": provider_source,
@@ -2298,6 +2382,7 @@ def patch_extraction_facts_config(
             "effective_source": effective_provider_source,
         },
         "vertex_region": {"value": vertex_region_value, "source": vertex_region_source},
+        "cache_user_turn": {"value": cache_user_turn_value, "source": cache_user_turn_source},
     }
 
 
@@ -2634,11 +2719,7 @@ def _config_row(
         )
     else:
         editable = False
-        lock_reason = (
-            "deploy-time configuration: the `extraction` section is deliberately not "
-            "admin-writable (it is the section a producer command line lives in), so "
-            "this value is changed in instance.yaml and applied on deploy"
-        )
+        lock_reason = "deploy-time configuration: this value is changed in instance.yaml and applied on deploy"
 
     return {
         "key": ".".join(config_keys) if config_keys else None,

@@ -14,13 +14,56 @@ extension ChatModel {
   /// `adopt()` (or the `FATAL`/`CLI_EXIT` paths) inserted locally survives a
   /// server listing that has not caught up to it yet.
   public func refreshConversations() async {
-    // Final review, finding 3: a listing refused mid-shutdown must never
-    // spawn `agnes chat sessions` — that child can outlive
-    // `TerminationCoordinator`'s `reply(true)`.
+    await trackDirectoryListing { await self.listConversations() }
+  }
+
+  /// Same epoch/merge rationale as `refreshConversations()`.
+  public func refreshAgents() async {
+    await trackDirectoryListing { await self.listAgentRows() }
+  }
+
+  /// Called by `TerminationCoordinator` after `beginTerminating()`: cancels
+  /// every in-flight listing (the CLI client turns that into a signal to the
+  /// child) and waits for each to return. `isTerminating` is already latched,
+  /// so nothing can register a new listing or retry an old one meanwhile.
+  /// Bounded by the child's own SIGINT-to-SIGKILL escalation
+  /// (`AgentRunShutdownEnvelope`) and, above that, by the coordinator's
+  /// deadline.
+  func cancelDirectoryListingsForTermination() async {
+    let listings = Array(directoryListings.values)
+    for listing in listings { listing.cancel() }
+    for listing in listings { await listing.value }
+  }
+
+  /// Runs one listing as a tracked task. Final review, finding 3: a listing
+  /// refused mid-shutdown must never spawn a child that can outlive
+  /// `TerminationCoordinator`'s `reply(true)`. The caller's own cancellation
+  /// (a view going away) is forwarded to the tracked task.
+  private func trackDirectoryListing(_ body: @escaping @MainActor () async -> Void) async {
     guard !isTerminating else { return }
+    let id = UUID()
+    let listing = Task { await body() }
+    directoryListings[id] = listing
+    await withTaskCancellationHandler {
+      await listing.value
+    } onCancel: {
+      listing.cancel()
+    }
+    directoryListings[id] = nil
+  }
+
+  /// True when a listing must stop: termination began or its task was
+  /// cancelled. Checked before every attempt, so the epoch retry can never
+  /// spawn a second child on the way out.
+  private var directoryListingMustStop: Bool {
+    isTerminating || Task.isCancelled
+  }
+
+  private func listConversations() async {
     guard case .success(let executable) = executableLocator() else { return }
     var attempt = 0
     while attempt < 2 {
+      guard !directoryListingMustStop else { return }
       let epoch = directoryEpoch
       do {
         let rows = try await cli.listChatSessions(
@@ -34,6 +77,8 @@ extension ChatModel {
         lastRefreshSucceeded = true
         return
       } catch {
+        // A listing cancelled on the way out is not an error to show.
+        guard !directoryListingMustStop else { return }
         if epoch != directoryEpoch, attempt == 0 {
           attempt += 1
           continue
@@ -63,13 +108,11 @@ extension ChatModel {
       executable: executable, scope: .all, limit: nil, cursor: nil)
   }
 
-  /// Same epoch/merge rationale as `refreshConversations()`.
-  public func refreshAgents() async {
-    // Same guard as `refreshConversations()` above, same reason.
-    guard !isTerminating else { return }
+  private func listAgentRows() async {
     guard case .success(let executable) = executableLocator() else { return }
     var attempt = 0
     while attempt < 2 {
+      guard !directoryListingMustStop else { return }
       let epoch = directoryEpoch
       do {
         let rows = try await cli.listAgents(executable: executable)
@@ -81,6 +124,7 @@ extension ChatModel {
         agentsError = nil
         return
       } catch {
+        guard !directoryListingMustStop else { return }
         if epoch != directoryEpoch, attempt == 0 {
           attempt += 1
           continue
@@ -277,13 +321,37 @@ extension ChatModel {
   }
 
   /// The one explicit clear. It is a user policy decision and is recorded as one.
-  public func continueAnyway() {
-    mutate(conversationKey) { state in
+  ///
+  /// Clearing only this model's flag is not enough: after an uncertain
+  /// `TURN_END` the CLI child keeps its own `uncertain_op_id` and refuses
+  /// every later `send` with `session_uncertain` — only a delivered `cancel`
+  /// clears it there, and "Continue anyway" is precisely the path for when
+  /// that did not happen. A fresh child starts without it, so the same
+  /// session is resumed on a new child first, and the flags are cleared (and
+  /// Send comes back) only once that child is connected. If the restart
+  /// fails the banner stays, so the user can retry or start fresh. The draft
+  /// lives in the per-conversation state, which a resume keeps.
+  public func continueAnyway() async {
+    let key = conversationKey
+    guard state(for: key).executionMayContinue else { return }
+    // A conversation that never reached `SESSION` is still keyed locally
+    // (`new:<UUID>`) and has no session a child could hold uncertainty for.
+    if !key.isEmpty, !key.hasPrefix("new:") {
+      await restartOnFreshChild(conversationID: key)
+      guard conversationKey == key, isConnected else {
+        appendActivity(
+          "Could not reconnect to continue this conversation"
+            + (connectionError.map { ": \($0)" } ?? "."),
+          raw: nil, key: key)
+        return
+      }
+    }
+    mutate(key) { state in
       state.executionMayContinue = false
       state.uncertainOpID = nil
     }
     appendActivity(
-      "You checked on the web and continued this conversation.", raw: nil, key: conversationKey)
+      "You checked on the web and continued this conversation.", raw: nil, key: key)
   }
 
   /// The strictly safe recovery from uncertainty.

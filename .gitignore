@@ -123,6 +123,9 @@ yarn-error.log*
 .yarn/install-state.gz
 .pnp.*
 
+# Vite build output — built in CI and in the Docker image, never committed
+app/web/static/spa/
+
 # Logs
 logs/
 *.log

@@ -9,6 +9,7 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -401,6 +402,13 @@ class TestToolRegistration:
             # Triple-surface with GET /api/glossary/search + `agnes glossary
             # search`.
             "glossary_search",
+            # The metric REGISTRY (`metric_definitions`) — the canonical SQL
+            # and business rules an agent must adapt rather than invent.
+            # Triple-surface with GET /api/metrics + GET /api/metrics/{id} +
+            # `agnes catalog --metrics [--show <id>]`. Foundation-only: both
+            # are plain HTTP self-calls, and the stdio set is closed.
+            "metrics_list",
+            "metric_get",
             # Open semantic-layer contract (Task 12) — read-only search + get
             # over canonical Ossie semantic models, RBAC-filtered on the
             # linked Data Package's grant. Triple-surface with GET
@@ -471,18 +479,18 @@ class TestToolRegistration:
             # Source-agnostic zero-coverage check — which registered tables
             # have NO valid semantic model at all, across every source.
             # Triple-surface with GET /api/admin/semantic-coverage +
-            # `agnes semantic-model coverage tables`.
+            # `agnes admin semantic coverage tables`.
             "admin_semantic_coverage",
             # What each connected source still lacks across all six domains
             # (F4.1), and the tags the report cannot derive. Triple-surface
-            # with /api/admin/semantic-model/coverage* + `agnes semantic-model
+            # with /api/admin/semantic-model/coverage* + `agnes admin semantic
             # coverage[ tag| untag]`.
             "semantic_model_coverage",
             "semantic_model_coverage_tag",
             "semantic_model_coverage_untag",
             # Muting a semantic-layer health check (F4.3) — "I know, it is
             # deliberate". Triple-surface with /api/admin/semantic-layer/mutes*
-            # + `agnes semantic-model mute|unmute|mutes`.
+            # + `agnes admin semantic mute|unmute|mutes`.
             "semantic_mutes_list",
             "mute_semantic_check",
             "unmute_semantic_check",
@@ -518,6 +526,17 @@ class TestToolRegistration:
             "flag_semantic_issue",
             "semantic_feedback_list",
             "semantic_feedback_resolve",
+            # Issue reporting (step 1) — "report a problem" from any surface.
+            # Triple-surface with /api/issues* + /api/admin/issues* + `agnes
+            # issue …` / `agnes admin issue …`.
+            "report_issue",
+            "list_my_issues",
+            "get_issue",
+            "issue_comment",
+            "issue_queue_list",
+            "issue_reply",
+            "issue_resolve",
+            "issue_unlink_external",
             # Job management for scheduler — list, get, enqueue tasks.
             # Triple-surface with GET /api/jobs + GET /api/jobs/{job_id} +
             # POST /api/jobs + `agnes admin jobs`.
@@ -548,6 +567,16 @@ class TestToolRegistration:
             # Web chat composer slash-menu catalog (issue #780). Triple-surface
             # with GET /api/chat/skills + `agnes chat skills`.
             "chat_skills",
+            # Desktop/web IA parity (spec 2026-09-15): triple-surface siblings
+            # of GET /api/chat/suggestions, GET /api/me and GET|POST|DELETE
+            # /api/library* (`agnes chat suggestions`, `agnes whoami`,
+            # `agnes library list|show|add|remove`).
+            "chat_suggestions",
+            "whoami",
+            "library_list",
+            "library_show",
+            "library_add",
+            "library_remove",
             # Chat composer "+" upload (#966) — upload a file into the chat
             # workspace without leaving the conversation. Triple-surface with
             # POST /api/chat/uploads + `agnes chat upload`. The server-hosted
@@ -587,10 +616,28 @@ class TestToolRegistration:
             # /api/v1/agents/{slug}/responses + `agnes agent list`/`ask`.
             "agent_list",
             "agent_ask",
+            # Non-admin owner-scoped read of a background `agent_response`
+            # job's status/result — the counterpart to `admin_job_get` for a
+            # caller who is not an admin. Mirrors GET /api/v1/jobs/{job_id}.
+            "agent_job_get",
+            "agent_builder_propose",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +
             # `agnes agent usage`.
             "agent_usage",
+            # Agent run history (agent-operations-surface design, wave 1).
+            # Triple-surface with GET /api/v1/agents/{slug}/runs and
+            # `agnes agent runs`/`agent run`. The acknowledge write has no
+            # tool by design — see _AGENT_RUN_ACK_REASON in
+            # tests/test_documentation_api_triple_surface.py.
+            "agent_runs",
+            "agent_run_get",
+            "agent_attention",
+            # External outcomes (autonomous-coding-agents design §G) — the
+            # retrospective loop's write. Triple-surface with POST
+            # /api/v1/agents/{slug}/runs/{run_id}/outcome and
+            # `agnes agent run outcome`.
+            "agent_run_report_outcome",
             # Hosted data apps (data-apps platform plan, Task 11) — list/get
             # for any authenticated user with view access, deploy/logs for
             # app owner or Admin. Triple-surface with /api/data-apps* +
@@ -604,7 +651,7 @@ class TestToolRegistration:
             "data_app_deploy",
             "data_app_logs",
             # "Add artifacts to My Stack" — triple-surface with
-            # /api/stack/artefacts* + `agnes stack artefacts list/add/remove`.
+            # /api/stack/artefacts* + `agnes stack collections list/add/remove`.
             "stack_artefacts_candidates",
             "stack_artefact_add",
             "stack_artefact_remove",
@@ -620,6 +667,10 @@ class TestToolRegistration:
             # on a managed/linked app. Triple-surface with PATCH
             # /api/data-apps/{slug} + `agnes app set-description`.
             "data_app_set_description",
+            # The create path linked apps never had (#2345): catalogue an
+            # externally hosted app as a grantable `linked` row. Triple-surface
+            # with POST /api/data-apps (repo_mode='linked') + `agnes app link`.
+            "data_app_link",
             # Owner-scoped sharing + data-identity for the `data_app` resource
             # type (TCRD-291). Triple-surface with GET/PUT
             # /api/sharing/data_app/{slug} + GET /api/sharing/groups +
@@ -628,6 +679,17 @@ class TestToolRegistration:
             "data_app_share_get",
             "data_app_share",
             "data_app_set_data_identity",
+            # Declared data package(s) a linked app is built on (issue #2554)
+            # — triple-surface with PATCH /api/data-apps/{slug} and
+            # `agnes app set-data-packages`.
+            "data_app_set_data_package_ids",
+            # App-owned tables (data-apps write-back path, task C) — triple-
+            # surface with /api/data-apps/{slug}/tables* + `agnes app tables
+            # list/show/declare/append/delete` (show has no MCP tool).
+            "data_app_tables_list",
+            "data_app_table_declare",
+            "data_app_table_append",
+            "data_app_table_delete",
             # Wave 3C in-chat preview loop (Task 4/5) — chat-surface-only
             # render directives for the split-pane preview iframe (spec
             # §7/§9): no REST/CLI analogue. `agnes_data_app_preview`'s
@@ -637,6 +699,68 @@ class TestToolRegistration:
             "agnes_data_app_refresh",
             "agnes_data_app_close",
             "agnes_data_app_credentials",
+            # Artifacts (spec 2026-09-15, plan Task 10) — self-contained
+            # HTML/Markdown documents at a stable reader-host link.
+            # Triple-surface with /api/artifacts* + /api/design-systems* +
+            # `agnes artifact …` / `agnes design-system …` (Task 9).
+            "artifact_create",
+            "artifact_update",
+            "artifact_get",
+            "artifact_list",
+            "artifact_tag",
+            "artifact_set_summary",
+            "artifact_suggest_summary",
+            "artifact_versions",
+            "artifact_diff",
+            "artifact_comments",
+            "artifact_comment",
+            "artifact_share",
+            "artifact_data",
+            "artifact_refresh",
+            "artifact_data_settings",
+            "artifact_reads",
+            "artifact_webhook_add",
+            "artifact_webhook_test",
+            "design_system_list",
+            "design_system_get",
+            "admin_artifacts_gc",
+            "admin_artifacts_audience",
+            "artifact_code_review",
+            "admin_artifacts_code_review",
+            # Wave 3 item 3: every Artifacts web-UI action on MCP too.
+            "artifact_settings",
+            "artifact_share_get",
+            "artifact_unshare",
+            "artifact_password",
+            "artifact_rotate_link",
+            "artifact_trash",
+            "artifact_restore",
+            "artifact_purge",
+            "artifact_version_delete",
+            "artifact_pin_head",
+            "artifact_comment_reply",
+            "artifact_comment_get",
+            "artifact_comment_status",
+            "artifact_comment_delete",
+            "artifact_webhook_list",
+            "artifact_webhook_remove",
+            "artifact_tag_list",
+            "design_system_create",
+            "design_system_version_add",
+            "design_system_fork",
+            "design_system_delete",
+            "design_system_import_examples",
+            "admin_artifacts_usage",
+            "admin_artifacts_transfer",
+            "artifact_webhook_test_url",
+            "artifact_watch_channel_add",
+            "artifact_watch_channel_list",
+            "artifact_watch_channel_update",
+            "artifact_watch_channel_remove",
+            "artifact_watch_channel_test",
+            "artifact_watch_add",
+            "artifact_watch_list",
+            "artifact_watch_remove",
         }
 
     def test_no_client_only_tools(self):
@@ -810,7 +934,12 @@ class TestEffectiveAccessTool:
         assert result["table_id"] == "orders"
         assert result["policy"]["reason"] == "empty_slice"
 
-    def test_unknown_table_raises_structured_not_found_with_hint(self):
+    def test_unknown_table_returns_a_not_granted_answer_not_an_error(self):
+        """A table absent from the caller's effective-access list — wrong id,
+        or a real table the caller cannot access — is a legitimate answer
+        ("you have no access"), not a tool failure (live incident,
+        2026-09-09: a caller asking about an ungranted table got a raw
+        'Error executing tool' card instead of a plain no)."""
         mod = _import_mod()
 
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
@@ -818,8 +947,57 @@ class TestEffectiveAccessTool:
             MC.return_value.__aenter__.return_value.get = AsyncMock(
                 return_value=_mock_resp(_effective_access_payload())
             )
-            with pytest.raises(ValueError, match="catalog"):
-                _run(mod.effective_access(table="does-not-exist"))
+            result = _run(mod.effective_access(table="does-not-exist"))
+
+        assert result["table_id"] == "does-not-exist"
+        assert result["granted"] is False
+        assert "catalog" in result["note"]
+
+    def test_unknown_table_note_does_not_reveal_existence(self):
+        """The same not-granted answer must come back whether the table is
+        registered-but-ungranted or does not exist at all — the note may
+        not vary by that distinction, or the tool becomes an existence
+        oracle for tables the caller cannot otherwise learn about."""
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(
+                return_value=_mock_resp(_effective_access_payload())
+            )
+            registered_but_ungranted = _run(mod.effective_access(table="bi_chargeability"))
+            never_registered = _run(mod.effective_access(table="totally-made-up"))
+
+        assert registered_but_ungranted["granted"] is False
+        assert never_registered["granted"] is False
+        # Same shape, same wording template — only the echoed table id differs.
+        assert registered_but_ungranted["note"].replace("bi_chargeability", "X") == never_registered["note"].replace(
+            "totally-made-up", "X"
+        )
+
+    def test_catalog_lookup_failure_surfaces_the_failure_not_a_false_negative(self):
+        """A direct id miss falls through to a `/api/v2/catalog` call to try
+        resolving `table` as a human name. If THAT call itself fails (a
+        transient REST error, not "no such table"), the tool must raise —
+        never answer `granted: false`, which would tell the caller a
+        definitive "you do not have access" for something this tool never
+        actually managed to check."""
+        import httpx
+
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            effective_access_resp = _mock_resp(_effective_access_payload())
+            catalog_failure_resp = _mock_resp({}, status=500)
+            catalog_failure_resp.text = "internal error"
+            catalog_failure_resp.reason_phrase = "Internal Server Error"
+            catalog_failure_resp.request = httpx.Request("GET", "http://server/api/v2/catalog")
+            MC.return_value.__aenter__.return_value.get = AsyncMock(
+                side_effect=[effective_access_resp, catalog_failure_resp]
+            )
+            with pytest.raises(httpx.HTTPStatusError, match="internal error"):
+                _run(mod.effective_access(table="bi_chargeability"))
 
 
 # ── stack tools (issue #621) ──────────────────────────────────────────────────────
@@ -1197,14 +1375,14 @@ class TestMarketplaceLifecycleTools:
 
 
 class TestServerInfoTool:
-    def test_returns_health_and_email(self):
+    def test_returns_health_and_admin_flag(self):
         mod = _import_mod()
 
         def _side(url, **kw):
             if "/api/health" in url:
                 return _mock_resp({"status": "ok"})
-            if "/api/me" in url:
-                return _mock_resp({"email": "analyst@test.com"})
+            if "/api/me/effective-access" in url:
+                return _mock_resp({"is_admin": True, "items": [], "tables": []})
             return _mock_resp({})
 
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
@@ -1214,7 +1392,61 @@ class TestServerInfoTool:
 
         assert result["authenticated"] is True
         assert result["health"] == {"status": "ok"}
-        assert result["user_email"] == "analyst@test.com"
+        assert result["is_admin"] is True
+
+    def test_an_unreadable_authority_check_omits_the_flag_rather_than_denying(self):
+        """Absent, never ``False``. A caller reasoning about its own authority
+        must be able to tell "could not read it" from "you are not an admin";
+        collapsing the two is how the prompt bug this guards against started.
+        """
+        mod = _import_mod()
+
+        def _side(url, **kw):
+            if "/api/health" in url:
+                return _mock_resp({"status": "ok"})
+            raise ConnectionError("refused")
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(side_effect=_side)
+            result = _run(mod.server_info())
+
+        assert "is_admin" not in result
+
+    def test_every_path_it_reads_is_one_the_app_actually_serves(self, shared_app):
+        """The regression this class missed for its whole life.
+
+        Both transports read ``/api/me`` for the caller's email — a path the
+        app does not serve, so the advertised ``user_email`` was never
+        populated in production while this file's mocked-transport tests
+        passed. Mocking the transport cannot catch that, so assert the URLs
+        against the app's own route table instead.
+        """
+        import ast
+        import re
+
+        served = {getattr(r, "path", "") for r in shared_app.routes} - {""}
+
+        def _paths_read_by_server_info(module_path: str) -> list[str]:
+            """Every ``/api/...`` literal in ``server_info``'s executable body.
+
+            Parsed rather than grepped, and with the docstring dropped: this
+            function's own docstring names ``/api/me`` as the path that used
+            to be read, which a text scan would pick up as a live call.
+            """
+            tree = ast.parse(Path(module_path).read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef) and node.name == "server_info":
+                    body = node.body[1:] if ast.get_docstring(node) else node.body
+                    src = "\n".join(ast.unparse(stmt) for stmt in body)
+                    return re.findall(r"/api/[a-z0-9\-/_]+", src)
+            raise AssertionError(f"no server_info in {module_path}")
+
+        for module_path in ("app/api/mcp/foundation_tools.py", "cli/mcp/server.py"):
+            paths = _paths_read_by_server_info(module_path)
+            assert paths, f"extracted no paths from {module_path} — the guard would pass vacuously"
+            for path in paths:
+                assert path in served, f"{module_path}'s server_info reads {path}, which no route serves"
 
     def test_health_unreachable_doesnt_crash(self):
         mod = _import_mod()
@@ -1277,6 +1509,280 @@ class TestActivityTool:
 
         params = get_mock.call_args.kwargs["params"]
         assert set(params) == {"since_minutes", "limit"}
+
+    def test_forwards_cursor_when_both_parts_present(self):
+        """The endpoint requires cursor_ts AND cursor_id together
+        (app/api/activity.py:105) — the tool must forward both or neither."""
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            get_mock = AsyncMock(return_value=_mock_resp({"rows": [], "next_cursor": None}))
+            MC.return_value.__aenter__.return_value.get = get_mock
+            _run(mod.activity(cursor_ts="2026-09-09T10:00:00+00:00", cursor_id="abc-123"))
+
+        params = get_mock.call_args.kwargs["params"]
+        assert params["cursor_ts"] == "2026-09-09T10:00:00+00:00"
+        assert params["cursor_id"] == "abc-123"
+
+    def test_half_cursor_cursor_id_missing_raises(self):
+        """A partial cursor (only cursor_ts) used to be silently dropped —
+        the tool forwarded neither half and the caller got an unlabeled
+        page-one restart with no signal anything was wrong (PR #2400
+        review, Finding A). It must raise instead, naming the missing half,
+        and never reach the server."""
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            get_mock = AsyncMock(return_value=_mock_resp({"rows": [], "next_cursor": None}))
+            MC.return_value.__aenter__.return_value.get = get_mock
+            with pytest.raises(ValueError, match="cursor_id"):
+                _run(mod.activity(cursor_ts="2026-09-09T10:00:00+00:00"))
+            get_mock.assert_not_called()
+
+    def test_half_cursor_cursor_ts_missing_raises(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            get_mock = AsyncMock(return_value=_mock_resp({"rows": [], "next_cursor": None}))
+            MC.return_value.__aenter__.return_value.get = get_mock
+            with pytest.raises(ValueError, match="cursor_ts"):
+                _run(mod.activity(cursor_id="abc-123"))
+            get_mock.assert_not_called()
+
+    def test_standalone_since_ts_without_cursor_raises(self):
+        """since_ts is continuation-only (PR #2400 review round 2, Finding
+        A) — setting it on a fresh (uncursored) read must raise locally,
+        never silently reach the server as an unbounded read, and never
+        reach the server at all."""
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            get_mock = AsyncMock(return_value=_mock_resp({"rows": [], "next_cursor": None}))
+            MC.return_value.__aenter__.return_value.get = get_mock
+            with pytest.raises(ValueError, match="since_ts"):
+                _run(mod.activity(since_ts="2026-09-09T09:00:00+00:00"))
+            get_mock.assert_not_called()
+
+    def test_forwards_since_ts_alongside_full_cursor(self):
+        """since_ts pins the pagination floor a prior page computed
+        (PR #2400 review, Finding B) — forwarded verbatim when present."""
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            get_mock = AsyncMock(return_value=_mock_resp({"rows": [], "next_cursor": None}))
+            MC.return_value.__aenter__.return_value.get = get_mock
+            _run(
+                mod.activity(
+                    cursor_ts="2026-09-09T10:00:00+00:00",
+                    cursor_id="abc-123",
+                    since_ts="2026-09-09T09:00:00+00:00",
+                )
+            )
+
+        params = get_mock.call_args.kwargs["params"]
+        assert params["since_ts"] == "2026-09-09T09:00:00+00:00"
+
+    def test_whitespace_only_cursor_id_is_forwarded_and_the_servers_400_propagates(self):
+        """`bool(cursor_id)` only catches an EXACTLY-empty cursor_id — a
+        whitespace-only one ("   ") is truthy in Python, so it passes the
+        tool's own `bool(cursor_ts) != bool(cursor_id)` check and gets
+        forwarded like any real id (PR #2400 follow-up: verified, not
+        assumed, that this layer cannot silently reproduce the row-loss
+        defect). The server's own guard (app/api/activity.py) is what
+        actually rejects it — this tool has no local check for it — and
+        that 400 must surface here as a loud error, never a silently
+        accepted page."""
+        import httpx
+
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            resp = _mock_resp({"detail": "cursor_id must not be empty or whitespace-only."}, status=400)
+            resp.text = "cursor_id must not be empty or whitespace-only."
+            resp.reason_phrase = "Bad Request"
+            resp.request = httpx.Request("GET", "http://server/api/admin/activity")
+            get_mock = AsyncMock(return_value=resp)
+            MC.return_value.__aenter__.return_value.get = get_mock
+
+            with pytest.raises(httpx.HTTPStatusError, match="cursor_id"):
+                _run(mod.activity(cursor_ts="2026-09-09T10:00:00+00:00", cursor_id="   "))
+
+        # It really was forwarded, not silently dropped — confirms the
+        # server-side guard is the layer actually doing the rejecting.
+        params = get_mock.call_args.kwargs["params"]
+        assert params["cursor_id"] == "   "
+
+    def test_over_cap_since_minutes_is_clamped_and_disclosed(self):
+        """A caller can ask for a window past the server's cap (`le=43200`,
+        app/api/activity.py:82) — clamp locally and disclose the clamp in
+        the response, instead of forwarding the raw value and surfacing the
+        server's 422 validation dump as a tool error (live incident,
+        2026-09-09: three retries with since_minutes=525600 — one year —
+        each one a raw error, no hint at the actual limit)."""
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            get_mock = AsyncMock(return_value=_mock_resp({"rows": [], "next_cursor": None}))
+            MC.return_value.__aenter__.return_value.get = get_mock
+            result = _run(mod.activity(since_minutes=525600))
+
+        params = get_mock.call_args.kwargs["params"]
+        assert params["since_minutes"] == 43200
+        assert result["since_minutes_clamped"] == {"requested": 525600, "used": 43200}
+
+    def test_within_cap_since_minutes_is_forwarded_unchanged(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            get_mock = AsyncMock(return_value=_mock_resp({"rows": [], "next_cursor": None}))
+            MC.return_value.__aenter__.return_value.get = get_mock
+            result = _run(mod.activity(since_minutes=1440))
+
+        params = get_mock.call_args.kwargs["params"]
+        assert params["since_minutes"] == 1440
+        assert "since_minutes_clamped" not in result
+
+    def test_exactly_at_cap_is_not_clamped(self):
+        """The boundary itself (`le=43200`) is valid — clamping it would be
+        a no-op that still (wrongly) claimed a clamp happened."""
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            get_mock = AsyncMock(return_value=_mock_resp({"rows": [], "next_cursor": None}))
+            MC.return_value.__aenter__.return_value.get = get_mock
+            result = _run(mod.activity(since_minutes=43200))
+
+        params = get_mock.call_args.kwargs["params"]
+        assert params["since_minutes"] == 43200
+        assert "since_minutes_clamped" not in result
+
+
+# ── admin_source_connections_list tool (issue #731 / live incident 2026-09-09) ──
+
+
+class TestAdminSourceConnectionsListTool:
+    def test_non_admin_gets_a_clean_admin_required_answer_not_an_error(self):
+        """Two different non-admin callers hit this tool today and got a
+        raw ``403 Forbidden — Admin access required`` tool-execution error.
+        A non-admin caller cannot be filtered out of the static MCP tool
+        list (registered once at server startup, not per-caller), so the
+        tool itself must answer cleanly instead."""
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            resp = _mock_resp({"detail": "Admin access required"}, status=403)
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=resp)
+            result = _run(mod.admin_source_connections_list())
+
+        assert result["connections"] == []
+        assert result["admin_required"] is True
+        assert "admin" in result["note"].lower()
+
+    def test_paused_elevation_names_the_real_reason(self):
+        """An admin who has paused their own elevation is not the same case
+        as a non-admin caller — the answer must say so, not claim they lack
+        admin access outright."""
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            resp = _mock_resp({"detail": "admin_elevation_paused"}, status=403)
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=resp)
+            result = _run(mod.admin_source_connections_list())
+
+        assert result["admin_required"] is True
+        assert result["reason"] == "admin_elevation_paused"
+        assert "elevation" in result["note"].lower()
+
+    def test_admin_gets_the_real_list(self):
+        mod = _import_mod()
+        data = [{"id": "conn_1", "source_type": "keboola"}]
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(data))
+            result = _run(mod.admin_source_connections_list())
+
+        assert result == {"connections": data}
+
+    def test_an_unrecognized_403_still_raises(self):
+        """Only the two known admin-gate denials are swallowed into a clean
+        answer — any other 403 detail must still surface as a loud error."""
+        import httpx
+
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            resp = _mock_resp({"detail": "something_else"}, status=403)
+            resp.text = '{"detail": "something_else"}'
+            resp.reason_phrase = "Forbidden"
+            resp.request = httpx.Request("GET", "http://server/api/admin/source-connections")
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=resp)
+
+            with pytest.raises(httpx.HTTPStatusError):
+                _run(mod.admin_source_connections_list())
+
+
+# ── data_apps_list tool (issue live 2026-09-09) ──────────────────────────────
+
+
+class TestDataAppsListTool:
+    def test_disabled_feature_gets_a_clean_answer_not_an_error(self):
+        """Listed even when ``data_apps.enabled`` is off (same static
+        registration constraint as the admin tool above) — a caller hit
+        this today and got a raw ``404 — data_apps_disabled`` tool error."""
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            resp = _mock_resp({"detail": "data_apps_disabled"}, status=404)
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=resp)
+            result = _run(mod.data_apps_list())
+
+        assert result == {
+            "error": "data_apps_disabled",
+            "message": "Data apps are disabled on this instance.",
+        }
+
+    def test_enabled_returns_the_real_list(self):
+        mod = _import_mod()
+        data = [{"slug": "app1", "kind": "hosted"}]
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(data))
+            result = _run(mod.data_apps_list())
+
+        assert result == data
+
+    def test_an_unrelated_404_still_raises(self):
+        """Only the specific ``data_apps_disabled`` 404 is swallowed into a
+        clean answer — any other 404 must still surface as a loud error."""
+        import httpx
+
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            resp = _mock_resp({"detail": "not_found"}, status=404)
+            resp.text = '{"detail": "not_found"}'
+            resp.reason_phrase = "Not Found"
+            resp.request = httpx.Request("GET", "http://server/api/data-apps")
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=resp)
+
+            with pytest.raises(httpx.HTTPStatusError):
+                _run(mod.data_apps_list())
 
 
 # ── my_secret_test tool ──────────────────────────────────────────────────────
@@ -1503,3 +2009,321 @@ class TestSearchCompaction:
         texts = [block.text for block in content if getattr(block, "type", "") == "text"]
         assert texts, "knowledge_search produced no text content block"
         assert sum(len(t) for t in texts) <= DEFAULT_SEARCH_MAX_CHARS
+
+
+# ── MCP output-budget sweep (2026-09) ──────────────────────────────────────────
+#
+# `semantic_model_search`, `semantic_model_get`, `skills`, `documentation_api`
+# and `collection_get` measured 66k-480k char single-call results on a
+# production instance — all comfortably over the agent sandbox's real tool
+# output cap even though several already carried an explicit `limit`/`k`.
+# `fact_edges`/`fact_neighbors`/`fact_claims` are covered separately in
+# tests/db_pg/test_facts_mcp_output_budget_pg.py (they call `facts_repo()`
+# directly, not via a self-HTTP-call this module's mocking idiom can intercept).
+
+
+class TestSemanticModelSearchToolBudget:
+    def _get(self, mod, coro_factory, resp_data):
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(resp_data))
+            return _run(coro_factory(mod))
+
+    def test_document_and_document_json_are_never_returned(self):
+        """The root cause behind the measured 467k/480k-char results: the
+        search endpoint's row carries the model's WHOLE Ossie document. A
+        search hit never needs it — `semantic_model_get` is the documented
+        way to read it — so it is stripped before the budget check even
+        runs."""
+        mod = _import_mod()
+        resp = {
+            "query": "revenue",
+            "models": [
+                {
+                    "slug": "retail",
+                    "name": "Retail",
+                    "description": "d",
+                    "document": "y" * 50_000,
+                    "document_json": {"huge": "z" * 50_000},
+                    "source": None,
+                }
+            ],
+            "count": 1,
+            "truncated": False,
+        }
+        out = self._get(mod, lambda m: m.semantic_model_search(query="revenue"), resp)
+        assert out["models"] == [{"slug": "retail", "name": "Retail", "description": "d", "source": None}]
+
+    def test_oversized_match_list_is_compacted_with_disclosure(self):
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+
+        mod = _import_mod()
+        resp = {
+            "query": "revenue",
+            "models": [
+                {"slug": f"m{i}", "name": f"Model {i}", "description": "d" * 3_000, "source": None} for i in range(30)
+            ],
+            "count": 30,
+            "truncated": False,
+        }
+        out = self._get(mod, lambda m: m.semantic_model_search(query="revenue"), resp)
+        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
+        assert out["truncated"] is True
+        assert "semantic_model_get" in out["truncated_note"]
+        assert "models" in out and isinstance(out["models"], list)
+
+    def test_small_result_passes_through_besides_the_strip(self):
+        mod = _import_mod()
+        resp = {
+            "query": "x",
+            "models": [{"slug": "a", "name": "A", "description": "d", "document": "full", "document_json": {}}],
+            "count": 1,
+            "truncated": False,
+        }
+        out = self._get(mod, lambda m: m.semantic_model_search(query="x"), resp)
+        assert out["models"][0] == {"slug": "a", "name": "A", "description": "d"}
+        assert "truncated" not in out or out.get("truncated") is False
+
+
+class TestSemanticModelGetPagination:
+    def test_small_document_returned_whole_with_paging_metadata(self):
+        mod = _import_mod()
+        doc = "version: '0.2.0.dev0'\nsemantic_model: []\n"
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            resp = _mock_resp(doc)
+            resp.text = doc
+            resp.content = doc.encode()
+            resp.headers = {}
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=resp)
+            out = _run(mod.semantic_model_get(slug="retail"))
+        assert out["document"] == doc
+        assert out["truncated"] is False
+        assert out["next_offset"] is None
+        assert out["total_chars"] == len(doc)
+
+    def test_large_document_is_paged_and_chains_to_the_end(self):
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS
+
+        mod = _import_mod()
+        doc = "x" * (DEFAULT_SEARCH_MAX_CHARS * 2 + 500)
+
+        def _call(offset):
+            with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+                tv.get.return_value = "tok"
+                resp = _mock_resp(doc)
+                resp.text = doc
+                resp.content = doc.encode()
+                resp.headers = {}
+                MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=resp)
+                return _run(mod.semantic_model_get(slug="retail", offset=offset))
+
+        from src.mcp_tooling import wire_size
+
+        page1 = _call(0)
+        assert page1["truncated"] is True
+        # Slightly under the raw budget — room is left for the wrapper
+        # (content_hash, slug, truncated_note), verified via the actual
+        # wire size rather than an exact raw-length match.
+        assert wire_size(page1) <= DEFAULT_SEARCH_MAX_CHARS
+        assert len(page1["document"]) > DEFAULT_SEARCH_MAX_CHARS * 0.9
+        assert "offset=" in page1["truncated_note"]
+
+        pages = [page1]
+        offset = page1["next_offset"]
+        while offset is not None:
+            p = _call(offset)
+            pages.append(p)
+            offset = p["next_offset"]
+        assert "".join(p["document"] for p in pages) == doc
+        # content_hash is always of the FULL document, not whatever page was returned.
+        assert len({p["content_hash"] for p in pages}) == 1
+
+
+class TestSkillsToolBudget:
+    def _get(self, mod, resp_data):
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(resp_data))
+            return _run(mod.skills())
+
+    def test_oversized_skill_bodies_are_shortened_with_disclosure(self):
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+
+        mod = _import_mod()
+        resp = {
+            "skills": [
+                {
+                    "marketplace_id": "mkt",
+                    "plugin_name": f"plugin-{i}",
+                    "skill_name": f"skill-{i}",
+                    "name": f"Skill {i}",
+                    "description": "short",
+                    "invocation": None,
+                    "body": ("Do the thing. " * 400),
+                }
+                for i in range(15)
+            ]
+        }
+        out = self._get(mod, resp)
+        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
+        assert out["truncated"] is True
+        assert "AGNES_MCP_SEARCH_MAX_CHARS" in out["truncated_note"]
+
+    def test_small_result_passes_through_unchanged(self):
+        mod = _import_mod()
+        resp = {"skills": [{"marketplace_id": "m", "plugin_name": "p", "skill_name": "s", "name": "S", "body": "hi"}]}
+        assert self._get(mod, resp) == resp
+
+
+class TestDocumentationApiPagination:
+    def test_short_doc_returned_whole(self):
+        mod = _import_mod()
+        out = _run(mod.documentation_api())
+        assert isinstance(out, dict)
+        assert "content" in out and "total_chars" in out and "truncated" in out
+
+    def test_real_guide_is_paged_under_budget(self):
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+
+        mod = _import_mod()
+        out = _run(mod.documentation_api())
+        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
+        if out["truncated"]:
+            assert out["next_offset"] is not None
+            assert "offset=" in out["truncated_note"]
+
+            second = _run(mod.documentation_api(offset=out["next_offset"]))
+            assert second["offset"] == out["next_offset"]
+
+
+class TestCollectionGetBudget:
+    def _get(self, mod, detail, files_page):
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(
+                side_effect=[_mock_resp(detail), _mock_resp(files_page)]
+            )
+            return _run(mod.collection_get(collection_id="col_1"))
+
+    def test_long_processing_detail_errors_are_shortened_with_disclosure(self):
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+
+        mod = _import_mod()
+        detail = {"id": "col_1", "slug": "col-1", "name": "Col", "description": "d"}
+        files = [
+            {
+                "file_id": f"cf_{i}",
+                "corpus_id": "col_1",
+                "filename": f"f{i}.pdf",
+                "sha256": "x",
+                "file_type": "pdf",
+                "size_bytes": 10,
+                "processing_status": "rejected",
+                "processing_detail": ("error: could not parse the document. " * 200),
+                "created_at": None,
+            }
+            for i in range(100)
+        ]
+        files_page = {"files": files, "total": 100, "limit": 25, "offset": 0}
+        out = self._get(mod, detail, files_page)
+        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
+        assert out["truncated"] is True
+        assert "files" in out and isinstance(out["files"], list)
+
+    def test_small_page_passes_through_unchanged_besides_pagination_fields(self):
+        mod = _import_mod()
+        detail = {"id": "col_1", "slug": "col-1", "name": "Col", "description": "d"}
+        files_page = {
+            "files": [
+                {
+                    "file_id": "cf_1",
+                    "corpus_id": "col_1",
+                    "filename": "f.pdf",
+                    "sha256": "x",
+                    "file_type": "pdf",
+                    "size_bytes": 10,
+                    "processing_status": "ready",
+                    "processing_detail": None,
+                    "created_at": None,
+                }
+            ],
+            "total": 1,
+            "limit": 25,
+            "offset": 0,
+        }
+        out = self._get(mod, detail, files_page)
+        assert "truncated" not in out or out.get("truncated") is False
+        assert out["files_total"] == 1
+
+    def _files(self, n: int) -> list[dict]:
+        return [
+            {
+                "file_id": f"cf_{i}",
+                "corpus_id": "col_1",
+                "filename": f"f{i}.pdf",
+                "sha256": "x",
+                "file_type": "pdf",
+                "size_bytes": 10,
+                "processing_status": "rejected",
+                "processing_detail": ("error: could not parse the document. " * 200),
+                "created_at": None,
+            }
+            for i in range(n)
+        ]
+
+    def test_dropped_files_expose_a_continuation_offset_past_what_was_kept(self):
+        """The compacted page keeps a PREFIX of the requested files —
+        retrying the SAME offset with a smaller `limit` (the previous
+        wording) would return exactly the files already seen, a loop with
+        no exit (Devin review on #2426). The continuation must skip past
+        what was actually kept, and this is true even though the server's
+        own `files_truncated` (computed before compaction, on the full
+        100-file page) reads False — the last page can still be compacted."""
+        mod = _import_mod()
+        detail = {"id": "col_1", "slug": "col-1", "name": "Col", "description": "d"}
+        files_page = {"files": self._files(100), "total": 100, "limit": 100, "offset": 0}
+        out = self._get(mod, detail, files_page)
+        kept = len(out["files"])
+        assert 0 < kept < 100
+        assert out["files_truncated"] is False
+        assert out["files_next_offset"] == kept
+        assert "same offset" not in out["truncated_note"]
+
+    def test_continuation_offset_accounts_for_server_truncation_too(self):
+        """Mid-collection page: both more files beyond the server page AND
+        this page itself compacted. `files_next_offset` must reflect the
+        actual kept count relative to the REAL (server-clamped) offset, not
+        just the requested one."""
+        mod = _import_mod()
+        detail = {"id": "col_1", "slug": "col-1", "name": "Col", "description": "d"}
+        files_page = {"files": self._files(100), "total": 500, "limit": 100, "offset": 200}
+        out = self._get(mod, detail, files_page)
+        kept = len(out["files"])
+        assert 0 < kept < 100
+        assert out["files_truncated"] is True
+        assert out["files_next_offset"] == 200 + kept
+
+    def test_next_offset_is_none_once_nothing_remains(self):
+        mod = _import_mod()
+        detail = {"id": "col_1", "slug": "col-1", "name": "Col", "description": "d"}
+        files_page = {
+            "files": [
+                {
+                    "file_id": "cf_1",
+                    "corpus_id": "col_1",
+                    "filename": "f.pdf",
+                    "sha256": "x",
+                    "file_type": "pdf",
+                    "size_bytes": 10,
+                    "processing_status": "ready",
+                    "processing_detail": None,
+                    "created_at": None,
+                }
+            ],
+            "total": 1,
+            "limit": 25,
+            "offset": 0,
+        }
+        out = self._get(mod, detail, files_page)
+        assert out["files_next_offset"] is None

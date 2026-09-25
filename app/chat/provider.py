@@ -116,6 +116,11 @@ class SandboxProvider(Protocol):
         workdir: Path,
         env: dict[str, str],
         argv: list[str],
+        # Agent execution profile's template name. ChatManager passes it only
+        # when a profile set one, so an implementation may omit the keyword;
+        # the docker provider maps it through ``chat.docker_images``, the
+        # kai engine provider ignores it (the engine gets it via its JWT).
+        sandbox_template: str | None = None,
     ) -> SandboxHandle: ...
 
     async def pause(self, handle: SandboxHandle) -> None:
@@ -138,4 +143,20 @@ class SandboxProvider(Protocol):
 
     async def destroy(self, *, sandbox_id: str) -> None:
         """Delete a paused sandbox without resuming it. Used by the paused-TTL reaper."""
+        ...
+
+    #: Whether this provider can usefully pre-warm AT ALL right now. Read
+    #: before any pre-warm is scheduled, so a provider that would only no-op
+    #: is never reported — or audited — as having started one.
+    can_prepare: bool
+
+    async def prepare(self, *, chat_id: str, user_email: str) -> bool:
+        """Build this chat's sandbox NOW, before a turn asks for one.
+
+        Speculative and optional: a provider that cannot usefully pre-warm
+        answers ``False`` and nothing else changes. The caller is the composer
+        getting focus, so nobody is waiting on the result — an implementation
+        must never raise, and must be safe to call repeatedly and to have its
+        work go unused (the user may close the tab without typing).
+        """
         ...

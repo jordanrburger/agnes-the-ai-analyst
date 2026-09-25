@@ -37,11 +37,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import json
 import logging
 import os
 import random
+import time
 import uuid
+import re
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlsplit
 
@@ -55,7 +59,10 @@ from app.api.broker_agent_policy import (
     check_budget,
     check_model,
     check_model_value,
+    check_run_budget,
     parse_usage,
+    parse_usage_from_edges,
+    run_budget_state,
     usage_accumulator,
 )
 from app.api.broker_vertex import (
@@ -68,10 +75,17 @@ from app.api.broker_vertex import (
     vertex_upstream_base,
 )
 from app.auth.access import is_user_admin, mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
-from app.chat.turn_usage import add_turn_usage
+from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
+from app.chat.turn_usage import add_turn_timing, add_turn_usage
+from src.observability import content_policy as _content_policy
 from src.observability import otel as _otel
+from src.observability.llm_context import LlmCallContext
+from src.observability.llm_record import LlmCallRecord, build_record
+from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_logs_response, scrub_logs, scrub_traces
 from src.agent_scope_intersection import agent_is_passthrough
+from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
     agents_repo,
@@ -85,9 +99,17 @@ from src.repositories import (
 logger = logging.getLogger(__name__)
 
 #: Cap on the SSE bytes mirrored for streaming usage recording — a
-#: completion body far past this is pathological; usage recording is then
-#: skipped (logged) rather than holding unbounded memory per request.
+#: completion body far past this is pathological; the full mirror stops
+#: growing past this point (logged), but usage still survives via the
+#: bounded head/tail edges below.
 _SSE_USAGE_COLLECT_MAX_BYTES = 8 * 1024 * 1024
+#: Size of the head and tail edge buffers kept for EVERY streamed completion,
+#: on top of the full mirror above. Anthropic puts usage in ``message_start``
+#: (the stream's first bytes) and ``message_delta`` (its last), so 64 KiB at
+#: each end is enough to recover tokens, cost, model and stop reason from a
+#: stream whose full body blew past the mirror cap — only the content
+#: summary is then lost.
+_SSE_EDGE_BYTES = 64 * 1024
 
 router = APIRouter(prefix="/api/broker", tags=["broker"])
 
@@ -135,6 +157,32 @@ def _dependant_calls(dependant: Any) -> set:
     return calls
 
 
+def _route_depends_on(app: Any, method: str, path: str, dependency: Any) -> bool:
+    """True if ANY app route matching ``method`` + ``path`` has ``dependency``
+    anywhere in its dependant tree — fail-closed over every match, see
+    ``_route_requires_admin``."""
+    m = method.upper()
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        if m not in (route.methods or set()):
+            continue
+        if not route.path_regex.match(path):
+            continue
+        if dependency in _dependant_calls(route.dependant):
+            return True
+    return False
+
+
+def _route_requires_session_token(app: Any, method: str, path: str) -> bool:
+    """True if ``method`` + ``path`` resolves to a route gated by
+    ``Depends(require_session_token)`` — the routes that mint durable
+    credentials (PATs, agent PATs, setup codes). The replay identity is a
+    chat-session credential, which that dependency refuses anyway; the broker
+    refuses first so the sandbox never reaches the handler."""
+    return _route_depends_on(app, method, path, require_session_token)
+
+
 def _route_requires_admin(app: Any, method: str, path: str) -> bool:
     """True if the concrete ``method`` + ``path`` resolves to an app route
     gated by ``Depends(require_admin)``.
@@ -149,17 +197,7 @@ def _route_requires_admin(app: Any, method: str, path: str) -> bool:
     order (a non-admin catch-all like ``/{full_path:path}`` registered before
     the real admin route must not shadow the gate) — the safe direction.
     """
-    m = method.upper()
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
-        if m not in (route.methods or set()):
-            continue
-        if not route.path_regex.match(path):
-            continue
-        if require_admin in _dependant_calls(route.dependant):
-            return True
-    return False
+    return _route_depends_on(app, method, path, require_admin)
 
 
 def _normalize_broker_path(raw: Any) -> httpx.URL:
@@ -239,6 +277,101 @@ _ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 # though isolation/auth are correct). Use a generous read timeout while keeping
 # connect/write/pool bounded so a dead upstream still fails fast.
 _ANTHROPIC_TIMEOUT = httpx.Timeout(connect=15.0, read=600.0, write=60.0, pool=15.0)
+
+# Keep-alive pool for the LLM forward. The forward used to build a fresh
+# ``httpx.AsyncClient`` per request, so every completion paid a new TCP + TLS
+# handshake AND took a new source port on the egress NAT. On an instance behind
+# a NAT gateway with a small per-VM port allocation (64 is a common default,
+# each port held ~2 min after close) the engine's burst of ~20 parallel calls at
+# the start of a turn exhausted the ports: new SYNs were dropped and a fifth of
+# the calls died as a 15 s ConnectTimeout.
+#
+# - ``max_keepalive_connections=32``: a turn opens with a burst of ~20 parallel
+#   calls; 32 idle connections cover one burst plus a second concurrent turn.
+#   Keeping a connection idle never costs more NAT ports than closing it --
+#   a closed connection holds its port for the NAT's TIME_WAIT anyway.
+# - ``keepalive_expiry=240``: longer than the ~2 min a NAT keeps a CLOSED
+#   connection's port reserved. With a shorter expiry the pool gives its
+#   connections up while their ports are still held, and the next burst has to
+#   dial fresh ones into an exhausted NAT: measured on a live instance, an
+#   expiry of 60 s left a burst 130 s later as badly off as no pool at all. The
+#   upstream keeps an idle connection open for well over 5 min (measured) and
+#   closes it cleanly; a connection it closed anyway is detected on checkout and
+#   replaced, so staying below its idle close only saves a reconnect.
+# - ``max_connections=None``: no cap on concurrent connections, exactly as
+#   before. A completion streams for minutes, so a cap would queue unrelated
+#   users' calls behind long answers and fail them with PoolTimeout.
+_UPSTREAM_LIMITS = httpx.Limits(max_connections=None, max_keepalive_connections=32, keepalive_expiry=240.0)
+
+# One client per event loop: an httpx pool's connections and locks belong to
+# the loop that opened them. Production runs one loop per process, so this is
+# one client per process; a caller that runs each call under ``asyncio.run``
+# (the test suite) gets a fresh one per loop instead of a pool bound to a loop
+# that no longer exists. The client holds no per-upstream state -- timeout and
+# TLS config are the same for Anthropic, Vertex and the dispatcher, and httpx
+# pools per origin -- so one client serves all three.
+#
+# A plain dict, pruned of closed loops on every lookup, rather than a
+# WeakKeyDictionary: a pooled connection's transport references its loop, so
+# the client (the value) would keep its own key alive and a short-lived loop's
+# pool and sockets would never be released.
+_upstream_clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient] = {}
+
+
+def _upstream_client() -> httpx.AsyncClient:
+    """The process-wide keep-alive client for the LLM forward, created lazily.
+
+    Never ``aclose()`` it on a request path -- close the RESPONSE, which hands
+    the connection back to the pool. The lifespan closes it at shutdown
+    (:func:`close_upstream_clients`)."""
+    loop = asyncio.get_running_loop()
+    for stale in [lp for lp in _upstream_clients if lp.is_closed()]:
+        # Its loop is gone, so it cannot be awaited closed; dropping the last
+        # reference lets its sockets be collected instead of held forever.
+        del _upstream_clients[stale]
+    client = _upstream_clients.get(loop)
+    if client is None or getattr(client, "is_closed", False):
+        client = httpx.AsyncClient(timeout=_ANTHROPIC_TIMEOUT, limits=_UPSTREAM_LIMITS)
+        _upstream_clients[loop] = client
+    return client
+
+
+async def close_upstream_clients() -> None:
+    """Close the running loop's shared LLM-forward client (app shutdown)."""
+    client = _upstream_clients.pop(asyncio.get_running_loop(), None)
+    if client is not None:
+        await client.aclose()
+
+
+# A connect that failed never put a byte of the request on the wire, so
+# re-dialling is safe. ONE retry: a single NAT or DNS hiccup should not fail a
+# chat turn, but an upstream that is really down must still surface as the
+# typed 503 within about two connect timeouts, not after a long hidden stall.
+# Nothing that fails later -- a write, a read, a protocol error -- is replayed:
+# the upstream may already be processing, and billing, the request.
+_CONNECT_RETRY_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError)
+_MAX_CONNECT_RETRIES = 1
+_CONNECT_RETRY_BASE_DELAY_SEC = 0.25
+
+
+def _connect_retry_delay() -> float:
+    """Jittered pause before re-dialling, so a burst of calls that hit the
+    same NAT stall together do not re-dial in lockstep."""
+    return _CONNECT_RETRY_BASE_DELAY_SEC + random.uniform(0.0, 0.5)
+
+
+# How much of an upstream 4xx error message the broker logs. The ledger keeps
+# only the status code, so without the provider's own message a refused call
+# (a malformed conversation, an unknown model) was undiagnosable after the
+# fact. Only the error's ``type`` and ``message`` are logged, never the
+# request, which carries the conversation.
+_UPSTREAM_ERROR_LOG_MAX_CHARS = 300
+# A provider can quote part of the request back in its error message (a bad
+# field value, a snippet of content). Anything quoted is replaced before the
+# message is logged, so what remains is the provider's own wording: field
+# paths, limits, codes. Three single-character negated classes, so the scan is
+# linear in the message length.
+_QUOTED_SPAN_RE = re.compile(r'"[^"]*"|\'[^\']*\'|`[^`]*`')
 
 # Upstream statuses worth one more attempt before the caller sees a failure.
 # ONLY 429: the provider rejected the request without processing it (a Vertex
@@ -484,6 +617,15 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # subprocess has no admin commands, so its narrower ticket keeps the
     # pre-existing full refusal — least privilege over symmetry (Devin
     # review on this PR).
+    if _route_requires_session_token(request.app, method, match_path):
+        log_safe(
+            action="broker_session_route_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail="interactive_session_required")
+
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
     admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
     if is_admin_route and not admin_read_allowed:
@@ -537,9 +679,23 @@ def _to_response(resp: httpx.Response, extra_headers: Optional[Dict[str, str]] =
     return response
 
 
-def _agent_and_caller_for_ticket(row: Dict[str, Any]) -> "tuple[Optional[Dict[str, Any]], Optional[str]]":
+def _agent_and_caller_for_ticket(
+    row: Dict[str, Any], session: Any = None
+) -> "tuple[Optional[Dict[str, Any]], Optional[str]]":
     """Resolve the ticket's chat session once and return ``(agent_row,
     caller_user_id)``.
+
+    Synchronous throughout, so a caller on a request path must run it in a
+    worker thread (``asyncio.to_thread``) and never on the event loop: the API
+    process is a single uvicorn worker, so a blocking repo read here stalls
+    every OTHER in-flight request too, not just this one.
+
+    ``session`` lets a caller that already holds the row (``anthropic_proxy``
+    resolves it for the ``llm`` ticket scope's session-existence check) hand it
+    in rather than pay a second round-trip for the same row on every
+    completion. Same row by construction — same ``row["session_id"]``, same
+    repo, microseconds earlier in the same request; ``None`` keeps the original
+    self-resolving behaviour.
 
     ``agent_row`` is ``None`` when there is nothing to resolve
     (Slack/legacy sessions with no ``agent_id``, or a session that no
@@ -568,7 +724,8 @@ def _agent_and_caller_for_ticket(row: Dict[str, Any]) -> "tuple[Optional[Dict[st
     session_id = row.get("session_id")
     if not session_id:
         return None, None
-    session = chat_session_repo().get_session(session_id)
+    if session is None:
+        session = chat_session_repo().get_session(session_id)
     if session is None:
         return None, None
     agent_id = getattr(session, "agent_id", None)
@@ -887,35 +1044,175 @@ def _completion_request_hints(raw_body: bytes, vertex_target: Any) -> "tuple[Opt
     return model, stream
 
 
+def _turn_for_row(row: Dict[str, Any], *, started_at: datetime) -> Optional[TurnRecord]:
+    """The live chat turn for the ticket's session, if one was published.
+
+    ``None`` when the ticket carries no session, when no turn is in flight,
+    when the coordination backend cannot say, and when the record IS there
+    but its own turn started AFTER ``started_at`` — a completion whose turn
+    is unknown, or whose only candidate record cannot possibly be the turn
+    that caused it (a co-driver's next turn landing mid-completion, see the
+    module notes on overlap), is a root span with a null ``turn_id``, never
+    a failed forward, and never a wrong attribution (spec 3.2, finding A).
+    """
+    try:
+        session_id = row.get("session_id")
+        if not session_id:
+            return None
+        turn = read_turn(session_id)
+        if turn is None:
+            return None
+        if not started_no_later_than(turn, started_at):
+            logger.debug(
+                "broker: turn %s for session %s started after this completion began; not attributing",
+                turn.turn_id,
+                session_id,
+            )
+            return None
+        return turn
+    except Exception:  # noqa: BLE001 - a measurement never costs a forward
+        logger.debug("broker: could not read the turn record", exc_info=True)
+        return None
+
+
+def _completion_context(
+    row: Dict[str, Any],
+    *,
+    agent_row: Optional[Dict[str, Any]],
+    caller_user_id: Optional[str],
+    turn: Optional[TurnRecord] = None,
+) -> LlmCallContext:
+    """The labels for one brokered completion: what work it is, whose it is.
+
+    Everything the broker knows first-hand from the ticket it just
+    validated — no session read, no email. The identity is the resolved
+    user id (never the address, spec 3.6) and the bound agent's id when
+    there is one; an agent-less session is labelled all the same, because a
+    call nobody can attribute is exactly the one a cost report must not
+    lose.
+
+    ``turn`` is the chat turn that caused the call (``_turn_for_row``). It
+    supplies what the ticket cannot: which turn this is, whether the
+    session is agent-API or chat work, and — only where the ticket has
+    nothing of its own — the user and agent ChatManager resolved when the
+    turn opened. The ticket's own resolution always wins: it is first-hand,
+    and the turn record may be one turn stale.
+    """
+    return LlmCallContext(
+        workload=turn.workload if turn else "chat",
+        purpose="completion",
+        session_id=row.get("session_id"),
+        turn_id=turn.turn_id if turn else None,
+        user_id=caller_user_id or (turn.user_id if turn else None),
+        agent_id=(agent_row.get("id") if agent_row else (turn.agent_id if turn else None)),
+    )
+
+
+def _record_completion(
+    *,
+    context: LlmCallContext,
+    span: Any,
+    upstream: str,
+    model_requested: Optional[str],
+    usage: Optional[Dict[str, Any]],
+    status_code: Optional[int],
+    latency_ms: Optional[int],
+    summary: "_otel.CompletionSummary",
+    error: Optional[BaseException] = None,
+    response_truncated: bool = False,
+) -> Optional[LlmCallRecord]:
+    """Build, price and buffer the ``llm_calls`` row for one completion.
+
+    Runs for EVERY completion — export on or off, agent-bound or not, and
+    for a failure too (a zero-cost error row, never a gap in the ledger).
+    The span's ids go on the row when a span was opened, so the row and the
+    exported span describe the same call. Returns the record so the caller
+    can finish the span with the price it just computed; returns ``None``
+    if anything went wrong, because a measurement never costs a forward.
+    ``response_truncated`` marks a streamed completion whose usage was
+    recovered from the head/tail edges after the full-body mirror
+    overflowed — the tokens and price are still real (spec 3.1).
+    """
+    try:
+        trace_id, span_id = _otel.span_ids(span) if span is not None else (None, None)
+        failed = error is not None or (status_code is not None and status_code >= 400)
+        # A STREAM that never reached a stop reason -- the client walked
+        # away, the upstream cut the connection mid-answer -- returned a
+        # perfectly good HTTP 200, so a status derived from the status code
+        # alone would file a half-delivered answer under "ok" and quietly
+        # flatter every error and quality summary built on this ledger.
+        # It gets its own status instead. `stream_complete` is None for a
+        # non-streaming call (only `text/event-stream` sets it), so nothing
+        # but a real interrupted stream can land here.
+        incomplete = not failed and summary.stream_complete is False
+        if status_code == 200 and not usage:
+            # A 200 from the Messages API always carries usage, so "none
+            # parsed" means the body did not read as one — and the row below
+            # is about to report a real, billed call as costing nothing.
+            # That silence is how the Brotli forward above stayed invisible:
+            # the ledger looked complete, it was just wrong.
+            logger.warning(
+                "broker: 200 completion with no readable usage (session %s, upstream %s) — "
+                "recording a zero-cost row; the response body did not parse",
+                context.session_id,
+                upstream,
+            )
+        record = build_record(
+            kind="completion",
+            context=context,
+            provider="gcp.vertex_ai" if upstream == "vertex" else "anthropic",
+            upstream=upstream,
+            model_requested=model_requested,
+            model_response=(usage or {}).get("model") or summary.model,
+            usage=usage,
+            latency_ms=latency_ms,
+            status=("error" if failed else "incomplete" if incomplete else "ok"),
+            error_type=(
+                type(error).__name__
+                if error is not None
+                else (str(status_code) if failed else ("stream_incomplete" if incomplete else None))
+            ),
+            http_status=status_code,
+            prompt_chars=summary.prompt_chars,
+            completion_chars=summary.completion_chars,
+            stop_reason=summary.stop_reason,
+            stream_complete=summary.stream_complete,
+            response_truncated=response_truncated,
+            trace_id=trace_id,
+            span_id=span_id,
+        )
+        usage_accumulator.add_call(record.to_row())
+        return record
+    except Exception:  # noqa: BLE001 - a measurement never costs a forward
+        logger.debug("broker: could not record the completion", exc_info=True)
+        return None
+
+
 async def _start_otel_completion_span(
     *,
     row: Dict[str, Any],
     raw_body: bytes,
     vertex_target: Any,
     upstream: str,
-    agent_row: Optional[Dict[str, Any]],
-    caller_user_id: Optional[str],
-    session: Any,
+    context: LlmCallContext,
+    parent_context: Any = None,
 ) -> Any:
-    """Open the broker's completion span. The session row is read only when
-    export is on (the caller checks) and not already in hand — one extra
-    read per completion, off the event loop, never on the path when tracing
-    is off. Identity is a label here, never a reason to fail the call."""
+    """Open the broker's completion span, labelled by the call context the
+    caller already built. No session read on this path: identity comes from
+    the ticket's own resolution, so tracing costs no extra query — and never
+    the user's email, which is personal data with no join value off-instance
+    (spec 3.6). ``parent_context`` is the chat turn's span when one is known."""
     model, stream = _completion_request_hints(raw_body, vertex_target)
-    if session is None:
-        try:
-            session = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
-        except Exception:  # noqa: BLE001
-            session = None
     return _otel.start_completion_span(
         upstream=upstream,
         model=model,
         stream=stream,
         session_id=row.get("session_id"),
         ticket_scope=row.get("scope"),
-        user_email=getattr(session, "user_email", None),
-        user_id=caller_user_id,
-        agent_id=agent_row.get("id") if agent_row else None,
+        user_id=context.user_id,
+        agent_id=context.agent_id,
+        context=context,
+        parent_context=parent_context,
     )
 
 
@@ -940,7 +1237,9 @@ _OTLP_MAX_BODY_BYTES = 8 * 1024 * 1024
 _OTLP_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=30.0, pool=10.0)
 #: Inbound headers worth forwarding: the wire format and its compression. The
 #: relay already dropped the credential/hop-by-hop sets; everything else is
-#: the sandbox's business, not the collector's.
+#: the sandbox's business, not the collector's. ``content-encoding`` survives
+#: only when the batch is forwarded as received — a batch the content policy
+#: decoded and re-serialised leaves here uncompressed, and says so.
 _OTLP_FORWARDED_REQUEST_HEADERS = frozenset({"content-type", "content-encoding"})
 
 
@@ -966,10 +1265,30 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
     batch instead of silently swallowing telemetry — the turn itself is
     unaffected, the SDK's exporter just logs the refusal.
 
-    The body is the SDK's protobuf batch, forwarded byte-for-byte with its
-    wire-format and compression headers; the collector's 2xx body comes back
-    as-is (the OTLP success response), its error text never does — the status
-    (and ``Retry-After``, which the exporter's retry honours) is enough.
+    The body is the SDK's protobuf batch. It is forwarded under the
+    instance's content-export policy (``observability.content_export`` —
+    :mod:`src.observability.content_policy`), the same record the broker's
+    own completion spans obey, because the sandbox's spans carry the prompt
+    and the answer in their attributes:
+
+    - ``full`` — forwarded byte-for-byte with its compression header.
+    - ``pseudonymized`` — traces and log bodies rewritten through the
+      instance anonymizer; the batch is re-serialized uncompressed.
+    - ``off`` (the default) — the content attributes are stripped from
+      traces (the structural turn/step/tool spans still flow) and a logs
+      batch is accepted and dropped, so the exporter sees a 2xx rather than
+      retrying a decision the operator made.
+
+    Metrics carry counts, never content, and are always forwarded as sent.
+
+    **The relay fails closed on content:** under ``off`` / ``pseudonymized``
+    a batch it cannot decode is refused with ``400 otlp_batch_undecodable``,
+    never forwarded unstripped — a relay that cannot read a batch cannot
+    claim the batch is free of content.
+
+    The collector's 2xx body comes back as-is (the OTLP success response),
+    its error text never does — the status (and ``Retry-After``, which the
+    exporter's retry honours) is enough.
     """
     _require_scope(row, "kai_otlp")
     if signal not in _OTLP_SIGNALS:
@@ -986,8 +1305,32 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
     body = await request.body()
     if len(body) > _OTLP_MAX_BODY_BYTES:
         raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
+
+    # The relay is workload `chat` by definition (spec 3.6): the engine's
+    # sandbox exports one turn's own spans, so its content obeys the same
+    # `chat` allowlist entry as the broker's own completion spans, never a
+    # different one.
+    mode = _content_policy.content_export_mode(workload="chat")
+    encoding: Optional[str] = request.headers.get("content-encoding")
+    try:
+        if signal == "traces" and mode != "full":
+            body = scrub_traces(body, mode=mode, content_encoding=encoding)
+            encoding = None
+        elif signal == "logs" and mode != "full":
+            if mode == "off":
+                return Response(content=empty_logs_response(), status_code=200, media_type="application/x-protobuf")
+            body = scrub_logs(body, mode=mode, content_encoding=encoding) or b""
+            encoding = None
+    except OtlpBatchUndecodable as exc:
+        logger.warning("broker: refused an undecodable %s batch under content mode %s", signal, mode)
+        raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
+
     headers = {k: v for k, v in request.headers.items() if k.lower() in _OTLP_FORWARDED_REQUEST_HEADERS}
     headers.setdefault("content-type", "application/x-protobuf")
+    if encoding is None:
+        # The batch was decoded and re-serialised — whatever the sandbox
+        # compressed, what leaves here is plain protobuf.
+        headers = {k: v for k, v in headers.items() if k.lower() != "content-encoding"}
     headers.update(operator_headers)
     try:
         async with httpx.AsyncClient(timeout=_OTLP_TIMEOUT) as client:
@@ -1056,17 +1399,34 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # traffic is the busy path, so it keeps paying nothing. Offloaded because a
     # synchronous DB read must not run on the event loop.
     # Found by Devin Review on this PR.
-    otel_session = None
+    llm_scope_session = None
     if row.get("scope") == "llm":
-        otel_session = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
-        if otel_session is None:
+        llm_scope_session = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
+        if llm_scope_session is None:
             raise HTTPException(status_code=401, detail="ticket_session_gone")
     raw_body = await request.body()
     headers = {
         k: v
         for k, v in request.headers.items()
-        if k.lower() not in ("host", "authorization", "content-length", "x-api-key")
+        if k.lower() not in ("host", "authorization", "content-length", "accept-encoding", "x-api-key")
     }
+    # Two halves, exactly as the MCP relay spells them out (`app/api/kai.py`):
+    # this forward never sends `content-encoding` downstream (only
+    # `_FORWARDED_RESPONSE_HEADERS` survive), so what it hands the sandbox has
+    # to be DECODED — and dropping the sandbox's own `accept-encoding` alone is
+    # a trap, because `build_request` re-adds httpx's default. Ask for
+    # `identity` so nothing between here and the provider compresses at all.
+    #
+    # The in-sandbox SDK asks for `br, gzip, deflate`, and this proxy used to
+    # forward that verbatim while httpx (no `brotli` installed, so its decoder
+    # table is gzip/deflate only) left the Brotli body untouched. Every
+    # NON-streaming completion therefore arrived as opaque bytes: the sandbox
+    # got a body it could not read, and `parse_usage` could not read it either
+    # — so a real, billed call landed in `llm_calls` as 0 tokens / $0.00, and
+    # its tokens never reached the turn counters or an agent's monthly budget.
+    # Streamed completions were never affected (SSE comes back uncompressed),
+    # which is precisely why a turn showed two honest rows and eight blind ones.
+    headers["Accept-Encoding"] = "identity"
 
     upstream_path = request.url.path[len("/api/broker/anthropic") :] or "/"
     # Normalized ONCE and reused for both the policy gate below and the
@@ -1138,14 +1498,24 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     caller_user_id: str | None = None
     budget_headers: dict[str, str] = {}
     if is_completion:
-        agent_row, caller_user_id = _agent_and_caller_for_ticket(row)
+        # Off the event loop, and reusing `llm_scope_session` when the `llm`-scope
+        # check above already read that row (issue #2246): this is 1-3
+        # synchronous repo round-trips per completion, and on a single-worker
+        # uvicorn every one of them blocks every other in-flight request while
+        # it waits on the DB. That serialisation scales with in-flight LLM
+        # calls and costs no CPU, which is exactly the shape of the
+        # concurrency-ramp latency that made sandbox egress calls miss their
+        # caller's deadline. Same rule the `llm`-scope read above states.
+        agent_row, caller_user_id = await asyncio.to_thread(_agent_and_caller_for_ticket, row, llm_scope_session)
     if agent_row is not None:
         utility_models = getattr(chat_cfg, "agent_api_utility_models", []) or []
         budget_ttl_s = getattr(chat_cfg, "agent_api_budget_cache_ttl_s", 60)
         budget = agent_row.get("token_budget_monthly")
         month_total: Optional[int] = None
         if budget is not None:
-            month_total = cached_month_total(agent_row["id"], budget_ttl_s)
+            # Off the event loop for the same reason: a coordination `kv_get`
+            # plus, on a cache miss, an aggregate over the `llm_usage` ledger.
+            month_total = await asyncio.to_thread(cached_month_total, agent_row["id"], budget_ttl_s)
             budget_headers = {
                 "x-agnes-budget-limit": str(budget),
                 "x-agnes-budget-used": str(month_total),
@@ -1165,6 +1535,26 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # exhaustion (spec §3); `budget_headers` carries only the
                 # x-agnes-budget-* pair, never Retry-After.
                 raise HTTPException(status_code=429, detail={"code": budget_err}, headers=budget_headers or None)
+        # Per-RUN spend cap (agent execution profile, §E of the 2026-09-23
+        # autonomous-coding-agents design): the priced `llm_calls` spend of
+        # THIS chat session against the agent's `run_budget_usd`. Refused
+        # only once spend has reached the cap — the completion that crosses
+        # it is allowed, the next one is not. Same no-Retry-After rule as the
+        # monthly budget above: an SDK must not auto-retry an exhaustion.
+        # Off the event loop (1-2 repo reads); `None` on the DuckDB backend.
+        run_state = await asyncio.to_thread(run_budget_state, agent_row["id"], row.get("session_id"))
+        run_err = check_run_budget(run_state)
+        if run_err:
+            budget_limit, spent = run_state  # type: ignore[misc]
+            raise HTTPException(
+                status_code=429,
+                detail={"code": run_err},
+                headers={
+                    **budget_headers,
+                    "x-agnes-run-budget-usd": f"{budget_limit:.4f}",
+                    "x-agnes-run-spent-usd": f"{spent:.4f}",
+                },
+            )
 
     # Opt-in LLM dispatcher (token-arbitrage PoC). When LLM_DISPATCHER_URL is
     # set, chat completions (POST /v1/messages) forward to the dispatcher
@@ -1318,22 +1708,61 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # here, after every gate that could refuse the call, and closed where
     # the forward ends — in the stream's ``finally`` or after the buffered
     # read below — so its duration is the upstream's, not the gates'.
+    #
+    # The call's LABELS, on the other hand, are built for every completion
+    # whether or not the export is on: the `llm_calls` ledger row below is
+    # written either way (spec 3.1), and it is the on-instance record — the
+    # OTLP span is the optional copy of it, not the other way round.
+    upstream_label = "dispatcher" if use_dispatcher else ("vertex" if vertex_mode else "anthropic")
+    completion_context: Optional[LlmCallContext] = None
+    requested_model: Optional[str] = None
+    # Which chat turn this call belongs to (spec 3.2). The engine propagates
+    # no trace context, so the turn announces itself over the coordination
+    # backend and the broker reads it here — one small read per completion.
+    # A `traceparent` request header would be preferred if the engine ever
+    # sent one; until then this is the only link that exists.
+    turn: Optional[TurnRecord] = None
+    if is_completion:
+        # The completion's own start, wall-clock — the reference finding A
+        # compares the turn record's ``started_at`` against. Captured here,
+        # before the coordination read, rather than reusing the monotonic
+        # ``forward_started`` below (that clock has no wall-clock epoch to
+        # compare against a published ISO timestamp with).
+        completion_started_at = datetime.now(timezone.utc)
+        turn = _turn_for_row(row, started_at=completion_started_at)
+        completion_context = _completion_context(row, agent_row=agent_row, caller_user_id=caller_user_id, turn=turn)
+        requested_model, _requested_stream = _completion_request_hints(raw_body, vertex_target)
     otel_span = None
-    if is_completion and _otel.is_enabled():
+    if completion_context is not None and _otel.is_enabled():
         try:
+            # The turn's span normally lives in another process, so the
+            # parent is a remote, non-recording context; the collector
+            # stitches the two on the trace id.
+            parent_context = _otel.remote_parent_context(turn.trace_id, turn.span_id) if turn else None
             otel_span = await _start_otel_completion_span(
                 row=row,
                 raw_body=raw_body,
                 vertex_target=vertex_target,
-                upstream="dispatcher" if use_dispatcher else ("vertex" if vertex_mode else "anthropic"),
-                agent_row=agent_row,
-                caller_user_id=caller_user_id,
-                session=otel_session,
+                upstream=upstream_label,
+                context=completion_context,
+                parent_context=parent_context,
             )
         except Exception:  # noqa: BLE001 - a measurement must never cost a forward
             logger.debug("broker: could not open the completion span", exc_info=True)
             otel_span = None
-    client = httpx.AsyncClient(timeout=_ANTHROPIC_TIMEOUT)
+    # The clock the record's `latency_ms` reads: wall time from just before
+    # the upstream request to the end of the forward (stream end or buffered
+    # read), so it measures the provider, not this instance's own gates.
+    forward_started = time.monotonic()
+    # The shared keep-alive client (see ``_UPSTREAM_LIMITS``), never closed here.
+    client = _upstream_client()
+    # Completion timing (app/chat/turn_usage.py::add_turn_timing): measured
+    # from HERE — the first attempt's send, after every gate — to the last
+    # upstream byte, so a retried 429 counts as the wait the caller really
+    # sat through and a refused call counts for nothing. Recorded next to
+    # the token usage below; tokens said what a turn cost, never how long
+    # the model took.
+    forward_started = time.perf_counter()
     # Retry loop for upstream rate limiting. A provider 429 (a Vertex
     # per-minute token/request quota is the usual one) means the request was
     # refused WITHOUT being processed, so replaying it is safe and normally
@@ -1343,7 +1772,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # reusable, and the previous response is closed before the retry so the
     # connection returns to the pool.
     attempt = 0
+    connect_retries = 0
     while True:
+        attempt_started = time.monotonic()
+        redial = False
         try:
             upstream_req = client.build_request(
                 request.method,
@@ -1357,7 +1789,38 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 headers=headers,
                 params=request.query_params,
             )
-            resp = await client.send(upstream_req, stream=True)
+            try:
+                resp = await client.send(upstream_req, stream=True)
+            except _CONNECT_RETRY_ERRORS as exc:
+                # Nothing reached the upstream yet (see _CONNECT_RETRY_ERRORS).
+                # The second failure falls through to the typed 503 below.
+                if connect_retries >= _MAX_CONNECT_RETRIES:
+                    raise
+                connect_retries += 1
+                redial = True
+                logger.warning(
+                    "broker: %s connect to %s failed (%s) after %.1fs; re-dialling once",
+                    upstream_label,
+                    outbound_path,
+                    type(exc).__name__,
+                    time.monotonic() - attempt_started,
+                )
+                # The failed attempt keeps its own ledger row, exactly as a
+                # call that failed outright does: re-dialling must not make a
+                # flaky egress look healthy in `llm_calls`. No span ids -- the
+                # completion's span describes the call's final outcome.
+                if completion_context is not None:
+                    _record_completion(
+                        context=completion_context,
+                        span=None,
+                        upstream=upstream_label,
+                        model_requested=requested_model,
+                        usage=None,
+                        status_code=None,
+                        latency_ms=int((time.monotonic() - attempt_started) * 1000),
+                        summary=_otel.CompletionSummary(),
+                        error=exc,
+                    )
         except httpx.TransportError as exc:
             # The upstream (Anthropic / dispatcher / Vertex) could not be
             # reached AT ALL — connection refused, DNS failure, or a connect
@@ -1373,8 +1836,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             # banner (#884's own precedent, extended to "never got a response
             # at all"). Not retried by this loop — a genuine connection
             # failure rarely clears within the loop's own short backoff, and
-            # the typed 503 already tells the caller to retry on its own.
-            await client.aclose()
+            # the typed 503 already tells the caller to retry on its own --
+            # except a failed CONNECT, which the inner handler re-dials once.
+            # The shared client is NOT closed: other calls are using it.
             from app.chat.readiness import record_llm_runtime_failure
 
             diag = record_llm_runtime_failure(request.app.state, None, str(exc))
@@ -1388,6 +1852,29 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             except Exception:
                 # Audit logging must never break the deny path itself.
                 pass
+            # The same record every other outcome gets: a call that never
+            # reached the provider is a zero-cost error row, and its span is
+            # finished here rather than abandoned mid-flight (an unended span
+            # is never exported at all, so this branch used to drop the whole
+            # completion from the trace as well as from the ledger).
+            if completion_context is not None:
+                _record_completion(
+                    context=completion_context,
+                    span=otel_span,
+                    upstream=upstream_label,
+                    model_requested=requested_model,
+                    usage=None,
+                    status_code=None,
+                    latency_ms=int((time.monotonic() - forward_started) * 1000),
+                    summary=_otel.CompletionSummary(),
+                    error=exc,
+                )
+            if otel_span is not None:
+                _otel.end_completion_span(
+                    otel_span,
+                    error=exc,
+                    workload=completion_context.workload if completion_context is not None else None,
+                )
             raise HTTPException(
                 status_code=503,
                 detail={
@@ -1397,30 +1884,88 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 headers={"Retry-After": "30"},
             ) from exc
         except BaseException as _exc:
-            await client.aclose()
+            if completion_context is not None:
+                # A call that never returned is still a call: a zero-cost
+                # error row, so a burst of them shows up in the ledger
+                # instead of looking like traffic that simply stopped.
+                _record_completion(
+                    context=completion_context,
+                    span=otel_span,
+                    upstream=upstream_label,
+                    model_requested=requested_model,
+                    usage=None,
+                    status_code=None,
+                    latency_ms=int((time.monotonic() - forward_started) * 1000),
+                    summary=_otel.CompletionSummary(),
+                    error=_exc,
+                )
             if otel_span is not None:
-                _otel.end_completion_span(otel_span, error=_exc)
+                _otel.end_completion_span(
+                    otel_span,
+                    error=_exc,
+                    workload=completion_context.workload if completion_context is not None else None,
+                )
             raise
-        if resp.status_code not in _RETRYABLE_UPSTREAM_STATUSES or attempt >= _MAX_UPSTREAM_RETRIES:
+        retried_resp: httpx.Response | None = None
+        if redial:
+            delay = _connect_retry_delay()
+        elif resp.status_code not in _RETRYABLE_UPSTREAM_STATUSES or attempt >= _MAX_UPSTREAM_RETRIES:
             break
-        delay = _retry_after_seconds(resp, attempt)
-        await resp.aclose()
-        attempt += 1
-        logger.info(
-            "broker: upstream %s on %s — retry %s/%s in %.2fs",
-            resp.status_code,
-            outbound_path,
-            attempt,
-            _MAX_UPSTREAM_RETRIES,
-            delay,
-        )
+        else:
+            delay = _retry_after_seconds(resp, attempt)
+            retried_resp = resp
+            attempt += 1
+            logger.info(
+                "broker: upstream %s on %s — retry %s/%s in %.2fs",
+                resp.status_code,
+                outbound_path,
+                attempt,
+                _MAX_UPSTREAM_RETRIES,
+                delay,
+            )
         try:
+            if retried_resp is not None:
+                # Drain the (small) 429 body before closing: httpcore returns
+                # a connection to the pool only once its response was read in
+                # full, so closing it unread would re-dial -- and take a new
+                # NAT port -- on every rate-limit retry. The close is in a
+                # ``finally`` because the drain is a cancellation point: a
+                # caller walking away mid-body must still release the
+                # connection, and the handler below records the call.
+                try:
+                    await retried_resp.aread()
+                except Exception:  # noqa: BLE001 - a body that will not read just costs the connection
+                    logger.debug("broker: could not drain a 429 body before retrying", exc_info=True)
+                finally:
+                    await retried_resp.aclose()
             await asyncio.sleep(delay)
         except BaseException as _exc:
-            await client.aclose()
+            if completion_context is not None:
+                # A call that never returned is still a call: a zero-cost
+                # error row, so a burst of them shows up in the ledger
+                # instead of looking like traffic that simply stopped.
+                _record_completion(
+                    context=completion_context,
+                    span=otel_span,
+                    upstream=upstream_label,
+                    model_requested=requested_model,
+                    usage=None,
+                    status_code=None,
+                    latency_ms=int((time.monotonic() - forward_started) * 1000),
+                    summary=_otel.CompletionSummary(),
+                    error=_exc,
+                )
             if otel_span is not None:
-                _otel.end_completion_span(otel_span, error=_exc)
+                _otel.end_completion_span(
+                    otel_span,
+                    error=_exc,
+                    workload=completion_context.workload if completion_context is not None else None,
+                )
             raise
+    # The response head is the first upstream byte of a buffered reply, and
+    # the fallback first-byte mark for a stream that ends before its first
+    # chunk arrives.
+    upstream_head_at = time.perf_counter()
     # A 401 in vertex mode means the cached Google token was revoked before
     # its declared expiry — drop it so the next request re-resolves.
     if vertex_mode and resp.status_code == 401:
@@ -1466,58 +2011,136 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         turn_session_id = row.get("session_id") if is_completion else None
         collect_usage = (agent_row is not None or turn_session_id is not None) and resp.status_code == 200
         collected = bytearray()
-        state = {"overflow": False}
+        state: dict[str, Any] = {"overflow": False, "first_byte_at": None, "exhausted": False}
+        # The bounded edges kept for EVERY streamed completion regardless of
+        # the full mirror's own overflow state: a 64 KiB append-only head and
+        # a 64 KiB rolling tail (whole chunks, so the cap is approximate, not
+        # exact). Anthropic's usage lives in `message_start` (first bytes)
+        # and `message_delta` (last bytes), so these two windows are what a
+        # completion whose body blew past `_SSE_USAGE_COLLECT_MAX_BYTES`
+        # falls back to (`parse_usage_from_edges` below) — tokens, cost,
+        # model and stop reason survive; only the content summary is lost.
+        head = bytearray()
+        tail: collections.deque[bytes] = collections.deque()
+        tail_bytes = 0
+        # Mirror the passthrough bytes when SOMETHING downstream reads them:
+        # the budget ledger, the span, or the call record (which is built for
+        # every completion, export on or off).
+        mirror_body = collect_usage or otel_span is not None or completion_context is not None
 
         async def _passthrough():
+            nonlocal tail_bytes
             try:
                 async for chunk in resp.aiter_bytes():
-                    if (collect_usage or otel_span is not None) and not state["overflow"]:
-                        if len(collected) + len(chunk) <= _SSE_USAGE_COLLECT_MAX_BYTES:
-                            collected.extend(chunk)
-                        else:
-                            state["overflow"] = True
+                    if state["first_byte_at"] is None:
+                        state["first_byte_at"] = time.perf_counter()
+                    if mirror_body:
+                        if len(head) < _SSE_EDGE_BYTES:
+                            head.extend(chunk[: _SSE_EDGE_BYTES - len(head)])
+                        tail.append(chunk)
+                        tail_bytes += len(chunk)
+                        while len(tail) > 1 and tail_bytes - len(tail[0]) >= _SSE_EDGE_BYTES:
+                            tail_bytes -= len(tail.popleft())
+                        if not state["overflow"]:
+                            if len(collected) + len(chunk) <= _SSE_USAGE_COLLECT_MAX_BYTES:
+                                collected.extend(chunk)
+                            else:
+                                state["overflow"] = True
                     yield chunk
+                # Reached only when the upstream ran to its natural end AND
+                # the client consumed all of it — a drop on either side
+                # leaves this False and the timing below unrecorded.
+                state["exhausted"] = True
             finally:
+                # Returns the connection to the shared pool; the client stays open.
                 await resp.aclose()
-                await client.aclose()
+                body = bytes(collected)
+                # Parsed ONCE for all three consumers below (budget ledger,
+                # call record, span) — the same figures, by construction. An
+                # overflowed stream recovers usage from the edges instead of
+                # losing it outright (spec 3.1).
+                if state["overflow"]:
+                    usage = parse_usage_from_edges(bytes(head), b"".join(tail), ctype)
+                else:
+                    usage = parse_usage(body, ctype)
                 if collect_usage:
                     try:
                         if state["overflow"]:
                             logger.warning(
-                                "SSE usage recording skipped for session %s: stream exceeded %d bytes",
+                                "usage recovered from stream edges; content summary truncated "
+                                "(session %s, stream exceeded %d bytes)",
                                 row.get("session_id"),
                                 _SSE_USAGE_COLLECT_MAX_BYTES,
                             )
-                        else:
-                            usage = parse_usage(bytes(collected), ctype)
-                            if usage and agent_row is not None:
-                                usage_accumulator.add(
-                                    {
-                                        **usage,
-                                        "id": str(uuid.uuid4()),
-                                        "agent_id": agent_row["id"],
-                                        "user_id": agent_row.get("owner_user_id"),
-                                        "caller_user_id": caller_user_id,
-                                        "session_id": row.get("session_id"),
-                                    },
-                                    budget_ttl_s=budget_ttl_s,
-                                )
-                            if usage and turn_session_id:
-                                add_turn_usage(turn_session_id, usage)
+                        if usage and agent_row is not None:
+                            usage_accumulator.add(
+                                {
+                                    **usage,
+                                    "id": str(uuid.uuid4()),
+                                    "agent_id": agent_row["id"],
+                                    "user_id": agent_row.get("owner_user_id"),
+                                    "caller_user_id": caller_user_id,
+                                    "session_id": row.get("session_id"),
+                                },
+                                budget_ttl_s=budget_ttl_s,
+                            )
+                        if usage and turn_session_id:
+                            add_turn_usage(turn_session_id, usage)
                     except Exception:
                         logger.exception(
                             "llm usage recording failed for agent %s (stream already forwarded)",
                             agent_row.get("id"),
                         )
+                summary = None
+                record = None
+                if completion_context is not None:
+                    summary = _otel.describe_completion(
+                        request_body=raw_body,
+                        response_body=bytes(head) if state["overflow"] else body,
+                        content_type=ctype,
+                        response_truncated=state["overflow"],
+                    )
+                    if state["overflow"] and usage:
+                        # `describe_completion` never re-parses a truncated
+                        # body — stop reason and stream-completeness come
+                        # from the tail's own `message_delta` instead.
+                        summary.stop_reason = usage.get("stop_reason")
+                        summary.stream_complete = bool(usage.get("stop_reason"))
+                    record = _record_completion(
+                        context=completion_context,
+                        span=otel_span,
+                        upstream=upstream_label,
+                        model_requested=requested_model,
+                        usage=usage,
+                        status_code=resp.status_code,
+                        latency_ms=int((time.monotonic() - forward_started) * 1000),
+                        summary=summary,
+                        response_truncated=state["overflow"],
+                    )
+                if turn_session_id and resp.status_code == 200 and state["exhausted"]:
+                    # Independent of the usage parse above (an over-long
+                    # stream still took its time), but NOT of the stream
+                    # finishing: a completion cut short — the upstream
+                    # dropping, the client walking away — is not a
+                    # completion, and its truncated wall time would pull
+                    # every latency average toward whatever aborted it.
+                    # The partial usage above is still recorded: tokens
+                    # were spent either way, time was not fully measured.
+                    _record_completion_timing(
+                        turn_session_id, forward_started, state["first_byte_at"] or upstream_head_at
+                    )
                 if otel_span is not None:
                     _otel.end_completion_span(
                         otel_span,
                         status_code=resp.status_code,
-                        usage=None if state["overflow"] else parse_usage(bytes(collected), ctype),
+                        usage=usage,
                         request_body=raw_body,
-                        response_body=bytes(collected),
+                        response_body=body,
                         content_type=ctype,
                         response_truncated=state["overflow"],
+                        summary=summary,
+                        cost_usd=record.cost_usd if record is not None else None,
+                        workload=completion_context.workload if completion_context is not None else None,
                     )
 
         return StreamingResponse(
@@ -1534,7 +2157,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         await resp.aread()
     finally:
         await resp.aclose()
-        await client.aclose()
+
+    if 400 <= resp.status_code < 500:
+        _log_upstream_client_error(resp, upstream=upstream_label, path=outbound_path)
 
     # Surface an actionable operator diagnostic for LLM-credential failures.
     # An auth (401/403) or credit-exhaustion (400) response otherwise reaches
@@ -1550,9 +2175,13 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # than written here. Must never break the response path: any parse/add
     # failure is caught and logged, not raised.
     turn_session_id = row.get("session_id") if is_completion else None
+    # Parsed ONCE for all three consumers below (budget ledger, call record,
+    # span) — the same figures, by construction.
+    usage = parse_usage(resp.content, ctype) if resp.status_code == 200 else None
+    if turn_session_id and resp.status_code == 200:
+        _record_completion_timing(turn_session_id, forward_started, upstream_head_at)
     if (agent_row is not None or turn_session_id is not None) and resp.status_code == 200:
         try:
-            usage = parse_usage(resp.content, resp.headers.get("content-type", ""))
             if usage and turn_session_id:
                 add_turn_usage(turn_session_id, usage)
             if usage and agent_row is not None:
@@ -1571,14 +2200,35 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             logger.exception(
                 "llm usage recording failed for agent %s (response already forwarded)", agent_row.get("id")
             )
+    summary = None
+    record = None
+    if completion_context is not None:
+        summary = _otel.describe_completion(
+            request_body=raw_body,
+            response_body=resp.content,
+            content_type=ctype,
+        )
+        record = _record_completion(
+            context=completion_context,
+            span=otel_span,
+            upstream=upstream_label,
+            model_requested=requested_model,
+            usage=usage,
+            status_code=resp.status_code,
+            latency_ms=int((time.monotonic() - forward_started) * 1000),
+            summary=summary,
+        )
     if otel_span is not None:
         _otel.end_completion_span(
             otel_span,
             status_code=resp.status_code,
-            usage=parse_usage(resp.content, ctype) if resp.status_code == 200 else None,
+            usage=usage,
             request_body=raw_body,
             response_body=resp.content,
             content_type=ctype,
+            summary=summary,
+            cost_usd=record.cost_usd if record is not None else None,
+            workload=completion_context.workload if completion_context is not None else None,
         )
 
     return _to_response(resp, budget_headers)
@@ -1611,6 +2261,54 @@ def _anthropic_error_message(resp: httpx.Response) -> str:
         return ""
 
 
+def _log_upstream_client_error(resp: httpx.Response, *, upstream: str, path: str) -> None:
+    """Log why the provider refused a call: its error ``type`` and ``message``,
+    truncated, plus the provider's request id for a support ticket.
+
+    The ledger row carries only the status code, which left every 400 a
+    mystery after the fact. Only the provider's own error object is read --
+    never the request (it carries the conversation) and never headers (the
+    outbound ones carry the credential) -- and any span the provider quoted
+    from the request is redacted (``_QUOTED_SPAN_RE``). Never raises."""
+    try:
+        err_type = ""
+        message = ""
+        try:
+            body = resp.json()
+            err = body.get("error") if isinstance(body, dict) else None
+            if isinstance(err, dict):
+                err_type = str(err.get("type") or err.get("status") or "")
+                message = str(err.get("message") or "")
+        except Exception:  # noqa: BLE001 - not JSON; fall back to the raw text
+            message = resp.text
+        message = _QUOTED_SPAN_RE.sub("<redacted>", " ".join(message.split()))[:_UPSTREAM_ERROR_LOG_MAX_CHARS]
+        logger.warning(
+            "broker: upstream %s refused %s with %s: type=%s message=%r request_id=%s",
+            upstream,
+            path,
+            resp.status_code,
+            err_type or "-",
+            message,
+            resp.headers.get("request-id") or resp.headers.get("x-request-id") or "-",
+        )
+    except Exception:
+        logger.debug("broker: could not log the upstream error body", exc_info=True)
+
+
+def _record_completion_timing(session_id: str, started: float, first_byte_at: float) -> None:
+    """Hand one 2xx completion's wall time and first-byte latency to the
+    session's turn counters (``app/chat/turn_usage.py``), where ChatManager
+    sums them per turn onto the assistant message. ``started`` /
+    ``first_byte_at`` are ``time.perf_counter()`` marks; "now" is the last
+    upstream byte. Never raises — ``add_turn_timing`` swallows everything."""
+    now = time.perf_counter()
+    add_turn_timing(
+        session_id,
+        duration_ms=int((now - started) * 1000),
+        ttfb_ms=int((first_byte_at - started) * 1000),
+    )
+
+
 def _record_llm_health(app_state: Any, resp: httpx.Response) -> None:
     """Record or clear the runtime LLM-credential diagnostic from a forward.
 
@@ -1640,3 +2338,11 @@ def _record_llm_health(app_state: Any, resp: httpx.Response) -> None:
     except Exception:
         # Audit logging must never break the request path itself.
         pass
+
+
+# Git broker for agents (§D, `app/api/broker_git.py`) — mounted under this
+# router so it shares the `/api/broker` prefix, tag and ticket dependency.
+# Imported last, once `require_broker_ticket` exists.
+from app.api.broker_git import build_router as _build_git_router  # noqa: E402
+
+router.include_router(_build_git_router(require_broker_ticket))

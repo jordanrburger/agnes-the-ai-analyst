@@ -103,7 +103,9 @@ For `source_type=keboola` / `source_type=jira` (local), use **DuckDB SQL** in yo
 | Single aggregate on remote BASE TABLE (`SELECT COUNT(*)`) | `agnes query --remote "SELECT COUNT(*) FROM web_sessions_example"` — cheap, no fetch needed (Storage Read API pushes the COUNT into BQ) |
 | Single aggregate on remote VIEW/MATERIALIZED_VIEW | Same syntax works (#160) but the BQ jobs API can't push WHERE/COUNT into the view body. Cost guardrail (default 5 GiB) catches expensive scans → 400 `remote_scan_too_large` with `agnes snapshot create` suggestion. Pivot to `agnes snapshot create <id> --where '<predicate>'` if rejected. |
 | Throwaway exploration with raw BQ syntax | `agnes query --remote "SELECT … FROM <registered_id>"` — direct `bq."<dataset>"."<table>"` paths are now registry-gated (403 `bq_path_not_registered` if not registered). Register first or use the catalog id. |
-| Cross-table JOIN with both remote | Use `agnes snapshot create` for one side + `agnes query --remote` for the other; full cross-remote JOIN needs design (see #101) |
+| Multi-table JOIN, every table BigQuery `remote` | Run it as ONE `agnes query --remote` statement — all BigQuery remote tables in the statement are pushed down together as a single BQ job, still subject to the `remote_scan_too_large` scan cap (narrow the `WHERE` or pivot to `agnes snapshot create` if the cap is hit). |
+| Multi-table JOIN crossing engines (BigQuery + Databricks) | Refused server-side (400 `remote_cross_engine_unsupported`) — no push-down or ATTACH fallback. `agnes snapshot create` EVERY remote input first (filtered `--select`/`--where` each; snapshot create supports both BigQuery and Databricks `remote` rows), then `agnes query` the JOIN locally over the snapshots. |
+| JOIN mixing one `remote` table with a `local` one | `agnes snapshot create` the remote side, then `agnes query` the JOIN locally over the snapshot + the local table. |
 
 ## Business meaning: read the definitions once, in batches
 

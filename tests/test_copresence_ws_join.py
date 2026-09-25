@@ -10,19 +10,19 @@ Tests:
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
+from src.db import _ensure_schema
 
 
 class FakeSink:
@@ -88,8 +88,8 @@ def _attach_fake_live(
         user_email=user_email,
         state=SessionState.ACTIVE,
         handle=handle,
-        started_at=datetime.now(timezone.utc),
-        last_activity=datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
+        last_activity=datetime.now(UTC),
         sinks=[SinkEntry(participant_email=user_email, sink=sink)],
         participant_emails=participant_emails or [],
     )
@@ -191,13 +191,13 @@ def test_send_user_message_joiner_attributed_to_joiner(tmp_path):
 def _seed_copresence_app(conn):
     """Seed owner+collab+co-session; return (co_id, owner_token, collab_token,
     stranger_token)."""
-    from src.repositories.users import UserRepository
-    from src.repositories.user_groups import UserGroupsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.resource_grants import ResourceGrantsRepository
     from app.auth.jwt import create_access_token
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+    from src.repositories.users import UserRepository
 
     UserRepository(conn).create(id="wo1", email="wowner@x.com", name="Owner")
     UserRepository(conn).create(id="wc1", email="wcollab@x.com", name="Collab")
@@ -208,6 +208,12 @@ def _seed_copresence_app(conn):
     members = UserGroupMembersRepository(conn)
     members.add_member("wo1", chat_grp["id"], source="admin", added_by="test")
     members.add_member("wc1", chat_grp["id"], source="admin", added_by="test")
+    # The stranger DOES hold the CHAT resource grant (same as the other two) —
+    # deliberately, so a 404 from the owner-shaped ticket/messages routes
+    # below is provably about co-session membership, never about missing
+    # baseline chat access (a different rejection reason, already covered
+    # elsewhere).
+    members.add_member("ws1", chat_grp["id"], source="admin", added_by="test")
     ResourceGrantsRepository(conn).create(
         group_id=chat_grp["id"],
         resource_type="chat",
@@ -234,9 +240,10 @@ def _seed_copresence_app(conn):
 
 @pytest.fixture
 def co_ws_app(e2e_env, shared_app):
-    from src.db import get_system_db
-    from app.chat.persistence import ChatRepository
     from fastapi.testclient import TestClient
+
+    from app.chat.persistence import ChatRepository
+    from src.db import get_system_db
 
     conn = get_system_db()
     co_id, owner_tk, collab_tk, stranger_tk = _seed_copresence_app(conn)
@@ -298,6 +305,65 @@ def test_ws_join_route_rejects_non_participant_ticket(co_ws_app):
             ws.receive_json()
 
 
+def test_owner_ticket_endpoint_serves_participant_a_join_url(co_ws_app):
+    """The endpoint the WEB CLIENT actually calls on every session open
+    (``POST /api/chat/sessions/{id}/ticket``) must also work for a live
+    co-session participant, not just the owner.
+
+    Before this fix a collaborator invited into a co-session (via
+    ``/invite``) could be listed under `/chats`' "Shared with me" section
+    with a working-looking ``/chat?session=<id>`` link, but opening it 404'd
+    here — the page's own ``openSession()`` mints its WS ticket through this
+    route unconditionally, never through the separate (and, from the web
+    client, unreachable) ``/join-ticket`` endpoint. A participant must get a
+    ticket whose ``ws_url`` points at the participant WS route (``/join``),
+    never the owner-only ``/stream`` route.
+    """
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+    r = client.post(
+        f"/api/chat/sessions/{co_id}/ticket",
+        headers={"Authorization": f"Bearer {collab_tk}"},
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["ws_ticket"]
+    assert body["ws_url"] == f"/api/chat/sessions/{co_id}/join?ticket={body['ws_ticket']}"
+
+
+def test_owner_ticket_endpoint_still_404s_for_a_stranger(co_ws_app):
+    """A caller who is neither the owner nor a live participant still gets
+    the same 404 as before — this fix must not loosen access beyond actual
+    co-session membership."""
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+    r = client.post(
+        f"/api/chat/sessions/{co_id}/ticket",
+        headers={"Authorization": f"Bearer {stranger_tk}"},
+    )
+    assert r.status_code == 404
+
+
+def test_owner_messages_endpoint_serves_participant(co_ws_app):
+    """The endpoint the web client actually calls to load history on open
+    (``GET /api/chat/sessions/{id}/messages``) must also serve a live
+    co-session participant — mirroring ``GET /api/chat/{id}/messages``
+    (``app/api/chat_copresence.py``), which already does."""
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+    r = client.get(
+        f"/api/chat/sessions/{co_id}/messages",
+        headers={"Authorization": f"Bearer {collab_tk}"},
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_owner_messages_endpoint_still_404s_for_a_stranger(co_ws_app):
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+    r = client.get(
+        f"/api/chat/sessions/{co_id}/messages",
+        headers={"Authorization": f"Bearer {stranger_tk}"},
+    )
+    assert r.status_code == 404
+
+
 def test_ws_join_route_closes_4503_on_coordination_unavailable(co_ws_app, monkeypatch):
     """A coordination backend blip during ticket consume must close the WS
     with 4503, not propagate an uncaught ``CoordinationUnavailable`` out of
@@ -319,3 +385,89 @@ def test_ws_join_route_closes_4503_on_coordination_unavailable(co_ws_app, monkey
         with client.websocket_connect(f"/api/chat/sessions/{co_id}/join?ticket=anything") as ws:
             ws.receive_json()
     assert excinfo.value.code == 4503
+
+
+def _joiner_ws(client, co_id, collab_tk):
+    r = client.post(f"/api/chat/{co_id}/join-ticket", headers={"Authorization": f"Bearer {collab_tk}"})
+    assert r.status_code == 200, r.text
+    return r.json()["ws"]
+
+
+@pytest.fixture
+def fake_manager_on_state(co_ws_app):
+    """`ws_join` reads `ws.app.state.chat_manager`, which only the ASGI
+    lifespan sets; this fixture's TestClient never runs it. A manager with
+    just the methods the route touches (seat/unseat a sink, the turn-buffer
+    seq for the gap replay, the send itself) is enough to drive the message
+    loop. Starlette's `State` will not cooperate with monkeypatch, hence the
+    manual restore."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    client = co_ws_app[0]
+    state = client.app.state
+    had = "chat_manager" in state._state
+    previous = state._state.get("chat_manager")
+
+    def _install(send_user_message):
+        fake = SimpleNamespace(
+            add_sink=AsyncMock(),
+            detach_sink=AsyncMock(),
+            turn_buffer_min_seq=lambda _chat_id: None,
+            send_user_message=send_user_message,
+        )
+        state.chat_manager = fake
+        return fake
+
+    yield _install
+    if had:
+        state.chat_manager = previous
+    else:
+        del state.chat_manager
+
+
+def test_a_co_drivers_failed_send_is_answered_on_the_same_socket(co_ws_app, fake_manager_on_state):
+    """Devin Review on #2701: the owner's `ws_stream` answered a failed send
+    with `delivery_failed`; the co-driver's `/join` loop still let the
+    exception close the socket. Both loops now share `_deliver_user_msg`."""
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("boom: the co-driver's row never made it")
+
+    fake_manager_on_state(_boom)
+
+    with client.websocket_connect(_joiner_ws(client, co_id, collab_tk)) as ws:
+        ws.send_json({"type": "user_msg", "text": "hi from the co-driver", "client_msg_id": "co-1"})
+        frame = ws.receive_json()
+        while frame.get("type") != "error":
+            frame = ws.receive_json()
+        assert frame["kind"] == "delivery_failed"
+        assert frame["persisted"] is False
+        assert frame["client_msg_id"] == "co-1"
+        assert "boom" not in frame["message"]
+        ws.send_json({"type": "user_msg", "text": "still here?", "client_msg_id": "co-2"})
+        frame = ws.receive_json()
+        while frame.get("type") != "error":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "co-2"
+
+
+def test_a_co_drivers_socket_closes_4512_on_the_drain(co_ws_app, fake_manager_on_state):
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.manager import ChatShuttingDown
+
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+
+    async def _shutting_down(*args, **kwargs):
+        raise ChatShuttingDown("draining")
+
+    fake_manager_on_state(_shutting_down)
+
+    with pytest.raises(WebSocketDisconnect) as excinfo:
+        with client.websocket_connect(_joiner_ws(client, co_id, collab_tk)) as ws:
+            ws.send_json({"type": "user_msg", "text": "hi", "client_msg_id": "co-3"})
+            while True:
+                ws.receive_json()
+    assert excinfo.value.code == 4512

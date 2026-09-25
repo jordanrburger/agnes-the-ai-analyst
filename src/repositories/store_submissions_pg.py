@@ -17,7 +17,7 @@ from src.repositories.store_submissions import VALID_STATUSES
 
 
 class StoreSubmissionsPgRepository:
-    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline"})
+    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline", "deleted"})
 
     _SORT_COLUMNS: Dict[str, str] = {
         # PG: EXTRACT(EPOCH FROM ts) replaces DuckDB's epoch(ts).
@@ -97,19 +97,23 @@ class StoreSubmissionsPgRepository:
             ).all()
         return len(rows)
 
-    def mark_bundle_purged(self, id: str) -> None:
+    def mark_bundle_purged(self, id: str, *, keep_entity_link: bool = False) -> None:
+        """See the DuckDB sibling for why ``keep_entity_link`` exists."""
         now = datetime.now(timezone.utc)
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """UPDATE store_submissions
+        sql = (
+            """UPDATE store_submissions
+                  SET bundle_purged_at = :now,
+                      updated_at = :now
+                WHERE id = :id"""
+            if keep_entity_link
+            else """UPDATE store_submissions
                           SET bundle_purged_at = :now,
                               entity_id = NULL,
                               updated_at = :now
                         WHERE id = :id"""
-                ),
-                {"now": now, "id": id},
-            )
+        )
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(sql), {"now": now, "id": id})
 
     def count_blocked_for_submitter_since(
         self, submitter_id: str, since,
@@ -136,6 +140,7 @@ class StoreSubmissionsPgRepository:
         llm_findings: Optional[Dict[str, Any]] = None,
         reviewed_by_model: Optional[str] = None,
         allow_terminal_overwrite: bool = False,
+        expected_status: Optional[str] = None,
     ) -> bool:
         if status not in VALID_STATUSES:
             raise ValueError(f"invalid submission status: {status!r}")
@@ -153,6 +158,11 @@ class StoreSubmissionsPgRepository:
             params["rbm"] = reviewed_by_model
 
         where_clauses = ["id = :id"]
+        # See the DuckDB sibling's docstring: narrows the CAS to one prior
+        # value so a caller whose success triggers a side effect runs it once.
+        if expected_status is not None:
+            where_clauses.append("status = :expected_status")
+            params["expected_status"] = expected_status
         if not allow_terminal_overwrite:
             terminal_keys: List[str] = []
             for i, st in enumerate(self._TERMINAL_STATUSES):

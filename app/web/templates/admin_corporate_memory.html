@@ -370,6 +370,18 @@
         .badge--required { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); }
         .badge--status   { background: color-mix(in srgb, var(--ds-text-secondary) 18%, transparent); color: var(--ds-text-secondary); }
 
+        /* Follow-up prompts under a card (spec 2026-09-16 §2.2) — read-only
+           lines; mined rows carry their evidence counts in the <small>. */
+        .km-follow-ups {
+            margin: 0 0 var(--space-3);
+            padding-left: 18px;
+            font-size: var(--text-sm);
+            color: var(--text-secondary);
+        }
+        .km-follow-ups small {
+            margin-left: 6px;
+            color: var(--text-muted);
+        }
         .memory-item__content {
             font-size: var(--text-base);
             color: var(--text-secondary);
@@ -1460,6 +1472,7 @@
                     <option value="">All sources</option>
                     <option value="user_verification">Verified facts (from sessions)</option>
                     <option value="claude_local_md">CLAUDE.local.md</option>
+                    <option value="chat_follow_up">Chat follow-ups</option>
                 </select>
                 {# Domain filter — closes the "domains never visible in admin
                    queue" E2E gap. Options are hydrated by loadDomainsFilterOptions(). #}
@@ -1567,6 +1580,7 @@
                     <option value="">Any</option>
                     <option value="user_verification">Verified</option>
                     <option value="claude_local_md">CLAUDE.local.md</option>
+                    <option value="chat_follow_up">Chat follow-ups</option>
                 </select>
                 <label style="margin-left: var(--space-3);">
                     <input type="checkbox" id="treeHasDuplicate" onchange="loadBrowseTree()">
@@ -1681,6 +1695,15 @@
                                        autocomplete="off">
                             </div>
                             <div id="editItemTagSuggestions" class="tag-suggestions" hidden></div>
+                        </label>
+                        {# Follow-ups (spec 2026-09-16 §2.2): the prompts the chat
+                           offers as a "memory" chip under an answer that cites one
+                           of the refs. One per line, `prompt @ table:id, metric:id`;
+                           parsed client-side (parseFollowUpLines) before the
+                           request, the same grammar the CLI's --follow-up takes. #}
+                        <label style="display: flex; flex-direction: column; gap: 4px; grid-column: 1 / -1;">
+                            <span style="font-size: 12px; color: var(--text-muted);">Follow-ups <span style="color: var(--text-muted); font-weight: 400;">— one per line: <code>prompt @ table:id, metric:id</code>. The chat offers one as a memory chip under answers that cite those sources.</span></span>
+                            <textarea id="editItemFollowUps" rows="3" placeholder="Compare margin by country @ table:fin_revenue" style="padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font-family: inherit; resize: vertical;"></textarea>
                         </label>
                     </div>
                 </div>
@@ -2179,6 +2202,21 @@
           }
           const created = await cr.json();
           const itemId = created.id;
+
+          // The create endpoint matches near-duplicate content in the same
+          // category and returns the EXISTING item's id instead of making a
+          // new one (see PR that added this). Steps 2-3 below patch/approve
+          // whatever id they're handed — safe only when that id is the row
+          // just inserted. On a duplicate match, stop here: continuing would
+          // silently overwrite an unrelated existing item's domains/audience
+          // and force it through approve/mandate just because this submission
+          // happened to read as a near-duplicate of it.
+          if (created.duplicate) {
+            showToast('Matched an existing item in this category (id ' + itemId + ') — nothing created or changed.', 'warning');
+            closeCreateMemoryItemModal();
+            refreshCurrentTab();
+            return;
+          }
 
           // Step 2 — if multi-domain or audience set, PATCH.
           const patchBody = {};
@@ -3108,6 +3146,11 @@
     // ─────────────────────────────────────────────────────────────
 
     let _editingItemId = null;
+    // Whether the row the modal opened on CARRIED its follow-ups. A row read
+    // from a list or from GET /api/memory/admin/{id} does; a row from any
+    // other source may not, and an empty field then means "not loaded", not
+    // "none" — saving must not turn that into a replace-all with [].
+    let _editingItemFollowUpsLoaded = false;
 
     function openEditItemModal(itemId) {
         const item = _itemsById.get(itemId);
@@ -3137,10 +3180,60 @@
         // (legacy editItemDomain <select> removed — chip-input is the only
         //  domain control now; PATCH accepts domain_ids list.)
         document.getElementById('editItemAudience').value = item.audience || '';
+        _editingItemFollowUpsLoaded = Array.isArray(item.follow_ups);
+        document.getElementById('editItemFollowUps').value = formatFollowUpLines(item.follow_ups);
         const tagsArr = parseJsonField(item.tags);
         tagWidgetInit(tagsArr);
         document.getElementById('editItemModal').style.display = 'block';
     }
+
+    // ─── Follow-ups (spec 2026-09-16 §2.2) ───
+    // The line grammar the CLI shares (`agnes admin memory edit --follow-up`):
+    // `<prompt> @ <ref>, <ref>` with typed refs only. Parsed before the
+    // request so an unparseable line is reported in place, never as a 422.
+    const FOLLOW_UP_SEP = ' @ ';
+    const FOLLOW_UP_REF_RE = /^(table|metric|glossary|document):.+$/;
+    function parseFollowUpLines(raw) {
+        const out = [];
+        for (const line of (raw || '').split('\n')) {
+            const s = line.trim();
+            if (!s) continue;
+            let text = s, refsPart = '';
+            const at = s.indexOf(FOLLOW_UP_SEP);
+            if (at >= 0) { text = s.slice(0, at).trim(); refsPart = s.slice(at + FOLLOW_UP_SEP.length); }
+            if (!text) throw new Error(`Follow-up line "${s}" has no prompt before " @ "`);
+            const applies_to = refsPart.split(',').map(r => r.trim()).filter(Boolean);
+            for (const r of applies_to) {
+                if (!FOLLOW_UP_REF_RE.test(r)) throw new Error(`"${r}" is not a typed ref (table:, metric:, glossary:, document:)`);
+            }
+            out.push({ text, applies_to });
+        }
+        return out;
+    }
+    function formatFollowUpLines(list) {
+        return (list || []).map(f => (f.applies_to && f.applies_to.length) ? `${f.text}${FOLLOW_UP_SEP}${f.applies_to.join(', ')}` : f.text).join('\n');
+    }
+    // Read-only lines under a card; mined rows show their evidence counts.
+    function renderFollowUps(item) {
+        const list = Array.isArray(item.follow_ups) ? item.follow_ups : [];
+        if (!list.length) return '';
+        const lines = list.map(f => {
+            const refs = (f.applies_to || []).join(', ');
+            const ev = (f.evidence && typeof f.evidence === 'object')
+                ? ` <small>${Number(f.evidence.users) || 0} readers · ${Number(f.evidence.count) || 0} accepts</small>`
+                : '';
+            return `<li>${escapeHtml(f.text || '')}${refs ? ` <small>${escapeHtml(refs)}</small>` : ''}${ev}</li>`;
+        });
+        return `<ul class="km-follow-ups" title="Follow-ups the chat may offer under answers that cite these sources">${lines.join('')}</ul>`;
+    }
+    const SOURCE_TYPE_LABELS = {
+        chat_follow_up: 'Chat follow-ups',
+        user_verification: 'Verified (from sessions)',
+        claude_local_md: 'CLAUDE.local.md',
+        session_transcript: 'Session transcript',
+        admin_mandate: 'Admin',
+    };
+    function sourceTypeLabel(v) { return SOURCE_TYPE_LABELS[v] || v; }
 
     // ─── Tag-input widget helpers ───
     // The widget renders applied tags as pills before the typing <input>.
@@ -3364,6 +3457,19 @@
         const body = { title, content, category, audience, tags };
         if (domainIds !== null) {
             body.domain_ids = domainIds;
+        }
+        // Follow-ups: replace-all, parsed here so a bad line stops the save
+        // with the line named rather than a server-side 422.
+        const followUpsRaw = document.getElementById('editItemFollowUps').value;
+        if (_editingItemFollowUpsLoaded || followUpsRaw.trim()) {
+            let followUps;
+            try {
+                followUps = parseFollowUpLines(followUpsRaw);
+            } catch (e) {
+                showToast(e.message, 'error');
+                return;
+            }
+            body.follow_ups = followUps;
         }
         try {
             const resp = await fetch(`/api/memory/admin/${encodeURIComponent(_editingItemId)}`, {
@@ -3776,12 +3882,13 @@
                         ${isRequired ? '<span class="badge badge--required">Required</span>' : ''}
                         ${renderDomainBadges(item)}
                         ${item.category ? `<span class="badge badge--category">${escapeHtml(categoryDisplay)}</span>` : ''}
-                        ${item.source_type ? `<span class="badge badge--source">${escapeHtml(item.source_type)}</span>` : ''}
+                        ${item.source_type ? `<span class="badge badge--source">${escapeHtml(sourceTypeLabel(item.source_type))}</span>` : ''}
                         ${(status && status !== 'approved') ? `<span class="badge badge--status status-badge ${esc(status)}">${escapeHtml(status)}</span>` : ''}
                         ${item.confidence ? `<span class="badge">${Math.round(item.confidence*100)}% conf</span>` : ''}
                     </div>
                 </div>
                 <div class="memory-item__content knowledge-content">${escapeHtml(item.content || '')}</div>
+                ${renderFollowUps(item)}
                 ${deliveryWarningHtml}
                 <div class="memory-item__footer">
                     <span class="memory-item__votes"
@@ -3908,7 +4015,7 @@
                 detailRows.push(`<div class="k">Title</div><div class="v">${escapeHtml(item.title)}</div>`);
                 detailRows.push(`<div class="k">Current status</div><div class="v">${escapeHtml(item.status || '(unknown)')}</div>`);
                 if (item.source_type) {
-                    detailRows.push(`<div class="k">Source</div><div class="v">${escapeHtml(item.source_type)}</div>`);
+                    detailRows.push(`<div class="k">Source</div><div class="v">${escapeHtml(sourceTypeLabel(item.source_type))}</div>`);
                 }
                 if (item.content) {
                     const snippet = item.content.length > 400 ? item.content.substring(0, 400) + '…' : item.content;

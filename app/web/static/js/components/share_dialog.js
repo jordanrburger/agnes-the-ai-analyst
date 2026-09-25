@@ -139,6 +139,11 @@
       // but flagged, so the dialog never silently implies access exists.
       var pending = {};
       (out[1].pending_group_ids || []).forEach(function (g) { pending[g] = true; });
+      // Artifacts only (spec §7): group_id -> "contribute"|"manage" ON
+      // TOP OF the plain read grant above. `out[1].levels` is `null` for
+      // every other resource type.
+      var isArtifact = opts.resourceType === 'artifact';
+      var levels = out[1].levels || {};
       els.loading.hidden = true;
       if (!groups.length) {
         els.note.textContent = "You're not in any groups yet, so there's nobody to share with. "
@@ -175,6 +180,23 @@
           pendingHint.textContent = 'pending admin approval';
           label.appendChild(pendingHint);
         }
+        // Artifacts: a level select next to the checkbox, above the
+        // plain read grant it rides on (app/artifacts/access.py::
+        // LEVEL_ORDER). Not `is_everyone` — a level is a per-group
+        // refinement, and "everyone" already carries only plain read.
+        if (isArtifact && !g.is_everyone) {
+          var levelSelect = document.createElement('select');
+          levelSelect.className = 'share-dialog__level';
+          levelSelect.dataset.groupId = g.id;
+          [['read', 'Reader'], ['contribute', 'Commenter'], ['manage', 'Editor']].forEach(function (pair) {
+            var opt = document.createElement('option');
+            opt.value = pair[0];
+            opt.textContent = pair[1];
+            levelSelect.appendChild(opt);
+          });
+          levelSelect.value = levels[g.id] || 'read';
+          label.appendChild(levelSelect);
+        }
         els.groups.appendChild(label);
       });
       // The item's own sentence when the caller passed one (a file's sharing
@@ -193,30 +215,89 @@
     });
   }
 
-  function save() {
-    if (!current) return;
-    var ids = Array.prototype.slice
-      .call(els.groups.querySelectorAll('input[type=checkbox]'))
-      .filter(function (cb) { return cb.checked; })
-      .map(function (cb) { return cb.value; });
-    els.save.disabled = true;
-    els.save.textContent = 'Saving…';
-    els.err.hidden = true;
-    var opts = current;
-    fetch('/api/sharing/' + encodeURIComponent(opts.resourceType) + '/'
+  /* `data_app` is the one resource type whose sharing endpoint can answer a
+     structured 409 asking for confirmation (`_guard_data_app_broad_share`,
+     `app/api/sharing.py`) — a `broad_share_needs_confirmation` or
+     `recipient_missing_package_grant` error naming what's risky, with a
+     `hint`. No other shareable type (`collection`, `corpus_file`, `agent`)
+     has `confirm_broad_share` at all, so this is scoped to `data_app` by
+     error code rather than by status alone: a plain 409 elsewhere (or a
+     `data_app` 409 with a different error) falls through to the generic
+     "Could not save" handling unchanged. */
+  var DATA_APP_CONFIRM_ERRORS = ['broad_share_needs_confirmation', 'recipient_missing_package_grant'];
+
+  function isDataAppConfirmable(resourceType, status, body) {
+    return resourceType === 'data_app' && status === 409 && body && body.detail
+      && DATA_APP_CONFIRM_ERRORS.indexOf(body.detail.error) !== -1;
+  }
+
+  function askDataAppConfirm(detail) {
+    var opts = {
+      title: 'This share needs confirmation',
+      message: detail.hint || 'Resend with confirmation to proceed anyway.',
+      confirmText: 'Share anyway',
+      cancelText: 'Cancel',
+      danger: true,
+    };
+    if (typeof window.confirmModal === 'function') return window.confirmModal(opts);
+    return Promise.resolve(window.confirm(opts.title + '\n\n' + opts.message));
+  }
+
+  function putShareState(opts, body) {
+    return fetch('/api/sharing/' + encodeURIComponent(opts.resourceType) + '/'
           + encodeURIComponent(opts.resourceId), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ group_ids: ids }),
+      body: JSON.stringify(body),
     }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: r.ok, status: r.status, data: data };
+      });
+    });
+  }
+
+  function save() {
+    if (!current) return;
+    var checkboxes = Array.prototype.slice.call(els.groups.querySelectorAll('input[type=checkbox]'));
+    var ids = checkboxes.filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.value; });
+    els.save.disabled = true;
+    els.save.textContent = 'Saving…';
+    els.err.hidden = true;
+    var opts = current;
+    var body = { group_ids: ids };
+    // Artifacts only: `levels` for every CHECKED group whose select
+    // reads above plain "read" — an unchecked group carries no level even
+    // if its select was left elevated, so un-sharing also clears any
+    // contribute/manage grant it held (server "reconcile to this end
+    // state" contract, app/api/sharing.py::_apply_artifact_levels).
+    if (opts.resourceType === 'artifact') {
+      var levels = {};
+      checkboxes.forEach(function (cb) {
+        if (!cb.checked) return;
+        var sel = els.groups.querySelector('select.share-dialog__level[data-group-id="' + cb.value + '"]');
+        if (sel && sel.value && sel.value !== 'read') levels[cb.value] = sel.value;
+      });
+      body.levels = levels;
+    }
+
+    putShareState(opts, body).then(function (res) {
+      if (isDataAppConfirmable(opts.resourceType, res.status, res.data)) {
+        return askDataAppConfirm(res.data.detail).then(function (proceed) {
+          if (!proceed) return { ok: false, status: res.status, data: res.data, cancelled: true };
+          return putShareState(opts, Object.assign({}, body, { confirm_broad_share: true }));
+        });
+      }
+      return res;
+    }).then(function (res) {
+      if (res.cancelled) return null;
+      if (!res.ok) throw new Error(window.apiDetailText ? window.apiDetailText(res.data && res.data.detail, 'HTTP ' + res.status) : ('HTTP ' + res.status));
       // Track C6: 202 means at least one group was queued for admin
       // approval rather than granted — carry the status through so the
       // toast can say so instead of claiming sharing is already updated.
-      var queued = r.status === 202;
-      return r.json().then(function (state) { return { state: state, queued: queued }; });
+      return { state: res.data, queued: res.status === 202 };
     }).then(function (result) {
+      if (!result) return; // cancelled — nothing changed, dialog stays open
       var state = result.state;
       if (typeof opts.onSaved === 'function') opts.onSaved(state, opts.trigger);
       else refreshBadge(opts.trigger, state.visibility);

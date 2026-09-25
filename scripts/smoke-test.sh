@@ -47,6 +47,18 @@ case "$DB_PROBE" in
     *)      check "db-touching probe (HTTP $DB_PROBE)" "true" ;;
 esac
 
+# 1c. The HTML chrome renders, unauthenticated. /api/health answers from a
+# path that renders no template, so it stayed 200 while every page — /login
+# included — answered 500 because a file the chrome reads was baked under
+# /app/config, which deployments bind-mount away. /login is the first page
+# every user sees and needs no token, so it is checked before bootstrap.
+LOGIN_HTTP=$(curl -s -o /tmp/smoke_login.html -w "%{http_code}" "$HOST/login" 2>/dev/null || echo "000")
+if [ "$LOGIN_HTTP" = "200" ] && grep -qi "<html" /tmp/smoke_login.html; then
+    check "/login renders (HTTP $LOGIN_HTTP)" "true"
+else
+    check "/login renders (HTTP $LOGIN_HTTP — expected 200 HTML)" "false"
+fi
+
 # 2. Health detailed has version fields (requires auth, checked after bootstrap)
 
 # 3. Bootstrap (only works on fresh DB; 403 means users exist)
@@ -259,6 +271,18 @@ if [ -n "$TOKEN" ]; then
         echo "  WARN /home body empty (renderer crash?)"
     fi
     check "/home renders" "$HOME_OK"
+
+    # An admin page: the admin chrome and its settings panel are a render
+    # path /login and /home do not exercise. The marker is the page shell's
+    # own attribute, so an error body served with 200 still fails.
+    ADMIN_HTTP=$(curl -s -o /tmp/smoke_admin.html -w "%{http_code}" "$HOST/admin/server-config" \
+      -H "Authorization: Bearer $TOKEN" -H "Accept: text/html" \
+      -b "access_token=$TOKEN" 2>/dev/null || echo "000")
+    if [ "$ADMIN_HTTP" = "200" ] && grep -qF 'data-page="server-config"' /tmp/smoke_admin.html; then
+        check "/admin/server-config renders (HTTP $ADMIN_HTTP)" "true"
+    else
+        check "/admin/server-config renders (HTTP $ADMIN_HTTP — expected 200 with the page shell)" "false"
+    fi
 
     # Where the connector roll-call moved: `agnes onboard` step 6 reads
     # this endpoint to tell the operator what the instance offers, so a

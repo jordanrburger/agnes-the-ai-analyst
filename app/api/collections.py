@@ -48,13 +48,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import datetime, timedelta, timezone
-from typing import Any, List, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import sqlalchemy as sa
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from app.api.artifacts_models import ArtifactOut
 from app.auth.access import (
     accessible_collection_ids,
     can_access_collection,
@@ -64,19 +65,19 @@ from app.auth.access import (
 from app.auth.dependencies import get_current_user
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
+from src.collection_sources import collection_source, collection_sources, connections_for_collection
 from src.corpus_allowlist import classify
 from src.file_storage import delete_corpus_file, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
-from src.sql_ident import quote_ident
 from src.repositories import (
     corpus_chunks_repo,
     corpus_file_events_repo,
     corpus_file_sources_repo,
     corpus_files_repo,
     file_corpora_repo,
-    source_connections_repo,
     table_registry_repo,
 )
+from src.sql_ident import quote_ident
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "collection_create"
@@ -122,8 +123,8 @@ def _clamp_file_list_offset(offset: int) -> int:
 
 class CreateCollectionRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
-    slug: Optional[str] = Field(None, max_length=100)
-    description: Optional[str] = None
+    slug: str | None = Field(None, max_length=100)
+    description: str | None = None
 
 
 class UpdateCollectionRequest(BaseModel):
@@ -136,9 +137,9 @@ class UpdateCollectionRequest(BaseModel):
     distinction the repository layer was built to keep.
     """
 
-    name: Optional[str] = Field(None, min_length=1, max_length=255)
-    slug: Optional[str] = Field(None, max_length=100)
-    description: Optional[str] = None
+    name: str | None = Field(None, min_length=1, max_length=255)
+    slug: str | None = Field(None, max_length=100)
+    description: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -167,12 +168,32 @@ def _auto_slug(name: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _collection_out(row: dict) -> dict:
+def _collection_out(row: dict, *, sources: dict[str, dict] | None = None) -> dict:
+    """The wire shape of one collection.
+
+    ``source`` names the connected system this collection MIRRORS —
+    ``{type, type_label, connection_id, connection_name, paths, label}``
+    (``src/collection_sources.py``) for a collection some connection's scope
+    feeds, ``None`` for one people upload into by hand. It is derived from
+    the connection's scope pointer at read time, never stored on the row.
+    Present on every surface that shows a collection so an agent asked for
+    "the SOW in SharePoint" can see that ``00_Customers`` IS the SharePoint
+    mirror instead of hunting for a mount (TEAG-21).
+
+    ``sources`` is the precomputed ``collection_id -> descriptor`` map for a
+    caller projecting many rows (the list endpoint); a single-row caller
+    leaves it ``None`` and pays one connections read.
+    """
+    if sources is None:
+        source = collection_source(row["id"])
+    else:
+        source = sources.get(row["id"])
     return {
         "id": row["id"],
         "slug": row["slug"],
         "name": row["name"],
         "description": row["description"],
+        "source": source,
         "created_by": row["created_by"],
         "created_at": str(row["created_at"]) if row.get("created_at") else None,
         "updated_at": str(row["updated_at"]) if row.get("updated_at") else None,
@@ -290,7 +311,7 @@ async def create_collection(
     Returns the created collection object (id, slug, name, …) plus
     ``visibility`` (``"workspace"`` when auto-shared, else ``"private"``).
     ``slug`` is auto-generated from ``name`` when omitted, and an explicit
-    ``slug`` is normalised to a URL-safe form (``[a-z0-9-]``) so it always
+    ``slug`` is normalized to a URL-safe form (``[a-z0-9-]``) so it always
     resolves via ``/library/{slug}``; a collision on the unique slug index
     returns **409**.
     """
@@ -353,10 +374,11 @@ async def list_collections(
     """List collections accessible to the caller (fail-closed)."""
     allowed = accessible_collection_ids(user)  # None => admin
     rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
-    return {"items": [_collection_out(r) for r in rows]}
+    sources = collection_sources()
+    return {"items": [_collection_out(r, sources=sources) for r in rows]}
 
 
-def _empty_search_hint(searched: int, corpus_id: Optional[str]) -> str:
+def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
     """Why an empty search is empty, in terms the caller can act on.
 
     Two different diagnoses share one empty ``results``:
@@ -398,11 +420,43 @@ def _empty_search_hint(searched: int, corpus_id: Optional[str]) -> str:
     )
 
 
+def _truncated_note(cap: int | None, source: str | None) -> str:
+    """What a capped candidate scan actually means, per candidate path.
+
+    One ``truncated`` flag covered two very different events and this note
+    described only the first, so the second read as a lie. Body path capped:
+    more PASSAGES matched the query terms than one request will rank — the
+    query is genuinely broad. Filename path capped: more FILE NAMES matched
+    than will fit, which on a real corpus a term like "ai" does on its own
+    (the match is substring, not whole word) and says nothing at all about
+    how broad the query is. Observed live: a search whose body candidates
+    numbered ZERO carried "this collection set has more than 5,000 chunks
+    matching your query terms", which told the agent to narrow a query that
+    had in fact matched no passage whatsoever.
+    """
+    from src.ingest.retrieval import BROAD_CORPUS_HINT
+
+    n = f"{cap:,}" if cap is not None else "the configured limit"
+    if source == "filename":
+        return (
+            f"More than {n} FILE NAMES in scope matched your query terms (name matching is "
+            "substring, not whole word), so the name-based fallback read only part of them. "
+            "No passage TEXT hit this limit, so this is not a sign that your query is too "
+            f"broad for the documents themselves. {BROAD_CORPUS_HINT}"
+        )
+    both = " (file-name matches hit the same limit.)" if source == "both" else ""
+    return (
+        f"This collection set has more than {n} chunks matching your query terms; the search "
+        f"ran over the {n} best of them, not the full corpus.{both} {BROAD_CORPUS_HINT}"
+    )
+
+
 @router.get("/search")
 async def search_collections(
     q: str,
     k: int = 10,
-    corpus_id: Optional[str] = None,
+    corpus_id: str | None = None,
+    path_prefix: str | None = None,
     user=Depends(get_current_user),
 ):
     """Hybrid search across the caller's accessible collections.
@@ -422,7 +476,7 @@ async def search_collections(
     ways, found nothing, and told the owner of the file "I don't have
     access to your files or collections" — which then became the
     conversation's permanent title. The count is what makes the difference
-    checkable, and the hint names the three engine behaviours that make a
+    checkable, and the hint names the three engine behaviors that make a
     reasonable query miss (see ``src.ingest.retrieval``).
 
     Very large corpora are bounded server-side: candidate selection runs in
@@ -435,8 +489,16 @@ async def search_collections(
     chunk; narrow with ``corpus_id`` or a more specific query to search the
     excluded rest. A query with no usable term to narrow BY that still hits
     the bound is refused with a typed ``422 search_query_too_broad`` rather
-    than ranking an arbitrary slice. A search backend outage answers a
-    typed ``503 search_unavailable`` instead of an anonymous server error.
+    than ranking an arbitrary slice — and so is a capped scan that ranked
+    NOTHING (``reason: "capped_no_match"``), which used to come back as a
+    plain empty list that no caller could tell from "no such document
+    exists". A search backend outage answers a typed ``503
+    search_unavailable`` instead of an anonymous server error.
+
+    ``path_prefix`` narrows the search to files under one folder within the
+    collections in scope — a crawled bucket is routinely ONE collection
+    holding every client's documents, so ``corpus_id`` alone could not
+    express "only this engagement's folder".
     """
     from src.ingest.retrieval import (
         BROAD_CORPUS_HINT,
@@ -456,6 +518,12 @@ async def search_collections(
     corpus_id = corpus_id or None
     if corpus_id is not None:
         allowed = [c for c in allowed if c == corpus_id]
+    # Same "blank means no filter" rule as `corpus_id` above: `?path_prefix=`
+    # is what an unset optional looks like on the wire, and treating it as a
+    # real prefix would scope the search to files whose path starts with the
+    # empty string — harmless by luck rather than by design, and the
+    # opposite of harmless the day the clause changes shape.
+    path_prefix = (path_prefix or "").strip() or None
     k = max(1, min(k, 50))
     try:
         # #2151: search_with_meta does a DB fetch + pure-Python IDF/cosine
@@ -465,13 +533,25 @@ async def search_collections(
         # is this codebase's established offload idiom for exactly this
         # (e.g. `app/api/mcp/foundation_tools.py`'s
         # `facts_repo().count_visible_facts_by_type` call).
-        meta = await asyncio.to_thread(search_with_meta, allowed, q, k=k)
+        meta = await asyncio.to_thread(search_with_meta, allowed, q, k=k, path_prefix=path_prefix)
     except SearchQueryTooBroad as exc:
         raise HTTPException(
             status_code=422,
             detail={
                 "error": "search_query_too_broad",
-                "hint": BROAD_CORPUS_HINT,
+                # WHICH of the two situations this is, because the next step
+                # differs: rephrase a query that had no real word in it;
+                # narrow the SCOPE when the cap ate a query that did.
+                "reason": exc.reason,
+                "hint": (
+                    BROAD_CORPUS_HINT
+                    if exc.reason == "no_usable_term"
+                    else (
+                        "This search filled its candidate limit before finding a match, so it "
+                        "read only part of the documents in scope — an empty result here is NOT "
+                        "evidence the document is absent. " + BROAD_CORPUS_HINT
+                    )
+                ),
                 "cap": exc.cap,
                 "chunk_count": exc.chunk_count,
             },
@@ -503,7 +583,7 @@ async def search_collections(
     # commonly returns several chunks from the same collection/file.
     visible_cache: dict[str, bool] = {}
 
-    def _chunk_text_visible(corpus_id: Optional[str]) -> bool:
+    def _chunk_text_visible(corpus_id: str | None) -> bool:
         if not corpus_id:
             return True
         if corpus_id not in visible_cache:
@@ -527,16 +607,48 @@ async def search_collections(
         # this note in practice.
         payload["truncated"] = True
         payload["truncated_cap"] = meta["cap"]
-        payload["truncated_note"] = (
-            f"This collection set has more than {meta['cap']:,} chunks matching your query "
-            f"terms; the search ran over the {meta['cap']:,} best of them, not the full "
-            f"corpus. {BROAD_CORPUS_HINT}"
-        )
+        # The machine-readable half of the note. Emitting only the prose was a
+        # real gap, not a nicety: the workspace prompt's own document-search
+        # rails tell an agent to branch on `truncated_source` ("file NAMES
+        # overflowed, which says nothing about how broad your query is"), and
+        # the field was never on the wire for it to read. (Devin Review on
+        # #2420.)
+        payload["truncated_source"] = meta.get("truncated_source")
+        payload["truncated_note"] = _truncated_note(meta["cap"], payload["truncated_source"])
         payload["candidates_capped"] = True
     if not results:
         payload["searched_collections"] = len(allowed)
         payload["hint"] = _empty_search_hint(len(allowed), corpus_id)
     return payload
+
+
+def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | None:
+    """A collection's metadata + a bounded preview of its files — same shape
+    `GET /api/collections/{collection_id}` returns, shared with
+    `build_library_detail` for the Library's `files` kind (spec §3.3:
+    "collections/files: files and formats"). Every Library `files` row,
+    loose file included, names a `file_corpora` row (a loose file is
+    modeled as a single-file collection), so one lookup covers both.
+
+    Returns ``None`` when the collection does not exist. RBAC is NOT
+    re-checked here (unlike the route, which still gates itself with
+    `require_collection_access`): a Library `files` row only exists for a
+    collection `build_library_model` already decided this caller may see.
+    `user`/`conn` are accepted for signature symmetry with the other
+    `_DETAIL_BUILDERS` entries and are unused.
+    """
+    row = file_corpora_repo().get(collection_id)
+    if not row:
+        return None
+    cf_repo = corpus_files_repo()
+    files = cf_repo.list_for_corpus(collection_id, limit=DEFAULT_FILE_LIST_LIMIT)
+    files_total = cf_repo.count_for_corpus(collection_id)
+    return {
+        **_collection_out(row),
+        "files": [_file_out(f) for f in files],
+        "files_total": files_total,
+        "files_truncated": files_total > len(files),
+    }
 
 
 @router.get("/{collection_id}")
@@ -557,18 +669,10 @@ async def get_collection(
     whole thing or a preview of it. A caller that needs the rest, or wants to
     search/paginate/filter, uses ``GET /{collection_id}/files``.
     """
-    row = file_corpora_repo().get(collection_id)
-    if not row:
+    payload = collection_detail_payload(collection_id, user, None)
+    if payload is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    cf_repo = corpus_files_repo()
-    files = cf_repo.list_for_corpus(collection_id, limit=DEFAULT_FILE_LIST_LIMIT)
-    files_total = cf_repo.count_for_corpus(collection_id)
-    return {
-        **_collection_out(row),
-        "files": [_file_out(f) for f in files],
-        "files_total": files_total,
-        "files_truncated": files_total > len(files),
-    }
+    return payload
 
 
 def _purge_derived_tabular_rows(corpus_id: str) -> None:
@@ -793,7 +897,7 @@ async def update_collection(
     silent 200 — a client that meant to change something and named no known
     field has a bug, and answering "fine" hides it.
 
-    ``slug`` is normalised the same way ``create_collection`` normalises it,
+    ``slug`` is normalized the same way ``create_collection`` normalizes it,
     so a patched slug always resolves via ``/library/{slug}``; a collision on
     the unique index returns **409**. Renaming does NOT move the slug on its
     own: the slug is this collection's URL, and silently re-deriving it from
@@ -1215,7 +1319,7 @@ def _record_corpus_file_event(
             path=path,
             source_stable_id=source_stable_id,
         )
-    except Exception:  # noqa: BLE001 — never let this look like the real failure
+    except Exception:
         logger.debug(
             "corpus_file_events: failed to record %s for file_id=%s (upload/delete itself succeeded)",
             change,
@@ -1384,7 +1488,7 @@ def _upsert_corpus_file(
     return file_id, needs_processing, claims_purged
 
 
-def _nth_field(values: Optional[List[str]], idx: int) -> str | None:
+def _nth_field(values: list[str] | None, idx: int) -> str | None:
     """One positionally-paired form field for file ``idx``; blank -> None."""
     if not values or idx >= len(values) or not values[idx]:
         return None
@@ -1395,8 +1499,8 @@ def _preflight_source_anchored_batch(
     collection_id: str,
     *,
     n_files: int,
-    paths: Optional[List[str]],
-    source_stable_ids: Optional[List[str]],
+    paths: list[str] | None,
+    source_stable_ids: list[str] | None,
     sources_repo: Any,
     cf_repo: Any,
 ) -> None:
@@ -1468,7 +1572,7 @@ def _preflight_source_anchored_batch(
             seen_targets[target] = idx
 
 
-def source_managing_connection(collection_id: str) -> Optional[dict]:
+def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -> dict | None:
     """The source connection whose confirmed scope feeds ``collection_id``,
     or ``None`` for an ordinary collection.
 
@@ -1484,12 +1588,48 @@ def source_managing_connection(collection_id: str) -> Optional[dict]:
     gets the protection with no schema change, and a collection orphaned by
     unticking its scope reverts to an ordinary editable collection, which is
     what makes the 409's "unselect the scope first" hint honest.
+
+    The scan itself lives in ``src/collection_sources.py`` — the SAME
+    interpreter that labels a collection's ``source`` on every read surface,
+    so a scope shape one tolerates the other tolerates too, and the
+    connection named in this 409 is the one the label names first. Several
+    connections may feed one collection (a site split's siblings); the
+    first in repository order is the one reported here.
+
+    **Fail-closed.** When the connections table cannot be read, this raises
+    a typed ``503 collection_source_unavailable`` instead of answering
+    ``None``: ``None`` means "ordinary collection, writes allowed", and a
+    transient repository failure must never unlock a mirrored (possibly
+    anonymize-marked) corpus for hand uploads. The display side
+    (``collection_source`` / ``collection_sources``) fails soft on purpose;
+    this side must not (CWE-703; Devin Review on #2577).
+
+    ``fail_soft=True`` is for a GET page that consults this only to choose
+    which controls to draw (the Library's collection and file pages): there
+    a repository failure answers ``None`` — the page renders without its
+    source notice, and any write the user then attempts still meets the
+    fail-closed default on the API. A mutation caller never passes it.
     """
-    for row in source_connections_repo().list():
-        for scope in (row.get("config") or {}).get("scopes") or []:
-            if scope.get("collection_id") == collection_id:
-                return row
-    return None
+    try:
+        feeding = connections_for_collection(collection_id)
+    except Exception as exc:  # any repository failure: refuse, never wave through
+        if fail_soft:
+            logger.warning(
+                "source_managing_connection: could not read source connections for %s: %s", collection_id, exc
+            )
+            return None
+        logger.exception("source_managing_connection: could not read source connections for %s", collection_id)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "collection_source_unavailable",
+                "message": (
+                    "Could not determine whether this collection is managed by a source connection, "
+                    "so the request was refused rather than treated as an ordinary collection. Retry shortly."
+                ),
+            },
+        ) from exc
+    return feeding[0] if feeding else None
 
 
 def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> None:
@@ -1526,12 +1666,12 @@ def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> No
 async def upload_files(
     collection_id: str,
     background_tasks: BackgroundTasks,
-    files: List[UploadFile] = File(...),
-    paths: Optional[List[str]] = Form(None),
-    source_stable_ids: Optional[List[str]] = Form(None),
-    source_doc_ids: Optional[List[str]] = Form(None),
-    source_sha256s: Optional[List[str]] = Form(None),
-    document_dates: Optional[List[str]] = Form(None),
+    files: list[UploadFile] = File(...),
+    paths: list[str] | None = Form(None),
+    source_stable_ids: list[str] | None = Form(None),
+    source_doc_ids: list[str] | None = Form(None),
+    source_sha256s: list[str] | None = Form(None),
+    document_dates: list[str] | None = Form(None),
     user=Depends(require_collection_access("{collection_id}")),
 ):
     """Upload one or more files into a collection.
@@ -1747,7 +1887,7 @@ async def upload_files(
 
     results = []
     any_rejected = False
-    _to_ingest: List[str] = []
+    _to_ingest: list[str] = []
 
     for idx, upload in enumerate(files):
         fname = upload.filename or "unknown"
@@ -1903,8 +2043,8 @@ async def list_files(
     collection_id: str,
     limit: int = DEFAULT_FILE_LIST_LIMIT,
     offset: int = 0,
-    q: Optional[str] = None,
-    status: Optional[str] = None,
+    q: str | None = None,
+    status: str | None = None,
     order: str = "newest",
     user=Depends(require_collection_access("{collection_id}")),
 ):
@@ -1956,6 +2096,54 @@ class MoveFileBody(BaseModel):
     target_collection_id: str = Field(min_length=1)
 
 
+def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id: str) -> None:
+    """Put a file's chunks (and claims) back under ``source_corpus_id``.
+
+    Compensation for a move whose final file-row write failed after the
+    denormalized rows had already been repointed — see ``move_file``.
+
+    Conditional on ``attempted_corpus_id``: only rows still sitting under the
+    target THIS attempt moved them to are reverted. An unconditional revert
+    would be a race — a concurrent move of the same file that SUCCEEDED in
+    the meantime would have its content dragged back to our source, leaving
+    the winner's file row in one collection and its body in another, which is
+    the leak this endpoint exists to close, recreated by the cleanup for it.
+
+    Every failure here is logged and swallowed: the caller is already
+    receiving the original error, and replacing it with a failure from the
+    cleanup would hide what actually broke. A cleanup that fails leaves a
+    split the log names in full (file, both collections) so it can be
+    reconciled by hand; it is not silently reported as restored, because the
+    request still fails.
+    """
+    try:
+        corpus_chunks_repo().reassign_file_corpus(file_id, source_corpus_id, expected_corpus_id=attempted_corpus_id)
+    except Exception as e:  # pragma: no cover - defensive
+        logger.error(
+            "move_file: INCONSISTENT — chunks for file_id=%s may still be under %s while the file row is in %s "
+            "(restore failed: %s)",
+            file_id,
+            attempted_corpus_id,
+            source_corpus_id,
+            e,
+        )
+    try:
+        from src.repositories import RequiresPostgresBackend, facts_repo
+
+        facts_repo().reassign_file_corpus(file_id, source_corpus_id, expected_corpus_id=attempted_corpus_id)
+    except RequiresPostgresBackend:
+        pass
+    except Exception as e:  # pragma: no cover - defensive
+        logger.error(
+            "move_file: INCONSISTENT — claims for file_id=%s may still be under %s while the file row is in %s "
+            "(restore failed: %s)",
+            file_id,
+            attempted_corpus_id,
+            source_corpus_id,
+            e,
+        )
+
+
 @router.post("/{collection_id}/files/{file_id}/move")
 async def move_file(
     collection_id: str,
@@ -1972,6 +2160,17 @@ async def move_file(
     When the source collection is left empty it is soft-deleted: a single-file
     artifact IS its file in the Library, so dragging that file into a folder
     must not strand an empty husk in the listing.
+
+    The file's body and its extracted facts move with it, so search and the
+    fact graph follow the file into the target collection rather than
+    continuing to answer under the one it left. A move either completes or
+    leaves the file and its content together where they were; it never
+    reports success having applied only part of that.
+
+    Answers ``409 move_conflict`` when someone else moved the same file while
+    this request was in flight. The response names the collection the file
+    actually ended up in, so a client can re-target or refresh rather than
+    retry blindly into the same race.
     """
     target_id = payload.target_collection_id
     if target_id == collection_id:
@@ -2000,16 +2199,38 @@ async def move_file(
     if managing is not None:
         _refuse_source_managed(managing)
 
-    if not cf_repo.move_to_corpus(file_id, target_id):
-        raise HTTPException(status_code=404, detail="file_not_found")
+    # Two columns are denormalized from `corpus_files.corpus_id` and do not
+    # follow the file on their own: `corpus_chunks.corpus_id` (what body
+    # search scopes candidates on — `search_with_meta` → `search_candidates`)
+    # and `claims.corpus_id` (what fact visibility is filtered on). A row left
+    # behind does not merely file the content under the old collection in the
+    # facets — it leaves it READABLE to the collection the file just left.
+    #
+    # Both are repointed BEFORE the file row moves, and the order is the
+    # safety property, not a detail: these writes commit separately (distinct
+    # repositories, and distinct connections on the frozen DuckDB backend), so
+    # one can land without the other. Failing before the file row moves leaves
+    # the file and its content together in the source — nothing stranded in a
+    # collection the file has left, and the same request replays cleanly,
+    # because the caller's source collection still owns the file. Doing it the
+    # other way round would fail into exactly the leak this fixes, and into a
+    # state where the retry 404s (the file no longer belongs to the source the
+    # caller addressed).
+    #
+    # The chunk write is NOT best-effort: chunks exist on both app-state
+    # backends, so a failure there is a real error, never a missing optional
+    # feature.
+    moved_chunks = corpus_chunks_repo().reassign_file_corpus(file_id, target_id)
+    if moved_chunks:
+        logger.info(
+            "corpus_file move repointed %s chunk(s) file_id=%s to=%s",
+            moved_chunks,
+            file_id,
+            target_id,
+        )
 
-    # The file row has moved; its CLAIMS have not. `claims.corpus_id` is
-    # denormalized from `corpus_files` and is the column fact visibility is
-    # filtered on, so leaving it behind does not merely file the facts under
-    # the old collection in the graph facets — it leaves them readable to the
-    # collection the file just left. Best-effort by design: the fact graph is
-    # Postgres-only and optional, so an instance without it must still be able
-    # to move a file.
+    # Claims stay best-effort by design: the fact graph is Postgres-only and
+    # optional, so an instance without it must still be able to move a file.
     try:
         from src.repositories import RequiresPostgresBackend, facts_repo
 
@@ -2025,6 +2246,47 @@ async def move_file(
         pass  # no fact graph on this backend — nothing to repoint
     except Exception as e:
         logger.warning("move_file: could not repoint claims for %s: %s", file_id, e)
+
+    # The content is already under the target; the file row is the last write.
+    # If it fails, put the content back rather than leaving the request's
+    # visible effect half-applied: this direction is the benign one (the
+    # caller has proven access to the target, and the retry works because the
+    # source still owns the file), but it is still a split nobody asked for.
+    # A compensation that itself fails is logged and never masks the original
+    # error — the caller must see what actually broke.
+    try:
+        moved = cf_repo.move_to_corpus(file_id, target_id, expected_corpus_id=collection_id)
+    except Exception:
+        _undo_content_move(file_id, collection_id, target_id)
+        raise
+    if not moved:
+        # Either the file is gone, or a CONCURRENT move of it committed while
+        # we were repointing the content: both requests validated the same
+        # source, so both got this far, and without the compare-and-set above
+        # the later write would silently overwrite the earlier one while our
+        # content sat at OUR target — the file in one collection, its body in
+        # another. Put the content wherever the file actually is (which is the
+        # winner's target, not the source it has already left), and say we
+        # lost rather than report a success we did not achieve.
+        current = cf_repo.get(file_id)
+        if current is None:
+            _undo_content_move(file_id, collection_id, target_id)
+            raise HTTPException(status_code=404, detail="file_not_found")
+        _undo_content_move(file_id, current["corpus_id"], target_id)
+        logger.info(
+            "corpus_file move lost a race file_id=%s wanted=%s actual=%s",
+            file_id,
+            target_id,
+            current["corpus_id"],
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "move_conflict",
+                "message": "The file was moved by someone else while this move was in progress.",
+                "collection_id": current["corpus_id"],
+            },
+        )
 
     source_emptied = False
     try:
@@ -2099,8 +2361,8 @@ def _is_stale_processing(row: dict) -> bool:
     if isinstance(updated_at, str):
         updated_at = datetime.fromisoformat(updated_at)
     if updated_at.tzinfo is None:
-        updated_at = updated_at.replace(tzinfo=timezone.utc)
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=REINGEST_STALE_PROCESSING_MINUTES)
+        updated_at = updated_at.replace(tzinfo=UTC)
+    cutoff = datetime.now(UTC) - timedelta(minutes=REINGEST_STALE_PROCESSING_MINUTES)
     return updated_at < cutoff
 
 
@@ -2204,9 +2466,53 @@ _PREVIEW_TEXTUAL_EXTS: frozenset[str] = frozenset(
 )
 
 # A preview is a glance, not the file: cap what we read off disk AND what we
-# return, so a 100 MiB CSV can't turn a modal into a 100 MiB response.
+# return per call, so a 100 MiB CSV can't turn a modal into a 100 MiB
+# response. The per-call cap is a PAGE, though, not a wall: `offset` / `limit`
+# walk the text and the response carries `next_offset` / `total_chars`, so a
+# non-browser reader (`agnes collections cat`, the `collection_file_read` MCP
+# tool) reaches the rest one context-sized page at a time. Before that,
+# `_extracted_text` stopped joining chunks at the cap and NO surface could
+# reach a long file's remainder — an agent asked to summarise a long deck read
+# the first third and had to guess search terms for the rest.
 _PREVIEW_READ_MAX_BYTES = 512 * 1024
 _PREVIEW_MAX_CHARS = 20_000
+
+
+def _clamp_preview_offset(offset: int) -> int:
+    """Clamp to ``>= 0`` — silently, never a 422, same reasoning as the
+    file-list clamps above: a paging client builds these itself."""
+    return max(0, offset)
+
+
+def _clamp_preview_limit(limit: int) -> int:
+    """Clamp to ``1.._PREVIEW_MAX_CHARS``: the per-call cap is the endpoint's
+    guarantee to the context window, whatever a caller asks for."""
+    return max(1, min(limit, _PREVIEW_MAX_CHARS))
+
+
+def _text_page(text: str, offset: int, limit: int, *, continues_beyond: bool = False) -> dict:
+    """One page of ``text`` plus the fields a paging reader chains on.
+
+    ``next_offset`` is where the next call starts — ``None`` when this page
+    reaches the end of ``text``. ``truncated`` keeps its original meaning,
+    "this response is not the end of the text", which is why it is ALSO true
+    on the last page when ``continues_beyond`` says the source holds more
+    than ``text`` does (the textual branch's byte window): the caller then
+    sees ``truncated: true`` with no ``next_offset`` — an honest "the file
+    goes on, but not through here" rather than a prefix passed off as the
+    whole. ``total_chars`` counts what is reachable through this endpoint.
+    """
+    total = len(text)
+    page = text[offset : offset + limit]
+    end = offset + len(page)
+    next_offset = end if end < total else None
+    return {
+        "text": page,
+        "offset": offset,
+        "next_offset": next_offset,
+        "total_chars": total,
+        "truncated": next_offset is not None or continues_beyond,
+    }
 
 
 def _document_text_visible(caller: Any, collection_id: str) -> bool:
@@ -2334,28 +2640,81 @@ def _no_text_reason(row: dict) -> str:
     }.get(status, "No preview is available for this format.")
 
 
-def _extracted_text(file_id: str) -> str:
-    """Joined chunk text for a file — the only text a docx/xlsx/pdf-scan has."""
-    chunks = corpus_chunks_repo().list_for_file(file_id)
-    if not chunks:
-        return ""
+# The shortest shared edge `_join_chunks` treats as the chunker's overlap
+# window rather than a coincidence. Two element-based chunks (which never
+# overlap by construction) would have to end and begin with the same 40+
+# characters to be merged wrongly.
+_CHUNK_OVERLAP_MIN_MATCH = 40
+
+
+def _join_chunks(texts: list[str]) -> str:
+    """Assemble one file's chunk texts into a faithful document.
+
+    ``src.ingest.chunking`` windows a text into fixed-size pieces that each
+    keep the last ``_OVERLAP_CHARS`` characters of the previous one, so a
+    verbatim join repeats every boundary passage once — a whole-file read
+    of a long document was about an eighth duplicate text. When a chunk's
+    head is exactly the previous chunk's tail (at least
+    ``_CHUNK_OVERLAP_MIN_MATCH`` characters), the shared part is dropped
+    and the two are joined seamlessly, which is what the source looked
+    like. Chunks that share no edge — element-based chunks, where each
+    element is windowed on its own — are joined with a blank line, as
+    before. A piece shorter than the threshold is never merged; a tiny
+    trailing window can therefore still repeat, which is the safe side.
+
+    The probe never looks further back than ``_OVERLAP_CHARS``: the chunker
+    overlaps by exactly that much, so a longer shared edge is not the
+    window but the document repeating itself (a table of identical rows,
+    a footer on every slide), and merging it would delete real content.
+    Within the window the longest match is the overlap itself, give or
+    take the whitespace ``strip`` removed at the seam.
+    """
+    from src.ingest.chunking import _OVERLAP_CHARS
+
     out: list[str] = []
-    total = 0
-    for c in chunks:
-        text = (c.get("text") or "").strip()
+    for raw in texts:
+        text = (raw or "").strip()
         if not text:
             continue
+        if out:
+            prev = out[-1]
+            head = text[:_CHUNK_OVERLAP_MIN_MATCH]
+            shared = 0
+            if len(head) == _CHUNK_OVERLAP_MIN_MATCH:
+                probe = min(len(prev), len(text), _OVERLAP_CHARS)
+                pos = prev.find(head, len(prev) - probe)
+                while pos != -1:
+                    candidate = len(prev) - pos
+                    if candidate <= len(text) and prev.endswith(text[:candidate]):
+                        shared = candidate
+                        break
+                    pos = prev.find(head, pos + 1)
+            if shared:
+                out[-1] = prev + text[shared:]
+                continue
         out.append(text)
-        total += len(text)
-        if total >= _PREVIEW_MAX_CHARS:
-            break
     return "\n\n".join(out)
+
+
+def _extracted_text(file_id: str) -> str:
+    """Joined chunk text for a file — the only text a docx/xlsx/pdf-scan has.
+
+    The WHOLE file: chunks come back ``ORDER BY ordinal`` and every one is
+    joined (overlap-aware, see ``_join_chunks``). This used to stop at
+    ``_PREVIEW_MAX_CHARS``, which left chunk 21 onward unreachable through
+    any surface — the cap belongs to the page the endpoint returns, not to
+    the text it pages over. Only the text column is read: a page never
+    needs the embeddings ``list_for_file`` would haul along.
+    """
+    return _join_chunks(corpus_chunks_repo().list_text_for_file(file_id))
 
 
 @router.get("/{collection_id}/files/{file_id}/preview")
 async def preview_file(
     collection_id: str,
     file_id: str,
+    offset: int = 0,
+    limit: int = _PREVIEW_MAX_CHARS,
     user=Depends(get_current_user),
 ):
     """What to show for this file, and how — the modal's single fetch.
@@ -2365,14 +2724,28 @@ async def preview_file(
     * ``image`` / ``pdf`` — fetch ``raw_url`` and let the browser draw it.
     * ``text`` — ``text`` holds the preview (source for textual uploads, the
       ingested text for formats whose bytes aren't readable), ``truncated``
-      says a glance is all this is.
+      says this response is not the end of the text.
     * ``none`` — nothing to show yet; ``reason`` says why, in the words the
       modal shows the caller.
+
+    The text is paged. ``offset`` (characters, default ``0``) and ``limit``
+    (default and maximum ``_PREVIEW_MAX_CHARS``; both clamped, never a 422)
+    select one page; the response echoes the ``offset`` it used and adds
+    ``next_offset`` (``null`` when the page reaches the end) and
+    ``total_chars``. A caller wanting the whole file chains
+    ``offset=next_offset`` until it is ``null``. The modal sends no
+    parameters and gets the first page, exactly as before. For a textual
+    upload the text is what fits in ``_PREVIEW_READ_MAX_BYTES`` of the
+    file: ``total_chars`` counts that window and, when the file continues
+    past it, the last page is still ``truncated: true`` with no
+    ``next_offset`` — the byte cap is reported, never hidden by paging.
 
     Deliberately one endpoint for every format: the client should not have to
     know which extensions are streamable, which are text and which are only
     previewable once ingestion has run.
     """
+    offset = _clamp_preview_offset(offset)
+    limit = _clamp_preview_limit(limit)
     row = _readable_file_or_404(collection_id, file_id, user)
     ext = (row.get("file_type") or "").lower()
     base = {
@@ -2384,6 +2757,9 @@ async def preview_file(
         "raw_url": None,
         "text": None,
         "truncated": False,
+        "offset": offset,
+        "next_offset": None,
+        "total_chars": 0,
         "source": None,
         "reason": None,
     }
@@ -2439,16 +2815,19 @@ async def preview_file(
             return {
                 **base,
                 "kind": "text",
-                "text": media_text[:_PREVIEW_MAX_CHARS],
-                "truncated": len(media_text) > _PREVIEW_MAX_CHARS,
+                **_text_page(media_text, offset, limit),
                 "source": "extracted",
             }
+        page = _text_page(media_text, offset, limit)
         return {
             **base,
             "kind": "image" if ext != "pdf" else "pdf",
             "raw_url": f"/api/collections/{collection_id}/files/{file_id}/raw",
-            "text": media_text[:_PREVIEW_MAX_CHARS] or None,
-            "truncated": len(media_text) > _PREVIEW_MAX_CHARS,
+            **page,
+            # `null` only when the medium has NO text (the modal's contract);
+            # an empty page of a medium that has text is an offset past the
+            # end, and `""` lets a paging reader tell the two apart.
+            "text": page["text"] if media_text else None,
             "source": "extracted" if media_text else None,
             # A text-less image/PDF must still say why: a bare `text: null`
             # gives a non-browser caller nothing to relay.
@@ -2470,12 +2849,10 @@ async def preview_file(
             data = fh.read(_PREVIEW_READ_MAX_BYTES + 1)
         clipped = len(data) > _PREVIEW_READ_MAX_BYTES
         text = data[:_PREVIEW_READ_MAX_BYTES].decode("utf-8", errors="replace")
-        truncated = clipped or len(text) > _PREVIEW_MAX_CHARS
         return {
             **base,
             "kind": "text",
-            "text": text[:_PREVIEW_MAX_CHARS],
-            "truncated": truncated,
+            **_text_page(text, offset, limit, continues_beyond=clipped),
             "source": "file",
         }
 
@@ -2484,8 +2861,7 @@ async def preview_file(
         return {
             **base,
             "kind": "text",
-            "text": text[:_PREVIEW_MAX_CHARS],
-            "truncated": len(text) > _PREVIEW_MAX_CHARS,
+            **_text_page(text, offset, limit),
             "source": "extracted",
         }
 
@@ -2546,6 +2922,94 @@ async def raw_file(
             "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
         },
     )
+
+
+_PUBLISHABLE_EXTS = ("html", "htm", "md", "markdown")
+
+
+class PublishFileBody(BaseModel):
+    title: str | None = None
+    visibility: str | None = None
+    design_system: str | None = None
+
+
+@router.post(
+    "/{collection_id}/files/{file_id}/publish",
+    status_code=201,
+    response_model=ArtifactOut,
+    response_model_exclude_unset=True,
+)
+def publish_collection_file(
+    collection_id: str,
+    file_id: str,
+    body: PublishFileBody,
+    user=Depends(get_current_user),
+) -> dict:
+    """Publish a Library file as an Artifact -- the file detail page's
+    "Publish" action (spec section 13, 19) for ``.html``/``.md`` files.
+
+    Reuses the SAME read gate and blob resolution as ``preview_file`` /
+    ``raw_file`` above: this is a third consumer of a collection file's
+    bytes, not a new access path.
+
+    A plain ``def``: it awaits nothing, and the artifact publish does
+    blocking database and object-store I/O, so FastAPI must run it in the
+    thread pool, never on the event loop (review #9 / round 2, R6).
+    """
+    from app.api.artifacts import _service, _translate
+    from app.artifacts.access import human_id
+    from app.instance_config import artifacts_config, artifacts_limits
+    from src.artifacts.errors import ArtifactError
+
+    row = _readable_file_or_404(collection_id, file_id, user)
+    if not _document_text_visible(user, collection_id):
+        # Same 404 shape a non-readable file gets elsewhere in this module.
+        raise HTTPException(status_code=404, detail="file_not_found")
+    ext = (row.get("file_type") or "").lower()
+    if ext not in _PUBLISHABLE_EXTS:
+        raise HTTPException(
+            status_code=415,
+            detail=f"'.{ext or 'unknown'}' cannot be published -- only .html/.htm/.md/.markdown.",
+        )
+    path = _blob_path_or_404(row)
+    max_bytes = artifacts_limits()["max_html_bytes"]
+    if path.stat().st_size > max_bytes:
+        raise HTTPException(
+            status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+        )
+    text = path.read_bytes().decode("utf-8", errors="replace")
+    content = {"html": text} if ext in ("html", "htm") else {"markdown": text}
+
+    if not (isinstance(user, dict) and user.get("id")):
+        raise HTTPException(status_code=403, detail="Publishing requires a personal user account.")
+
+    cfg = artifacts_config()
+    svc = _service()
+    try:
+        pub = svc.create(
+            actor={"id": user["id"]},
+            title=body.title or row.get("filename"),
+            content=content,
+            visibility=body.visibility or cfg["default_visibility"],
+            instance_audience="shared",
+            reader_menu=cfg["reader_menu_default"],
+            password=None,
+            design_system_ref=body.design_system,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id({"id": user["id"]}),
+        action="artifact.create",
+        resource=pub["id"],
+        params={
+            "source": "collection_file",
+            "collection_id": collection_id,
+            "file_id": file_id,
+            "visibility": pub["visibility"],
+        },
+    )
+    return pub
 
 
 def _safe_download_name(row: dict) -> str:

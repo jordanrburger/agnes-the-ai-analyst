@@ -399,4 +399,66 @@ final class TerminationCoordinatorTests: XCTestCase {
 
     await opened
   }
+
+  // MARK: Chat discovery listings
+
+  private func waitForReply(_ coordinator: TerminationCoordinator, seconds: TimeInterval = 5) async {
+    let deadline = Date().addingTimeInterval(seconds)
+    while coordinator.replyCount == 0, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+  }
+
+  func testQuitWhileBothDiscoveryListingsAreBlockedCancelsAndAwaitsThemBeforeReplying() async {
+    let cli = ChatTestCLI()
+    cli.hangListingsUntilCancelled = true
+    let chat = ChatModel(
+      runnerFactory: { FakeChatSessionRunner() },
+      cli: cli,
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+    let sessions = Task { await chat.refreshConversations() }
+    let agents = Task { await chat.refreshAgents() }
+    let deadline = Date().addingTimeInterval(2)
+    while cli.listingsInFlight < 2, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+    XCTAssertEqual(cli.listingsInFlight, 2, "precondition: both listings are blocked")
+
+    let coordinator = TerminationCoordinator(chat: chat, runs: AppModel(cli: ChatTestCLI()))
+    coordinator.beginTermination { _ in }
+    await waitForReply(coordinator)
+
+    XCTAssertEqual(coordinator.replyCount, 1)
+    XCTAssertEqual(
+      cli.listingsInFlight, 0, "a discovery child is still running after termination replied")
+    XCTAssertEqual(cli.listingsCancelled, 2)
+    // A cancelled listing is not an error worth showing on the way out.
+    XCTAssertNil(chat.conversationsError)
+    XCTAssertNil(chat.agentsError)
+    sessions.cancel()
+    agents.cancel()
+  }
+
+  func testAListingInFlightWhenTerminationBeginsIsNeverRetried() async {
+    let cli = ChatTestCLI()
+    let chat = ChatModel(
+      runnerFactory: { FakeChatSessionRunner() },
+      cli: cli,
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+    cli.blockNextListChatSessions()
+    let refresh = Task { await chat.refreshConversations() }
+    await cli.waitUntilListChatSessionsIsBlocked()
+    // The epoch moving while the listing is in flight is what arms the retry.
+    chat.bumpDirectoryEpochForTesting()
+
+    let coordinator = TerminationCoordinator(chat: chat, runs: AppModel(cli: ChatTestCLI()))
+    coordinator.beginTermination { _ in }
+    cli.resumeListChatSessions()
+    await refresh.value
+    await waitForReply(coordinator)
+
+    XCTAssertEqual(coordinator.replyCount, 1)
+    XCTAssertEqual(
+      cli.listChatSessionsCallCount, 1, "a retry after termination began spawns a new child")
+  }
 }

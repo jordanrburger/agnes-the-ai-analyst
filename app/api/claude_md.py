@@ -41,6 +41,34 @@ _VALIDATION_STUB_CONTEXT = {
     "metrics": {"count": 3, "categories": ["revenue", "growth"]},
     "semantic_layer": {"has_models": True},
     "facts": {"enabled": True},
+    "collections": {
+        "entries": [
+            {
+                "id": "col_example1",
+                "slug": "customers",
+                "name": "00_Customers",
+                "description": "",
+                "source": {
+                    "type": "sharepoint",
+                    "type_label": "SharePoint",
+                    "connection_id": "conn-1",
+                    "connection_name": "Corp SharePoint",
+                    "paths": ["Shared Documents/00_Customers"],
+                    "label": "SharePoint · Corp SharePoint · Shared Documents/00_Customers",
+                },
+                "files": 120,
+            },
+            {
+                "id": "col_example2",
+                "slug": "team-notes",
+                "name": "Team notes",
+                "description": "Meeting notes",
+                "source": None,
+                "files": 3,
+            },
+        ],
+        "total": 2,
+    },
     "marketplaces": [{"slug": "example", "name": "Example Marketplace", "plugins": [{"name": "plugin-a"}]}],
     "user": {
         "id": "u",
@@ -54,6 +82,9 @@ _VALIDATION_STUB_CONTEXT = {
     # Admin-authored overrides validate against the laptop-workspace shape —
     # the chat sandbox never renders an admin override through this stub.
     "is_sandbox": False,
+    # Whether the surface being rendered actually ships the `agnes` binary.
+    # True here because a validation render stands in for the laptop document.
+    "has_cli": True,
     "chat_icons": list(CHAT_INLINE_ICON_NAMES),
 }
 

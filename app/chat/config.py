@@ -10,9 +10,14 @@ from pathlib import Path
 
 import yaml
 
-from app.instance_config import coerce_flag_value
+from app.instance_config import coerce_flag_value, get_value
 
 logger = logging.getLogger(__name__)
+
+#: The built-in per-user session cap — the value :func:`load_chat_config`
+#: applies to an unset key, and the floor :func:`concurrency_cap` falls back to
+#: when every other source says something it must not honour.
+DEFAULT_CONCURRENCY_PER_USER = 3
 
 #: ``chat.max_session_tokens`` at or below this is one model context window —
 #: the pre-0.96 example value that tripped mid-conversation (TCRD-291); the
@@ -79,6 +84,15 @@ class ChatConfig:
     # How long the runner's ApprovalGate waits for the user to answer an
     # approval_request before denying the suspended tool call.
     approval_timeout_seconds: int = 300
+    # How long a question card (AskUserQuestion) waits for an answer. Its own
+    # knob, six times the approval one, because the two waits are opposites:
+    # an approval holds a tool call trying to CHANGE something, so a short
+    # bound and a deny is the safe end of it, while a question holds a call
+    # whose whole purpose is to wait for the person — and five minutes is how
+    # long it takes to fetch a coffee. When it does fire the turn is STOPPED
+    # (``runner.TurnStopSignal.request_stop``) — the model is never told to
+    # guess the answer it just said it could not proceed without.
+    question_timeout_seconds: int = 1800
     # Operator kill-switch. The gate is armed on every surface and whether a
     # request CAN be answered is decided per request from the attached sinks,
     # so this is not a routing knob — it is the escape hatch for a deployment
@@ -92,6 +106,11 @@ class ChatConfig:
     # additionally enforces CHAT_SANDBOX_IMAGE_PREFIX, so a tag outside the
     # allowlisted prefix is refused at create time.
     docker_image: str = "agnes-chat-sandbox:latest"
+    # Per-template images for agent execution profiles (``sandbox_template``,
+    # ``agents.execution.allowed_templates``): template name -> image. A
+    # spawn naming a mapped template runs that image; anything else runs
+    # ``docker_image``. Same CHAT_SANDBOX_IMAGE_PREFIX enforcement applies.
+    docker_images: dict[str, str] = field(default_factory=dict)
     # Docker network the sandbox joins. Must be one the Agnes app is also
     # attached to, or AGNES_SERVER won't resolve from inside the container.
     docker_network: str = "agnes-apps"
@@ -289,6 +308,24 @@ def _raw_float(raw: dict, key: str, default: float) -> float:
     return _raw_number(raw, key, default, float)
 
 
+def _parse_docker_images(raw: dict) -> dict[str, str]:
+    """``chat.docker_images`` as ``{template: image}``. A non-mapping is
+    ignored with a warning; empty values are dropped (an empty image would
+    only fail later, at spawn, inside somebody's chat)."""
+    value = raw.get("docker_images")
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        logger.warning("chat.docker_images must be a mapping of template name -> image; ignoring it")
+        return {}
+    out: dict[str, str] = {}
+    for key, image in value.items():
+        image_s = str(image or "").strip()
+        if image_s:
+            out[str(key)] = image_s
+    return out
+
+
 def _parse_docker_egress_mode(raw: dict) -> str:
     """``none`` (secure default) | ``open`` | ``allowlist``; anything else warns
     and falls back to the SECURE ``none`` — a misconfigured value must fail
@@ -331,6 +368,104 @@ def _resolve_chat_approvals(raw: dict) -> bool:
     if env is not None:
         return coerce_flag_value(env, default=True)
     return coerce_flag_value(raw.get("approvals_enabled"), default=True)
+
+
+def concurrency_cap(config: ChatConfig) -> int:
+    """How many live chat sessions ONE user may hold — resolved NOW, not at boot.
+
+    ``ChatConfig`` is built once per process (``app/main.py`` calls
+    :func:`load_chat_config` on the writable server-config overlay), which is
+    why every other ``chat.*`` limit needs a restart before a save applies.
+    This one is the limit an operator reaches for reactively — somebody is
+    being refused a conversation right this minute — and restarting the app to
+    raise it kills every conversation currently running. So the enforcement
+    sites resolve it per session-create instead:
+
+    1. ``chat.concurrency_per_user`` in the MERGED instance config
+       (``config/instance.yaml`` base + the ``/admin/server-config`` overlay).
+       ``load_instance_config`` re-checks the overlay's fingerprint on every
+       call, so an admin save applies on the next create in every process —
+       the gateway included, without bouncing it.
+    2. ``config.concurrency_per_user`` — what THIS process booted with.
+
+    The boot value stays the fallback rather than being replaced by the
+    dataclass default: an instance (or a test) that hands a ChatConfig in
+    directly keeps exactly the cap it asked for, and step 1 can only ever
+    override it with a value an operator actually wrote.
+
+    A boolean is refused outright (``chat.concurrency_per_user: true`` is a
+    typo, not a cap of 1) and so is a value that is absent, blank, unparseable
+    or below 1; each falls through to the next source instead of being
+    honoured — a cap of 0 would refuse every conversation on the instance with
+    a 429 that reads like a quota bug, and turning chat off is what
+    ``chat.enabled`` is for.
+
+    That verdict applies to the boot fallback too. An instance whose overlay
+    already held ``concurrency_per_user: 0`` booted a ``ChatConfig`` carrying
+    that zero, so rejecting the merged value and then returning the boot one
+    handed back the same zero and refused every conversation anyway — with a
+    log line claiming it had been ignored (Devin review on this PR). A cap
+    below 1 is therefore never in force from ANY source: the last resort is
+    :data:`DEFAULT_CONCURRENCY_PER_USER`.
+
+    This is deliberately more forgiving than ``POST /api/admin/server-config``,
+    which refuses anything that is not an ``int`` (Devin review on this PR
+    asked for one contract): the panel validates a typed field a person just
+    filled in, where refusing is the helpful answer, while this reads a
+    hand-written YAML file where ``"5"`` means five and the alternative to
+    coercing is an instance quietly enforcing a number nobody wrote. The two
+    agree on every value either one accepts.
+    """
+    # What we fall back to — never a cap that refuses everyone, whatever this
+    # process booted with (see the docstring).
+    fallback = config.concurrency_per_user if config.concurrency_per_user >= 1 else DEFAULT_CONCURRENCY_PER_USER
+    if fallback != config.concurrency_per_user:
+        logger.warning(
+            "this process booted with chat.concurrency_per_user=%d, which refuses every conversation — "
+            "using %d instead (set chat.enabled: false to turn chat off)",
+            config.concurrency_per_user,
+            fallback,
+        )
+    try:
+        raw = get_value("chat", "concurrency_per_user", default=None)
+    except Exception:
+        # This runs on the session-create path: a config read that fails must
+        # cost the operator's newest setting, never the conversation.
+        logger.warning(
+            "could not read chat.concurrency_per_user — keeping the cap this process booted with (%d)",
+            fallback,
+            exc_info=True,
+        )
+        return fallback
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return fallback
+    if isinstance(raw, bool):
+        # int(True) is 1 — a cap that refuses everyone a second conversation,
+        # from what is plainly a typo.
+        logger.warning(
+            "chat.concurrency_per_user is a boolean (%r), not a count — keeping %d",
+            raw,
+            fallback,
+        )
+        return fallback
+    try:
+        cap = int(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "invalid chat.concurrency_per_user %r — keeping the cap this process booted with (%d)",
+            raw,
+            fallback,
+        )
+        return fallback
+    if cap < 1:
+        logger.warning(
+            "chat.concurrency_per_user=%d would refuse every conversation — keeping %d "
+            "(set chat.enabled: false to turn chat off)",
+            cap,
+            fallback,
+        )
+        return fallback
+    return cap
 
 
 def _resolve_chat_enabled(raw: dict) -> bool:
@@ -450,7 +585,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         provider=_resolve_chat_provider(raw),
         kai_agent_url=_resolve_kai_agent_url(raw),
         harness=_raw_str(raw, "harness", "claude-code"),
-        concurrency_per_user=_raw_int(raw, "concurrency_per_user", 3),
+        concurrency_per_user=_raw_int(raw, "concurrency_per_user", DEFAULT_CONCURRENCY_PER_USER),
         idle_ttl_seconds=_raw_int(raw, "idle_ttl_seconds", 30 * 60),
         per_tool_call_seconds=_raw_int(raw, "per_tool_call_seconds", 90),
         per_session_bq_scan_bytes=_raw_int(raw, "per_session_bq_scan_bytes", 20 * 1024**3),
@@ -460,9 +595,11 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         rate_messages_per_hour=_raw_int(raw, "rate_messages_per_hour", 100),
         tool_calls_per_turn_budget=_raw_int(raw, "tool_calls_per_turn_budget", 50),
         approval_timeout_seconds=_raw_int(raw, "approval_timeout_seconds", 300),
+        question_timeout_seconds=_raw_int(raw, "question_timeout_seconds", 1800),
         approvals_enabled=_resolve_chat_approvals(raw),
         marketplace_sha_debounce_seconds=_raw_int(raw, "marketplace_sha_debounce_seconds", 5 * 60),
         docker_image=str(raw.get("docker_image") or "agnes-chat-sandbox:latest"),
+        docker_images=_parse_docker_images(raw),
         docker_network=str(raw.get("docker_network") or "agnes-apps"),
         docker_mem_limit=str(raw.get("docker_mem_limit") or "2g"),
         docker_cpus=_raw_float(raw, "docker_cpus", 1.0),
@@ -530,6 +667,144 @@ def sandbox_can_reach_directly(host: str) -> bool:
     return ip.is_private or ip.is_loopback or ip.is_link_local
 
 
+def resolved_host_scope(host: str, *, timeout: float = 2.0) -> str:
+    """``"private"`` / ``"public"`` / ``"unknown"`` — what DNS says about ``host``.
+
+    The companion to :func:`sandbox_can_reach_directly`, for the one caller
+    that needs POSITIVE evidence rather than a conservative guess. That
+    function is deliberately lexical (a dotless name, the Docker host alias,
+    a private IP literal) and deliberately errs toward "not reachable" —
+    correct where being wrong is fail-safe, i.e. deciding what goes in a
+    sandbox's ``NO_PROXY``. It is the wrong basis for a boot REFUSAL: Docker's
+    embedded DNS resolves network aliases, and an alias may contain dots, so
+    an operator who attaches Agnes to the sandbox network as ``agnes.internal``
+    has a working topology that the lexical rule reads as public (Devin Review
+    on #2418).
+
+    Resolution is the real answer, and the private/public split is a good
+    proxy for the question: Docker's embedded DNS answers a container name or
+    alias with that container's address on the bridge, always private, while
+    a deployment's public hostname answers with a public address.
+
+    Never raises and never blocks the boot for long: a lookup that fails, is
+    hijacked into something unparseable, or outruns ``timeout`` is
+    ``"unknown"`` — which callers must treat as "cannot tell", never as
+    grounds to refuse.
+    """
+    import socket
+    import threading
+
+    host = (host or "").strip().strip("[]")
+    if not host:
+        return "unknown"
+
+    # getaddrinfo takes no timeout of its own and a black-holing resolver can
+    # sit for tens of seconds, so it runs off-thread behind a deadline rather
+    # than stalling the lifespan (the sibling sidecar probe caps itself the
+    # same way, for the same reason).
+    #
+    # A bare DAEMON thread, not a ThreadPoolExecutor: neither can interrupt a
+    # running getaddrinfo, but an executor's workers are joined by
+    # `concurrent.futures.thread._python_exit` at interpreter shutdown — so a
+    # query that is accepted and never answered would let the boot continue
+    # and then hold the process open past its stop grace period on the next
+    # rolling deploy, turning a bounded boot check into an unbounded shutdown
+    # one. A daemon thread is abandoned at exit, which is what "we stopped
+    # waiting" has to mean here (Devin Review on #2548).
+    box: list = []
+
+    def _lookup() -> None:
+        try:
+            box.append(socket.getaddrinfo(host, None, 0, socket.SOCK_STREAM))
+        except Exception:  # noqa: BLE001 — any failure means "cannot tell"
+            box.append(None)
+
+    worker = threading.Thread(target=_lookup, name="agnes-rails-dns", daemon=True)
+    try:
+        # `start()` raises RuntimeError when the process cannot make another
+        # thread. The lookup body catches its own failures, but this one is
+        # outside it — and an exception here would leave the boot gate to
+        # propagate it and abort startup over a DNS convenience, which is the
+        # opposite of what a probe documented as "never raises" is for
+        # (Devin Review on #2548).
+        worker.start()
+        worker.join(timeout)
+    except Exception:  # noqa: BLE001 — any failure means "cannot tell"
+        return "unknown"
+    infos = box[0] if box else None
+    if not infos:
+        return "unknown"
+    scopes = set()
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
+        except (ValueError, IndexError):
+            continue
+        scopes.add("private" if (ip.is_private or ip.is_loopback or ip.is_link_local) else "public")
+    if not scopes:
+        return "unknown"
+    # Mixed answers resolve toward "private": this feeds a refusal, so the
+    # tie-break belongs on the side that keeps a working instance running.
+    return "private" if "private" in scopes else "public"
+
+
+def sandbox_rails_url(provider: str = "") -> str:
+    """URL a chat sandbox uses to reach Agnes, resolved for ``provider``.
+
+    Two sandbox topologies want opposite answers, and resolving them with one
+    order is what made ``chat.provider: docker`` unusable on any instance that
+    has a domain (#2418):
+
+    * ``docker`` — the sandbox is a container on this host, and under the
+      ``none``/``allowlist`` egress modes its only network is an
+      ``internal: true`` bridge with no route off the host and no external
+      DNS. It can reach the app over compose DNS (``http://app:8000``) and
+      nothing else, so a **container-reachable** address wins:
+      ``AGNES_INTERNAL_URL`` → ``SERVER_URL`` → loopback.
+    * everything else (the embedded ``kai-agent`` engine's sandbox) — a remote
+      microVM that egresses from the public internet and cannot resolve a
+      compose service name at all, so the **public** origin wins:
+      ``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback.
+
+    ``AGNES_INTERNAL_URL`` is read by nothing outside this chain (the
+    identically named constant in ``src/data_apps/spec.py`` is a module
+    constant, not this variable), which is what makes it safe to let it win
+    here: it exists for no purpose other than naming the sandbox rails, so an
+    operator who sets it has already said which address the sandbox should
+    use. The public origin keeps coming from ``SERVER_URL`` /
+    ``server.public_url`` through ``public_base_url()``, untouched.
+
+    Empty string is "unset", not a value: a ``.env`` carrying ``SERVER_URL=``
+    must fall through rather than produce an empty rails URL.
+    """
+    return _resolve_rails(provider)[0]
+
+
+def rails_source_env_var(provider: str = "") -> str:
+    """Which environment variable :func:`sandbox_rails_url` actually read.
+
+    Empty when neither is set (the loopback fallback), which is what the boot
+    gate keys its "set one of these" refusal on.
+
+    Diagnostics must name the variable that WON, not the one the operator
+    happens to have set — telling someone to fix a value that is being ignored
+    is how the previous version of this warning confirmed a fix that had no
+    effect (Devin Review on #1148). Resolved from the same fork as the URL
+    itself so the two cannot disagree about which one won.
+    """
+    return _resolve_rails(provider)[1]
+
+
+def _resolve_rails(provider: str) -> tuple[str, str]:
+    """``(url, source env var)`` — the single fork both public helpers read."""
+    candidates = ("AGNES_INTERNAL_URL", "SERVER_URL") if provider == "docker" else ("SERVER_URL", "AGNES_INTERNAL_URL")
+    for name in candidates:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return value.rstrip("/"), name
+    return "http://127.0.0.1:8000", ""
+
+
 def egress_compose_mismatches(cfg: "ChatConfig") -> list[str]:
     """Ways an allowlist-mode instance's config can disagree with compose.
 
@@ -583,22 +858,32 @@ def egress_compose_mismatches(cfg: "ChatConfig") -> list[str]:
             f"the sidecar container agnes-egress-proxy ({_COMPOSE_EGRESS_PROXY_URL})"
         )
     # The rails URL is the fourth face of the same assumption. Judge the URL
-    # that actually WINS — agnes_server_url() prefers SERVER_URL over
-    # AGNES_INTERNAL_URL — not merely whether the override happens to be set.
-    # Gating on "is AGNES_INTERNAL_URL present" made this go quiet for an
-    # operator who followed its own advice while the public URL still won, so
-    # the check confirmed a fix that had no effect (Devin Review on #1148).
-    rails = (os.environ.get("SERVER_URL") or os.environ.get("AGNES_INTERNAL_URL") or "").strip()
-    if rails:
+    # that actually WINS — resolved through the one function that decides it —
+    # not merely whether an override happens to be set. Gating on "is
+    # AGNES_INTERNAL_URL present" made this go quiet for an operator who
+    # followed its own advice while the public URL still won, so the check
+    # confirmed a fix that had no effect (Devin Review on #1148).
+    #
+    # Only a WARNING here, and only in allowlist mode: the proxy is dual-homed
+    # and can reach a public host, so this deployment works once the operator
+    # adds that host to the sidecar's EGRESS_ALLOW_HOSTS. Under ``none`` there
+    # is no proxy and no route at all, which is a boot REFUSAL instead — see
+    # app/main.py::_chat_docker_rails_url_ok (#2418).
+    # Hardcoded "docker": app/main.py calls this only for that provider (it is
+    # the only one with a compose-owned egress sidecar at all).
+    rails = sandbox_rails_url("docker")
+    src = rails_source_env_var("docker")
+    if src:
         from urllib.parse import urlparse
 
         host = urlparse(rails).hostname or ""
         if host and not sandbox_can_reach_directly(host):
-            src = "SERVER_URL" if (os.environ.get("SERVER_URL") or "").strip() else "AGNES_INTERNAL_URL"
             out.append(
                 f"the sandbox rails URL resolves from {src} to {host!r}, which the internal "
-                "no-route-out network cannot reach directly. SERVER_URL takes precedence, so "
-                "setting AGNES_INTERNAL_URL alone does NOT fix this — either unset SERVER_URL for "
-                "the chat rails or point it at a container-reachable address (e.g. http://app:8000)"
+                "no-route-out network cannot reach directly — sandbox traffic to Agnes will be "
+                f"forced through the egress proxy, so {host!r} must also be in the sidecar's "
+                "EGRESS_ALLOW_HOSTS. Set AGNES_INTERNAL_URL to a container-reachable address "
+                "(e.g. http://app:8000) to keep it off the proxy entirely; it takes precedence "
+                "over SERVER_URL for the chat rails"
             )
     return out

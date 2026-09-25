@@ -203,7 +203,7 @@ def test_facts_pager_preserves_an_active_q(seeded_app, monkeypatch):
     _seed_file(corpus_id, "a.csv")
 
     r = seeded_app["client"].get(
-        "/library/facts-pager-q-corpus", params={"q": "alpha"}, headers=_auth(seeded_app["admin_token"])
+        "/library/facts-pager-q-corpus/facts", params={"q": "alpha"}, headers=_auth(seeded_app["admin_token"])
     )
     assert r.status_code == 200, r.text
     # `&` is HTML-escaped to `&amp;` in a rendered href attribute.
@@ -220,7 +220,7 @@ def test_facts_page_999_clamps_to_the_last_real_page(seeded_app, monkeypatch):
     _seed_file(corpus_id, "a.csv")
 
     r = seeded_app["client"].get(
-        "/library/facts-clamp-corpus", params={"facts_page": 999}, headers=_auth(seeded_app["admin_token"])
+        "/library/facts-clamp-corpus/facts", params={"facts_page": 999}, headers=_auth(seeded_app["admin_token"])
     )
     assert r.status_code == 200, r.text
     assert "Page 999" not in r.text

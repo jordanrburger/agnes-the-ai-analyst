@@ -67,13 +67,36 @@ class AgentArtifactsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text("SELECT * FROM agent_artifacts WHERE session_id = :session_id ORDER BY created_at"),
+                    # `id` breaks ties on `created_at` — see the DuckDB
+                    # sibling: the listing route pages on this order.
+                    sa.text("SELECT * FROM agent_artifacts WHERE session_id = :session_id ORDER BY created_at, id"),
                     {"session_id": session_id},
                 )
                 .mappings()
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def page_for_session(
+        self,
+        session_id: str,
+        *,
+        limit: int,
+        after: tuple | None = None,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """See `AgentArtifactsRepository.page_for_session`'s docstring."""
+        sql = "SELECT * FROM agent_artifacts WHERE session_id = :session_id"
+        params: dict[str, Any] = {"session_id": session_id, "limit": limit + 1}
+        if after is not None:
+            sql += " AND (created_at > :after_ts OR (created_at = :after_ts AND id > :after_id))"
+            params["after_ts"] = after[0]
+            params["after_id"] = after[1]
+        sql += " ORDER BY created_at, id LIMIT :limit"
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        page = [dict(r) for r in rows]
+        has_more = len(page) > limit
+        return page[:limit], has_more
 
     def list_for_agent(self, agent_id: str) -> List[Dict[str, Any]]:
         """See `AgentArtifactsRepository.list_for_agent`'s docstring."""

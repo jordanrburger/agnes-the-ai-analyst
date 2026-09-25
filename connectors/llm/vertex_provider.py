@@ -72,6 +72,29 @@ def invalid_vertex_setting(project_id: str, region: str) -> str | None:
     return None
 
 
+# The multi-regions are served neither by the global host nor by the regional
+# "<region>-aiplatform" pattern -- "eu-aiplatform.googleapis.com" is not a host
+# Vertex answers on. They have their own endpoint namespace. Kept a closed set
+# so only these two names are ever interpolated into a hostname, per _REGION_RE
+# above.
+MULTI_REGIONS = frozenset({"eu", "us"})
+
+
+def vertex_api_base(region: str) -> str:
+    """The Vertex API origin for a configured region, with no version path.
+
+    The single place that turns a configured region into a hostname: the
+    broker composes outbound URLs from it, and ``create_vertex_client`` hands
+    it to the SDK, whose own mapping is wrong for ``eu``.
+    """
+    r = (region or "").strip().lower()
+    if r == "global":
+        return "https://aiplatform.googleapis.com"
+    if r in MULTI_REGIONS:
+        return f"https://aiplatform.{r}.rep.googleapis.com"
+    return f"https://{r}-aiplatform.googleapis.com"
+
+
 def to_vertex_model_id(model: str) -> str:
     """Translate a first-party model id into its Vertex AI form.
 
@@ -129,6 +152,11 @@ def create_vertex_client(*, project_id: str, region: str, timeout: float | None 
     kwargs: dict[str, Any] = {"project_id": project_id, "region": region}
     if timeout is not None:
         kwargs["timeout"] = timeout
+    # The pinned SDK builds the `.rep` host for `us` but not for `eu`, where it
+    # still composes `eu-aiplatform.googleapis.com`. Pin both from one place
+    # rather than rely on which multi-regions a given SDK version knows.
+    if (region or "").strip().lower() in MULTI_REGIONS:
+        kwargs["base_url"] = f"{vertex_api_base(region)}/v1"
     return anthropic.AnthropicVertex(**kwargs)
 
 
@@ -151,7 +179,11 @@ class VertexExtractor(AnthropicExtractor):
     on Vertex, so the request shape carries over unchanged.
     """
 
-    _TRACE_PROVIDER = "vertex"
+    # Vertex bills through Google Cloud, so its calls are labelled the same
+    # way every other Vertex call site is
+    # (`src/observability/llm_tracing.py::provider_label`) — never the bare
+    # "vertex" setting value the config resolves to.
+    _TRACE_PROVIDER = "gcp.vertex_ai"
 
     def __init__(self, project_id: str, region: str, model: str) -> None:
         # Deliberately does NOT call super().__init__ — there is no API key.

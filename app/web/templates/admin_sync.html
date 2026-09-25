@@ -63,6 +63,14 @@
   .zero-explain {
     font-size: 12.5px; color: var(--ds-text-secondary); margin: -8px 0 18px;
   }
+  /* What the run this page started actually did — refreshed, skipped as
+     unchanged upstream, failed. Same voice as `.zero-explain`: a quiet line
+     under the toolbar, not a card, because on a healthy instance the usual
+     answer is "nothing had changed" and that must not look like an alarm. */
+  .run-summary {
+    font-size: 12.5px; color: var(--ds-text-secondary); margin: 0 0 14px;
+  }
+  .run-summary strong { color: var(--ds-text-primary); font-weight: 600; }
 
   .error-cell { font-size: 11px; color: var(--ds-accent-danger-ink); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -137,6 +145,12 @@
      it — it disappears, and a failed sync is exactly the state an admin comes
      back to this page to understand. Persistent until the next trigger. #}
   <div class="apg-strip apg-strip--warn apg-strip--block" id="sync-job-error" role="alert" hidden></div>
+  {# The same run's tally when it finished: how many tables were actually
+     re-downloaded, how many the sweep left alone because Storage reported
+     nothing newer than the parquet on disk (`skipped_unchanged`), how many
+     failed. Without it a sweep that skipped everything looked identical to a
+     tick where nothing was due. #}
+  <div class="run-summary" id="sync-run-summary" role="status" aria-live="polite" hidden></div>
 
   <!-- Summary cards -->
   <div class="sync-summary">
@@ -167,14 +181,19 @@
           <th>Table</th>
           <th>Source</th>
           <th>Status</th>
-          <th>Last sync</th>
+          <th>Refresh</th>
+          <th>Upstream changed</th>
+          <th>Downloaded</th>
+          <th>Last checked</th>
+          <th>Views rebuilt</th>
           <th>Rows</th>
           <th>Size</th>
           <th>Error</th>
+          <th></th>
         </tr>
       </thead>
       <tbody id="sync-tbody">
-        <tr><td colspan="7" class="sync-blank">Loading…</td></tr>
+        <tr><td colspan="12" class="sync-blank">Loading…</td></tr>
       </tbody>
     </table>
   </div>
@@ -185,7 +204,10 @@
 <script>
 let allRows = [];
 let filterText = "";
-let pollInterval = null;
+let pollTimer = null;
+let statusPending = false;
+let wasSyncing = false;
+let registryLoaded = false;
 
 /* Escapes both quote forms, not only `&`, `<`, `>`. The `textContent` ->
    `innerHTML` round-trip this replaced covers what a TEXT node needs, and
@@ -222,13 +244,33 @@ function fmtSize(bytes) {
 function fmtDate(s) {
   if (!s) return "—";
   const d = new Date(s);
-  if (isNaN(d)) return s;
+  // Callers interpolate the result into innerHTML: a value that is not a
+  // date is shown verbatim, so it must be escaped like any other text.
+  if (isNaN(d)) return esc(s);
   const now = new Date();
   const diff = Math.floor((now - d) / 1000);
   if (diff < 60) return diff + "s ago";
   if (diff < 3600) return Math.floor(diff / 60) + "m ago";
   if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
   return d.toLocaleDateString();
+}
+
+// The chip text for a table's `refresh_mode` (TEAG-45 Part 1c). `scheduled`
+// shows the actual `sync_schedule` expression rather than a generic word —
+// that's the one value an operator actually needs to read at a glance.
+const REFRESH_MODE_LABEL = {
+  on_change: "when changed",
+  manual: "manual",
+  always: "every sweep",
+  remote: "live (remote)",
+};
+
+function refreshChip(r) {
+  const mode = r.refresh_mode || "always";
+  // `effective_sync_schedule` is what the sweep runs — for a materialized
+  // row with no stored schedule that is the hourly default, not "every sweep".
+  if (mode === "scheduled") return esc(r.effective_sync_schedule || r.sync_schedule || "scheduled");
+  return REFRESH_MODE_LABEL[mode] || esc(mode);
 }
 
 function renderTable() {
@@ -249,7 +291,7 @@ function renderTable() {
   }
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" class="sync-blank">${ft ? "No matches." : "No tables registered."}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="12" class="sync-blank">${ft ? "No matches." : "No tables registered."}</td></tr>`;
     return;
   }
 
@@ -261,14 +303,23 @@ function renderTable() {
     // Classes, not inline `var(--legacy, #hex)` styles: every one of those
     // carried a raw hex fallback, so a cell that failed to resolve its token
     // fell back to the light theme's ink on whatever surface it sat on.
+    // Any row the extractor can (re)download on request — including a
+    // `manual` table that has never been downloaded, which is exactly when
+    // the button is most needed. Only `remote` rows have nothing to fetch.
+    const hasData = (r.query_mode || "local") !== "remote";
     tr.innerHTML = `
       <td><a class="sync-name" href="/admin/tables">${esc(r.id)}</a></td>
       <td class="sync-sub">${esc(r.source_type || "—")}${r.bucket ? " · " + esc(r.bucket) : ""}</td>
       <td><span class="status-pill ${pillClass}">${esc(status)}</span></td>
+      <td class="sync-sub">${refreshChip(r)}</td>
+      <td class="sync-sub">${fmtDate(r.upstream_changed_at)}</td>
+      <td class="sync-sub">${fmtDate(r.downloaded_at)}</td>
+      <td class="sync-sub">${fmtDate(r.last_checked_at)}</td>
       <td class="sync-sub">${fmtDate(r.last_sync)}</td>
       <td class="sync-num">${r.rows != null ? Number(r.rows).toLocaleString() : "—"}</td>
       <td class="sync-num">${fmtSize(r.file_size_bytes)}</td>
       <td>${r.last_sync_error ? `<span class="error-cell" title="${esc(r.last_sync_error)}">${esc(r.last_sync_error)}</span>` : ""}</td>
+      <td>${hasData ? `<button type="button" class="btn btn-secondary btn-sm sync-download-now" data-id="${esc(r.id)}">Download now</button>` : "—"}</td>
     `;
     tbody.appendChild(tr);
   }
@@ -322,15 +373,21 @@ function renderZeroExplain(total, synced) {
 
 async function loadRegistry() {
   try {
-    const r = await fetch("/api/admin/registry", { credentials: "include" });
+    const r = await fetch("/api/admin/registry", { credentials: "include", headers: { "X-Agnes-Registry-Poll": "1" } });
+    if (r.status === 503) {
+      registryLoaded = false; // Another dashboard is reading; retry on the next poll.
+      return;
+    }
     if (!r.ok) throw new Error("HTTP " + r.status);
     const data = await r.json();
     allRows = Array.isArray(data) ? data : (data.tables || data.items || []);
     renderTable();
     updateSummary();
+    registryLoaded = true;
     const now = new Date();
     document.getElementById("last-refresh").textContent = "Updated " + now.toLocaleTimeString();
   } catch (e) {
+    registryLoaded = false;
     toast("Failed to load tables: " + e.message, "error");
   }
 }
@@ -339,14 +396,44 @@ async function loadRegistry() {
 // resolved into an outcome rather than just an absence of a lock.
 let lastJobId = null;
 
+// The `data-refresh` job stores `_run_sync`'s result_sink under
+// payload.result: `synced_tables` (re-downloaded this run), `skipped_unchanged`
+// (due, but Storage reported nothing newer than the parquet on disk — see
+// connectors/keboola/change_detection.py), `materialized`, `errors`.
+function renderRunSummary(job) {
+  const el = document.getElementById("sync-run-summary");
+  if (!el) return;
+  const result = (job.payload && job.payload.result) || null;
+  if (!result) { el.hidden = true; return; }
+  const refreshed = Array.isArray(result.synced_tables) ? result.synced_tables.length : 0;
+  const skipped = Array.isArray(result.skipped_unchanged) ? result.skipped_unchanged : [];
+  const failed = Array.isArray(result.errors) ? result.errors.length : 0;
+  const parts = [`<strong>${refreshed}</strong> refreshed`];
+  if (skipped.length) {
+    const names = skipped.map(s => esc(s.table)).join(", ");
+    parts.push(`<strong>${skipped.length}</strong> unchanged upstream, skipped <span title="${names}">(${names})</span>`);
+  }
+  if (failed) parts.push(`<strong>${failed}</strong> failed`);
+  const when = job.finished_at ? " · " + fmtDate(job.finished_at) : "";
+  el.innerHTML = "Last run: " + parts.join(" · ") + when;
+  el.hidden = false;
+}
+
 async function reportJobOutcome() {
   if (!lastJobId) return;
   const jobId = lastJobId;
-  lastJobId = null;
   try {
     const r = await fetch("/api/jobs/" + encodeURIComponent(jobId), { credentials: "include" });
-    if (!r.ok) return;
+    if (!r.ok) { lastJobId = null; return; }
     const job = (await r.json()).job || {};
+    // The lock badge is not the job: on a role-split deployment the API's
+    // trigger hold lapses while the worker is still extracting, so a job
+    // fetched here can still be queued/running. Keep following it until it
+    // is terminal, and only then report — clearing the id on a non-terminal
+    // answer meant the run's tally was never shown.
+    if (job.status === "queued" || job.status === "running") return;
+    lastJobId = null;
+    renderRunSummary(job);
     if (job.status === "failed" || job.error) {
       const banner = document.getElementById("sync-job-error");
       if (banner) {
@@ -359,33 +446,31 @@ async function reportJobOutcome() {
 }
 
 async function checkStatus() {
+  if (statusPending) return;
+  statusPending = true;
+  clearTimeout(pollTimer);
   try {
     const r = await fetch("/api/sync/status", { credentials: "include" });
     if (!r.ok) return;
     const data = await r.json();
     const badge = document.getElementById("status-badge");
     const label = document.getElementById("status-label");
-    if (data.locked) {
-      badge.className = "sync-status-badge running";
-      label.textContent = "Syncing…";
-      // Reload table data while sync runs
-      await loadRegistry();
-      if (!pollInterval) {
-        pollInterval = setInterval(async () => {
-          await checkStatus();
-        }, 3000);
-      }
-    } else {
-      badge.className = "sync-status-badge idle";
-      label.textContent = "Idle";
-      if (pollInterval) {
-        clearInterval(pollInterval);
-        pollInterval = null;
-        await loadRegistry();
-        await reportJobOutcome();
-      }
-    }
-  } catch (_) {}
+    const finished = wasSyncing && !data.locked;
+    wasSyncing = !!data.locked;
+    if (wasSyncing || finished || !registryLoaded) await loadRegistry();
+    // Follow the job this page started until it is terminal — not only on
+    // the lock's falling edge. On a role-split deployment the API's lock
+    // lapses while the worker still extracts, so the job is what says done.
+    if (!data.locked && (finished || lastJobId)) await reportJobOutcome();
+    const syncing = wasSyncing || !!lastJobId;
+    badge.className = "sync-status-badge " + (syncing ? "running" : "idle");
+    label.textContent = syncing ? "Syncing…" : "Idle";
+  } catch (_) {
+  } finally {
+    statusPending = false;
+    // Schedule only after all work settles, including a slow registry read.
+    pollTimer = setTimeout(checkStatus, (wasSyncing || lastJobId) ? 3000 : 5000);
+  }
 }
 
 document.getElementById("trigger-btn").addEventListener("click", async () => {
@@ -406,6 +491,11 @@ document.getElementById("trigger-btn").addEventListener("click", async () => {
       const body = await r.json().catch(() => ({}));
       const jobId = body.detail && body.detail.job_id;
       toast(jobId ? "Sync already running (job " + jobId + ")" : "Sync already running", "");
+      // Follow the run that is already in flight exactly like one this page
+      // started: otherwise the badge reads Idle the moment the API's lock
+      // lapses while a split worker is still extracting, and its tally is
+      // never shown.
+      if (jobId) lastJobId = jobId;
       await checkStatus();
     } else {
       const d = await r.json().catch(() => ({}));
@@ -423,10 +513,44 @@ document.getElementById("table-search").addEventListener("input", e => {
   renderTable();
 });
 
-// Init
-loadRegistry();
+// Per-row "Download now" — the same `/api/sync/trigger` the toolbar button
+// uses, scoped to one table id, then followed through the page's existing
+// job-tracking path (`lastJobId` + `checkStatus`) so its outcome lands in
+// the same run summary / error banner a full sweep would.
+document.getElementById("sync-tbody").addEventListener("click", async e => {
+  const btn = e.target.closest(".sync-download-now");
+  if (!btn) return;
+  const id = btn.getAttribute("data-id");
+  btn.disabled = true;
+  try {
+    const r = await fetch("/api/sync/trigger", {
+      method: "POST", credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tables: [id] }),
+    });
+    if (r.ok || r.status === 202) {
+      const body = await r.json().catch(() => ({}));
+      toast("Download started for " + id, "success");
+      lastJobId = body.job_id || null;
+      await checkStatus();
+    } else if (r.status === 409) {
+      const body = await r.json().catch(() => ({}));
+      const jobId = body.detail && body.detail.job_id;
+      toast(jobId ? "Sync already running (job " + jobId + ")" : "Sync already running", "");
+      if (jobId) lastJobId = jobId;
+      await checkStatus();
+    } else {
+      const d = await r.json().catch(() => ({}));
+      toast("Download failed: " + (d.detail || r.statusText), "error");
+    }
+  } catch (err) {
+    toast("Download failed: " + err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// One polling chain owns initial loading and subsequent refreshes.
 checkStatus();
-// Lightweight status poll every 5s
-setInterval(checkStatus, 5000);
 </script>
 {% endblock %}

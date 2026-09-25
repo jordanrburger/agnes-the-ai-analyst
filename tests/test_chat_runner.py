@@ -1287,6 +1287,13 @@ def test_idle_watchdog_interrupts_a_wedged_turn(monkeypatch):
 
     errs = [f for f in emitted if f["type"] == "error"]
     assert errs and errs[0]["kind"] == "turn_idle_timeout"
+    # The partial answer is emitted BEFORE the error (Devin review round 8):
+    # `error` becomes a TERMINAL `RUN_ERROR` on the agent-session stream, and
+    # both that stream and the `--jsonl` client stop consuming at it — after
+    # it, the text the user had already watched stream never reaches the
+    # response that produced it.
+    types = [f["type"] for f in emitted]
+    assert types.index("assistant_message") < types.index("error"), types
     client = mod.ClaudeSDKClient.instances[-1]
     assert ("interrupt", None) in client.calls
     # The wedged turn's partial text is persisted (the outer loop's `done`

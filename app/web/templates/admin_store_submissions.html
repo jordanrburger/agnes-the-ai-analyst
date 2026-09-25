@@ -28,6 +28,18 @@
      .btn family. Visual delta: Apply was custom-black, now canonical
      green primary. */
 
+  /* The bounded auto-refresh's stop state (TCRD-276). Warn tone, not danger:
+     nothing is broken — the queue simply stopped watching. */
+  .subs-poll-stopped {
+    margin-bottom: 12px; padding: 8px 12px; border-radius: 6px; font-size: 12px;
+    background: var(--ds-accent-warn-bg, #fdf6e3); color: var(--ds-accent-warn-ink, #7a5c1e);
+    border: 1px solid var(--ds-accent-warn-line, #ece0c0);
+  }
+  .subs-poll-again {
+    background: none; border: 0; padding: 0; margin-left: 4px;
+    font: inherit; color: inherit; text-decoration: underline; cursor: pointer;
+  }
+
   .subs-status-chips { margin-bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
   .subs-status-chips a {
     text-decoration: none; padding: 6px 12px; border-radius: 6px;
@@ -93,6 +105,9 @@
   .badge.blocked_inline,
   .badge.blocked_llm,
   .badge.review_error  { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+  /* Never reviewed because its entity is Private — not pending, not
+     rejected, so it reads as neutral rather than as work or as a fault. */
+  .badge.unpublished   { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
   .badge.archived      { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
   .badge.deleted       { background: var(--ds-text-primary); color: var(--ds-text-inverse); }
 
@@ -277,6 +292,12 @@
           <th title="Human version index (v1, v2, …) derived from the entity's version_history. Hash shown below.">v#</th>
           <th>Hash</th>
           <th>{{ sort_link("status", "Status") }}</th>
+          {# TCRD-276: the review verdict and the item's live state are two
+             different things, and the queue only showed the first — so a row
+             the author made Private looked like a publication candidate. Not
+             sortable: `entity_visibility_status` lives on the joined entity,
+             and `list_for_admin`'s sort whitelist covers submission columns. #}
+          <th title="What the item itself is doing right now — separate from this version's review verdict.">Item state</th>
           <th>{{ sort_link("file_size", "Size") }}</th>
           <th>Findings</th>
           <th>Model</th>
@@ -285,7 +306,21 @@
       <tbody>
         {% for s in items %}
         <tr data-href="/admin/store/submissions/{{ s.id }}">
-          <td class="ts">{% if s.created_at %}<time datetime="{{ s.created_at.isoformat() }}">{{ s.created_at.strftime("%Y-%m-%d %H:%M:%S") }} UTC</time>{% endif %}</td>
+          {# TCRD-276: absolute UTC only made the admin compute a stuck
+             submission's age themselves. Relative leads, exact stays in the
+             tooltip. `data-rel-since` is the same hook the detail page's
+             renderRelative() reads. #}
+          {# `data-hydrated="1"` keeps the GLOBAL <time> hydrator (datetime.js,
+             bound on DOMContentLoaded) off this cell. Without it that hydrator
+             ran AFTER this template's parse-time render and replaced the
+             relative text with an absolute local datetime — so the column was
+             absolute until the 10s interval first ticked, and the poll reloads
+             at 5s, which meant it was absolute for the whole first half-minute
+             of watching the queue. Same opt-out, same reason, as chats.html. #}
+          <td class="ts">{% if s.created_at %}<time datetime="{{ s.created_at.isoformat() }}"
+              data-hydrated="1"
+              title="{{ s.created_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC"
+              data-rel-since="{{ s.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}">{{ s.created_at.strftime("%Y-%m-%d %H:%M:%S") }} UTC</time>{% endif %}</td>
           <td class="submitter">
             {# Filter-by-submitter link. stopPropagation in JS so row click is suppressed when clicking the email. #}
             <a href="?{{ base_qs }}submitter={{ s.submitter_id }}" data-noprop="1">{{ s.submitter_email or s.submitter_id }}</a>
@@ -310,7 +345,15 @@
             {%- endif -%}
           </td>
           <td><code style="font-size:11px;">{{ s.version[:12] if s.version else "" }}</code></td>
-          <td><span class="badge {{ s.status }}">{{ s.status }}</span></td>
+          <td><span class="badge {{ s.status }}" title="{{ s.status }}">{{ s.status_label or s.status }}</span></td>
+          <td class="vis" style="white-space: nowrap;"
+              {%- if s.entity_visibility_status %} title="visibility_status: {{ s.entity_visibility_status }}"{% endif %}>
+            {%- if s.entity_visibility_label -%}
+              {{ s.entity_visibility_label }}
+            {%- else -%}
+              <span style="color: var(--text-secondary, #9ca3af);">no item</span>
+            {%- endif -%}
+          </td>
           <td style="white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-secondary, #6b7280);">{{ fmt_size(s.file_size) }}</td>
           <td class="findings">
             {%- if s.inline_checks and s.inline_checks.static_security and s.inline_checks.static_security.findings -%}
@@ -372,14 +415,106 @@
     });
   });
 
-  // If any visible row is pending_*, auto-refresh the list every 5s so
-  // admins watching the queue see verdicts land without a manual reload.
-  // Stops once no pending rows remain.
-  const hasPending = !!document.querySelector(
-    '.badge.pending_inline, .badge.pending_llm'
+  /* Relative timestamps in the When column, through `AgnesTime.formatRelative`
+     — datetime.js calls itself the single source of truth for rendering
+     timestamps, and it is. A hand-rolled copy lived here and had no ceiling,
+     so a row from last year read "400d ago" on the Deleted filter; the
+     canonical one falls back to an absolute date past 7 days. It also stops
+     this page and chats.html drifting apart on thresholds. */
+  function renderRelative() {
+    const fmt = window.AgnesTime && window.AgnesTime.formatRelative;
+    document.querySelectorAll('[data-rel-since]').forEach((el) => {
+      const iso = el.dataset.relSince;
+      if (!iso) return;
+      // No helper (script blocked / load order changed) → leave the
+      // server-rendered absolute text, which is correct, just less friendly.
+      const txt = fmt ? fmt(iso) : '';
+      if (txt) el.textContent = txt;
+    });
+  }
+  /* Run it once now (a no-op if datetime.js has not executed yet) and again
+     on DOMContentLoaded, which is when `defer` scripts like datetime.js have
+     run and `window.AgnesTime` exists. Relying on the interval alone was a
+     bug I introduced fixing the previous one: this script is inline in the
+     body, so it parses BEFORE any deferred script, `formatRelative` was
+     undefined at that moment, and the first relative paint waited for the
+     10s tick — which never arrived, because the poll below reloads the page
+     at 5s while anything is pending. The column was absolute forever on
+     exactly the queue an admin is watching. */
+  renderRelative();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', renderRelative);
+  } else {
+    renderRelative();
+  }
+  setInterval(renderRelative, 10000);
+
+  // Auto-refresh while a verdict is outstanding — BOUNDED (TCRD-276).
+  //
+  // This used to be `setTimeout(reload, 5000)` whenever any pending badge was
+  // on screen, with no ceiling: a submission stuck in review reloaded the
+  // queue every five seconds for as long as the tab stayed open, all night.
+  //
+  // A full reload resets this script, so the attempt count cannot live in a
+  // local — it goes in sessionStorage. It is keyed on WHICH rows are pending,
+  // so a newly-arrived submission starts with a fresh budget instead of
+  // inheriting an exhausted one.
+  // Deliberately not `tr:has(...)`: an unsupported selector throws a
+  // SyntaxError out of querySelectorAll, which would take this whole IIFE —
+  // and with it the row click handlers above — down with it. Walk up from the
+  // badges, which needs nothing newer than `closest`.
+  const pendingRows = Array.from(
+    new Set(
+      Array.from(document.querySelectorAll('.badge.pending_inline, .badge.pending_llm'))
+        .map((b) => b.closest('tr'))
+        .filter(Boolean)
+    )
   );
-  if (hasPending) {
-    setTimeout(() => window.location.reload(), 5000);
+  const KEY = 'subs-poll';
+  if (!pendingRows.length) {
+    // Nothing outstanding: clear the budget so the next pending row is not
+    // charged for this page's attempts.
+    try { sessionStorage.removeItem(KEY); } catch (e) { /* private mode */ }
+  } else {
+    const sig = pendingRows.map((tr) => tr.dataset.href || '').join('|');
+    let n = 0;
+    // If storage is unavailable (private mode, a blocking policy) the count
+    // cannot survive a reload, so `n` would read 0 forever and the 5s reload
+    // would never reach its ceiling — the unbounded loop this replaced, back
+    // by a different door. No storage → no timer; say so instead.
+    let storageOk = true;
+    try {
+      const prev = JSON.parse(sessionStorage.getItem(KEY) || '{}');
+      n = prev.sig === sig ? (prev.n || 0) : 0;
+      sessionStorage.setItem(KEY, JSON.stringify({ sig: sig, n: n + 1 }));
+    } catch (e) { n = 0; storageOk = false; }
+
+    // 5s while a verdict plausibly lands, then step back. Budget ~5 minutes,
+    // which comfortably covers a slow LLM review without polling forever.
+    const delay = n < 6 ? 5000 : n < 12 ? 15000 : 30000;
+    const GIVE_UP_AFTER = 18;
+    if (storageOk && n < GIVE_UP_AFTER) {
+      setTimeout(() => window.location.reload(), delay);
+    } else {
+      // Say it stopped. Going quiet is its own defect: the admin cannot tell
+      // a settled queue from one that gave up watching.
+      const host = document.querySelector('.subs-page') || document.body;
+      const note = document.createElement('div');
+      note.className = 'subs-poll-stopped';
+      note.innerHTML =
+        (storageOk
+          ? 'Stopped auto-refreshing after 5 minutes — a verdict is still outstanding. '
+          : 'Not auto-refreshing — this browser blocks session storage, so the queue cannot pace its reloads. ') +
+        '<button type="button" class="subs-poll-again" id="subs-poll-again">Check again</button>';
+      host.prepend(note);
+      const again = document.getElementById('subs-poll-again');
+      if (again) {
+        again.addEventListener('click', () => {
+          try { sessionStorage.removeItem(KEY); } catch (e) { /* private mode */ }
+          window.location.reload();
+        });
+      }
+    }
   }
 })();
 </script>

@@ -91,11 +91,17 @@ def test_the_global_toast_composes_the_shared_notice():
 
 
 def test_the_transcript_derives_its_tone_from_the_cause():
-    """`renderSystemNote(copy, "error")` was the whole bug on this surface."""
+    """`renderSystemNote(copy, "error")` was the whole bug on this surface.
+
+    Pinned on the two ARGUMENTS rather than on one line of source: the call
+    grew a third argument (the Continue action) and wrapped, which says
+    nothing about where the tone comes from — and a guard that a reformat can
+    break is one the next person deletes instead of reading."""
     chat = _read(CHAT_JS)
-    assert (
-        "renderSystemNote(chatErrorCopy(frame.message, frame.kind), chatErrorTone(frame.message, frame.kind))" in chat
-    )
+    block = chat[chat.index('case "error": {') : chat.index('case "done":')]
+    assert "chatErrorCopy(frame.message, frame.kind" in block
+    assert "chatErrorTone(frame.message, frame.kind)" in block
+    assert 'renderSystemNote(\n        "' not in block, "the note took a literal sentence + tone again"
 
 
 def test_the_dialogs_derive_their_tone_from_the_same_response_as_their_sentence():
@@ -163,7 +169,13 @@ def test_the_toast_is_not_a_pill():
     confirmation the prototype showed and became a lozenge with the text
     crammed in the moment a toast carried a sentence."""
     paper = _read(PAPER_CSS)
-    rule = re.search(r'\[data-theme="paper"\]\s+\.toast\s*\{([^}]*)\}', paper)
+    # The paper rule may now share its block with the dark+paper variant
+    # (`[data-theme="dark"][data-theme-variant="paper"] .toast`), so allow a
+    # selector list between the paper selector and the brace.
+    # The paper skin follows the brand into dark mode, so its selectors read
+    # `:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"]))`
+    # — the dark variant inside `:where()` so the rule keeps its light-mode weight.
+    rule = re.search(r'(?:\[data-theme="paper"\]|:is\(\[data-theme="paper"\][^{]*?\))\s+\.toast\s*\{([^}]*)\}', paper)
     assert rule, "the paper toast rule moved — re-point this guard"
     assert "--ds-radius-pill" not in rule.group(1), rule.group(1)
 

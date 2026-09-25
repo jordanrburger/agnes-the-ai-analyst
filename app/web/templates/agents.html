@@ -120,6 +120,63 @@
      (rendered in JS, the head is hidden there) sits after the columns. */
   .ag-head + .pnote { margin-top: 16px; }
   #ag-builder-view .pnote { margin: 18px 0 0; }
+
+  /* ── Autonomy sections (js/agents_autonomy.js): Triggers · Unattended
+     approvals · Credentials · Execution · Runs. Everything else they wear is
+     the builder shell's own (.ag-row, .ag-field, .ag-tglbtn, .ag-sch-*). */
+  .cc-btn.aa-sm { padding: 3px 10px; font-size: 12.5px; }
+  .ag-row.aa-row-col { flex-direction: column; align-items: stretch; gap: 0; }
+  .aa-row-top { display: flex; align-items: flex-start; gap: 10px; }
+  .aa-row-top .ag-row-body { flex: 1; min-width: 0; }
+  .aa-row-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .aa-muted { color: var(--ds-text-muted); }
+  .aa-mono { font-family: var(--ds-font-mono); font-size: 12px; }
+  .aa-loading { padding: 12px 0; }
+  .aa-err-text { color: var(--ds-accent-danger-ink); }
+  .aa-tone--ok { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); }
+  .aa-tone--bad { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); }
+  .aa-tone--warn { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); }
+  .aa-tone--info { color: var(--ds-accent-info-ink); background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line); }
+  .aa-tone--muted { color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); }
+  .aa-chipset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .ag-field .aa-chipset input.aa-chip-in { width: auto; flex: 1 1 160px; min-width: 120px; padding: 6px 10px; }
+  .aa-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-family: var(--ds-font-mono); color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 1px 4px 1px 9px; }
+  .aa-chip-x { border: 0; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 4px; border-radius: var(--ds-radius-pill); font-family: inherit; }
+  .aa-chip-x:hover { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
+  .aa-reveal { margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--ds-accent-warn-line); background: var(--ds-accent-warn-bg); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .aa-reveal-h { margin: 0; font-size: 13.5px; color: var(--ds-accent-warn-ink); }
+  .aa-reveal-b { margin: 0; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .aa-reveal > .cc-btn { align-self: flex-start; }
+  .aa-copyrow { display: flex; gap: 6px; align-items: center; }
+  .aa-copyrow input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); color: var(--ds-text-primary); }
+  .aa-group { margin-bottom: 12px; }
+  .aa-group-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--ds-border); }
+  .aa-group-name { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ds-text-secondary); }
+  .aa-link { border: 0; background: none; padding: 0; color: var(--ds-primary); cursor: pointer; font: inherit; text-decoration: underline; }
+  /* Agnes tools: Approved block, search box, and the per-area <details>. */
+  .aa-appr-approved { margin-bottom: 14px; }
+  .aa-appr-search { margin: 10px 0 10px; }
+  .aa-appr-group { margin-bottom: 8px; border: 1px solid var(--ds-border); border-radius: 10px; overflow: hidden; }
+  .aa-appr-group > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--ds-surface-sunken); }
+  .aa-appr-group > summary::-webkit-details-marker { display: none; }
+  .aa-appr-group > summary::before { content: '▸'; margin-right: 6px; color: var(--ds-text-muted); display: inline-block; transition: transform 0.15s ease; }
+  .aa-appr-group[open] > summary::before { transform: rotate(90deg); }
+  .aa-appr-group > summary .aa-group-name { flex: 1; min-width: 0; }
+  .aa-appr-group > summary:focus-visible { outline: var(--ds-focus-outline); outline-offset: -2px; }
+  .aa-appr-area-meta { font-size: 12px; font-weight: 400; color: var(--ds-text-muted); }
+  .aa-appr-more { display: flex; justify-content: flex-start; padding-top: 8px; }
+  .aa-appr-group > .ag-rows { padding: 8px 12px; }
+  .aa-inline-form { margin-top: 8px; padding-top: 4px; border-top: 1px dashed var(--ds-border); }
+  .aa-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
+  .aa-table th { text-align: left; font-weight: 600; color: var(--ds-text-muted); padding: 4px 6px; border-bottom: 1px solid var(--ds-border); }
+  .aa-table td { padding: 5px 6px; border-bottom: 1px solid var(--ds-border-light); color: var(--ds-text-primary); }
+  .aa-runs-bar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+  .aa-detail { margin-top: 8px; padding: 10px 12px; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 9px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+  .aa-kv { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .aa-kv > span:first-child { min-width: 64px; font-weight: 600; color: var(--ds-text-muted); }
+  .aa-kv--block { flex-direction: column; gap: 4px; }
+  .aa-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--ds-font-mono); font-size: 12px; color: var(--ds-text-primary); max-height: 220px; overflow: auto; }
+  .aa-offscreen { position: fixed; left: -9999px; top: 0; }
 </style>
 {% endblock %}
 
@@ -133,12 +190,37 @@
 {# The "not wired to the surfaces yet" caveat is gone: agents run from here now
    (each card's Chat action opens a session as that agent). The other
    surfaces are still a per-surface rollout, but "you cannot use what you
-   built" — the thing this notice was apologising for — is no longer true. #}
+   built" — the thing this notice was apologising for — is no longer true.
+
+   What CAN still be true is that this person may not chat at all: web chat is
+   granted per group, and the runtime answers 403 `chat_access_denied` to a
+   caller without it — after they have built the agent and pressed Chat. The
+   Chat button stays on every card (every agent is talk-to-able by SOMEONE),
+   so the person is told here, before they build, and told who to ask.
+   `can_chat_here` is the same `can_access` the runtime enforces, so the two
+   cannot disagree; an admin passes it by god-mode exactly as they pass the
+   route (TCRD-283). #}
+{% if not can_chat_here %}
+  {% if chat_enabled %}
+  {{ page_notice('You can build agents here, but you cannot chat with them yet',
+                 'Web chat is switched on per group by an admin, and none of your groups has it — the Chat button on each card will answer “no access” until one does. Ask an admin to add you to a group that has chat.',
+                 label='Chat access') }}
+  {% else %}
+  {{ page_notice('Chat is not running on this instance',
+                 'Agents can be built and shared, but nobody can talk to one here until an admin turns web chat on and it starts cleanly.',
+                 label='Chat access') }}
+  {% endif %}
+{% endif %}
 {% endblock %}
 
 {% block page_surface %}
 {# Server-rendered, RBAC-scoped ingredients for the builder. #}
 <script type="application/json" id="ag-knowledge-data">{{ knowledge_sources | tojson }}</script>
+{# Instance switches the autonomy sections (js/agents_autonomy.js) word
+   themselves around. `inbound_triggers_enabled` is exposed by no API — the
+   management routes work either way, only the public fire URL is gated — so
+   the page is the one place an owner learns their fire URL will 404. #}
+<script type="application/json" id="ag-autonomy-config">{{ {'inbound_triggers_enabled': (inbound_triggers_enabled if inbound_triggers_enabled is defined else none)} | tojson }}</script>
 
 <div id="ag-list-view"></div>
 <div id="ag-builder-view" hidden></div>
@@ -150,6 +232,9 @@
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
+{# The owner-only autonomy sections (§H of the autonomous-coding-agents
+   design) — sync for the same reason as builder_shell.js. #}
+<script src="{{ static_url('js/agents_autonomy.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script>
 (function () {
@@ -240,11 +325,19 @@
   }
 
   function agentPayload(a) {
-    return {
+    var p = {
       name: a.name, role: a.role, instructions: a.instructions,
       tone: a.tone, greeting: a.greeting, knowledge: a.knowledge,
       plugins: a.plugins, surfaces: a.surfaces, status: a.status
     };
+    /* A git-bound prompt is owned by the template repo. Omitting it — rather
+       than relying on the textarea's `readonly` — is what keeps an UNRELATED
+       edit (a greeting, a tone) saveable: the server 409s on a changed
+       prompt, so submitting one the assistant rewrote would reject the whole
+       save. `readonly` stops typing; it does not stop a conversational
+       patch. */
+    if (a.prompt_binding) delete p.instructions;
+    return p;
   }
 
   /* Commit the working copy. Resolves with the server's row (or null on
@@ -271,6 +364,11 @@
       // the local copy must pick it up, or the card's Chat link (built from
       // `a.slug`) keeps pointing at the pre-rename address until a reload.
       if (updated && updated.slug) a.slug = updated.slug;
+      // The status toggle (`data-ag-status`) mutates `a.status` locally and
+      // saves immediately — refresh `a.card` from the server's own response
+      // too, or statusPill/the Ready-Drafts split (which read `a.card.status`)
+      // would keep showing the PRE-toggle state until the next full reload.
+      if (updated && updated.card) a.card = updated.card;
       // Saving is what turns a placeholder into an agent the owner owns:
       // from here on, leaving no longer throws it away.
       isNewAgent = false;
@@ -338,9 +436,33 @@
   var listView = document.getElementById('ag-list-view');
   var builderView = document.getElementById('ag-builder-view');
 
+  /* `a.card` is the server's own projection (`app.agents_model.build_agent_card`,
+     spec §5.7) — the SAME counts/status/ownership `GET /api/v1/agents` and
+     `agnes agent list --json` compute, so this page can never disagree with
+     the CLI about whether an agent is ready. Every row this page holds
+     carries one (`_serialize` attaches it whenever the caller is
+     identified, which every session request here is) — see `saveAgent`
+     below for why a PUT response's fresh card is copied back onto `a`
+     rather than left to go stale after a status toggle.
+
+     `cardOf` hardens every reader below against a row with no `card` at
+     all (review Minor 8): every current producer attaches one, so this is
+     a defensive default, not a real path — a missing card reads as an
+     unowned, uncounted draft rather than throwing and blanking the whole
+     list. */
+  function cardOf(a) {
+    return (a && a.card) || {
+      status: 'draft', role: '', counts: { knowledge: 0, tools: 0, surfaces: 0 },
+      ownership: { kind: 'mine', owner_name: null },
+    };
+  }
   function agentCounts(a) {
-    var sn = Object.keys(a.surfaces).filter(function (k) { return a.surfaces[k]; }).length;
-    return a.knowledge.length + ' knowledge · ' + a.plugins.length + ' tool' + (a.plugins.length === 1 ? '' : 's') + ' · ' + sn + ' surface' + (sn === 1 ? '' : 's');
+    // Only web chat runs; a planned surface is counted as planned, not as one
+    // the agent is reachable on (see surfacesBody).
+    var c = cardOf(a).counts;
+    var planned = plannedSurfaces(a);
+    return c.knowledge + ' knowledge · ' + c.tools + ' tool' + (c.tools === 1 ? '' : 's') +
+      ' · web chat' + (planned ? ' · ' + planned + ' planned' : '');
   }
 
   var AVA_SVG = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>';
@@ -348,7 +470,7 @@
      the builder's notice glyph cannot drift from the head's. */
   var WARN_SVG = {{ ico.icon('warning', 15) | tojson }};
   function statusPill(a) {
-    return a.status === 'ready'
+    return cardOf(a).status === 'ready'
       ? '<span class="ag-status ag-status--ready">● Ready</span>'
       : '<span class="ag-status ag-status--draft">○ Draft</span>';
   }
@@ -359,8 +481,9 @@
      on a shared row fails for everyone, admins included. `owner_name` comes
      from the same list/read responses (absent on the caller's own rows). */
   function ownedByHtml(a) {
+    var ownerName = cardOf(a).ownership.owner_name;
     return '<span class="ag-card-locked" title="Shared with you — only the owner can edit or delete it">' +
-      (a.owner_name ? 'Owned by ' + esc(a.owner_name) : 'Shared with you') + '</span>';
+      (ownerName ? 'Owned by ' + esc(ownerName) : 'Shared with you') + '</span>';
   }
 
   var pageHead = document.getElementById('ag-page-head');
@@ -401,8 +524,8 @@
        is for, and an owner who wanted to change a prompt had to find the small
        footer button. Chatting keeps a footer action on every card, so nothing
        became unreachable — /chat's own agent picker is the other route to it. */
-    var ready = agents.filter(function (a) { return a.status === 'ready'; });
-    var drafts = agents.filter(function (a) { return a.status !== 'ready'; });
+    var ready = agents.filter(function (a) { return cardOf(a).status === 'ready'; });
+    var drafts = agents.filter(function (a) { return cardOf(a).status !== 'ready'; });
 
     /* "New agent" is the FIRST CARD, not a button above the grid. Making a new
        agent is the same kind of act as opening an existing one — you land in the
@@ -468,24 +591,35 @@
         '<div style="min-width:0;flex:1"><h3>' + (esc(a.name) || 'Untitled') + '</h3></div>' +
         statusPill(a) +
       '</div>' +
-      '<div class="ag-card-role">' + (esc(a.role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
+      '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
       '<div class="ag-card-foot">' +
         '<span class="ag-card-count">' + agentCounts(a) + '</span>' +
         '<span class="ag-card-acts">' + alt +
-          // A shared row is labeled with its owner — before this, another
-          // user's "Default" was indistinguishable from the caller's own, and
-          // their draft offered a Delete that could only ever 403. The seeded
-          // default agent is likewise not deletable (the API refuses it with
-          // 400 default_agent_undeletable) — every chat session is attributed
-          // to it. Render the reason in place of a control that cannot work.
-          (a.mine === false
-            ? ownedByHtml(a)
-            : a.is_default
-              ? '<span class="ag-card-locked" title="Every chat is attributed to this agent">Default</span>'
-              : '<button type="button" class="ag-del" data-ag-del="' + esc(a.id) + '">Delete</button>') +
+          trailingControlHtml(a) +
         '</span>' +
       '</div>' +
     '</div>';
+  }
+
+  /* The card's trailing action, read ONLY from `a.card` (review fix round 1,
+     Important 2 / coordinator ruling 1) — `ownership.kind` already encodes
+     the same shared/default/mine precedence the server enforces
+     (`app.agents_model._ownership`), so this no longer re-derives it from
+     `a.mine`/`a.is_default` and cannot drift out of sync with the label
+     `ownedByHtml` renders for the SAME row. A shared row is labeled with its
+     owner — before this, another user's "Default" was indistinguishable
+     from the caller's own, and their draft offered a Delete that could only
+     ever 403. The seeded default agent is likewise not deletable (the API
+     refuses it with 400 default_agent_undeletable) — every chat session is
+     attributed to it. Render the reason in place of a control that cannot
+     work. Shared with a foreign group's control in `headActionsHtml`. */
+  function trailingControlHtml(a) {
+    var kind = cardOf(a).ownership.kind;
+    if (kind === 'shared') return ownedByHtml(a);
+    if (kind === 'default') {
+      return '<span class="ag-card-locked" title="Every chat is attributed to this agent">Default</span>';
+    }
+    return '<button type="button" class="ag-del" data-ag-del="' + esc(a.id) + '">Delete</button>';
   }
 
   /* ── Builder view ── */
@@ -493,28 +627,103 @@
 
   /* `opts.isNew` marks a placeholder minted by "New agent" — see
      headActionsHtml and leaveBuilder for what that changes. */
+  /* ── History ──
+     The builder is a PLACE, not a mode: opening one pushes `?open=<id>` and
+     leaving it pushes the bare list, so the browser's Back does what the
+     "← All agents" button does instead of skipping the list entirely (the
+     page used replaceState alone, so Back left the site — TCRD-283). A
+     popstate that lands on the list runs the same exit as the button,
+     including its unsaved-changes question — and WAITS for the answer: a
+     confirmed exit leaves the browser on the list entry it already reached,
+     a refused one re-enters the builder as a fresh entry on top, so the list
+     entry beneath is never rewritten. `opts.fromHistory` tells openBuilder /
+     closeBuilder that the browser already moved and no entry is to be pushed. */
+  function pushBuilderUrl(id) {
+    try {
+      var url = new URL(window.location.href);
+      if (url.searchParams.get('open') === id) return;
+      url.searchParams.set('open', id);
+      history.pushState({ agOpen: id }, '', url.pathname + '?' + url.searchParams.toString());
+    } catch (e) { /* history unavailable — non-fatal */ }
+  }
+  function pushListUrl() {
+    try {
+      var url = new URL(window.location.href);
+      if (!url.searchParams.has('open')) return;
+      url.searchParams.delete('open');
+      var qs = url.searchParams.toString();
+      history.pushState({ agOpen: null }, '', url.pathname + (qs ? '?' + qs : ''));
+    } catch (e) { /* history unavailable — non-fatal */ }
+  }
+  /* Leaving a builder that no longer EXISTS. Pushing a list entry would leave
+     the deleted agent's `?open=<id>` sitting in history underneath it, so Back
+     still walks onto a place that is gone — popstate finds no such agent,
+     returns, and whatever is on screen stays there under a URL naming a
+     deleted agent. Replacing the entry removes it instead: the builder was
+     never a place you can go back to once its agent is deleted. */
+  function replaceListUrl() {
+    try {
+      var url = new URL(window.location.href);
+      if (!url.searchParams.has('open')) return;
+      url.searchParams.delete('open');
+      var qs = url.searchParams.toString();
+      history.replaceState({ agOpen: null }, '', url.pathname + (qs ? '?' + qs : ''));
+    } catch (e) { /* history unavailable — non-fatal */ }
+  }
+  window.addEventListener('popstate', function () {
+    var openId = new URLSearchParams(window.location.search).get('open');
+    if (openId) {
+      if (currentId !== openId && agents.some(function (a) { return a.id === openId; })) {
+        openBuilder(openId, { fromHistory: true });
+      }
+      return;
+    }
+    if (currentId === null) return;
+    var stillOpen = currentId;
+    leaveBuilder({ fromHistory: true }).then(function (closed) {
+      // Refused: the builder is still open but the address says list — re-enter
+      // it as a new entry, leaving the list entry beneath untouched.
+      if (!closed && currentId === stillOpen) pushBuilderUrl(stillOpen);
+    });
+  });
+
   function openBuilder(id, opts) {
     // The conversation and the live preview socket belong to ONE agent —
     // carrying either into the next builder would show someone else's
     // transcript and stream a previous agent's answers into this one's pane.
     if (currentId !== id) resetBuilderPanes();
     currentId = id;
+    if (!(opts && opts.fromHistory)) pushBuilderUrl(id);
     isNewAgent = !!(opts && opts.isNew);
     // Everything the owner does from here is measured against this snapshot.
     setBaseline();
     collapsed = { identity: false, knowledge: true, capabilities: true, surfaces: true, schedules: true, boundaries: true };
+    AgentAutonomy.KEYS.forEach(function (k) { collapsed[k] = true; });
     schedForm = blankSchedForm();
     loadPlugins().then(renderBuilder);
     loadSchedules(current()).then(renderBuilder);
+    // The autonomy sections refresh their own bodies as each load lands, so
+    // no renderBuilder here — a full re-render would take the caret.
+    AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
+    // After the panes are blank and `currentId` is this agent: the restore
+    // checks both, and a reply arriving for an agent the owner has already
+    // left must not paint over the one they are looking at.
+    restoreConversation(id);
     renderBuilder();
     window.scrollTo(0, 0);
   }
-  function closeBuilder() {
+  function closeBuilder(opts) {
     resetBuilderPanes();
+    AgentAutonomy.close();
     currentId = null; baseline = null; isNewAgent = false;
+    if (!(opts && opts.fromHistory)) {
+      // `replaceUrl` is the delete path: the agent is gone, so its entry goes
+      // with it rather than staying behind the new list entry.
+      if (opts && opts.replaceUrl) replaceListUrl(); else pushListUrl();
+    }
     renderList(); window.scrollTo(0, 0);
   }
 
@@ -529,26 +738,28 @@
 
      Either way the owner is asked first, and only when there is something to
      lose: a clean existing agent leaves without a dialog. */
-  function leaveBuilder() {
+  /* Resolves to true once the builder is closed, false when the owner chose
+     to stay — the popstate handler needs the answer, the button ignores it. */
+  function leaveBuilder(opts) {
     var a = current();
-    if (!a) { closeBuilder(); return; }
+    if (!a) { closeBuilder(opts); return Promise.resolve(true); }
     if (isNewAgent) {
-      confirmModal({
+      return confirmModal({
         title: 'Discard this agent?',
         message: 'It has not been saved. The configuration and this conversation will be lost.',
         confirmText: 'Discard', cancelText: 'Keep building', danger: true
-      }).then(function (ok) { if (ok) discardNewAgent(a); });
-      return;
+      }).then(function (ok) { if (ok) discardNewAgent(a, opts); return !!ok; });
     }
-    if (!isDirty()) { closeBuilder(); return; }
-    confirmModal({
+    if (!isDirty()) { closeBuilder(opts); return Promise.resolve(true); }
+    return confirmModal({
       title: 'Leave without saving?',
       message: 'Your changes to “' + (a.name || 'this agent') + '” will be discarded.',
       confirmText: 'Discard changes', cancelText: 'Keep editing', danger: true
     }).then(function (ok) {
-      if (!ok) return;
+      if (!ok) return false;
       revertToBaseline(a);
-      closeBuilder();
+      closeBuilder(opts);
+      return true;
     });
   }
 
@@ -560,10 +771,10 @@
     EDITABLE.forEach(function (k) { a[k] = saved[k]; });
   }
 
-  function discardNewAgent(a) {
+  function discardNewAgent(a, opts) {
     var id = a.id;
     agents = agents.filter(function (x) { return x.id !== id; });
-    closeBuilder();
+    closeBuilder(opts);
     fetch('/api/v1/agents/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' })
       .then(function (r) { if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status); })
       .catch(function (err) {
@@ -601,11 +812,26 @@
        `Unnamed`, so an un-named draft was never gated. */
     return '<label class="ag-field"><span>Role <em>— one line</em></span>' +
         '<input type="text" data-ag-field="role" value="' + esc(a.role) + '" placeholder="e.g. Answers revenue questions from our governed metrics." maxlength="90" autocomplete="off"></label>' +
-      '<label class="ag-field"><span>Instructions <em>— what it should do, and what it should avoid</em></span>' +
-        '<textarea rows="4" data-ag-field="instructions" placeholder="e.g. Always use canonical metric definitions. Cite the table you queried. Never invent numbers.">' + esc(a.instructions) + '</textarea></label>' +
+      /* A git-bound prompt is owned by the template repo: the field is
+         read-only and says where to edit it, rather than offering a
+         textarea whose save the API would refuse with 409 source_owned.
+         An admin unbinds it from /admin/prompts. */
+      '<label class="ag-field"><span>Instructions <em>— ' +
+        (a.prompt_binding ? 'managed in the template repository' : 'what it should do, and what it should avoid') +
+        '</em></span>' +
+        '<textarea rows="4" data-ag-field="instructions"' + (a.prompt_binding ? ' readonly' : '') +
+        ' placeholder="e.g. Always use canonical metric definitions. Cite the table you queried. Never invent numbers.">' +
+        esc(a.instructions) + '</textarea>' +
+        (a.prompt_binding
+          ? '<small class="ag-hint">Bound to <code>' + esc(a.prompt_binding.git_path) +
+            '</code> in the template repository — edit it there. Ask an admin to unbind it to edit here.</small>'
+          : '') +
+        '</label>' +
       '<div class="ag-field"><span>Tone</span><div class="ag-chips">' +
         TONES.map(function (t) {
-          return '<button type="button" class="ag-chip' + (a.tone === t[0] ? ' on' : '') + '" data-ag-tone="' + t[0] + '">' + t[1] + '</button>';
+          // `aria-pressed` is the selected state assistive tech reads; the
+          // `.on` class only ever changed the font weight (TCRD-283).
+          return '<button type="button" class="ag-chip' + (a.tone === t[0] ? ' on' : '') + '" aria-pressed="' + (a.tone === t[0] ? 'true' : 'false') + '" data-ag-tone="' + t[0] + '">' + t[1] + '</button>';
         }).join('') + '</div></div>' +
       '<label class="ag-field"><span>Greeting</span>' +
         '<textarea rows="2" data-ag-field="greeting" placeholder="Hi, I&#39;m …">' + esc(a.greeting) + '</textarea></label>' +
@@ -767,7 +993,7 @@
   function knowledgeRows(a) {
     if (!KNOWLEDGE.length) {
       return '<p class="ag-emptyrows">Nothing you can access yet — add data or memory from the ' +
-        '<a href="/catalog">Catalog</a>, or upload files in <a href="/artefacts">Artifacts</a>.</p>';
+        '<a href="/catalog">Catalog</a>, or upload files in <a href="/artefacts">Files</a>.</p>';
     }
     return KNOWLEDGE.map(function (k) { return knowledgeRow(a, k, 'pick'); }).join('') +
       '<p class="ag-emptyrows" id="ag-kn-noresults" hidden>Nothing here matches that.</p>';
@@ -867,7 +1093,7 @@
       title: 'Add data, memory or files',
       sub: 'Everything you can reach. Adding it here never widens what the person talking to the agent may see.',
       search: 'Search data, memory & files…',
-      foot: 'Discover more in the <a href="/catalog">Catalog</a>, or upload files in <a href="/artefacts">Artifacts</a>.'
+      foot: 'Discover more in the <a href="/catalog">Catalog</a>, or upload files in <a href="/artefacts">Files</a>.'
     },
     capabilities: {
       title: 'Add a plugin or skill',
@@ -990,18 +1216,36 @@
     if (pickerFilter && pickerFilter.apply) pickerFilter.apply();
   }
 
+  /* Web chat is the only surface that runs today; the other four are a
+     per-surface rollout that the `surfaces` field records an intent for and
+     nothing yet acts on. So the caveat comes FIRST — it used to sit under
+     toggles that had already said "✓ On" — and a non-base toggle says
+     "Planned", not "On": the row is a wish, and the label must not promise
+     what the button cannot deliver (TCRD-283). */
+  function plannedSurfaces(a) {
+    return SURFACE_DEFS.filter(function (d) { return !d.base && a.surfaces[d.id]; }).length;
+  }
+  function surfaceSummary(a) {
+    var planned = plannedSurfaces(a);
+    return 'Web chat' + (planned ? ' · ' + planned + ' planned' : '');
+  }
   function surfacesBody(a) {
-    return SURFACE_DEFS.map(function (d) {
-      var on = !!a.surfaces[d.id];
-      return '<div class="ag-row">' +
-        '<div class="ag-row-body">' +
-          '<div class="ag-row-name">' + d.name + (d.base ? ' <span class="ag-kind ag-kind--data">base</span>' : '') + '</div>' +
-          '<div class="ag-row-desc">' + d.hint + '</div>' +
-        '</div>' +
-        '<button type="button" class="ag-tglbtn' + (on ? ' on' : '') + '"' + (d.base ? ' disabled' : '') + ' data-ag-surf="' + d.id + '">' + (on ? '✓ On' : '+ Enable') + '</button>' +
-      '</div>';
-    }).join('') +
-    '<div class="ag-note">Where the agent will be reachable once publishing lands. Web chat is the base surface.</div>';
+    return '<div class="ag-note">Web chat is where this agent runs today — every card\'s Chat opens it. The other ' +
+      'surfaces are being rolled out one by one; marking one records where you want this agent once it lands, and ' +
+      'publishes nothing yet.</div>' +
+      SURFACE_DEFS.map(function (d) {
+        // The base surface is always on whatever the stored flag says (the
+        // Chat button on every card is the proof), so its state reads true.
+        var on = d.base || !!a.surfaces[d.id];
+        var label = d.base ? '✓ On' : (on ? '✓ Planned' : '+ Mark planned');
+        return '<div class="ag-row">' +
+          '<div class="ag-row-body">' +
+            '<div class="ag-row-name">' + d.name + (d.base ? ' <span class="ag-kind ag-kind--data">base</span>' : '') + '</div>' +
+            '<div class="ag-row-desc">' + d.hint + '</div>' +
+          '</div>' +
+          '<button type="button" class="ag-tglbtn' + (on ? ' on' : '') + '"' + (d.base ? ' disabled' : '') + ' aria-pressed="' + (on ? 'true' : 'false') + '" data-ag-surf="' + d.id + '">' + label + '</button>' +
+        '</div>';
+      }).join('');
   }
 
   function boundariesBody() {
@@ -1035,8 +1279,10 @@
     var gen = ++schedGen;
     schedules = null; schedulesErr = null;
     // Schedules are the owner's private machinery — the API refuses a
-    // non-owner (a shared agent's builder is view-only), so don't ask.
-    if (!a || !a.slug || a.mine === false) { schedules = []; return Promise.resolve(); }
+    // non-owner (a shared agent's builder is view-only), so don't ask. Reads
+    // `a.card.ownership.kind` (review fix round 1, Important 2 / coordinator
+    // ruling 1) rather than a separate `a.mine` check.
+    if (!a || !a.slug || cardOf(a).ownership.kind === 'shared') { schedules = []; return Promise.resolve(); }
     return fetch('/api/v1/agents/' + encodeURIComponent(a.slug) + '/schedules', { credentials: 'same-origin' })
       .then(function (r) {
         // Superseded while in flight — a newer load owns `schedules` now, and
@@ -1297,7 +1543,17 @@
     'Something that answers HR policy questions',
     'A finance agent for margin and revenue'
   ];
-  var convChips = DEFAULT_CHIPS.slice();
+  /* STARTERS ONLY. The model's follow-up suggestions used to replace these
+     after every turn — "Make the tone friendlier", against a brief that
+     already exists. A chip is a command whose effect cannot be known until
+     after the click, and pre-filling made it safer without making it clearer.
+     The starters stay because they are a different thing: page-authored,
+     shown only before the owner has said anything, and each one an example of
+     what to BUILD rather than an instruction to change something. Same rule
+     on every builder — see skills.html. */
+  function startersApply() {
+    return !conv.some(function (m) { return m.role === 'user'; });
+  }
   var touched = {};         // field -> true, cleared after one render
 
   /* ── Live preview ──
@@ -1322,11 +1578,324 @@
   });
   var pv = preview.state;
 
+  /* ── Builder conversation on the chat engine ──
+     A REAL session too — the same service as the preview — opened AS THE
+     OWNER on the owner's default agent, never as the agent being edited
+     (`resolveSlug` returns ''). That is the point, not a shortcut: the
+     server-side MCP tools then run under exactly the grants the server's
+     sanitizer accepts ids from, and a draft's scope never binds the
+     conversation. The `agent-builder` profile gets the agent, its unsaved
+     draft and the picker's candidates as session context; each final reply
+     goes to `engineReply`, which has the SERVER parse and sanitize it. Save
+     stays the only write.
+
+     When no session can be opened — chat off on this instance, no chat
+     grant, an older server — `engineTransport` flips and `sendOneShotTurn`
+     (the structured one-call builder) answers for the rest of the page's
+     life. Pinned by tests/test_agent_builder_engine_transport.py. */
+  function pluginCandidates() {
+    /* The picker's own ids, so the assistant can only choose capabilities
+       this page is actually offering (the server validates against this
+       same list before returning a patch). */
+    return (plugins || []).slice(0, 60).map(function (p) {
+      return { id: String(p.id), name: String(p.name || ''), description: String(p.description || '').slice(0, 400) };
+    });
+  }
+  var builderEngine = BuilderPreview({
+    label: 'agent-builder',
+    noun: 'The assistant',
+    resolveSlug: function () { return ''; },
+    sessionKey: function () { var a = current(); return a ? a.id : ''; },
+    sessionExtras: function () {
+      var a = current(); if (!a) return {};
+      return {
+        profile: 'agent-builder',
+        title: 'Agent builder · ' + (a.name || 'New agent'),
+        profile_context: { agent_id: a.id, config: agentPayload(a), plugin_candidates: pluginCandidates() }
+      };
+    },
+    onAssistant: function (raw) { turnAnswered = true; return engineReply(raw); },
+    /* The tool the profile tells the model to use. Its argument IS the
+       patch; it goes through the same server-side sanitizer as a trailer
+       (engine-reply with `patch`), and the panel fills while the model is
+       still talking. The tool name arrives prefixed by the engine
+       (`MCP_HOST_…`), so match the tail. */
+    onToolCall: function (frame) {
+      if (!/agent_builder_propose$/i.test(String(frame.tool || ''))) return;
+      var args = frame.args || {};
+      if (!args.patch || typeof args.patch !== 'object') return;
+      // A proposal reaches the panel on its own, ahead of the reply — so a
+      // turn that dies afterwards has still changed what the owner is
+      // looking at, and must not be told otherwise (Devin Review). The flag
+      // is set where the patch LANDS, not here: this frame is only the
+      // model's intent, and the sanitize round trip can still refuse it,
+      // fail, or find every field owned by the owner.
+      engineReplyPatch(args.patch);
+    },
+    onUpdate: function () {
+      /* A turn that ended on the service's side — an engine error, a stop
+         before the first token, a dropped socket — must end here too, or
+         the composer stays dead. A parked card is not an ended turn. */
+      if (convBusy && !be.busy && !be.question && !be.approval) {
+        convBusy = false;
+        if (be.err) convErr = be.err;
+        /* A turn can also end having reported NOTHING — no reply, no error.
+           Seen twice on a live instance whose memory ran out: the kernel
+           killed the sandbox mid-turn, the socket closed, and "Thinking…"
+           simply vanished, leaving a page that looked idle and an owner with
+           no way to tell a dead turn from a slow one. The service reports
+           what it knows; when it knows nothing, saying so is the honest
+           answer. */
+        else if (!turnAnswered) {
+          convErr = 'That turn ended without an answer — the assistant stopped before it replied. ' + (
+            turnProposed
+              /* It proposed before it died, and that patch is already merged
+                 into the panel: "nothing was changed" would contradict what
+                 the owner can see. Saving is still their click. */
+              ? 'What it proposed is in the configuration, unsaved — keep it, or try again.'
+              : 'Nothing was changed; try again.');
+        }
+      }
+      renderConvPane();
+    },
+  });
+  var be = builderEngine.state;
+  var engineTransport = true;   // false after a fallback; the one-shot turn takes over
+  var fallbackShown = false;    // the notice renders once, above the transcript
+  var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
+  var turnAnswered = false;     // did THIS turn report anything at all (see onUpdate)
+  var turnProposed = false;     // ...and did it reach the panel before it did
+  var convResumed = false;      // this conversation came back from the server (see handEditNote)
+  var lastSentCfg = null;       // the draft as the session last saw it (hand-edit note)
+  var handKept = {};            // hand-edited fields the session could not be shown in full → owner's on the next merge
+  /* The merge baseline for the turn in flight: what was dispatched, updated
+     ONLY by what the model itself wrote (mergePatch). Anything else that
+     differs from it is the owner's — an edit made while a proposal was in
+     the air stays theirs for every later proposal of the turn, and a field
+     the model set in proposal one can still be corrected by proposal two. */
+  var turnSent = null;
+  /* Baselines hold COPIES. `knowledge`/`plugins` are arrays and `surfaces`
+     an object, and the picker edits them in place — a baseline that shared
+     the reference would change with the draft and read every such edit as
+     "unchanged", handing it to the next proposal. */
+  function deepCopy(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+
+  /* One final reply from the engine → the builder's turn envelope. The
+     trailer is model output, so the SERVER parses it: `engine-reply` strips
+     `builder_patch` + `next_actions`, runs the same sanitizer as the one-shot
+     turn, and returns the same shape. Nothing here can write. */
+  function engineReply(raw) {
+    var a = current(); if (!a) return Promise.resolve(raw);
+    /* After every proposal of this turn has landed, so the reply's own
+       patch (if any) merges over them and `lastSentCfg` is the draft the
+       session actually left behind. */
+    return patchQueue.then(function () { return engineReplyText(a, raw); });
+  }
+  function engineReplyText(a, raw) {
+    var sent = turnSent || (turnSent = agentPayload(a));
+    return window.fetch('/api/agents/' + encodeURIComponent(a.id) + '/builder/engine-reply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ text: raw, config: agentPayload(a), plugin_candidates: pluginCandidates() }),
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (body) {
+        if (!r.ok) throw new Error('engine-reply ' + r.status + ((body.detail || {}).kind ? ' ' + body.detail.kind : ''));
+        return body;
+      });
+    }).then(function (body) {
+      /* The owner moved to another agent while this reply was being parsed:
+         it belongs to a builder that is gone — neither its prose (into the
+         new transcript) nor its patch (into the old agent's object). */
+      if (current() !== a) return null;
+      convEngine = body.engine || null;
+      var shown = BuilderShell.clipMsg(body.reply || '');
+      conv.push({ role: 'assistant', text: shown });
+      conv = BuilderShell.trimHistory(conv);
+      mergePatch(a, body.patch || {}, sent);
+      /* What the session actually saw this turn: the dispatched draft plus
+         its own writes — NOT an edit the owner made meanwhile, which the
+         next hand-edit note therefore relays. */
+      lastSentCfg = deepCopy(sent); turnSent = null;
+      convBusy = false;
+      return shown;
+    }, function (err) {
+      /* The reply reached the page and only its parsing failed: show it as
+         text rather than lose it, and say the panel did not move. */
+      console.error('agents: engine-reply failed', err);
+      if (current() !== a) return null;
+      var shown = BuilderShell.clipMsg(raw);
+      conv.push({ role: 'assistant', text: shown, note: 'The configuration could not be read from this reply.' });
+      convBusy = false;
+      return shown;
+    });
+  }
+
+  /* A patch the model proposed through the tool, mid-turn. Sanitized by the
+     same route as a trailer, merged into the same unsaved draft; the reply
+     that follows carries no second copy (engine-reply answers `patch: {}`
+     for prose without a trailer), so nothing is applied twice. */
+  /* Proposals are applied in TOOL-CALL order, not response order: the model
+     may propose twice in one turn (it did, live — a retry with corrected
+     ids), and two requests in flight would let the slower, older one land
+     last. One promise chain, and the final reply waits on it too. */
+  /* The queue belongs to ONE builder session: `resetBuilderPanes` replaces
+     it, so a request still pending for the previous agent cannot hold the
+     next agent's proposals hostage, and a late response for the old agent
+     finds `current()` changed and does nothing. */
+  var patchQueue = Promise.resolve();
+  function engineReplyPatch(rawPatch) {
+    var a = current(); if (!a) return;
+    patchQueue = patchQueue.then(function () {
+      if (current() !== a) return;   // the owner moved to another agent meanwhile
+      var sent = turnSent || (turnSent = agentPayload(a));
+      return window.fetch('/api/agents/' + encodeURIComponent(a.id) + '/builder/engine-reply', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+        body: JSON.stringify({ patch: rawPatch, config: agentPayload(a), plugin_candidates: pluginCandidates() }),
+      }).then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('engine-reply ' + r.status)); })
+        .then(function (body) {
+          if (current() !== a) return;
+          convEngine = body.engine || null;
+          if (mergePatch(a, body.patch || {}, sent)) turnProposed = true;
+        });
+    }).catch(function (err) {
+      console.error('agents: proposed patch could not be read', err);
+    });
+  }
+
+  /* Reopening a draft continues its conversation.
+
+     A builder session is now marked with the agent it is building
+     (`chat_sessions.profile` / `profile_subject_id`), which is what makes
+     this lookup possible — and what takes these conversations out of the
+     chat rail, where they used to be the only way back to one. Before, a
+     reload or a trip through "All agents" started a second conversation on
+     the same draft and stranded the first.
+
+     Failures are silent on purpose: no session, an older server, a DuckDB
+     app-state backend that stores no marker, a 404 on a session the engine
+     has forgotten. Each one leaves exactly what the page did before — a
+     fresh conversation, with the panel's saved configuration intact. */
+  /* The prose the owner actually read. A reply's protocol fences — the patch
+     channel, and the page's own next_actions/sources blocks — are stripped
+     SERVER-side on the live path (`engine-reply`), but what gets STORED is
+     the raw model output. Restoring it verbatim would show the payload the
+     live pane hid. Mirrors the three fences in app/api/agent_builder.py,
+     pinned by tests/test_agent_builder_engine_transport.py so the two lists
+     cannot drift apart. A fence the turn died inside is half-open and goes
+     the same way — the live path never renders one either. */
+  var PROTOCOL_FENCES = ['builder_patch', 'next_actions', 'sources'];
+  function readerProse(text) {
+    PROTOCOL_FENCES.forEach(function (f) {
+      text = text.replace(new RegExp('```' + f + '[ \\t]*\\r?\\n[\\s\\S]*?\\r?\\n?```', 'gi'), '');
+      text = text.replace(new RegExp('```' + f + '[ \\t]*\\r?\\n[\\s\\S]*$', 'i'), '');
+    });
+    return text.trim();
+  }
+
+  /* What the owner actually typed. The page appends to what it SENDS — the
+     hand-edit note, the resumed-conversation relay, the opening directive —
+     so the stored row holds more than their sentence, and a restore read it
+     back to them as their own (Devin Review, #2736; the relay can carry the
+     whole configuration). Cut at the FIRST marker rather than matched with a
+     regex: a note's values contain parentheses of their own, and a turn can
+     carry two of these at once. */
+  function ownWords(text) {
+    var cut = -1;
+    ['\n\n(Builder:', '\n\n(' + HAND_EDIT_NOTE, '\n\n(' + RESUMED_NOTE].forEach(function (mark) {
+      var i = text.indexOf(mark);
+      if (i !== -1 && (cut === -1 || i < cut)) cut = i;
+    });
+    return (cut === -1 ? text : text.slice(0, cut)).trim();
+  }
+
+  /* Whether a restore may still land. The composer stays live while the two
+     fetches below run, and `adopt` closes whatever socket it finds — so an
+     owner quick enough to send first would have their turn silently moved
+     into a hidden session and its answer lost. Anything that has started
+     since wins; the stored transcript is one reload away. (Devin Review.) */
+  function restorable(agentId) {
+    return currentId === agentId && !convBusy && !be.session && !conv.length;
+  }
+
+  /* Every message, not the first page of them. The bare listing is a bounded
+     read of the OLDEST rows (500), so a long conversation restored from it
+     was missing exactly the turns the owner remembers — the most recent ones.
+
+     The pages are oldest-first, so a cap on how many to FETCH keeps the
+     wrong end (Devin Review, #2736: stopping at 2000 preserved messages
+     1-2000 of 2100). The walk runs to the end and the window slides, so what
+     survives is the newest. The page count is what bounds it — a cursor that
+     never advances must not spin — not the size of what is kept. */
+  var RESTORE_WINDOW = 2000;    // messages kept, counted from the NEWEST
+  var RESTORE_MAX_PAGES = 200;  // ...and the walk's own stop, 40k messages in
+  function fetchAllMessages(sid, acc, cursor, pages) {
+    var url = '/api/chat/sessions/' + encodeURIComponent(sid) + '/messages?limit=200' +
+      (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+    return window.fetch(url, { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (body) {
+        if (!body) return null;
+        var page = (body && body.messages) || [];
+        acc = acc.concat(page);
+        if (acc.length > RESTORE_WINDOW) acc = acc.slice(acc.length - RESTORE_WINDOW);
+        if (body.next_cursor && page.length && (pages || 0) < RESTORE_MAX_PAGES) {
+          return fetchAllMessages(sid, acc, body.next_cursor, (pages || 0) + 1);
+        }
+        return acc;
+      });
+  }
+
+  function restoreConversation(agentId) {
+    if (!engineTransport || !agentId) return;
+    fetch('/api/chat/sessions?profile=agent-builder&subject=' + encodeURIComponent(agentId),
+      { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (rows) {
+        if (!Array.isArray(rows) || !rows.length || !restorable(agentId)) return null;
+        var sid = rows[0].id;
+        return fetchAllMessages(sid, [], null).then(function (msgs) {
+          if (!Array.isArray(msgs) || !restorable(agentId)) return;
+          var restored = [];
+          msgs.forEach(function (m) {
+            var text = String((m && m.content) || '');
+            /* What the page appends to a turn rides on what was SENT, so the
+               stored message carries it and a restore would read it back to
+               the owner as their own sentence. Matched on shape rather than
+               on the constant, so this holds whatever the opening directive
+               happens to say. */
+            if (m.role === 'user') text = ownWords(text);
+            if (m.role === 'assistant') text = readerProse(text);
+            /* Only what a reader wrote or read. A tool call carries no prose
+               of its own, and the patch it proposed is already in the
+               configuration panel — replaying it as a message would show the
+               same change twice, once as text nobody wrote. */
+            if (text && (m.role === 'user' || m.role === 'assistant')) {
+              restored.push({ role: m.role, text: text });
+            }
+          });
+          if (!restored.length) return;
+          conv = restored;
+          /* This session last saw the draft when it was created, and the
+             owner may have saved changes by hand in between — so the next
+             turn relays the whole configuration once rather than nothing.
+             See handEditNote. */
+          convResumed = true;
+          builderEngine.adopt({ id: sid });
+          renderConvPane();
+        });
+      })
+      .catch(function (err) { console.warn('agents: could not restore the builder conversation', err); });
+  }
+
   function resetBuilderPanes() {
-    conv = []; convBusy = false; convErr = null; convDraft = ''; convChips = DEFAULT_CHIPS.slice();
+    conv = []; convBusy = false; convErr = null; convDraft = '';
     builderTab = 'create'; touched = {};
     preview.reset();
     pv = preview.state;
+    builderEngine.reset();
+    be = builderEngine.state;
+    engineTransport = true; fallbackShown = false; convResumed = false;
+    qSel = { selected: {}, other: {} }; lastSentCfg = null; handKept = {}; turnSent = null;
+    patchQueue = Promise.resolve();   // a request still pending for the previous agent must not hold this one
   }
 
 
@@ -1378,10 +1947,24 @@
       return BuilderShell.noModelNotice('configuration on the right') +
         BuilderShell.conversation({ id: 'ag-conv', rows: conv, busy: false, err: null, about: aboutHtml() });
     }
-    return BuilderShell.conversation({
+    /* A parked card replaces the busy row: the turn is waiting on the
+       reader, not on the model. The streaming text shows in the busy row
+       with a half-open fence withheld (the trailer is for the panel). */
+    var cards = (be.question ? BuilderShell.question(be.question, qSel) : '') +
+                (be.approval ? BuilderShell.approval(be.approval) : '');
+    var rows = [{ role: 'assistant', text: openingMessage() }].concat(conv);
+    var streamed = BuilderShell.visibleStream(be.stream);
+    /* What the assistant had said BEFORE it parked on the card stays on
+       screen as a plain row — "Before I set the tone, one question." is the
+       question's own lead-in, and hiding it with the busy row would make
+       the card appear out of nowhere. */
+    if (cards && streamed) rows.push({ role: 'assistant', text: streamed });
+    return (fallbackShown ? BuilderShell.fallbackNotice() : '') + BuilderShell.conversation({
       id: 'ag-conv',
-      rows: [{ role: 'assistant', text: openingMessage() }].concat(conv),
-      busy: convBusy,
+      rows: rows,
+      busy: convBusy && !cards,
+      busyText: streamed || 'Thinking…',
+      cards: cards,
       about: aboutHtml(),
       err: convErr,
     }) + keptNote();
@@ -1398,7 +1981,11 @@
       placeholder: (kind === 'create' && llmUnavailable)
         ? 'No AI is configured here — fill the configuration on the right by hand.'
         : placeholder,
-      chips: (kind === 'create' && !convBusy && !llmUnavailable) ? convChips : [],
+      chips: (kind === 'create' && !convBusy && !llmUnavailable && startersApply()) ? DEFAULT_CHIPS : [],
+      prefillChips: true,
+      /* While a turn runs, Send becomes Stop. Every builder routes through
+         BuilderShell.turn, so every one of them can be got out of. */
+      stoppable: true,
     });
   }
 
@@ -1444,12 +2031,12 @@
   }
 
   function cfgBodyHtml(a) {
-    var sn = Object.keys(a.surfaces).filter(function (k) { return a.surfaces[k]; }).length;
     /* No avatar slot here. It was a 74px dashed ring around the same glyph
        the list cards already carry, and nothing ever filled it — dashes mean
        "empty slot" everywhere else in this codebase, so the first thing in
        the configuration read as a failed image and cost ~96px before the
        first field. */
+    var autonomy = AgentAutonomy.sectionsHtml(a, 6);
     return section('identity', 1, 'Identity', '', 'Who it is and how it behaves.',
         (a.name || 'Unnamed') + ' · ' + a.tone, identityBody(a)) +
       section('knowledge', 2, 'Data & resources', 'what it knows',
@@ -1459,12 +2046,18 @@
         'The tools it can use — plugins and skills.',
         a.plugins.length + ' enabled', capabilitiesBody(a), 'capabilities') +
       section('surfaces', 4, 'Surfaces', 'where it runs',
-        'The same agent, reachable where your team already works.',
-        'On ' + sn, surfacesBody(a)) +
+        'Web chat today; the rest as each surface lands.',
+        surfaceSummary(a), surfacesBody(a)) +
       section('schedules', 5, 'Schedules', 'when it runs on its own',
         'Run this agent unattended on a cadence — each schedule sends its own prompt.',
         scheduleSummary(), schedulesBody(a)) +
-      section('boundaries', 6, 'Boundaries', 'set by admin',
+      /* 6–10, owner only: Triggers · Unattended approvals · Credentials ·
+         Execution · Runs (js/agents_autonomy.js). A shared agent's builder is
+         view-and-chat only and every one of those routes is owner-scoped, so
+         the sections are not rendered at all there — Boundaries then takes
+         the next number rather than leaving a gap. */
+      autonomy +
+      section('boundaries', autonomy ? 6 + AgentAutonomy.KEYS.length : 6, 'Boundaries', 'set by admin',
         'Guardrails managed by your workspace admin — you build within them.',
         'Admin-managed', boundariesBody());
   }
@@ -1509,12 +2102,16 @@
     }
     // A shared (not owned) agent is view-and-chat only: every mutating route
     // behind these buttons requires ownership, so Save / Mark ready / Delete
-    // could only ever fail. Name the owner instead of arming them.
-    if (a.mine === false) return statusPill(a) + ownedByHtml(a);
+    // could only ever fail. Name the owner instead of arming them. Read from
+    // `a.card.ownership.kind` (review fix round 1, Important 2 / coordinator
+    // ruling 1) — the SAME precedence `trailingControlHtml` above uses, so
+    // the list card and the builder header can never disagree about whether
+    // this row is the caller's own.
+    if (cardOf(a).ownership.kind === 'shared') return statusPill(a) + ownedByHtml(a);
     return statusPill(a) +
       (dirty ? '<span class="ag-unsaved" title="Not saved yet">Unsaved changes</span>' : '') +
       // Same reason as the list card: the default agent has no delete.
-      (a.is_default ? '' : '<button type="button" class="cc-btn ag-del-btn" data-ag-del="' + esc(a.id) + '">Delete</button>') +
+      (cardOf(a).ownership.kind === 'default' ? '' : '<button type="button" class="cc-btn ag-del-btn" data-ag-del="' + esc(a.id) + '">Delete</button>') +
       '<button type="button" class="cc-btn" data-ag-status' + markOff + '>' +
         (a.status === 'ready' ? 'Revert to draft' : 'Mark ready') + '</button>' +
       '<button type="button" class="cc-btn cc-btn--primary" data-ag-save' +
@@ -1608,16 +2205,168 @@
     touched = {};
   }
 
+  /* Merge a turn's sanitized patch into the working copy. This is the one
+     place the old "re-render from the server's row, never the patch" rule
+     had to give: with `apply:false` there IS no updated row, because nothing
+     was written. The safety it bought — never showing a scope the agent does
+     not have — is not lost, only moved: an unsaved patch grants nothing at
+     all, and Save re-derives the enforced scope server-side and returns the
+     row the panel then reflects. Shared by both transports so they cannot
+     disagree about whose field is whose.
+
+     Skip what the owner owns: a field they are focused in, or one they
+     changed since this turn went out (`sent` is the draft as dispatched).
+     Writing over it took their caret and, for Instructions, their words. */
+  function mergePatch(a, patch, sent) {
+    if (!Object.keys(patch).length) return false;
+    touched = {};
+    var kept = [];
+    EDITABLE.forEach(function (k) {
+      if (!Object.prototype.hasOwnProperty.call(patch, k)) return;
+      /* A hand edit the session was never shown in full (see handEditNote)
+         is the owner's until they send the next message. */
+      if (handKept[k]) { kept.push(k); delete handKept[k]; return; }
+      /* Same reason as agentPayload: a bound prompt is not ours to change,
+         and showing a local edit that can never be saved is worse than
+         ignoring the patch. (Both transports, since both merge here.) */
+      if (k === 'instructions' && a.prompt_binding) return;
+      var el = document.querySelector('[data-ag-field="' + k + '"]');
+      var mine = (el && document.activeElement === el) ||
+        JSON.stringify(a[k] === undefined ? null : a[k]) !==
+        JSON.stringify(sent[k] === undefined ? null : sent[k]);
+      if (mine) { kept.push(k); return; }
+      a[k] = patch[k];
+      touched[k] = true;
+      /* The baseline follows the model's own writes, so a later proposal
+         in the same turn may correct this field — while an owner's edit,
+         which the baseline never follows, stays theirs. */
+      sent[k] = deepCopy(patch[k]);
+    });
+    convKept = kept;
+    var applied = Object.keys(touched).length > 0;
+    touch();
+    renderCfgPane();
+    syncPreview();
+    // Whether anything of the model's actually reached the draft — a patch
+    // whose every field the owner was holding changes nothing, and must not
+    // be reported as though it had.
+    return applied;
+  }
+
   /* One builder turn. The reply is inserted as TEXT (see .ag-msg-text) — the
      model's output is untrusted and this page has no HTML sanitizer. */
   function sendBuilderTurn(text) {
+    if (engineTransport) return sendEngineTurn(text);
+    return sendOneShotTurn(text);
+  }
+
+  /* The one-shot builder replayed the whole transcript AND the page's draft
+     on every call, so a hand edit was always visible to it. A session
+     remembers its own transcript, so the page has to say what changed since
+     the last message — visibly, in the message, so the owner can see that
+     the assistant saw it. Values are clipped; the panel holds the whole. */
+  /* Sent with the opening turn, never shown: the transcript keeps the
+     owner's own words.
+
+     The persona says all of this already, and on the opening turn the model
+     did not act on it. Measured on the live engine, twice: asked for "an
+     agent that writes hi to me every day" it called `agent_list`, `whoami`,
+     `agent_runs` and Bash, found an unrelated draft of the owner's, and
+     answered with directions to the Agents page plus a mermaid diagram —
+     `agent_builder_propose` never called, the panel still empty. With this
+     line appended it called the tool first and replied in the two sentences
+     the persona asks for. The difference is placement, not content: a
+     builder session carries ~230 tools whose descriptions all argue for
+     themselves, and the last thing in the prompt outweighs a line in
+     CLAUDE.md. Opening turn only — by the second the conversation is already
+     about the panel, and a directive on every turn would push the model to
+     propose on a turn that was only a question. */
+  var OPENING_DIRECTIVE = '\n\n(Builder: this is the owner describing the agent you are configuring — ' +
+    'the one in Session context, not any other. Call agent_builder_propose with everything you can ' +
+    'infer BEFORE you reply, then say in two sentences what you set and what is still open. ' +
+    'Never answer with where to click.)';
+
+  var HAND_EDIT_NOTE = 'Edited by hand since your last reply';
+  /* The lead-in for the FIRST turn of a resumed conversation. That session
+     was told the draft when it was created and has heard nothing since — the
+     owner may have saved changes by hand, or from another tab, between then
+     and reopening. With no baseline the note said nothing at all and the
+     model answered from a stale picture, free to propose over newer values
+     (Devin Review, #2736). So the first turn back relays the configuration
+     as it stands, under a lead-in that does not claim the owner typed it. */
+  var RESUMED_NOTE = 'Picking this conversation up again; the configuration now holds';
+  /* A value the note relays in FULL is one the model can preserve; a value
+     it cannot (longer than this) is not relayed at all and the field is
+     kept as the owner wrote it on the next merge — a prefix would have let
+     the model "update" text it never saw. */
+  var HAND_EDIT_RELAY_MAX = 2000;
+  function handEditNote(a) {
+    if (!lastSentCfg && !convResumed) return '';
+    // A resumed conversation has no baseline: everything is news to it.
+    var seen = lastSentCfg || {};
+    var now = agentPayload(a), changed = [];
+    EDITABLE.forEach(function (k) {
+      var cur = now[k] === undefined ? null : now[k], was = seen[k] === undefined ? null : seen[k];
+      if (JSON.stringify(cur) === JSON.stringify(was)) return;
+      var v = String(typeof cur === 'string' ? cur : JSON.stringify(cur));
+      if (v.length > HAND_EDIT_RELAY_MAX) {
+        handKept[k] = true;
+        changed.push(k + ' → (edited by hand; too long to relay here, so it stays exactly as the owner wrote it — do not propose it)');
+      } else {
+        changed.push(k + ' → "' + v + '"');
+      }
+    });
+    var lead = lastSentCfg ? HAND_EDIT_NOTE : RESUMED_NOTE;
+    return changed.length ? '\n\n(' + lead + ': ' + changed.join('; ') + ')' : '';
+  }
+
+  /* Which failures to fall back on: the ones a retry cannot fix from this
+     page. A missing grant, chat switched off, a server too old to know the
+     profile, the concurrency cap. An engine that is merely down keeps the
+     transport and says so, like the preview does. */
+  function shouldFallBack(err) {
+    var s = err && err.status;
+    if (s === 401 || s === 403 || s === 503 || s === 429) return true;
+    return s === 400 && /profile/.test(err.kind || '');
+  }
+
+  function sendEngineTurn(text) {
+    var a = current(); if (!a || convBusy) return;
+    var note = handEditNote(a);
+    // Read BEFORE the push below, which is what stops this being the
+    // opening turn.
+    var directive = startersApply() ? OPENING_DIRECTIVE : '';
+    conv.push({ role: 'user', text: text });
+    convBusy = true; convErr = null; convDraft = ''; turnAnswered = false; turnProposed = false;
+    turnSent = deepCopy(agentPayload(a));
+    if (!lastSentCfg) lastSentCfg = deepCopy(turnSent);
+    renderConvPane();
+    builderEngine.send(text + note + directive).catch(function (err) {
+      /* The owner moved to another agent while this send was still
+         connecting: the service cancelled it, and the pane state now belongs
+         to the new agent — nothing here is ours to change. */
+      if (current() !== a || (err && err.kind === 'cancelled')) return;
+      convBusy = false;
+      if (conv.length && conv[conv.length - 1].role === 'user') conv.pop();
+      if (shouldFallBack(err)) {
+        console.warn('agents: builder session unavailable, answering without the engine', err);
+        engineTransport = false; fallbackShown = true;
+        return sendOneShotTurn(text);
+      }
+      /* Hand the message back, as the one-shot path does on a failure. */
+      convErr = err.message; convDraft = text;
+      renderConvPane();
+    });
+  }
+
+  function sendOneShotTurn(text) {
     var a = current(); if (!a || convBusy) return;
     conv.push({ role: 'user', text: text });
-    convBusy = true; convErr = null; convDraft = ''; convChips = [];
+    convBusy = true; convErr = null; convDraft = '';
     /* What the panel held when this turn was dispatched. A field the owner
        edits while it is in flight belongs to them, not to the reply. */
     var sent = {};
-    EDITABLE.forEach(function (k) { sent[k] = a[k]; });
+    EDITABLE.forEach(function (k) { if (a[k] !== undefined) sent[k] = deepCopy(a[k]); });
     renderConvPane();
     BuilderShell.turn({
       url: '/api/agents/' + encodeURIComponent(a.id) + '/builder/turn',
@@ -1638,48 +2387,20 @@
         // The picker's own ids, so the assistant can only choose capabilities
         // this page is actually offering (the server validates against this
         // same list before returning a patch).
-        plugin_candidates: (plugins || []).slice(0, 60).map(function (p) {
-          return { id: String(p.id), name: String(p.name || ''), description: String(p.description || '').slice(0, 400) };
-        })
+        plugin_candidates: pluginCandidates()
       },
     }).then(function (body) {
       conv.push({ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') });
       conv = BuilderShell.trimHistory(conv);
       convEngine = body.engine || null;
-      convChips = (body.suggestions && body.suggestions.length) ? body.suggestions : [];
-      var patch = body.patch || {};
-      if (Object.keys(patch).length) {
-        /* Merge into the working copy. This is the one place the old
-           "re-render from the server's row, never the patch" rule had to
-           give: with `apply:false` there IS no updated row, because nothing
-           was written. The safety it bought — never showing a scope the
-           agent does not have — is not lost, only moved: an unsaved patch
-           grants nothing at all, and Save re-derives the enforced scope
-           server-side and returns the row the panel then reflects. */
-        /* Skip what the owner owns: a field they are focused in, or one they
-           changed since this turn went out. Writing over it took their caret
-           and, for Instructions, their words. */
-        touched = {};
-        var kept = [];
-        EDITABLE.forEach(function (k) {
-          if (!Object.prototype.hasOwnProperty.call(patch, k)) return;
-          var el = document.querySelector('[data-ag-field="' + k + '"]');
-          var mine = (el && document.activeElement === el) ||
-            JSON.stringify(a[k] === undefined ? null : a[k]) !==
-            JSON.stringify(sent[k] === undefined ? null : sent[k]);
-          if (mine) { kept.push(k); return; }
-          a[k] = patch[k];
-          touched[k] = true;
-        });
-        convKept = kept;
-        touch();
-        renderCfgPane();
-        syncPreview();
-      }
+      mergePatch(a, body.patch || {}, sent);
     }).catch(function (err) {
       console.error('agents: builder turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = err.message;
+      /* The author's own doing, not a failure to report back at them — the
+         composer coming alive with their work in it says everything. */
+      if (err.kind === 'stopped') convErr = null;
       /* Hand the message back. It was cleared optimistically and, on a
          failure, existed nowhere the owner could retrieve it. */
       if (text) {
@@ -1760,7 +2481,16 @@
       credentials: 'same-origin',
       body: JSON.stringify(payload)
     }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) {
+        // Say WHY: the server's `detail` (a quota, a missing grant, an
+        // invalid template) is the sentence the owner can act on — a bare
+        // status code is not.
+        return r.json().catch(function () { return {}; }).then(function (body) {
+          var d = body && body.detail;
+          var why = typeof d === 'string' ? d : (d && (d.message || d.error)) || ('HTTP ' + r.status);
+          throw new Error(why);
+        });
+      }
       return r.json();
     }).then(function (created) {
       /* The row is created up front because the conversation and the preview
@@ -1770,7 +2500,9 @@
       openBuilder(created.id, { isNew: true });
     }).catch(function (err) {
       console.error('agents: create failed', err);
-      if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not create the agent: ' + err.message });
+      // Sticky (timeout 0): the click produced nothing else on screen, so a
+      // four-second toast was easy to miss entirely.
+      if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not create the agent: ' + err.message, timeout: 0 });
       renderList();
     }).finally(function () { if (btn) btn.disabled = false; });
   }
@@ -1818,9 +2550,43 @@
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-tab],[data-ag-chip],[data-ag-send]');
+    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve]');
     if (!t) return;
     var a = current();
+    /* The engine's cards. The shell drew them; the answers go back on the
+       builder session's own socket. */
+    if (t.hasAttribute('data-ag-qopt') && be.question) {
+      var qi = t.getAttribute('data-ag-qopt'), label = t.getAttribute('data-ag-qlabel');
+      var q = (be.question.questions || [])[qi] || {};
+      var cur = qSel.selected[qi] || [];
+      if (q.multiSelect) {
+        qSel.selected[qi] = cur.indexOf(label) >= 0 ? cur.filter(function (l) { return l !== label; }) : cur.concat([label]);
+      } else {
+        qSel.selected[qi] = cur[0] === label ? [] : [label];
+        qSel.other[qi] = '';   // free text and a pick are one answer on single-select
+      }
+      renderConvPane();
+      return;
+    }
+    if (t.hasAttribute('data-ag-qsubmit') && be.question) {
+      var answers = {};
+      (be.question.questions || []).forEach(function (q2, i) {
+        var other = (qSel.other[i] || '').trim(), picked = qSel.selected[i] || [];
+        var val = other || picked.join(', ');   // the AskUserQuestion output shape: comma-joined
+        if (val) answers[q2.question] = val;
+      });
+      if (!Object.keys(answers).length) return;
+      if (builderEngine.answerQuestion(be.question.request_id, { answers: answers })) qSel = { selected: {}, other: {} };
+      return;
+    }
+    if (t.hasAttribute('data-ag-qdismiss') && be.question) {
+      if (builderEngine.answerQuestion(be.question.request_id, { dismissed: true })) qSel = { selected: {}, other: {} };
+      return;
+    }
+    if (t.hasAttribute('data-ag-approve') && be.approval) {
+      builderEngine.decideApproval(be.approval.request_id, t.getAttribute('data-ag-approve'));
+      return;
+    }
     if (t.hasAttribute('data-ag-tab')) {
       var tab = t.getAttribute('data-ag-tab');
       if (tab !== builderTab) {
@@ -1833,8 +2599,28 @@
       }
       return;
     }
+    if (t.hasAttribute('data-ag-stop')) {
+      /* On the engine transport the turn is the session's: `cancel` asks
+         the engine to stop and the pane clears on its end-of-turn frames.
+         On the one-shot transport the shell rejects the in-flight promise
+         with kind `stopped`; the catch hands the message back like any
+         other failure. */
+      if (t.getAttribute('data-ag-stop') === 'create' && engineTransport && convBusy) {
+        // A turn the owner ended is accounted for, whether or not the engine
+        // gets a last word in — the "ended without an answer" notice below is
+        // for a turn that stopped on its own.
+        turnAnswered = true;
+        builderEngine.cancel();
+        return;
+      }
+      BuilderShell.abortTurn();
+      return;
+    }
     if (t.hasAttribute('data-ag-chip')) {
-      sendBuilderTurn(t.getAttribute('data-ag-chip'));
+      /* Pre-fills, never sends — see `prefillComposer` in builder_shell.js
+         for why. These chips rewrite an agent's brief, so the one-click
+         submit costs the same here as it did in the chat. */
+      convDraft = BuilderShell.prefillComposer(document, 'create', t.getAttribute('data-ag-chip'));
       return;
     }
     if (t.hasAttribute('data-ag-send')) {
@@ -1877,8 +2663,16 @@
       // Optimistic removal: the row disappears at once, and a failed DELETE
       // restores it rather than leaving the list lying about what exists.
       agents = agents.filter(function (x) { return x.id !== id; });
-      if (currentId === id) { currentId = null; baseline = null; isNewAgent = false; }
-      renderList();
+      if (currentId === id) {
+        // Deleting the agent whose builder is open IS leaving it, so go out
+        // through the same door. Clearing `currentId` by hand left the
+        // `?open=<id>` entry `pushBuilderUrl` created pointing at an agent
+        // that no longer exists. No unsaved-changes question here — the
+        // agent is going away, and the caller already confirmed.
+        closeBuilder({ replaceUrl: true });
+      } else {
+        renderList();
+      }
       fetch('/api/v1/agents/' + encodeURIComponent(id), {
         method: 'DELETE', credentials: 'same-origin'
       }).then(function (r) {
@@ -2072,6 +2866,10 @@
   });
 
   document.addEventListener('input', function (e) {
+    // The question card's free-text answer. Held, not rendered: a re-render
+    // would take the caret.
+    var qo = e.target.getAttribute && e.target.getAttribute('data-ag-qother');
+    if (qo !== null && qo !== undefined) { qSel.other[qo] = e.target.value; return; }
     // Ingredient search — partial-render only the rows + count so the input
     // keeps focus and caret while typing (a full renderBuilder would not).
     var sk = e.target.getAttribute && e.target.getAttribute('data-ag-search');
@@ -2129,6 +2927,46 @@
     if (!hasPendingWork()) return;
     e.preventDefault();
     e.returnValue = '';   // required by older browsers to show the prompt
+  });
+
+  /* …and once the owner HAS left that way (they confirmed the browser's
+     prompt, or closed the tab), an unsaved placeholder must go with them —
+     the same discard "← All agents" performs. Without this every "+ New
+     agent" abandoned through the rail or a reload stayed on the server as an
+     "Untitled" draft. `keepalive` lets the request outlive the page. A page
+     restored from the back/forward cache comes back without its placeholder,
+     so it returns to the list rather than showing a builder for an agent
+     that no longer exists. */
+  /* Never while a save is in flight: `isNewAgent` clears only when the PUT
+     answers, so leaving mid-save would race a DELETE against the save that
+     is turning this placeholder into a real agent — and could win. On a
+     restore, the agent is dropped from the page only once the server
+     CONFIRMED the delete; a failed or unanswered one leaves a live agent,
+     so the builder stays as it was. */
+  var discardedOnHide = null;
+  var discardConfirmed = false;
+  window.addEventListener('pagehide', function () {
+    if (!isNewAgent || !currentId || saving) return;
+    var id = currentId;
+    discardedOnHide = id;
+    discardConfirmed = false;
+    try {
+      fetch('/api/v1/agents/' + encodeURIComponent(id), {
+        method: 'DELETE', credentials: 'same-origin', keepalive: true
+      }).then(function (r) {
+        if (discardedOnHide === id && (r.ok || r.status === 404)) discardConfirmed = true;
+      }).catch(function () {});
+    } catch (_) { /* a browser refusing keepalive leaves the draft, as before */ }
+  });
+  window.addEventListener('pageshow', function (e) {
+    if (!e.persisted || !discardedOnHide) return;
+    var gone = discardedOnHide;
+    var confirmed = discardConfirmed;
+    discardedOnHide = null;
+    discardConfirmed = false;
+    if (!confirmed) return;
+    agents = agents.filter(function (x) { return x.id !== gone; });
+    if (currentId === gone) closeBuilder({ replaceUrl: true });
   });
 
   /* Enter sends, Shift+Enter opens a line — the convention every chat box on

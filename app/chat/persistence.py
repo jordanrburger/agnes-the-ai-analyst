@@ -17,6 +17,8 @@ from __future__ import annotations
 import logging
 import json
 import secrets
+import threading
+from collections.abc import Collection
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -90,6 +92,29 @@ _SESSION_SELECT = (
     "FROM chat_sessions s "
     "LEFT JOIN chat_messages m ON m.session_id = s.id"
 )
+#: Stands in for a NULL `pinned_at` / `last_message_at` in both the
+#: ordering and the keyset predicate — below every real timestamp, so a
+#: NULL sorts last under DESC exactly as `NULLS LAST` did, while staying a
+#: plain comparable value a row comparison can use. Naive here to match the
+#: DuckDB columns; the Postgres sibling has its own, tz-aware.
+_NULL_TS_SENTINEL = datetime(1, 1, 1)  # noqa: DTZ001 — naive, matching this backend's TIMESTAMP columns
+
+#: Serializes the three statements that change a conversation's LIFECYCLE on
+#: the DuckDB backend — archive, restore, and the conditional permanent
+#: delete. DuckDB's FK check does not see the child deletes of the same open
+#: transaction, so the delete cannot be one atomic statement sequence: it has
+#: to remove `chat_messages`/`chat_session_participants` before it can remove
+#: the parent, and a restore landing in that gap used to leave a LIVE
+#: conversation with no transcript (Devin Review on #2529, round 11).
+#:
+#: A process-wide lock is the whole answer here and not a half-measure: this
+#: backend is single-process BY CONSTRUCTION (see this module's docstring —
+#: DuckDB app-state is the single-worker deploy, one writer), so "every
+#: mutator in the process" is every mutator there is. The Postgres backend,
+#: which is the canonical one and the only multi-process one, needs no lock:
+#: its conditional delete is one statement.
+_SESSION_LIFECYCLE_LOCK = threading.RLock()
+
 _SESSION_GROUP = (
     " GROUP BY s.id, s.user_email, s.surface, s.slack_channel_id, s.slack_thread_ts, "
     "s.title, s.started_at, s.archived, s.is_co_session, s.ephemeral, "
@@ -156,6 +181,8 @@ class ChatRepository:
         title: Optional[str] = None,
         agent_id: Optional[str] = None,
         session_id: Optional[str] = None,
+        profile: Optional[str] = None,
+        profile_subject_id: Optional[str] = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Needed when an external turn engine
@@ -173,7 +200,14 @@ class ChatRepository:
                 title=title,
                 agent_id=agent_id,
                 session_id=session_id,
+                profile=profile,
+                profile_subject_id=profile_subject_id,
             )
+        # DuckDB app-state is frozen (A3): `chat_sessions` there has no
+        # `profile` column and gains none, so the marker is accepted and
+        # dropped. Everything it drives — the rail's exclusion, the builder
+        # finding its conversation again — then reads as "not a builder
+        # session", which is this backend's behaviour before 0145.
         chat_id = session_id or _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
@@ -196,23 +230,77 @@ class ChatRepository:
         ).fetchone()
         return _row_to_session(row) if row else None
 
-    def list_sessions(self, user_email: str, *, include_archived: bool = False) -> list[ChatSession]:
+    def list_sessions(
+        self,
+        user_email: str,
+        *,
+        include_archived: bool = False,
+        archived_only: bool = False,
+        after: tuple | None = None,
+        limit: int | None = None,
+        include_profiled: bool = False,
+    ) -> list[ChatSession]:
+        """The caller's conversations, pinned first then by last message.
+
+        A builder conversation (``profile`` set, 0145) is NOT one of them: it
+        belongs to the agent or package it is building, which is where it is
+        reachable from, and listing it here put four "Agent builder · Untitled"
+        rows in one user's rail. ``include_profiled=True`` is for the callers
+        that enumerate SESSIONS rather than show a history — cross-gateway
+        ownership, which must see every live session or it routes a builder
+        turn to the wrong gateway. The DuckDB backend has no marker to filter
+        on and lists everything, as before.
+
+        `archived_only`, `after` and `limit` are the paging contract
+        `GET /api/chat/sessions` needs (Devin Review on #2529, round 9): one
+        page used to mean loading and sorting the caller's WHOLE history in
+        Python. `after` is the previous page's ordering key —
+        `(pinned_at, last_message_at, started_at, id)`, any of the first two
+        possibly `None` — and rows are returned strictly after it in this
+        list's own order.
+
+        The NULL handling is a COALESCE to a sentinel below every real
+        timestamp rather than `NULLS LAST`, so the boundary comparison and
+        the ordering are the SAME expression — with `NULLS LAST` in the
+        ORDER BY and a row comparison in the predicate the two would
+        disagree about where a NULL sits. `s.id` closes the order, which is
+        what makes a keyset cursor a position rather than a guess.
+        """
         if self._sessions_pg is not None:
-            return self._sessions_pg.list_sessions(user_email, include_archived=include_archived)
+            return self._sessions_pg.list_sessions(
+                user_email,
+                include_profiled=include_profiled,
+                include_archived=include_archived,
+                archived_only=archived_only,
+                after=after,
+                limit=limit,
+            )
         where = " WHERE s.user_email = ?"
-        if not include_archived:
+        params: list = [user_email]
+        if archived_only:
+            where += " AND s.archived = TRUE"
+        elif not include_archived:
             where += " AND s.archived = FALSE"
-        # Pinned conversations lead the list, most-recently-pinned first; the
-        # rest keep the plain recency order. `NULLS LAST` is spelled out rather
-        # than left to the engine default because the PG sibling's default for
-        # DESC is NULLS FIRST — which would sort every *unpinned* row to the top.
-        q = (
-            _SESSION_SELECT
-            + where
-            + _SESSION_GROUP
-            + " ORDER BY s.pinned_at DESC NULLS LAST, MAX(m.created_at) DESC NULLS LAST, s.started_at DESC"
+        sentinel = _NULL_TS_SENTINEL
+        having = ""
+        if after is not None:
+            # `MAX(m.created_at)` is an aggregate here, so the keyset
+            # predicate belongs in HAVING, not WHERE.
+            having = (
+                " HAVING (COALESCE(s.pinned_at, ?), COALESCE(MAX(m.created_at), ?), s.started_at, s.id)"
+                " < (COALESCE(?, ?), COALESCE(?, ?), ?, ?)"
+            )
+            a_pinned, a_last, a_started, a_id = after
+            params += [sentinel, sentinel, a_pinned, sentinel, a_last, sentinel, a_started, a_id]
+        order = (
+            " ORDER BY COALESCE(s.pinned_at, ?) DESC, COALESCE(MAX(m.created_at), ?) DESC, s.started_at DESC, s.id DESC"
         )
-        rows = self._conn.execute(q, [user_email]).fetchall()
+        params += [sentinel, sentinel]
+        q = _SESSION_SELECT + where + _SESSION_GROUP + having + order
+        if limit is not None:
+            q += " LIMIT ?"
+            params.append(int(limit))
+        rows = self._conn.execute(q, params).fetchall()
         return [_row_to_session(r) for r in rows]
 
     def get_slack_dm_session(self, slack_channel_id: str) -> Optional[ChatSession]:
@@ -264,10 +352,11 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.archive_session(chat_id)
             return
-        self._conn.execute(
-            "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL WHERE id = ?",
-            [chat_id],
-        )
+        with _SESSION_LIFECYCLE_LOCK:
+            self._conn.execute(
+                "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL WHERE id = ?",
+                [chat_id],
+            )
 
     def restore_session(self, chat_id: str) -> None:
         """Un-archive a session — the way back from the Chats page's Archived
@@ -285,9 +374,37 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.restore_session(chat_id)
             return
-        self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
+        with _SESSION_LIFECYCLE_LOCK:
+            self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
 
-    def hard_delete_session(self, chat_id: str) -> bool:
+    def restore_session_if_archived(self, chat_id: str) -> bool:
+        """Un-archive ``chat_id`` only if it IS archived. Returns whether this
+        call changed anything.
+
+        The self-healing half of the empty-session GC fix: archiving is
+        decided from "this conversation has no messages *right now*", and
+        every such decision races the message that is about to arrive. When
+        it loses, the row is archived AND has turns — a conversation missing
+        from its owner's history with nothing that ever puts it back, which
+        is how one disappeared for good. A user message arriving for an
+        archived session says the race was lost, so the session comes back.
+
+        Conditional rather than a plain ``restore_session`` so the normal
+        path (a live conversation, not archived) is a read and no write at
+        all, and so the caller can log the one case that means something.
+        A deliberate archive is unaffected: it kills the sandbox, so no
+        further user message can arrive on it.
+        """
+        if self._sessions_pg is not None:
+            return self._sessions_pg.restore_session_if_archived(chat_id)
+        with _SESSION_LIFECYCLE_LOCK:
+            row = self._conn.execute("SELECT archived FROM chat_sessions WHERE id = ?", [chat_id]).fetchone()
+            if row is None or not row[0]:
+                return False
+            self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
+            return True
+
+    def hard_delete_session(self, chat_id: str, *, require_archived: bool = False) -> bool:
         """Permanently delete ONE session and its messages. Returns whether a
         row was there to delete.
 
@@ -297,19 +414,56 @@ class ChatRepository:
         it, and "delete" that leaves the row in the table is the kind of promise
         a UI must not make.
 
+        ``require_archived=True`` makes the condition part of the DELETE
+        itself and returns ``False`` when it did not hold (Devin Review on
+        #2529, round 10). Checking `archived` in the route and deleting
+        afterwards cannot be made safe: the sandbox teardown between the two
+        is awaited, so another request can restore the conversation in the
+        gap and the delete then erases a LIVE one. Re-checking narrows the
+        window; only deciding it inside the statement closes it.
+
         Child rows go first in the same order the account-wipe uses — DuckDB has
         no ``ON DELETE CASCADE``, so the FKs on ``chat_session_participants``
         and ``chat_messages`` would block the parent delete while either exists.
+        That ordering is why this backend takes `_SESSION_LIFECYCLE_LOCK`
+        (Devin Review on #2529, round 11). DuckDB's FK check does not see
+        the child deletes of the same open transaction, so the children
+        cannot be removed inside a transaction that also removes the parent
+        — which left a window where a restore between the archived probe
+        and the parent delete kept the conversation but lost its messages.
+        Holding the lock across probe + children + parent closes it: archive
+        and restore take the same lock, and on this single-process backend
+        those are the only writers of `archived` there are. The Postgres
+        backend needs no lock — its cascade lets the CONDITIONAL parent
+        delete go first, so the decision is one statement and nothing is
+        touched when the condition does not hold.
         """
         if self._sessions_pg is not None:
-            return self._sessions_pg.hard_delete_session(chat_id)
-        row = self._conn.execute("SELECT 1 FROM chat_sessions WHERE id = ?", [chat_id]).fetchone()
-        if row is None:
-            return False
-        self._conn.execute("DELETE FROM chat_session_participants WHERE session_id = ?", [chat_id])
-        self._conn.execute("DELETE FROM chat_messages WHERE session_id = ?", [chat_id])
-        self._conn.execute("DELETE FROM chat_sessions WHERE id = ?", [chat_id])
-        return True
+            return self._sessions_pg.hard_delete_session(chat_id, require_archived=require_archived)
+        probe = "SELECT 1 FROM chat_sessions WHERE id = ?"
+        if require_archived:
+            probe += " AND archived = TRUE"
+        parent_sql = "DELETE FROM chat_sessions WHERE id = ?"
+        if require_archived:
+            parent_sql += " AND archived = TRUE"
+        parent_sql += " RETURNING id"
+        with _SESSION_LIFECYCLE_LOCK:
+            if self._conn.execute(probe, [chat_id]).fetchone() is None:
+                return False
+            self._conn.execute("DELETE FROM chat_session_participants WHERE session_id = ?", [chat_id])
+            self._conn.execute("DELETE FROM chat_messages WHERE session_id = ?", [chat_id])
+            # `chat_message_feedback` is Postgres-only today (migration 0117;
+            # the feedback endpoint answers a typed 501 on this backend), and
+            # on Postgres the FK added in 0130 cascades. Cleared here anyway,
+            # inside the same lifecycle-locked sequence, so the two backends
+            # agree the moment this backend ever grows the table — a person's
+            # free-text comment about a conversation must not outlive it
+            # (Devin Review on #2529, round 20).
+            try:
+                self._conn.execute("DELETE FROM chat_message_feedback WHERE session_id = ?", [chat_id])
+            except duckdb.Error:
+                pass  # no such table on this backend
+            return bool(self._conn.execute(parent_sql, [chat_id]).fetchall())
 
     def set_title(self, chat_id: str, title: str) -> None:
         """Persist a new title for a session. Safe to call after
@@ -450,14 +604,101 @@ class ChatRepository:
         (``services/session_pipeline/runner.py``, F4 — audit-full-coverage
         plan) to find export candidates without an O(users) fan-out over
         every registered user.
+
+        A seeded system identity's sessions are left out before the cap,
+        like the Postgres sibling does (see its docstring for why) -- on
+        the canonical e-mail list alone, the frozen DuckDB ``users`` table
+        having no ``kind`` column.
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.list_recently_active(limit=limit)
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        placeholders = ",".join("?" for _ in SYSTEM_IDENTITY_EMAILS)
         rows = self._conn.execute(
-            _SESSION_SELECT + _SESSION_GROUP + " HAVING COUNT(m.id) > 0 ORDER BY last_message_at DESC LIMIT ?",
-            [limit],
+            _SESSION_SELECT
+            + f" WHERE lower(s.user_email) NOT IN ({placeholders})"
+            + _SESSION_GROUP
+            + " HAVING COUNT(m.id) > 0 ORDER BY last_message_at DESC LIMIT ?",
+            [*SYSTEM_IDENTITY_EMAILS, limit],
         ).fetchall()
         return [_row_to_session(r) for r in rows]
+
+    def list_completed_between(
+        self,
+        since: datetime,
+        until: datetime,
+        *,
+        surfaces: Optional[tuple[str, ...]] = None,
+        agent_id: Optional[str] = None,
+        limit: int = 50,
+        after: Optional[tuple[datetime, str]] = None,
+    ) -> list[dict]:
+        """See ``ChatSessionPgRepository.list_completed_between``'s
+        docstring -- same page shape (lean id/surface/agent_id/user_email/
+        last_message_at dicts), same "completed by last_message_at falling
+        in [since, until)" rule, same ``(last_message_at, id)`` ascending
+        keyset.
+
+        DuckDB has no stored ``last_message_at`` (see module docstring): a
+        CTE derives it the same way ``_SESSION_SELECT`` does, and every
+        filter/keyset clause below reads that derived column rather than a
+        table one.
+
+        A seeded system identity's sessions are left out in the query, like
+        the Postgres sibling does (see its docstring for the keyset reason).
+        The frozen DuckDB ``users`` table has no ``kind`` column, so this
+        side matches on the canonical e-mail list alone -- exactly the
+        fallback ``src.service_accounts.is_system_identity`` itself takes on
+        a DuckDB row.
+        """
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_completed_between(
+                since, until, surfaces=surfaces, agent_id=agent_id, limit=limit, after=after
+            )
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        clauses = [
+            "last_message_at IS NOT NULL",
+            "last_message_at >= ?",
+            "last_message_at < ?",
+            f"lower(user_email) NOT IN ({','.join('?' for _ in SYSTEM_IDENTITY_EMAILS)})",
+        ]
+        params: list = [since, until, *SYSTEM_IDENTITY_EMAILS]
+        if surfaces:
+            clauses.append("surface = ANY(?)")
+            params.append(list(surfaces))
+        if agent_id is not None:
+            clauses.append("agent_id = ?")
+            params.append(agent_id)
+        if after is not None:
+            after_ts, after_id = after
+            clauses.append("(last_message_at, id) > (?, ?)")
+            params.extend([after_ts, after_id])
+        query = (
+            "WITH agg AS ("
+            "SELECT s.id AS id, s.surface AS surface, s.agent_id AS agent_id, "
+            "s.user_email AS user_email, MAX(m.created_at) AS last_message_at "
+            "FROM chat_sessions s LEFT JOIN chat_messages m ON m.session_id = s.id "
+            "GROUP BY s.id, s.surface, s.agent_id, s.user_email"
+            ") SELECT id, surface, agent_id, user_email, last_message_at FROM agg WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY last_message_at ASC, id ASC LIMIT ?"
+        )
+        params.append(limit)
+        rows = self._conn.execute(query, params).fetchall()
+        return [
+            {"id": r[0], "surface": r[1], "agent_id": r[2], "user_email": r[3], "last_message_at": r[4]} for r in rows
+        ]
+
+    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> Optional[ChatMessage]:
+        """The user row a web submit landed as, or ``None`` (migration 0133,
+        Postgres-only). The frozen DuckDB backend has no column to look up:
+        ``None`` there means "not known", which the manager reads as "not
+        confirmed" — the conservative answer."""
+        if self._messages_pg is not None:
+            return self._messages_pg.get_message_by_client_msg_id(session_id, client_msg_id)
+        return None
 
     def get_first_user_message(self, chat_id: str) -> Optional[str]:
         """First user-role message content in a session (oldest by
@@ -479,10 +720,10 @@ class ChatRepository:
         user_email: str,
         *,
         surface: Optional[Surface] = None,
-        exclude_id: Optional[str] = None,
+        exclude_ids: Optional[Collection[str]] = None,
     ) -> int:
         """Soft-archive every empty (zero-message) session owned by
-        ``user_email``. Returns the number of rows archived.
+        ``user_email``, except ``exclude_ids``. Returns the number archived.
 
         Called from ``POST /api/chat/sessions`` so clicking "+ New
         chat" repeatedly never accumulates Untitled-chat orphans in
@@ -494,8 +735,15 @@ class ChatRepository:
         keyed by channel/thread id for re-attach. ``None`` (default)
         archives across every surface.
 
-        ``exclude_id`` lets the caller protect the session it just
-        created — otherwise we'd race-archive the brand-new one.
+        ``exclude_ids`` is every session this sweep must not touch: the
+        one the caller just created, plus the ones the caller knows
+        somebody currently has OPEN. "Empty" is a property
+        of this instant, not of the conversation: a second browser tab
+        holds a live session that has not been typed into yet, and
+        archiving it stranded a conversation that then filled up with
+        real turns and never appeared in its owner's history again
+        (nothing un-archives on its own). A caller with no way to know
+        what is live may pass just the new id, as before.
 
         Implementation: a single UPDATE filtered by the same LEFT JOIN
         used in ``_SESSION_SELECT`` so we only touch sessions with
@@ -503,7 +751,7 @@ class ChatRepository:
         count accurate (don't re-archive what's already archived).
         """
         if self._sessions_pg is not None:
-            return self._sessions_pg.archive_empty_user_sessions(user_email, surface=surface, exclude_id=exclude_id)
+            return self._sessions_pg.archive_empty_user_sessions(user_email, surface=surface, exclude_ids=exclude_ids)
         params: list = [user_email]
         surface_clause = ""
         if surface is not None:
@@ -523,9 +771,10 @@ class ChatRepository:
         params.append(user_email)
         if surface is not None:
             params.append(surface.value)
-        if exclude_id is not None:
-            sql += " AND id != ?"
-            params.append(exclude_id)
+        keep = list(dict.fromkeys(exclude_ids or ()))
+        if keep:
+            sql += " AND id NOT IN (" + ", ".join("?" for _ in keep) + ")"
+            params.extend(keep)
         before = self._conn.execute(
             "SELECT COUNT(*) FROM chat_sessions WHERE user_email = ? AND archived = FALSE",
             [user_email],
@@ -572,8 +821,13 @@ class ChatRepository:
         tokens_out: Optional[int] = None,
         cache_read_tokens: Optional[int] = None,
         cache_creation_tokens: Optional[int] = None,
+        llm_calls: Optional[int] = None,
+        llm_duration_ms: Optional[int] = None,
+        llm_ttfb_ms: Optional[int] = None,
         model: Optional[str] = None,
         sender_email: Optional[str] = None,
+        turn_id: Optional[str] = None,
+        client_msg_id: Optional[str] = None,
     ) -> ChatMessage:
         if self._messages_pg is not None:
             return self._messages_pg.append_message(
@@ -586,16 +840,24 @@ class ChatRepository:
                 tokens_out=tokens_out,
                 cache_read_tokens=cache_read_tokens,
                 cache_creation_tokens=cache_creation_tokens,
+                llm_calls=llm_calls,
+                llm_duration_ms=llm_duration_ms,
+                llm_ttfb_ms=llm_ttfb_ms,
                 model=model,
                 sender_email=sender_email,
+                turn_id=turn_id,
+                client_msg_id=client_msg_id,
             )
-        # DuckDB app-state path: the two prompt-cache columns exist only on
-        # Postgres (migration 0092 — the DuckDB ladder is frozen at
-        # FROZEN_DUCKDB_SCHEMA_VERSION and takes no new step, A3). The
-        # figures are accepted and dropped rather than refused: recording a
-        # turn is the caller's actual job here, and losing an accounting
-        # detail must not fail a chat. `cost_breakdown` below reports the
-        # gap explicitly instead of serving zeros as if they were measured.
+        # DuckDB app-state path: the two prompt-cache columns (migration
+        # 0092), the three completion-timing columns (migration 0117),
+        # `turn_id` (migration 0117) and `client_msg_id` (migration 0133)
+        # exist only on Postgres — the DuckDB
+        # ladder is frozen at FROZEN_DUCKDB_SCHEMA_VERSION and takes no new
+        # step, A3. The figures are accepted and dropped rather than
+        # refused: recording a turn is the caller's actual job here, and
+        # losing an accounting detail must not fail a chat.
+        # `cost_breakdown` below reports the gap explicitly instead of
+        # serving zeros as if they were measured.
         msg_id = _gen_id("msg")
         now = datetime.now(timezone.utc)
         # DuckDB 1.5.3 bug: updating a column that is part of a secondary
@@ -649,11 +911,22 @@ class ChatRepository:
     ) -> list[ChatMessage]:
         if self._messages_pg is not None:
             return self._messages_pg.list_messages(session_id, after_id=after_id, limit=limit)
+        cutoff = None
+        cutoff_id = None
         if after_id:
-            row = self._conn.execute("SELECT created_at FROM chat_messages WHERE id = ?", [after_id]).fetchone()
-            cutoff = row[0] if row else None
-        else:
-            cutoff = None
+            # Resolved WITHIN this session (Devin Review on #2529, round 5):
+            # an id from another conversation used to resolve that
+            # conversation's `created_at` and apply it as this one's lower
+            # bound, so a foreign cursor silently skipped every message
+            # older than it. Out of scope now means "no cutoff", the same
+            # answer an unknown id has always produced.
+            row = self._conn.execute(
+                "SELECT created_at FROM chat_messages WHERE id = ? AND session_id = ?",
+                [after_id, session_id],
+            ).fetchone()
+            if row is not None:
+                cutoff = row[0]
+                cutoff_id = after_id
 
         q = (
             "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
@@ -661,9 +934,17 @@ class ChatRepository:
         )
         params: list = [session_id]
         if cutoff is not None:
-            q += " AND created_at > ?"
-            params.append(cutoff)
-        q += " ORDER BY created_at ASC LIMIT ?"
+            # Ordering/resuming on ``created_at`` alone loses the rest of a
+            # tie at a page boundary: two messages sharing one ``created_at``
+            # (same-millisecond writes are routine under load) would put the
+            # cursor at "after this created_at", never "after this exact
+            # row", and any sibling row with the identical timestamp that
+            # sorted before ``after_id`` on the previous page is simply gone
+            # from every later page. Comparing the full ``(created_at, id)``
+            # pair makes the cursor position representable INSIDE a tie.
+            q += " AND (created_at > ? OR (created_at = ? AND id > ?))"
+            params.extend([cutoff, cutoff, cutoff_id])
+        q += " ORDER BY created_at ASC, id ASC LIMIT ?"
         params.append(limit)
 
         rows = self._conn.execute(q, params).fetchall()
@@ -683,6 +964,129 @@ class ChatRepository:
             )
             for r in rows
         ]
+
+    def last_message_at_for(self, session_ids: list[str]) -> dict:
+        """See ``ChatSessionPgRepository.last_message_at_for``. Same shape on
+        the frozen backend, read from the DuckDB table."""
+        if self._sessions_pg is not None:
+            return self._sessions_pg.last_message_at_for(session_ids)
+        if not session_ids:
+            return {}
+        rows = self._conn.execute(
+            "SELECT id, last_message_at FROM chat_sessions WHERE id = ANY(?) AND last_message_at IS NOT NULL",
+            [list(session_ids)],
+        ).fetchall()
+        return {r[0]: r[1] for r in rows}
+
+    def has_turn(self, session_id: str, turn_id: str) -> bool:
+        """See ``ChatMessagePgRepository.has_turn``. ``turn_id`` has no
+        DuckDB column (A3 freeze -- ``append_message`` drops it), so the
+        frozen backend cannot vouch for any turn and answers ``False``:
+        fail closed, never "cannot check, so allow". The one caller (the
+        chat feedback endpoint) is Postgres-only anyway and answers a typed
+        501 on this backend before it ever asks.
+        """
+        if self._messages_pg is not None:
+            return self._messages_pg.has_turn(session_id, turn_id)
+        return False
+
+    def latest_turn_id(
+        self,
+        session_id: str,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        among: list[str] | None = None,
+    ) -> str | None:
+        """See ``ChatMessagePgRepository.latest_turn_id``. Same reason as
+        ``has_turn``: ``turn_id`` has no DuckDB column, so the frozen backend
+        knows no turn and answers ``None`` (its one caller, the external
+        outcome endpoint, is Postgres-only and answers 501 first)."""
+        if self._messages_pg is not None:
+            return self._messages_pg.latest_turn_id(session_id, since=since, until=until, among=among)
+        return None
+
+    def has_message(self, session_id: str, message_id: str) -> bool:
+        """Whether ``message_id`` is a message of ``session_id``.
+
+        The paged messages route's cursor check: a cursor naming a message
+        this conversation does not have is not a position in it, and must
+        answer `invalid_cursor` rather than silently restarting the
+        transcript from the beginning (Devin Review on #2529, round 5).
+        Unlike ``has_turn`` this works on both backends — ``id`` and
+        ``session_id`` are columns the frozen DuckDB schema has too.
+        """
+        if self._messages_pg is not None:
+            return self._messages_pg.has_message(session_id, message_id)
+        if not session_id or not message_id:
+            return False
+        row = self._conn.execute(
+            "SELECT 1 FROM chat_messages WHERE id = ? AND session_id = ?",
+            [message_id, session_id],
+        ).fetchone()
+        return row is not None
+
+    def assistant_message_for_turn(self, session_id: str, turn_id: str) -> ChatMessage | None:
+        """See ``ChatMessagePgRepository.assistant_message_for_turn``. The
+        frozen DuckDB backend has no ``turn_id`` column, so it can name no
+        message for a turn and answers ``None`` — fail closed, like ``has_turn``."""
+        if self._messages_pg is not None:
+            return self._messages_pg.assistant_message_for_turn(session_id, turn_id)
+        return None
+
+    def assistant_contents_since(
+        self, since: datetime | None, *, limit: int = 50000, surface: str | None = None
+    ) -> list[str]:
+        """See ``ChatMessagePgRepository.assistant_contents_since``. Postgres-only
+        like ``cost_breakdown``: the read exists for a telemetry surface whose
+        accept events cannot exist on the frozen backend, so answering zeros
+        there would read as a measurement."""
+        if self._messages_pg is None:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("next-action telemetry")
+        return self._messages_pg.assistant_contents_since(since, limit=limit, surface=surface)
+
+    def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
+        """See ``ChatMessagePgRepository.list_for_sessions``'s docstring --
+        same bulk-by-session-id shape (the conversation-corpus export's
+        page read, design 2026-09-08 §3.12): one query for a whole page of
+        sessions rather than one ``list_messages`` call per session. A
+        session with no messages is not a key in the returned dict.
+
+        ``cache_read_tokens`` / ``cache_creation_tokens`` / ``turn_id`` have
+        no DuckDB column (A3 freeze) and are left at the ``ChatMessage``
+        default of ``None`` -- the same accept-and-drop precedent as
+        ``append_message`` above.
+        """
+        if self._messages_pg is not None:
+            return self._messages_pg.list_for_sessions(session_ids)
+        if not session_ids:
+            return {}
+        rows = self._conn.execute(
+            "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
+            "model, sender_email, created_at FROM chat_messages WHERE session_id = ANY(?) "
+            "ORDER BY session_id ASC, created_at ASC",
+            [list(session_ids)],
+        ).fetchall()
+        out: dict[str, list[ChatMessage]] = {}
+        for r in rows:
+            out.setdefault(r[1], []).append(
+                ChatMessage(
+                    id=r[0],
+                    session_id=r[1],
+                    role=r[2],
+                    content=r[3],
+                    tool_calls=json.loads(r[4]) if r[4] else None,
+                    parts=json.loads(r[5]) if r[5] else None,
+                    tokens_in=r[6],
+                    tokens_out=r[7],
+                    model=r[8],
+                    sender_email=r[9],
+                    created_at=r[10],
+                )
+            )
+        return out
 
     def list_recent_messages(self, session_id: str, *, limit: int = 500) -> list[ChatMessage]:
         """Newest-first slice of the conversation — the counterpart to
@@ -796,6 +1200,26 @@ class ChatRepository:
             "UPDATE chat_session_participants SET role = ? WHERE session_id = ? AND user_email = ? AND left_at IS NULL",
             [role, session_id, user_email],
         )
+
+    def release_profile_subject(self, profile_subject_id: str) -> int:
+        """Let go of the sessions that were building this subject — see the
+        Postgres sibling. Always 0 on the frozen DuckDB app-state backend,
+        which stores no marker and therefore hides nothing to begin with.
+        """
+        if self._sessions_pg is not None:
+            return self._sessions_pg.release_profile_subject(profile_subject_id)
+        return 0
+
+    def find_profile_session(self, user_email: str, profile: str, profile_subject_id: str) -> Optional[ChatSession]:
+        """The caller's live builder conversation for this subject, or None.
+
+        Always None on the frozen DuckDB app-state backend, which stores no
+        marker: the builder then opens a fresh session exactly as it did
+        before 0145 — degraded, not broken.
+        """
+        if self._sessions_pg is not None:
+            return self._sessions_pg.find_profile_session(user_email, profile, profile_subject_id)
+        return None
 
     def list_sessions_for_participant(self, user_email: str) -> list[ChatSession]:
         """Co-sessions where this email is an active participant."""
@@ -1025,12 +1449,23 @@ class ChatRepository:
         *,
         since: Optional[datetime] = None,
         user_email: Optional[str] = None,
-        limit: int = 50,
+        session_id: Optional[str] = None,
+        limit: Optional[int] = 50,
     ) -> list[dict]:
-        """Per-(session, model) token sums for the cost readout.
+        """Per-(session, model) token and completion-timing sums for the
+        cost readout.
+
+        ``session_id`` narrows to one session — the self-service session-cost
+        route's use; the admin chat-cost readout leaves it unset.
+
+        ``limit`` caps the (session, model) groups after grouping; ``None``
+        means uncapped and needs ``session_id`` (see the repository method).
+        A lifetime total for one conversation must not be capped: the cap
+        would drop its oldest models and understate it silently.
 
         Postgres-only: the two prompt-cache columns the readout exists to
-        expose have no DuckDB sibling (migration 0092, A3 freeze). Raises
+        expose have no DuckDB sibling (migration 0092, A3 freeze), and
+        neither do the completion-timing columns (0115). Raises
         ``RequiresPostgresBackend`` on the DuckDB backend so the route
         answers a typed ``501`` rather than serving cache-blind zeros that
         would read as a measured "this workload used no cache".
@@ -1039,4 +1474,4 @@ class ChatRepository:
             from src.repositories import RequiresPostgresBackend
 
             raise RequiresPostgresBackend("chat cost breakdown")
-        return self._messages_pg.cost_breakdown(since=since, user_email=user_email, limit=limit)
+        return self._messages_pg.cost_breakdown(since=since, user_email=user_email, session_id=session_id, limit=limit)

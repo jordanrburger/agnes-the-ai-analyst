@@ -61,4 +61,35 @@ final class ChatLineFramerTests: XCTestCase {
     var framer = ChatLineFramer()
     XCTAssertEqual(text(framer.append(Data("\n{\"a\":1}\n".utf8))), ["", "{\"a\":1}"])
   }
+
+  // MARK: frame cap
+
+  func testTheDefaultFrameCapIsTheSharedStdoutLimit() {
+    XCTAssertEqual(ChatLineFramer().maxLineBytes, ChatStdoutLimits.standard.maxFrameBytes)
+  }
+
+  func testALineExactlyAtTheCapIsDelivered() {
+    var framer = ChatLineFramer(maxLineBytes: 8)
+    XCTAssertEqual(text(framer.append(Data("12345678\n".utf8))), ["12345678"])
+    XCTAssertNil(framer.overflow)
+  }
+
+  func testATerminatedLineOverTheCapIsRefusedButEarlierLinesInTheChunkSurvive() {
+    var framer = ChatLineFramer(maxLineBytes: 8)
+    let lines = text(framer.append(Data("ok\n0123456789\nlater\n".utf8)))
+    XCTAssertEqual(lines, ["ok"], "nothing after the oversized frame may be delivered")
+    XCTAssertEqual(framer.overflow, ChatLineFramer.FrameTooLarge(bytes: 10, limit: 8))
+    // Once tripped the framer stays tripped and never buffers again.
+    XCTAssertEqual(text(framer.append(Data("x\n".utf8))), [])
+    XCTAssertEqual(framer.pendingByteCount, 0)
+  }
+
+  func testAnUnterminatedLineIsRefusedAsSoonAsItOutgrowsTheCap() {
+    var framer = ChatLineFramer(maxLineBytes: 8)
+    XCTAssertEqual(text(framer.append(Data("12345".utf8))), [])
+    XCTAssertNil(framer.overflow)
+    XCTAssertEqual(text(framer.append(Data("6789".utf8))), [])
+    XCTAssertEqual(framer.overflow, ChatLineFramer.FrameTooLarge(bytes: 9, limit: 8))
+    XCTAssertEqual(framer.pendingByteCount, 0, "the oversized fragment must not stay buffered")
+  }
 }

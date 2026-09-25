@@ -128,10 +128,26 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.chat_cost", "read", "Measured chat token/cost breakdown was read across users."
     ),
     "usage.export": AuditEvent("usage.export", "read", "Usage data was exported."),
+    "usage.leaderboard_view": AuditEvent(
+        "usage.leaderboard_view",
+        "read",
+        "The opt-in activity leaderboard was read — other people's names, teams and activity counts.",
+    ),
+    "usage.feedback_list": AuditEvent("usage.feedback_list", "read", "An admin read chat feedback rows."),
+    "usage.llm_calls": AuditEvent(
+        "usage.llm_calls", "read", "An admin read LLM call ledger rows for a session, turn or job."
+    ),
+    "usage.llm_cost": AuditEvent("usage.llm_cost", "read", "An admin read the cross-workload LLM cost summary."),
+    "usage.next_actions": AuditEvent(
+        "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
+    ),
     "usage.summary": AuditEvent("usage.summary", "read", "A usage summary was read."),
     # -- system: scheduler ticks, startup, broker guardrails, review internals
     "admin_elevation_paused": AuditEvent(
         "admin_elevation_paused", "system", "A sensitive admin action was paused pending elevation."
+    ),
+    "admin_elevation_resumed": AuditEvent(
+        "admin_elevation_resumed", "system", "An admin resumed their elevated (god-mode) authority."
     ),
     "agent_schedules.run_due.tick": AuditEvent(
         "agent_schedules.run_due.tick", "system", "The due-agent-schedules scheduler tick ran."
@@ -141,6 +157,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "broker_admin_route_rejected": AuditEvent(
         "broker_admin_route_rejected", "system", "The secret broker rejected an admin route request."
+    ),
+    "broker_session_route_rejected": AuditEvent(
+        "broker_session_route_rejected",
+        "system",
+        "The secret broker rejected a request to a route that requires an interactive session.",
     ),
     "broker_data_apps_git_rejected": AuditEvent(
         "broker_data_apps_git_rejected", "system", "The secret broker rejected a data-app git request."
@@ -176,6 +197,18 @@ CATALOG: dict[str, AuditEvent] = {
     "marketplace.sync_all": AuditEvent("marketplace.sync_all", "system", "The scheduled full marketplace sync ran."),
     "reports.marketplace_digest": AuditEvent(
         "reports.marketplace_digest", "system", "The scheduled marketplace digest report ran."
+    ),
+    "session_analysis.run": AuditEvent(
+        "session_analysis.run",
+        "system",
+        "An admin triggered a conversation-facet pass from /admin/session-analysis. "
+        "Cataloged rather than exempt because it spends money — one LLM call per "
+        "conversation in the batch — so who started it and when is worth keeping.",
+    ),
+    "session_topics_refit": AuditEvent(
+        "session_topics_refit",
+        "mutation",
+        "An admin enqueued a session-analysis topic refit from /admin/session-analysis.",
     ),
     "run_audit_prune": AuditEvent("run_audit_prune", "system", "The scheduled audit-log retention prune ran."),
     "run_blocked_purge": AuditEvent("run_blocked_purge", "system", "The scheduled blocked-content purge ran."),
@@ -223,6 +256,11 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.approval_decision": AuditEvent(
         "chat.approval_decision", "mutation", "A chat tool-call approval was decided."
     ),
+    "chat.approval_auto_allowed": AuditEvent(
+        "chat.approval_auto_allowed",
+        "mutation",
+        "An unattended agent run's tool-call approval was answered allow by an owner's pre-approval.",
+    ),
     "chat.question_answer": AuditEvent("chat.question_answer", "mutation", "A chat Q&A turn completed."),
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
@@ -238,6 +276,16 @@ CATALOG: dict[str, AuditEvent] = {
     "facts.split": AuditEvent("facts.split", "mutation", "A fact-graph node was split."),
     "facts.stats.rebuild": AuditEvent(
         "facts.stats.rebuild", "mutation", "The fact-graph collection-stats summary was rebuilt."
+    ),
+    "agent_prompt.bind": AuditEvent(
+        "agent_prompt.bind",
+        "mutation",
+        "An agent's system prompt was bound to a template-repo file.",
+    ),
+    "agent_prompt.unbind": AuditEvent(
+        "agent_prompt.unbind",
+        "mutation",
+        "An agent's system-prompt git binding was removed.",
     ),
     "initial_workspace.applied": AuditEvent(
         "initial_workspace.applied", "mutation", "An initial-workspace override was applied to a client."
@@ -311,6 +359,12 @@ CATALOG: dict[str, AuditEvent] = {
         "user_display_name_updated", "mutation", "A user's display name was updated."
     ),
     "user_onboarded": AuditEvent("user_onboarded", "mutation", "A new user completed onboarding."),
+    "setup_code_minted": AuditEvent(
+        "setup_code_minted",
+        "mutation",
+        "A signed-in user minted a single-use setup code for the universal setup "
+        "prompt on /home (the row records the TTL only, never the code).",
+    ),
     # --- entries below appended by later audit-coverage tasks ---
     # Task 2 (F1 — fallback middleware + route-posture ratchet)
     "http.request": AuditEvent(
@@ -350,6 +404,31 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp_user_secret.read": AuditEvent(
         "mcp_user_secret.read", "read", "An analyst read their own per-user MCP source credential status."
     ),
+    "agent.credential.set": AuditEvent(
+        "agent.credential.set",
+        "mutation",
+        "An agent owner stored or rotated a credential the agent holds in its own right (binding named, value never).",
+    ),
+    "agent.credential.delete": AuditEvent(
+        "agent.credential.delete",
+        "mutation",
+        "An agent owner removed one of the agent's own credentials.",
+    ),
+    "agent.credential.read": AuditEvent(
+        "agent.credential.read",
+        "read",
+        "An agent's credential bindings were listed (metadata only — values are never returned).",
+    ),
+    "agent.git.fetch": AuditEvent(
+        "agent.git.fetch",
+        "read",
+        "An agent fetched from a git host through the git broker under its own credential (or was refused).",
+    ),
+    "agent.git.push": AuditEvent(
+        "agent.git.push",
+        "mutation",
+        "An agent pushed to a git host through the git broker under its own credential (or was refused).",
+    ),
     "datasource.secret.set": AuditEvent(
         "datasource.secret.set", "mutation", "A server-wide datasource vault secret was set/rotated."
     ),
@@ -367,6 +446,15 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
+    ),
+    "support.secret.set": AuditEvent(
+        "support.secret.set", "mutation", "A support-mirror shared secret was set/rotated in the vault."
+    ),
+    "support.secret.clear": AuditEvent(
+        "support.secret.clear", "mutation", "A support-mirror shared secret was cleared from the vault."
+    ),
+    "support.secret.read": AuditEvent(
+        "support.secret.read", "read", "The support-mirror secrets' presence/source status was read."
     ),
     "server_config.read": AuditEvent(
         "server_config.read", "read", "The admin server-config editor's current instance.yaml view was read."
@@ -452,8 +540,14 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.create": AuditEvent("chat.session.create", "mutation", "A chat session was created."),
     "chat.session.delete": AuditEvent("chat.session.delete", "mutation", "A chat session was permanently deleted."),
     "chat.session.archive": AuditEvent("chat.session.archive", "mutation", "A chat session was archived or restored."),
+    "chat.session.prepare": AuditEvent(
+        "chat.session.prepare", "mutation", "A chat session's sandbox was pre-warmed before a turn."
+    ),
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
+    ),
+    "chat.status.ticket": AuditEvent(
+        "chat.status.ticket", "mutation", "A WebSocket ticket was issued for a user's own session status stream."
     ),
     "chat.user_message": AuditEvent(
         "chat.user_message", "read", "A user message reached the chat manager's delivery ingress."
@@ -482,6 +576,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.session.delete": AuditEvent(
         "agent.session.delete", "mutation", "A multi-turn agent-API session was deleted (archived)."
+    ),
+    "agent.session.approval": AuditEvent(
+        "agent.session.approval", "mutation", "An approval card on an agent-API session was answered."
+    ),
+    "agent.session.question": AuditEvent(
+        "agent.session.question", "mutation", "A question card on an agent-API session was answered or dismissed."
     ),
     "agent.webhook.create": AuditEvent("agent.webhook.create", "mutation", "An outbound agent webhook was registered."),
     "agent.webhook.delete": AuditEvent("agent.webhook.delete", "mutation", "An outbound agent webhook was deleted."),
@@ -814,6 +914,17 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.builder_turn": AuditEvent(
         "agent.builder_turn", "mutation", "An admin exchanged one turn with the agent-profile builder assistant."
     ),
+    "agent_run.acknowledge": AuditEvent(
+        "agent_run.acknowledge",
+        "mutation",
+        "A human marked an agent run's question or failure as seen.",
+    ),
+    "agent.run_outcome.record": AuditEvent(
+        "agent.run_outcome.record",
+        "mutation",
+        "What became of an agent run's work (a pull request merged, closed, reverted) was reported "
+        "for session analysis and the run's outcome.",
+    ),
     "agent_schedules.delete": AuditEvent(
         "agent_schedules.delete", "mutation", "A scheduled agent invocation was deleted."
     ),
@@ -823,12 +934,59 @@ CATALOG: dict[str, AuditEvent] = {
     "agent_schedules.create": AuditEvent(
         "agent_schedules.create", "mutation", "A scheduled agent invocation was created."
     ),
+    # Inbound agent triggers (autonomous-coding-agents design §C). Params
+    # carry ids, verifier kind, event type and delivery id — never the
+    # payload, the rendered prompt, or the secret.
+    "agent_trigger.create": AuditEvent(
+        "agent_trigger.create",
+        "mutation",
+        "An owner created an inbound webhook trigger on an agent (its signing secret was shown once).",
+    ),
+    "agent_trigger.update": AuditEvent(
+        "agent_trigger.update", "mutation", "An owner changed an inbound agent trigger's settings."
+    ),
+    "agent_trigger.delete": AuditEvent(
+        "agent_trigger.delete", "mutation", "An owner deleted an inbound agent trigger."
+    ),
+    "agent_trigger.rotate_secret": AuditEvent(
+        "agent_trigger.rotate_secret",
+        "mutation",
+        "An owner replaced an inbound agent trigger's signing secret; the old secret stops verifying at once.",
+    ),
+    "agent_trigger.fire": AuditEvent(
+        "agent_trigger.fire",
+        "system",
+        "A signed inbound delivery was accepted and enqueued an unattended agent run as the agent's owner.",
+    ),
+    "agent_trigger.rejected": AuditEvent(
+        "agent_trigger.rejected",
+        "system",
+        "An inbound agent-trigger delivery was refused (bad signature, stale timestamp, unreadable secret, "
+        "or the trigger's hourly rate limit).",
+    ),
     "agent.delete": AuditEvent("agent.delete", "mutation", "An agent profile was deleted."),
     "agent.create": AuditEvent("agent.create", "mutation", "An agent profile was created."),
     "agent.token_create": AuditEvent("agent.token_create", "mutation", "A PAT scoped to an agent profile was minted."),
+    "agent.admin_delete": AuditEvent(
+        "agent.admin_delete", "mutation", "An admin deleted another user's agent profile (/admin/agents)."
+    ),
+    "agent.admin_tokens_revoke": AuditEvent(
+        "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
+    ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
+    "agent.tool_approvals.update": AuditEvent(
+        "agent.tool_approvals.update",
+        "mutation",
+        "An agent owner changed which tools the agent may run without asking in unattended runs.",
+    ),
     "agent.scope_update": AuditEvent(
         "agent.scope_update", "mutation", "An agent profile's authority scope was updated."
+    ),
+    "agent.execution_profile.update": AuditEvent(
+        "agent.execution_profile.update",
+        "mutation",
+        "An agent's execution profile (sandbox template, egress hosts, turn/tool-timeout/USD limits) "
+        "was set, replaced or cleared by its owner.",
     ),
     "metadata_cache.refresh_table": AuditEvent(
         "metadata_cache.refresh_table",
@@ -846,6 +1004,7 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.title_update": AuditEvent(
         "chat.session.title_update", "mutation", "A chat session's title was changed."
     ),
+    "chat.feedback": AuditEvent("chat.feedback", "mutation", "A user rated one chat turn (thumbs up/down)."),
     "chat.copresence.fork": AuditEvent(
         "chat.copresence.fork", "mutation", "A shared chat session was forked into the caller's own copy."
     ),
@@ -1047,6 +1206,16 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.event_received": AuditEvent(
         "slack.event_received", "system", "A Slack Events API callback was received and dispatched."
     ),
+    "library.membership_added": AuditEvent(
+        "library.membership_added",
+        "mutation",
+        "A caller added a Library row to their agents' stack through the unified Library surface.",
+    ),
+    "library.membership_removed": AuditEvent(
+        "library.membership_removed",
+        "mutation",
+        "A caller removed a Library row from their agents' stack through the unified Library surface.",
+    ),
     "stack.artefact_remove": AuditEvent(
         "stack.artefact_remove", "mutation", "A knowledge artifact was removed from a caller's stack."
     ),
@@ -1103,14 +1272,56 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.kpis", "read", "An admin viewed the adoption dashboard's global KPI summary."
     ),
     "adoption.user_kpis": AuditEvent("adoption.user_kpis", "read", "An admin viewed one user's adoption KPI summary."),
+    "session_analysis.facets_browse": AuditEvent(
+        "session_analysis.facets_browse",
+        "read",
+        "An admin read the per-conversation session-analysis drill-through "
+        "(cross-user conversation summaries and verdicts).",
+    ),
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
+    ),
+    "admin.session_annotated": AuditEvent(
+        "admin.session_annotated",
+        "mutation",
+        "An admin recorded a human judgment on a session (tags, note, review state, rating).",
+    ),
+    "admin.session_view_saved": AuditEvent(
+        "admin.session_view_saved",
+        "mutation",
+        "An admin saved a named filter set on the sessions browser.",
+    ),
+    "admin.session_view_deleted": AuditEvent(
+        "admin.session_view_deleted",
+        "mutation",
+        "An admin deleted a saved sessions-browser view.",
+    ),
+    "admin.session_annotation_cleared": AuditEvent(
+        "admin.session_annotation_cleared",
+        "mutation",
+        "An admin removed a session's annotation entirely — distinct from clearing its fields, "
+        "which leaves a row saying somebody looked and decided nothing.",
+    ),
+    "admin.sessions_search": AuditEvent(
+        "admin.sessions_search",
+        "read",
+        "An admin searched session transcripts from the session browser. Distinct "
+        "from `admin.sessions_browse` because this one READS conversation text off "
+        "disk and returns snippets of it, rather than only the summary counters.",
+    ),
+    "admin.agents_browse": AuditEvent(
+        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
     ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
     ),
     "agent.session.artifact_download": AuditEvent(
         "agent.session.artifact_download", "read", "An agent-API session's harvested artifact was downloaded."
+    ),
+    "agent.job_read": AuditEvent(
+        "agent.job_read",
+        "read",
+        "A background agent-response job's status/result was read by its owner (GET /api/v1/jobs/{job_id}).",
     ),
     "chat.session.admin_list": AuditEvent(
         "chat.session.admin_list", "read", "An admin listed every currently-live chat session across all users."
@@ -1240,6 +1451,61 @@ CATALOG: dict[str, AuditEvent] = {
         "A hosted data app's data identity (owner|viewer — whose grants it "
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
+    ),
+    "data_app.set_data_package_ids": AuditEvent(
+        "data_app.set_data_package_ids",
+        "mutation",
+        "A linked data app's declared data_package_ids (which data package(s) "
+        "it's built on) were set by its owner or an Admin, via PATCH/CLI/MCP. "
+        "IDs only, never expanded package contents — see issue #2554.",
+    ),
+    "data_app.broad_share_risk_on_deploy": AuditEvent(
+        "data_app.broad_share_risk_on_deploy",
+        "mutation",
+        "An unattended deploy declared data_package_ids on a data app that "
+        "was ALREADY broadly shared while still in 'owner' data identity — "
+        "the exact risky state the sharing endpoint's confirm_broad_share "
+        "guard exists to catch, reached here with no interactive caller to "
+        "confirm. Visibility-only; the deploy is not blocked. See issue #2554.",
+    ),
+    "data_app.missing_package_grant_on_deploy": AuditEvent(
+        "data_app.missing_package_grant_on_deploy",
+        "mutation",
+        "An unattended deploy declared data_package_ids that one or more of "
+        "the app's existing sharing audience has no grant on — independent "
+        "of data_identity (owner or viewer), a recipient with no grant on a "
+        "declared package has no standing to reach it through this app. "
+        "Visibility-only; the deploy is not blocked. Devin Review on #2599.",
+    ),
+    # App-owned tables (data-apps write-back path, task C) —
+    # src/data_apps/tables_service.py.
+    "data_app.table_declare": AuditEvent(
+        "data_app.table_declare",
+        "mutation",
+        "A hosted data app's table was declared (created) or additively "
+        "evolved (new columns only) — see src/data_apps/tables_service.py"
+        "::declare_table.",
+    ),
+    "data_app.table_rows_append": AuditEvent(
+        "data_app.table_rows_append",
+        "mutation",
+        "Rows were appended to a hosted data app's own table. Params carry row/byte counts only, never row content.",
+    ),
+    "data_app.table_delete": AuditEvent(
+        "data_app.table_delete",
+        "mutation",
+        "A hosted data app's table was deleted — parquet, registry row, and declaration all removed.",
+    ),
+    "data_app.tables_apply": AuditEvent(
+        "data_app.tables_apply",
+        "mutation",
+        "A deploy applied an app's agnes-config/tables.json declarations "
+        "(task F — src/data_apps/tables_service.py::apply_tables_file).",
+    ),
+    "data_app.tables_compact": AuditEvent(
+        "data_app.tables_compact",
+        "mutation",
+        "The nightly compaction sweep merged old parquet parts for one or more app-owned tables (task G).",
     ),
     "notifications.ws_connect": AuditEvent(
         "notifications.ws_connect",
@@ -1527,6 +1793,284 @@ CATALOG: dict[str, AuditEvent] = {
         "access_policy.columns_view",
         "read",
         "An admin read a table's schema + sample values for the no-SQL policy builder.",
+    ),
+    # -- issue reports (app/api/issues.py) ----------------------------------
+    # "Report a problem" from any surface; the record stays in the instance.
+    "issue.report": AuditEvent("issue.report", "mutation", "A user filed an issue report"),
+    "issue.screenshot": AuditEvent(
+        "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
+    ),
+    "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
+    "issue.comment_upload": AuditEvent("issue.comment_upload", "mutation", "A file was attached to an issue comment"),
+    "issue.comment_upload_delete": AuditEvent(
+        "issue.comment_upload_delete",
+        "mutation",
+        "The uploader deleted a file on their own issue comment before it reached the support tracker",
+    ),
+    "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    "issue.external_filed": AuditEvent(
+        "issue.external_filed",
+        "mutation",
+        "An issue report was mirrored to the external support tracker and is now owned by it",
+    ),
+    "issue.external_unlinked": AuditEvent(
+        "issue.external_unlinked",
+        "mutation",
+        "An admin released an issue report from the external tracker that owned its status",
+    ),
+    # The external support tracker pushing a snapshot back (POST
+    # /api/support/changes). No actor: the caller is a machine holding the
+    # instance's push secret, not a user, so `user_id` is None and the
+    # counts in `params` are what a reader has to go on.
+    "issue.external_changes_applied": AuditEvent(
+        "issue.external_changes_applied",
+        "mutation",
+        "An external support tracker pushed status, category and comment changes onto issue reports",
+    ),
+    # Reads that return somebody's words. A reporter paging their OWN list is
+    # ui_support noise, but an admin opening the queue or a single report is
+    # reading another person's report body, their identity and the page they
+    # were on — the cross-user read CONTRIBUTING.md wants on the record
+    # (#2402).
+    "issue.queue_read": AuditEvent(
+        "issue.queue_read", "read", "An admin read the issue-report queue across every reporter"
+    ),
+    "issue.read": AuditEvent("issue.read", "read", "An issue report and its comments were read"),
+    # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
+    # policy is written once at startup so the decision is in the trail.
+    # Written by src/observability/content_policy.py with no actor: nobody
+    # asks for it per request; the process announces what it will export.
+    # The basis TEXT stays in instance.yaml — the row records only that one
+    # was recorded.
+    "observability.content_export": AuditEvent(
+        "observability.content_export",
+        "system",
+        "The instance's effective content-export policy (mode, placement, approver) at startup.",
+    ),
+    # -- 2026-09-08 LLM observability design §3.12 -- the evaluation-corpus
+    # export, both deliveries (pull and the scheduled push sink). One row
+    # per pull request or push batch: window, count, content_mode,
+    # placement and delivery ("pull"/"push") -- never the exported content
+    # itself.
+    "conversations.export": AuditEvent(
+        "conversations.export",
+        "read",
+        "A conversation-corpus export was delivered -- an admin's pull request or a "
+        "scheduled push-sink batch -- under the content-export policy.",
+    ),
+    # -- 2026-09-15 Artifacts (spec docs/superpowers/specs/2026-09-15-
+    # artifacts-design.md, #2502) -- self-contained HTML/Markdown documents
+    # published at a stable link, with versions, comments, passwords and
+    # design systems (proposals and guests until migration 0156). Every action below is explicit
+    # (no "artifact."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
+    # the catalog stays a precise description of what Agnes can write for
+    # this feature, per Task 3 of the implementation plan.
+    "artifact.create": AuditEvent("artifact.create", "mutation", "An artifact was created (version 1 submitted)."),
+    "artifact.version.submit": AuditEvent(
+        "artifact.version.submit", "mutation", "An Editor published a new version of an artifact."
+    ),
+    "artifact.version.delete": AuditEvent("artifact.version.delete", "mutation", "A version was deleted."),
+    "artifact.head.pin": AuditEvent(
+        "artifact.head.pin",
+        "mutation",
+        "The artifact's head was pinned to a specific version (or unpinned back to latest).",
+    ),
+    "artifact.settings.update": AuditEvent(
+        "artifact.settings.update",
+        "mutation",
+        "An artifact's settings changed (modes, reader menu, title, draft/final).",
+    ),
+    "artifact.visibility.update": AuditEvent(
+        "artifact.visibility.update", "mutation", "An artifact's visibility changed (instance <-> public)."
+    ),
+    "artifact.password.set": AuditEvent(
+        "artifact.password.set", "mutation", "A password was set (or replaced) on an artifact."
+    ),
+    "artifact.password.clear": AuditEvent("artifact.password.clear", "mutation", "An artifact's password was removed."),
+    "artifact.link.rotate": AuditEvent(
+        "artifact.link.rotate", "mutation", "An artifact's share_id was rotated, invalidating the old link."
+    ),
+    "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
+    "artifact.restore": AuditEvent("artifact.restore", "mutation", "A trashed artifact was restored."),
+    "artifact.purge": AuditEvent(
+        "artifact.purge", "mutation", "An artifact was permanently deleted (blobs enqueued for deletion)."
+    ),
+    "artifact.comment.create": AuditEvent(
+        "artifact.comment.create",
+        "mutation",
+        "A comment was added to an artifact version — a passage comment or a document comment.",
+    ),
+    "artifact.comment.reply": AuditEvent(
+        "artifact.comment.reply", "mutation", "A reply was added to a comment thread."
+    ),
+    "artifact.comment.delete": AuditEvent("artifact.comment.delete", "mutation", "A comment thread was deleted."),
+    "artifact.share.update": AuditEvent(
+        "artifact.share.update",
+        "mutation",
+        "An artifact's group grants and/or contribute/manage levels were changed.",
+    ),
+    "artifact.ownership.transfer": AuditEvent(
+        "artifact.ownership.transfer", "mutation", "An artifact's ownership was transferred to another user."
+    ),
+    "artifact.data_settings.update": AuditEvent(
+        "artifact.data_settings.update",
+        "mutation",
+        "An artifact's live-data settings changed (mode, backing account, cadence, remote/snapshot flags).",
+    ),
+    "artifact.audience.update": AuditEvent(
+        "artifact.audience.update",
+        "mutation",
+        "A service account's artifact audience (the groups it may serve live data to) was changed.",
+    ),
+    "artifact.viewer_session": AuditEvent(
+        "artifact.viewer_session",
+        "auth",
+        "A one-time handoff code was redeemed on the artifacts host.",
+    ),
+    "artifact.viewer_session.end": AuditEvent(
+        "artifact.viewer_session.end",
+        "auth",
+        "A browser signed out of its session on the artifacts host.",
+    ),
+    "artifact.embed_code.create": AuditEvent(
+        "artifact.embed_code.create",
+        "auth",
+        "One-time read-only embed codes were minted for an artifact's side-by-side version preview.",
+    ),
+    "artifact.data.refresh": AuditEvent(
+        "artifact.data.refresh",
+        "mutation",
+        "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
+    ),
+    "artifact.code_review.complete": AuditEvent(
+        "artifact.code_review.complete",
+        "system",
+        "The security review that viewer-mode live data waits for reached a verdict on one artifact version "
+        "(approved, flagged, needs_admin or error; reviewer = model id or 'scan').",
+    ),
+    "artifact.code_review.rerun": AuditEvent(
+        "artifact.code_review.rerun",
+        "mutation",
+        "An artifact Editor or an admin asked for a fresh security review of one version.",
+    ),
+    "artifact.code_review.override": AuditEvent(
+        "artifact.code_review.override",
+        "mutation",
+        "An admin approved a version's viewer-mode live data despite the security review ('approve anyway'), "
+        "or revoked an approval; the reason is stored on the version.",
+    ),
+    "artifact.unlock": AuditEvent(
+        "artifact.unlock",
+        "auth",
+        "A password-protected artifact was unlocked on the artifacts host.",
+    ),
+    "artifact.read": AuditEvent(
+        "artifact.read", "read", "An artifact's metadata or content was read through the main API."
+    ),
+    "artifact.usage": AuditEvent("artifact.usage", "read", "An admin read artifacts storage/usage statistics."),
+    # Wave 2 Task 5 (spec §3): readership and change webhooks.
+    "artifact.reads.read": AuditEvent(
+        "artifact.reads.read", "read", "A manager read an artifact's readership summary and recent reads."
+    ),
+    "artifact.webhook.create": AuditEvent(
+        "artifact.webhook.create", "mutation", "A change webhook was registered on an artifact."
+    ),
+    "artifact.webhook.delete": AuditEvent(
+        "artifact.webhook.delete", "mutation", "A change webhook was deleted from an artifact."
+    ),
+    "artifact.webhook.test": AuditEvent(
+        "artifact.webhook.test",
+        "mutation",
+        "A manager sent one test delivery to an artifact's change webhook (an outbound request).",
+    ),
+    "artifact.tags.update": AuditEvent(
+        "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
+    ),
+    # Readers' watches (src/artifacts/watches.py): a user's own delivery
+    # channels and the artifacts routed into them. The owner never sees them.
+    "artifact.webhook.test_url": AuditEvent(
+        "artifact.webhook.test_url",
+        "mutation",
+        "A manager sent one test delivery to a URL before saving it as a webhook (an outbound request).",
+    ),
+    "artifact.watch_channel.create": AuditEvent(
+        "artifact.watch_channel.create",
+        "mutation",
+        "A user created a watch channel (their URL or their agent) for artifact change digests.",
+    ),
+    "artifact.watch_channel.update": AuditEvent(
+        "artifact.watch_channel.update",
+        "mutation",
+        "A user renamed, retuned or switched on/off one of their artifact watch channels.",
+    ),
+    "artifact.watch_channel.delete": AuditEvent(
+        "artifact.watch_channel.delete",
+        "mutation",
+        "A user deleted one of their artifact watch channels and every watch using it.",
+    ),
+    "artifact.watch_channel.test": AuditEvent(
+        "artifact.watch_channel.test",
+        "mutation",
+        "A user sent one test through their watch channel (a signed POST, or one run of their agent).",
+    ),
+    "artifact.watch.create": AuditEvent(
+        "artifact.watch.create", "mutation", "A user started watching an artifact through one of their channels."
+    ),
+    "artifact.watch.delete": AuditEvent(
+        "artifact.watch.delete", "mutation", "A user stopped watching an artifact through one of their channels."
+    ),
+    "artifact.watch.list_all": AuditEvent(
+        "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."
+    ),
+    "artifact.version.summary.update": AuditEvent(
+        "artifact.version.summary.update",
+        "mutation",
+        "A version's author or an artifact manager edited that version's summary or keywords.",
+    ),
+    "artifact.version.summary.suggest": AuditEvent(
+        "artifact.version.summary.suggest",
+        "mutation",
+        "A version's author or an artifact manager asked the server-side model for a summary "
+        "suggestion (returned to them, not saved; the model call itself is in the llm_calls ledger).",
+    ),
+    "artifact.gc": AuditEvent(
+        "artifact.gc",
+        "system",
+        "The artifacts garbage collector ran (outbox drain, reserved expiry, reconcile).",
+    ),
+    # Task 8: the reconcile pass's own finding, one row per key the metadata
+    # database still references but the bucket no longer has -- a real
+    # integrity problem, distinct from "artifact.gc"'s per-run summary.
+    "artifact.blob_missing": AuditEvent(
+        "artifact.blob_missing",
+        "system",
+        "The reconcile pass found an artifact or design-system blob the database "
+        "still references, but the object store no longer has.",
+    ),
+    "design_system.create": AuditEvent("design_system.create", "mutation", "A design system was created."),
+    "design_system.read": AuditEvent(
+        "design_system.read",
+        "read",
+        "A design system's bundle, tokens or starter were read.",
+    ),
+    "design_system.version": AuditEvent(
+        "design_system.version", "mutation", "A new version of a design system's token bundle was added."
+    ),
+    "design_system.fork": AuditEvent(
+        "design_system.fork", "mutation", "A design system was forked into a new, independent one."
+    ),
+    "design_system.update": AuditEvent(
+        "design_system.update", "mutation", "A design system's name/description was updated."
+    ),
+    "design_system.delete": AuditEvent("design_system.delete", "mutation", "A design system was deleted."),
+    # Migration 0156 (2026-09-23): one comment model. An Editor marks a
+    # thread addressed in a version, dismisses or reopens it; its author may
+    # withdraw it. Replaces "artifact.comment.resolve" and
+    # "artifact.feedback.status" (see LEGACY_ALIASES).
+    "artifact.comment.status": AuditEvent(
+        "artifact.comment.status",
+        "mutation",
+        "A comment's status changed — addressed in a version, dismissed, withdrawn by its author, or reopened.",
     ),
 }
 

@@ -7,10 +7,12 @@ import XCTest
 enum ChatFixture {
   /// Recorded transcripts copied verbatim from `tests/fixtures/chat_jsonl/`.
   static let repoGoldenNames = [
+    "approval_allow",
     "cancel_ack_first",
     "cancel_turn_end_first",
     "death_without_exit",
     "fatal_version_floor",
+    "question_dismissed",
     "rejected_409",
     "success",
     "transport_uncertain",

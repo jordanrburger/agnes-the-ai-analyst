@@ -2361,3 +2361,219 @@
     border-color: var(--ds-accent-success-line);
 }
 .home-mock .btn-setup-warn[disabled] { opacity: 0.7; cursor: wait; }
+
+/* ── Universal setup prompt — /home "which agent are you using?" ─────────
+   Own header block (deliberately NOT `.setup-section-header` — that class
+   is asserted ABSENT from the onboarded page by
+   tests/test_web_home_page.py::test_setup_section_renders_for_not_onboarded,
+   and this panel also renders, collapsed, for onboarded users). Card sits
+   on the normal page surface (--ds-surface), not the dark .install-hero
+   gradient — it's the new primary flow, not a peer of the old wizard. */
+.home-mock .agent-setup-header { margin-bottom: 14px; }
+.home-mock .agent-setup-header .eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: var(--ds-primary);
+    margin-bottom: 8px;
+}
+.home-mock .agent-setup-header .setup-heading {
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--ds-text-primary);
+    margin: 0 0 10px;
+    line-height: 1.25;
+}
+.home-mock .agent-setup-header .lead {
+    color: var(--ds-text-secondary);
+    font-size: 14.5px;
+    line-height: 1.55;
+    margin: 0;
+    max-width: 720px;
+}
+.home-mock .agent-setup-card {
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-border);
+    border-radius: 12px;
+    padding: 22px 24px;
+    margin-bottom: 22px;
+}
+.home-mock .agent-tile-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 10px;
+    margin: 4px 0 20px;
+}
+.home-mock .agent-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 10px;
+    border: 1px solid var(--ds-border);
+    border-radius: 10px;
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-secondary);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.home-mock .agent-tile:hover { border-color: var(--ds-primary); color: var(--ds-text-primary); }
+.home-mock .agent-tile.is-selected {
+    border-color: var(--ds-primary);
+    background: var(--ds-primary-light);
+    color: var(--ds-primary-dark);
+}
+.home-mock .agent-tile-icon { width: 26px; height: 26px; object-fit: contain; }
+.home-mock .agent-tile-icon-fallback {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ds-text-muted);
+}
+.home-mock .agent-tile-label { text-align: center; line-height: 1.25; }
+
+.home-mock .agent-prompt-pre {
+    /* Explicit ground + ink: `.code-block` carries no stylesheet rule on this
+       page and the inherited pre colour is the guide's white-on-dark, which
+       reads as an empty gap on the page ground. */
+    margin: 0 0 12px;
+    padding: 14px 16px;
+    background: var(--ds-code-bg);
+    color: var(--ds-code-ink);
+    border: 1px solid var(--ds-border);
+    border-radius: 8px;
+    font-family: var(--ds-font-mono);
+    font-size: 13px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.home-mock .agent-panel-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.home-mock .agent-folder { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 13px; color: var(--ds-text-secondary); }
+.home-mock .agent-folder-label { white-space: nowrap; }
+.home-mock .agent-folder-input {
+    flex: 1;
+    min-width: 200px;
+    max-width: 360px;
+    padding: 6px 10px;
+    border: 1px solid var(--ds-border);
+    border-radius: 6px;
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+    font-family: var(--ds-font-mono);
+    font-size: 13px;
+}
+.home-mock .agent-panel-meta { font-size: 12.5px; color: var(--ds-text-muted); margin: 10px 0 0; }
+.home-mock .agent-panel-hint { font-size: 13.5px; color: var(--ds-text-secondary); margin: 4px 0 0; }
+.home-mock .agent-connector-row { display: flex; align-items: center; gap: 10px; }
+.home-mock .agent-connector-row .agent-connector-url {
+    background: var(--ds-surface-sunken);
+    border: 1px solid var(--ds-border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-family: var(--ds-font-mono);
+    font-size: 13px;
+    color: var(--ds-text-primary);
+    word-break: break-all;
+}
+#agentSelectedHint:empty { display: none; }
+
+.home-mock .agent-tryitout {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--ds-border);
+}
+.home-mock .agent-tryitout-lede { font-size: 13.5px; font-weight: 600; color: var(--ds-text-primary); margin: 0 0 10px; }
+.home-mock .agent-tryitout-waiting {
+    font-size: 13.5px;
+    color: var(--ds-text-secondary);
+    margin: 0;
+}
+.home-mock .agent-example-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.home-mock .agent-example {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--ds-surface-sunken);
+    border: 1px solid var(--ds-border);
+    border-radius: 8px;
+    padding: 8px 12px;
+}
+.home-mock .agent-example code {
+    font-family: var(--ds-font-mono);
+    font-size: 12.5px;
+    color: var(--ds-text-primary);
+}
+
+/* Both disclosures (manual step-by-step guide collapsed under the new
+   primary flow; the whole agent-setup panel collapsed once onboarded)
+   share one caret vocabulary, mirroring `details.manual-fallback` above. */
+.home-mock details.manual-setup-disclosure,
+.home-mock details.agent-setup-disclosure {
+    margin: 18px 0;
+}
+.home-mock details.manual-setup-disclosure > summary,
+.home-mock details.agent-setup-disclosure > summary {
+    cursor: pointer;
+    list-style: none;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ds-primary);
+    padding: 8px 0;
+    user-select: none;
+}
+.home-mock details.manual-setup-disclosure > summary::-webkit-details-marker,
+.home-mock details.agent-setup-disclosure > summary::-webkit-details-marker {
+    display: none;
+}
+.home-mock details.manual-setup-disclosure > summary::before,
+.home-mock details.agent-setup-disclosure > summary::before {
+    content: "\25B8 ";
+    margin-right: 4px;
+}
+.home-mock details.manual-setup-disclosure[open] > summary::before,
+.home-mock details.agent-setup-disclosure[open] > summary::before {
+    content: "\25BE ";
+}
+
+/* "Don't have an AI agent yet?" pre-step above the picker */
+.home-mock .agent-prestep {
+    margin: 0 0 14px;
+    border: 1px solid var(--ds-border);
+    border-radius: 10px;
+    background: var(--ds-surface);
+}
+.home-mock .agent-prestep-summary {
+    cursor: pointer;
+    padding: 10px 14px;
+    font-weight: 600;
+    color: var(--ds-text-primary);
+}
+.home-mock .agent-prestep-body {
+    padding: 0 14px 12px;
+    display: grid;
+    gap: 12px;
+}
+.home-mock .agent-prestep-option { display: grid; gap: 8px; }
+.home-mock .agent-prestep-lede { margin: 0; color: var(--ds-text-secondary); }
+.home-mock .agent-link-button {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    color: var(--ds-primary);
+    text-decoration: underline;
+    cursor: pointer;
+}

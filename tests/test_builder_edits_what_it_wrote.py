@@ -151,7 +151,7 @@ def test_neither_builder_greets_an_edit_with_its_create_script():
     assert "This source is registered." in mcp, "the MCP builder still opens an edit with the create script"
     pkg = PKG_JS.read_text(encoding="utf-8")
     assert "OPENING_EDIT" in pkg, "the package builder still opens an edit with the create script"
-    chips = re.search(r"chips: \(convBusy \|\| llmUnavailable\) \? \[\](.*?),\n", pkg, re.S)
+    chips = re.search(r"chips: \(convBusy \|\| llmUnavailable(.*?)\n", pkg, re.S)
     assert chips and "'edit'" in chips.group(1), "starter chips are offered on an edit"
 
 

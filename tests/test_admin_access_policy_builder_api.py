@@ -341,12 +341,12 @@ class TestPolicyBuilderColumns:
         monkeypatch.setattr(
             v2_schema,
             "_fetch_bq_schema",
-            lambda bq, dataset, table: [
+            lambda bq, dataset, table, **kw: [
                 {"name": "revenue", "type": "FLOAT64", "nullable": True, "description": ""},
                 {"name": "cost_center", "type": "STRING", "nullable": True, "description": ""},
             ],
         )
-        monkeypatch.setattr(v2_schema, "_fetch_bq_table_options", lambda bq, dataset, table: {})
+        monkeypatch.setattr(v2_schema, "_fetch_bq_table_options", lambda bq, dataset, table, **kw: {})
 
         conn = get_system_db()
         try:
@@ -385,7 +385,7 @@ class TestPolicyBuilderColumns:
         from src.db import get_system_db
         from src.repositories.table_registry import TableRegistryRepository
 
-        def _boom(bq, dataset, table):
+        def _boom(bq, dataset, table, **kw):
             raise RuntimeError("BQ token expired")
 
         monkeypatch.setattr(v2_schema, "_fetch_bq_schema", _boom)
@@ -414,6 +414,168 @@ class TestPolicyBuilderColumns:
         assert body["columns"] == []
         assert body["columns_error"]
         assert "BQ token expired" in body["columns_error"]
+
+
+# ── On-demand background profiling for column samples ──────────────────
+#
+# The post-sync profiler (`app/api/sync.py`) only processes the first 10
+# tables per source, so a table beyond that limit never gets a profile no
+# matter how many times sync runs -- its column samples in the policy
+# builder are permanently empty. `policy_builder_columns` fires a one-table
+# background profile the first time it finds none, mirroring the same
+# subprocess-isolated worker sync.py's own loop uses.
+
+
+class TestPolicyBuilderColumnsOnDemandProfile:
+    def test_no_profile_but_synced_parquet_fires_background_profile(self, policy_builder_table, monkeypatch):
+        """No profile exists yet, but the table has real local parquet --
+        the endpoint answers `profiling: true` and a mocked worker call
+        records that it was invoked with this table."""
+        calls = []
+
+        def _fake_run_subprocess_job(module, args, *, timeout_sec=300, **kwargs):
+            calls.append((module, args, timeout_sec))
+            return {"columns": [{"name": "email", "sample_values": ["a@example.com"], "unique_count": 1}]}
+
+        monkeypatch.setattr(
+            "src._subprocess_runner.run_subprocess_job",
+            _fake_run_subprocess_job,
+        )
+
+        c = policy_builder_table["client"]
+        token = policy_builder_table["admin_token"]
+
+        resp = c.get(
+            "/api/admin/registry/policy_builder_invoices/policy/columns",
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["profiling"] is True
+
+        assert calls, "on-demand profile was never invoked"
+        module, args, timeout_sec = calls[0]
+        assert module == "src._profiler_worker"
+        assert args["table_id"] == "policy_builder_invoices"
+        assert timeout_sec == 60
+
+        # The background task completed (in-process TestClient) before a
+        # second request lands, so a follow-up call now sees the saved
+        # profile and no longer needs to profile again.
+        resp2 = c.get(
+            "/api/admin/registry/policy_builder_invoices/policy/columns",
+            headers=_auth(token),
+        )
+        assert resp2.status_code == 200, resp2.text
+        body2 = resp2.json()
+        assert body2["profiling"] is False
+        by_name = {col["name"]: col for col in body2["columns"]}
+        assert by_name["email"]["samples"] == ["a@example.com"]
+        assert len(calls) == 1, "a fresh profile must not re-trigger once saved"
+
+    def test_existing_profile_does_not_trigger_profiling(self, policy_builder_table_with_profile, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            "src._subprocess_runner.run_subprocess_job",
+            lambda *a, **k: calls.append(1),
+        )
+
+        c = policy_builder_table_with_profile["client"]
+        token = policy_builder_table_with_profile["admin_token"]
+        resp = c.get(
+            "/api/admin/registry/policy_builder_invoices/policy/columns",
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["profiling"] is False
+        assert not calls
+
+    def test_partitioned_parquet_never_fires_on_demand_profile(self, seeded_app, monkeypatch):
+        """Mirrors sync.py's own scope limit: the post-sync profiler only
+        ever profiles the flat `data/<table>.parquet` layout, never a
+        partitioned/hive directory. The on-demand path must not try to be
+        smarter than sync.py here -- it's a deliberate scope limit, not a
+        bug (see plan)."""
+        import app.api.admin as admin_module
+
+        monkeypatch.setattr(
+            admin_module,
+            "resolve_local_parquet_glob",
+            lambda *a, **k: "/data/extracts/src/data/partitioned_tbl/*.parquet",
+        )
+
+        calls = []
+        monkeypatch.setattr(
+            "src._subprocess_runner.run_subprocess_job",
+            lambda *a, **k: calls.append(1),
+        )
+
+        from src.db import get_system_db
+        from src.repositories.table_registry import TableRegistryRepository
+
+        conn = get_system_db()
+        try:
+            TableRegistryRepository(conn).register(
+                id="partitioned_tbl",
+                name="partitioned_tbl",
+                source_type="keboola",
+                query_mode="local",
+            )
+        finally:
+            conn.close()
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.get(
+            "/api/admin/registry/partitioned_tbl/policy/columns",
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["profiling"] is False
+        assert not calls
+
+    def test_concurrent_calls_dedup_to_a_single_background_profile(self, policy_builder_table, monkeypatch):
+        """Two near-simultaneous calls for the same table_id must only fire
+        one background profile run -- the per-process dedup guard."""
+        import threading
+
+        import app.api.admin as admin_module
+
+        started = threading.Event()
+        release = threading.Event()
+        call_count = {"n": 0}
+
+        def _slow_run_subprocess_job(module, args, *, timeout_sec=300, **kwargs):
+            call_count["n"] += 1
+            started.set()
+            release.wait(timeout=5)
+            return {"columns": []}
+
+        monkeypatch.setattr(
+            "src._subprocess_runner.run_subprocess_job",
+            _slow_run_subprocess_job,
+        )
+
+        c = policy_builder_table["client"]
+        token = policy_builder_table["admin_token"]
+
+        # Simulate the second call arriving while the first background task
+        # is still marked in-flight, by pre-seeding the dedup set directly --
+        # deterministic, no thread-timing races.
+        with admin_module._ON_DEMAND_PROFILE_LOCK:
+            admin_module._ON_DEMAND_PROFILE_INFLIGHT.add("policy_builder_invoices")
+        try:
+            resp = c.get(
+                "/api/admin/registry/policy_builder_invoices/policy/columns",
+                headers=_auth(token),
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["profiling"] is True
+            assert call_count["n"] == 0, "already in-flight -- must not fire a second background profile"
+        finally:
+            with admin_module._ON_DEMAND_PROFILE_LOCK:
+                admin_module._ON_DEMAND_PROFILE_INFLIGHT.discard("policy_builder_invoices")
+        release.set()
 
 
 # ── Task 3: POST /registry/{table_id}/policy/compile ────────────────────

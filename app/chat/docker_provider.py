@@ -112,6 +112,15 @@ class EntryInfo:
     name: str
     path: str
     type: str
+    #: Size in bytes when the backend reports one (the sidecar does), else
+    #: ``None``. The artifact harvest pairs it with ``mtime`` to skip
+    #: re-reading a large file that has not changed; a backend that reports
+    #: neither just means the harvest hashes the bytes instead.
+    size: int | None = None
+    #: Unix mtime when the backend reports one (the sidecar does), else
+    #: ``None``. Size alone cannot tell a same-length rewrite from the
+    #: original, so the harvest requires BOTH to look unchanged.
+    mtime: int | None = None
 
 
 class _SandboxFiles:
@@ -131,6 +140,8 @@ class _SandboxFiles:
                 name=str(r.get("name") or ""),
                 path=str(r.get("path") or ""),
                 type=str(r.get("type") or "FILE"),
+                size=int(r["size"]) if isinstance(r.get("size"), (int, float)) else None,
+                mtime=int(r["mtime"]) if isinstance(r.get("mtime"), (int, float)) else None,
             )
             for r in rows
         ]
@@ -343,8 +354,12 @@ class DockerSandboxProvider:
         egress_proxy_url: str = "",
         max_total_sandboxes: int = 10,
         upload_runner: bool = True,
+        images: "dict[str, str] | None" = None,
     ) -> None:
         self._image = image
+        # ``chat.docker_images`` — template name -> image, for agent
+        # execution profiles (``spawn(sandbox_template=...)``).
+        self._images = dict(images or {})
         self._network = network
         self._mem_limit = mem_limit
         self._cpus = cpus
@@ -385,9 +400,11 @@ class DockerSandboxProvider:
             # takes PRECEDENCE over the proxy env, so listing a public host
             # here forces a direct connection that a no-route-out network can
             # never make, and the operator cannot recover by allowlisting it.
-            # `agnes_server_url()` prefers SERVER_URL (public, set on most
-            # deployments for OAuth) over AGNES_INTERNAL_URL, so that is the
-            # common case, not an exotic one (Devin Review on #1148).
+            # Still the common case even though the docker rails now prefer
+            # AGNES_INTERNAL_URL (#2418): SERVER_URL is set on most
+            # deployments for OAuth and wins whenever the operator has not
+            # set the internal address, which is exactly the deployment this
+            # branch has to keep safe (Devin Review on #1148).
             #
             # "Directly reachable" is defined once in app/chat/config.py and
             # shared with the boot check, so the two cannot drift: a dotless
@@ -511,9 +528,20 @@ class DockerSandboxProvider:
         workdir: Path,
         env: dict[str, str],
         argv: list[str],
+        sandbox_template: "str | None" = None,
     ) -> DockerSandboxHandle:
         if not self._image:
             raise RuntimeError("chat.docker_image missing — refusing to spawn chat sandbox")
+        # An agent execution profile's template picks its image from
+        # ``chat.docker_images``; an unmapped template (possibly meant for the
+        # kai engine only) runs the default image — there is still a sandbox
+        # to run. The sidecar's image-prefix allowlist applies either way.
+        image = self._images.get(sandbox_template, self._image) if sandbox_template else self._image
+        if sandbox_template and sandbox_template not in self._images:
+            logger.info(
+                "chat sandbox template %r has no chat.docker_images entry; running the default image",
+                sandbox_template,
+            )
         chat_id = (env.get("AGNES_SESSION_ID") or "").strip()
         if not chat_id:
             raise RuntimeError("AGNES_SESSION_ID missing from sandbox env — refusing to spawn chat sandbox")
@@ -547,7 +575,7 @@ class DockerSandboxProvider:
 
         spec = {
             "name": name,
-            "image": self._image,
+            "image": image,
             "labels": {OWNER_LABEL: "1", SESSION_LABEL: chat_id},
             "network": self._network_name(),
             "internal_network": self._egress_mode in ("none", "allowlist"),
@@ -657,3 +685,16 @@ class DockerSandboxProvider:
         """Every container carrying the ownership label — input to
         ``ChatManager.reap_orphan_sandboxes``."""
         return await self._client.list_sandboxes()
+
+    #: This provider never pre-warms, so nothing schedules one for it.
+    can_prepare = False
+
+    async def prepare(self, *, chat_id: str, user_email: str) -> bool:
+        """No pre-warm on this provider (see ``SandboxProvider.prepare``).
+
+        The native runner's whole spawn is the manager's, not a remote
+        engine's, and the manager already starts it on WebSocket attach —
+        before the user has typed — so the wait this exists to remove is not
+        on this provider's critical path in the first place.
+        """
+        return False

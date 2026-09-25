@@ -5,11 +5,7 @@ shared `/api/me/onboarded` endpoint; same `source` audit field is
 recorded so flips made from the CLI vs the web button are
 distinguishable in `audit_log`.
 
-`status` is a thin GET wrapper that reads the calling user's row via the
-same endpoint (POSTing `onboarded` matching the current value is a
-no-op + idempotent, so we treat it as a read here when no sub-command
-is given). For now `status` calls `/api/me/onboarded` GET-style — added
-in the API alongside the toggle.
+`status` reads `GET /api/me/onboarding-status`, the endpoint's read half.
 """
 
 from __future__ import annotations
@@ -41,10 +37,11 @@ def _do_post(*, target: bool, source: str) -> dict:
 @onboarded_app.command("on")
 def on(
     source: str = typer.Option(
-        "self_acknowledged", "--source",
+        "self_acknowledged",
+        "--source",
         help="Audit-log source string. Default 'self_acknowledged' matches "
-             "the on-page button. Use 'agnes_init' from automation that's "
-             "completing the install flow.",
+        "the on-page button. Use 'agnes_init' from automation that's "
+        "completing the install flow.",
     ),
 ):
     """Set users.onboarded = TRUE for the calling user."""
@@ -55,9 +52,9 @@ def on(
 @onboarded_app.command("off")
 def off(
     source: str = typer.Option(
-        "self_unmark", "--source",
-        help="Audit-log source string. Default 'self_unmark' matches the "
-             "'Mark me as offboarded' button on /home.",
+        "self_unmark",
+        "--source",
+        help="Audit-log source string. Default 'self_unmark' matches the 'Mark me as offboarded' button on /home.",
     ),
 ):
     """Set users.onboarded = FALSE for the calling user. Brings back the
@@ -71,35 +68,11 @@ def off(
 def status():
     """Print the calling user's current onboarded flag.
 
-    Reads from `/api/me/profile` when present; falls back to the web
-    `/home` route's view-state by inspecting the response body for the
-    onboarded-branch markers. (We avoid POSTing `/api/me/onboarded` here
-    so a `status` call doesn't write an audit_log row.)
+    A pure read of ``GET /api/me/onboarding-status`` — no audit row is
+    written (``POST /api/me/onboarded`` is the writer).
     """
-    # Try the simple profile endpoint first.
-    resp = api_get("/api/me/profile")
-    if resp.status_code == 200:
-        body = resp.json()
-        flag = body.get("onboarded")
-        if flag is not None:
-            typer.echo(f"onboarded: {flag}")
-            return
-
-    # Fallback: inspect /home's rendered body for the onboarded-state
-    # marker. Cheap; doesn't write audit_log; works in LOCAL_DEV_MODE
-    # and PAT-authed contexts.
-    home = api_get("/home")
-    if home.status_code != 200:
-        typer.echo(f"could not determine status (status: {home.status_code})", err=True)
+    resp = api_get("/api/me/onboarding-status")
+    if resp.status_code != 200:
+        typer.echo(f"could not determine status (status: {resp.status_code})", err=True)
         raise typer.Exit(2)
-    body_text = home.text or ""
-    # Anchor on the offboard strip's container class — plain markup that
-    # exists only in the template's onboarded-only branch. Not the button
-    # label (the phrase also appears inside the generated install prompt,
-    # which the NOT-onboarded /home embeds for the step-5 preview) and not
-    # the ds.button-generated id attribute (macro quoting/spelling is free
-    # to change under the design system).
-    if 'class="offboard-strip"' in body_text:
-        typer.echo("onboarded: True")
-    else:
-        typer.echo("onboarded: False")
+    typer.echo(f"onboarded: {bool(resp.json().get('onboarded'))}")

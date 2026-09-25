@@ -187,11 +187,17 @@ themselves.
      POST created a session but the following GET failed, so the client
      can resume it later instead of leaking it.
 3. Commands may be sent from the moment `HELLO` is read. Until `SESSION`
-   is out they are queued (bounded: 64 commands, beyond that
-   `bad_request reason=startup_queue_full`); `exit`, EOF and signals
-   during startup abort it (the created session, if any, is reported in
-   `CLI_EXIT.session_id`). Clients should wait for `SESSION` before
-   ordinary work; early submission exists only so a client need not
+   is out they are queued, and an over-eager client is **backpressured,
+   never rejected**: the CLI's reader hand-off queue is bounded (64), and
+   once it is full the reader simply stops reading, so the writer blocks
+   on the OS pipe exactly as it would on any other slow consumer. There is
+   no `startup_queue_full` rejection — an earlier draft of this spec
+   promised one; it was dropped because backpressure is what a pipe
+   already gives us and a rejection would add an error case in the one
+   window where a client has nowhere to put the command back. `exit`, EOF
+   and signals during startup abort it (the created session, if any, is
+   reported in `CLI_EXIT.session_id`). Clients should wait for `SESSION`
+   before ordinary work; early submission exists only so a client need not
    special-case the startup window.
 
 Dispatch order: commands are *dispatched* in input order, except that
@@ -216,7 +222,13 @@ present with the right type and non-empty, unknown fields ignored. The
 first failure wins; its `bad_request` record carries `reason` from the
 closed list `line_too_long`, `invalid_utf8`, `not_json_object`,
 `missing_op_id`, `duplicate_op_id`, `unknown_op`, `missing_field`,
-`invalid_field`, `startup_queue_full`, `queue_full`, `closing`. Lines failing before
+`invalid_field`, `op_id_too_long`, `queue_full`, `closing`. `op_id` is
+capped at `op_id_bytes` (128, published in `HELLO.limits`) and the
+duplicate check remembers a window of the last 4096 accepted ids, so
+neither the size nor the number of retained ids is client-controlled
+without limit. Eviction is shared with the coordinator's own per-op state
+(`consumed`/`finished_ops`), so a recycled id past the window is a fresh
+op end to end; an id still referenced by live state is not evicted. Lines failing before
 `op_id` is known produce an uncorrelated error (`op_id: null`). Rejected
 commands have exactly one `CLI_ERROR` and no lifecycle.
 
@@ -627,6 +639,9 @@ Round 2 (11 findings, all accepted):
 | 10 | history and record byte limits; malformed-stream ambiguity | `message_content_bytes`, `event_payload_bytes`; `history` result schema; `before` paging removed; `stream_complete` + `dropped_records`; Swift discards an unterminated line |
 | 11 | tests encode the errors; MockTransport cannot reach a subprocess | adversarial barriers (runner continues after history / cancel / cancelled; delayed cancel; delayed delete; undrained pipe); real local HTTP server; failure transcripts and both orderings in the goldens |
 
-Final whole-branch review fix wave (2026-09-14): startup queue: not
-implemented as a bounded queue; the OS pipe buffer provides the bound
-(module docstring); `startup_queue_full` is reserved, never emitted.
+Final whole-branch review fix wave (2026-09-14): startup queue: early
+commands are backpressured (bounded reader hand-off queue plus the OS
+pipe), never rejected; `startup_queue_full` is removed from the
+`bad_request` vocabulary rather than reserved, so the spec, the protocol
+reference (`docs/cli-chat-jsonl.md`) and the implementation state one
+contract.

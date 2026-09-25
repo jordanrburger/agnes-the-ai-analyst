@@ -23,6 +23,14 @@ import pytest
 
 from src.orchestrator import SyncOrchestrator
 from src.orchestrator_security import escape_sql_string_literal
+from tests._remote_attach_gate_util import allow_every_remote_source
+
+
+@pytest.fixture(autouse=True)
+def _registry_gate_open(monkeypatch):
+    """#2587 — see tests/_remote_attach_gate_util.py. This file's subject is
+    what the attach path does once a source is known to still be registered."""
+    allow_every_remote_source(monkeypatch)
 
 
 @pytest.fixture
@@ -113,7 +121,11 @@ class TestTokenEnvAllowlist:
         monkeypatch.setenv("AGNES_REMOTE_ATTACH_TOKEN_ENVS", "MY_RANDOM_TOKEN")
         monkeypatch.setenv("MY_RANDOM_TOKEN", "value")
         conn, sql_calls, set_rows = captured_conn
-        set_rows([("alias1", "keboola", "https://x", "MY_RANDOM_TOKEN")])
+        # alias must be the global `kbc` alias here — #2624 routes any
+        # OTHER keboola alias through the connection-scoped resolver, which
+        # this test (about the generic token-env allowlist, not connection
+        # scoping) is not exercising.
+        set_rows([("kbc", "keboola", "https://x", "MY_RANDOM_TOKEN")])
         SyncOrchestrator()._attach_remote_extensions(conn, "src1")
         assert _attach_call_count(sql_calls) == 1
 
@@ -123,7 +135,9 @@ class TestTokenEnvAllowlist:
         monkeypatch.setenv("AGNES_REMOTE_ATTACH_TOKEN_ENVS", "")
         monkeypatch.setenv("KBC_TOKEN", "value")
         conn, sql_calls, set_rows = captured_conn
-        set_rows([("alias1", "keboola", "https://x", "KBC_TOKEN")])
+        # alias must be the global `kbc` alias — see the comment in
+        # test_operator_override_replaces_default above.
+        set_rows([("kbc", "keboola", "https://x", "KBC_TOKEN")])
         SyncOrchestrator()._attach_remote_extensions(conn, "src1")
         assert _attach_call_count(sql_calls) == 1
 
@@ -156,7 +170,9 @@ class TestTokenEnvAllowlist:
             [
                 ("a1", "keboola", "https://x", "kbc_token"),  # lowercase
                 ("a2", "keboola", "https://x", "KBC TOKEN"),  # space
-                ("a3", "keboola", "https://x", "LEGIT_TOKEN"),  # OK
+                # alias must be `kbc` (the global alias) — #2624 routes any
+                # OTHER keboola alias through the connection-scoped resolver.
+                ("kbc", "keboola", "https://x", "LEGIT_TOKEN"),  # OK
             ]
         )
         SyncOrchestrator()._attach_remote_extensions(conn, "src1")

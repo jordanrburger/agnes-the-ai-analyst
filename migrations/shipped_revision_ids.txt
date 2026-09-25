@@ -4,7 +4,6 @@
 # it NEVER moves or disappears — this file only grows. Landing an id here is
 # a promise: some database, somewhere, may already have exactly this string
 # stamped in its `alembic_version` table.
-#
 # Renumbering or deleting a shipped id breaks that promise. `ScriptDirectory`
 # stops recognizing the id an already-migrated database is sitting on, so
 # `src/db_pg.py::assert_pg_at_head`/`ensure_pg_at_head` can no longer tell a
@@ -20,25 +19,21 @@
 # the operator runbook. `0077_facts_ingest_runs` itself is NOT listed below —
 # it no longer resolves in the current chain by construction, so it cannot
 # pass rule (a) below; it lives only in the repair map.
-#
 # `tests/test_alembic_revision_ratchet.py` enforces this from both directions:
 #   (a) every id below must still resolve via `ScriptDirectory.get_revision` —
 #       a renumber or delete fails this test.
 #   (b) every id in the live migration chain (`ScriptDirectory.walk_revisions`)
 #       must be listed below — a new migration that forgets to append its id
 #       fails this test until the line is added.
-#
 # Insert new revisions at the HEAD of the chain — never renumber or reuse an
 # id that has already shipped, even if it never reached production; if two
 # branches collide on the same number, keep both authors' original ids and
 # rebase the down_revision (a merge revision if both are heads), as later
 # entries below (0045/0049/0051/0057/0059/0085/0086/0087/0088/0094/0096 each
 # have more than one id sharing a numeric prefix) already do.
-#
 # Comment lines (like this one) and blank lines are ignored. One revision id
 # per line otherwise. Order is chain order (oldest first) for readability
 # only — the tests treat this as a set.
-
 0001_baseline
 0002_audit_log
 0003_rbac
@@ -166,3 +161,58 @@
 0112_jobs_idem_pattern_index
 0113_data_apps_data_identity
 0114_corpus_chunks_tsv
+0115_chat_messages_llm_timing
+0117_llm_observability
+0118_export_watermarks
+0119_issue_reports
+0120_data_app_tables
+0121_agent_runs
+0122_session_facets
+0123_data_apps_data_package_ids
+0123_knowledge_item_follow_ups
+0124_merge_dpids_kb_followups
+0124_issue_reports_external
+0125_merge_pkgids_issue_ext
+0125_issue_send_queue_indexes
+0126_issue_send_backoff
+0127_issue_comment_send_backoff
+0128_issue_comment_queue_index
+0129_merge_dpkg_issue_queue
+0129_sync_state_key_kind
+0130_merge_dpkg_sync_state
+0130_chat_feedback_session_fk
+0131_merge_dpkg_chat_fk
+0131_issue_external_key_lookup
+0132_merge_dpkg_issue_extkey
+0133_chat_messages_client_msg_id
+0134_issue_comment_attachments
+0135_issue_comment_support_kind
+0136_session_facets_llm_failure
+0137_issue_comment_uploads
+0138_session_annotations
+0139_comment_uploads_pending
+0140_attachment_removed_at
+0141_upload_send_claim
+0142_upload_send_attempted
+0143_issue_removed_ids
+0144_session_saved_views
+0145_chat_sessions_profile
+0146_session_topics
+0147_facet_embedding_model
+0148_agent_credentials
+0149_agent_tool_approvals
+0150_agent_triggers
+0151_agent_execution_profiles
+0152_feedback_external_outcome
+0153_artifacts
+0154_artifacts_live_data
+0155_artifacts_snapshot_attempts
+0156_artifact_user_tags
+0157_artifact_summaries
+0158_artifact_feedback
+0159_artifact_watches
+0160_artifact_watch_default
+0161_artifact_comments_unified
+0162_artifact_code_review
+0163_artifact_code_review_reruns
+0164_sched_response_format

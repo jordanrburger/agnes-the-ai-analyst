@@ -1,5 +1,7 @@
 """Self-scoped user endpoints for the /home onboarding flow.
 
+``GET /api/me/onboarding-status`` is the matching read.
+
 POST /api/me/onboarded toggles ``users.onboarded`` for the calling user
 and writes an audit_log row distinguishing the trigger source:
 
@@ -22,16 +24,125 @@ origin: docs/brainstorms/home-page-requirements.md §2 + §6.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from src.repositories import audit_repo, usage_repo, users_repo
 
 router = APIRouter(prefix="/api/me", tags=["me"])
+
+
+def _external_identity_for(account_id: str) -> dict | None:
+    """The caller's linked external identity (design 2026-08-28), best-effort.
+
+    Mirrors ``GET /api/me/external-identity``'s shape so `agnes whoami`'s
+    *Linked identity* line and `external_identity` JSON field keep working
+    without a second HTTP round-trip (task-7-review I-3) — same live repo
+    lookup, deliberately NOT a JWT claim, so link state stays revocable.
+
+    ``None`` when the lookup cannot answer at all: no resolvable account id
+    (e.g. an `AgentPrincipal` turn), or the feature is unavailable on this
+    instance's backend (`user_external_identities_repo` is Postgres-only,
+    A3 — on a frozen DuckDB app-state backend it raises
+    `RequiresPostgresBackend`, which must degrade this field, not the whole
+    identity answer). ``{"linked": False}`` when the lookup succeeds and
+    finds nothing.
+    """
+    if not account_id:
+        return None
+    try:
+        from src.repositories import user_external_identities_repo
+
+        row = user_external_identities_repo().get_by_user_id(account_id)
+    except Exception:  # noqa: BLE001 - identity must answer even when linkage lookup fails
+        return None
+    if row is None:
+        return {"linked": False}
+    return {
+        "linked": True,
+        "provider_type": row["provider_type"],
+        "tenant_id": row["tenant_id"],
+        "subject": row["subject"],
+        "linked_at": row["linked_at"],
+        "last_login_at": row["last_login_at"],
+    }
+
+
+@router.get("")
+async def get_me(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """Who the caller is and what this instance offers them (spec §5.5).
+
+    Composes the session principal, the feature flags the rail template
+    already evaluates, and the journey — so a client never has to scrape the
+    rail to learn whether Agents or News exist for this account.
+    """
+    from app.auth_context import build_auth_context
+    from app.instance_config import get_instance_brand, get_instance_id
+    from app.services.journey import JOURNEY_STEP_KEYS
+    from src.repositories import user_journey_repo
+
+    auth = build_auth_context(user, request=request)
+    name = str(user.get("name") or "") if isinstance(user, dict) else ""
+    try:
+        journey = user_journey_repo().get(auth.account_id)
+    except Exception:  # noqa: BLE001 - identity must answer even when the journey read fails
+        journey = {}
+    # The SAME step list the rail's onboarding card counts against
+    # (`app.services.journey.JOURNEY_STEP_KEYS`) — task-7-review C-2: a
+    # second, locally-invented step list here disagreed with the rail's own
+    # progress ring for the same user (wrong numerator, denominator matched
+    # by coincidence). `first_asked` is one of the six counted steps, so
+    # "started" collapses to "have any of them fired yet".
+    completed = sum(1 for key in JOURNEY_STEP_KEYS if journey.get(key))
+    return {
+        "account_id": auth.account_id,
+        "name": name,
+        "first_name": name.split()[0] if name.split() else "",
+        "email": auth.email,
+        "is_admin": auth.is_admin,
+        "admin_elevated": auth.admin_elevated,
+        "credential": auth.credential,
+        "features": auth.features,
+        "brand": {"name": get_instance_brand()},
+        "instance": {"id": get_instance_id(), "web_url": _web_url(request)},
+        "journey": {
+            "started": completed > 0,
+            "completed_steps": completed,
+            "total_steps": len(JOURNEY_STEP_KEYS),
+        },
+        "external_identity": _external_identity_for(auth.account_id),
+    }
+
+
+def _web_url(request: Request) -> str:
+    """The absolute base URL a client should use to open this instance in a
+    browser — never empty (Devin Review on #2529).
+
+    `PUBLIC_URL` / `server.public_url` wins when the operator configured it:
+    it is the only value that is right for a surface with no inbound request
+    at all (the Slack bot's deep links) and for an instance behind a proxy
+    whose public name differs from what any one request reports. When it is
+    unset, the caller's OWN request is the next best evidence of how this
+    instance is reachable — `app.auth.public_url.public_base_url` is the
+    same resolver every other absolute-link surface here uses (pinned
+    `AGNES_BASE_URL`/`SERVER_URL` first, then the request's proxy-aware
+    origin), so the desktop bootstrapping against a perfectly reachable
+    server no longer has to invent a URL from an empty string.
+    """
+    from app.auth.public_url import public_base_url
+    from app.instance_config import get_public_url
+
+    return get_public_url() or public_base_url(request=request)
 
 
 class OnboardedRequest(BaseModel):
@@ -53,6 +164,95 @@ async def post_onboarded(
         result="success",
     )
     return {"status": "ok", "onboarded": target}
+
+
+class OnboardingStatusResponse(BaseModel):
+    onboarded: bool
+    last_pull_at: str | None = None
+
+
+@router.get("/onboarding-status", response_model=OnboardingStatusResponse)
+async def get_onboarding_status(user: dict = Depends(get_current_user)):
+    """Self-scoped onboarding state — the read half of ``POST /api/me/onboarded``.
+
+    Two clients: the not-yet-onboarded ``/home`` page polls it so the page can
+    switch to the installed view the moment ``agnes onboard`` flips the flag
+    (no reload by the person), and ``agnes onboarded status`` prints it. A
+    pure read: no audit row, no side effect. Any authenticated principal —
+    the CLI calls it with a PAT.
+    """
+    urow = users_repo().get_by_id(user["id"])
+    last_pull_at = urow.get("last_pull_at") if urow else None
+    return {
+        "onboarded": bool(urow.get("onboarded")) if urow else False,
+        "last_pull_at": last_pull_at.isoformat() if last_pull_at else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# POST /api/me/setup-code — one-time code for the "universal setup prompt"
+# ---------------------------------------------------------------------------
+
+# The /home "paste this into your agent" flow hands the user a two-line
+# prompt: fetch the public GET /llms.txt document, then run
+# `agnes onboard --setup-code <CODE>`. That CODE is minted here and
+# exchanged for a real PAT through the EXISTING POST /cli/auth/exchange —
+# same single-use, sha256-hashed, user-bound store as the browser-loopback
+# CLI login (`app/api/cli_auth.py`'s `cli_auth_codes`), just a longer TTL
+# (15 min, vs. the loopback flow's ~2 min) since a human has to read the
+# code out of a chat message and paste it into an onboard command rather
+# than have a listening localhost port catch a redirect instantly. No new
+# schema: PG-first ratchet (A3) needs none here since this reuses the
+# already-frozen cli_auth_codes store as-is.
+_SETUP_CODE_TTL = timedelta(minutes=15)
+
+
+class SetupCodeResponse(BaseModel):
+    code: str
+    expires_at: str
+    server_url: str
+
+
+@router.post("/setup-code", response_model=SetupCodeResponse)
+async def post_setup_code(
+    request: Request,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Mint a one-time setup code for the universal setup prompt (/llms.txt).
+
+    Session-only, like ``POST /auth/tokens`` (``require_session_token``
+    rejects PATs, agent PATs, the scheduler secret, and the
+    ``X-StorageApi-Token`` service-credential path) — a long-lived
+    credential must never be usable to mint a fresh one. Same CSRF posture
+    as that endpoint too: no double-submit token, riding the platform-wide
+    SameSite=Lax cookie + JSON-body protection (a cross-site form POST can
+    neither carry the Lax session cookie nor produce this JSON body).
+
+    The raw code is returned to the caller exactly once and is never
+    logged — only its sha256 hash is persisted (mirroring
+    ``cli_auth.py``'s own exchange codes), so the audit trail below records
+    that a code was minted and its TTL, nothing that could itself be
+    replayed.
+    """
+    from app.api.cli_auth import _create_cli_auth_code
+
+    raw_code = secrets.token_urlsafe(32)
+    code_hash = hashlib.sha256(raw_code.encode()).hexdigest()
+    _create_cli_auth_code(conn, code_hash, user["id"], user["email"], ttl=_SETUP_CODE_TTL)
+    expires_at = datetime.now(UTC) + _SETUP_CODE_TTL
+    audit_repo().log(
+        user_id=user["id"],
+        action="setup_code_minted",
+        params={"ttl_seconds": int(_SETUP_CODE_TTL.total_seconds())},
+        result="success",
+    )
+    server_url = str(request.base_url).rstrip("/")
+    return SetupCodeResponse(
+        code=raw_code,
+        expires_at=expires_at.isoformat(),
+        server_url=server_url,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +394,7 @@ def compute_home_stats(user: dict, window: str = "24h") -> dict:
 
     username = _username_for_stats(user)
     uid = user.get("id") or ""
-    since = datetime.now(timezone.utc) - delta
+    since = datetime.now(UTC) - delta
 
     stats = usage_repo().home_stats(uid, username, since)
     user_row = users_repo().get_by_id(uid) if uid else None

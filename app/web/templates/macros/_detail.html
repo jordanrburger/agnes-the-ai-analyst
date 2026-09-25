@@ -179,7 +179,27 @@
    to go, not the way back. Mark it with `'back': True`; the FIRST crumb takes
    it when none is marked, which is the common case and the original
    behaviour. A page that passes no crumbs at all is unchanged. #}
-{% if crumbs %}
+{# Arrived here from the chat's citation panel? Then the place the reader
+   actually came from is the conversation, and it outranks both shapes below —
+   the rule this whole block already encodes ("exactly ONE crumb carries the
+   arrow and is the back action — the place the reader actually came from"),
+   applied to the one origin no page can know about itself. Landing in the
+   Library after opening a citation is #2141 item 3's bug in a new place:
+   "back" to somewhere the reader has never been.
+
+   `chat_return` is chrome (`router._chat_return`), built server-side from a
+   session id and nothing else, so no URL from the query string reaches this
+   href. Crumbs stay visible as crumbs — they are places to go; only the
+   ARROW moves. #}
+{% if chat_return %}
+<nav class="detail-back detail-crumbs" aria-label="Breadcrumb">
+  <a class="detail-crumbs__here" href="{{ chat_return.href }}"{% if back_id %} id="{{ back_id }}"{% endif %}>{{ ico('back') }}{{ chat_return.label }}</a>
+  {%- for cr in (crumbs or [{'href': back_href, 'label': back_label}]) %}
+  <span class="detail-crumbs__sep" aria-hidden="true">/</span>
+  <a class="detail-crumbs__up" href="{{ cr.href }}">{{ cr.label }}</a>
+  {%- endfor %}
+</nav>
+{% elif crumbs %}
 {# Which crumb is the back action: the one marked `back`, else the first. #}
 {% set _ns = namespace(back_i=0) %}
 {% for cr in crumbs %}{% if cr.back %}{% set _ns.back_i = loop.index0 %}{% endif %}{% endfor %}
@@ -289,9 +309,18 @@
    actually fills. They used to hand-write `<section class="ds-card
    detail-section">` for exactly that reason, which is how those pages came
    to carry sections the shared scaffold did not know about. #}
-{% macro section_open(title, icon='info', id=None, hidden=False) %}
-<section class="ds-card detail-section"{% if id %} id="{{ id }}"{% endif %}{% if hidden %} hidden{% endif %}>
-  {% if title %}<h2 class="detail-section__title">{{ ico(icon) }}{{ title }}</h2>{% endif %}
+{# `collapse` (opt-in): a stable per-PANEL key (not per entity) that makes
+   the whole title row a disclosure button — chevron, `aria-expanded`, and a
+   one-line `status` ("14 · head v14") that stays visible while collapsed.
+   `collapsed` is the server-side default; `js/detail_sections.js` (which a
+   page using this must load) toggles it and remembers the viewer's choice
+   per key in localStorage. No body wrapper: a collapsed section hides every
+   child but its title, so `section_close()` is unchanged. #}
+{% macro section_open(title, icon='info', id=None, hidden=False, collapse=None, status='', collapsed=False) %}
+<section class="ds-card detail-section{% if collapse %} detail-section--collapsible{% if collapsed %} is-collapsed{% endif %}{% endif %}"{% if id %} id="{{ id }}"{% endif %}{% if hidden %} hidden{% endif %}{% if collapse %} data-collapse-key="{{ collapse }}" data-collapse-default="{{ 'closed' if collapsed else 'open' }}"{% endif %}>
+  {% if title and collapse %}
+  <h2 class="detail-section__title detail-section__title--toggle"><button type="button" class="detail-section__toggle" aria-expanded="{{ 'false' if collapsed else 'true' }}" data-section-toggle>{{ ico(icon) }}<span class="detail-section__label">{{ title }}</span><span class="detail-section__status" data-section-status>{{ status }}</span><span class="detail-section__chevron">{{ ico('back') }}</span></button></h2>
+  {% elif title %}<h2 class="detail-section__title">{{ ico(icon) }}{{ title }}</h2>{% endif %}
 {% endmacro %}
 
 {% macro section_close() %}
@@ -302,10 +331,16 @@
    `instance_brand_short` off the caller's context (every importer uses
    `with context`) so a rebranded instance never shows the literal "Agnes"
    here. #}
+{# Same `can_chat` gate as `questions()` above, for the same reason: with chat
+   off this was a primary-looking button whose only effect was to bounce the
+   reader to a text page. Nothing renders in its place — unlike the question
+   list, the button carries no content of its own to keep. #}
 {% macro ask_agnes(question, label='Ask ' ~ (instance_brand_short or 'Agnes')) %}
+{%- if can_chat -%}
 <a class="detail-ask" href="/chat?q={{ question | urlencode }}" title="Ask {{ instance_brand_short or 'Agnes' }} about this">
   {{ ico('spark') }}{{ label }}
 </a>
+{%- endif -%}
 {% endmacro %}
 
 {# ── Admin edit icon-button (quiet) ─────────────────────────────────── #}
@@ -522,6 +557,23 @@
    (`#anchor_id`) so paging one section does not jump the reader back to the
    top of a long page — the OTHER section-scroll bug the bare `?facts_page=`
    links had alongside dropping every other param. #}
+{# ── "Show more" pager — the client-side sibling of `pager` below, for a
+   list short enough to ship whole but too long to show whole (a version
+   history, a guest list). The caller renders every row and marks the ones
+   past the first page `hidden data-paged-out`; this draws "Show N more ·
+   Show all (N)" after the list, and js/detail_sections.js reveals rows (a
+   list a script fills gets the identical markup from
+   `AgnesDetailSections.paginate`). Nothing renders when nothing is hidden. #}
+{% macro more_pager(list_id, total, shown, size=10) %}
+{%- if total > shown -%}
+<div class="detail-pager detail-pager--more" role="group" aria-label="More rows" data-pager-for="{{ list_id }}" data-page-size="{{ size }}">
+  <span class="detail-pager__status" data-pager-status>Showing {{ shown }} of {{ total }}</span>
+  <button type="button" class="detail-pager__btn" data-pager-more>Show {{ [size, total - shown] | min }} more</button>
+  <button type="button" class="detail-pager__btn" data-pager-all>Show all ({{ total }})</button>
+</div>
+{%- endif -%}
+{% endmacro %}
+
 {% macro pager(current, total_pages, total_items, page_param, qs, anchor_id=None, item_noun='item') %}
 {% if total_pages > 1 %}
 {% set _frag = ('#' ~ anchor_id) if anchor_id else '' %}
@@ -906,15 +958,36 @@
 
    `questions` is a list of prompt strings. Every one links into /chat with
    the prompt prefilled, which is the behaviour these rows always had. #}
+{# `can_chat` comes from the page context (every callsite imports this file
+   `with context`), and it is the SAME predicate the rail uses to decide
+   whether to show a way to /chat at all — so a question stops being a button
+   exactly when the destination stops existing.
+
+   Without the gate these rendered as buttons on an instance with chat turned
+   off, and clicking one silently bounced the reader to /how-it-works. A
+   call-to-action that cannot act is worse than no button: the reader assumes
+   they did something wrong.
+
+   The questions themselves stay — they are admin-authored and useful as
+   PROMPTS to copy into the CLI even where there is no web chat — so the
+   no-chat branch renders the same list without the link and without the
+   "Start" affordance, rather than hiding the section. #}
 {% macro questions(items, cta='Start') %}
-<ul class="detail-questions">
+<ul class="detail-questions{% if not can_chat %} detail-questions--static{% endif %}">
   {% for q in items %}
   <li>
+    {% if can_chat %}
     <a class="detail-question" href="/chat?q={{ q | urlencode }}">
       <span class="detail-question__icon" aria-hidden="true">{{ ico('spark') }}</span>
       <span class="detail-question__title">{{ q }}</span>
       <span class="detail-question__cta" aria-hidden="true">{{ cta }}{{ ico('arrow') }}</span>
     </a>
+    {% else %}
+    <span class="detail-question">
+      <span class="detail-question__icon" aria-hidden="true">{{ ico('spark') }}</span>
+      <span class="detail-question__title">{{ q }}</span>
+    </span>
+    {% endif %}
   </li>
   {% endfor %}
 </ul>
@@ -1211,6 +1284,39 @@
     color: var(--ds-text-primary); text-transform: none;
   }
   .detail-section__title svg { width: 18px; height: 18px; color: var(--kind); flex-shrink: 0; }
+  /* Collapsible section (`section_open(collapse=…)`): the whole title row is
+     the button; the button inherits the heading's type so each theme's title
+     scale still applies. Collapsed = the title row alone, on one line. */
+  .detail-section--collapsible { scroll-margin-top: 16px; }
+  .detail-section__title--toggle { display: block; }
+  .detail-section__toggle {
+    display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0;
+    margin: 0; padding: 0; border: 0; background: none; cursor: pointer; text-align: left;
+    font: inherit; letter-spacing: inherit; color: inherit;
+  }
+  .detail-section__toggle:focus { outline: none; }
+  .detail-section__toggle:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); border-radius: 6px; }
+  .detail-section__label { flex: 0 1 auto; min-width: 0; }
+  .detail-section__status {
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--ds-text-muted);
+  }
+  .detail-section__status:not(:empty)::before { content: "·"; margin-right: 7px; }
+  .detail-section__toggle .detail-section__chevron { display: inline-flex; margin-left: auto; color: var(--ds-text-muted); }
+  /* Specific enough to beat each theme's `… .detail-section__title svg`
+     (which colours the section glyph with the resource accent). */
+  .detail-section__title .detail-section__toggle .detail-section__chevron svg {
+    width: 16px; height: 16px; color: inherit; transform: rotate(-90deg);
+    transition: transform var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .detail-section.is-collapsed .detail-section__chevron svg { transform: rotate(180deg); }
+  .detail-section__toggle:hover .detail-section__label { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+  /* Collapsed: the title row alone, tighter. Specific enough to beat the
+     paper panels' own title margin and section padding. */
+  .detail-section.is-collapsed > .detail-section__title.detail-section__title--toggle { margin-bottom: 0; }
+  .ds-card.detail-section.detail-section--collapsible.is-collapsed { padding-top: 15px; padding-bottom: 15px; }
+  .detail-section.is-collapsed > :not(.detail-section__title) { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { .detail-section__title .detail-section__toggle .detail-section__chevron svg { transition: none; } }
   .detail-prose { color: var(--ds-text-secondary); font-size: 14px; line-height: 1.65; white-space: pre-wrap; }
   /* `pre-wrap` exists for USER-entered copy (a package's long description,
      where the author's line breaks are meaning). Authored template copy is
@@ -1397,6 +1503,10 @@
     cursor: default; pointer-events: none;
   }
   .detail-pager__status { flex: none; white-space: nowrap; }
+  /* The show-more variant is buttons, not links. */
+  .detail-pager--more { flex-wrap: wrap; }
+  .detail-pager--more .detail-pager__btn { font: inherit; font-weight: 600; cursor: pointer; }
+  .detail-pager--more .detail-pager__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
   .detail-timeline { margin: 0; padding: 0 0 0 20px; list-style: none; border-left: 1px solid var(--ds-border); }
   .detail-timeline__item { position: relative; padding-bottom: 18px; }

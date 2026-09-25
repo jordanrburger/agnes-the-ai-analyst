@@ -31,20 +31,14 @@ chokepoint, so a PRIVATE entity reaches exactly the groups it was shared with
 and no one else. Sharing one is therefore an ordinary owner-scoped grant, with
 the same containment rules as every other type.
 
-What is still missing is a different thing, and remains a real gap:
-
-  TODO — an owner cannot change their own store entity's ACCESS tier. A skill
-  kept Private has no path to Everyone from any surface: ``access`` is
-  accept-only at create (``POST /api/store/entities`` and its ``from-markdown``
-  sibling), and ``PUT /api/store/entities/{id}`` carries no ``access`` field.
-  Sharing it with a group is now possible; publishing it to the whole instance
-  after the fact is not.
-
-  The endpoint owes: private→everyone re-entering the guardrail/LLM review
-  pipeline as a fresh ``access=everyone`` upload does (landing on ``pending``,
-  never flipping ``visibility_status`` straight to ``approved``);
-  everyone→private as the cheap direction; owner-or-admin gating; DuckDB +
-  Postgres repo siblings in one change; REST × CLI × MCP coverage.
+The remaining gap this section used to describe — an owner had no path to
+change their own store entity's ACCESS tier after creation — is closed:
+``PUT /api/store/entities/{id}`` now accepts ``access`` (``agnes store update
+--access``, the MCP ``store_update`` tool). private→everyone re-enters the
+same guardrail/LLM review pipeline a fresh ``access=everyone`` upload does
+and lands on ``pending`` — never straight to ``approved``; everyone→private
+is a plain, review-free visibility flip. See
+``app.api.store._apply_access_tier_change``.
 
 ``agent`` IS shareable here even though agents are not listed in the Library
 (they live on ``/agents``): the grants are real because ``GET /api/v1/agents``
@@ -55,8 +49,9 @@ Share control on ``/agents`` is the natural next step.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any
 
 from app.resource_types import ResourceType
 from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
@@ -68,17 +63,17 @@ GRANT_SOURCE = "library_share"
 #: Resource types an owner may share through this module. Each maps to a
 #: callable returning the owning user id for a resource id (or ``None`` when
 #: the resource doesn't exist).
-_OWNER_RESOLVERS: Dict[str, Callable[[str], Optional[str]]] = {}
+_OWNER_RESOLVERS: dict[str, Callable[[str], str | None]] = {}
 
 
-def _collection_owner(resource_id: str) -> Optional[str]:
+def _collection_owner(resource_id: str) -> str | None:
     from src.repositories import file_corpora_repo
 
     row = file_corpora_repo().get(resource_id)
     return row.get("created_by") if row else None
 
 
-def _corpus_file_owner(resource_id: str) -> Optional[str]:
+def _corpus_file_owner(resource_id: str) -> str | None:
     """A file's owner is its parent collection's creator — a file has no
     independent ``created_by``, and whoever owns the folder owns what's in it."""
     from src.repositories import corpus_files_repo, file_corpora_repo
@@ -90,7 +85,7 @@ def _corpus_file_owner(resource_id: str) -> Optional[str]:
     return parent.get("created_by") if parent else None
 
 
-def _agent_owner(resource_id: str) -> Optional[str]:
+def _agent_owner(resource_id: str) -> str | None:
     from src.repositories import agents_repo
 
     # main's agents table is canonical after the combine: owner is
@@ -100,7 +95,7 @@ def _agent_owner(resource_id: str) -> Optional[str]:
     return row.get("owner_user_id") if row else None
 
 
-def _store_entity_owner(resource_id: str) -> Optional[str]:
+def _store_entity_owner(resource_id: str) -> str | None:
     """A skill / plugin / agent template's owner is its author.
 
     Store entities were excluded from this module on the grounds that a grant
@@ -120,7 +115,7 @@ def _store_entity_owner(resource_id: str) -> Optional[str]:
     return row.get("owner_user_id") if row else None
 
 
-def _data_app_owner(resource_id: str) -> Optional[str]:
+def _data_app_owner(resource_id: str) -> str | None:
     """``resource_id`` is the app's SLUG, not its row id — grants on this
     type are slug-keyed everywhere (``app.api.data_apps._can_view`` checks
     ``can_access(uid, 'data_app', row['slug'])``, and the admin layer writes
@@ -143,19 +138,37 @@ def _data_app_owner(resource_id: str) -> Optional[str]:
     return row.get("owner_user_id") if row else None
 
 
+def _artifact_owner(resource_id: str) -> str | None:
+    from src.repositories import artifacts_repo
+
+    row = artifacts_repo().get(resource_id)
+    return row.get("owner_user_id") if row else None
+
+
+def _design_system_owner(resource_id: str) -> str | None:
+    from src.repositories import design_systems_repo
+
+    row = design_systems_repo().get(resource_id)
+    return row.get("owner_user_id") if row else None
+
+
 _OWNER_RESOLVERS[ResourceType.COLLECTION.value] = _collection_owner
 _OWNER_RESOLVERS[ResourceType.AGENT.value] = _agent_owner
 _OWNER_RESOLVERS[ResourceType.CORPUS_FILE.value] = _corpus_file_owner
 _OWNER_RESOLVERS[ResourceType.DATA_APP.value] = _data_app_owner
 _OWNER_RESOLVERS[ResourceType.STORE_ENTITY.value] = _store_entity_owner
+_OWNER_RESOLVERS[ResourceType.ARTIFACT.value] = _artifact_owner
+_OWNER_RESOLVERS[ResourceType.DESIGN_SYSTEM.value] = _design_system_owner
 
 #: Human labels for the shareable types, used in error messages.
-SHAREABLE_TYPES: Dict[str, str] = {
+SHAREABLE_TYPES: dict[str, str] = {
     ResourceType.COLLECTION.value: "artifact",
     ResourceType.AGENT.value: "agent",
     ResourceType.CORPUS_FILE.value: "file",
     ResourceType.DATA_APP.value: "app",
     ResourceType.STORE_ENTITY.value: "item",
+    ResourceType.ARTIFACT.value: "artifact",
+    ResourceType.DESIGN_SYSTEM.value: "design system",
 }
 
 
@@ -175,7 +188,7 @@ class ShareTarget:
     name: str
     is_everyone: bool
 
-    def as_dict(self) -> Dict[str, Any]:
+    def as_dict(self) -> dict[str, Any]:
         return {"id": self.id, "name": self.name, "is_everyone": self.is_everyone}
 
 
@@ -184,13 +197,13 @@ def is_shareable(resource_type: str) -> bool:
     return resource_type in _OWNER_RESOLVERS
 
 
-def resolve_owner(resource_type: str, resource_id: str) -> Optional[str]:
+def resolve_owner(resource_type: str, resource_id: str) -> str | None:
     """Owning user id for a resource, or ``None`` if it doesn't exist."""
     resolver = _OWNER_RESOLVERS.get(resource_type)
     return resolver(resource_id) if resolver else None
 
 
-def share_targets(user_id: str, *, is_admin: bool = False) -> List[ShareTarget]:
+def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
     """Audiences ``user_id`` may share into.
 
     The caller's own group memberships plus everyone (workspace-wide).
@@ -212,9 +225,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> List[ShareTarget]:
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo
 
-    targets: List[ShareTarget] = [
-        ShareTarget(id=EVERYONE_TARGET_ID, name=EVERYONE_TARGET_LABEL, is_everyone=True)
-    ]
+    targets: list[ShareTarget] = [ShareTarget(id=EVERYONE_TARGET_ID, name=EVERYONE_TARGET_LABEL, is_everyone=True)]
 
     try:
         if is_admin:
@@ -232,7 +243,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> List[ShareTarget]:
     return targets
 
 
-def shareable_group_ids(user_id: str, *, is_admin: bool = False) -> Set[str]:
+def shareable_group_ids(user_id: str, *, is_admin: bool = False) -> set[str]:
     """Id set of :func:`share_targets` — the containment check for writes.
 
     Contains the everyone SENTINEL, not a group id, when the caller may
@@ -241,7 +252,31 @@ def shareable_group_ids(user_id: str, *, is_admin: bool = False) -> Set[str]:
     return {t.id for t in share_targets(user_id, is_admin=is_admin)}
 
 
-def current_share_group_ids(resource_type: str, resource_id: str) -> Set[str]:
+def share_group_ids_by_resource(resource_type: str) -> dict[str, set[str]]:
+    """Every granted resource of *resource_type*, mapped to its audience ids.
+
+    The BATCHED sibling of :func:`current_share_group_ids`, which is what a
+    list page wants: the underlying read lists every grant of the type
+    anyway, so asking it once per row turned a page of 100 artifacts into
+    100 identical full reads. Same sentinel collapse, same failure posture
+    (an unreadable grants table means "nothing is shared", never a 500).
+    """
+    from src.grant_scopes import carrier_group_id, reaches_everyone
+    from src.repositories import resource_grants_repo
+
+    try:
+        carrier = carrier_group_id()
+        out: dict[str, set[str]] = {}
+        for g in resource_grants_repo().list_all(resource_type=resource_type):
+            out.setdefault(g["resource_id"], set()).add(
+                EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]
+            )
+        return out
+    except Exception:
+        return {}
+
+
+def current_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     """Audience ids currently granted this resource (any writer).
 
     An everyone-scoped grant reports the SENTINEL rather than the carrier
@@ -250,19 +285,19 @@ def current_share_group_ids(resource_type: str, resource_id: str) -> Set[str]:
     never shows up in the dialog as a group that happens to grant
     everything.
     """
-    from src.grant_scopes import carrier_group_id, reaches_everyone
-    from src.repositories import resource_grants_repo
+    return share_group_ids_by_resource(resource_type).get(resource_id, set())
 
-    try:
-        carrier = carrier_group_id()
-        out: Set[str] = set()
-        for g in resource_grants_repo().list_all(resource_type=resource_type):
-            if g["resource_id"] != resource_id:
-                continue
-            out.add(EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"])
-        return out
-    except Exception:
-        return set()
+
+def visibility_from_group_ids(granted: "set[str] | frozenset[str]") -> str:
+    """``private`` | ``shared`` | ``workspace`` from an already-read audience
+    set — so a caller that batched the read through
+    :func:`share_group_ids_by_resource` does not have to re-derive the rule.
+    """
+    if not granted:
+        return "private"
+    if EVERYONE_TARGET_ID in granted:
+        return "workspace"
+    return "shared"
 
 
 def visibility_for(resource_type: str, resource_id: str) -> str:
@@ -274,12 +309,7 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     test now, because :func:`current_share_group_ids` has already collapsed
     the two spellings of "everyone" into the sentinel.
     """
-    granted = current_share_group_ids(resource_type, resource_id)
-    if not granted:
-        return "private"
-    if EVERYONE_TARGET_ID in granted:
-        return "workspace"
-    return "shared"
+    return visibility_from_group_ids(current_share_group_ids(resource_type, resource_id))
 
 
 #: Resource types whose sharing widens through an admin approval queue
@@ -292,7 +322,7 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
 _APPROVAL_GATED_TYPES: frozenset[str] = frozenset({ResourceType.AGENT.value})
 
 
-def pending_share_group_ids(resource_type: str, resource_id: str) -> Set[str]:
+def pending_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     """Group ids with an outstanding (undecided) share request on this
     resource — the queued counterpart to :func:`current_share_group_ids`.
 
@@ -317,10 +347,10 @@ def set_shares(
     *,
     resource_type: str,
     resource_id: str,
-    group_ids: List[str],
+    group_ids: list[str],
     actor_id: str,
     is_admin: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Replace the caller-controllable grants on a resource.
 
     ``group_ids`` is the desired end state *within the caller's shareable
@@ -386,7 +416,7 @@ def set_shares(
             # gated type at all.
             gate_approval = False
 
-    queued: Set[str] = set()
+    queued: set[str] = set()
     if gate_approval and to_add:
         for gid in sorted(to_add):
             sr_repo.create(

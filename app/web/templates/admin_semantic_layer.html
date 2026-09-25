@@ -1094,7 +1094,7 @@ function hlWhen(value) {
 
 function hlMutedScopes(mutes) {
   // A finding is "muted" when its own scope, its whole domain, or its whole
-  // source is silenced — the three forms `agnes semantic-model mute` accepts.
+  // source is silenced — the three forms `agnes admin semantic mute` accepts.
   const scopes = new Set();
   for (const m of mutes) if (m.scope) scopes.add(m.scope);
   return scopes;
@@ -1130,6 +1130,33 @@ function hlMutedBadge(muted) {
   const badge = hlEl("span", "sl-badge sl-badge--na", "muted");
   badge.style.marginLeft = "8px";
   return muted ? badge : null;
+}
+
+// A finding that names ONE model (orphaned, invalid) is otherwise a dead
+// end: the admin reads "why is this broken" here but had no door to the
+// model itself, even though `/semantic-layer/{slug}` already renders it —
+// an admin always passes `_can_read_model` there, invalid or not, and an
+// orphaned row's document is unaffected by its source being gone. Built as
+// a node (`createElement`/`href`), never a template string — this tab's own
+// rule, since every value here is admin- or database-supplied. `null` when
+// there is no slug to link (never a link built from `undefined`).
+//
+// `modelId` pins WHICH row: a slug is unique only per (source, source_ref),
+// so a slug-only link resolves to the newest same-slug row the caller can
+// read — not necessarily the one this finding names. The payload carries
+// `model_id` for exactly that reason, so pass it through and let the route
+// resolve that row (`_readable_model_for_link`). Omitted when the finding
+// has no id, which keeps the old slug-only behaviour rather than breaking
+// the link.
+function hlModelLink(slug, modelId) {
+  if (!slug) return null;
+  const link = hlEl("a", null, "Open");
+  link.href =
+    "/semantic-layer/" +
+    encodeURIComponent(slug) +
+    (modelId ? "?model_id=" + encodeURIComponent(modelId) : "");
+  link.style.marginLeft = "8px";
+  return link;
 }
 
 function hlRender(body) {
@@ -1231,6 +1258,8 @@ function hlRender(body) {
   hlSection(container, "Models whose source is gone", orphaned, (li, m) => {
     li.appendChild(hlEl("span", "sl-mono", m.slug || m.model_id));
     li.appendChild(document.createTextNode(` — source_ref ${m.source_ref} no longer exists`));
+    const link = hlModelLink(m.slug, m.model_id);
+    if (link) li.appendChild(link);
   });
 
   // Block 5 of #1707: a table delete (or a rename that landed under a new
@@ -1249,6 +1278,8 @@ function hlRender(body) {
     li.appendChild(hlEl("span", "sl-mono", m.slug || m.model_id));
     const errors = Array.isArray(m.validation_errors) ? m.validation_errors.join("; ") : String(m.validation_errors || "");
     if (errors) li.appendChild(document.createTextNode(": " + errors));
+    const link = hlModelLink(m.slug, m.model_id);
+    if (link) li.appendChild(link);
   });
 
   hlSection(container, "Metrics with no description", missingDesc, (li, m) => {

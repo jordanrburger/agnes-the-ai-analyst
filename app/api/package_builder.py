@@ -31,12 +31,15 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.api.data_packages import (
+    EXAMPLE_QUESTION_MAX_CHARS,
+    EXAMPLE_QUESTIONS_MAX_COUNT,
+)
 from app.api.builder_core import (
     ENGINE_MODEL,
     ENGINE_STUB,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
-    SUGGESTIONS_DESCRIPTION,
     BuilderMessage,
     Slot,
     history_prompt_section,
@@ -60,7 +63,14 @@ router = APIRouter(
 #: Fields a turn may propose. `slug` is absent: it is derived from the name
 #: and the drawer already keeps them in step, so a model writing one directly
 #: could only desynchronise them.
-PATCHABLE = ("name", "description", "tables", "groups")
+PATCHABLE = ("name", "description", "tables", "groups", "example_questions")
+
+#: The caps `POST`/`PUT /api/data-packages` enforce on `example_questions`.
+#: IMPORTED, not restated: a proposal must not arrive in a shape the save would
+#: refuse, and two files holding the same two integers is a rule that drifts the
+#: first time one of them is tuned.
+MAX_QUESTIONS = EXAMPLE_QUESTIONS_MAX_COUNT
+MAX_QUESTION_CHARS = EXAMPLE_QUESTION_MAX_CHARS
 
 MAX_NAME_CHARS = 120
 #: Candidate lists sent to the model, capped so the prompt stays bounded. A
@@ -105,6 +115,7 @@ class PackageDraft(BaseModel):
     description: str = Field(default="", max_length=4000)
     tables: List[str] = Field(default_factory=list)
     groups: List[str] = Field(default_factory=list)
+    example_questions: List[str] = Field(default_factory=list)
 
 
 class PackageTurnRequest(BaseModel):
@@ -127,6 +138,16 @@ plainly if asked to do it for them.
 Be conservative with access. Suggest the narrowest set of groups that matches
 what they asked for, and if they have not said who it is for, ask rather than
 guessing. Widening access is the one mistake here that is expensive to undo.
+
+Once you know which tables it carries, propose `example_questions`. These are
+shown to analysts under the chat composer as the things worth asking of this
+package, and the rule for them is strict: a question may only be suggested if
+it can be answered from these tables alone. Write them as a colleague would
+ask them out loud, name the real columns' subject matter rather than the column
+names, and prefer three you are sure of to eight that sound right. If the
+tables and their descriptions do not tell you enough to write one, say so and
+leave the field out — an empty list is a good answer here, and a question that
+turns out to be unanswerable is worse than no suggestion at all.
 """
 
 
@@ -234,14 +255,25 @@ def _schema(tables: List[Dict[str, Any]], groups: List[Dict[str, Any]]) -> Dict[
                         if groups
                         else {"type": "string"},
                     },
+                    "example_questions": {
+                        "type": "array",
+                        "description": (
+                            "Questions to suggest to analysts under the chat composer. Each one "
+                            "must be answerable from THESE tables alone, phrased the way a "
+                            f"colleague would ask it, at most {MAX_QUESTION_CHARS} characters. "
+                            "Propose few and real rather than many and plausible; omit the field "
+                            "if the tables do not tell you enough to write one."
+                        ),
+                        "items": {"type": "string"},
+                    },
                 },
                 "additionalProperties": False,
             },
-            "suggestions": {
-                "type": "array",
-                "description": SUGGESTIONS_DESCRIPTION,
-                "items": {"type": "string"},
-            },
+            # No `suggestions`. Every builder page stopped rendering the model's
+            # follow-up chips — a chip is a command whose effect cannot be known
+            # before the click — so asking for them spent tokens on three sentences
+            # nothing displays. The response envelope still carries the key (empty),
+            # so no caller breaks.
         },
         "required": ["reply"],
         "additionalProperties": False,
@@ -313,6 +345,26 @@ def _sanitize_patch(raw: Any, *, table_ids: set, group_ids: set) -> Dict[str, An
         out["name"] = raw["name"].strip()[:MAX_NAME_CHARS]
     if isinstance(raw.get("description"), str):
         out["description"] = raw["description"].strip()[:4000]
+    # Questions are free text, so the boundary here is SHAPE rather than
+    # membership: the count and length the save endpoint will accept, blanks
+    # dropped (an empty string would reach the chat landing as a suggestion
+    # row with no words in it) and duplicates collapsed.
+    if isinstance(raw.get("example_questions"), list):
+        seen_q: set = set()
+        questions: List[str] = []
+        for item in raw["example_questions"]:
+            if not isinstance(item, str):
+                continue
+            # Whitespace COLLAPSED, not just trimmed. The drawer joins these
+            # with "\n" into a textarea and re-splits on "\n" to save, so a
+            # proposal of 12 questions each containing one newline arrives as
+            # 24 lines and the admin's Save then fails its own cap with a
+            # number that matches nothing they can see.
+            q = " ".join(item.split())[:MAX_QUESTION_CHARS]
+            if q and q not in seen_q:
+                seen_q.add(q)
+                questions.append(q)
+        out["example_questions"] = questions[:MAX_QUESTIONS]
     for key, allowed in (("tables", table_ids), ("groups", group_ids)):
         value = raw.get(key)
         if not isinstance(value, list):
@@ -365,31 +417,35 @@ def _stub_turn_body(message: str, draft: Dict[str, Any], tables: List[Dict[str, 
             "Tell me who it is for and I will suggest the groups; I do not grant anything myself."
         ),
         "patch": patch,
-        "suggestions": ["It is for the sales team", "Add the invoice tables", "Describe it for an analyst"],
+        "suggestions": [],  # nothing renders these — see builder_core.usable_suggestions
     }
 
 
-def _llm_turn(prompt: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+def _llm_turn(
+    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+) -> Dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from app.instance_config import load_instance_config
     from connectors.llm import create_extractor_from_env_or_config
+    from src.observability.llm_context import llm_context
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
     extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
-    return extractor.extract_json(
-        prompt=prompt,
-        max_tokens=2000,
-        json_schema=schema,
-        schema_name="package_builder_turn",
-        system=SYSTEM,
-    )
+    with llm_context(workload="builder", purpose="package_builder_turn", user_id=user_id, subject_id=subject_id):
+        return extractor.extract_json(
+            prompt=prompt,
+            max_tokens=2000,
+            json_schema=schema,
+            schema_name="package_builder_turn",
+            system=SYSTEM,
+        )
 
 
 @router.post("/builder/turn")
-async def package_builder_turn(payload: PackageTurnRequest):
+async def package_builder_turn(payload: PackageTurnRequest, user: dict = Depends(require_admin)):
     """Run one turn of the data-package builder. Proposes; never writes.
 
     Returns ``{reply, patch, suggestions}``. Nothing here creates a package
@@ -411,10 +467,14 @@ async def package_builder_turn(payload: PackageTurnRequest):
         result: Dict[str, Any] = _stub_turn(message, draft, tables)
     else:
         try:
+            # No subject_id: a data-package draft has no row until the admin
+            # presses Create — there is nothing yet to attribute this turn's
+            # calls to.
             result = await asyncio.to_thread(
                 _llm_turn,
                 _prompt(message=message, history=payload.history, draft=draft, tables=tables, groups=groups),
                 _schema(tables, groups),
+                user_id=user["id"],
             )
         except ValueError as e:
             logger.warning("package builder: no LLM configured: %s", e)

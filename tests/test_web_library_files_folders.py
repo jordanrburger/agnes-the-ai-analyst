@@ -141,8 +141,13 @@ def test_group_headers_are_sticky_and_replace_one_another(seeded_app):
     _folder(seeded_app, "Sticky Deck", tok)
 
     text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-    assert ".lib-band { position: sticky; top: 0;" in text
-    assert "position: sticky; top: var(--lib-bandh);" in text
+    # `top` is the page's top-chrome height: 0px under the column rail (what
+    # this test renders), the bar's height under `nav_style: topbar` — one
+    # variable, so the band never pins under a bar (Devin Review on #2524).
+    assert ".lib-band { position: sticky; top: var(--app-header-height, 0px);" in text
+    # Column header lands exactly under its band: the band's own offset (the
+    # top-chrome height) plus the band's height.
+    assert "position: sticky; top: calc(var(--app-header-height, 0px) + var(--lib-bandh));" in text
     assert "--lib-bandh: 40px;" in text
     assert "height: var(--lib-bandh);" in text
     # Sticky dies inside a scroll container: the primitive's `overflow: hidden`
@@ -211,7 +216,10 @@ def test_grid_view_keeps_the_sticky_header_and_veils_it(seeded_app):
     css = text.split("</style>")[0]
     grid_on = ":has(> .fbar-grid:not([hidden]))"
     # ONE sticky rule, both views — grid never unpins the band.
-    assert ".lib-band { position: sticky; top: 0;" in text
+    # `top` is the page's top-chrome height: 0px under the column rail (what
+    # this test renders), the bar's height under `nav_style: topbar` — one
+    # variable, so the band never pins under a bar (Devin Review on #2524).
+    assert ".lib-band { position: sticky; top: var(--app-header-height, 0px);" in text
     # Nothing unpins the BAND. (The blanket ban this used to be also caught the
     # narrow-viewport rule that unpins the column HEADER, which is a different
     # element solving a different problem: below the shell's breakpoint the

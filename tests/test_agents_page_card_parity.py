@@ -1,0 +1,146 @@
+"""The `agents.html` list card, rendered from `card`, matches what it
+rendered before this task's switch-over — with the ONE deliberate fix
+(review Important 1): a shared **default** agent keeps its owner label.
+
+`tests/fixtures/agents_page/before.json` was recorded (via `render_fixture.py`,
+run from a temporary worktree at commit `676b375ef`) by executing the REAL
+pre-switch-over `agentCard`/`agentCounts`/`statusPill`/`ownedByHtml` — pulled
+verbatim from that commit's `agents.html`/`builder_shell.js` and run under
+node — against the fixed row set in `agent_rows.py`. This test extracts the
+CURRENT versions of the same functions (plus `cardOf`/`trailingControlHtml`,
+new in this task), attaches each row's `card` via
+`app.agents_model.build_agent_card` exactly as `_serialize` now does, and
+renders them the SAME way. Asserting on source text (as
+`tests/test_agents_page_governance.py` and
+`tests/test_agents_index_ready_vs_draft.py` do for OTHER properties) would
+prove the code mentions the right field name, not that a real JS engine
+renders the same page — this is the review's Important 3 fix.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE = ROOT / "app" / "web" / "templates" / "agents.html"
+BUILDER_SHELL = ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js"
+FIXTURE_DIR = ROOT / "tests" / "fixtures" / "agents_page"
+
+sys.path.insert(0, str(FIXTURE_DIR))
+from agent_rows import ROWS
+from js_extract import extract_function, extract_var
+
+from app.agents_model import build_agent_card
+from app.auth_context import CREDENTIAL_SESSION, AuthContext
+
+
+def _auth(uid: str = "caller1") -> AuthContext:
+    return AuthContext(
+        user={"id": uid},
+        account_id=uid,
+        email="caller@example.com",
+        credential=CREDENTIAL_SESSION,
+        is_admin=False,
+        admin_elevated=False,
+        features={},
+    )
+
+
+def _rows_with_card() -> list[dict]:
+    """`ROWS`, each carrying a `card` exactly as `_serialize` attaches one —
+    computed from `mine`/`owner_user_id`/`is_default`/etc. `_ownership`
+    keys its ownership check on `mine` (mirroring `_serialize`'s own
+    `owner_user_id == uid` derivation), so the caller's uid only needs to
+    match rows the fixture marks `mine: True`."""
+    out = []
+    for row in ROWS:
+        uid = "caller1" if row.get("mine") else "someone-else"
+        out.append({**row, "card": build_agent_card(row, _auth(uid))})
+    return out
+
+
+@pytest.fixture(scope="module")
+def rendered() -> dict:
+    template_src = TEMPLATE.read_text(encoding="utf-8")
+    builder_shell_src = BUILDER_SHELL.read_text(encoding="utf-8")
+
+    harness = "\n".join(
+        [
+            extract_function(builder_shell_src, "esc"),
+            extract_var(template_src, "SURFACE_DEFS"),
+            extract_var(template_src, "AVA_SVG"),
+            extract_function(template_src, "cardOf"),
+            extract_function(template_src, "plannedSurfaces"),
+            extract_function(template_src, "agentCounts"),
+            extract_function(template_src, "statusPill"),
+            extract_function(template_src, "ownedByHtml"),
+            extract_function(template_src, "trailingControlHtml"),
+            extract_function(template_src, "agentCard"),
+            "",
+            "const rows = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));",
+            "const out = {};",
+            "for (const row of rows) {",
+            "  out[row.id] = {",
+            "    agentCard: agentCard(row),",
+            "    agentCounts: agentCounts(row),",
+            "    statusPill: statusPill(row),",
+            "    ownedByHtml: ownedByHtml(row),",
+            "    readyBand: cardOf(row).status === 'ready' ? 'ready' : 'drafts',",
+            "  };",
+            "}",
+            "process.stdout.write(JSON.stringify(out, null, 2));",
+        ]
+    )
+
+    tmp_harness = FIXTURE_DIR / "_after_harness.js"
+    tmp_rows = FIXTURE_DIR / "_after_rows.json"
+    tmp_harness.write_text(harness, encoding="utf-8")
+    tmp_rows.write_text(json.dumps(_rows_with_card()), encoding="utf-8")
+    try:
+        result = subprocess.run(
+            ["node", str(tmp_harness), str(tmp_rows)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    finally:
+        os.remove(tmp_harness)
+        os.remove(tmp_rows)
+    return json.loads(result.stdout)
+
+
+@pytest.fixture(scope="module")
+def before() -> dict:
+    with open(FIXTURE_DIR / "before.json", encoding="utf-8") as f:
+        return json.load(f)
+
+
+@pytest.mark.parametrize("row_id", [r["id"] for r in ROWS])
+def test_the_switched_functions_render_the_same_html_as_before_the_card(rendered, before, row_id):
+    """Every row renders IDENTICALLY to the pre-switch-over capture —
+    including a6, the shared-default-agent regression case (Important 1):
+    `before.json` was captured from the OLD, correct-by-accident code
+    (ownership checked before `is_default`), so matching it here proves
+    the NEW card-driven code reproduces "Owned by Dana" rather than
+    regressing to "Default"."""
+    assert rendered[row_id] == before[row_id]
+
+
+def test_the_shared_default_agent_case_is_exercised_and_says_owned_by_dana(before):
+    """Guard the guard: if `agent_rows.py` ever drops the a6 scenario, the
+    parametrized test above would silently stop covering Important 1."""
+    assert before["a6"]["ownedByHtml"] == (
+        '<span class="ag-card-locked" title="Shared with you — only the owner can edit or delete it">'
+        "Owned by Dana</span>"
+    )
+    assert "Owned by Dana" in before["a6"]["agentCard"]
+    # a6's NAME is legitimately "Default" (`<h3>Default</h3>`) — it's the
+    # trailing "Every chat is attributed to this agent" locked tag that must
+    # be ABSENT for a row that isn't the caller's own.
+    assert "Every chat is attributed to this agent" not in before["a6"]["agentCard"]

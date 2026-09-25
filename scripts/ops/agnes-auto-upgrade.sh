@@ -93,6 +93,21 @@ AGNES_IMAGE_REPO="$(_env_get AGNES_IMAGE_REPO)"
 # startup-script.sh.tpl from the module's `extraction_worker_replicas`.
 # Default 1 when unset (an older release's .env, or the lane disabled).
 EXTRACTION_WORKER_REPLICAS="$(_env_get AGNES_EXTRACTION_WORKER_REPLICAS)"
+
+# Upper bound on how long the sync-defer guard below may hold a pending
+# upgrade back. Unset (the default) keeps the original behavior: defer for
+# as long as a sync or data-refresh keeps running. A busy instance whose
+# refresh schedule overlaps most ticks can starve a deploy indefinitely
+# that way — measured 19 minutes of consecutive deferrals on a dev box —
+# so an operator can cap it here. `0` never defers at all (the right value
+# for a dev instance, where losing an in-flight refresh costs nothing and
+# the scheduler re-runs it anyway); a positive value recreates once the
+# pending drift has waited that many seconds. Non-numeric input is treated
+# as unset, so a typo degrades to the safe, unbounded behavior.
+UPGRADE_MAX_DEFER_SECONDS="$(_env_get AGNES_UPGRADE_MAX_DEFER_SECONDS)"
+case "$UPGRADE_MAX_DEFER_SECONDS" in
+    ""|*[!0-9]*) UPGRADE_MAX_DEFER_SECONDS="" ;;
+esac
 export AGNES_TAG STATE_DIR COMPOSE_FILE SCHEDULER_API_TOKEN COMPOSE_PROFILES AGNES_IMAGE_REPO
 
 STATE_DIR="${STATE_DIR:-/data/state}"
@@ -463,6 +478,33 @@ else
   rm -f /usr/local/bin/agnes-auto-upgrade.sh.new
 fi
 
+# The sibling timer's script, same problem and same remedy. The rotator runs
+# from /usr/local/bin/agnes-tls-rotate.sh, which only the BOOT script ever
+# installs — so a fix to it waited for a reboot while every compose overlay
+# and the shared resolver landed within five minutes. That asymmetry is what
+# scripts/ops/agnes-compose-file.sh's own header calls out as the thing to
+# avoid, and it is load-bearing here: the rotator recreates the stack, so a
+# stale copy keeps recreating it from a stale overlay chain.
+# Deliberately NOT in CONFIG_FILES — those are hashed as container config and
+# a host-script change must not trigger a container recreate. Atomic .new +
+# mv exactly as above; the daily timer picks up the new inode on its next
+# fire, and any failure leaves the installed script untouched.
+if [ -n "$EXTRACT_CID" ] && \
+   docker cp "$EXTRACT_CID:/opt/agnes-host/agnes-tls-rotate.sh" \
+     /usr/local/bin/agnes-tls-rotate.sh.new >/dev/null 2>&1; then
+  if ! cmp -s /usr/local/bin/agnes-tls-rotate.sh.new \
+                /usr/local/bin/agnes-tls-rotate.sh; then
+    chmod +x /usr/local/bin/agnes-tls-rotate.sh.new
+    mv -f /usr/local/bin/agnes-tls-rotate.sh.new \
+          /usr/local/bin/agnes-tls-rotate.sh
+    logger -t agnes-auto-upgrade "replaced /usr/local/bin/agnes-tls-rotate.sh"
+  else
+    rm -f /usr/local/bin/agnes-tls-rotate.sh.new
+  fi
+else
+  rm -f /usr/local/bin/agnes-tls-rotate.sh.new
+fi
+
 # Source the single shared resolver (scripts/ops/agnes-compose-file.sh —
 # just refreshed above as part of CONFIG_FILES) here, AFTER the artifact
 # refresh so a Caddyfile or gcp-logging overlay that just landed THIS tick
@@ -564,10 +606,26 @@ esac
 # here would stop the sandbox runner on the next tick and 503 every chat
 # session on a VM whose chat was fine a moment earlier.
 [ "$CHAT_PROVIDER" = "docker" ] && APPS_PROFILE_WANTED=1
+# Third consumer: the kai-agent engine's local Docker sandbox backend. Its
+# E2B-compatible gateway lives in the same sidecar, and the startup script
+# writes the gateway key into .env only for that backend — so the key's
+# presence is the enablement signal, exactly like AGNES_DATA_APPS_ENABLED.
+[ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && APPS_PROFILE_WANTED=1
 # Guard the append: COMPOSE_PROFILES in .env is already folded into flags
 # above, so a VM carrying `apps` there would otherwise get it twice.
 if [ "$APPS_PROFILE_WANTED" = "1" ] && [[ " ${PROFILE_ARGS[*]-} " != *" apps "* ]]; then
     PROFILE_ARGS+=( --profile apps )
+fi
+
+# Chat egress proxy: same flag-not-COMPOSE_PROFILES rule, derived from the
+# configured mode through the shared gate (sourced above) so this tick can
+# never disagree with the boot script — or with the app, which reads its
+# ChatConfig from the same instance.yaml. Without the profile every `docker
+# compose up -d` below simply ignores the sidecar, which is how an exited
+# proxy stayed down and unnoticed while sandboxes lost all egress (#1250).
+if agnes_chat_egress_allowlist_active "$STATE_DIR" \
+    && [[ " ${PROFILE_ARGS[*]-} " != *" chat-docker-egress "* ]]; then
+    PROFILE_ARGS+=( --profile chat-docker-egress )
 fi
 
 # --scale extraction-worker=N (TCRD-296 gap #76): threaded through every
@@ -624,6 +682,29 @@ if [ -n "$DATA_APPS_RUNTIME_IMAGE" ]; then
     esac
 fi
 
+# Same for the kai sandbox image (the engine's docker sandbox backend): not a
+# compose service either, so the pull above never sees it. The startup script
+# pre-pulls it at boot; pulling here too means a host whose boot-time pull
+# failed catches up on the next tick instead of on the first chat (inline,
+# inside the gateway's Docker call), and a KAI_SANDBOX_IMAGE bump that reached
+# .env lands without waiting for the first chat either. Gated on the gateway
+# key like the `apps` profile above; same best-effort posture.
+KAI_SANDBOX_IMAGE="$(_env_get KAI_SANDBOX_IMAGE)"
+if [ -n "$KAI_SANDBOX_IMAGE" ] && [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ]; then
+    docker pull "$KAI_SANDBOX_IMAGE" >/dev/null 2>&1 \
+      || logger -t agnes-auto-upgrade "WARN: could not pre-pull kai sandbox image $KAI_SANDBOX_IMAGE"
+fi
+
+# Keep the kai sandbox bridge cut off from the cloud metadata server. The
+# startup script installs the DOCKER-USER rule at boot; the rule is bound to
+# the network's subnet, so a network recreated since (prune + compose up)
+# would sit unprotected until the next boot — re-applying the idempotent
+# helper here closes that window within one tick. Same gate as the pull.
+if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/agnes-metadata-harden.sh ]; then
+    /opt/agnes/scripts/ops/agnes-metadata-harden.sh agnes-kai-sandbox "kai sandbox" >/dev/null 2>&1 \
+      || logger -t agnes-auto-upgrade "WARN: kai-sandbox metadata hardening helper failed"
+fi
+
 # Retry the optional kai-agent engine on EVERY tick it is found down, not
 # only when drift is detected: an engine that failed at boot (bad image,
 # failed migrate) would otherwise stay down until something unrelated about
@@ -640,6 +721,22 @@ if [[ ":$COMPOSE_FILE:" == *":docker-compose.kai-agent.yml:"* ]]; then
     if [ -z "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q --status running kai-agent 2>/dev/null)" ]; then
         docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d kai-agent >/dev/null 2>&1 \
             || logger -t agnes-auto-upgrade "WARN: kai-agent engine sidecar failed to start; retrying next tick"
+    fi
+fi
+
+# The egress proxy gets the same every-tick down-retry, for a sharper reason:
+# in allowlist mode it is the sandboxes' only route out, so every session runs
+# with no egress while it is down (fail-closed, but broken), and the app only
+# re-evaluates its own boot gate on a restart. `restart: unless-stopped` does
+# not rescue a process that exited on a config error rather than crashing, and
+# the drift-gated recreate below never fires on a quiet box — which together
+# are exactly how one container sat Exited for five days (#1250). Gated on the
+# profile being active so a non-allowlist VM never names a service its
+# resolved compose config does not define.
+if [[ " ${PROFILE_ARGS[*]-} " == *" chat-docker-egress "* ]]; then
+    if [ -z "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q --status running egress-proxy 2>/dev/null)" ]; then
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d egress-proxy >/dev/null 2>&1 \
+            || logger -t agnes-auto-upgrade "WARN: egress-proxy sidecar failed to start; chat sandboxes have no egress until it does — retrying next tick"
     fi
 fi
 
@@ -833,6 +930,9 @@ fi
 # != marker. Lazily initialized so the first tick after this script lands
 # on a VM records the status quo instead of forcing a spurious recreate.
 CONFIG_MARKER=/opt/agnes/.agnes-config-applied
+# First-deferred-tick timestamp for the drift now pending (see the defer
+# guard below). Absent = nothing has been deferred since the last recreate.
+DEFER_MARKER=/opt/agnes/.agnes-upgrade-deferred-since
 if [ ! -f "$CONFIG_MARKER" ]; then
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
 fi
@@ -858,10 +958,32 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # sync_or_refresh_busy above): an unreachable app, an older release
     # without one of the endpoints, or a missing SCHEDULER_API_TOKEN
     # proceed with the upgrade rather than wedge on the previous version.
+    #
+    # AGNES_UPGRADE_MAX_DEFER_SECONDS bounds that wait (see the read near
+    # the top). The clock starts at the FIRST deferred tick for the current
+    # pending drift — recorded in DEFER_MARKER, cleared on every successful
+    # recreate — so the cap measures how long this specific upgrade has been
+    # held back, not how long the box has been up.
     if sync_or_refresh_busy; then
-        echo "$(date): sync/refresh in flight (${DEFER_REASON[*]}; pending: ${REASON[*]}) — deferring recreate to next tick"
-        logger -t agnes-auto-upgrade "deferred recreate: sync/refresh in flight (${DEFER_REASON[*]})"
-        exit 0
+        if [ "$UPGRADE_MAX_DEFER_SECONDS" = "0" ]; then
+            echo "$(date): sync/refresh in flight (${DEFER_REASON[*]}) but AGNES_UPGRADE_MAX_DEFER_SECONDS=0 — recreating anyway"
+            logger -t agnes-auto-upgrade "defer disabled (AGNES_UPGRADE_MAX_DEFER_SECONDS=0): recreating despite ${DEFER_REASON[*]}"
+        else
+            NOW_EPOCH=$(date +%s)
+            DEFER_SINCE=$(cat "$DEFER_MARKER" 2>/dev/null || true)
+            case "$DEFER_SINCE" in
+                ""|*[!0-9]*) DEFER_SINCE="$NOW_EPOCH"; printf '%s\n' "$NOW_EPOCH" > "$DEFER_MARKER" ;;
+            esac
+            DEFER_WAITED=$((NOW_EPOCH - DEFER_SINCE))
+            if [ -n "$UPGRADE_MAX_DEFER_SECONDS" ] && [ "$DEFER_WAITED" -ge "$UPGRADE_MAX_DEFER_SECONDS" ]; then
+                echo "$(date): sync/refresh in flight (${DEFER_REASON[*]}) but pending ${REASON[*]} has waited ${DEFER_WAITED}s (cap ${UPGRADE_MAX_DEFER_SECONDS}s) — recreating anyway"
+                logger -t agnes-auto-upgrade "defer cap reached after ${DEFER_WAITED}s: recreating despite ${DEFER_REASON[*]}"
+            else
+                echo "$(date): sync/refresh in flight (${DEFER_REASON[*]}; pending: ${REASON[*]}) — deferring recreate to next tick"
+                logger -t agnes-auto-upgrade "deferred recreate: sync/refresh in flight (${DEFER_REASON[*]})"
+                exit 0
+            fi
+        fi
     fi
 
     echo "$(date): change detected (${REASON[*]}) — recreating containers"
@@ -956,8 +1078,20 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # Record the config hash that is now in effect — config drift is
     # declared against this marker on subsequent ticks.
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
+    # This drift is applied — the next deferral starts its own clock.
+    rm -f "$DEFER_MARKER"
     # (The image this recreate just superseded is collected by the GC at the
     # top of the next tick — 5 minutes, versus never on a box that stops
     # drifting. See the prune block above the pull.)
+else
+    # No pending drift on this tick, so any deferral clock belongs to a drift
+    # that is gone — a stable tag rolled back onto the running image, or a
+    # config file reverted to the applied hash. DEFER_MARKER timestamps the
+    # first deferred tick FOR ONE pending drift; left behind, the NEXT,
+    # unrelated drift would inherit this one's start time and could blow
+    # through the cap on its very first tick, interrupting a sync it should
+    # have deferred. Clearing it here is the only other way out besides a
+    # successful recreate.
+    rm -f "$DEFER_MARKER"
 fi
 

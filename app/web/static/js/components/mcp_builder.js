@@ -41,7 +41,22 @@
   ];
 
   var mount = null, draft = null, groups = null, groupsErr = false;
-  var conv = [], convBusy = false, convErr = null, convDraft = '', convChips = [];
+  var conv = [], convBusy = false, convErr = null, convDraft = '';
+  /* STARTERS. This builder used to show the model's follow-up suggestions
+     instead — "It needs a bearer token", against a source already half
+     registered — and fire the turn on click. A chip is a command whose effect
+     cannot be known until after the click, so the follow-ups are gone; these
+     are page-authored examples of what to CONNECT, shown only before the
+     admin has said anything, and clicking one fills the box rather than
+     sending it. Same rule on every builder — see skills.html. */
+  var STARTERS = [
+    'A Jira server over HTTPS with a bearer token',
+    'Our internal docs server, read-only',
+    'A command-line server the data team runs locally'
+  ];
+  function startersApply() {
+    return !editing && !conv.some(function (m) { return m.role === 'user'; });
+  }
   var convEngine = null, opened = false;
   var convPatchNote = null;    // what the last reply wrote, and what it left alone
   var llmUnavailable = false;  // latched when a turn says this instance has no model
@@ -208,7 +223,7 @@
     var opening = !text && !conv.length;
     if (!text && !opening) return;
     if (!opening) conv = conv.concat([{ role: 'user', text: text }]);
-    convBusy = true; convErr = null; convDraft = ''; convChips = [];
+    convBusy = true; convErr = null; convDraft = '';
     /* The panel as it stood when this turn was dispatched: a field the admin
        edits while it is in flight belongs to them, not to the reply. */
     var sentDraft = JSON.parse(JSON.stringify(draft));
@@ -233,9 +248,6 @@
     }).then(function (body) {
       conv = BuilderShell.trimHistory(
         conv.concat([{ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') }]));
-      // An opening turn's suggestions are invented — the author has said
-      // nothing for them to be grounded in.
-      convChips = (!opening && body.suggestions && body.suggestions.length) ? body.suggestions : [];
       convEngine = body.engine || null;
       /* Applying a patch used to be a blind merge followed by a full repaint,
          so a reply landing while the author typed took their caret and, if it
@@ -257,6 +269,9 @@
     }).catch(function (e) {
       if (e.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = e.message || 'The assistant could not answer.';
+      /* The author's own doing, not a failure to report back at them — the
+         composer coming alive with their work in it says everything. */
+      if (e.kind === 'stopped') convErr = null;
       // Hand the message back — it was cleared optimistically and, on a
       // failure, existed nowhere the author could retrieve it.
       if (text) {
@@ -288,15 +303,50 @@
      so a source that lists no apps never sees it. */
   var appsPanel = null;
 
+  /* The registry id a lister is read through, or '' when it has no row that a
+     read can go through.
+
+     A tool THIS builder registers carries `<source>__<name>` — `registerTool`
+     supplies it. Editing a source registered another way is different: the id
+     is whatever its registrar chose (the `agnes admin mcp` CLI writes
+     `<source>.<exposed name>`, the API mints one when none is given), so an
+     edit reads it off the row `openEdit` loaded. Rebuilding it from the name
+     answered `mcp_tool_not_found` for every such source, on a button labelled
+     "Read the app list".
+
+     '' is also the answer for a tool that has no row YET — one the edit is only
+     adding, or one switched on in Tools after Register, since the Tools section
+     stays editable and `draft.enabled` no longer says what Save registered —
+     and for a row that is disabled, which the materialize step skips (the read
+     would report an upstream with no apps). */
+  function listerToolId(name) {
+    if (editing) {
+      var row = editing.tools.filter(function (t) { return t.name === name; })[0];
+      return row && row.enabled ? row.tool_id : '';
+    }
+    return savedId && registeredNames[name] ? builderToolId(savedId, name) : '';
+  }
+
+  /* The registry id THIS builder gives a tool it registers. Defined once because
+     `registerTool` sends it and a create page's apps section reads through it. */
+  function builderToolId(sourceId, name) { return sourceId + '__' + name; }
+
   function listerTools() {
-    // Turned off in the Tools section means no tool row is registered, so
-    // there is nothing to materialize and nothing to catalogue.
+    // A tool switched off in the Tools section is the admin's choice not to
+    // use it, so it is not offered as the lister either.
     var on = (draft.tools || []).filter(function (t) {
       return draft.enabled[t.name] !== false;
     });
     // Ranked best-first, and a tool that writes is not in the list at all —
     // the panel owns that judgement so both hosts make the same one (#2154).
-    return window.LinkedAppsPanel.listerCandidates(on);
+    var found = window.LinkedAppsPanel.listerCandidates(on);
+    /* Once the source exists, only a lister with a row to read through is
+       offered; offering the section for one that has none would fail on the
+       first click. Before Register nothing is registered and the section shows
+       its "register first" prompt instead. */
+    return (editing || savedId)
+      ? found.filter(function (c) { return listerToolId(c.name); })
+      : found;
   }
   function hasLister() { return DATA_APPS_ENABLED && listerTools().length > 0; }
 
@@ -314,16 +364,17 @@
         },
       });
     }
-    // The lister's registry id is the one `registerTool` sent when it created
-    // the row (the builder supplies it rather than letting the server mint a
-    // uuid), so it is known here without a round trip.
-    var listers = listerTools();
-    var lister = listers[0];
-    if (savedId && lister && appsPanel.sourceId() !== savedId) {
-      appsPanel.setSource(savedId, savedId + '__' + lister.name,
-        listers.map(function (c) {
-          return { name: c.name, tool_id: savedId + '__' + c.name };
-        }));
+    /* Known here without a round trip: the id `registerTool` sent for a tool
+       this builder created, the loaded row's own id for an edit. Stated on
+       every call rather than once, because the Tools toggles and a fresh
+       connection check change which listers are eligible after the panel was
+       pointed — and a lister the admin switched off must not stay the one that
+       Read goes through. The panel keeps its tool, and what it read, while the
+       tool is still offered. */
+    if (savedId) {
+      appsPanel.sync(savedId, listerTools().map(function (c) {
+        return { name: c.name, tool_id: listerToolId(c.name) };
+      }));
     }
     return appsPanel;
   }
@@ -406,6 +457,11 @@
      retry above unreachable even once the row was correct. */
 
   var savedId = null;
+  /* The tool names that have a registry row because Save POSTed them on this
+     page, recorded one by one as each registration succeeds. On a create page
+     they are the only listers the apps section can read through once the source
+     exists. */
+  var registeredNames = {};
   /* True once the row exists. The builder used to leave the page the instant
      it did; it now stays when there are apps to catalogue, because that work
      needs the registered source and used to be a second builder. */
@@ -457,7 +513,7 @@
      not ask for; the source's own page still offers it. */
   function registerTool(sourceId, tool) {
     return postJson(TOOLS_API, {
-      tool_id: sourceId + '__' + tool.name,
+      tool_id: builderToolId(sourceId, tool.name),
       source_id: sourceId,
       original_name: tool.name,
       exposed_name: tool.name,
@@ -611,10 +667,18 @@
         // tools has been given nothing.
         var wanted = enabledTools();
         if (!wanted.length) return null;
+        /* Every registration is waited for before a failure is reported. Promise.all
+           rejects on the first one, and the others keep running: a success that
+           landed after the failure repaint would not be drawn until something else
+           repainted, leaving a lister that has a row hidden. So each outcome is
+           captured, and the first failure is thrown once they have all settled. */
         return Promise.all(wanted.map(function (t) {
-          return registerTool(savedId, t);
-        })).catch(function (e) {
-          throw new Error('Registered, but adding the tools failed: ' + e.message);
+          return registerTool(savedId, t)
+            .then(function () { registeredNames[t.name] = true; return null; })
+            .catch(function (e) { return e || new Error('unknown error'); });
+        })).then(function (outcomes) {
+          var failure = outcomes.filter(Boolean)[0];
+          if (failure) throw new Error('Registered, but adding the tools failed: ' + failure.message);
         });
       })
       .then(function () {
@@ -655,7 +719,9 @@
   }
 
   function done() {
-    if (saving) return;
+    // Not while the apps panel is reading or saving a mapping: its rows are the
+    // previous read's and a save can re-key them. `publish()` refuses too.
+    if (saving || panel().state().busy) return;
     var leave = function () {
       window.location.href = '/admin/mcp-sources/' + encodeURIComponent(savedId);
     };
@@ -1083,7 +1149,7 @@
       (hasLister() ? sec({
         key: 'apps', no: 5, title: 'Apps this server lists', note: 'what it can publish',
         collapsed: !!collapsed.apps,
-        sub: 'This server exposes a tool that lists apps hosted elsewhere. Agnes can catalogue them and ' +
+        sub: 'This server exposes a tool that lists apps hosted elsewhere. Agnes can catalog them and ' +
              'publish them into the Library for the groups you granted above. You can also come back to ' +
              'this later from Publish apps, without reopening the connection.',
         summary: panel().summary(),
@@ -1144,7 +1210,11 @@
         placeholder: llmUnavailable
           ? 'No AI is configured here — fill the configuration on the right by hand.'
           : (editing ? 'Tell me what should change…' : 'Tell me what you are connecting…'),
-        chips: convBusy || llmUnavailable ? [] : convChips,
+        chips: (convBusy || llmUnavailable || !startersApply()) ? [] : STARTERS,
+        prefillChips: true,
+        /* While a turn runs, Send becomes Stop. Every builder routes through
+           BuilderShell.turn, so every one of them can be got out of. */
+        stoppable: true,
       });
   }
 
@@ -1170,7 +1240,7 @@
             (saving ? 'Saving…' : 'Save changes') + '</button>'
           : registered
           ? '<button type="button" class="cc-btn cc-btn--primary" id="mcp-done"' +
-            (saving ? ' disabled' : '') + '>' + (saving ? 'Sharing…' : 'Done') + '</button>'
+            (saving || panel().state().busy ? ' disabled' : '') + '>' + (saving ? 'Sharing…' : 'Done') + '</button>'
           : '<button type="button" class="cc-btn cc-btn--primary" id="mcp-save"' +
             (canSave() && !saving ? '' : ' disabled title="' + esc(saveBlocker() || 'Saving…') + '"') + '>' +
             (saving ? 'Registering…' : esc(registerLabel())) + '</button>',
@@ -1198,7 +1268,7 @@
     document.addEventListener('click', function (e) {
       var t = e.target.closest('[data-mcp-seg],[data-mcp-field],[data-mcp-check],[data-mcp-tool],' +
         '[data-mcp-openpick],[data-mcp-pick],[data-mcp-unpick],[data-ag-pick-close],' +
-        '[data-ag-toggle-sec],[data-ag-send],[data-ag-chip],[data-ag-back],#mcp-save,#mcp-done,' +
+        '[data-ag-toggle-sec],[data-ag-send],[data-ag-stop],[data-ag-chip],[data-ag-back],#mcp-save,#mcp-done,' +
         window.LinkedAppsPanel.SELECTOR);
       if (!t) {
         if (pickerOpen && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) closePicker();
@@ -1239,7 +1309,11 @@
         var text = box ? box.value.trim() : '';
         if (text) sendTurn(text);
       }
-      else if (t.hasAttribute('data-ag-chip')) { sendTurn(t.getAttribute('data-ag-chip')); }
+      else if (t.hasAttribute('data-ag-stop')) { BuilderShell.abortTurn(); }
+      else if (t.hasAttribute('data-ag-chip')) {
+        /* Pre-fills, never sends — same as every other builder. */
+        convDraft = BuilderShell.prefillComposer(mount, 'create', t.getAttribute('data-ag-chip'));
+      }
       else if (t.hasAttribute('data-ag-back')) { window.location.href = '/library'; }
       else if (panel().handle(t)) { /* the apps panel owns its own targets */ }
       else if (t.id === 'mcp-save') { save(); }

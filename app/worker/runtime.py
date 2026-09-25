@@ -143,8 +143,8 @@ import os
 import socket
 import time
 
-from app.job_correlation import bind_request_id, unbind_request_id
 from app.api.health_probes import to_thread_drain_on_cancel
+from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
 from app.worker import wakeup
 from app.worker.kinds import dispatch_job
@@ -411,6 +411,42 @@ def _notify_agent_response_webhooks(job: dict, status: str) -> None:
         enqueue_job_event_webhooks(agent_id=agent_id, job_id=job["id"], status=status)
     except Exception:
         logger.warning("worker: agent_response webhook notify failed for job %s (non-fatal)", job["id"], exc_info=True)
+    # A run started by a reader's artifact watch also relays its answer to
+    # the watch channel's surface (in-app, Telegram, Slack). Same terminal
+    # seam, same best-effort contract — `enqueue_relay` never raises and is a
+    # no-op for every run a watch did not start.
+    from app.artifacts.watch_delivery import enqueue_relay
+
+    enqueue_relay(job, status)
+
+
+#: Re-exported so existing importers (and tests) keep one name to reach.
+#: The implementation lives in `app/chat/agent_run_close.py` because the
+#: DISPATCH paths need the same logic — see that module's docstring for the
+#: enqueue/bind race it also closes.
+from app.chat.agent_run_close import RUN_STATUS_FOR_JOB_STATUS as _RUN_STATUS_FOR_JOB_STATUS
+from app.chat.agent_run_close import close_agent_run_for_job as _close_agent_run_for_job
+from app.chat.agent_run_close import parse_schema_validation_error as _parse_schema_validation_error
+
+__all__ = ["_RUN_STATUS_FOR_JOB_STATUS", "_close_agent_run_for_job", "_parse_schema_validation_error"]
+
+
+def _mark_agent_run_running(job: dict) -> None:
+    """Move a just-claimed `agent_response` job's run to `running`.
+
+    Without this the advertised `running` status could never occur for a
+    scheduled or background run: it would read `queued` for its entire
+    execution and then jump straight to a terminal status. Best-effort like
+    every other run write — bookkeeping must not break the job.
+    """
+    if job.get("kind") != "agent_response":
+        return
+    try:
+        from src.repositories import agent_runs_repo
+
+        agent_runs_repo().mark_running_by_job_id(job["id"])
+    except Exception:
+        logger.warning("worker: could not mark agent_runs row running for job %s", job.get("id"), exc_info=True)
 
 
 #: Job kinds that open an ``extraction_runs`` row (``connectors.sharepoint.
@@ -652,7 +688,14 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
     # heartbeat task and the handler thread to see it. No-op (returns
     # `None`) when the payload has no (or a malformed) `_enqueued_by_request`
     # — never raises, so a missing/malformed key can't break job execution.
+    # The run this job carries is live from here on — see
+    # `_mark_agent_run_running`. Placed with the other per-claim setup, so
+    # every path that reaches a handler has already advertised it.
+    _mark_agent_run_running(job)
     rid_token = bind_request_id(job.get("payload_json"))
+    from src.observability.llm_context import bind_llm_context, unbind_llm_context
+
+    llm_token = bind_llm_context(job_id=str(job.get("id") or "") or None)
     try:
         hb_task = asyncio.create_task(
             _heartbeat_loop(job["id"], worker_id, lease_token, kind.lease_seconds),
@@ -734,6 +777,7 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
                 # a *retrying* kind's attempts are actually exhausted — see
                 # `JobsRepository.fail`'s docstring.
                 _notify_agent_response_webhooks(job, "failed")
+                _close_agent_run_for_job(job, "failed", error=str(exc))
                 # Same `finalized` gate as the webhook notify above: only a
                 # job that ACTUALLY reached `'failed'` (not a requeue, not a
                 # stale-lease no-op) should close out its own run row — see
@@ -754,6 +798,7 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
                 # `complete()` must not fire a notification for an outcome
                 # another slot already owns.
                 _notify_agent_response_webhooks(job, "completed")
+                _close_agent_run_for_job(job, "completed", result=handler_result)
                 # Same `mutated` gate — a stale-lease no-op must not chain
                 # a duplicate facts-extraction continuation onto a job
                 # another slot already owns.
@@ -771,6 +816,7 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
         # handed-off handler — it only prevents this contextvar from
         # leaking into whatever `_lane_slot` claims next in this same task.
         unbind_request_id(rid_token)
+        unbind_llm_context(llm_token)
 
 
 async def _lane_slot(
@@ -884,6 +930,7 @@ async def _reap_loop(poll_interval_s: float) -> None:
                 logger.info("worker: reaped %d stuck job(s) (lease expired at max attempts)", len(reaped))
                 for job in reaped:
                     _notify_agent_response_webhooks(job, "failed")
+                    _close_agent_run_for_job(job, "failed")
                     _finalize_extraction_run_for_job(
                         job["id"], job["kind"], job.get("error") or "lease expired after max attempts"
                     )
@@ -908,6 +955,9 @@ async def _notify_in_flight_agent_response(job_id: str, status: str) -> None:
         job_row = await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
         if job_row is not None:
             _notify_agent_response_webhooks(job_row, status)
+            _close_agent_run_for_job(
+                job_row, status, result=(job_row.get("payload_json") or {}).get("result")
+            )
     except Exception:
         logger.warning(
             "worker: agent_response webhook notify (shutdown drain) failed for job %s", job_id, exc_info=True

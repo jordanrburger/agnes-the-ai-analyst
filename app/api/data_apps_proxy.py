@@ -47,8 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
@@ -62,18 +61,21 @@ from app.api.data_apps import (
     OwnerNotFoundError,
     _can_view,
     _feature_gate,
+    get_data_app_readiness,
     preview_cookie_name,
     redeploy_current,
+    release_op_lease,
     same_origin_serving_allowed,
     try_acquire_op_lease,
 )
 from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_via
 from app.auth.dependencies import _get_db, get_current_user
-from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
+from app.auth.rate_limit import limiter as _rate_limiter
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 from src.repositories import data_apps_repo
 
@@ -222,7 +224,7 @@ def _get_row_or_404(slug: str) -> dict:
     return row
 
 
-def _resolve_proxy_caller(request: Request, slug: str, conn: Optional[object]) -> tuple[Optional[dict], bool]:
+def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> tuple[dict | None, bool]:
     """Resolve who's allowed to view ``/apps/<slug>/...``.
 
     Returns ``(user, via_preview)``. A ``data-app-preview:<slug>`` scoped
@@ -303,7 +305,7 @@ def _touch(app_row: dict) -> None:
         data_apps_repo().touch_last_request(app_row["id"])
 
 
-async def _run_wake_fn(fn, row: dict) -> None:
+async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
     """Run ``fn(row)`` (a blocking sync callable — ``redeploy_current`` in
     production, a test double in ``tests/test_data_apps_proxy.py``) off
     the event loop via ``run_in_threadpool``, mapping ANY failure —
@@ -311,41 +313,73 @@ async def _run_wake_fn(fn, row: dict) -> None:
     nothing else observes it — onto ``set_state(row_id, "error", detail)``
     so a wake attempt never leaves the row wedged in ``deploying`` forever.
 
+    Releases the ``dataapp:op:{slug}`` lease (``holder``) from inside the
+    threadpool worker — in a ``finally`` wrapped directly around ``fn(row)``
+    — right after ``fn`` returns or raises. This mirrors the ordering the
+    ``pause`` path in ``_trigger_wake`` needs for its own success-state
+    write (see that function's docstring), even though ``fn``
+    (``redeploy_current``) makes no such write of its own for this lease to
+    precede — the wake leaves the row in ``"deploying"``; a later,
+    lease-independent ``GET .../readiness`` call is what flips it to
+    ``"running"``. Keeping both paths' release colocated with the call that
+    does the actual work, rather than one of them living in a
+    ``Task.add_done_callback`` on the *awaiting* coroutine, keeps the two
+    obviously equivalent instead of relying on the reader to know that
+    ``run_in_threadpool`` (AnyIO's ``to_thread.run_sync``, default
+    ``abandon_on_cancel=False``) already blocks a cancelled awaiter from
+    observing completion before the worker thread finishes — i.e. there is
+    no cancellation-driven early-release hazard here either way.
+
     Shared by ``_spawn_wake``'s production background task and its test
     replacement (``tests/test_data_apps_proxy.py``'s inline-await fixture)
-    so the error-handling contract can't drift between the two.
+    so the error-handling and lease-release contract can't drift between
+    the two.
     """
     repo = data_apps_repo()
+
+    def _call() -> None:
+        try:
+            fn(row)
+        finally:
+            release_op_lease(slug, holder)
+
     try:
-        await run_in_threadpool(fn, row)
+        await run_in_threadpool(_call)
     except OwnerNotFoundError:
         repo.set_state(row["id"], "error", "owner_not_found")
     except (RunnerUnavailable, RunnerError) as exc:
         detail = getattr(exc, "detail", None) or str(exc)
         repo.set_state(row["id"], "error", detail)
-    except Exception as exc:  # noqa: BLE001 — must never leave the app wedged in "deploying"
+    except Exception as exc:
         logger.exception("wake redeploy failed for data app %s", row.get("slug"))
         repo.set_state(row["id"], "error", str(exc))
 
 
-async def _spawn_wake(fn, row: dict) -> None:
-    """Production seam: schedule ``_run_wake_fn(fn, row)`` as a background
-    ``asyncio.Task`` and return immediately — awaiting this coroutine costs
-    ~nothing (it only awaits the trivial act of scheduling the task, never
-    the task itself), so the request handler's wake trigger doesn't block
-    on however long ``fn`` (e.g. ``redeploy_current``'s container
-    pull/start) actually takes; the holding page is what the caller waits
-    on instead, polling ``/readiness`` until the background task's
-    eventual ``set_state`` (success -> readiness flip, failure -> "error")
-    becomes visible.
+async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
+    """Production seam: schedule ``_run_wake_fn(fn, row, slug, holder)`` as
+    a background ``asyncio.Task`` and return immediately — awaiting this
+    coroutine costs ~nothing (it only awaits the trivial act of scheduling
+    the task, never the task itself), so the request handler's wake
+    trigger doesn't block on however long ``fn`` (e.g. ``redeploy_current``'s
+    container pull/start) actually takes; the holding page is what the
+    caller waits on instead, polling ``/readiness`` until the background
+    task's eventual ``set_state`` (success -> readiness flip, failure ->
+    "error") becomes visible.
+
+    The ``dataapp:op:{slug}`` lease (``holder``) is released by
+    ``_run_wake_fn`` itself, from inside its threadpool worker, once
+    ``fn`` actually finishes — never leaving it to the lease's TTL alone
+    (the previous behavior) to expire: a redeploy that finishes in a few
+    seconds would otherwise still block a manual stop for up to
+    ``op_lease_ttl_s()`` (several minutes).
 
     Tests monkeypatch this module-level symbol to ``await
-    _run_wake_fn(fn, row)`` directly instead of backgrounding it, so the
-    effect (``fake_runner.up_calls``, the row's new state, ...) is
-    observable synchronously right after the request returns — see
-    ``tests/test_data_apps_proxy.py``.
+    _run_wake_fn(fn, row, slug, holder)`` directly instead of backgrounding
+    it, so the effect (``fake_runner.up_calls``, the row's new state, the
+    lease being free again, ...) is observable synchronously right after
+    the request returns — see ``tests/test_data_apps_proxy.py``.
     """
-    task = asyncio.create_task(_run_wake_fn(fn, row))
+    task = asyncio.create_task(_run_wake_fn(fn, row, slug, holder))
     _WAKE_TASKS.add(task)
     task.add_done_callback(_WAKE_TASKS.discard)
 
@@ -358,41 +392,62 @@ async def _trigger_wake(app_row: dict) -> None:
     request/replica already holds the lease — a concurrent wake, or a
     manual deploy/stop for the same app) just return — their caller
     renders the holding page regardless, and whichever operation is
-    already in flight will flip the state for everyone. The lease is
-    deliberately never explicitly released on success/failure here —
-    it's TTL-only (see ``try_acquire_op_lease``), expiring naturally; an
-    explicit release the instant this coroutine returns (well before the
-    backgrounded redeploy actually finishes, for the recreate path) would
-    let a second concurrent request re-acquire it and fire a duplicate
-    wake — or a manual deploy/stop race the still-in-flight redeploy —
-    while the first is still going.
+    already in flight will flip the state for everyone.
 
-    ``sleep_mode="pause"`` unpauses synchronously — cheap enough to await
-    inline, so this coroutine sets ``running`` itself once it's done
-    (rather than leaving that to the readiness-poll flip, which exists
-    for the slower recreate path). ``sleep_mode="recreate"`` fires the
-    full mint -> config -> ``runner.up`` pipeline
-    (:func:`app.api.data_apps.redeploy_current`) via :func:`_spawn_wake` —
-    NOT awaited to completion here, see that function's docstring.
+    The lease is released as soon as the wake's actual work is done — never
+    left to its TTL (``op_lease_ttl_s()``, several minutes) to expire on its
+    own, so a stop/deploy that arrives right after a quick wake isn't stuck
+    behind it.
+
+    For the synchronous ``pause`` path below, the release happens from
+    INSIDE the threadpool worker that ran ``runner.resume``, strictly
+    *after* that same call's own ``set_state(..., "running")`` write.
+    Releasing first would open a window where a concurrent ``stop``/
+    ``deploy`` acquires the freed lease, mutates the runner and writes its
+    own state, and THEN this wake's now-stale success write clobbers it
+    back to ``"running"``.
+
+    For the backgrounded ``recreate`` path, ``_spawn_wake``/``_run_wake_fn``
+    release the lease the same way — from inside the threadpool worker,
+    right after ``fn`` (``redeploy_current``) returns — purely to keep both
+    paths structurally identical; ``redeploy_current`` itself makes no
+    state write this lease needs to precede (the wake leaves the row in
+    ``"deploying"``; a later, lease-independent ``GET .../readiness`` call
+    flips it to ``"running"``).
+
+    Either way, releasing only once the underlying work has actually
+    returned is what prevents a second concurrent request from re-acquiring
+    the lease and firing a duplicate wake, or racing a manual deploy/stop,
+    while the first is still going — this isn't guarding against a
+    cancellation hazard: ``run_in_threadpool`` (AnyIO's ``to_thread.run_sync``
+    with its default ``abandon_on_cancel=False``) already keeps a cancelled
+    awaiter from observing completion before the worker thread finishes.
     """
     slug = app_row["slug"]
-    acquired, _holder = try_acquire_op_lease(slug)
+    acquired, holder = try_acquire_op_lease(slug)
     if not acquired:
         return  # another request/replica already owns this app's wake, or a manual deploy/stop is in flight
 
     repo = data_apps_repo()
     if app_row.get("sleep_mode") == "pause":
-        try:
-            await run_in_threadpool(_runner().resume, slug)
-        except (RunnerUnavailable, RunnerError) as exc:
-            detail = getattr(exc, "detail", None) or str(exc)
-            repo.set_state(app_row["id"], "error", detail)
-            return
-        repo.set_state(app_row["id"], "running")
+
+        def _resume_and_release() -> None:
+            try:
+                try:
+                    _runner().resume(slug)
+                except (RunnerUnavailable, RunnerError) as exc:
+                    detail = getattr(exc, "detail", None) or str(exc)
+                    repo.set_state(app_row["id"], "error", detail)
+                    return
+                repo.set_state(app_row["id"], "running")
+            finally:
+                release_op_lease(slug, holder)
+
+        await run_in_threadpool(_resume_and_release)
         return
 
     repo.set_state(app_row["id"], "deploying", "waking")
-    await _spawn_wake(redeploy_current, app_row)
+    await _spawn_wake(redeploy_current, app_row, slug, holder)
 
 
 _STOPPED_HTML = """<!doctype html>
@@ -421,7 +476,7 @@ allow same-origin serving.</p></div>
 """
 
 
-def _same_origin_serving_refused(request: Request, accepts_json: bool, via_preview: bool) -> Optional[Response]:
+def _same_origin_serving_refused(request: Request, accepts_json: bool, via_preview: bool) -> Response | None:
     """Refuse serving a hosted app on the MAIN origin unless explicitly allowed.
 
     A request rewritten from a data-app subdomain
@@ -467,26 +522,37 @@ def _readiness_poll_url(request: Request, slug: str) -> str:
     Relative by default — correct for the path-prefix form, and it avoids
     pinning a host into the page.
 
-    ABSOLUTE when the request arrived on an app subdomain.
+    ABSOLUTE when the request arrived on an app subdomain and an origin is
+    known — preferring the operator's explicit `server.public_url`, then
+    falling back to the deployment's own pinned origin (`SERVER_URL` /
+    `AGNES_BASE_URL`, the same env pair `app.auth.public_url` already
+    resolves OAuth/login redirects from), so most real deployments get a
+    real origin without an operator having to configure `public_url`
+    separately.
+
     `DataAppSubdomainMiddleware` rewrites EVERY path on `<slug>.<base>` to
     `/apps/<slug>/…`, with no carve-out for `/api/*` — so a relative poll
     became `/apps/<slug>/api/data-apps/<slug>/readiness`, landed back on the
     proxy, got the holding page's own HTML, threw in `r.json()`, was
     swallowed by the `catch`, and the page spun forever while the app was up
-    (Devin Review on this PR).
+    (Devin Review on this PR). A carve-out in the middleware would be the
+    wrong fix: an app may serve its own `/api/*` — the scaffolded dashboard
+    does exactly that — so diverting those to Agnes would break the app it
+    is hosting.
 
-    A carve-out in the middleware would be the wrong fix: an app may serve
-    its own `/api/*` — the scaffolded dashboard does exactly that — so
-    diverting those to Agnes would break the app it is hosting.
+    An instance with NO origin configured anywhere still gets the relative
+    form here (unchanged fallback) rather than guessing a host — safe only
+    because `proxy_app`'s own subdomain-readiness bypass (right below)
+    answers that relative poll correctly regardless of whether any origin
+    is configured, instead of relying on this function alone to prevent the
+    loop.
     """
     if not request.scope.get("agnes_data_app_subdomain"):
         return f"/api/data-apps/{slug}/readiness"
+    from app.auth.public_url import pinned_public_base_url
     from app.instance_config import get_public_url
 
-    base = (get_public_url() or "").rstrip("/")
-    # With no configured public URL there is nothing to point at but the
-    # subdomain itself, which is what swallows the poll. Keep the relative
-    # form (unchanged behaviour) rather than guessing a host.
+    base = (get_public_url() or pinned_public_base_url() or "").rstrip("/")
     return f"{base}/api/data-apps/{slug}/readiness" if base else f"/api/data-apps/{slug}/readiness"
 
 
@@ -533,7 +599,7 @@ def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_s
 _START_GRACE_SECONDS = 420
 
 
-def _as_utc(value) -> Optional[datetime]:
+def _as_utc(value) -> datetime | None:
     """Coerce a DB timestamp to an aware UTC datetime, or None.
 
     Naive values are read as UTC. Those columns are zoneless `TIMESTAMP`
@@ -550,7 +616,7 @@ def _as_utc(value) -> Optional[datetime]:
             return None
     if not isinstance(value, datetime):
         return None
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
 def _within_start_grace(row: dict) -> bool:
@@ -579,7 +645,7 @@ def _within_start_grace(row: dict) -> bool:
     stamps = [s for s in (_as_utc(row.get("last_deploy_at")), _as_utc(row.get("updated_at"))) if s is not None]
     if not stamps:
         return False
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return abs((now - max(stamps)).total_seconds()) < _START_GRACE_SECONDS
 
 
@@ -600,7 +666,7 @@ def _remaining_start_grace(row: dict) -> int:
     stamps = [s for s in (_as_utc(row.get("last_deploy_at")), _as_utc(row.get("updated_at"))) if s is not None]
     if not stamps:
         return 0
-    elapsed = abs((datetime.now(timezone.utc) - max(stamps)).total_seconds())
+    elapsed = abs((datetime.now(UTC) - max(stamps)).total_seconds())
     return max(0, int(_START_GRACE_SECONDS - elapsed))
 
 
@@ -706,6 +772,48 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     serving path (wave 3C, spec §7).
     """
     _feature_gate()
+
+    # Subdomain-origin requests are rewritten by DataAppSubdomainMiddleware to
+    # `/apps/<slug>/<original path>` before they reach this catch-all route —
+    # with no carve-out, because an app may legitimately serve its own
+    # `/api/*` (see `_readiness_poll_url`'s docstring). The one path that
+    # rewrite can turn into a dead end: the holding page's OWN readiness poll,
+    # when no `server.public_url` is configured and `_readiness_poll_url`
+    # falls back to a relative URL. That poll lands HERE, this route
+    # re-evaluates the same not-yet-ready state, and hands back another
+    # holding page — the poll can never observe a flip to ready, even once
+    # the app genuinely is, because the one request that would tell it never
+    # reaches `get_data_app_readiness`. Recognized here and delegated to the
+    # real handler regardless of whether `public_url` is set.
+    #
+    # GET only, and only the exact literal path: the holding page's poll is
+    # always a GET (see `data_app_waking.html`), so a real app's own POST/PUT
+    # /PATCH/DELETE handler at this same path — unlikely, but this route
+    # otherwise preserves every method for the app container — is left alone.
+    # A GET collision is still possible in principle (an app choosing this
+    # exact path for its own GET route), same as any reserved-path tradeoff;
+    # narrower than that needs the app's own opt-out, out of scope here.
+    if (
+        request.method == "GET"
+        and request.scope.get("agnes_data_app_subdomain") == slug
+        and path == f"api/data-apps/{slug}/readiness"
+    ):
+        readiness_response = Response()
+        result = await get_data_app_readiness(slug, request, readiness_response)
+        json_response = JSONResponse(result)
+        # Carry over whatever `get_data_app_readiness` set on its own
+        # throwaway `Response` (the CORS headers from `_readiness_cors_headers`)
+        # WITHOUT its `content-length`/`content-type` — an empty `Response()`
+        # defaults those to the empty body it never got, and blindly copying
+        # them over `JSONResponse`'s own correctly computed pair truncates the
+        # body to zero bytes on the wire (a real HTTP client honors
+        # `content-length`; an in-process `TestClient` does not, which is why
+        # this silently passed the first test written against it).
+        for key, value in readiness_response.headers.items():
+            if key.lower() not in ("content-length", "content-type"):
+                json_response.headers[key] = value
+        return json_response
+
     row = _get_row_or_404(slug)
     # Off the event loop: _resolve_proxy_caller does DB-backed auth
     # (get_current_user + resolve_token_to_user), which would otherwise
@@ -713,7 +821,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     # load on Postgres) — same run_in_threadpool discipline as the runner calls.
     user, via_preview = await run_in_threadpool(_resolve_proxy_caller, request, slug, conn)
     if user is None:
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
+        raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
     if not via_preview and not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
 
@@ -809,7 +917,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     return _not_running_response(slug, state, accepts_json)
 
 
-def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[Optional[dict], bool]:
+def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bool]:
     """Resolve the caller for a WS handshake through the exact same
     resolution as the HTTP proxy (:func:`_resolve_proxy_caller`) — preview
     token first with the same slug-scoping, then the normal

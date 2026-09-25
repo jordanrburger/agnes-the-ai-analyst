@@ -176,6 +176,52 @@ class TestExecuteRows:
         assert cancel_calls, "cancel endpoint was not called on deadline"
 
 
+class TestGetWarehouse:
+    def test_gets_the_warehouse_by_default_id_no_statement_submitted(self):
+        session = FakeSession()
+        session.queue(FakeResponse(200, {"id": "wh-1", "name": "Main Warehouse", "state": "RUNNING"}))
+        client = _client(session)
+        doc = client.get_warehouse()
+        assert doc == {"id": "wh-1", "name": "Main Warehouse", "state": "RUNNING"}
+        assert len(session.calls) == 1
+        call = session.calls[0]
+        assert call["method"] == "GET"
+        assert call["url"].endswith("/api/2.0/sql/warehouses/wh-1")
+        # No statement submitted — GET carries no json body, unlike POST
+        # /api/2.0/sql/statements. This is what keeps the call from ever
+        # auto-starting a stopped warehouse.
+        assert call.get("json") is None
+
+    def test_accepts_an_explicit_warehouse_id_override(self):
+        session = FakeSession()
+        session.queue(FakeResponse(200, {"id": "wh-9", "state": "STOPPED"}))
+        client = _client(session)
+        doc = client.get_warehouse("wh-9")
+        assert doc["id"] == "wh-9"
+        assert session.calls[0]["url"].endswith("/api/2.0/sql/warehouses/wh-9")
+
+    def test_http_error_carries_status_and_code(self):
+        session = FakeSession()
+        session.queue(FakeResponse(404, {"message": "not found", "error_code": "RESOURCE_DOES_NOT_EXIST"}))
+        with pytest.raises(DatabricksApiError) as exc_info:
+            _client(session).get_warehouse()
+        assert exc_info.value.status == 404
+        assert exc_info.value.code == "RESOURCE_DOES_NOT_EXIST"
+
+    def test_transport_failure_carries_no_status(self):
+        session = FakeSession()
+
+        def _boom(method, url, timeout=None, json=None):
+            import requests as _requests
+
+            raise _requests.RequestException("connection refused")
+
+        session.request = _boom
+        with pytest.raises(DatabricksApiError) as exc_info:
+            _client(session).get_warehouse()
+        assert exc_info.value.status is None
+
+
 class TestArrowResult:
     def _arrow_stream_bytes(self) -> bytes:
         pa = pytest.importorskip("pyarrow")

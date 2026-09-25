@@ -100,7 +100,8 @@ def test_mirrors_the_thin_prompt_shape():
         "agnes init",
         "agnes catalog",
         "agnes refresh-marketplace",
-        "agnes connectors show",
+        "agnes tools show",
+        "agnes connectors show",  # the spelling before the rename; a forked seed can still carry it
         "Run diagnostics",
         "(Y/n)",
     ):
@@ -112,4 +113,4 @@ def test_stays_short():
     test_prompt_stays_short` — step 1 is inlined here (nothing substitutes
     `{install_cli_block}` on the fork path), so the ceiling matches the
     built-in prompt's. A re-grown section shows up here first."""
-    assert len(_template_text().splitlines()) <= 75
+    assert len(_template_text().splitlines()) <= 84

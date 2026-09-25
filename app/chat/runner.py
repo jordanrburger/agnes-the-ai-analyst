@@ -11,7 +11,8 @@ Stdout: JSON lines. Outbound types: runner_ready, token, tool_call,
 
 Env (set by ChatManager via the sandbox provider's spawn env):
 - AGNES_SESSION_ID, AGNES_USER_EMAIL, AGNES_SERVER, AGNES_TOKEN
-- AGNES_DAILY_BUDGET_USD, AGNES_PER_TOOL_CALL_SECONDS
+- AGNES_DAILY_BUDGET_USD, AGNES_PER_TOOL_CALL_SECONDS, AGNES_MAX_TURNS (optional,
+  per-agent execution profile)
 
 Before any CLI/MCP subprocess spawn, ``_start_relay`` starts an in-sandbox
 loopback relay (``app/chat/relay.py``) and rewrites ``AGNES_SERVER``/
@@ -27,11 +28,14 @@ import asyncio
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import traceback
 import uuid
 import time
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -54,6 +58,12 @@ if TYPE_CHECKING:  # names for annotations only — no runtime import (see below
 # test mode (AGNES_RUNNER_FAKE_AGENT=1), where there is no real CLI/MCP
 # subprocess to broker credentials for.
 _relay: "Relay | None" = None
+
+# The latest ``ticket_push`` frame seen while ``_relay`` was still ``None``.
+# Only ever populated in fake-agent mode (the real loop starts its relay
+# before stdin is read), and only held in memory, like the relay's own copy.
+# ``_fake_ensure_relay`` hands it to a lazily started relay.
+_fake_pending_tickets: "dict | None" = None
 
 # Directory the agnes CLI wheel is staged in by ChatManager at spawn
 # (sandbox_staging.stage_agnes_wheel keeps the wheel's PEP 427 filename).
@@ -250,9 +260,12 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_get",
         "data_app_logs",
         "data_app_share_get",
+        "data_app_tables_list",
         "data_apps_list",
         "describe",
+        "get_issue",
         "knowledge_search",
+        "list_my_issues",
         "query",
         "query_local",
         "schema",
@@ -291,6 +304,578 @@ def _mcp_tool_display_name(tool_name: str) -> str:
     return tool if server == _AGNES_MCP_SERVER_NAME else f"{server}.{tool}"
 
 
+# ── Which gate owns a tool ────────────────────────────────────────────────
+#
+# One table, read by ONE catch-all PreToolUse matcher. Before #2693 the
+# gate matched `Bash` and `mcp__.*`, and every other tool — every builtin —
+# fell off the end of `_check` and ran with no opinion. That is right for
+# `Read`, and it was silently wrong for `ExitPlanMode`: the CLI's own
+# permission check for that tool is an unconditional "ask", and
+# `permission_mode="bypassPermissions"` answers an unconditional ask with
+# "yes". The agent heard "User has approved your plan" milliseconds after
+# proposing it, with no card ever drawn and no human ever asked.
+#
+# A tool whose whole purpose is to put a decision in front of a person
+# cannot be gated by a pattern someone has to remember to widen. So the
+# matcher stopped being a pattern and became this table: `_check`
+# dispatches on it, `_tool_runs_ungated` (the fail-closed wrapper's "still
+# allow this one" rule) is DERIVED from it, and a name it does not carry
+# is UNKNOWN — which asks. "Exactly one gate owns each tool" is then a
+# property of a dict rather than of a test nobody wrote.
+#
+# NOTE — this module is staged into the sandbox as ONE file
+# (`app/chat/docker_provider.py::_stage_runner`) and the `app` package
+# exists in there only after a best-effort wheel install. Everything the
+# gate needs therefore has to stay in this file: no `app/chat/tool_policy`
+# to import the table from, and no extracting `ApprovalGate`. Changing
+# that means changing the staging to copy a package, which is a separate
+# piece of work — please do not re-litigate it here.
+
+
+class ToolGate(StrEnum):
+    """Who decides whether one tool call runs."""
+
+    #: Runs unasked — no card, and not even a file-hook subprocess. NOT a
+    #: claim that the tool is harmless (`Write` and `Edit` are here): only
+    #: that no human decision is taken on it in this deployment, which has
+    #: been true of every builtin but `Bash` since the gate existed.
+    UNGATED = "ungated"
+    #: Someone else's tool. `AskUserQuestion` is `QuestionGate`'s, through
+    #: the SDK's `can_use_tool` callback; a card from here as well would
+    #: make the user answer twice for one question.
+    ELSEWHERE = "elsewhere"
+    #: `Bash` — the workspace file hook decides allow/ask/deny, unchanged.
+    COMMAND = "command"
+    #: `mcp__<server>__<tool>` — file hook first, then the tool's own
+    #: read-only annotation, unchanged.
+    MCP = "mcp"
+    #: `EnterPlanMode` — free while approvals work, refused when they do
+    #: not (see `ApprovalGate._check_plan_entry`).
+    PLAN_ENTRY = "plan_entry"
+    #: `ExitPlanMode` — always a human decision, never the file hook's.
+    PLAN = "plan"
+    #: Not in the table: a builtin a newer CLI added. Asks (fail closed).
+    UNKNOWN = "unknown"
+
+
+#: Every builtin the sandbox CLI exposes to the agent that takes no human
+#: decision — i.e. exactly today's behaviour, written down.
+#:
+#: Derived from the inventory the CLI actually reports for a session opened
+#: the way `_build_options` opens one (`ClaudeSDKClient`,
+#: `permission_mode="bypassPermissions"`, `setting_sources=["user",
+#: "project", "local"]`, the shipped workspace mounted at the cwd), read
+#: live out of `agnes-chat-sandbox:latest`. NOT from the CLI's tool
+#: SCHEMAS, which list many more: a schema the session does not offer is a
+#: tool the agent cannot call, and pre-approving it on the strength of a
+#: guess is how a tool nobody has looked at ends up running unasked.
+#:
+#: Nothing here is a claim that the tool is harmless — `Write` and `Edit`
+#: are here — only that Agnes has never asked a human about it, and this
+#: change does not start.
+_UNGATED_REACHABLE_TOOLS = frozenset(
+    {
+        # Files.
+        "Edit",
+        "NotebookEdit",
+        "Read",
+        "Write",
+        # Web.
+        "WebFetch",
+        "WebSearch",
+        # Sub-agents and tasks. A subagent's OWN tool calls come back
+        # through this same gate, so `Task` is not a hole.
+        "Task",
+        "TaskStop",
+        # Skills.
+        "Skill",
+        # Scheduling, messaging and worktrees. All of these ran unasked
+        # before this table existed; listing them keeps that true rather
+        # than quietly changing it under #2693's banner.
+        "CronCreate",
+        "CronDelete",
+        "CronList",
+        "DesignSync",
+        "EnterWorktree",
+        "ExitWorktree",
+        "ListAgents",
+        "Monitor",
+        "PushNotification",
+        "ReportFindings",
+        "ScheduleWakeup",
+        "SendMessage",
+        "Workflow",
+    }
+)
+
+#: Builtins this sandbox does NOT currently expose, classified in advance
+#: so that a newer CLI — or a feature switch — does not start asking about
+#: them the day it makes them reachable.
+#:
+#: Separate from the reachable set above because the justification is
+#: different, and asserted disjoint from it so the two cannot blur: that
+#: one is a RECORD of what runs unasked today, this one is a DECISION taken
+#: ahead of time. A name that becomes reachable belongs in the other set,
+#: where the equality check governs it.
+#:
+#: Each cluster below carries its own reason. What is deliberately NOT here
+#: keeps asking: `SlashCommand` and `REPL` run arbitrary code,
+#: `TaskCreate`/`TaskUpdate` and `Artifact*` write, `RemoteTrigger`,
+#: `SendUserFile` and `ShareOnboardingGuide` reach outward, and
+#: `Mcp`/`Projects`/`EndConversation`/`ShowOnboardingRolePicker` are not
+#: understood well enough to vouch for. Those are the ones where a card is
+#: worth a click, and where being asked once is the cheapest way to find
+#: out a new tool exists at all.
+_UNGATED_PRECLASSIFIED_TOOLS = frozenset(
+    {
+        # --- Pure reads. Nothing for a human to decide, and these are what
+        # an agent calls in a tight loop, so a card buys nothing and costs a
+        # click every time. Same posture as the read-only half of the Agnes
+        # MCP allowlist (`_READ_ONLY_AGNES_MCP_TOOLS`).
+        "Glob",
+        "Grep",
+        "LS",
+        "NotebookRead",
+        # Reads the output of a shell the file hook already ruled on.
+        "BashOutput",
+        # MCP *resources* (a server's TOOL call is `mcp__…` and routes to
+        # the MCP gate, which keeps its own read-only allowlist).
+        "ListMcpResources",
+        "ListMcpResourcesTool",
+        "ReadMcpResource",
+        "ReadMcpResourceDir",
+        "ReadMcpResourceDirTool",
+        "ReadMcpResourceTool",
+        # Reading back a task this agent already started.
+        "TaskGet",
+        "TaskList",
+        "TaskOutput",
+        # Reads tool schemas so the model can call something.
+        "ToolSearch",
+        # --- Other names for tools already ungated above. Without these the
+        # SAME action would ask or not depending on which name the installed
+        # CLI happens to use — `Agent` is `Task`'s newer name for subagent
+        # dispatch, `MultiEdit` is `Edit` over several hunks. A subagent's
+        # own tool calls come back through this gate either way, so `Agent`
+        # is no more a hole than `Task` is.
+        "Agent",
+        "MultiEdit",
+        # --- The model's own bookkeeping. `TodoWrite` is a write, but the
+        # only thing it writes is the plan list the UI renders back to the
+        # user: it touches no file, no server and nothing outside the turn.
+        "TodoWrite",
+        # --- Shell lifecycle. Ends a background shell the file hook already
+        # ruled on; it can stop work in flight but cannot start any.
+        "KillBash",
+        "KillShell",
+        # --- Inbox. Reads what was queued for this session;
+        # `ReadNotifications` also marks them delivered, which is why it sits
+        # here rather than with the pure reads above.
+        "ReadNotifications",
+        "FetchInboxMessage",
+    }
+)
+
+#: What `_BUILTIN_GATES` treats as UNGATED: today's behaviour, plus the
+#: names classified ahead of time.
+_UNGATED_BUILTIN_TOOLS = _UNGATED_REACHABLE_TOOLS | _UNGATED_PRECLASSIFIED_TOOLS
+
+#: The table. One row per tool, one owner per row.
+_BUILTIN_GATES: dict[str, ToolGate] = {
+    **dict.fromkeys(_UNGATED_BUILTIN_TOOLS, ToolGate.UNGATED),
+    # Written AFTER the bulk rows on purpose: a name that somehow appears
+    # in both is owned by the specific gate, never by the bulk default.
+    "Bash": ToolGate.COMMAND,
+    "AskUserQuestion": ToolGate.ELSEWHERE,
+    "EnterPlanMode": ToolGate.PLAN_ENTRY,
+    "ExitPlanMode": ToolGate.PLAN,
+}
+
+
+def classify_tool(tool_name: str) -> ToolGate:
+    """Which gate owns ``tool_name``. Unknown ⇒ :data:`ToolGate.UNKNOWN`."""
+    if tool_name.startswith(_MCP_TOOL_PREFIX):
+        return ToolGate.MCP
+    return _BUILTIN_GATES.get(tool_name, ToolGate.UNKNOWN)
+
+
+def _tool_runs_ungated(tool_name: str) -> bool:
+    """True when the gate is not responsible for this call at all.
+
+    Derived from the same table `_check` dispatches on, so the two cannot
+    disagree about who owns a tool. `ApprovalGate.check`'s fail-closed
+    wrapper asks this to decide what an internal gate bug is allowed to
+    take down with it: a tool nobody was ever going to be asked about
+    still runs, everything else is denied.
+    """
+    return classify_tool(tool_name) in (ToolGate.UNGATED, ToolGate.ELSEWHERE) or _mcp_tool_is_read_only(tool_name)
+
+
+#: Names already reported to the sandbox log, so an unclassified tool the
+#: agent calls in a loop costs one line and not one per call.
+_UNKNOWN_TOOLS_SEEN: set[str] = set()
+
+
+def _unclassified_tools(init_data: object) -> list[str]:
+    """The tools in the SDK's ``init`` message that `_BUILTIN_GATES` does
+    not classify.
+
+    The proactive half of the fail-closed default: the `init` message
+    names the whole inventory before the model calls anything, so an
+    image rebuilt onto a CLI with a new builtin says so in the sandbox log
+    at connect — rather than first telling a user about it as a card they
+    did not expect. Pure and defensive for the same reason
+    `_mcp_server_startup_warnings` is: it runs inside the turn loop.
+    """
+    if not isinstance(init_data, dict):
+        return []
+    tools = init_data.get("tools")
+    if not isinstance(tools, list):
+        return []
+    return sorted({t for t in tools if isinstance(t, str) and classify_tool(t) is ToolGate.UNKNOWN})
+
+
+def _args_preview(tool_input: dict) -> str:
+    """A tool call's arguments, as the approval card shows them.
+
+    The card renders `command` verbatim and nothing else names the call,
+    so the arguments are part of it: "delete a draft" is not a decision
+    anyone can make without knowing which draft.
+    """
+    try:
+        return json.dumps(tool_input, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):  # pragma: no cover - defensive
+        return str(tool_input)
+
+
+#: Hard cap on the plan text put on the wire. A plan is agent-authored
+#: prose with no length contract of its own, and it crosses a WebSocket to
+#: every attached client, so something has to bound a runaway one.
+#:
+#: Generous on purpose, because an over-long plan is REFUSED, not
+#: truncated (see `_check_plan_exit`): a cap set near a real plan's length
+#: turns a legitimate plan into a "shorten this and try again" round-trip.
+#: A detailed engineering plan runs well past 16k — the one for this very
+#: gate was 17k — so 32k is the floor that leaves real plans room. The wire
+#: is not the constraint: the runner's stdout is read line by line with no
+#: length limit, and `assistant_message` frames already carry more.
+_PLAN_MAX_CHARS = 32_000
+
+
+#: What the model is told when an `ExitPlanMode` call carries no plan text.
+#: Shared by both providers for the same reason `plan_too_long_message` is:
+#: the plan IS the approval's subject, so neither may draw a card without
+#: one — an empty card asks the user to approve a plan they were not shown.
+PLAN_MISSING_MESSAGE = (
+    "No plan text reached the approval gate, so there is nothing the user could be "
+    "shown to approve. Write your plan to the plan file as plan mode instructed, "
+    "then call ExitPlanMode again."
+)
+
+
+def plan_too_long_message(length: int) -> str:
+    """What the model is told when its plan is over :data:`_PLAN_MAX_CHARS`.
+
+    One function because both providers refuse an over-long plan the same
+    way — the native gate from `_check_plan_exit`, the engine provider by
+    answering the engine's approval request with a deny — and the words are
+    the model's only instruction for what to do next. Refused rather than
+    truncated in both: approving the part of a plan that fit on the card
+    would authorise the part that did not.
+    """
+    return (
+        f"This plan is {length} characters and the approval card can carry "
+        f"{_PLAN_MAX_CHARS}. It is refused rather than shown truncated, because "
+        "approving a plan the user could only half-read would authorise steps nobody "
+        "saw. Shorten it — or split the work and present the first part on its own — "
+        "then call ExitPlanMode again."
+    )
+
+
+def _plan_summary(plan: str) -> str:
+    """The one-line preview of a plan, for the card's ``command`` field.
+
+    `command` is what every client built before plan approvals renders —
+    a `<pre>` one-liner — so the plan's first real line goes there and the
+    full text rides the separate `plan` field. A leading `#` is stripped
+    because a plan written as Markdown starts with its own title.
+    """
+    for raw in plan.splitlines():
+        line = raw.strip().lstrip("#").strip()
+        if line:
+            return line[:200]
+    return "(plan)"
+
+
+#: How many consecutive unanswered APPROVALS end the turn outright.
+#:
+#: Two, the kai-agent engine's number (AI-3432), which hit this first: the
+#: first timeout is the honest "the user stepped away" signal, and a denied
+#: approval still leaves the agent somewhere to go (a different approach, a
+#: read-only path), so the deny message alone handles it. A second in a row
+#: is the model re-proposing the same thing into an empty room, and the
+#: engine's note is explicit that a prompt-only "don't retry" nudge did NOT
+#: reliably stop that, which is why the backstop is structural.
+#:
+#: A QUESTION does not get this grace — see ``TurnStopSignal.request_stop``.
+MAX_CONSECUTIVE_HUMAN_TIMEOUTS = 2
+
+#: What the USER is shown when a turn is cut because nobody answered. Their
+#: words, near enough: "no answer provided, type continue for the agent to
+#: ask again" — the thing they asked for instead of the agent guessing.
+TURN_STOPPED_NO_ANSWER = (
+    "No answer provided, so Agnes stopped here. "
+    'Reply with your answer — or type "continue" — and it will pick up from this point.'
+)
+
+#: Same moment, but the stop did not land. Both runtimes reach for the stop
+#: through a channel that can fail (an SDK control request; an HTTP POST to
+#: the engine), and both swallow that failure so a recovery path cannot be
+#: killed by it. What must NOT be swallowed is the claim to the reader: a
+#: turn still running while the transcript says "Agnes stopped here" is worse
+#: than no notice at all, because the next thing they see is work they think
+#: was cancelled (Devin Review on #2484).
+TURN_STOP_FAILED_NO_ANSWER = (
+    "No answer provided. Agnes tried to stop this turn and could not, so it may keep going — "
+    "press Stop if it does. Your answer is still welcome; reply and it will be picked up."
+)
+
+# Both notices ride the same ``human_input_timeout`` kind, so the frame also
+# carries a ``resumable`` boolean and the two are told apart structurally
+# rather than by matching the sentence. It is the runner's own claim that the
+# stop LANDED, which is exactly the condition under which "pick up from here"
+# is a safe offer: the web client turns a resumable stop into a Continue button
+# (chat.js) and drops the typed instruction, where Slack, Telegram and any
+# older client keep the sentence as written. False means the turn may still be
+# running, and a second one must not be started on top of it.
+
+
+class TurnStopSignal:
+    """The two human gates' shared "nobody is answering" latch.
+
+    One object for both gates, because what it tracks is a property of the
+    CONVERSATION and not of a particular gate: whether anyone is still on
+    the other end. A per-gate count would let an agent alternate — question,
+    command, question — and never reach either cap while nobody answered a
+    single one of them, and a human gesture at ONE gate would not clear the
+    other's suspicion.
+
+    The two gates enter it differently, and the asymmetry is the point:
+
+    - ``request_stop`` — a QUESTION nobody answered. The agent itself said
+      it could not proceed without that answer, so everything after it is
+      guesswork by construction. The turn ends on the FIRST one, with no
+      round-trip through the model's judgment about whether to obey.
+    - ``record_timeout`` — an APPROVAL nobody answered. Counted, capped at
+      :data:`MAX_CONSECUTIVE_HUMAN_TIMEOUTS`, because a refused tool call
+      still leaves honest work the agent can do without it.
+
+    Deliberately free of any SDK or client reference — it records the fact
+    and raises an ``asyncio.Event``, nothing more. Interrupting is
+    ``_real_agent_loop``'s job, because that is the task that owns the
+    client: calling ``client.interrupt()`` from inside a gate would fire it
+    from the task that is *also* draining ``receive_response()``, the one
+    place the control response cannot be read.
+    """
+
+    def __init__(self, *, cap: int = MAX_CONSECUTIVE_HUMAN_TIMEOUTS) -> None:
+        self.cap = cap
+        self.consecutive_timeouts = 0
+        self.stop_requested = asyncio.Event()
+
+    def request_stop(self) -> None:
+        """End the turn now — a question went unanswered."""
+        self.consecutive_timeouts += 1
+        self.stop_requested.set()
+
+    def record_timeout(self) -> bool:
+        """Count one unanswered approval. True once the cap is reached."""
+        self.consecutive_timeouts += 1
+        if self.consecutive_timeouts >= self.cap:
+            self.stop_requested.set()
+            return True
+        return False
+
+    def record_human_response(self) -> None:
+        """A human answered something — the room is not empty after all."""
+        self.consecutive_timeouts = 0
+
+    def reset(self) -> None:
+        """Turn boundary: a fresh turn always starts from zero, so a session
+        is never one stale timeout away from having its next turn cut."""
+        self.consecutive_timeouts = 0
+        self.stop_requested.clear()
+
+
+#: What the gate says when it is not armed at all. A reason, so it always
+#: ends in a full stop and reads as one sentence in front of the advice.
+_APPROVALS_OFF_REASON = "approvals are switched off for this deployment (AGNES_APPROVALS=off)."
+
+
+@dataclass(frozen=True, slots=True)
+class _ApprovalCopy:
+    """What the MODEL is told when a request does not end in "allow".
+
+    One record per CLASS of approval — a command, an MCP tool, an
+    unclassified builtin, a plan — because the right thing to say differs
+    per class and not per call: "run the command yourself" is useless
+    advice about a plan. Templates rather than four `if` branches inside
+    `_round_trip`, because those branches were identical apart from their
+    wording, which is precisely the shape that drifts the moment a fifth
+    class is added (this one was).
+
+    Each field is a `str.format` template over: ``{reason}`` (the file
+    hook's, or the gate's own), ``{prefix}`` (``"<reason> — "``, empty
+    when there is no reason), ``{seconds}`` (the approval window) and
+    ``{disabled_reason}`` (why the gate is not armed). A template is free
+    to ignore any of them.
+    """
+
+    #: A human was there and said no.
+    denied: str
+    #: Nobody answered inside the window.
+    timeout: str
+    #: Nobody could have answered — no interactive client is attached.
+    unattended: str
+    #: The gate is not armed (operator kill-switch, or an SDK that cannot
+    #: block), so the request was never raised.
+    disabled: str
+
+
+def _action_copy(advice: str) -> _ApprovalCopy:
+    """Copy for a class that gates an ACTION — a command, an MCP tool, an
+    unclassified builtin.
+
+    The three share every string but the closing advice, which is the only
+    thing that differs between "run this command yourself" and "do this in
+    a session you can answer from". Reproduced byte-for-byte from the four
+    outcome branches these templates replaced, and pinned there by
+    ``tests/test_chat_approval_gate.py::test_action_copy_is_unchanged``.
+
+    The timeout wording says "stop", not "carry on", deliberately: the
+    request was never seen, so the tool did not run and nothing downstream
+    of it can be assumed. Without it the model read a bare "timed out" as
+    a transient failure and either retried the same call on its next cycle
+    or proceeded as though the action had happened.
+    """
+    return _ApprovalCopy(
+        denied="The user denied this action: {reason}",
+        timeout=(
+            "{prefix}The user did not approve this action: the request timed out after "
+            "{seconds}s, so they have most likely stepped away. The action was NOT performed. "
+            "Do not retry it and do not call any other tools. End your turn now, telling them "
+            "it timed out and that you will continue when they are back."
+        ),
+        unattended=(
+            "{prefix}This action needs a human to approve it, and this session has no "
+            "interactive client that could be shown an approve/deny card (it runs through the "
+            "agent API). Ask the caller to run the command themselves, or to start the task in "
+            "a chat session they can answer from."
+        ),
+        disabled="{prefix}{disabled_reason} " + advice,
+    )
+
+
+_COMMAND_COPY = _action_copy("Ask the user to confirm and run the command themselves.")
+_MCP_COPY = _action_copy("Ask the user to perform this action themselves, or to confirm it in a chat session.")
+_UNKNOWN_COPY = _action_copy("Ask the user to perform this action themselves, or to confirm it in a chat session.")
+
+#: A plan is not an action, and every one of these sentences exists to
+#: stop the same wrong move: implementing an unapproved plan. "You are
+#: still in plan mode" is a statement of fact — the CLI flips back to the
+#: default mode inside `ExitPlanMode.call()`, which a PreToolUse deny
+#: never reaches — so a refused exit leaves the session exactly where it
+#: was, with the agent free to revise and ask again.
+_PLAN_COPY = _ApprovalCopy(
+    denied=(
+        "The user did not approve this plan. You are still in plan mode: do not implement "
+        "anything. Ask the user what they want changed (a direct question, or AskUserQuestion), "
+        "revise the plan, then present it again with ExitPlanMode."
+    ),
+    timeout=(
+        "The user did not approve this plan: the request timed out after {seconds}s, so they "
+        "have most likely stepped away. The plan was NOT approved and you are still in plan "
+        "mode. Do not implement anything and do not call any other tools. End your turn now, "
+        "telling them the plan is waiting for their approval and that you will present it again "
+        "when they are back."
+    ),
+    unattended=(
+        "This plan needs a human to approve it and this session has no interactive client that "
+        "could be shown it (it runs through the agent API). Do not implement it. Tell the caller "
+        "to re-run with an interactive client, or to skip plan mode."
+    ),
+    disabled=(
+        "{disabled_reason} Plan mode cannot be exited here, so do not use plan mode in this "
+        "deployment — work without it."
+    ),
+)
+
+
+def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembered: bool = False) -> dict:
+    """The ``approval_resolved`` frame, with the tool id when there is one.
+
+    EVERY emission builds it here so no path can quietly lose the id the
+    others carry — they were separate literals once and had already drifted.
+
+    ``remembered`` marks a resolution that closes a call nobody was asked
+    about, because an earlier "allow for session" already covered it; the
+    engine provider has used the same flag since #2161.
+    """
+    frame = {
+        "type": "approval_resolved",
+        "request_id": request_id,
+        "decision": decision,
+        # Literal key for the drift guard, like the others; dropped when
+        # false so an ordinary resolution keeps exactly the shape it had.
+        "remembered": remembered,
+        # Literal key, deleted when empty — `tests/test_agent_sse.py`'s
+        # emitter/mapper drift guard parses this module's AST and sees
+        # literal keys only, so a field added by assignment reads to it as
+        # one the mapper invents (spec Decision 8).
+        "tool_use_id": tool_use_id,
+    }
+    for optional in ("remembered", "tool_use_id"):
+        if not frame[optional]:
+            del frame[optional]
+    return frame
+
+
+@dataclass(frozen=True, slots=True)
+class _ApprovalRequest:
+    """One tool call suspended on a human, as both the card and the model
+    see it.
+
+    A record rather than six keyword arguments because the four builders
+    (`_check_command`, `_check_mcp_tool`, `_check_unknown_tool`,
+    `_check_plan_exit`) each assemble one and hand it to a single
+    `_round_trip`: with kwargs, adding the plan field meant touching every
+    builder's signature and the round-trip's, and a builder that forgot
+    one got a runtime error rather than a missing field.
+    """
+
+    tool_name: str
+    #: Rendered verbatim on the card. It is the whole of what the user is
+    #: deciding about, so it names the call AND its arguments.
+    command: str
+    reason: str
+    #: "Allow for this session" cache key. Empty means "never remember
+    #: this" — see `_check_plan_exit`.
+    session_key: str
+    copy: _ApprovalCopy
+    #: Agent-authored plan text (the PLAN class only). Its PRESENCE is
+    #: what makes a client draw a plan card instead of a command card —
+    #: never the tool name, so a second tool that proposes a plan needs no
+    #: client change.
+    plan: str = ""
+    #: The CLI's id for the tool call being gated. The SDK hands it to the
+    #: PreToolUse callback and the runner used to drop it, which is why NO
+    #: decision taken in the native runner was ever recorded on a
+    #: transcript row: the manager pairs a resolution with its buffered
+    #: `tool_call` on exactly this id, and `appr-…` request ids match
+    #: nothing (#2161 fixed the engine path only).
+    tool_use_id: str = ""
+
+
 class ApprovalGate:
     """In-process PreToolUse gate that makes the workspace hook's ``ask``
     verdicts real in cloud chat.
@@ -318,6 +903,16 @@ class ApprovalGate:
     annotation; its ``allow`` means nothing here (the bundled hook allows
     every non-Bash tool by default).
 
+    ``ExitPlanMode`` takes it too, and takes it unconditionally: the CLI's
+    own permission check for that tool is an unconditional "ask", which
+    ``bypassPermissions`` answers with "yes", so in cloud chat the agent
+    used to approve its own plan and start implementing it (#2693). Its
+    card carries the plan text, and a deny leaves the session in plan
+    mode. Which gate owns which tool is :data:`_BUILTIN_GATES`, read
+    through :func:`classify_tool`; a tool the table does not carry asks
+    rather than runs, so the next builtin whose job is to ask a human is
+    covered before anyone has heard of it.
+
     ``allow_session`` remembers the exact approved COMMAND (for an MCP tool,
     the tool plus its arguments) and auto-allows later asks for that
     identical call for this runner's lifetime (not the hook's reason string,
@@ -339,12 +934,14 @@ class ApprovalGate:
         *,
         enabled: bool = True,
         timeout_seconds: float = 300.0,
+        stop_signal: "TurnStopSignal | None" = None,
     ) -> None:
         self._emit = emit
         self._hook_path = Path(hook_path)
         self._enabled = enabled
         self._disabled_reason = ""
         self.timeout_seconds = timeout_seconds
+        self.stop_signal = stop_signal
         self._pending: "dict[str, asyncio.Future[str]]" = {}
         self._session_approved: set[str] = set()
         self._counter = 0
@@ -432,13 +1029,16 @@ class ApprovalGate:
         that errored as having no opinion and runs the tool — the gate's own
         bug would silently restore exactly the unasked execution it exists to
         remove. So an internal error denies whatever the gate is responsible
-        for gating (an ask-flagged command, a mutating MCP tool) and says so,
-        while a known read-only MCP tool still runs: a broken gate must not
-        take `catalog` down with it.
+        for gating (an ask-flagged command, a mutating MCP tool, an
+        unclassified builtin, a plan exit) and says so, while a call it was
+        never going to ask about still runs: a broken gate must not take
+        `Read` or `catalog` down with it. What counts as "never going to ask"
+        is `_tool_runs_ungated`, derived from the same table `_check`
+        dispatches on, so the two cannot drift apart.
         """
         tool_name = str(input_data.get("tool_name") or "")
         try:
-            return await self._check(tool_name, input_data.get("tool_input") or {})
+            return await self._check(tool_name, input_data.get("tool_input") or {}, str(tool_use_id or ""))
         except asyncio.CancelledError:
             # Turn cancellation, not a gate failure — must stay cancellation
             # or the SDK never learns the call was abandoned.
@@ -449,7 +1049,7 @@ class ApprovalGate:
                 file=sys.stderr,
                 flush=True,
             )
-            if _mcp_tool_is_read_only(tool_name):
+            if _tool_runs_ungated(tool_name):
                 return {}
             return _hook_output(
                 "deny",
@@ -458,53 +1058,196 @@ class ApprovalGate:
                 "has the traceback) rather than retrying.",
             )
 
-    async def _check(self, tool_name: str, tool_input: dict) -> dict:
-        """Unguarded body of :meth:`check` — see it for the fail-closed wrap."""
-        is_mcp = tool_name.startswith(_MCP_TOOL_PREFIX)
-        if not is_mcp and tool_name != "Bash":
-            # Same reach the gate has always had. The bundled workspace hook
-            # returns `allow` for every non-Bash tool, so nothing is lost,
-            # and gating every Read/Grep/Edit through a per-call file-hook
-            # subprocess would add real latency (scope note on #1145). The
-            # MCP matcher is why this branch is now reachable at all.
-            return {}
-        payload = {"tool_name": tool_name, "tool_input": tool_input}
-        # The file hook runs for MCP tools too — including the read-only ones.
-        # It is the operator's policy surface, and a `deny` it returns has to
-        # be ENFORCED: routing MCP calls straight to the annotation check
-        # downgraded an operator deny to an approval card the user could click
-        # past (review finding). The cost is one subprocess per MCP call,
-        # accepted for the same reason it is accepted per Bash call. Only
-        # `deny` is honoured here: the bundled hook answers `allow` for every
-        # non-Bash tool, so reading `allow` as a decision would switch the
-        # whole MCP gate off as shipped.
-        verdict = await asyncio.to_thread(self.run_file_hook, payload)
-        decision = (verdict or {}).get("permissionDecision")
-        reason = (verdict or {}).get("permissionDecisionReason", "")
+    async def _check(self, tool_name: str, tool_input: dict, tool_use_id: str = "") -> dict:
+        """Unguarded body of :meth:`check` — see it for the fail-closed wrap.
+
+        A dispatch over :func:`classify_tool` and nothing else. Every arm
+        is short because every arm is one class's whole policy; the shared
+        parts (the file hook, the round-trip) are the two helpers below.
+        """
+        gate = classify_tool(tool_name)
+        match gate:
+            case ToolGate.UNGATED | ToolGate.ELSEWHERE:
+                # No card AND no subprocess. The old matcher kept every
+                # Read/Grep out of the gate to avoid a per-call file-hook
+                # subprocess (scope note on #1145); the catch-all matcher
+                # brings them here instead, and this arm is what keeps
+                # that promise — a dict lookup, then out.
+                return {}
+            case ToolGate.PLAN_ENTRY:
+                return self._check_plan_entry()
+            case ToolGate.PLAN:
+                return await self._check_plan_exit(tool_input, tool_use_id)
+
+        # COMMAND / MCP / UNKNOWN: the workspace file hook runs FIRST for
+        # all three. It is the operator's policy surface and a `deny` it
+        # returns has to be ENFORCED — routing straight to the annotation
+        # check once downgraded an operator deny to a card the user could
+        # click past (review finding). Only `deny` is honoured: the
+        # bundled hook answers `allow` for every non-Bash tool, so reading
+        # its `allow` as a decision would switch the MCP and unknown gates
+        # off as shipped.
+        decision, reason = await self._file_hook_verdict(tool_name, tool_input)
         if decision == "deny":
             return _hook_output("deny", reason or "Denied by workspace policy.")
-        if is_mcp:
-            return await self._check_mcp_tool(tool_name, tool_input)
+        match gate:
+            case ToolGate.MCP:
+                return await self._check_mcp_tool(tool_name, tool_input, tool_use_id)
+            case ToolGate.UNKNOWN:
+                return await self._check_unknown_tool(tool_name, tool_input, tool_use_id)
         if decision != "ask":
             return {}
-        command = str(tool_input.get("command", ""))
-        return await self._round_trip(
-            tool_name=tool_name,
-            command=command,
-            reason=reason,
-            # "Allow for session" dedupes on the exact COMMAND, not the
-            # hook's reason string: the bundled hook emits one fixed reason
-            # for the whole `agnes admin grant|group|user` family, so a
-            # reason-keyed cache would let approving one `agnes admin grant
-            # …` silently pre-approve every `agnes admin user delete …` for
-            # the runner's life. Command-keyed keeps the "Allow for session"
-            # blast radius to the identical command (review finding on
-            # #1145).
-            session_key=command,
-            advice="Ask the user to confirm and run the command themselves.",
+        return await self._check_command(tool_input, reason, tool_use_id)
+
+    async def _file_hook_verdict(self, tool_name: str, tool_input: dict) -> tuple[str, str]:
+        """Run the workspace hook off the event loop; ``(decision, reason)``."""
+        verdict = await asyncio.to_thread(self.run_file_hook, {"tool_name": tool_name, "tool_input": tool_input})
+        return str((verdict or {}).get("permissionDecision") or ""), str(
+            (verdict or {}).get("permissionDecisionReason") or ""
         )
 
-    async def _check_mcp_tool(self, tool_name: str, tool_input: dict) -> dict:
+    async def _check_command(self, tool_input: dict, reason: str, tool_use_id: str = "") -> dict:
+        """A `Bash` command the workspace hook flagged ``ask``."""
+        command = str(tool_input.get("command", ""))
+        return await self._round_trip(
+            _ApprovalRequest(
+                tool_name="Bash",
+                command=command,
+                reason=reason,
+                # "Allow for session" dedupes on the exact COMMAND, not the
+                # hook's reason string: the bundled hook emits one fixed reason
+                # for the whole `agnes admin grant|group|user` family, so a
+                # reason-keyed cache would let approving one `agnes admin grant
+                # …` silently pre-approve every `agnes admin user delete …` for
+                # the runner's life. Command-keyed keeps the "Allow for session"
+                # blast radius to the identical command (review finding on
+                # #1145).
+                session_key=command,
+                copy=_COMMAND_COPY,
+                tool_use_id=tool_use_id,
+            )
+        )
+
+    def _check_plan_entry(self) -> dict:
+        """`EnterPlanMode` — free, unless nobody could ever approve the exit.
+
+        Plan mode is only worth entering when a human can be shown the
+        plan at the end of it. With the gate unarmed — the operator
+        kill-switch, or an SDK that cannot block — `ExitPlanMode` is
+        denied forever, so admitting the agent would trap it in a mode it
+        cannot leave: plan, refused, revise, refused, and the work never
+        starts. Fail closed at the DOOR instead, and say why, so the agent
+        simply gets on with the task without plan mode.
+
+        The tempting alternative — auto-allow the EXIT while approvals are
+        off — is fail-open, and an ExitPlanMode nobody was asked about is
+        the exact incident this gate exists to close (#2693).
+        """
+        if self._enabled:
+            return {}
+        return _hook_output(
+            "deny",
+            f"{self._disabled_reason or _APPROVALS_OFF_REASON} Plan mode needs a human to "
+            "approve the plan before you may act on it, so it cannot be used here. Work "
+            "without plan mode: think the approach through, say what you are about to do, "
+            "and do it.",
+        )
+
+    async def _check_plan_exit(self, tool_input: dict, tool_use_id: str = "") -> dict:
+        """`ExitPlanMode` — always a human decision (#2693).
+
+        The CLI's own permission check for this tool is an unconditional
+        "ask", and `permission_mode="bypassPermissions"` answers an
+        unconditional ask with "yes": in cloud chat the agent heard "User
+        has approved your plan" ~28 ms after proposing it, with no card
+        drawn and nobody asked. So the plan takes the same round-trip an
+        ask-flagged command takes, and the card carries the plan itself.
+
+        No file hook here, unlike the three action classes. Leaving plan
+        mode is not an action for the operator's action-policy hook to
+        have an opinion about, and a card is already the strongest verdict
+        that hook could ask for.
+
+        A deny leaves the session IN plan mode, which is why the copy can
+        tell the agent to revise and ask again: the CLI switches back to
+        the default mode inside `ExitPlanMode.call()`, and a PreToolUse
+        deny never reaches `call()`.
+        """
+        plan = tool_input.get("plan")
+        if not isinstance(plan, str) or not plan.strip():
+            # Unreachable in practice — the CLI injects `plan` from the
+            # plan file before hooks run, and refuses the call outright
+            # when there is no plan file — but never guess here: a card
+            # with nothing on it asks the user to approve a plan they were
+            # not shown.
+            return _hook_output("deny", PLAN_MISSING_MESSAGE)
+        if len(plan) > _PLAN_MAX_CHARS:
+            # Truncating for the card while allowing the call in full is
+            # not "informed approval" — it is the user agreeing to the part
+            # they were shown and the agent implementing the part they were
+            # not. The cap has to refuse, not abbreviate, or the displayed
+            # plan and the executed plan are different documents (Devin
+            # review on #2724).
+            return _hook_output("deny", plan_too_long_message(len(plan)))
+        return await self._round_trip(
+            _ApprovalRequest(
+                tool_name="ExitPlanMode",
+                # The full plan rides `plan`; `command` stays the one-line
+                # preview that every client built before plan approvals
+                # already renders.
+                command=_plan_summary(plan),
+                reason="The agent has finished planning and asks to leave plan mode and implement this plan.",
+                # No session key, deliberately: "allow for this session"
+                # must not exist for a plan, because the next plan is a
+                # different plan. `_round_trip` skips the cache on an
+                # empty key, so even a forged `allow_session` decision on
+                # a plan card is a plain one-shot allow.
+                session_key="",
+                copy=_PLAN_COPY,
+                # Whole, not sliced: over-length was refused above, so what
+                # the card shows is what the tool will run.
+                plan=plan,
+                tool_use_id=tool_use_id,
+            )
+        )
+
+    async def _check_unknown_tool(self, tool_name: str, tool_input: dict, tool_use_id: str = "") -> dict:
+        """A builtin this table does not classify — ask, and say so.
+
+        Fail closed, the same direction the MCP allowlist fails. The class
+        of bug behind #2693 is "a builtin the gate did not know was
+        auto-yes", and the only way to close a class rather than an
+        instance is to stop reading "not listed" as "fine". The cost is
+        bounded and self-explaining: after a sandbox-image rebuild onto a
+        newer CLI, a brand-new builtin costs one card per call until a
+        release adds its row, and the reason string says exactly that.
+        `_unclassified_tools` reports the same thing at connect, so the
+        usual way to learn about one is a log line and not a user's card.
+        """
+        if tool_name not in _UNKNOWN_TOOLS_SEEN:
+            _UNKNOWN_TOOLS_SEEN.add(tool_name)
+            print(
+                f"approval gate: {tool_name!r} is not classified in _BUILTIN_GATES, so every "
+                "call to it is being put to the user — classify it in app/chat/runner.py",
+                file=sys.stderr,
+                flush=True,
+            )
+        arguments = _args_preview(tool_input)
+        return await self._round_trip(
+            _ApprovalRequest(
+                tool_name=tool_name,
+                command=f"{tool_name}({arguments})",
+                reason=(
+                    f"The approval gate does not know the tool {tool_name!r}, so it cannot tell "
+                    "whether it changes state or needs a human; confirm it, or classify it."
+                ),
+                session_key=f"{tool_name} {arguments}",
+                copy=_UNKNOWN_COPY,
+                tool_use_id=tool_use_id,
+            )
+        )
+
+    async def _check_mcp_tool(self, tool_name: str, tool_input: dict, tool_use_id: str = "") -> dict:
         """Approval verdict for one ``mcp__<server>__<tool>`` call, AFTER the
         file hook has had its say (a hook ``deny`` never reaches here).
 
@@ -517,59 +1260,64 @@ class ApprovalGate:
         """
         if _mcp_tool_is_read_only(tool_name):
             return {}
-        try:
-            arguments = json.dumps(tool_input, ensure_ascii=False, sort_keys=True, default=str)
-        except (TypeError, ValueError):  # pragma: no cover - defensive
-            arguments = str(tool_input)
+        arguments = _args_preview(tool_input)
         display = _mcp_tool_display_name(tool_name)
         return await self._round_trip(
-            tool_name=tool_name,
-            # The card renders `command` verbatim and nothing else names the
-            # call, so it carries the tool AND its arguments: "delete a
-            # draft" is not a decision anyone can make without knowing which
-            # draft.
-            command=f"{display}({arguments})",
-            reason=(
-                f"The MCP tool {display!r} is not declared read-only, so it can change state; confirm before it runs."
-            ),
-            # Keyed on tool + arguments, mirroring the Bash path's exact-
-            # command key: approving one delete must not pre-approve the
-            # next one with different arguments.
-            session_key=f"{tool_name} {arguments}",
-            advice="Ask the user to perform this action themselves, or to confirm it in a chat session.",
+            _ApprovalRequest(
+                tool_name=tool_name,
+                command=f"{display}({arguments})",
+                reason=(
+                    f"The MCP tool {display!r} is not declared read-only, so it can change state; confirm before it runs."
+                ),
+                # Keyed on tool + arguments, mirroring the Bash path's exact-
+                # command key: approving one delete must not pre-approve the
+                # next one with different arguments.
+                session_key=f"{tool_name} {arguments}",
+                copy=_MCP_COPY,
+                tool_use_id=tool_use_id,
+            )
         )
 
-    async def _round_trip(
-        self,
-        *,
-        tool_name: str,
-        command: str,
-        reason: str,
-        session_key: str,
-        advice: str,
-    ) -> dict:
+    async def _round_trip(self, req: _ApprovalRequest) -> dict:
         """Emit an ``approval_request``, suspend on the user's decision.
 
-        Shared by the Bash (file-hook ``ask``) and MCP (non-read-only
-        annotation) paths so both get the same session cache, kill-switch
-        behaviour, cancellation handling and outcome messages.
+        Shared by every gated class so they all get the same session
+        cache, kill-switch behaviour, cancellation handling and outcome
+        messages — the wording is the only thing that varies, and it
+        varies through ``req.copy``.
         """
-        if session_key and session_key in self._session_approved:
-            return _hook_output("allow", "approved by user for this session")
-        if not self._enabled:
-            return _hook_output(
-                "deny",
-                (reason + " — " if reason else "")
-                + (
-                    getattr(self, "_disabled_reason", "")
-                    # No longer reachable via the surface: the gate is armed
-                    # everywhere and "nobody can answer this" is decided per
-                    # request by the manager. What remains is the operator
-                    # kill-switch.
-                    or "approvals are switched off for this deployment (AGNES_APPROVALS=off)."
+        if req.session_key and req.session_key in self._session_approved:
+            # Cardless, but NOT silent. No request was raised, so there is
+            # nothing to draw — yet this call still ran on a human's earlier
+            # decision, and without a resolution frame its tool row is the
+            # one row in the turn that looks ungated. `remembered` is how a
+            # reader tells "you approved this one" from "you approved the
+            # one it was cached from"; the engine provider has emitted
+            # exactly this for the same case since #2161 (Devin review on
+            # #2726).
+            self._emit(
+                _resolved_frame(
+                    f"appr-remembered-{uuid.uuid4().hex[:12]}",
+                    "allow_session",
+                    req.tool_use_id,
+                    remembered=True,
                 )
-                + f" {advice}",
             )
+            return _hook_output("allow", "approved by user for this session")
+        # Every outcome template sees the same fields, so a new class
+        # cannot find one of them missing.
+        fields = {
+            "reason": req.reason,
+            "prefix": f"{req.reason} — " if req.reason else "",
+            "seconds": int(self.timeout_seconds),
+            "disabled_reason": self._disabled_reason or _APPROVALS_OFF_REASON,
+        }
+        if not self._enabled:
+            # No longer reachable via the surface: the gate is armed
+            # everywhere and "nobody can answer this" is decided per
+            # request by the manager. What remains is the operator
+            # kill-switch and an SDK that cannot block safely.
+            return _hook_output("deny", req.copy.disabled.format(**fields))
         self._counter += 1
         # Globally unique, not per-process: a respawned sandbox restarts the
         # counter at zero and can be handed the same pid, so the old scheme
@@ -578,18 +1326,49 @@ class ApprovalGate:
         # the command hung until the approval window expired (review finding
         # on #1145). The counter stays for readable ordering within a process.
         request_id = f"appr-{self._counter}-{uuid.uuid4().hex[:12]}"
-        self._emit(
-            {
-                "type": "approval_request",
-                "request_id": request_id,
-                "tool": tool_name,
-                "command": command[:2000],
-                "reason": reason,
-                "timeout_seconds": int(self.timeout_seconds),
-            }
-        )
+        frame = {
+            "type": "approval_request",
+            "request_id": request_id,
+            "tool": req.tool_name,
+            "command": req.command[:2000],
+            "reason": req.reason,
+            "timeout_seconds": int(self.timeout_seconds),
+            # Present only for a plan — clients branch on the FIELD, not on
+            # the tool name, so `command` stays the universal preview and an
+            # older client keeps working unchanged. Written as a literal key
+            # and deleted when empty rather than assigned in when non-empty:
+            # `tests/test_agent_sse.py`'s emitter/mapper drift guard parses
+            # this module's AST and sees literal keys only, so a field added
+            # by assignment reads to it as a field nobody writes (spec
+            # Decision 8 — the same trap `remembered` fell into).
+            "plan": req.plan,
+            # Same literal-then-delete shape, and optional for the same
+            # reason: the fake-agent path and an SDK that hands the hook no
+            # id have none, and a null would make the manager's "did this
+            # pair with a tool row" check meaningless.
+            "tool_use_id": req.tool_use_id,
+        }
+        for optional in ("plan", "tool_use_id"):
+            if not frame[optional]:
+                del frame[optional]
+        # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
+        # what makes the request answerable: once it leaves this process the
+        # answer can come back at any moment, and `resolve()` drops a decision
+        # whose id is not in `_pending` yet. Registering first makes
+        # "registered happens-before published" a property of the code rather
+        # than of the emitter's synchrony — `_emit` is a plain stdout write
+        # today, so nothing could interleave, but an emitter that ever awaits,
+        # queues, or hands the frame to another thread would open the window
+        # silently and the only symptom would be a turn parked until timeout.
+        # A failing emit unregisters, so a request nobody will ever see cannot
+        # keep `awaiting_approval()` true.
         fut: "asyncio.Future[str]" = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
+        try:
+            self._emit(frame)
+        except BaseException:
+            self._pending.pop(request_id, None)
+            raise
         try:
             outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
         except asyncio.TimeoutError:
@@ -601,13 +1380,7 @@ class ApprovalGate:
             # the request stayed in pending_approvals and the card came back
             # on every reconnect with buttons that did nothing (review
             # finding on #1145).
-            self._emit(
-                {
-                    "type": "approval_resolved",
-                    "request_id": request_id,
-                    "decision": "cancelled",
-                }
-            )
+            self._emit(_resolved_frame(request_id, "cancelled", req.tool_use_id))
             raise
         finally:
             # Must be a finally, not just the timeout branch: cancellation
@@ -617,48 +1390,58 @@ class ApprovalGate:
             # fires again, so a genuinely stuck tool hangs the session for
             # good (review finding on #1145).
             self._pending.pop(request_id, None)
-        self._emit(
-            {
-                "type": "approval_resolved",
-                "request_id": request_id,
-                "decision": outcome,
-            }
-        )
+        if outcome == "allow_session" and not req.session_key:
+            # This class remembers nothing (a plan sets no key), so
+            # "allowed for session" would be a promise about the next call
+            # that will not be kept — the user is asked again, and the card
+            # that said otherwise has already gone. Report what actually
+            # happened, before the frame clients render and the transcript's
+            # tool row is stamped from (Devin review on #2724).
+            outcome = "allow"
+        self._emit(_resolved_frame(request_id, outcome, req.tool_use_id))
         if outcome in ("allow", "allow_session"):
-            if outcome == "allow_session" and session_key:
-                self._session_approved.add(session_key)
+            if self.stop_signal is not None:
+                self.stop_signal.record_human_response()
+            # An empty session key is "never remember this" — the PLAN
+            # class is the one that sets it, so an `allow_session` decision
+            # forged onto a plan card degrades to a plain allow here rather
+            # than pre-approving whatever plan comes next.
+            if outcome == "allow_session" and req.session_key:
+                self._session_approved.add(req.session_key)
             return _hook_output("allow", "approved by user")
         if outcome == "timeout":
-            return _hook_output(
-                "deny",
-                f"Approval request timed out after {int(self.timeout_seconds)}s: {reason}",
-            )
+            # Counted, unlike the deliberate deny below: a deny is a human
+            # being present and saying no, a timeout is nobody there at all.
+            if self.stop_signal is not None:
+                self.stop_signal.record_timeout()
+            return _hook_output("deny", req.copy.timeout.format(**fields))
         if outcome == UNATTENDED:
-            return _hook_output(
-                "deny",
-                (reason + " — " if reason else "")
-                + "This action needs a human to approve it, and this session has no interactive "
-                "client that could be shown an approve/deny card (it runs through the agent API). "
-                "Ask the caller to run the command themselves, or to start the task in a chat "
-                "session they can answer from.",
-            )
-        return _hook_output("deny", f"The user denied this action: {reason}")
+            return _hook_output("deny", req.copy.unattended.format(**fields))
+        if self.stop_signal is not None:
+            self.stop_signal.record_human_response()
+        return _hook_output("deny", req.copy.denied.format(**fields))
 
 
 def _build_pretool_matchers(gate: "ApprovalGate", HookMatcher) -> list:
-    """Build the PreToolUse matchers that arm ``gate``.
+    """Build the PreToolUse matcher that arms ``gate``.
 
-    TWO matchers, deliberately not one ``Bash|mcp__.*`` alternation:
+    ONE catch-all (``matcher=None``, which the installed SDK means as
+    "every tool"), not a pattern per gated family. Two reasons, both paid
+    for already:
 
-    - ``Bash`` — the exact matcher the gate has always used, carrying the
-      workspace file hook's ``ask``/``deny`` verdicts. Left untouched so
-      its coverage cannot regress on the MCP pattern.
-    - ``mcp__.*`` — every MCP tool, from every connected server. Without
-      it, mutating MCP tools (``data_app_delete_draft``, ``data_app_deploy``,
-      ``pull``, and anything a future connector adds) bypassed the
-      confirmation round-trip entirely, despite their own contracts asking
-      for one. The two patterns are disjoint, so one tool call never fires
-      the gate twice.
+    - A pattern is a list of the tools somebody REMEMBERED. `ExitPlanMode`
+      is the one nobody remembered, and it is the tool whose entire job is
+      to put a decision in front of a person (#2693). With a catch-all
+      there is no pattern left to forget: :data:`_BUILTIN_GATES` decides,
+      and a name it does not carry ASKS rather than runs.
+    - A catch-all ALONGSIDE the old `Bash` and `mcp__.*` matchers would
+      fire the hook twice for one Bash call and raise two cards for it, so
+      this replaces them rather than joining them.
+
+    What the widening costs per call is a dict lookup: `_check` returns
+    `{}` for an UNGATED tool before it touches the file hook, so no
+    Read/Grep pays for a subprocess (the scope note on #1145 that kept
+    them out of the old matcher in the first place).
 
     HookMatcher.timeout is newer than HookMatcher itself. The margin over
     the gate's own await is what stops the CLI-side matcher timeout from
@@ -674,27 +1457,26 @@ def _build_pretool_matchers(gate: "ApprovalGate", HookMatcher) -> list:
     ≥75s block during development. A test pins the field's existence,
     which is what we can assert offline (review note on #1145).
 
-    So on an SDK without it we still REGISTER both matchers, with the gate
+    So on an SDK without it we still REGISTER the matcher, with the gate
     disabled. A disabled gate denies instantly instead of waiting, so there
     is nothing for a CLI-side timeout to cut short — whereas skipping
     registration would leave nothing to deny at all, and ask-flagged
-    commands (and now mutating MCP tools) would run unasked: the exact
-    behavior this gate exists to remove (review finding on #1145).
+    commands, mutating MCP tools and plan exits would run unasked: the
+    exact behavior this gate exists to remove (review finding on #1145).
     """
 
     async def _gate_hook(input_data, tool_use_id, context):
         return await gate.check(input_data, tool_use_id, context)
 
-    patterns = ("Bash", _MCP_TOOL_MATCHER)
     try:
-        return [HookMatcher(matcher=p, hooks=[_gate_hook], timeout=gate.timeout_seconds + 30) for p in patterns]
+        return [HookMatcher(matcher=None, hooks=[_gate_hook], timeout=gate.timeout_seconds + 30)]
     except TypeError:
         gate.disable_unsupported(
             "the installed claude-agent-sdk HookMatcher takes no `timeout`, so the gate "
-            "cannot block safely; ask-flagged commands and mutating MCP tools are DENIED "
-            "instead of confirmed — upgrade the SDK to restore approvals"
+            "cannot block safely; ask-flagged commands, mutating MCP tools and plan exits "
+            "are DENIED instead of confirmed — upgrade the SDK to restore approvals"
         )
-        return [HookMatcher(matcher=p, hooks=[_gate_hook]) for p in patterns]
+        return [HookMatcher(matcher=None, hooks=[_gate_hook])]
 
 
 #: Hard caps on a ``question_answer`` payload accepted from stdin. The
@@ -726,10 +1508,25 @@ QUESTION_UNATTENDED_MESSAGE = (
 
 
 def question_timeout_message(seconds: float) -> str:
-    """The model-facing text for a question nobody answered in time."""
+    """The model-facing text for a question nobody answered in time.
+
+    The opposite instruction to ``QUESTION_DISMISSED_MESSAGE``, and
+    deliberately so. Dismissing is a BUTTON the user pressed: they saw the
+    question and chose to let the agent get on with it, so "continue with
+    your best judgment" is what they asked for. A timeout is the absence of
+    any gesture at all — the user walked away from the very question the
+    agent said it could not proceed without — and telling the model to
+    proceed there is how a five-minute coffee break turned into a session's
+    worth of work built on invented answers (the kai-agent engine does not
+    time interactive tools out at all for this reason; Agnes bounds the wait
+    because a parked sandbox is not free, so the bound must end the turn
+    rather than launder silence into consent).
+    """
     return (
-        f"Nobody answered the questions within {int(seconds)}s. "
-        "Continue with your best judgment and note the open question in your answer."
+        f"Nobody answered the questions within {int(seconds)}s, so the user has most likely "
+        "stepped away. Do NOT guess the answers and do NOT continue the task on assumptions, "
+        "and do not call any other tools. The turn is being ended for you — say only that you "
+        "are waiting on that answer, and carry on once they reply."
     )
 
 
@@ -790,9 +1587,16 @@ class QuestionGate:
     full stdin round-trip without claude-agent-sdk installed.
     """
 
-    def __init__(self, emit, *, timeout_seconds: float = 300.0) -> None:
+    def __init__(
+        self,
+        emit,
+        *,
+        timeout_seconds: float = 1800.0,
+        stop_signal: "TurnStopSignal | None" = None,
+    ) -> None:
         self._emit = emit
         self.timeout_seconds = timeout_seconds
+        self.stop_signal = stop_signal
         self._pending: "dict[str, asyncio.Future]" = {}
         self._counter = 0
 
@@ -845,16 +1649,24 @@ class QuestionGate:
         # respawned sandbox restarts the counter and the client dedups cards
         # by request_id, so a reused id would silently never be drawn.
         request_id = f"ques-{self._counter}-{uuid.uuid4().hex[:12]}"
-        self._emit(
-            {
-                "type": "question_request",
-                "request_id": request_id,
-                "questions": questions,
-                "timeout_seconds": int(self.timeout_seconds),
-            }
-        )
+        # REGISTER BEFORE EMIT — see `ApprovalGate._round_trip`'s note: the
+        # frame is what makes this request answerable, and an answer that
+        # arrives before the future exists is dropped by `resolve()` and the
+        # question parks until its own timeout (Devin review round 3).
         fut: "asyncio.Future" = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
+        try:
+            self._emit(
+                {
+                    "type": "question_request",
+                    "request_id": request_id,
+                    "questions": questions,
+                    "timeout_seconds": int(self.timeout_seconds),
+                }
+            )
+        except BaseException:
+            self._pending.pop(request_id, None)
+            raise
         try:
             outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
         except asyncio.TimeoutError:
@@ -878,6 +1690,8 @@ class QuestionGate:
             # awaiting_answer() would pin the turn watchdog open.
             self._pending.pop(request_id, None)
         if isinstance(outcome, dict):
+            if self.stop_signal is not None:
+                self.stop_signal.record_human_response()
             self._emit(
                 {
                     "type": "question_resolved",
@@ -888,6 +1702,14 @@ class QuestionGate:
             )
             return ("answered", outcome)
         decision = "timeout" if outcome == "__timeout__" else (UNATTENDED if outcome == UNATTENDED else "dismissed")
+        if self.stop_signal is not None:
+            # A dismissal is a click, so it clears the count like an answer;
+            # ``unattended`` is neither (no human exists on this surface) and
+            # is left alone so an agent-API turn is never cut for it.
+            if decision == "timeout":
+                self.stop_signal.request_stop()
+            elif decision == "dismissed":
+                self.stop_signal.record_human_response()
         self._emit(
             {
                 "type": "question_resolved",
@@ -1416,9 +2238,18 @@ async def _dispatch_frame(frame: dict, queue: "asyncio.Queue[dict]") -> None:
     see a ticket. Every other frame type (``user_msg``, ``cancel``, ``_eof``)
     is queued unchanged, exactly as it always has been.
     """
+    global _fake_pending_tickets
     if frame.get("type") == "ticket_push":
         if _relay is not None:
-            _relay.set_tickets(frame.get("main", ""), frame.get("mcp", ""), frame.get("data_apps", ""))
+            # `git` only when the frame carries one (§D git broker): a
+            # session without an agent git credential sends the pre-feature
+            # frame, and the call stays the pre-feature call.
+            extra = {"git": frame["git"]} if frame.get("git") else {}
+            _relay.set_tickets(frame.get("main", ""), frame.get("mcp", ""), frame.get("data_apps", ""), **extra)
+        else:
+            # Fake-agent mode starts no relay at boot; keep the latest push
+            # in memory so `__mcp_call__` can arm a lazily started one.
+            _fake_pending_tickets = frame
         return
     await queue.put(frame)
 
@@ -1446,6 +2277,193 @@ async def _stdin_lines() -> "asyncio.Queue[dict]":
     return queue
 
 
+#: Scripted fake-agent trigger: ``__mcp_call__:<tool>:<json args>``. Found
+#: anywhere in the message (an inbound-trigger prompt arrives behind a
+#: preamble), so the marker, not the message start, is what is matched.
+_FAKE_MCP_CALL_MARKER = "__mcp_call__:"
+
+
+def _parse_fake_mcp_call(text: str) -> "tuple[str, dict] | None":
+    """``(sandbox tool name, arguments)`` for a ``__mcp_call__`` message.
+
+    The tool may be given in its sandbox-facing form
+    (``mcp__agnes__<source>.<tool>``) or bare (``<source>.<tool>``, which is
+    namespaced under the Agnes server). The arguments are the first JSON
+    object after the second colon; anything after it is ignored. ``None``
+    when the marker is absent or the arguments are not a JSON object.
+    """
+    idx = text.find(_FAKE_MCP_CALL_MARKER)
+    if idx < 0:
+        return None
+    rest = text[idx + len(_FAKE_MCP_CALL_MARKER) :]
+    tool, sep, raw_args = rest.partition(":")
+    tool = tool.strip()
+    if not tool:
+        return None
+    args: object = {}
+    if sep and raw_args.strip():
+        try:
+            args, _ = json.JSONDecoder().raw_decode(raw_args.lstrip())
+        except ValueError:
+            return None
+    if not isinstance(args, dict):
+        return None
+    if not tool.startswith(_MCP_TOOL_PREFIX):
+        tool = f"{_MCP_TOOL_PREFIX}{_AGNES_MCP_SERVER_NAME}__{tool}"
+    return tool, args
+
+
+async def _fake_ensure_relay() -> str:
+    """The relay's ``/agnes-mcp`` base URL, starting the relay if needed.
+
+    Fake-agent mode starts no relay at boot (there is no CLI to broker for),
+    so a scripted MCP call starts the SAME ``Relay`` the real loop uses, arms
+    it with the tickets the manager already pushed, and goes through it —
+    relay → broker → ``/api/mcp/passthrough`` → upstream, exactly the path
+    the in-sandbox ``agnes mcp`` server takes. In the sandbox the ``app``
+    package exists only inside the staged CLI wheel; a pure-Python wheel is
+    importable as a zip, so it goes on ``sys.path`` without a pip install
+    (a subprocess spawned once stdin is attached would wedge the reader).
+    """
+    global _fake_pending_tickets
+    if _relay is None:
+        if not os.environ.get("AGNES_SERVER", "").strip():
+            raise RuntimeError("no AGNES_SERVER in this environment")
+        try:
+            import app.chat.relay  # noqa: F401
+        except ImportError:
+            wheels = sorted(glob.glob(f"{_SANDBOX_WHEEL_DIR}/*.whl"))
+            if not wheels:
+                raise RuntimeError("the agnes package is not available (no staged CLI wheel)") from None
+            sys.path.insert(0, wheels[-1])
+        await _start_relay()
+        pending = _fake_pending_tickets
+        _fake_pending_tickets = None
+        if pending is not None and _relay is not None:
+            extra = {"git": pending["git"]} if pending.get("git") else {}
+            _relay.set_tickets(pending.get("main", ""), pending.get("mcp", ""), pending.get("data_apps", ""), **extra)
+    return f"{os.environ['AGNES_SERVER_BASE']}/agnes-mcp"
+
+
+async def _fake_invoke_passthrough(tool_name: str, args: dict) -> dict:
+    """Call one passthrough tool the way the stdio ``agnes`` MCP server does
+    (``cli/mcp/_dynamic_passthrough.py``): list the caller's tools, find the
+    one whose ``<source_name>.<exposed_name>`` the sandbox name carries, POST
+    its ``/call``. Returns ``{"ok", "status", "text"}``; never raises."""
+    import httpx
+
+    parts = tool_name.split("__", 2)
+    client_exposed = parts[2] if len(parts) == 3 else tool_name
+    try:
+        base = await _fake_ensure_relay()
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
+            listing = await client.get(f"{base}/api/mcp/passthrough/tools")
+            if listing.status_code != 200:
+                return {"ok": False, "status": listing.status_code, "text": listing.text[:500]}
+            match = next(
+                (
+                    t
+                    for t in listing.json()
+                    if f"{t.get('source_name', 'src')}.{t.get('exposed_name')}" == client_exposed
+                ),
+                None,
+            )
+            if match is None:
+                return {"ok": False, "status": 404, "text": f"no passthrough tool named {client_exposed!r}"}
+            resp = await client.post(
+                f"{base}/api/mcp/passthrough/tools/{match['tool_id']}/call",
+                json={"arguments": {k: v for k, v in args.items() if v is not None}},
+            )
+            if resp.status_code != 200:
+                return {"ok": False, "status": resp.status_code, "text": resp.text[:500]}
+            body = resp.json()
+            return {"ok": not body.get("is_error"), "status": 200, "text": str(body.get("text", ""))}
+    except Exception as exc:  # noqa: BLE001 — a scripted fake reports, never crashes
+        return {"ok": False, "status": 0, "text": f"{type(exc).__name__}: {exc}"}
+
+
+#: Scripted fake-agent trigger: ``__script__:<json list of steps>``. A
+#: multi-step turn for demos/E2E that need what a real coding agent does in
+#: one turn — shell out (``git clone`` / ``commit`` / ``push`` through the git
+#: broker) and then call MCP tools. Found anywhere in the message, like
+#: ``__mcp_call__``. Fake-agent mode only: the real loop never parses it.
+_FAKE_SCRIPT_MARKER = "__script__:"
+
+#: ``@@name@@`` in a later step is replaced by an earlier step's saved output
+#: (``"save_as": "name"``) — not ``{{ }}``, which the trigger's Jinja template
+#: would render first.
+_FAKE_SCRIPT_VAR_RE = re.compile(r"@@([A-Za-z_][A-Za-z0-9_]*)@@")
+
+
+def _parse_fake_script(text: str) -> list[dict] | None:
+    """The step list of a ``__script__`` message, or ``None``.
+
+    Each step is ``{"bash": "<command>"}`` or ``{"mcp": "<tool>", "args":
+    {...}}``, optionally with ``"save_as": "<name>"`` (the step's output
+    becomes ``@@<name>@@`` in later steps). Anything that is not a JSON list
+    of such objects is ``None`` (the message is then echoed like any other).
+    """
+    idx = text.find(_FAKE_SCRIPT_MARKER)
+    if idx < 0:
+        return None
+    raw = text[idx + len(_FAKE_SCRIPT_MARKER) :].lstrip()
+    try:
+        steps, _ = json.JSONDecoder().raw_decode(raw)
+    except ValueError:
+        return None
+    if not isinstance(steps, list) or not steps:
+        return None
+    for step in steps:
+        if not isinstance(step, dict) or not (isinstance(step.get("bash"), str) or isinstance(step.get("mcp"), str)):
+            return None
+    return steps
+
+
+def _fake_script_substitute(value: object, saved: dict[str, str]) -> object:
+    """``@@name@@`` → ``saved[name]`` in every string of ``value`` (recursive)."""
+    if isinstance(value, str):
+        return _FAKE_SCRIPT_VAR_RE.sub(lambda m: saved.get(m.group(1), m.group(0)), value)
+    if isinstance(value, dict):
+        return {k: _fake_script_substitute(v, saved) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_fake_script_substitute(v, saved) for v in value]
+    return value
+
+
+async def _fake_run_bash(command: str, *, cwd: str, timeout: float) -> dict:
+    """Run one scripted shell step; ``{"ok", "exit_code", "text"}``, never raises.
+
+    The relay is started first so the git broker's ``insteadOf`` rewrite
+    (``_configure_git_broker_env``) is in this process's env and therefore in
+    the child's. ``stdin`` is ``/dev/null``: fd 0 is the runner's frame pipe,
+    already non-blocking under asyncio, and a child must not read from it.
+    """
+    try:
+        await _fake_ensure_relay()
+    except Exception as exc:  # noqa: BLE001 — shell steps may still run without a relay
+        print(f"fake script: relay not started ({exc})", file=sys.stderr, flush=True)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "bash",
+            "-c",
+            command,
+            cwd=cwd,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return {"ok": False, "exit_code": None, "text": f"timed out after {timeout:.0f}s"}
+        text = out.decode("utf-8", "replace")
+        return {"ok": proc.returncode == 0, "exit_code": proc.returncode, "text": text[-2000:]}
+    except Exception as exc:  # noqa: BLE001 — a scripted fake reports, never crashes
+        return {"ok": False, "exit_code": None, "text": f"{type(exc).__name__}: {exc}"}
+
+
 async def _fake_agent_loop(
     queue: "asyncio.Queue[dict]",
     *,
@@ -1453,6 +2471,7 @@ async def _fake_agent_loop(
     tool_calls_per_turn: int = 50,
     gate: "ApprovalGate | None" = None,
     question_gate: "QuestionGate | None" = None,
+    stop_signal: "TurnStopSignal | None" = None,
 ) -> None:
     """Used by tests via AGNES_RUNNER_FAKE_AGENT=1. Echoes user_msg back.
 
@@ -1465,11 +2484,55 @@ async def _fake_agent_loop(
     - ``__approval__:<command>`` — runs the ApprovalGate against a
       synthetic Bash call so tests exercise the real stdin round-trip
       (approval_request out → approval_decision in) without the SDK.
+    - ``__approval__:ExitPlanMode:<plan>`` — the same round-trip against a
+      synthetic plan exit, so the plan card's wire shape is covered by a
+      subprocess test rather than only by a unit call. One trigger with a
+      tool prefix rather than a second trigger: what the test needs to
+      vary is which gate arm runs, not how a fake agent is driven.
     - ``__question__:<question>`` — runs the QuestionGate against a
       synthetic AskUserQuestion input so tests exercise the real stdin
       round-trip (question_request out → question_answer in) without the
       SDK.
+    - ``__mcp_call__:<tool>:<json args>`` (anywhere in the message) — a
+      REAL MCP tool call: the ApprovalGate decides it exactly as the SDK's
+      PreToolUse hook would (so an unattended run's card is auto-allowed or
+      denied by the manager), and an allowed call travels relay → broker →
+      ``/api/mcp/passthrough`` → upstream. Emits ``tool_call`` /
+      ``tool_result`` and an ``mcp_call ok: …`` / ``mcp_call denied: …`` /
+      ``mcp_call failed: …`` answer.
+    - ``__script__:<json list>`` (anywhere in the message) — a multi-step
+      turn: each ``{"bash": cmd}`` / ``{"mcp": tool, "args": {...}}`` step
+      takes the ApprovalGate like ``__mcp_call__`` does, then runs (Bash in
+      the sandbox with the git broker's ``insteadOf`` env, MCP through the
+      relay); the first denied or failing step ends the script. ``save_as``
+      makes a step's output available to later steps as ``@@name@@``.
+      Answers ``script ok|failed: n/N steps`` plus one line per step.
+
+    Both gate triggers also honour ``stop_signal``: when a round-trip ends
+    with nobody having answered, the turn emits the human-timeout error
+    frame and produces NO assistant_message, which is what the real loop's
+    interrupt does. Modelling it here is the difference between a subprocess
+    test that can see the stop and one that can only see the gate's return
+    value (Devin Review on #2484). There is no SDK client to interrupt, so
+    "stopping" is simply not emitting the answer the real turn never gets to
+    finish.
     """
+
+    def _turn_stopped() -> bool:
+        """True when a gate gave up on an absent human during this turn."""
+        return stop_signal is not None and stop_signal.stop_requested.is_set()
+
+    def _emit_stop_notice() -> None:
+        _emit(
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": TURN_STOPPED_NO_ANSWER,
+                "resumable": True,
+            }
+        )
+        _emit({"type": "done"})
+
     while True:
         frame = await queue.get()
         if frame.get("type") == "_eof":
@@ -1482,18 +2545,158 @@ async def _fake_agent_loop(
             continue
         if frame.get("type") == "user_msg":
             text = frame.get("text", "")
+            # Same turn boundary the real loop keeps: a new message means the
+            # user is back, so no turn inherits the previous one's give-up.
+            if stop_signal is not None:
+                stop_signal.reset()
             if text.startswith("__approval__:") and gate is not None:
-                command = text.split(":", 1)[1]
+                rest = text.split(":", 1)[1]
+                if rest.startswith("ExitPlanMode:"):
+                    tool_call = {"tool_name": "ExitPlanMode", "tool_input": {"plan": rest.split(":", 1)[1]}}
+                else:
+                    tool_call = {"tool_name": "Bash", "tool_input": {"command": rest}}
 
-                async def _run_gate(cmd: str) -> None:
-                    out = await gate.check({"tool_name": "Bash", "tool_input": {"command": cmd}}, None, {})
+                async def _run_gate(call: dict) -> None:
+                    out = await gate.check(call, None, {})
+                    if _turn_stopped():
+                        _emit_stop_notice()
+                        return
                     decision = (out.get("hookSpecificOutput") or {}).get("permissionDecision", "allow")
                     _emit({"type": "assistant_message", "content": f"gate:{decision}"})
                     _emit({"type": "done"})
 
                 # Concurrent task: the loop must keep reading stdin so the
                 # approval_decision frame can reach gate.resolve above.
-                _spawn(_run_gate(command))
+                _spawn(_run_gate(tool_call))
+                continue
+            script = _parse_fake_script(text) if gate is not None else None
+            if script is not None and gate is not None:
+
+                async def _run_script(steps: list[dict]) -> None:
+                    saved: dict[str, str] = {}
+                    lines: list[str] = []
+                    ok = True
+                    for n, raw_step in enumerate(steps, 1):
+                        step = _fake_script_substitute(raw_step, saved)
+                        assert isinstance(step, dict)
+                        call_id = f"fake_{uuid.uuid4().hex[:12]}"
+                        if isinstance(step.get("bash"), str):
+                            tool_name, tool_input = "Bash", {"command": step["bash"]}
+                        else:
+                            tool_name = str(step["mcp"])
+                            if not tool_name.startswith(_MCP_TOOL_PREFIX):
+                                tool_name = f"{_MCP_TOOL_PREFIX}{_AGNES_MCP_SERVER_NAME}__{tool_name}"
+                            tool_input = step.get("args") if isinstance(step.get("args"), dict) else {}
+                        _emit(
+                            {
+                                "type": "tool_call",
+                                "id": call_id,
+                                "tool_use_id": call_id,
+                                "tool": tool_name,
+                                "args": tool_input,
+                                "emitted_at": time.monotonic(),
+                            }
+                        )
+                        out = await gate.check({"tool_name": tool_name, "tool_input": tool_input}, call_id, {})
+                        if _turn_stopped():
+                            _emit_stop_notice()
+                            return
+                        hook = out.get("hookSpecificOutput") or {}
+                        if hook.get("permissionDecision") == "deny":
+                            reason = str(hook.get("permissionDecisionReason") or "denied")
+                            result: dict = {"ok": False, "denied": True, "text": reason}
+                        elif tool_name == "Bash":
+                            result = await _fake_run_bash(
+                                tool_input["command"],
+                                cwd=os.environ.get("AGNES_WORKDIR") or os.getcwd(),
+                                timeout=per_tool_seconds,
+                            )
+                        else:
+                            result = await _fake_invoke_passthrough(tool_name, tool_input)
+                        _emit(
+                            {
+                                "type": "tool_result",
+                                "id": call_id,
+                                "tool_use_id": call_id,
+                                "tool": call_id,
+                                "result": result,
+                                "emitted_at": time.monotonic(),
+                            }
+                        )
+                        verdict = "denied" if result.get("denied") else ("ok" if result["ok"] else "failed")
+                        lines.append(f"step {n} {tool_name}: {verdict}: {str(result['text']).strip()[-300:]}")
+                        if isinstance(step.get("save_as"), str):
+                            saved[step["save_as"]] = str(result["text"]).strip()
+                        if not result["ok"]:
+                            ok = False
+                            break
+                    head = f"script {'ok' if ok else 'failed'}: {len(lines)}/{len(steps)} steps"
+                    _emit(
+                        {
+                            "type": "assistant_message",
+                            "content": head + "\n" + "\n".join(lines),
+                            "tokens_in": 1,
+                            "tokens_out": 1,
+                            "model": "fake",
+                        }
+                    )
+                    _emit({"type": "done"})
+
+                # Concurrent task for the same reason as __approval__ above:
+                # an unattended card is answered over stdin.
+                _spawn(_run_script(script))
+                continue
+            parsed_mcp_call = _parse_fake_mcp_call(text) if gate is not None else None
+            if parsed_mcp_call is not None and gate is not None:
+
+                async def _run_mcp_call(tool_name: str, args: dict) -> None:
+                    call_id = f"fake_{uuid.uuid4().hex[:12]}"
+                    _emit(
+                        {
+                            "type": "tool_call",
+                            "id": call_id,
+                            "tool_use_id": call_id,
+                            "tool": tool_name,
+                            "args": args,
+                            "emitted_at": time.monotonic(),
+                        }
+                    )
+                    out = await gate.check({"tool_name": tool_name, "tool_input": args}, call_id, {})
+                    if _turn_stopped():
+                        _emit_stop_notice()
+                        return
+                    hook = out.get("hookSpecificOutput") or {}
+                    if hook.get("permissionDecision") == "deny":
+                        reason = str(hook.get("permissionDecisionReason") or "denied")
+                        result: dict = {"denied": True, "reason": reason}
+                        answer = f"mcp_call denied: {reason}"
+                    else:
+                        result = await _fake_invoke_passthrough(tool_name, args)
+                        answer = ("mcp_call ok: " if result["ok"] else "mcp_call failed: ") + result["text"][:500]
+                    _emit(
+                        {
+                            "type": "tool_result",
+                            "id": call_id,
+                            "tool_use_id": call_id,
+                            "tool": call_id,
+                            "result": result,
+                            "emitted_at": time.monotonic(),
+                        }
+                    )
+                    _emit(
+                        {
+                            "type": "assistant_message",
+                            "content": answer,
+                            "tokens_in": 1,
+                            "tokens_out": 1,
+                            "model": "fake",
+                        }
+                    )
+                    _emit({"type": "done"})
+
+                # Concurrent task for the same reason as __approval__ above:
+                # an unattended card is answered over stdin.
+                _spawn(_run_mcp_call(*parsed_mcp_call))
                 continue
             if text.startswith("__question__:") and question_gate is not None:
                 question = text.split(":", 1)[1]
@@ -1511,6 +2714,9 @@ async def _fake_agent_loop(
                             ]
                         }
                     )
+                    if _turn_stopped():
+                        _emit_stop_notice()
+                        return
                     _emit(
                         {
                             "type": "assistant_message",
@@ -1583,6 +2789,21 @@ async def _fake_agent_loop(
             )
 
 
+def _max_turns_from_env() -> int | None:
+    """``AGNES_MAX_TURNS`` as a positive int, or ``None`` (SDK default).
+
+    Set by the manager from the session's agent execution profile
+    (``app/agent_execution_policy.py::runner_env_overrides``). Anything that
+    is not a positive integer means "no per-agent cap", never zero turns.
+    """
+    raw = os.environ.get("AGNES_MAX_TURNS", "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
 async def _real_agent_loop(
     queue: "asyncio.Queue[dict]",
     workdir: Path,
@@ -1590,6 +2811,7 @@ async def _real_agent_loop(
     tool_calls_per_turn: int = 50,
     gate: "ApprovalGate | None" = None,
     question_gate: "QuestionGate | None" = None,
+    stop_signal: "TurnStopSignal | None" = None,
 ) -> None:
     """Real claude-agent-sdk-backed loop.
 
@@ -1708,8 +2930,8 @@ async def _real_agent_loop(
             gate.disable_unsupported(
                 "the installed claude-agent-sdk cannot register a PreToolUse hook "
                 f"({'ClaudeAgentOptions has no `hooks` field' if not _hooks_supported else 'no HookMatcher'}); "
-                "APPROVALS ARE NOT ENFORCED in this session (ask-flagged commands and mutating "
-                "MCP tools run unasked) — upgrade the sandbox template's SDK"
+                "APPROVALS ARE NOT ENFORCED in this session (ask-flagged commands, mutating "
+                "MCP tools and plan exits run unasked) — upgrade the sandbox template's SDK"
             )
         else:
             options_kwargs["hooks"] = {"PreToolUse": _build_pretool_matchers(gate, HookMatcher)}
@@ -1777,6 +2999,21 @@ async def _real_agent_loop(
     if partial_streaming:
         options_kwargs["include_partial_messages"] = True
 
+    # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
+    # the manager only when the session's agent has a profile). Field-guarded
+    # like the options above: an older SDK without `max_turns` runs uncapped
+    # rather than failing every turn with a TypeError.
+    max_turns = _max_turns_from_env()
+    if max_turns is not None:
+        if "max_turns" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+            options_kwargs["max_turns"] = max_turns
+        else:
+            print(
+                "AGNES_MAX_TURNS ignored: the installed claude-agent-sdk ClaudeAgentOptions has no `max_turns` field",
+                file=sys.stderr,
+                flush=True,
+            )
+
     # Restored-conversation transcript (fresh sandbox for a chat with
     # history): appended to the CLI's default system prompt via the
     # ``claude_code`` preset + ``append`` shape (the SDK maps it to
@@ -1816,15 +3053,21 @@ async def _real_agent_loop(
             flush=True,
         )
 
-    async def _interrupt(client) -> None:
+    async def _interrupt(client) -> bool:
         # interrupt() is a coroutine — an un-awaited call never reaches the
         # CLI and the turn keeps running (the historical cancel-does-nothing
         # bug). Best-effort: a cancel racing the turn's natural end must not
         # kill the runner.
+        #
+        # Returns whether the control request landed. The cancel path ignores
+        # that (the user pressed Stop and is watching), but the human-timeout
+        # path must not tell the reader a turn stopped when it did not.
         try:
             await client.interrupt()
+            return True
         except Exception as exc:  # noqa: BLE001
             print(f"interrupt failed: {exc}", file=sys.stderr, flush=True)
+            return False
 
     async with ClaudeSDKClient(options=ClaudeAgentOptions(**options_kwargs)) as client:
         # ``__aenter__`` above already connected (empty-stream streaming mode)
@@ -1895,48 +3138,99 @@ async def _real_agent_loop(
             # arriving MID-TURN sat in the queue until the turn finished
             # naturally — by which point interrupt() was a no-op and the
             # Stop button did nothing (Devin Review on #975).
+            # Turn boundary for the human-timeout count: a new message means
+            # the user is back, so the next turn can never inherit a cut from
+            # the one they walked away from.
+            if stop_signal is not None:
+                stop_signal.reset()
             turn_task = asyncio.create_task(
                 _consume_turn(client, tool_calls_per_turn=tool_calls_per_turn, gate=gate, question_gate=question_gate)
             )
             interrupted_this_turn = False
-            while not turn_task.done():
-                ft = _frame_task()
-                await asyncio.wait({turn_task, ft}, return_when=asyncio.FIRST_COMPLETED)
-                if ft.done():
-                    next_frame_task = None
-                    mid = ft.result()
-                    if mid.get("type") == "cancel":
-                        # Interrupt the LIVE turn; receive_response() then
-                        # winds down and turn_task completes. Pending
-                        # approvals/questions must resolve too — the SDK
-                        # callback awaiting them would otherwise pin the turn
-                        # until its timeout despite the interrupt.
+            # Woken when a gate gives up on an absent user — the first
+            # unanswered question, or the cap-th unanswered approval.
+            # Watched HERE, alongside the cancel frame, because this task
+            # owns ``client``: the gate itself runs inside ``turn_task``,
+            # the one task that must not call interrupt() while it is the
+            # sole consumer of ``receive_response()``.
+            stop_task = asyncio.create_task(stop_signal.stop_requested.wait()) if stop_signal is not None else None
+            try:
+                while not turn_task.done():
+                    ft = _frame_task()
+                    watched: set[asyncio.Future] = {turn_task, ft}
+                    if stop_task is not None:
+                        watched.add(stop_task)
+                    await asyncio.wait(watched, return_when=asyncio.FIRST_COMPLETED)
+                    if stop_task is not None and stop_task.done():
+                        # Nobody is answering. End the turn exactly the way
+                        # Stop does, rather than let the model spend the rest
+                        # of it acting on answers it made up.
+                        stop_task = None
                         if gate is not None:
                             gate.cancel_all()
                         if question_gate is not None:
                             question_gate.cancel_all()
+                        # The notice goes out AFTER the interrupt, and says
+                        # which of the two things happened. Emitting it first
+                        # meant a failed control request still announced a
+                        # stopped turn (Devin Review on #2484).
+                        stopped = await _interrupt(client)
+                        # Unconditionally True even when the interrupt did not
+                        # land, and deliberately: all it governs is whether a
+                        # turn_task exception is swallowed, and an interrupt
+                        # racing the turn's natural end raises for a perfectly
+                        # benign reason. Letting that kill the runner would
+                        # trade a missed stop for a respawned session.
                         interrupted_this_turn = True
-                        await _interrupt(client)
-                    elif mid.get("type") == "approval_decision":
-                        # Mid-turn is the normal case: the tool call is
-                        # suspended inside the gate right now.
-                        if gate is not None:
-                            gate.resolve(
-                                str(mid.get("request_id", "")),
-                                str(mid.get("decision", "")),
-                            )
-                    elif mid.get("type") == "question_answer":
-                        # Mid-turn is the normal case here too: the
-                        # AskUserQuestion call is suspended inside the
-                        # question gate right now.
-                        if question_gate is not None:
-                            question_gate.resolve(
-                                str(mid.get("request_id", "")),
-                                _question_outcome(mid),
-                            )
-                    else:
-                        # user_msg / _eof: keep for after the turn, in order.
-                        pending_frames.append(mid)
+                        _emit(
+                            {
+                                "type": "error",
+                                "kind": "human_input_timeout",
+                                "message": TURN_STOPPED_NO_ANSWER if stopped else TURN_STOP_FAILED_NO_ANSWER,
+                                "resumable": stopped,
+                            }
+                        )
+                    if ft.done():
+                        next_frame_task = None
+                        mid = ft.result()
+                        if mid.get("type") == "cancel":
+                            # Interrupt the LIVE turn; receive_response() then
+                            # winds down and turn_task completes. Pending
+                            # approvals/questions must resolve too — the SDK
+                            # callback awaiting them would otherwise pin the turn
+                            # until its timeout despite the interrupt.
+                            if gate is not None:
+                                gate.cancel_all()
+                            if question_gate is not None:
+                                question_gate.cancel_all()
+                            interrupted_this_turn = True
+                            await _interrupt(client)
+                        elif mid.get("type") == "approval_decision":
+                            # Mid-turn is the normal case: the tool call is
+                            # suspended inside the gate right now.
+                            if gate is not None:
+                                gate.resolve(
+                                    str(mid.get("request_id", "")),
+                                    str(mid.get("decision", "")),
+                                )
+                        elif mid.get("type") == "question_answer":
+                            # Mid-turn is the normal case here too: the
+                            # AskUserQuestion call is suspended inside the
+                            # question gate right now.
+                            if question_gate is not None:
+                                question_gate.resolve(
+                                    str(mid.get("request_id", "")),
+                                    _question_outcome(mid),
+                                )
+                        else:
+                            # user_msg / _eof: keep for after the turn, in order.
+                            pending_frames.append(mid)
+            finally:
+                # A turn that ends normally leaves this task parked on an
+                # Event nobody will set, so without the cancel the runner
+                # accumulates one dangling waiter per turn for its whole life.
+                if stop_task is not None:
+                    stop_task.cancel()
             if interrupted_this_turn and turn_task.exception() is not None:
                 # Some SDK/CLI builds surface a user interrupt as an exception
                 # out of receive_response() instead of a graceful
@@ -2007,6 +3301,14 @@ async def _consume_turn(
                 "tool_use_id": block.tool_use_id,
                 "tool": block.tool_use_id,
                 "result": result,
+                # Pairing clock for the manager's `chat.tool_call` duration:
+                # the difference between this and the call frame's stamp is
+                # the tool's real wall time, measured HERE where both frames
+                # are born, so nothing the manager does in between (a slow
+                # sink, a busy pump) can leak into it. Monotonic, this
+                # process only — meaningless on its own, never compared
+                # across processes.
+                "emitted_at": time.monotonic(),
                 # The SDK already knows whether the tool failed; forwarding it
                 # spares the client a guess. Without this the UI fell back to
                 # sniffing the payload for a leading "error"/"traceback", so a
@@ -2095,21 +3397,20 @@ async def _consume_turn(
                 continue
             if time.monotonic() < deadline:
                 continue
-            _emit(
-                {
-                    "type": "error",
-                    "kind": "turn_idle_timeout",
-                    "message": (
-                        f"no agent activity for {int(idle_seconds)}s; "
-                        "interrupting the turn (a tool call is likely stuck)"
-                    ),
-                }
-            )
-            # Persist whatever the turn already produced: the `done` frame
-            # the outer loop emits next clears the manager's turn buffer,
-            # so without this the partial text the user already saw would
-            # vanish from history (parity with the crash path's
-            # partial-save).
+            # The partial answer goes out BEFORE the error, not after it
+            # (Devin review round 8). `error` maps to a TERMINAL `RUN_ERROR`
+            # on the agent-session SSE stream, and both that stream and the
+            # `--jsonl` client stop consuming at it — a rule several other
+            # orderings in this codebase already depend on (a card's
+            # resolution is emitted ahead of a terminal error for the same
+            # reason). Emitted after it, the text the user had already watched
+            # stream was saved to history but never reached the response that
+            # produced it.
+            #
+            # Persisting it matters either way: the `done` frame the outer
+            # loop emits next clears the manager's turn buffer, so without
+            # this the partial text would vanish from history too (parity
+            # with the crash path's partial-save).
             partial = "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces)
             if partial:
                 _emit(
@@ -2129,6 +3430,16 @@ async def _consume_turn(
                         "model": model,
                     }
                 )
+            _emit(
+                {
+                    "type": "error",
+                    "kind": "turn_idle_timeout",
+                    "message": (
+                        f"no agent activity for {int(idle_seconds)}s; "
+                        "interrupting the turn (a tool call is likely stuck)"
+                    ),
+                }
+            )
             try:
                 await client.interrupt()
             except Exception as exc:  # noqa: BLE001 — watchdog must not crash the runner
@@ -2216,6 +3527,7 @@ async def _consume_turn(
                             "tool_use_id": block.id,
                             "tool": block.name,
                             "args": block.input,
+                            "emitted_at": time.monotonic(),
                         }
                     )
                     tool_calls_this_turn += 1
@@ -2245,6 +3557,19 @@ async def _consume_turn(
             # without its tools — so say so in the sandbox log.
             for line in _mcp_server_startup_warnings(msg.data):
                 print(line, file=sys.stderr, flush=True)
+            # …and the one place it reports the whole tool inventory. A
+            # builtin this CLI has and `_BUILTIN_GATES` does not is named
+            # here, at connect, rather than first surfacing as a card a
+            # user did not expect (#2693).
+            unclassified = _unclassified_tools(msg.data)
+            if unclassified:
+                print(
+                    "approval gate: the sandbox CLI exposes tools this build does not classify, "
+                    f"so each call to one asks the user: {', '.join(unclassified)} — add them to "
+                    "_BUILTIN_GATES in app/chat/runner.py",
+                    file=sys.stderr,
+                    flush=True,
+                )
 
         elif isinstance(msg, ResultMessage):
             if msg.usage:
@@ -2331,7 +3656,41 @@ async def _start_relay() -> int:
         os.environ["CLAUDE_CODE_SKIP_VERTEX_AUTH"] = "1"
         os.environ["ANTHROPIC_VERTEX_PROJECT_ID"] = os.environ.get("AGNES_VERTEX_PROJECT_ID", "")
         os.environ["CLOUD_ML_REGION"] = os.environ.get("AGNES_VERTEX_REGION", "")
+    if os.environ.get("AGNES_GIT_BROKER", "").strip() == "1":
+        _configure_git_broker_env(port)
     return port
+
+
+#: Git hosts the broker serves (mirror of ``app.api.broker_git.GIT_HOSTS`` —
+#: this file runs standalone in the sandbox, so it cannot import that map).
+_GIT_BROKER_HOSTS = ("github.com",)
+
+
+def _configure_git_broker_env(port: int) -> None:
+    """Route ``https://<host>/`` git traffic through the relay's ``/git`` leg.
+
+    Set only when the manager says this session's agent holds a git
+    credential (``AGNES_GIT_BROKER=1``, §D of the autonomous-coding-agents
+    design); the relay's ``git`` ticket arrives with the ``ticket_push``
+    frame, the credential itself never. ``GIT_CONFIG_COUNT``/``KEY_n``/
+    ``VALUE_n`` is git's env-only config channel — no file under ``$HOME`` to
+    stage, and it layers on top of whatever config is already there (an
+    existing ``GIT_CONFIG_COUNT`` is extended, not overwritten).
+    ``GIT_TERMINAL_PROMPT=0`` makes an upstream refusal fail fast rather than
+    wait for a username nobody will type.
+    """
+    base = f"http://127.0.0.1:{port}/git"
+    os.environ["AGNES_GIT_BASE"] = base
+    try:
+        count = int(os.environ.get("GIT_CONFIG_COUNT", "0") or "0")
+    except ValueError:
+        count = 0
+    for host in _GIT_BROKER_HOSTS:
+        os.environ[f"GIT_CONFIG_KEY_{count}"] = f"url.{base}/{host}/.insteadOf"
+        os.environ[f"GIT_CONFIG_VALUE_{count}"] = f"https://{host}/"
+        count += 1
+    os.environ["GIT_CONFIG_COUNT"] = str(count)
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
 
 
 DEFAULT_HARNESS = "claude-code"
@@ -2424,17 +3783,27 @@ async def amain() -> None:
 
     per_tool = float(os.environ.get("AGNES_PER_TOOL_CALL_SECONDS", "90"))
     tool_calls_per_turn = int(os.environ.get("AGNES_TOOL_CALLS_PER_TURN", "50"))
+    stop_signal = TurnStopSignal()
     gate = ApprovalGate(
         _emit,
         workdir / ".claude" / "hooks" / "pre_tool_use.py",
         enabled=os.environ.get("AGNES_APPROVALS", "on").lower() not in ("off", "0", "false"),
         timeout_seconds=float(os.environ.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "300")),
+        stop_signal=stop_signal,
     )
-    # Deliberately shares the approval timeout knob: both bound "how long a
-    # tool call may wait on a human" and a second env var would just drift.
+    # Its OWN knob, and no longer the approval one. The old shape shared it
+    # on the reasoning that both bound "how long a tool call may wait on a
+    # human" — true, but the two waits want opposite answers. An approval
+    # holds a tool call that is trying to CHANGE something, so five minutes
+    # with nobody watching is long enough and denying is the safe outcome. A
+    # question holds a tool call whose entire purpose is to wait for the
+    # person, and five minutes is how long it takes to get a coffee: the
+    # kai-agent engine does not bound an interactive tool at all, and Agnes
+    # bounds it only because a parked sandbox costs money.
     question_gate = QuestionGate(
         _emit,
-        timeout_seconds=float(os.environ.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "300")),
+        timeout_seconds=float(os.environ.get("AGNES_QUESTION_TIMEOUT_SECONDS", "1800")),
+        stop_signal=stop_signal,
     )
     if fake_agent:
         await _fake_agent_loop(
@@ -2443,6 +3812,7 @@ async def amain() -> None:
             tool_calls_per_turn=tool_calls_per_turn,
             gate=gate,
             question_gate=question_gate,
+            stop_signal=stop_signal,
         )
     else:
         loop_fn = _select_harness(os.environ.get("AGNES_HARNESS"))
@@ -2453,6 +3823,7 @@ async def amain() -> None:
                 tool_calls_per_turn=tool_calls_per_turn,
                 gate=gate,
                 question_gate=question_gate,
+                stop_signal=stop_signal,
             )
         except Exception as exc:
             _emit({"type": "error", "kind": "runner_exception", "message": str(exc)})

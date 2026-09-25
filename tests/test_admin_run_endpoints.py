@@ -189,6 +189,42 @@ class TestRunSessionProcessor:
         _, kwargs = m.call_args
         assert kwargs["max_sessions_per_run"] == 7
 
+    def _run_with_declared_cap(self, seeded_app, monkeypatch, declared, env_cap):
+        """Drive the endpoint with a stub processor declaring its own
+        `max_sessions_per_run` and return what reached run_processor."""
+        import services.session_processors as sp
+
+        class _Stub:
+            name = "stub"
+            cadence_minutes = 60
+            max_sessions_per_run = declared
+
+            def process_session(self, *a, **kw):  # pragma: no cover - never called
+                raise AssertionError("run_processor is patched")
+
+        monkeypatch.setattr(sp, "get_processor", lambda name: _Stub() if name == "stub" else None)
+        monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", str(env_cap))
+
+        fake_stats = {"processor": "stub", "scanned": 0, "processed": 0, "skipped": 0, "errors": 0}
+        with patch("services.session_pipeline.runner.run_processor", return_value=fake_stats) as m:
+            resp = seeded_app["client"].post(
+                "/api/admin/run-session-processor?processor=stub",
+                headers=_auth(seeded_app["admin_token"]),
+            )
+        assert resp.status_code == 200, resp.text
+        return m.call_args[1]["max_sessions_per_run"]
+
+    def test_a_processor_declared_cap_tightens_the_env_default(self, seeded_app, monkeypatch):
+        """`facets` declares `session_analysis.max_conversations_per_run` this
+        way. An operator lowering that knob to cap a backfill must actually
+        bound the run rather than be silently ignored."""
+        assert self._run_with_declared_cap(seeded_app, monkeypatch, declared=3, env_cap=50) == 3
+
+    def test_a_processor_declared_cap_cannot_loosen_the_env_ceiling(self, seeded_app, monkeypatch):
+        """The env var stays the platform-wide protective ceiling: the
+        TIGHTER of the two wins, in both directions."""
+        assert self._run_with_declared_cap(seeded_app, monkeypatch, declared=500, env_cap=7) == 7
+
     def test_usage_processor_is_never_capped(self, seeded_app, monkeypatch):
         """usage does pure local jsonl parsing + repository writes — no LLM/
         network calls — so it's exempt from SESSION_PROCESSOR_MAX_PER_RUN

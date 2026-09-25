@@ -72,15 +72,23 @@ def test_tpl_data_apps_blocks_are_toggle_gated():
     # in particular never spends boot time, bandwidth or disk pulling a ~1.3 GB
     # image, nor touches iptables, for a feature it does not run.
     assert body.count("%{ if data_apps_enabled ~}") == 4
-    # Two blocks are SHARED with chat.provider=docker, which spawns its
-    # sandboxes through the same apps-runner: the token/DOCKER_GID prep and the
-    # --profile apps flag. Either feature alone must render them.
-    assert body.count('%{ if data_apps_enabled || chat_provider == "docker" ~}') == 2
+    # Two blocks are SHARED with the other sidecar consumers — chat.provider=
+    # docker, which spawns its sandboxes through the same apps-runner, and the
+    # kai-agent engine's docker sandbox backend, whose gateway lives in it: the
+    # token/DOCKER_GID prep and the --profile apps flag. Any one feature alone
+    # must render them.
+    shared = '%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}'
+    assert body.count(shared) == 2
+    assert '%{ if data_apps_enabled || chat_provider == "docker" ~}' not in body  # nothing left on the two-way gate
     # The one negated guard exists solely to keep APPS_RUNNER_TOKEN/DOCKER_GID
-    # from being written to .env twice when BOTH features are on — never to
+    # from being written to .env twice when several features are on — never to
     # gate data-apps behavior itself.
     assert body.count("!data_apps_enabled") == 1
-    assert '%{ if chat_provider == "docker" && !data_apps_enabled ~}' in body
+    # (Nested rather than one `(a || b) && !c` guard: the test renderer refuses
+    # mixed operators, and Terraform reads both forms the same.)
+    assert (
+        '%{ if !data_apps_enabled ~}\n%{ if chat_provider == "docker" || kai_sandbox_gateway_enabled ~}' in body
+    )
     # The APPS_RUNNER_TOKEN prep must precede its use in the .env heredoc.
     assert body.index("APPS_RUNNER_TOKEN=$(openssl") < body.index("APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN")
 

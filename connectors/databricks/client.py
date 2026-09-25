@@ -16,6 +16,12 @@ Two result paths:
   token: a presigned URL is already the credential, and forwarding the
   Databricks token to a cloud-storage host would leak it to a third party.
 
+Plus ``get_warehouse`` — ``GET /api/2.0/sql/warehouses/{id}``, the warehouse's
+own description (name, state). No compute, no auto-start: unlike the two
+paths above, submitting nothing means this never wakes a stopped warehouse.
+It is the cheap first stage of the connection-test probe
+(``connectors/databricks/discovery.py``).
+
 Auth is a workspace PAT (or OAuth M2M access token) sent only as an
 ``Authorization: Bearer`` header — never on the URL (see
 ``.claude/skills/agnes-conventions/references/security.md`` §7).
@@ -33,6 +39,7 @@ import requests
 logger = logging.getLogger(__name__)
 
 _STATEMENTS_PATH = "/api/2.0/sql/statements"
+_WAREHOUSES_PATH = "/api/2.0/sql/warehouses"
 
 # Statement lifecycle states, per the Statement Execution API. Anything not
 # terminal keeps the poll loop alive until the caller's deadline.
@@ -113,6 +120,12 @@ class DatabricksStatementClient:
         request_timeout_s: float = 60.0,
     ):
         self.host = validate_workspace_host(host)
+        # See `connectors/keboola/client.py` — the endpoint pin (#2515) is
+        # enforced at every client constructor, the one unbypassable point
+        # where an endpoint and a credential are paired.
+        from src.orchestrator_security import assert_endpoint_pin_allows
+
+        assert_endpoint_pin_allows("databricks", self.host)
         if not token:
             raise ValueError("Databricks token is empty")
         if not warehouse_id:
@@ -204,6 +217,21 @@ class DatabricksStatementClient:
             payload["byte_limit"] = int(byte_limit)
         final = self._run_to_terminal(payload, statement, timeout_s=timeout_s)
         return ArrowResult(self, final)
+
+    def get_warehouse(self, warehouse_id: Optional[str] = None) -> Dict[str, Any]:
+        """``GET /api/2.0/sql/warehouses/{id}`` — the warehouse's own
+        description (``name``, ``state``, ...), defaulting to this client's
+        own ``warehouse_id``.
+
+        No compute, no auto-start: unlike ``execute_rows``/
+        ``execute_to_arrow_batches``, this submits nothing, so it never wakes
+        a stopped warehouse. That is the whole point of it existing
+        separately — it is the cheap first stage a connectivity probe can run
+        before deciding whether a real query is worth the wait
+        (``connectors/databricks/discovery.py``).
+        """
+        wid = warehouse_id or self.warehouse_id
+        return self._get_json(f"{_WAREHOUSES_PATH}/{wid}")
 
     def cancel(self, statement_id: str) -> None:
         """Best-effort statement cancel — failure is logged, never raised."""

@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
-from typing import List, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -27,25 +26,28 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType, list_resource_types
-from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL, carrier_group_id
-from src.grant_scopes import audience_id as audience_of_grant
-from src.grant_scopes import grants_reaching_user
-from src.grant_scopes import normalize as normalize_scope
-from src.grant_scopes import takes_everyone_scope
-from src.grant_sources import ACCESS_PAGE, describe as describe_grant_source
-from src.grant_sources import section_for as grant_section
-from src.grant_sources import resolve_source
 from src.audit_helpers import log_safe
-from src.repositories.user_groups import SystemGroupProtected
-
+from src.grant_scopes import (
+    EVERYONE_TARGET_ID,
+    EVERYONE_TARGET_LABEL,
+    carrier_group_id,
+    grants_reaching_user,
+    takes_everyone_scope,
+)
+from src.grant_scopes import audience_id as audience_of_grant
+from src.grant_scopes import normalize as normalize_scope
+from src.grant_sources import ACCESS_PAGE, resolve_source
+from src.grant_sources import describe as describe_grant_source
+from src.grant_sources import section_for as grant_section
 from src.repositories import (
     audit_repo,
     resource_grants_repo,
+    tool_registry_repo,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
-    tool_registry_repo,
 )
+from src.repositories.user_groups import SystemGroupProtected
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +64,7 @@ def _audit(
     actor_id: str,
     action: str,
     resource: str,
-    params: Optional[dict] = None,
+    params: dict | None = None,
 ) -> None:
     try:
         safe = None
@@ -96,7 +98,7 @@ _SYNC_MANAGED_SENTINELS: dict = {
 }
 
 
-def _sync_managed_reason(g: dict) -> Optional[tuple]:
+def _sync_managed_reason(g: dict) -> tuple | None:
     """Whether a group row is owned by an external sync writer — admin UI/
     API treat such rows as read-only. Returns the matching
     ``_SYNC_MANAGED_SENTINELS`` entry, or ``None`` when the group is
@@ -187,7 +189,7 @@ def _validate_resource_type(value: str) -> ResourceType:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/resource-types", response_model=List[dict])
+@router.get("/resource-types", response_model=list[dict])
 async def get_resource_types(
     user: dict = Depends(require_admin),
 ):
@@ -207,7 +209,7 @@ async def get_resource_types(
 # ---------------------------------------------------------------------------
 
 
-def _search_corpus_files(q: str, limit: int) -> List[dict]:
+def _search_corpus_files(q: str, limit: int) -> list[dict]:
     """``corpus_file`` search: a real query, not a filter over
     ``_corpus_file_blocks()`` — that projection is now capped per
     collection (see its docstring) and would miss most files."""
@@ -243,7 +245,7 @@ def _search_corpus_files(q: str, limit: int) -> List[dict]:
     return out
 
 
-@router.get("/access/resources/{resource_type}/search", response_model=List[dict])
+@router.get("/access/resources/{resource_type}/search", response_model=list[dict])
 async def search_grantable_resources(
     resource_type: str,
     q: str = Query(..., min_length=2, max_length=200),
@@ -276,7 +278,7 @@ async def search_grantable_resources(
 
     spec = RESOURCE_TYPES[rtype]
     q_low = q_norm.lower()
-    out: List[dict] = []
+    out: list[dict] = []
     for block in spec.list_blocks():
         for item in block.get("items", []):
             hay = " ".join(
@@ -414,7 +416,13 @@ async def access_overview(
 
     _grant_rows = grants_repo.list_all()
     _who: dict[str, str] = {}
-    _ids = sorted({str(x.get("assigned_by")) for x in _grant_rows if x.get("assigned_by") and "@" not in str(x.get("assigned_by"))})
+    _ids = sorted(
+        {
+            str(x.get("assigned_by"))
+            for x in _grant_rows
+            if x.get("assigned_by") and "@" not in str(x.get("assigned_by"))
+        }
+    )
     if _ids:
         try:
             for uid_, info_ in (users_repo().get_info_by_ids(_ids) or {}).items():
@@ -422,6 +430,28 @@ async def access_overview(
         except Exception:  # a users-table read failure must not take the page down
             logger.exception("sharer names unresolved; rows fall back to the raw assigned_by")
 
+    # ── A dangling data-package grant: deleted vs never existed ──────────
+    # `_resolve_dangling_grants` (app/web/admin_signals.py) and the group
+    # lens's own `danglingGrantsFor` (admin_access.js) both infer "points at
+    # nothing" from a grant whose `resource_id` is absent from the live
+    # projection -- which cannot tell a SOFT-DELETED package (the undo
+    # re-arms the grant) apart from an id that was never a real package at
+    # all (no restore will ever touch it). `get(id, include_deleted=True)`
+    # answers that on both backends; resolved once per distinct dangling id
+    # here rather than per grant row.
+    from src.repositories import data_packages_repo as _dp_repo_factory
+
+    _dp_repo = _dp_repo_factory()
+    _live_pkg_ids = {p["id"] for p in _dp_repo.list(limit=100_000)}
+    _dangling_pkg_ids = {
+        r["resource_id"]
+        for r in _grant_rows
+        if r["resource_type"] == "data_package" and r["resource_id"] not in _live_pkg_ids
+    }
+    _dp_dangling_status = {
+        pid: ("deleted" if _dp_repo.get(pid, include_deleted=True) is not None else "missing")
+        for pid in _dangling_pkg_ids
+    }
 
     grants = [
         {
@@ -429,6 +459,13 @@ async def access_overview(
             "group_id": r["group_id"],
             "resource_type": r["resource_type"],
             "resource_id": r["resource_id"],
+            # Only set for a `data_package` grant whose target is absent
+            # from the live projection -- `None` on every ordinary grant.
+            # "deleted" (soft-deleted; the undo re-arms it) vs "missing"
+            # (never a real package id; no restore will ever touch it).
+            "dangling_status": (
+                _dp_dangling_status.get(r["resource_id"]) if r["resource_type"] == "data_package" else None
+            ),
             # The tier belongs in the snapshot: the editor on /admin/access
             # renders an Available/Required pair per grant off this payload,
             # and without the field every grant read back as Available — a
@@ -641,7 +678,7 @@ async def access_overview(
 class GroupResponse(BaseModel):
     id: str
     name: str
-    description: Optional[str] = None
+    description: str | None = None
     is_system: bool = False
     # 'system' | 'custom' | 'google_sync'. ``custom`` = created by an admin
     # via the UI/CLI (no system marker, no google-sync marker on
@@ -651,8 +688,8 @@ class GroupResponse(BaseModel):
     # membership for those rows, so the chip should advertise that, not
     # the seed mechanism. Unmapped Admin/Everyone stay 'system'.
     origin: str = "custom"
-    created_at: Optional[str] = None
-    created_by: Optional[str] = None
+    created_at: str | None = None
+    created_by: str | None = None
     member_count: int = 0
     grant_count: int = 0
     # True iff the row is owned by Google sync — admin UI hides edit/delete
@@ -665,17 +702,17 @@ class GroupResponse(BaseModel):
     # so operators can see *which* Workspace group is wired to the system
     # row. Null for regular google_sync rows (their email is already in
     # `name`) and for unmapped system rows.
-    mapped_email: Optional[str] = None
+    mapped_email: str | None = None
 
 
 class CreateGroupRequest(BaseModel):
     name: str
-    description: Optional[str] = None
+    description: str | None = None
 
 
 class UpdateGroupRequest(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
+    name: str | None = None
+    description: str | None = None
 
 
 def _derive_origin(g: dict) -> str:
@@ -710,7 +747,7 @@ def _derive_origin(g: dict) -> str:
     return "custom"
 
 
-def _mapped_email(g: dict) -> Optional[str]:
+def _mapped_email(g: dict) -> str | None:
     """The Workspace group email that funnels members into a system row.
 
     Only returns a value when the row is the seeded ``Admin`` system group
@@ -750,7 +787,7 @@ def _group_to_response(
     )
 
 
-@router.get("/groups", response_model=List[GroupResponse])
+@router.get("/groups", response_model=list[GroupResponse])
 async def list_groups(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -1041,18 +1078,18 @@ async def delete_group(
 class MemberResponse(BaseModel):
     user_id: str
     email: str
-    name: Optional[str] = None
+    name: str | None = None
     active: bool = True
     source: str
-    added_at: Optional[str] = None
-    added_by: Optional[str] = None
+    added_at: str | None = None
+    added_by: str | None = None
 
 
 class AddMemberRequest(BaseModel):
     email: str
 
 
-@router.get("/groups/{group_id}/members", response_model=List[MemberResponse])
+@router.get("/groups/{group_id}/members", response_model=list[MemberResponse])
 async def list_members(
     group_id: str,
     user: dict = Depends(require_admin),
@@ -1139,6 +1176,11 @@ async def remove_member(
             status_code=409,
             detail="Cannot remove the last admin — at least one user must remain in the Admin group",
         )
+    if group["name"] == "Everyone":
+        raise HTTPException(
+            status_code=409,
+            detail="Everyone is automatic membership — every active account belongs to it and it cannot be removed individually",
+        )
     # Only delete admin-source rows from this endpoint. Google-sync rows
     # rebuild themselves on next login; system_seed rows survive deploys.
     removed = members.remove_member(user_id, group_id, require_source="admin")
@@ -1167,15 +1209,15 @@ class GrantResponse(BaseModel):
     group_name: str
     resource_type: str
     resource_id: str
-    assigned_at: Optional[str] = None
-    assigned_by: Optional[str] = None
+    assigned_at: str | None = None
+    assigned_by: str | None = None
     # v49: 'available' | 'required' — Required tier is in-stack by default
     # for every group member without an explicit subscription.
     requirement: str = "available"
     # WHO the grant reaches: null for the members of `group_id`, 'everyone'
     # for every account. When set, `group_id`/`group_name` name the CARRIER
     # row the scope is stored on and must not be read as the audience.
-    scope: Optional[str] = None
+    scope: str | None = None
 
 
 class CreateGrantRequest(BaseModel):
@@ -1195,7 +1237,7 @@ class CreateGrantRequest(BaseModel):
     # admin's "required" pick as "available" — looks like the save
     # silently failed. Default kept at None so callers that don't
     # explicitly pass a value still land at DB's column default.
-    requirement: Optional[str] = None
+    requirement: str | None = None
     # ``'everyone'`` makes this grant reach every account rather than the
     # members of ``group_id``. This is the ONE writer of that state — an
     # admin used to reach it by marking a plugin "system" on
@@ -1203,7 +1245,7 @@ class CreateGrantRequest(BaseModel):
     # its own vocabulary, and applied to plugins only. Withheld for the four
     # types where "everyone" is not a coherent audience
     # (``grant_scopes.SCOPE_WITHHELD_TYPES``).
-    scope: Optional[str] = None
+    scope: str | None = None
 
 
 def _grant_to_response(g: dict) -> GrantResponse:
@@ -1220,10 +1262,10 @@ def _grant_to_response(g: dict) -> GrantResponse:
     )
 
 
-@router.get("/grants", response_model=List[GrantResponse])
+@router.get("/grants", response_model=list[GrantResponse])
 async def list_grants(
-    resource_type: Optional[str] = None,
-    group_id: Optional[str] = None,
+    resource_type: str | None = None,
+    group_id: str | None = None,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -1649,8 +1691,8 @@ class UserMembershipResponse(BaseModel):
     # membership chips identically to the user list and the groups page.
     origin: str = "custom"
     source: str
-    added_at: Optional[str] = None
-    added_by: Optional[str] = None
+    added_at: str | None = None
+    added_by: str | None = None
 
 
 class AddUserToGroupRequest(BaseModel):
@@ -1659,7 +1701,7 @@ class AddUserToGroupRequest(BaseModel):
 
 @router.get(
     "/users/{user_id}/memberships",
-    response_model=List[UserMembershipResponse],
+    response_model=list[UserMembershipResponse],
 )
 async def list_user_memberships(
     user_id: str,
@@ -1772,6 +1814,11 @@ async def remove_user_from_group(
             status_code=409,
             detail="Cannot remove the last admin — at least one user must remain in the Admin group",
         )
+    if group["name"] == "Everyone":
+        raise HTTPException(
+            status_code=409,
+            detail="Everyone is automatic membership — every active account belongs to it and it cannot be removed individually",
+        )
     members = user_group_members_repo()
     removed = members.remove_member(user_id, group_id, require_source="admin")
     if not removed:
@@ -1798,15 +1845,15 @@ class EffectiveAccessItem(BaseModel):
     #: is typically not a member of it, so naming it would answer the reader's
     #: "through which of their groups?" with a group that has nothing to do
     #: with them.
-    via_groups: List[dict]
+    via_groups: list[dict]
     #: Human name for `resource_id`, resolved through the SAME
     #: `ResourceTypeSpec.list_blocks()` projection `/api/admin/access-overview`
     #: uses, so the two surfaces cannot disagree about what a thing is called.
     #: Falls back to the id when a grant no longer resolves — a dangling grant
     #: is a real state and must render as itself rather than vanish.
-    name: Optional[str] = None
+    name: str | None = None
     #: Where a reader can open the thing, when the type has a page for it.
-    href: Optional[str] = None
+    href: str | None = None
     #: True when the id could not be resolved to a live resource at all.
     unresolved: bool = False
 
@@ -1857,7 +1904,7 @@ def _resource_display_index(types_needed: set) -> dict:
             continue
         try:
             blocks = spec.list_blocks()
-        except Exception:  # noqa: BLE001
+        except Exception:
             # One unreadable projection must not blank the whole page; those
             # rows fall back to their ids.
             logger.exception("effective-access: list_blocks failed for %s", raw)
@@ -1897,19 +1944,35 @@ class TablePolicyDiagnosis(BaseModel):
     """
 
     applies: bool
-    rows_visible: Optional[int] = None
-    reason: str  # 'ok' | 'empty_slice' | 'mapping_empty' | 'policy_error' | 'identity_unresolvable'
-    note: Optional[str] = None
+    rows_visible: int | None = None
+    # 'ok' | 'empty_slice' | 'mapping_empty' | 'policy_error'
+    # | 'identity_unresolvable' | 'not_granted'
+    #
+    # `not_granted` is the one reason that is NOT about the policy: the
+    # table never reaches this principal at all, so no policy is evaluated
+    # for it and `rows_visible` is 0 by RBAC rather than by a row filter.
+    # It only ever appears on an entry with `readable=False` (see
+    # `TableAccessDiagnosis`), and it exists because the honest answer to
+    # "Agnes shows her nothing" has to be able to name a table she cannot
+    # read -- reporting only the readable ones made the absent tables
+    # indistinguishable from tables that do not exist.
+    reason: str
+    note: str | None = None
 
 
 class TableAccessDiagnosis(BaseModel):
     table_id: str
     policy: TablePolicyDiagnosis
+    # False when the table does not reach this principal at all (no data
+    # package granted to any of their groups carries it). Defaults True so
+    # the positive-only callers -- and any stored/replayed payload written
+    # before this field existed -- keep their existing meaning.
+    readable: bool = True
 
 
 class EffectiveAccessResponse(BaseModel):
     is_admin: bool
-    items: List[EffectiveAccessItem]
+    items: list[EffectiveAccessItem]
     # §10.2 — one entry per table this principal can actually read, in the
     # STACK-GATED sense `src.rbac.get_accessible_tables` already uses for
     # authorization — NOT the legacy per-table `resource_grants` rows
@@ -1918,15 +1981,36 @@ class EffectiveAccessResponse(BaseModel):
     # access flows entirely through a data-package stack `items` would
     # carry zero `resource_type='table'` rows at all). Additive: `items`
     # keeps its existing shape and meaning untouched.
-    tables: List[TableAccessDiagnosis] = []
+    tables: list[TableAccessDiagnosis] = []
 
 
-def _table_access_diagnoses(principal: dict, conn: duckdb.DuckDBPyConnection) -> List[TableAccessDiagnosis]:
+def _table_access_diagnoses(
+    principal: dict,
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    include_unreachable: bool = False,
+) -> list[TableAccessDiagnosis]:
     """§10.2 — one :class:`TableAccessDiagnosis` per table ``principal`` can
     actually read. Internal tables (``agnes_sessions`` / ``_telemetry`` /
     ``_audit``) have their own row-level RBAC and no ``table_registry`` row
     at all — they never carry an access policy, so they are skipped rather
     than reported with a trivially-false ``applies``.
+
+    ``include_unreachable`` adds an entry for every OTHER registered table —
+    ``readable=False``, ``reason='not_granted'``, ``rows_visible=0`` — so a
+    reader asking "why does Agnes show her nothing in ``orders``?" gets an
+    answer rather than an absence. Positive-only, this surface could not
+    tell "she reaches it and the row filter empties it" apart from "she
+    never reaches it at all"; both rendered as a missing row.
+
+    It is OFF by default, and the caller that turns it on is the ADMIN
+    endpoint. On the self-service surface the extra entries would hand a
+    non-admin the id of every table on the instance, including the ones no
+    grant of theirs reaches — a disclosure this ticket has no business
+    widening. The unreachable half is an operator's answer about somebody
+    else, so it is served where an operator is already authenticated as one.
+    No policy runs for these rows (there is nothing to run it against), so
+    they cost one registry read, not a ``COUNT(*)`` each.
     """
     from src.rbac import get_accessible_tables
     from src.repositories import table_registry_repo
@@ -1934,18 +2018,60 @@ def _table_access_diagnoses(principal: dict, conn: duckdb.DuckDBPyConnection) ->
     accessible = get_accessible_tables(principal, conn)
     repo = table_registry_repo()
     if accessible is None:
+        # Admin bypass — every registered table is reachable, so there is no
+        # unreachable remainder to add even when asked for one.
         rows = repo.list_all()
+        unreachable: list[dict] = []
     else:
         rows = []
         for table_id in accessible:
             row = repo.get(table_id)
             if row:
                 rows.append(row)
+        reachable_ids = {row["id"] for row in rows}
+        unreachable = [row for row in repo.list_all() if row["id"] not in reachable_ids] if include_unreachable else []
 
-    return [
+    out = [
         TableAccessDiagnosis(table_id=row["id"], policy=TablePolicyDiagnosis(**_table_policy_diagnosis(row, principal)))
         for row in sorted(rows, key=lambda r: r["id"])
     ]
+    out.extend(
+        TableAccessDiagnosis(
+            table_id=row["id"],
+            readable=False,
+            policy=TablePolicyDiagnosis(
+                # `applies` stays STRUCTURAL, exactly as the class docstring
+                # says: it answers "does this table carry a policy", not
+                # "was this persona filtered by one". A policied table they
+                # cannot reach still carries its policy.
+                applies=bool(row.get("access_policy_sql")),
+                rows_visible=0,
+                reason="not_granted",
+                note=_not_granted_note(row),
+            ),
+        )
+        for row in sorted(unreachable, key=lambda r: r["id"])
+    )
+    return out
+
+
+def _not_granted_note(row: dict) -> str:
+    """The ``note`` for an unreachable (``reason='not_granted'``) row.
+
+    Most registered tables reach a principal (or don't) through the
+    data-package stack -- `src.rbac.get_accessible_tables` folding in every
+    group's granted packages -- so the ordinary remedy is "get a data
+    package with this table granted to one of your groups".
+
+    ``source_type == 'collection'`` tables are the one exception:
+    `get_accessible_tables` grants them through collection ownership/sharing
+    (`app.auth.access.accessible_collection_ids`), not the package stack, so
+    the data-package note would send an admin chasing a grant that was never
+    the mechanism here. They get their own note naming the real route.
+    """
+    if (row.get("source_type") or "") == "collection":
+        return "reached through a collection the person owns or that is shared with them, not a data package grant"
+    return "no data package granted to their groups carries this table"
 
 
 def _table_policy_diagnosis(row: dict, principal: dict) -> dict:
@@ -2082,7 +2208,10 @@ async def user_effective_access(
         raise HTTPException(status_code=404, detail="User not found")
 
     target_principal = {"id": target["id"], "email": target.get("email")}
-    tables = _table_access_diagnoses(target_principal, conn)
+    # The admin surface reports the tables the target CANNOT read too — see
+    # `_table_access_diagnoses`. `/api/me/effective-access` below stays
+    # positive-only on purpose.
+    tables = _table_access_diagnoses(target_principal, conn, include_unreachable=True)
 
     # Compose the effective-access view from the factory-backed repos so the
     # endpoint stays backend-agnostic. `grants_reaching_user` is the shared
@@ -2142,20 +2271,20 @@ class LibraryPreviewItem(BaseModel):
     # available only once subscribed) — the delivery half of the answer.
     materialized: bool
     # The analyst page for the row, when a slug exists to link to.
-    href: Optional[str] = None
+    href: str | None = None
 
 
 class LibraryPreviewSection(BaseModel):
     kind: str
     label: str
-    items: List[LibraryPreviewItem]
+    items: list[LibraryPreviewItem]
 
 
 class LibraryPreviewResponse(BaseModel):
     # 'auto' (every grant is a membership) or 'classic' (available grants
     # need a subscription) — the UI words the not-in-stack state off this.
     mode: str
-    sections: List[LibraryPreviewSection]
+    sections: list[LibraryPreviewSection]
 
 
 @router.get(
@@ -2295,7 +2424,47 @@ async def my_effective_access(
     itself as filtered, exactly like a live ``agnes query`` call with that
     same token would be (§12: "policies follow the credential surface").
     """
+    # A RESTRICTED principal answers this itself rather than being indexed.
+    # `get_current_user` returns `AgentPrincipal` / `SessionPrincipal` /
+    # `DataAppViewerPrincipal` unchanged (`app/auth/dependencies.py`), and
+    # they are frozen dataclasses with no `__getitem__` — so `user["id"]`
+    # below raised `TypeError` and this self-scoped read 500'd for every one
+    # of them. A caller asking about its own authority is exactly who must
+    # not get an error here: `server_info` turns any non-200 into an ABSENT
+    # `is_admin`, which reads as "could not tell" when the truthful answer
+    # is a definite no.
+    #
+    # `is_admin: False` is that truthful answer and not a convenience:
+    # `AgentPrincipal`'s own docstring states it never takes the Admin
+    # god-mode short-circuit, and the same holds for the other two.
+    #
+    # `items` and `tables` diverge here, and the difference is which
+    # authority each one describes. `items` is the legacy per-group
+    # `resource_grants` breakdown — the OWNER's grant graph, which a
+    # restricted principal does not hold: its authority is an intersection
+    # rebuilt live per request, so replaying the owner's rows would
+    # overstate it. `tables` is resolved by `_table_access_diagnoses`
+    # through `get_accessible_tables`, which already branches on
+    # `PRINCIPAL_TYPES` and answers from the principal's OWN intersection
+    # (plus the internal-table carve-out for the kinds that opt in) — so
+    # running it is what makes this reply match the scoped catalog.
+    # Emptying it instead understated the principal's access, and
+    # `effective_access` reads a missing entry as `granted: false`, which
+    # turns an understatement into a wrong answer: exactly the collapse
+    # this PR exists to remove (Devin review on #2102).
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        return EffectiveAccessResponse(
+            is_admin=False,
+            tables=_table_access_diagnoses(user, conn),
+            items=[],
+        )
+
     user_id = user["id"]
+    # Positive-only here, deliberately: a self-audit answers "what do I
+    # see", and listing the tables the caller does NOT reach would tell a
+    # non-admin the id of every table on the instance.
     tables = _table_access_diagnoses(user, conn)
 
     # The same shared resolver the admin read uses, for the same two reasons

@@ -110,8 +110,17 @@ def edit(
     set_tags: Optional[str] = typer.Option(
         None, "--set-tags", help="Comma-separated replacement set (overrides add/remove)"
     ),
+    follow_up: list[str] = typer.Option(
+        [], "--follow-up", help='Replace follow-ups (repeatable): "<prompt> @ <ref>, <ref>"'
+    ),
+    clear_follow_ups: bool = typer.Option(False, "--clear-follow-ups", help="Remove every follow-up"),
 ):
-    """Patch a knowledge item — partial update."""
+    """Patch a knowledge item — partial update.
+
+    Follow-ups (``--follow-up``, repeatable) are the prompts the web chat
+    offers as a memory chip under an answer that cites one of the refs;
+    ``--clear-follow-ups`` removes them all. Postgres-only on the server.
+    """
     body: dict = {}
     if title is not None:
         body["title"] = title
@@ -129,10 +138,24 @@ def edit(
     if set_tags is not None:
         body["tags"] = [t.strip() for t in set_tags.split(",") if t.strip()]
 
+    # Follow-ups: the same `prompt @ ref, ref` line grammar as the admin
+    # modal, parsed locally so a bad ref fails before any request.
+    if clear_follow_ups:
+        body["follow_ups"] = []
+    elif follow_up:
+        from src.next_actions import parse_follow_up_line
+
+        try:
+            body["follow_ups"] = [parse_follow_up_line(line) for line in follow_up]
+        except ValueError as exc:
+            typer.echo(f"--follow-up: {exc}", err=True)
+            raise typer.Exit(2) from None
+
     nothing_to_do = not body and not add_tag and not remove_tag and set_tags is None
     if nothing_to_do:
         typer.echo(
-            "Nothing to update — pass at least one --title/--content/--category/--domain/--audience/--add-tag/--remove-tag/--set-tags option.",
+            "Nothing to update — pass at least one --title/--content/--category/--domain/--audience/"
+            "--add-tag/--remove-tag/--set-tags/--follow-up/--clear-follow-ups option.",
             err=True,
         )
         raise typer.Exit(2)

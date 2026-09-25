@@ -45,6 +45,7 @@ import pytest
 WORKSPACE_CLAUDE_MD = Path("app/initial_workspace_default/CLAUDE.md")
 SERVER_DEFAULT_TEMPLATE = Path("config/claude_md_template.txt")
 DOCKER_SANDBOX = Path("app/initial_workspace_default/docker-sandbox/Dockerfile")
+BUILTIN_ANALYST_SKILL = Path("src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes-analyst/SKILL.md")
 CLOUD_CHAT_DOC = Path("docs/cloud-chat.md")
 TOUR_JS = Path("app/web/static/js/tour.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
@@ -298,6 +299,100 @@ def test_the_say_where_it_came_from_section_does_not_drift():
     )
 
 
+def test_the_section_now_teaches_a_documents_only_worked_example_too():
+    """#2590: the section had exactly one worked example, and it was shaped
+    like a computed figure — `table:`, `metric:`, an `assumption:` line in
+    numeric-analysis language (date range, proxy column), a headcount number
+    in the prose above it. Two acceptance-run answers built entirely out of
+    documents — one naming five files, one quoting a contract's fee and term
+    out of one — still rendered "Sources — none declared": the only example
+    on offer taught the model what this block looks like FOR A FIGURE, and
+    nothing told it the same block is also the complete answer for a prose
+    reply with no figure in it, reached through search or the fact graph
+    rather than an explicit read. This is not the #2495 parser bug (fixed in
+    #2507) — both answers' `assumption:` lines parsed and rendered fine; the
+    model simply never wrote a `document:` line to parse.
+
+    The fix pinned here is the second worked example alone (a prompt cannot
+    be proven by a unit test) — it must have no `table:`, no `metric:`, no
+    `assumption:`, exactly three `document:` lines, and it must actually
+    parse, or it teaches a shape that renders as nothing."""
+    from app.chat.sources import parse_claims
+
+    heading = "Say where every number came from"
+    section = _section(_read(WORKSPACE_CLAUDE_MD), heading)
+    fences = re.findall(r"```sources\n(.*?)```", section, re.DOTALL)
+    assert len(fences) == 2, "expected the original figure example plus one new documents-only example"
+    original, documentary = fences
+
+    assert "document:" in original, "the original example must still show the document kind (unchanged)"
+
+    for word in ("table:", "metric:", "assumption:"):
+        assert word not in documentary, f"the documents-only example must carry no {word!r} — that's the point"
+    doc_lines = [line for line in documentary.splitlines() if line.strip()]
+    assert len(doc_lines) == 3, "the issue asks for three document: lines, no more, no fewer"
+    claims = parse_claims(documentary)
+    assert [c.kind for c in claims] == ["document", "document", "document"], (
+        "every line must actually parse as a document: claim, or the example teaches a dead shape"
+    )
+    # Vendor-neutral, invented filenames only (this is the public distribution) —
+    # never the customer filenames the bug was originally observed against.
+    for ref in (c.ref for c in claims):
+        assert "AIVB" not in ref and "Cuesta" not in ref, "use invented filenames, not the observed corpus"
+
+    checked = _collapse_ws(section)
+    assert re.search(
+        r"[Aa]ny file you name or quote in the prose must appear here as a `document:` line, "
+        r"however you reached it",
+        checked,
+    ), "the section must say plainly that a file the prose names is a document: claim regardless of how it was found"
+    assert "fact_search" not in section, (
+        "facts is off by default (app/instance_config.py) — naming the specific tool here would "
+        "steer every default instance at a tool call that does not exist for it"
+    )
+
+
+def test_the_persona_rail_teaches_the_documentary_case_too():
+    """The third carrier, and the one the fix above cannot reach.
+
+    A persona REPLACES the workspace prompt (``build_profile``), and appends
+    its own condensed copy of this contract — ``PROVENANCE_RAILS`` — so a
+    change to the two prompt FILES leaves every persona-backed agent on the
+    old wording. Review on #2590's first pass caught exactly that, and
+    the rail's own trigger sentence made it worse than a missing example: it
+    said the block belongs on "an answer that reports a figure", which by its
+    own terms excludes the documentary answer this whole issue is about.
+
+    Pinned here rather than in the sibling above because the rail is
+    deliberately condensed — it carries a two-line example, not the
+    three-line one the files teach — so the assertion is about the CONTRACT
+    reaching all three carriers, never about them being byte-identical.
+    """
+    from app.chat.agent_profile import PROVENANCE_RAILS
+    from app.chat.sources import parse_claims
+
+    rail = _collapse_ws(PROVENANCE_RAILS)
+    assert "reports a figure ends with" not in rail, (
+        "the rail's trigger must not scope the block to answers carrying a figure — "
+        "a documentary answer has none, and that is the case #2590 is about"
+    )
+    assert "not only for a computed number" in rail, (
+        "the rail must say the block covers a prose answer with no figure in it"
+    )
+
+    fences = re.findall(r"```sources\n(.*?)```", PROVENANCE_RAILS, re.DOTALL)
+    assert len(fences) == 2, "the rail needs its figure example plus a documents-only one"
+    documentary = fences[1]
+    for word in ("table:", "metric:", "assumption:"):
+        assert word not in documentary, f"the documents-only example must carry no {word!r} — that's the point"
+    claims = parse_claims(documentary)
+    assert claims and all(c.kind == "document" for c in claims), (
+        "every line must parse as a document: claim, or the example teaches a dead shape"
+    )
+    for ref in (c.ref for c in claims):
+        assert "AIVB" not in ref and "Cuesta" not in ref, "use invented filenames, not the observed corpus"
+
+
 def test_the_dashboard_figure_section_does_not_drift():
     """Same pairing and same reason as
     ``test_the_say_where_it_came_from_section_does_not_drift``: the bundled
@@ -444,6 +539,156 @@ def test_the_sandbox_image_carries_the_curated_office_package_allowlist():
     body = _read(DOCKER_SANDBOX)
     for pkg in ("python-pptx>=", "python-docx>=", "openpyxl>="):
         assert pkg in body, f"{DOCKER_SANDBOX} must bake {pkg.rstrip('>=')} in"
+
+
+def test_the_sandbox_image_carries_jq_because_the_catalog_rails_pipe_through_it():
+    """Third one of these, with an apt package instead of a pip one (#2691).
+
+    The catalog-discovery rails the sandbox agent is handed are pipes —
+    ``agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`` — and the
+    image shipped no ``jq``, so the turn died at ``jq: command not found``.
+    Nothing in the sandbox could fix that: no root, and under
+    ``chat.docker_egress_mode: none`` no route to the apt mirrors either, so
+    the agent silently degraded to a worse discovery path.
+
+    Every half is asserted, and none by substring. ``"jq" in body`` would be
+    satisfied by the *comment* above the install line explaining why jq is
+    there, so deleting the package would leave this green — hence the match on
+    the install instruction itself. And phrasing this as "IF a prompt asks for
+    jq THEN the image must ship it" would pass the day a render stops
+    producing the rail for an unrelated reason, which is exactly when a
+    vacuous guard is worth nothing: so the rails are pinned too. Dropping one
+    therefore fails here, which is the point — whoever removes it has to see
+    the package and the other rail and decide about them deliberately.
+
+    There are two rails, not one, and both reach the same sandbox: the
+    rendered workspace ``CLAUDE.md``, and the built-in ``agnes-analyst``
+    marketplace skill, which ``seed_builtin_marketplace`` publishes and
+    ``WorkdirManager``'s convergence lays into the workspace as a plugin tree
+    (``_reconcile_marketplace_tree``). The first guard written here covered
+    only the prompt, which would have let someone retire that one rail and
+    delete a package the skill still needs.
+    """
+    md = _rendered_server_default_claude_md(is_sandbox=True)
+    assert "| jq " in md, (
+        "the sandbox prompt no longer pipes a command through jq — if that is deliberate, "
+        f"check {BUILTIN_ANALYST_SKILL} too and, if neither rail is left, drop jq from "
+        f"{DOCKER_SANDBOX} and delete this guard in the same change"
+    )
+    assert "| jq " in _read(BUILTIN_ANALYST_SKILL), (
+        f"the built-in agnes-analyst skill no longer pipes through jq — same call as above, "
+        f"the other rail is the rendered {SERVER_DEFAULT_TEMPLATE}"
+    )
+    body = _read(DOCKER_SANDBOX)
+    assert re.search(r"apt-get install[^\n]*\bjq\b", body), (
+        f"{DOCKER_SANDBOX} must install jq: the workspace CLAUDE.md pipes "
+        "`agnes catalog --json` through it and a sandbox can neither install nor "
+        "download it at runtime"
+    )
+
+
+def test_the_sandbox_image_carries_slide_rendering_tools():
+    """TEAG-26: an agent authors a deck with `python-pptx` (baked in above) but
+    has no way to look at what it built — a slide can parse as valid OOXML and
+    still render with overlapping text boxes or a stretched image. Same trap as
+    matplotlib and jq: under `chat.docker_egress_mode: none` the sandbox has no
+    route to apt mirrors once it is running, so this has to be baked into the
+    image or the self-review loop can never work.
+
+    Asserted on the install instruction itself, not just anywhere in the file,
+    for the same reason as the jq guard above: a comment naming the packages
+    would otherwise satisfy a substring check even after the packages were
+    dropped from the actual `apt-get install` line.
+    """
+    body = _read(DOCKER_SANDBOX)
+    assert re.search(r"apt-get install[^\n]*\blibreoffice-impress\b", body), (
+        f"{DOCKER_SANDBOX} must install libreoffice-impress: it converts an agent's own "
+        "`.pptx` to PDF so it can be rendered to PNG for self-review before delivery (TEAG-26)"
+    )
+    assert re.search(r"apt-get install[^\n]*\bpoppler-utils\b", body), (
+        f"{DOCKER_SANDBOX} must install poppler-utils: `pdftoppm` rasterizes the converted "
+        "PDF to PNG so the agent can look at its own slides (TEAG-26)"
+    )
+    assert re.search(r"apt-get install[^\n]*\bfonts-liberation\b", body), (
+        f"{DOCKER_SANDBOX} must install fonts-liberation: without it "
+        "--no-install-recommends leaves only DejaVu/OpenSymbol, so LibreOffice substitutes "
+        "a font for python-pptx's default Calibri theme on every conversion. Substituted "
+        "glyphs have different widths, so the preview can wrap or overflow differently than "
+        "the delivered deck actually will in Office, defeating the review it exists for "
+        "(Devin review on PR #2740)"
+    )
+
+
+def test_the_workspace_prompt_teaches_the_slide_render_review_workflow():
+    """Pre-installing the packages (test above) is necessary but not
+    sufficient — an agent that doesn't know `soffice`/`pdftoppm` exist, or
+    when to reach for them, never uses them. Pins the bundled fallback file;
+    see the sibling below for the server-rendered default."""
+    md = _prose(WORKSPACE_CLAUDE_MD)
+    assert "soffice --headless" in md, (
+        "the workspace prompt must teach the pptx-to-pdf conversion step, or the packages "
+        "baked into the sandbox image (TEAG-26) go unused"
+    )
+    assert "pdftoppm" in md, (
+        "the workspace prompt must teach the pdf-to-png step, or the agent has no way to "
+        "actually look at its own slides"
+    )
+    assert "outputs/" in _section(_read(WORKSPACE_CLAUDE_MD), "Slides"), (
+        "the Slides section must say review renders are scratch, not delivery — only the "
+        "final .pptx belongs in outputs/, same rule as Files you produce"
+    )
+
+
+def test_the_server_rendered_default_teaches_the_slide_render_review_workflow():
+    """Same gap as the chart and file-handover rules above: in DEFAULT mode the
+    bundled file is immediately overwritten by this render, so a rule that
+    lives only in the bundled file never reaches an agent on the common
+    path."""
+    md = _collapse_ws(_rendered_server_default_claude_md(is_sandbox=True))
+    assert "soffice --headless" in md
+    assert "pdftoppm" in md
+
+
+def test_a_laptop_workspace_is_not_taught_the_slide_workflow():
+    """The sandbox-only packages (libreoffice-impress, poppler-utils) are not
+    on an analyst's own laptop, so the render-review workflow must stay inside
+    the `is_sandbox` branch — same shape as the outputs/ handover rule."""
+    laptop = _collapse_ws(_rendered_server_default_claude_md(is_sandbox=False))
+    assert "soffice" not in laptop, (
+        "the slide render-review workflow is sandbox-only — a laptop workspace has neither "
+        "libreoffice-impress nor poppler-utils installed"
+    )
+
+
+def test_the_slide_workflow_clears_the_preview_directory_first():
+    """Devin review on PR #2740: `pdftoppm` overwrites each page number it
+    renders but never deletes one, so reviewing a shorter deck after a longer
+    one in the same scratch directory leaves the old deck's trailing slides
+    behind — the agent can mistake a stale PNG for current output and edit the
+    wrong thing. The fix has to run before the FIRST convert of a session too,
+    not just repeats, so it must precede the `soffice` line, not merely follow
+    it."""
+    for md in (_prose(WORKSPACE_CLAUDE_MD), _collapse_ws(_rendered_server_default_claude_md(is_sandbox=True))):
+        assert re.search(r"rm -rf /tmp/slide-preview.*?soffice --headless", md, re.DOTALL), (
+            "the Slides section must clear (or recreate) the scratch preview directory "
+            "before every soffice conversion, or a shorter re-render can leave stale slide "
+            "PNGs from a longer previous deck for the agent to mistakenly review"
+        )
+
+
+def test_the_slide_wording_does_not_drift():
+    """Same pairing as the Charts / Files-you-produce drift guards: two
+    independent files carry this sandbox prose with no shared source, so pin
+    the bundled file equal to the template's `is_sandbox=True` render or an
+    edit to one will silently leave the other behind."""
+    heading = "Slides"
+    bundled = _section(_read(WORKSPACE_CLAUDE_MD), heading)
+    server_default = _section(_rendered_server_default_claude_md(is_sandbox=True), heading)
+    assert bundled == server_default, (
+        f"the sandbox-facing {heading!r} wording differs between {WORKSPACE_CLAUDE_MD} and "
+        f"{SERVER_DEFAULT_TEMPLATE}'s is_sandbox=True branch — keep them identical or this "
+        "guard will always fail"
+    )
 
 
 def test_the_contract_label_matches_what_the_docs_tell_operators_to_expect():

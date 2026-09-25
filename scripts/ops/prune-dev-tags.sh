@@ -97,6 +97,7 @@ if [ "$SECTION1_HAS_WORK" = "1" ]; then
   # `git tag -l`, so without the local git tag the orphan image is never
   # enumerated again.
   TAG_TO_ID=""
+  PROTECTED_TAGS=""
   if [ -n "${GH_TOKEN:-}" ]; then
     ORG=$(echo "$REPO" | cut -d/ -f1)
     PKG_NAME=$(echo "$REPO" | cut -d/ -f2)
@@ -112,21 +113,30 @@ if [ "$SECTION1_HAS_WORK" = "1" ]; then
       --paginate)
 
     # CRITICAL: GHCR's DELETE-version drops the entire manifest, taking
-    # EVERY tag on it (including `:stable`, `:dev`, `dev-<user>-latest`).
-    # After a rollback re-tag, the previous-known-good version carries
-    # both `:stable` and its CalVer tag — pruning that CalVer tag would
-    # vaporize `:stable`. So skip any version that also carries a
+    # EVERY tag on it (including `:stable`, `:rapid`, `:daily`, `:standard`, `:dev`).
+    # After a rollback re-tag or a `:daily`/`:standard` promotion, a version carries
+    # both a floating alias and its CalVer tag — pruning that CalVer tag
+    # would vaporize the alias. So skip any version that also carries a
     # floating alias. The jq filter applies that exclusion up-front.
-    TAG_TO_ID=$(echo "$VERSIONS_JSON" | jq -r '
+    ALIAS_JQ='def has_alias:
+        (.metadata.container.tags | index("stable") // false) or
+        (.metadata.container.tags | index("rapid")  // false) or
+        (.metadata.container.tags | index("daily")  // false) or
+        (.metadata.container.tags | index("standard") // false) or
+        (.metadata.container.tags | index("dev")    // false) or
+        (.metadata.container.tags | map(endswith("-latest")) | any);'
+    TAG_TO_ID=$(echo "$VERSIONS_JSON" | jq -r "$ALIAS_JQ"'
       .[]
-      | select(
-          (.metadata.container.tags | index("stable") // false | not) and
-          (.metadata.container.tags | index("dev")    // false | not) and
-          ((.metadata.container.tags | map(endswith("-latest")) | any) | not)
-        )
+      | select(has_alias | not)
       | . as $v
       | .metadata.container.tags[] as $t
       | "\($t)\t\($v.id)"
+    ')
+    # The git tag of a protected version must survive too: TO_PRUNE is
+    # rebuilt from git tags only, so deleting it now would leave the image
+    # unprunable once the alias moves on.
+    PROTECTED_TAGS=$(echo "$VERSIONS_JSON" | jq -r "$ALIAS_JQ"'
+      .[] | select(has_alias) | .metadata.container.tags[]
     ')
   else
     echo "GH_TOKEN not set — GHCR image deletion will be skipped (git tags will still be pruned below)."
@@ -138,6 +148,10 @@ if [ "$SECTION1_HAS_WORK" = "1" ]; then
   # run retries the same TAG cleanly. checkout@v6 re-fetches tags so a
   # successful local-only delete would just come back anyway.
   for TAG in "${TO_PRUNE[@]}"; do
+    if grep -qxF "$TAG" <<< "$PROTECTED_TAGS"; then
+      echo "  keeping tag: $TAG — its GHCR image carries a floating alias; retried on a later run"
+      continue
+    fi
     echo "  deleting tag: $TAG"
     if git push origin --delete "$TAG"; then
       git tag -d "$TAG" 2>/dev/null || true
@@ -160,7 +174,7 @@ if [ "$SECTION1_HAS_WORK" = "1" ]; then
           PRUNE_FAILED=1
         fi
       else
-        echo "  skipping GHCR image $TAG — no eligible version (already gone, or shares a manifest with :stable/:dev/*-latest)"
+        echo "  skipping GHCR image $TAG — no eligible version (already gone, or shares a manifest with :stable/:rapid/:daily/:standard/:dev/*-latest)"
       fi
     done
   fi

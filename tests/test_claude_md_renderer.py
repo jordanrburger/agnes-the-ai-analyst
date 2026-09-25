@@ -1,5 +1,6 @@
 """Unit tests for the analyst-workspace CLAUDE.md renderer (src/claude_md.py)."""
 
+import datetime as _dt
 import re
 
 import duckdb
@@ -36,6 +37,14 @@ def _collapse_ws(text: str) -> str:
     """Text with runs of whitespace collapsed — prose assertions must not break
     because a template sentence got re-wrapped at 79 columns."""
     return re.sub(r"\s+", " ", text)
+
+
+def _section(text: str, heading: str) -> str:
+    """Just the named section — assertions about what the agent is told FIRST
+    must not be satisfied (or broken) by the CLI reference further down."""
+    start = text.index(heading)
+    nxt = text.find("\n## ", start + len(heading))
+    return text[start:] if nxt == -1 else text[start:nxt]
 
 
 def _user(email="alice@example.com", is_admin=False):
@@ -103,6 +112,70 @@ def test_render_uses_override_when_set(conn):
     )
     out = render_claude_md(conn, user=_user("charlie@example.com"), server_url="https://example.com")
     assert "charlie@example.com" in out
+
+
+def test_override_without_the_spelling_rule_gets_it_appended(conn):
+    """#2499: an admin override replaces the shipped template wholesale, and
+    with it the American-English rule the template carries. The rule is a
+    platform convention, so the rendered override carries it regardless."""
+    ClaudeMdTemplateRepository(conn).set(
+        "# {{ instance.name }} Workspace\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "Write American English" in out
+    # Appended AFTER the override's own content, never spliced into it.
+    assert out.index("Hello ") < out.index("Write American English")
+    assert out.count("Write American English") == 1
+
+
+def test_override_carrying_the_marker_is_left_alone(conn):
+    """An admin who started from the shipped template keeps its bullet — and
+    the machine-owned marker inside it — so nothing is appended twice."""
+    from src.claude_md import WRITING_LOCALE_MARKER
+
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\n- **Write American English** in every reply. "
+        + WRITING_LOCALE_MARKER
+        + "\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert out.count("Write American English") == 1
+    assert "## Spelling convention" not in out
+
+
+def test_a_stale_marker_without_the_rule_still_gets_it(conn):
+    """The admin deleted the bullet and overlooked the HTML comment: the
+    marker alone is a leftover, not a statement of the rule."""
+    from src.claude_md import WRITING_LOCALE_MARKER
+
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\n" + WRITING_LOCALE_MARKER + "\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "## Spelling convention" in out
+    assert out.count("Write American English") == 1
+
+
+def test_override_that_only_mentions_or_negates_the_rule_still_gets_it(conn):
+    """The phrase in prose is not the rule: an override that quotes or negates
+    it does not carry the marker, so the platform floor is appended anyway."""
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\nDo not Write American English; use British spelling. Hello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "## Spelling convention" in out
+    assert out.index("British spelling") < out.index("## Spelling convention")
+
+
+def test_default_template_states_the_spelling_rule_exactly_once(conn):
+    """The shipped template carries the rule itself; the append path must not
+    fire on the default render (which would say it twice)."""
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert out.count("Write American English") == 1
 
 
 def test_render_override_tables_list(conn):
@@ -882,3 +955,201 @@ def test_metrics_summary_degrades_when_table_registry_missing(conn, monkeypatch)
     user_none = {"id": "u-none", "email": "none@example.com", "name": "None", "is_admin": False, "groups": []}
     ctx = build_claude_md_context(conn, user=user_none, server_url="https://example.com")
     assert ctx["metrics"] == {"count": 0, "categories": []}
+
+
+# ---------------------------------------------------------------------------
+# has_cli — the sandbox that ships no `agnes` binary
+# ---------------------------------------------------------------------------
+
+
+def test_has_cli_false_tells_the_agent_to_use_tools_not_the_cli(conn):
+    """The embedded engine's sandbox image ships no `agnes` binary, and the
+    prompt used to open by telling the agent to run `agnes catalog`. On a dev
+    instance that cost real turns: 4 of 175 chats burned a Bash call on
+    `agnes ...: command not found` before recovering."""
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com", is_sandbox=True, has_cli=False)
+    rules = _collapse_ws(_section(out, "## Rules"))
+    # The opening instructions — the ones that decide the agent's FIRST move —
+    # no longer send it to a binary that is not there...
+    assert "run `agnes catalog --metrics --show" not in rules
+    assert "use `agnes schema <table>` instead" not in rules
+    # ...and name the tools that are.
+    assert "the `catalog` tool" in rules
+    assert "use the `schema` tool instead" in rules
+    # The rest of the document is a laptop-shaped CLI reference far too large to
+    # rewrite per surface, so the agent is told outright how to read it rather
+    # than left to discover it one exit-127 at a time.
+    assert "There is no `agnes` command in this sandbox" in rules
+
+    # The sections that address THIS sandbox directly cannot fall back on that
+    # disclaimer — an instruction to run something here is not a laptop
+    # reference. Both used to promise the CLI outright.
+    sandbox_section = _collapse_ws(_section(out, "## This sandbox"))
+    assert "every `agnes` CLI call" not in sandbox_section
+    assert "`agnes auth whoami` reports" not in sandbox_section
+    metrics = _collapse_ws(_section(out, "## Metrics Workflow"))
+    assert "`agnes catalog --metrics`" not in metrics
+    # ...and the replacement must name the tools that actually read the
+    # METRIC REGISTRY. This branch used to send the agent to
+    # `glossary_search`/`get_semantic_context` alone, which resolve against
+    # Ossie documents and therefore cannot see a metric imported or authored
+    # straight into `metric_definitions` — the agent was told to look a metric
+    # up somewhere it could not be found.
+    assert "`metrics_list`" in metrics
+    assert "`metric_get(" in metrics
+    # The neighbours are still named, now as neighbours rather than as the
+    # answer, so the agent knows which question each one settles.
+    assert "glossary_search" in metrics
+
+
+def test_has_cli_defaults_to_true_and_keeps_the_cli_instructions(conn):
+    """Every other surface — an analyst's laptop via `agnes init`, and the
+    native/docker sandbox whose image stages the wheel — still has the CLI and
+    must read exactly what it read before."""
+    for is_sandbox in (False, True):
+        out = render_claude_md(conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox)
+        flat = _collapse_ws(out)
+        assert "run `agnes catalog --metrics --show <category>/<name>`" in flat
+        assert "There is no `agnes` command" not in flat
+
+
+def test_has_cli_true_renders_byte_identically_to_the_flagless_render(conn):
+    """The guarantee that makes this change safe for the surfaces it is not
+    about: with the CLI present the template is not merely equivalent, it is
+    the same bytes."""
+    for is_sandbox in (False, True):
+        # `now` is pinned: it defaults to the wall clock, so two contexts built
+        # microseconds apart legitimately differ on it and on nothing else.
+        pinned = _dt.datetime(2026, 1, 1, tzinfo=_dt.timezone.utc)
+        ctx = build_claude_md_context(
+            conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox, has_cli=True, now=pinned
+        )
+        no_flag = build_claude_md_context(
+            conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox, now=pinned
+        )
+        assert ctx == no_flag
+
+
+# ---------------------------------------------------------------------------
+# Documents — the caller's collections and the system each one mirrors
+# ---------------------------------------------------------------------------
+
+
+def _seed_collection(name: str, *, slug: str | None = None, description: str | None = None) -> str:
+    """Owned by SOMEONE ELSE: `accessible_collection_ids` unions the caller's
+    own uploads in, so a collection created by `_user()`'s id would reach a
+    non-admin through ownership and defeat the RBAC assertion below."""
+    from src.repositories import file_corpora_repo
+
+    return file_corpora_repo().create(
+        name=name, slug=slug or name.lower().replace("_", "-"), description=description, created_by="someone-else"
+    )
+
+
+def _make_admin(conn) -> None:
+    """Admin is a DB fact (membership of the seeded `Admin` group), not the
+    `is_admin` flag on the user dict — same as the table tests above."""
+    _make_user(conn, user_id="u1", email="alice@example.com")
+    admin_gid = conn.execute("SELECT id FROM user_groups WHERE name='Admin'").fetchone()[0]
+    _add_member(conn, user_id="u1", group_id=admin_gid)
+
+
+def _seed_sharepoint_mirror(
+    collection_id: str, *, connection_id="conn-sp", name="Corp SharePoint", path="Shared Documents/00_Customers"
+):
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().create(
+        id=connection_id,
+        name=name,
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "s1", "display_path": path, "collection_id": collection_id}]},
+    )
+
+
+class TestDocumentsCollectionsInventory:
+    """TEAG-21: an agent asked for "the SOW in SharePoint" hunted for a mount
+    and a connector CLI and told the user it had no SharePoint access, while
+    the mirror sat in a collection called `00_Customers` that nothing in its
+    context tied to the word "SharePoint". The prompt now puts the two in one
+    line, before the first tool call, and states the rule that connected file
+    sources are reachable only through collections."""
+
+    def test_context_carries_the_collections_key(self, conn):
+        _make_admin(conn)
+        ctx = build_claude_md_context(conn, user=_user(is_admin=True), server_url="https://example.com")
+        assert set(ctx["collections"]) == {"entries", "total"}
+        assert ctx["collections"] == {"entries": [], "total": 0}
+
+    def test_sourced_collection_is_named_with_its_system(self, conn):
+        _make_admin(conn)
+        cid = _seed_collection("00_Customers")
+        _seed_sharepoint_mirror(cid)
+        _seed_collection("Team notes", description="Meeting notes")
+        ctx = build_claude_md_context(conn, user=_user(is_admin=True), server_url="https://example.com")
+        items = {c["name"]: c for c in ctx["collections"]["entries"]}
+        assert ctx["collections"]["total"] == 2
+        assert items["00_Customers"]["source"]["type"] == "sharepoint"
+        assert (
+            items["00_Customers"]["source"]["label"] == "SharePoint · Corp SharePoint · Shared Documents/00_Customers"
+        )
+        assert items["Team notes"]["source"] is None
+        # Mirrors first — they are the ones that answer "is it in SharePoint?".
+        assert [c["name"] for c in ctx["collections"]["entries"]] == ["00_Customers", "Team notes"]
+
+        out = compute_default_claude_md(conn, user=_user(is_admin=True), server_url="https://example.com")
+        docs = _collapse_ws(_section(out, "## Documents — find the folder before you search it"))
+        assert "### Your collections" in docs
+        assert f"`00_Customers` (`{cid}`) — **SharePoint · Corp SharePoint · Shared Documents/00_Customers**" in docs
+        assert "`Team notes`" in docs and "uploaded: Meeting notes" in docs
+
+    def test_rule_is_stated_even_with_no_collections(self, conn):
+        out = compute_default_claude_md(conn, user=_user(), server_url="https://example.com")
+        docs = _collapse_ws(_section(out, "## Documents — find the folder before you search it"))
+        assert "### Your collections" not in docs
+        assert "### Connected file sources ARE collections" in docs
+        assert "no mount, no connector CLI, no Microsoft 365 MCP server" in docs
+        assert "Never tell a user you have no access to a named system until `collections_list`" in docs
+
+    def test_inventory_is_rbac_filtered(self, conn):
+        """A non-admin with no grant sees no inventory — the prompt must never
+        name a collection the caller's own tools would then refuse."""
+        cid = _seed_collection("00_Customers")
+        _seed_sharepoint_mirror(cid)
+        ctx = build_claude_md_context(conn, user=_user(), server_url="https://example.com")
+        assert ctx["collections"] == {"entries": [], "total": 0}
+        out = compute_default_claude_md(conn, user=_user(), server_url="https://example.com")
+        # The template's own folder EXAMPLE says `00_Customers/Acme/`, so the
+        # assertion is on the inventory bullet, which alone carries the id.
+        assert "### Your collections" not in out
+        assert f"(`{cid}`)" not in out
+
+    def test_inventory_is_capped_and_says_so(self, conn):
+        from src.claude_md import PROMPT_COLLECTIONS_LIMIT
+
+        _make_admin(conn)
+        for i in range(PROMPT_COLLECTIONS_LIMIT + 2):
+            _seed_collection(f"Bucket {i:02d}", slug=f"bucket-{i:02d}")
+        ctx = build_claude_md_context(conn, user=_user(is_admin=True), server_url="https://example.com")
+        assert len(ctx["collections"]["entries"]) == PROMPT_COLLECTIONS_LIMIT
+        assert ctx["collections"]["total"] == PROMPT_COLLECTIONS_LIMIT + 2
+        out = compute_default_claude_md(conn, user=_user(is_admin=True), server_url="https://example.com")
+        assert f"{PROMPT_COLLECTIONS_LIMIT} of {PROMPT_COLLECTIONS_LIMIT + 2}, `collections_list` names them all" in out
+
+    def test_fact_graph_route_is_gated_on_the_switch(self, conn, monkeypatch):
+        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        off = _collapse_ws(
+            _section(
+                compute_default_claude_md(conn, user=_user(), server_url="https://example.com"),
+                "## Documents — find the folder before you search it",
+            )
+        )
+        assert "and through the fact graph" not in off
+        monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+        on = _collapse_ws(
+            _section(
+                compute_default_claude_md(conn, user=_user(), server_url="https://example.com"),
+                "## Documents — find the folder before you search it",
+            )
+        )
+        assert "and through the fact graph" in on

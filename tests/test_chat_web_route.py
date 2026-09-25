@@ -114,7 +114,15 @@ def test_chat_route_composer_renders_without_legacy_welcome_cards(api_client: Te
     assert "What can I help you with?" not in r.text
     # The dashboard empty state (its replacement) is what actually renders.
     assert 'id="chat-capabilities"' in r.text
-    assert "Ask" in r.text and "anything" in r.text
+    # The hero's h1 — the name of whoever is answering — plus the composer.
+    #
+    # This used to be `"Ask" in text and "anything" in text`, which passed on
+    # the copy inside the hidden "No suggested actions yet" panel ("Ask Agnes
+    # anything below, or add more relevant sources…"). That panel is deleted:
+    # it was a dead end for members, who cannot add sources. The assertion had
+    # never been reading a heading.
+    assert 'class="cld-identity"' in r.text
+    assert 'id="chat-input"' in r.text
 
 
 def test_chat_route_redirects_when_disabled(api_client_chat_disabled: TestClient, logged_in_user):

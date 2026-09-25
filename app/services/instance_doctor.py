@@ -1,6 +1,6 @@
 """New-instance deployment doctor — the server-side half of the deploy gate.
 
-Six checks, each of which silently failed on a real new-instance deployment
+Seven checks, each of which silently failed on a real new-instance deployment
 and cost hours of debugging. They are deliberately independent of startup
 logs: the failures they catch end in a single ``logger.warning`` (or in no
 signal at all), so the doctor re-derives every answer from the database, the
@@ -32,6 +32,15 @@ environment and a real page render.
 - ``branding`` — when ``instance.brand`` is customized, the *rendered* login
   page no longer shows a default title (the title reads ``instance.name``, a
   different knob, so setting brand alone leaves the default visible).
+- ``support-mirror`` — the outbound issue-report mirror is either fully
+  configured or deliberately absent, never half-set. An instance with a
+  tracker URL and a secret but no ``AGNES_SUPPORT_CUTOVER_AT`` accepts
+  reports, forwards none of them, and tells the reporters nothing is wrong
+  (#2655) — which is exactly the class this registry exists for. Graded:
+  nothing set at all is ``info``, because mirroring nowhere is what most
+  instances want and a louder verdict there would mark the post-deploy
+  smoke test on every one of them; half-set is ``warning``, never
+  ``error``, which would fail that gate outright.
 
 Check rows reuse the ``agnes diagnose`` vocabulary — ``{name, status,
 audience, detail}`` with ``status ∈ {ok, warning, error, info}`` — so the
@@ -47,13 +56,46 @@ import importlib.util
 import logging
 import os
 import re
-from typing import Callable, Optional
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_SENDER = "noreply@example.com"
 
-CHECK_NAMES = ("login-door", "email-delivery", "chat-grant", "agent-scope", "app-state-backend", "branding")
+CHECK_NAMES = (
+    "login-door",
+    "email-delivery",
+    "chat-grant",
+    "agent-scope",
+    "app-state-backend",
+    "support-mirror",
+    "branding",
+)
+
+# Generic words a login-page title could carry regardless of who operates the
+# instance — stripped before check_branding() decides whether anything
+# operator-specific is actually left in a customized instance.name.
+_BRANDING_FILLER_WORDS = frozenset(
+    {
+        "login",
+        "agnes",
+        "portal",
+        "analyst",
+        "analytics",
+        "ai",
+        "data",
+        "instance",
+        "app",
+        "dashboard",
+        "prod",
+        "production",
+        "dev",
+        "staging",
+        "test",
+        "workspace",
+        "harness",
+    }
+)
 
 
 def _row(name: str, status: str, detail: str) -> dict:
@@ -121,7 +163,7 @@ def check_login_door() -> dict:
     return _row("login-door", "error", f"NO usable login door — {extra}{hint}")
 
 
-def check_email_delivery(email_to: Optional[str] = None) -> dict:
+def check_email_delivery(email_to: str | None = None) -> dict:
     """The send path can really deliver — optionally proven with a real message.
 
     A 200 from the send endpoints proves nothing: the magic-link flow hides
@@ -259,15 +301,18 @@ def check_agent_scope() -> dict:
 
 
 async def check_branding(app) -> dict:
-    """When ``instance.brand`` is customized, the rendered login title follows."""
-    from app.instance_config import get_instance_brand
+    """Renders the real ``/login`` page and flags a title that still reads as
+    a generic default — the state that leaves an install agent with no
+    operator identity to verify (#2329) and stalls the install outright.
 
-    brand = get_instance_brand()
-    if brand == "Agnes":
-        return _row("branding", "info", "instance.brand is not customized (default product name) — nothing to verify")
-
+    Previously gated on ``instance.brand`` being customized before checking
+    at all, but the title this inspects reads ``instance.name`` — a
+    different knob — so an instance that customized *neither* (precisely the
+    state that produces the failure) was never checked. Runs unconditionally
+    now; the title check itself is what decides ok/error.
+    """
     # Render the REAL page through the full stack — the failure this catches
-    # is precisely "the config is set but the page still shows the default".
+    # is precisely "the config is unset and the page shows the default".
     import httpx
 
     transport = httpx.ASGITransport(app=app)
@@ -276,18 +321,35 @@ async def check_branding(app) -> dict:
     if resp.status_code != 200:
         return _row("branding", "error", f"could not render /login to verify branding (HTTP {resp.status_code})")
 
-    match = re.search(r"<title>(.*?)</title>", resp.text, re.S)
+    match = re.search(r"<title>(.*?)</title>", resp.text, re.DOTALL)
     title = match.group(1).strip() if match else ""
     leaked = [d for d in ("AI Harness", "Data Analyst Portal") if d in title]
-    if re.search(r"\bAgnes\b", title):
+    # Beyond the two known defaults: strip the product word "Agnes" and a
+    # short stoplist of generic filler words (the kind of word every
+    # deployment's title could plausibly carry regardless of who operates
+    # it), and see if anything operator-specific is left. Neither a bare
+    # "Agnes" nor "Agnes Portal" leaves anything — both are the same
+    # unattributed-impersonation-risk state as the two defaults above,
+    # despite the second one technically being a "customized" instance.name.
+    # "Acme Agnes Portal" leaves "Acme", which is exactly the identity this
+    # check exists to require, so it passes.
+    # [^\W_]+ (Unicode "letter/digit" without underscore) rather than
+    # [A-Za-z0-9]+ — a non-Latin operator name (e.g. "Login - 日本語データ分析")
+    # must not have every identifying character discarded before the
+    # filler-word check runs. Plain \w+ would fix that but also treats a
+    # run of underscores as an identifying "word", passing a name that is
+    # really just punctuation.
+    remainder = [w for w in re.findall(r"[^\W_]+", title) if w.lower() not in _BRANDING_FILLER_WORDS]
+    if not remainder:
         leaked.append("Agnes")
     if leaked or not title:
         return _row(
             "branding",
             "error",
-            f"instance.brand is {brand!r} but the rendered login page title is {title!r} — still a "
-            "default. The login title reads instance.name (a different knob than instance.brand); "
-            "set instance.name in instance.yaml to the customer-facing name as well.",
+            f"the rendered login page title is {title!r} — still a generic default with no operator "
+            "identity. Set instance.brand or instance.name (either now carries into the title — "
+            "see #2596) in instance.yaml: an install agent verifying this instance before trusting "
+            "it treats an unattributed login page as impersonation risk and may refuse to proceed.",
         )
     return _row("branding", "ok", f"login page title renders as {title!r}")
 
@@ -367,11 +429,64 @@ def _duckdb_predates_pg_default() -> bool:
     return any(u.get("email") != SCHEDULER_USER_EMAIL for u in users_repo().list_all())
 
 
+def check_support_mirror() -> dict:
+    """The outbound issue-report mirror is whole, or deliberately absent.
+
+    The verdict is ``support_config.outbound_status()`` — shared with the
+    support bundle rather than graded again here, so a bundle and a deploy
+    gate reading one instance cannot disagree. Only the wording is this
+    check's own.
+
+    Three states, and the middle one is the whole point. An instance with
+    every ``AGNES_SUPPORT_*`` outbound setting in place mirrors; an instance
+    with none of them set has chosen not to and is reported ``info``, the
+    same vocabulary ``chat-grant`` and ``email-delivery`` use for a feature
+    nobody turned on. Between them sits the state from #2655: part of the
+    configuration present, nothing sent, and every surface silent about it.
+
+    ``warning``, never ``error``, for that middle state.
+    ``scripts/ops/post-deploy-smoke-test.sh`` maps an ``error`` row to a FAIL
+    of the whole post-deploy gate, and a half-configured mirror does not stop
+    an instance serving anybody — it loses reports, which is worth a mark on
+    the deploy and not a red one.
+
+    The inbound half is reported alongside rather than graded: a push secret
+    without an outbound mirror is a legitimate receive-only instance
+    (:func:`support_config.configured`), so it cannot decide this verdict —
+    but an operator reading a half-set outbound gap wants to know whether
+    the other direction is live.
+    """
+    from app import support_config
+
+    gap = support_config.outbound_gap()
+    status = support_config.outbound_status(gap)
+    inbound = "inbound changes ARE accepted" if support_config.configured() else "inbound changes are not accepted"
+    if status == "ok":
+        return _row("support-mirror", "ok", f"the outbound issue-report mirror is fully configured; {inbound}")
+    if status == "info":
+        return _row(
+            "support-mirror",
+            "info",
+            "no outbound issue-report mirror configured "
+            f"(none of {', '.join(support_config.OUTBOUND_ENV_NAMES)}) — reports stay on this "
+            f"instance and nothing is forwarded, which is the default; {inbound}",
+        )
+    missing = "; ".join(f"{name} ({why})" for name, why in gap)
+    return _row(
+        "support-mirror",
+        status,
+        "the outbound issue-report mirror is PART configured, so reports are accepted, none of "
+        "them reaches a tracker, and the reporters are told nothing is wrong. Not set, or set to "
+        f"something unusable: {missing}. Set the rest, or unset the others to mirror nowhere "
+        f"deliberately; {inbound}.",
+    )
+
+
 def _isolated(name: str, fn: Callable[[], dict]) -> dict:
     """Run one check; a crashing resolver reports itself instead of dying."""
     try:
         return fn()
-    except Exception as e:  # noqa: BLE001 — the whole point is containment
+    except Exception as e:
         logger.exception("new-instance doctor check %s crashed", name)
         return _row(name, "error", f"check crashed: {e}")
 
@@ -385,8 +500,8 @@ def aggregate_status(checks: list[dict]) -> str:
     return "ok"
 
 
-async def run_new_instance_doctor(app, email_to: Optional[str] = None) -> dict:
-    """All six checks, blocking work off the event loop, one report."""
+async def run_new_instance_doctor(app, email_to: str | None = None) -> dict:
+    """All seven checks, blocking work off the event loop, one report."""
     from anyio import to_thread
 
     checks: list[dict] = []
@@ -396,12 +511,13 @@ async def run_new_instance_doctor(app, email_to: Optional[str] = None) -> dict:
         ("chat-grant", lambda: check_chat_grant(app)),
         ("agent-scope", check_agent_scope),
         ("app-state-backend", check_app_state_backend),
+        ("support-mirror", check_support_mirror),
     ]
     for name, fn in sync_checks:
         checks.append(await to_thread.run_sync(_isolated, name, fn))
     try:
         checks.append(await check_branding(app))
-    except Exception as e:  # noqa: BLE001 — same containment as _isolated
+    except Exception as e:
         logger.exception("new-instance doctor check branding crashed")
         checks.append(_row("branding", "error", f"check crashed: {e}"))
     return {"status": aggregate_status(checks), "checks": checks}

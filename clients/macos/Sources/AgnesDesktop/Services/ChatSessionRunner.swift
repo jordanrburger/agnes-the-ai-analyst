@@ -160,6 +160,81 @@ private func raceWithTimeout<T: Sendable>(
   }
 }
 
+/// One decoded stdout record plus the wire bytes it still holds against
+/// `ChatStdoutBacklog` (its line plus the `\n`; `0` for local records).
+struct ChatWeightedRecord: Sendable {
+  let record: ChatRecord
+  let bytes: Int
+}
+
+/// Counts stdout bytes read from the pipe but not yet taken by the consumer:
+/// raw chunks waiting on the state queue, the framer's unterminated tail, and
+/// decoded records still sitting in the stream's buffer. Admission happens on
+/// the read side (before a chunk is queued), release on the consumer side (as
+/// each record is taken), so a consumer that stalls — the main actor busy for
+/// a long time — trips the bound instead of letting the buffers grow without
+/// limit. Wire bytes stand in for memory: a decoded `JSONValue` is larger than
+/// its line, but proportional to it, which is all a bound needs.
+final class ChatStdoutBacklog: @unchecked Sendable {
+  enum Admission: Equatable {
+    case admitted
+    /// Already failed: the chunk is read and dropped so the pipe keeps
+    /// draining (and EOF still arrives), but nothing is queued.
+    case refused
+    case overflow(total: Int)
+  }
+
+  let limit: Int
+  private let lock = NSLock()
+  private var bytes = 0
+  private var tripped = false
+
+  init(limit: Int) {
+    self.limit = limit
+  }
+
+  func admit(_ count: Int) -> Admission {
+    lock.withLock {
+      if tripped { return .refused }
+      bytes += count
+      guard bytes <= limit else {
+        tripped = true
+        return .overflow(total: bytes)
+      }
+      return .admitted
+    }
+  }
+
+  func release(_ count: Int) {
+    guard count > 0 else { return }
+    lock.withLock { bytes = max(0, bytes - count) }
+  }
+
+  func trip() {
+    lock.withLock { tripped = true }
+  }
+}
+
+/// Adapts the runner's weighted stream into the public `AsyncStream<ChatRecord>`,
+/// releasing each record's bytes from the backlog the moment the consumer
+/// takes it. `@unchecked Sendable` rests on `ChatConnection.records` being
+/// single-consumer by contract: only one task ever calls `next()`.
+private final class ChatConsumedRecordIterator: @unchecked Sendable {
+  private var iterator: AsyncStream<ChatWeightedRecord>.Iterator
+  private let backlog: ChatStdoutBacklog
+
+  init(_ stream: AsyncStream<ChatWeightedRecord>, backlog: ChatStdoutBacklog) {
+    self.iterator = stream.makeAsyncIterator()
+    self.backlog = backlog
+  }
+
+  func next() async -> ChatRecord? {
+    guard let item = await iterator.next() else { return nil }
+    backlog.release(item.bytes)
+    return item.record
+  }
+}
+
 /// All mutable transport state, guarded by one serial queue.
 ///
 /// `readabilityHandler` fires on Foundation's own queue; every handler hops
@@ -170,8 +245,9 @@ private func raceWithTimeout<T: Sendable>(
 /// `@testable import`, which needs at least module visibility.
 final class ChatRunnerState: @unchecked Sendable {
   private let queue = DispatchQueue(label: "com.agnes.desktop.chat.session")
-  private var framer = ChatLineFramer()
-  private var continuation: AsyncStream<ChatRecord>.Continuation?
+  private var framer: ChatLineFramer
+  let backlog: ChatStdoutBacklog
+  private var continuation: AsyncStream<ChatWeightedRecord>.Continuation?
   private var stderrRing = Data()
   private var retainedBytes = 0
   private var stdoutAtEOF = false
@@ -185,6 +261,13 @@ final class ChatRunnerState: @unchecked Sendable {
   private var activityWaiters: [@Sendable () -> Void] = []
   private var drainDeadlineArmed = false
   private var forceDropHandler: (@Sendable () -> Void)?
+  private var transportFailure: ChatTransportError?
+  private var transportFailureHandler: (@Sendable () -> Void)?
+
+  init(limits: ChatStdoutLimits = .standard) {
+    framer = ChatLineFramer(maxLineBytes: limits.maxFrameBytes)
+    backlog = ChatStdoutBacklog(limit: limits.maxBacklogBytes)
+  }
 
   static let stderrRingBytes = 64 * 1_024
 
@@ -207,11 +290,32 @@ final class ChatRunnerState: @unchecked Sendable {
     queue.async { [self] in forceDropHandler = handler }
   }
 
-  func attach(_ continuation: AsyncStream<ChatRecord>.Continuation) {
+  /// Registered once by `ChatSessionRunner.start()`: shuts the child down
+  /// after `fail(_:)`. Kept as a handler so this state object never has to
+  /// know about the shutdown gate that owns the process.
+  func setTransportFailureHandler(_ handler: @escaping @Sendable () -> Void) {
+    queue.async { [self] in transportFailureHandler = handler }
+  }
+
+  func attach(_ continuation: AsyncStream<ChatWeightedRecord>.Continuation) {
     queue.sync { self.continuation = continuation }
   }
 
+  /// Called on Foundation's reader thread. Admission is decided here, before
+  /// the chunk is queued, so the state queue's own backlog is bounded too.
   func ingestStdout(_ chunk: Data) {
+    if !chunk.isEmpty {
+      switch backlog.admit(chunk.count) {
+      case .admitted:
+        break
+      case .refused:
+        return
+      case .overflow(let total):
+        let limit = backlog.limit
+        queue.async { [self] in fail(.backlogExceeded(bytes: total, limit: limit)) }
+        return
+      }
+    }
     queue.async { [self] in
       if chunk.isEmpty {
         stdoutAtEOF = true
@@ -220,16 +324,42 @@ final class ChatRunnerState: @unchecked Sendable {
       }
       retainedBytes += chunk.count
       markActivity()
-      for line in framer.append(chunk) where !line.isEmpty {
+      // A chunk admitted just before a failure can still be queued behind
+      // it; once failed, nothing more is framed or delivered.
+      guard transportFailure == nil else { return }
+      var unweighted = 0
+      for line in framer.append(chunk) {
+        guard !line.isEmpty else {
+          unweighted += 1
+          continue
+        }
         let record = ChatRecordDecoder.decode(line: line)
         if case .turnEnd(let end) = record {
           turnEnds[end.opID] = end
           let waiters = turnEndWaiters.removeValue(forKey: end.opID) ?? []
           for waiter in waiters { waiter(end) }
         }
-        continuation?.yield(record)
+        continuation?.yield(ChatWeightedRecord(record: record, bytes: line.count + 1))
+      }
+      backlog.release(unweighted)
+      if let overflow = framer.overflow {
+        fail(.frameTooLarge(bytes: overflow.bytes, limit: overflow.limit))
       }
     }
+  }
+
+  /// Gives up on this connection's stdout: one `.transportFailed` record, no
+  /// further delivery, and the child is shut down (the stream then still ends
+  /// with `.processExited`, per the EOF contract). Never truncates a record
+  /// and carries on — a stream with a hole in it cannot be trusted. Must be
+  /// called only from `queue`.
+  private func fail(_ error: ChatTransportError) {
+    guard transportFailure == nil, !finished else { return }
+    transportFailure = error
+    backlog.trip()
+    framer.discardPartial()
+    continuation?.yield(ChatWeightedRecord(record: .transportFailed(error), bytes: 0))
+    transportFailureHandler?()
   }
 
   func ingestStderr(_ chunk: Data) {
@@ -370,8 +500,8 @@ final class ChatRunnerState: @unchecked Sendable {
 
   private func completeStream(exitStatus: Int32, forced: Bool) {
     finished = true
-    framer.discardPartial()
-    continuation?.yield(.processExited(exitStatus))
+    backlog.release(framer.discardPartial())
+    continuation?.yield(ChatWeightedRecord(record: .processExited(exitStatus), bytes: 0))
     continuation?.finish()
     continuation = nil
     let waiters = turnEndWaiters.values.flatMap { $0 }
@@ -386,7 +516,11 @@ final class ChatRunnerState: @unchecked Sendable {
 
 /// Owns one `agnes chat --jsonl` child process.
 public actor ChatSessionRunner: ChatSessionRunning {
-  public init() {}
+  private let stdoutLimits: ChatStdoutLimits
+
+  public init(stdoutLimits: ChatStdoutLimits = .standard) {
+    self.stdoutLimits = stdoutLimits
+  }
 
   public func start(launch: ChatLaunch) async throws -> ChatConnection {
     let process = Process()
@@ -402,10 +536,18 @@ public actor ChatSessionRunner: ChatSessionRunning {
     process.standardOutput = stdoutPipe
     process.standardError = stderrPipe
 
-    let state = ChatRunnerState()
-    var madeContinuation: AsyncStream<ChatRecord>.Continuation!
-    let stream = AsyncStream<ChatRecord>(bufferingPolicy: .unbounded) { madeContinuation = $0 }
+    let state = ChatRunnerState(limits: stdoutLimits)
+    // `.unbounded` here is bounded in bytes by `ChatStdoutBacklog` instead:
+    // a count-based policy would either drop records silently or cap by
+    // record count, and a record can be anything from a 50-byte delta to a
+    // 50 MiB `SESSION`.
+    var madeContinuation: AsyncStream<ChatWeightedRecord>.Continuation!
+    let weighted = AsyncStream<ChatWeightedRecord>(bufferingPolicy: .unbounded) {
+      madeContinuation = $0
+    }
     state.attach(madeContinuation)
+    let consumed = ChatConsumedRecordIterator(weighted, backlog: state.backlog)
+    let stream = AsyncStream<ChatRecord>(unfolding: { await consumed.next() })
 
     stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
       let chunk = handle.availableData
@@ -444,6 +586,9 @@ public actor ChatSessionRunner: ChatSessionRunning {
     // no local pre-validation rather than an invented limit.
     let writer = ChatCommandWriter(handle: stdinPipe.fileHandleForWriting, stdinLineBytes: nil)
     let shutdownGate = ChatShutdownGate(process: process, writer: writer, state: state)
+    state.setTransportFailureHandler {
+      Task { _ = await shutdownGate.shutdown(.forced) }
+    }
 
     do {
       try process.run()
@@ -546,7 +691,7 @@ private actor ChatShutdownGate {
     if state.hasActivity() || state.hasExited() { return }
     _ = await withTaskGroup(of: Bool.self) { group in
       group.addTask { [state] in
-        await Self.cancellable(whenCancelled: false) { resume in
+        await ResumeOnceBox.cancellable(whenCancelled: false) { resume in
           state.awaitActivity { resume(true) }
         }
       }
@@ -566,7 +711,7 @@ private actor ChatShutdownGate {
     if state.hasExited() { return true }
     return await withTaskGroup(of: Bool.self) { group in
       group.addTask { [state] in
-        await Self.cancellable(whenCancelled: false) { resume in
+        await ResumeOnceBox.cancellable(whenCancelled: false) { resume in
           state.awaitExit { _ in resume(true) }
         }
       }
@@ -584,7 +729,7 @@ private actor ChatShutdownGate {
     if let end = state.turnEnd(for: opID) { return end }
     return await withTaskGroup(of: ChatTurnEnd?.self) { group in
       group.addTask { [state] in
-        await Self.cancellable(whenCancelled: ChatTurnEnd?.none) { resume in
+        await ResumeOnceBox.cancellable(whenCancelled: ChatTurnEnd?.none) { resume in
           state.awaitTurnEnd(opID) { resume($0) }
         }
       }
@@ -595,6 +740,51 @@ private actor ChatShutdownGate {
       let first = await group.next() ?? nil
       group.cancelAll()
       return first
+    }
+  }
+}
+
+/// Resumes a `CheckedContinuation` at most once, whichever of two racing
+/// callers (the real event, or a cancellation handler) gets there first.
+///
+/// `internal`, not `private` (re-review round 2, Minor 3): `TerminationCoordinator`
+/// wants the exact same "resume once from two racers" primitive for its own
+/// deadline race and used to keep a verbatim duplicate rather than reusing
+/// this one.
+///
+/// A result may arrive before the continuation is armed: when the awaiting
+/// task is already cancelled, `withTaskCancellationHandler` runs `onCancel`
+/// synchronously *before* `operation` gets to `arm`. The box therefore
+/// remembers the first result under its lock and `arm` resumes with it at
+/// once; dropping it (the earlier behaviour) left the later-armed
+/// continuation suspended forever and could hang shutdown.
+final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<T, Never>?
+  private var early: T?
+  private var resolved = false
+
+  func arm(_ continuation: CheckedContinuation<T, Never>) {
+    lock.withLock {
+      if let early {
+        self.early = nil
+        continuation.resume(returning: early)
+      } else {
+        self.continuation = continuation
+      }
+    }
+  }
+
+  func resume(_ value: T) {
+    lock.withLock {
+      guard !resolved else { return }
+      resolved = true
+      if let continuation {
+        self.continuation = nil
+        continuation.resume(returning: value)
+      } else {
+        early = value
+      }
     }
   }
 
@@ -612,8 +802,9 @@ private actor ChatShutdownGate {
   /// `withTaskCancellationHandler` resumes with `whenCancelled` the instant
   /// cancellation lands, so the group returns promptly; the callback is left
   /// registered and, if it fires later, lands on a box that has already
-  /// discarded its continuation and silently does nothing.
-  private static func cancellable<T: Sendable>(
+  /// resolved and silently does nothing. Cancellation that lands before
+  /// `arm` is kept by the box, not lost (see the type's doc comment).
+  static func cancellable(
     whenCancelled: T,
     register: @escaping (@escaping @Sendable (T) -> Void) -> Void
   ) async -> T {
@@ -627,29 +818,5 @@ private actor ChatShutdownGate {
       },
       onCancel: { box.resume(whenCancelled) }
     )
-  }
-}
-
-/// Resumes a `CheckedContinuation` at most once, whichever of two racing
-/// callers (the real event, or a cancellation handler) gets there first.
-///
-/// `internal`, not `private` (re-review round 2, Minor 3): `TerminationCoordinator`
-/// wants the exact same "resume once from two racers" primitive for its own
-/// deadline race and used to keep a verbatim duplicate rather than reusing
-/// this one.
-final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var continuation: CheckedContinuation<T, Never>?
-
-  func arm(_ continuation: CheckedContinuation<T, Never>) {
-    lock.withLock { self.continuation = continuation }
-  }
-
-  func resume(_ value: T) {
-    lock.withLock {
-      guard let continuation else { return }
-      self.continuation = nil
-      continuation.resume(returning: value)
-    }
   }
 }

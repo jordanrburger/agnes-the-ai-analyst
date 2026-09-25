@@ -615,6 +615,23 @@ final class ChatModelTests: XCTestCase {
     XCTAssertNotNil(model.currentState.lastDisconnection)
   }
 
+  func testATransportFailureIsNamedInTheDisconnectionAndNotOverwrittenByTheExit() async throws {
+    await connect()
+    try await startTurn()
+
+    let failure = ChatTransportError.frameTooLarge(bytes: 200_000_000, limit: 134_217_728)
+    runner.emit(.transportFailed(failure))
+    runner.emit(.processExited(SIGTERM))
+    runner.finish()
+    await waitForRecords(model.appliedRecordCount + 2)
+
+    XCTAssertEqual(model.turn, .idle)
+    XCTAssertFalse(model.isConnected)
+    XCTAssertTrue(model.currentState.executionMayContinue)
+    let notice = try XCTUnwrap(model.currentState.lastDisconnection)
+    XCTAssertTrue(notice.contains(failure.message), notice)
+  }
+
   func testStderrTailAndRetainedBytesSurviveTheControllerBeingDropped() async {
     await connect()
     runner.stderrText = "boom: something broke"

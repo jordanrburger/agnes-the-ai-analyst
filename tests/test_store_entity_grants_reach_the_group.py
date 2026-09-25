@@ -220,3 +220,377 @@ def test_sharing_a_store_entity_is_owner_scoped_not_admin_only():
 
     assert ResourceType.STORE_ENTITY.value in SHAREABLE_TYPES
     assert ResourceType.STORE_ENTITY.value in _OWNER_RESOLVERS
+
+
+class TestPrivateIsNeverOrganizationPublished:
+    """"Organization" is a trust mark, and a private item has no organization.
+
+    The builder stamped `publisher_kind: 'organization'` on anything an ADMIN
+    created, independent of the private/everyone choice they had just made.
+    The item really was private — `visibility_status='hidden'`, no
+    `resource_grants` row — but its card read "Your organization" with an
+    Organization badge, which is how an author who deliberately chose Private
+    is told their skill went out to the company.
+    """
+
+    def test_admin_private_entity_is_self_published(self, client):
+        _, admin = _user(client, "root-pk@x.com", admin=True)
+        eid = _private_entity(client, admin, name="kept-to-myself", publisher="organization")
+
+        r = client.get(f"/api/store/entities/{eid}", cookies=admin)
+        assert r.status_code == 200, r.text
+        assert r.json()["publisher_kind"] == "user", (
+            "a private item claimed an organization publisher — the badge says "
+            "shared-with-the-company on something only its owner can reach"
+        )
+
+    def test_admin_everyone_entity_still_organization_published(self, client):
+        """The guard is scoped to private; org publishing itself is untouched."""
+        _, admin = _user(client, "root-pk2@x.com", admin=True)
+        r = client.post(
+            "/api/store/entities/from-markdown",
+            cookies=admin,
+            json={
+                "name": "shared-on-purpose",
+                "description": _DESC,
+                "skill_md": _BODY,
+                "access": "everyone",
+                "publisher_kind": "organization",
+            },
+        )
+        assert r.status_code == 201, r.text
+        assert r.json()["publisher_kind"] == "organization"
+
+
+def _guardrails_on(monkeypatch):
+    """Turn the guardrail pipeline on for this test.
+
+    Patched on `app.api.store`, which imports both gates into its own
+    namespace — patching `app.instance_config` would leave the copies the
+    create path actually reads untouched, and every assertion here would
+    pass against a pipeline that never ran.
+    """
+    monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+    monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+
+
+class TestPrivateIsNotSubmittedForReview:
+    """A Private item enters review when it is PUBLISHED, not when it is made.
+
+    Guardrail review decides whether people OTHER than the owner may reach a
+    bundle. A Private entity is reachable by nobody else, so reviewing one at
+    creation spends an LLM call on a question no caller can ask — and because
+    nothing consumes the resulting `pending_llm` row, the 30-minute reaper
+    flips it to `review_error`, so the author ends up looking at a failed
+    review of something they never submitted.
+    """
+
+    def test_private_creation_schedules_no_review(self, client, monkeypatch):
+        from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+        _guardrails_on(monkeypatch)
+        calls: list = []
+        monkeypatch.setattr(
+            "app.api.store._schedule_llm_review",
+            lambda *a, **k: calls.append(a),
+        )
+        _, admin = _user(client, "root-def@x.com", admin=True)
+        eid = _private_entity(client, admin, name="never-submitted")
+
+        assert calls == [], "a Private creation put an LLM review on the queue"
+
+        from src.repositories import store_submissions_repo
+
+        subs = store_submissions_repo().list_for_entity(eid)
+        assert [s["status"] for s in subs] == [UNPUBLISHED_SUBMISSION_STATUS]
+
+    def test_public_creation_still_schedules_review(self, client, monkeypatch):
+        """The other half: publishing IS submitting, and still reviews."""
+        _guardrails_on(monkeypatch)
+        calls: list = []
+        monkeypatch.setattr(
+            "app.api.store._schedule_llm_review",
+            lambda *a, **k: calls.append(a),
+        )
+        _, admin = _user(client, "root-def2@x.com", admin=True)
+        r = client.post(
+            "/api/store/entities/from-markdown",
+            cookies=admin,
+            json={
+                "name": "published-now",
+                "description": _DESC,
+                "skill_md": _BODY,
+                "access": "everyone",
+            },
+        )
+        assert r.status_code == 201, r.text
+        assert len(calls) == 1, "publishing skipped the guardrail review"
+
+    def test_the_reaper_leaves_an_unpublished_row_alone(self, client, monkeypatch):
+        """Why a distinct status exists at all, rather than parking on pending_llm."""
+        from src.store_guardrails.reaper import reap_stuck_llm_reviews
+
+        _guardrails_on(monkeypatch)
+        _, admin = _user(client, "root-def3@x.com", admin=True)
+        eid = _private_entity(client, admin, name="left-alone")
+
+        reap_stuck_llm_reviews(grace_seconds=0)
+
+        from src.repositories import store_submissions_repo
+
+        statuses = [s["status"] for s in store_submissions_repo().list_for_entity(eid)]
+        assert "review_error" not in statuses, (
+            "the reaper turned a never-submitted Private row into a review error"
+        )
+
+    def test_admin_can_review_an_unpublished_row_before_publishing(self, client, monkeypatch):
+        """The admin's publish-time path: Retry accepts the parked status."""
+        _guardrails_on(monkeypatch)
+        _, admin = _user(client, "root-def4@x.com", admin=True)
+        monkeypatch.setattr("app.api.store._schedule_llm_review", lambda *a, **k: None)
+        eid = _private_entity(client, admin, name="admin-will-publish")
+
+        from src.repositories import store_submissions_repo
+
+        sub_id = store_submissions_repo().list_for_entity(eid)[0]["id"]
+        r = client.post(f"/api/admin/store/submissions/{sub_id}/retry", cookies=admin)
+        assert r.status_code not in (409,), (
+            f"admin cannot review a Private row before publishing it: {r.text}"
+        )
+
+
+class TestPrivateItemKeepsItsPublisher:
+    """Creation coerces a Private item's publisher to `user`, because
+    "Organization" is a trust mark and a private item has no organization
+    standing behind it. Devin Review on #2434: that invariant held only until
+    the first `PUT .../publisher`, which accepted `organization` for any
+    visibility and handed the card its trust mark back.
+    """
+
+    def test_creation_coerces_organization_to_user(self, client):
+        _, admin = _user(client, "pubroot1@x.com", admin=True)
+        eid = _private_entity(client, admin, publisher="organization")
+        got = client.get(f"/api/store/entities/{eid}", cookies=admin).json()
+        assert got["publisher_kind"] == "user"
+
+    def test_publisher_update_refuses_to_org_publish_a_private_item(self, client):
+        _, admin = _user(client, "pubroot2@x.com", admin=True)
+        eid = _private_entity(client, admin)
+        r = client.put(
+            f"/api/store/entities/{eid}/publisher",
+            cookies=admin,
+            json={"publisher_kind": "organization"},
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "private_entity_cannot_be_org_published"
+        # And the stored value is untouched — refused, not half-applied.
+        got = client.get(f"/api/store/entities/{eid}", cookies=admin).json()
+        assert got["publisher_kind"] == "user"
+
+    def test_publisher_update_still_works_the_other_way(self, client):
+        """The guard is about one direction only: handing a private item back
+        to its author must keep working."""
+        _, admin = _user(client, "pubroot3@x.com", admin=True)
+        eid = _private_entity(client, admin)
+        r = client.put(
+            f"/api/store/entities/{eid}/publisher",
+            cookies=admin,
+            json={"publisher_kind": "user"},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["publisher_kind"] == "user"
+
+
+class TestSharingReleasesTheDeferredReview:
+    """A Private upload defers its guardrail review because nobody but the
+    owner can reach it. "These groups" is a private row PLUS grants, so the
+    moment those grants land the premise is gone and the review has to run
+    before the group can install anything (Devin Review on #2434).
+
+    Driven directly rather than through a real upload: whether anything
+    defers at all depends on the instance's guardrail settings, and a test
+    that quietly skips when they are off would assert nothing exactly where
+    this matters.
+    """
+
+    def test_a_deferred_submission_is_released_and_queued(self, monkeypatch, tmp_path):
+        from app.api import store as store_api
+        from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+        scheduled: list = []
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+
+        class _Subs:
+            def __init__(self):
+                self.status = UNPUBLISHED_SUBMISSION_STATUS
+
+            def latest_for_entity(self, _eid):
+                return {"id": "sub-1", "status": self.status}
+
+            def update_status(self, sub_id, *, status, expected_status=None):
+                assert sub_id == "sub-1"
+                if expected_status is not None and self.status != expected_status:
+                    return False
+                self.status = status
+                return True
+
+        subs = _Subs()
+        monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
+        monkeypatch.setattr(store_api, "_plugin_dir", lambda _eid: bundle)
+        monkeypatch.setattr(store_api, "_schedule_llm_review", lambda bg, sid, d: scheduled.append((sid, d)))
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: True)
+
+        assert store_api.release_deferred_review("e1", object()) is True
+        assert subs.status == "pending_llm", "it must not stay on the deferred status"
+        assert scheduled == [("sub-1", bundle)], "the review itself must be queued, not just the status moved"
+
+    def test_a_submission_that_never_deferred_is_left_alone(self, monkeypatch):
+        """The ordinary case: sharing anything else must not re-review it."""
+        from app.api import store as store_api
+
+        touched: list = []
+
+        class _Subs:
+            def latest_for_entity(self, _eid):
+                return {"id": "sub-1", "status": "approved"}
+
+            def update_status(self, *a, **k):
+                touched.append(a)
+                return True
+
+        monkeypatch.setattr(store_api, "store_submissions_repo", lambda: _Subs())
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        assert store_api.release_deferred_review("e1", object()) is False
+        assert touched == []
+
+    def test_an_unready_provider_parks_it_rather_than_approving_it(self, monkeypatch, tmp_path):
+        """Guardrails on but no provider: the row moves off the deferred status
+        to `pending_llm` for an admin to retry — never to approved, which would
+        be a silent auto-approval of an unreviewed bundle."""
+        from app.api import store as store_api
+        from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+        scheduled: list = []
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+
+        class _Subs:
+            def __init__(self):
+                self.status = UNPUBLISHED_SUBMISSION_STATUS
+
+            def latest_for_entity(self, _eid):
+                return {"id": "sub-1", "status": self.status}
+
+            def update_status(self, _sid, *, status, expected_status=None):
+                if expected_status is not None and self.status != expected_status:
+                    return False
+                self.status = status
+                return True
+
+        subs = _Subs()
+        monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
+        monkeypatch.setattr(store_api, "_plugin_dir", lambda _eid: bundle)
+        monkeypatch.setattr(store_api, "_schedule_llm_review", lambda *a: scheduled.append(a))
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
+
+        assert store_api.release_deferred_review("e1", object()) is False
+        assert subs.status == "pending_llm"
+        assert scheduled == []
+
+    def test_a_missing_bundle_does_not_silently_clear_the_deferral(self, monkeypatch, tmp_path):
+        """If the bundle is gone the review cannot run, so the status must NOT
+        move — clearing it would look reviewed while nothing had been."""
+        from app.api import store as store_api
+        from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+        class _Subs:
+            def __init__(self):
+                self.status = UNPUBLISHED_SUBMISSION_STATUS
+
+            def latest_for_entity(self, _eid):
+                return {"id": "sub-1", "status": self.status}
+
+            def update_status(self, _sid, *, status, expected_status=None):
+                if expected_status is not None and self.status != expected_status:
+                    return False
+                self.status = status
+                return True
+
+        subs = _Subs()
+        monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
+        monkeypatch.setattr(store_api, "_plugin_dir", lambda _eid: tmp_path / "gone")
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+
+        assert store_api.release_deferred_review("e1", object()) is False
+        assert subs.status == UNPUBLISHED_SUBMISSION_STATUS
+
+    def test_the_sharing_route_calls_it_when_an_item_stops_being_private(self, client, monkeypatch):
+        """The wiring, end to end: the release must be reached from the real
+        route, not merely exist."""
+        import app.api.store as store_api
+
+        called: list = []
+        monkeypatch.setattr(store_api, "release_deferred_review", lambda eid, bg: called.append(eid))
+
+        _, admin = _user(client, "defer-wire@x.com", admin=True)
+        eid = _private_entity(client, admin)
+        _user(client, "defer-wire-member@x.com")
+        gid = _group_with(client, admin, "defer-wire-member@x.com", name="defer-wire-readers")
+        r = client.put(f"/api/sharing/store_entity/{eid}", cookies=admin, json={"group_ids": [gid]})
+        assert r.status_code in (200, 202), r.text
+        assert called == [eid], "sharing a store entity must release its deferred review"
+
+    def test_it_is_not_called_when_sharing_is_turned_off(self, client, monkeypatch):
+        import app.api.store as store_api
+
+        called: list = []
+        monkeypatch.setattr(store_api, "release_deferred_review", lambda eid, bg: called.append(eid))
+
+        _, admin = _user(client, "defer-off@x.com", admin=True)
+        eid = _private_entity(client, admin)
+        r = client.put(f"/api/sharing/store_entity/{eid}", cookies=admin, json={"group_ids": []})
+        assert r.status_code in (200, 202), r.text
+        assert called == [], "going back to private must not queue a review"
+
+    def test_only_one_of_two_concurrent_releases_queues_the_review(self, monkeypatch, tmp_path):
+        """Two tabs sharing the same item at once both read `unpublished`.
+        Exactly one may win the transition — the provider call, and everything
+        downstream of it, must not happen twice (Devin Review on #2434)."""
+        from app.api import store as store_api
+        from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+        scheduled: list = []
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+
+        class _Subs:
+            """A real compare-and-set, the way both repositories implement it."""
+
+            def __init__(self):
+                self.status = UNPUBLISHED_SUBMISSION_STATUS
+
+            def latest_for_entity(self, _eid):
+                return {"id": "sub-1", "status": self.status}
+
+            def update_status(self, _sid, *, status, expected_status=None):
+                if expected_status is not None and self.status != expected_status:
+                    return False
+                self.status = status
+                return True
+
+        subs = _Subs()
+        monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
+        monkeypatch.setattr(store_api, "_plugin_dir", lambda _eid: bundle)
+        monkeypatch.setattr(store_api, "_schedule_llm_review", lambda bg, sid, d: scheduled.append(sid))
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: True)
+
+        first = store_api.release_deferred_review("e1", object())
+        second = store_api.release_deferred_review("e1", object())
+
+        assert [first, second] == [True, False], "the second caller must find the transition taken"
+        assert scheduled == ["sub-1"], f"the review must be queued exactly once, got {scheduled}"
+

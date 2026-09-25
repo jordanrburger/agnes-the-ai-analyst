@@ -4,10 +4,10 @@
  * The server-side twin is the `kind_glyph(kind)` macro in
  * macros/_catalog_card.html, and this file is a transcription of it rather
  * than a second drawing of the same shapes. It exists because three
- * surfaces render rows in JS (the catalog card runtime, /admin/access, the
- * Library's hydrated drafts) and each was otherwise going to keep its own
- * copy — catalog_card.js already carried one that had fallen six kinds
- * behind the macro, which is the failure this replaces.
+ * surfaces render rows in JS (/admin/access, the Library's hydrated drafts,
+ * and the catalog card's since-retired runtime) and each was otherwise
+ * going to keep its own copy — one had already fallen six kinds behind the
+ * macro, which is the failure this replaces.
  *
  * Keys are the `--ds-kind-*` token names, so a caller that already resolved
  * a kind to its COLOUR has, by construction, resolved it to its GLYPH:
@@ -28,6 +28,12 @@
   'use strict';
 
   var GLYPH = {
+  // An agent TEMPLATE — the sheet that describes a role, not the robot that
+  // runs one. See the macro's own note on why the two kinds must not share a
+  // mark. Key is the store's `type='agent'` entity as a Library KIND; the
+  // `agent` key below stays the running agent (/agents, the chat picker,
+  // the /admin/access Capabilities rows).
+  agent_template: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l4 4v14H6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 3v4h4" stroke="currentColor" stroke-width="1.6"/><rect x="8.5" y="12" width="7" height="5" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M12 10.2V12M11 14.5h.01M13.5 14.5h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="9.4" r="0.9" fill="currentColor"/></svg>',
   agent: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M12 4v4M8.5 13h.01M15.5 13h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="4" r="1.2" fill="currentColor"/></svg>',
   app: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 9h17" stroke="currentColor" stroke-width="1.6"/><circle cx="6.6" cy="6.8" r="0.9" fill="currentColor"/></svg>',
   data: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3" stroke="currentColor" stroke-width="1.7"/><path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6" stroke="currentColor" stroke-width="1.7"/><path d="M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6" stroke="currentColor" stroke-width="1.7"/></svg>',

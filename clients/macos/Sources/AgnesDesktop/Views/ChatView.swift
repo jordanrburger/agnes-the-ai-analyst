@@ -148,7 +148,7 @@ struct ChatView: View {
               .buttonStyle(AgnesPrimaryButtonStyle())
             Button(Vocabulary.chatRefreshHistory) { Task { await model.refreshHistory() } }
               .buttonStyle(AgnesSecondaryButtonStyle())
-            Button(Vocabulary.chatContinueAnyway) { model.continueAnyway() }
+            Button(Vocabulary.chatContinueAnyway) { Task { await model.continueAnyway() } }
               .buttonStyle(AgnesSecondaryButtonStyle())
           }
         }

@@ -59,12 +59,107 @@ warning names the field. Multi-connection-per-type (more than one Snowflake/
 Databricks/BigQuery connection per instance) is an explicit follow-up — see
 `docs/superpowers/plans/2026-08-26-derived-connection-model.md`.
 
+### Credential slots on a connection
+
+A row's credentials live in the vault, never in `config` — `config` holds only
+coordinates and, optionally, secret-ref NAMES (which the admin API gates
+against an allowlist). Each connection has up to three slots, selected by
+`kind` on `PUT/DELETE /api/admin/source-connections/{id}/secret`:
+
+| `kind` | Holds | Types |
+|---|---|---|
+| `storage` (default) | the credential the source authenticates with — a Keboola Storage API token, a Databricks PAT, a SharePoint cert+key PEM, a Snowflake password *or* private key (whichever `auth_type` is active) | all but `bigquery` |
+| `master` | a Keboola master (owner) token, required by the semantic-layer sync | `keboola` |
+| `passphrase` | the passphrase that decrypts a key-pair private key | `snowflake` |
+
+Not every type has a credential of its own: a BigQuery connection
+authenticates instance-wide (ADC, then the `BIGQUERY_SERVICE_ACCOUNT_JSON`
+datasource secret), and nothing under `connectors/bigquery/` reads a
+connection slot — so a secret written there is dead storage that badges as SET
+and authenticates nothing. The spec declares this
+(`ConnectionSpec.uses_connection_secret`), and the CLI refuses `add --token`
+for such a type rather than reporting a false success.
+
+`passphrase` is per connection. Before it existed the only store was the
+instance-global `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` secret, so a second
+key-pair connection with a differently-encrypted key overwrote the first
+one's passphrase and broke its next attach with a PEM error (#2438). It has
+three meaningful states:
+
+| Slot | Means | Resolves to |
+|---|---|---|
+| absent | this connection has no opinion | `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` (env, then vault) |
+| set, non-empty | that passphrase | itself; the fallback is not consulted |
+| set, **empty** | this connection's key is not encrypted | nothing; the fallback is not consulted |
+
+The empty state is what makes rotation safe: without it, "unencrypted key"
+and "no per-connection setting" are the same absence, so rotating to an
+unencrypted key on an instance that still has the legacy global passphrase
+set would hand that stale value to the new key. `agnes admin connection
+secret <id> --kind passphrase` accepts a bare Enter to write it; a `DELETE`
+of the slot restores the fallback.
+
+That named secret stays readable — a connection saved before the slot
+existed, and an instance that sets the passphrase in the ENVIRONMENT,
+resolve unchanged.
+
+The credential in the `storage` slot is also what the remote-ATTACH replay
+path uses: a `_remote_attach` row carries only a `token_env` NAME, and the
+generic resolver behind it reads the process environment and the
+instance-wide named-secret vault, so `connectors/snowflake/settings.py`
+supplies the connection-slot value for both the credential
+(`resolve_snowflake_token_for_token_env`) and the passphrase
+(`resolve_snowflake_passphrase_for_token`).
+
+### Creating a connection from the CLI
+
+`agnes admin connection add` covers every source type that has a spec.
+`--config` takes the type's own shape as JSON (`--config-file <path>`, or `-`
+for stdin, for anything awkward to quote), pre-validated locally against the
+same spec the admin API runs:
+
+```bash
+agnes admin connection specs --source-type snowflake   # what this type needs
+
+agnes admin connection add --name sf-prod --source-type snowflake \
+    --config '{"account":"xy12345","user":"AGNES_SVC","database":"ANALYTICS",
+               "warehouse":"WH_S","auth_type":"key_pair"}'
+
+# then the credential — never on argv:
+agnes admin connection secret <id> --from-file key.pem
+agnes admin connection secret <id> --kind passphrase      # hidden prompt
+
+# …or hand `add` the credential by reference, in one step:
+agnes admin connection add --name kbc-prod --stack-url https://connection.example.com \
+    --token-env KBC_TOKEN
+```
+
+`--stack-url` remains Keboola's shorthand for
+`--config '{"stack_url": ...}'`.
+
+The credential never travels on argv — `ps`, `/proc/<pid>/cmdline`, shell
+history and CI logs all retain it. `add` takes only the NAME of an
+environment variable (`--token-env KBC_TOKEN`) or the PATH of a file
+(`--token-file key.pem`, `-` for stdin); omit both and store it afterwards
+with `agnes admin connection secret <id>`, which reads a hidden prompt. The
+old `--token <value>` form is removed and fails with those options named.
+
 ## Query Modes
 
 Each table has a `query_mode` that determines how data is accessed:
 
 - **`local`**: Data is downloaded to parquet files on the Agnes server. Suitable for tables that fit in local storage.
 - **`remote`**: Data stays in the external source; DuckDB extension ATTACHes at query time. Suitable for large tables where only query results are transferred.
+
+Any mode can additionally be marked `server_only` — kept queryable but never
+synced by `agnes pull`. A `server_only` table that also carries an [access
+policy](table-access-policies.md) is not a dead end for `agnes pull`, though:
+the first time an analyst has no local copy, `pull` auto-fetches their own
+filtered slice the same way `agnes snapshot create` would, gated by the
+`access_policies.max_bytes_per_auto_snapshot` cost cap (default 10 GiB,
+mirroring `data_source.bigquery.max_bytes_per_materialize`'s own default; `0`
+disables it). See [`table-access-policies.md`](table-access-policies.md) →
+*`agnes pull` auto-snapshot* for the full behavior.
 
 ## Keboola Connector
 
@@ -94,6 +189,26 @@ agnes admin register-table --source-type keboola --bucket "in.c-crm" --table "co
 1. The extractor (`connectors/keboola/extractor.py`) uses the DuckDB Keboola extension to download data
 2. Produces `extract.duckdb` with `_meta` table + parquet files in `/data/extracts/keboola/data/`
 3. The SyncOrchestrator ATTACHes `extract.duckdb` into `analytics.duckdb` and creates views
+
+### Per-table refresh mode (`sync_schedule`)
+
+A Keboola `local` table's `sync_schedule` string decides both when the
+cadence sweep considers it due AND how the download happens:
+
+- Empty, `daily HH:MM`, `every Nm`/`Nh`, or `cron ...` — the default:
+  downloaded unconditionally whenever due, exactly like any other connector.
+- `on_change` — checked on every sync cycle, but downloaded only when
+  Keboola Storage reports the table actually changed since its last
+  extraction (`lastImportDate` / `lastChangeDate` vs. the extract's own
+  `_meta.extracted_at`). This makes a fast cadence cheap: a sweep costs one
+  Storage bucket listing instead of a download when nothing moved.
+- `manual` — never picked up by the cadence sweep at all; only an explicit
+  `POST /api/sync/trigger` (or `agnes admin sync --tables ...`) with the
+  table named extracts it.
+
+See [`connectors/keboola/README.md`](../connectors/keboola/README.md#per-table-refresh-mode)
+for the full mechanics of the `on_change` check, its fail-open cases, and the
+`extracts/keboola/change_detection.json` freshness sidecar.
 
 ### Materialized rows: parquet export, with an automatic CSV fallback
 
@@ -139,8 +254,9 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
 
 In `config/instance.yaml`:
 ```yaml
-bigquery:
-  project_id: "your-gcp-project"
+data_source:
+  bigquery:
+    project: "your-gcp-project"
 ```
 
 ## BigQuery Adapter
@@ -156,9 +272,10 @@ filtered subsets locally.
 - A GCP service account with `bigquery.metadata.get` on the dataset and
   `bigquery.data.viewer` (or finer) on the table; `bigquery.jobs.create` on the
   billing project for views and `agnes snapshot create` queries.
-- Credentials resolution: GCE metadata server first, then Application Default
-  Credentials (`gcloud auth application-default login` or
-  `GOOGLE_APPLICATION_CREDENTIALS`). See `connectors/bigquery/auth.py`.
+- Credentials resolution: `GOOGLE_APPLICATION_CREDENTIALS` first, then the vault
+  `BIGQUERY_SERVICE_ACCOUNT_JSON` secret, then the GCE metadata server, then
+  Application Default Credentials (`gcloud auth application-default login`).
+  See `connectors/bigquery/auth.py`.
 
 ### Configuration
 
@@ -234,7 +351,7 @@ Real-time webhook-based connector that updates parquet files incrementally.
 
 ### How it works
 
-1. Jira webhooks hit `/api/jira/webhook` endpoint
+1. Jira webhooks hit the `POST /webhooks/jira` endpoint (`app/api/jira_webhooks.py`)
 2. The connector (`connectors/jira/`) processes webhook events and updates parquet files
 3. Produces `extract.duckdb` with `_meta` table + incremental parquet data
 
@@ -283,12 +400,12 @@ rows come in two shapes:
 
 ```bash
 # Custom SQL — this is where semantic-layer queries live:
-agnes admin register-table --name revenue_by_day --source-type databricks \
+agnes admin register-table revenue_by_day --source-type databricks \
     --query-mode materialized \
-    --source-query 'SELECT order_date, MEASURE(`Total Revenue`) FROM `main`.`sales`.`kpis` GROUP BY order_date'
+    --query 'SELECT order_date, MEASURE(`Total Revenue`) FROM `main`.`sales`.`kpis` GROUP BY order_date'
 
 # Full-table dump — server generates SELECT * FROM `catalog`.`schema`.`table`:
-agnes admin register-table --name orders --source-type databricks \
+agnes admin register-table orders --source-type databricks \
     --query-mode materialized --bucket sales --source-table orders
 ```
 
@@ -306,11 +423,11 @@ rejected with a structured error — never written as data.
 ### Remote rows (`query_mode='remote'`)
 
 ```bash
-agnes admin register-table --name orders --source-type databricks \
+agnes admin register-table orders --source-type databricks \
     --query-mode remote --bucket sales --source-table orders_raw
 ```
 
-No `--source-query`: the statement that runs is the analyst's.
+No `--query`: the statement that runs is the analyst's.
 `bucket`+`source_table` are what a bare reference to the row gets rewritten
 into.
 
@@ -552,6 +669,31 @@ config, extendable via `AGNES_CONFIG_SECRET_ENVS`) are deliberately *not*
 valid here: the orchestrator refuses them before any ATTACH, so a connector
 can never direct one to its own `url`. Pin the destination hosts credentials
 may be sent to with `AGNES_REMOTE_ATTACH_HOST_ALLOWLIST`.
+
+**The row is only obeyed while the registry agrees** (`src/remote_attach_gate.py`,
+#2587). Rebuild, the query path and the startup extension prewarm each replay
+`_remote_attach` only for a `source_type` with at least one registered
+`query_mode='remote'` row; an extract whose registrations are all gone is an
+orphan and is skipped with a warning. Two obligations follow for a new
+connector:
+
+- Your `rebuild_from_registry` (or equivalent) must *disarm* the extract —
+  `src.remote_attach_cleanup.disarm_remote_attach` — on every branch where it
+  has nothing to build (no remote rows, connection cleared, feature switched
+  off), instead of returning early and leaving the row on disk. Nothing else
+  cleans up after you: unregistering a table does not delete the extract.
+  Hold a per-module lock across the whole registry-read → build-or-disarm
+  span (see the three shipped connectors), or a rebuild that read zero rows
+  can disarm an extract a concurrent registration just published.
+- Never treat the presence of `_remote_attach` as proof a source is connected.
+  The file outlives the registration; `table_registry` does not.
+
+Revocation also reaches an ATTACH that already exists: a refused alias is
+`DETACH`ed, not merely left un-re-attached, because a long-lived reader holds
+its attaches for the life of the process. The registry view backing that check
+is cached for `AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30; set `0` to
+revalidate on every query), which bounds how long a disconnected source stays
+reachable from a process other than the one that disconnected it.
 
 ### Identifier validation
 

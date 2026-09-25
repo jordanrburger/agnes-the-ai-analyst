@@ -601,7 +601,8 @@
 {% else %}
   {% set _b = detail_back(kind or 'plugin',
                           '/marketplace?tab=' ~ ('curated' if source == 'curated' else 'flea'),
-                          'Curated Marketplace' if source == 'curated' else 'Flea Market') %}
+                          'Curated Marketplace' if source == 'curated' else 'Flea Market',
+                          marketplace_tab=marketplace_tab | default(none)) %}
   {% set _back = _b.href %}
   {% set _back_label = _b.label %}
 {% endif %}
@@ -705,10 +706,14 @@
 {% endif %}
 {% endset %}
 
+{# `kind='agent'` here is an agent TEMPLATE (a store entity), never a running
+   agent — so the hero wears the template glyph and says so. #}
 {% call detail.hero(
      cls='item-detail',
      kind=kind, name=(entity.title if entity else None) or inner_name or item_name or plugin_name,
-     name_id='hero-name', icon_id='hero-icon', type_label=kind|capitalize,
+     glyph=('agent_template' if kind == 'agent' else None),
+     name_id='hero-name', icon_id='hero-icon',
+     type_label=('Agent template' if kind == 'agent' else kind|capitalize),
      trust=(_trust_level if detail.redesign else None), trust_own=is_owner,
      menu=_menu|trim, body_slot=_hero_slot, panel=_hero_panel|trim,
      cover_image_url=cover_image_url,

@@ -338,6 +338,7 @@ class KnowledgeRepository:
     def list_items(
         self,
         statuses: Optional[List[str]] = None,
+        exclude_statuses: Optional[List[str]] = None,
         category: Optional[str] = None,
         domain: Optional[str] = None,
         source_type: Optional[str] = None,
@@ -362,6 +363,13 @@ class KnowledgeRepository:
         * ``is_required`` filters on the new ``knowledge_items.is_required``
           boolean. ``status='mandatory'`` is gone — callers wanting "mandatory
           tier" pass ``is_required=True``.
+        * ``exclude_statuses`` removes rows BEFORE ``ORDER BY … LIMIT``, which
+          is the whole reason it exists rather than the caller filtering the
+          result: a withdrawn row that is merely NEWER would otherwise consume
+          the fixed window and push a live row out of it entirely. A NULL
+          status is never excluded — it reads as a row predating the lifecycle
+          column, matching ``app.api.memory.item_is_withdrawn``, which is the
+          predicate callers pair this with.
         """
         query = "SELECT * FROM knowledge_items WHERE 1=1"
         params: List[Any] = []
@@ -369,6 +377,10 @@ class KnowledgeRepository:
             placeholders = ", ".join("?" for _ in statuses)
             query += f" AND status IN ({placeholders})"
             params.extend(statuses)
+        if exclude_statuses:
+            placeholders = ", ".join("?" for _ in exclude_statuses)
+            query += f" AND (status IS NULL OR status NOT IN ({placeholders}))"
+            params.extend(exclude_statuses)
         if category:
             query += " AND category = ?"
             params.append(category)

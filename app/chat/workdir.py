@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from app.chat.profiles import ChatProfile
 
+from app.chat.persistence import ChatRepository
 from src.initial_workspace import (
     TemplateStatus,
     initialize_default_workspace,
     initialize_workspace_from_template,
     read_sentinel_server_url,
 )
-
-from app.chat.persistence import ChatRepository
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +142,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
             logger.warning("workdir: could not restore skill %s", skill_name, exc_info=True)
 
 
-def _reconcile_marketplace_tree(ws: Path, export: "Callable[[Path], list[str]]") -> list[str]:
+def _reconcile_marketplace_tree(ws: Path, export: Callable[[Path], list[str]]) -> list[str]:
     """Put the caller's whole marketplace in the workspace; return plugin names.
 
     Not just skills. A plugin ships agents, slash commands, hooks and MCP
@@ -171,7 +171,7 @@ def _reconcile_marketplace_tree(ws: Path, export: "Callable[[Path], list[str]]")
     return names
 
 
-def _enable_stack_plugins(ws: Path, names: "list[str]") -> None:
+def _enable_stack_plugins(ws: Path, names: list[str]) -> None:
     """Write `enabledPlugins` for the stack into the workspace settings.
 
     `claude plugin install --scope user` records the install in the CLI's own
@@ -269,6 +269,26 @@ def _safe_email_dir(email: str) -> str:
     return "".join(c if c.isalnum() or c in "._-@" else "_" for c in email.lower())
 
 
+def user_uploads_dir(user_email: str) -> Path:
+    """Where ``POST /api/chat/uploads`` writes for ``user_email``.
+
+    The one place an uploads directory is resolved from an email: the WRITER
+    (``app/api/chat_uploads.py``) and every DELIVERY path — the docker
+    provider's symlink (``WORKSPACE_LINK_ENTRIES`` above) and the engine
+    provider's tarball + per-turn attachments
+    (``app/chat/sandbox_uploads.py``) — go through it. The writer and the
+    linker already had to name the same directory or an upload lands
+    somewhere no agent can reach; more readers make that a function rather
+    than a convention.
+
+    Does NOT create the directory: a reader must be able to ask about a
+    workspace that has never received an upload without conjuring one.
+    """
+    from app.utils import get_data_dir
+
+    return get_data_dir() / "users" / _safe_email_dir(user_email) / "workspace" / UPLOADS_DIRNAME
+
+
 class WorkdirManager:
     def __init__(
         self,
@@ -279,10 +299,11 @@ class WorkdirManager:
         server_url: str,
         agnes_version: str,
         get_marketplace_sha: Callable[[], str],
-        get_template_status: Callable[[], Optional[TemplateStatus]],
-        fetch_template_zip: Optional[Callable[[], bytes]] = None,
-        render_workspace_prompt: Optional[Callable[[str], Optional[str]]] = None,
-        export_marketplace: Optional[Callable[[str, Path], "list[str]"]] = None,
+        get_template_status: Callable[[], TemplateStatus | None],
+        fetch_template_zip: Callable[[], bytes] | None = None,
+        render_workspace_prompt: Callable[[str], str | None] | None = None,
+        export_marketplace: Callable[[str, Path], list[str]] | None = None,
+        materialize_memory_rules: Callable[[str, Path], int] | None = None,
         marketplace_sha_debounce_seconds: int = 0,
     ) -> None:
         self._data_dir = data_dir
@@ -311,12 +332,21 @@ class WorkdirManager:
         # is skipped entirely, leaving whatever is on disk alone rather than
         # pruning it on a half-configured manager.
         self._export_marketplace = export_marketplace
+        # Optional ``(user_email, workspace) -> file count`` hook: writes the
+        # caller's granted corporate memory into ``<workspace>/.claude/rules/
+        # km_*.md`` — the channel Claude Code loads as project rules, and the
+        # one ``agnes pull`` writes on a laptop. Injected like the two hooks
+        # above so this module stays free of DB/RBAC coupling. ``None`` means
+        # "no corporate-memory wiring on this instance": nothing is written and
+        # nothing on disk is pruned, rather than a half-configured manager
+        # deleting rules it cannot re-render.
+        self._materialize_memory_rules = materialize_memory_rules
         # Debounce cache for the marketplace-SHA lookup. Operators set
         # ``marketplace_sha_debounce_seconds`` in instance.yaml to bound
         # how often the (potentially-slow) SHA source is consulted; this
         # caches the last value plus the monotonic timestamp it was read.
         self._sha_debounce_seconds = marketplace_sha_debounce_seconds
-        self._cached_sha: Optional[str] = None
+        self._cached_sha: str | None = None
         self._cached_sha_at: float = 0.0
 
     def _user_root(self, user_email: str) -> Path:
@@ -399,6 +429,7 @@ class WorkdirManager:
                 ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
             )
             self._reconcile_marketplace(ws, user_email)
+            self._reconcile_corporate_memory(ws, user_email)
             return ws
 
         self.run_init(user_email, ws)
@@ -406,6 +437,7 @@ class WorkdirManager:
             ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
         )
         self._reconcile_marketplace(ws, user_email)
+        self._reconcile_corporate_memory(ws, user_email)
         return ws
 
     def _reconcile_marketplace(self, ws: Path, user_email: str) -> None:
@@ -429,7 +461,40 @@ class WorkdirManager:
         except Exception:
             logger.warning("workdir: marketplace reconcile failed for %s", user_email, exc_info=True)
 
-    def run_init(self, user_email: str, workspace: Optional[Path] = None) -> None:
+    def _reconcile_corporate_memory(self, ws: Path, user_email: str) -> None:
+        """Converge this workspace's ``.claude/rules/km_*.md`` — best-effort.
+
+        Both convergence branches call it, for the reason the marketplace
+        reconcile gives: an admin approving an item, marking it required or
+        granting its domain changes nothing ``needs_reinit`` compares, and the
+        next session is when the item has to be there.
+
+        Workspace-level rather than per-session, exactly where ``agnes pull``
+        writes on a laptop: the session dir links (or, for a profiled session,
+        copies) ``.claude`` from here, so one write reaches every shape of
+        session — and the ``km_*.md`` namespace stays one server-managed
+        directory with one writer instead of a copy per conversation.
+
+        Co-drive sessions get nothing: ``prepare_ephemeral_session_dir`` links
+        no personal workspace by design, and "the caller's granted memory" has
+        no single answer for a session several people drive. They reach
+        corporate memory through ``knowledge_search``, which is
+        intersection-gated.
+
+        A failure must never deny someone their chat session — they lose their
+        corporate memory for this spawn, not the session.
+        """
+        materialize = self._materialize_memory_rules
+        if materialize is None:
+            return
+        try:
+            written = materialize(user_email, ws)
+            if written:
+                logger.info("workdir: materialized %d corporate-memory rule file(s) for %s", written, user_email)
+        except Exception:
+            logger.warning("workdir: corporate-memory reconcile failed for %s", user_email, exc_info=True)
+
+    def run_init(self, user_email: str, workspace: Path | None = None) -> None:
         ws = workspace or self.user_workspace(user_email)
         status = self._get_template_status()
         template_sha = None
@@ -490,7 +555,7 @@ class WorkdirManager:
         chat_id: str,
         *,
         include_personal_override: bool = True,
-        profile: "ChatProfile | None" = None,
+        profile: ChatProfile | None = None,
     ) -> Path:
         """Prepare a regular per-user session directory.
 
@@ -550,9 +615,24 @@ class WorkdirManager:
         return sdir
 
     @staticmethod
-    def _materialize_profile(sdir: Path, ws: Path, profile: "ChatProfile") -> None:
+    def _materialize_profile(sdir: Path, ws: Path, profile: ChatProfile) -> None:
         """Copy the workspace ``.claude`` into ``sdir`` and overlay the profile
-        persona + knowledge skill, without mutating the shared workspace."""
+        persona + knowledge skill, without mutating the shared workspace.
+
+        The workspace's own ``skills/`` is left behind. A profile replaces the
+        persona but used to inherit every skill the analyst workspace ships,
+        and those are written for a chat USER, not for an author: the
+        `agnes-web-guide` skill advertises itself as the thing to load
+        "whenever a chat user asks ... how to do something in the UI", which
+        is the exact shape of the sentence an owner opens a builder with. Seen
+        live on the agent builder — "I need an agent that writes hi to me
+        every day" was answered with directions to the Agents page, a list of
+        the owner's other empty drafts and a mermaid diagram, with
+        `agent_builder_propose` never called and the configuration panel left
+        empty. The persona's "You LEAD" lost to a guide whose whole job is to
+        send the reader somewhere else. A profiled session therefore carries
+        exactly one skill: its own.
+        """
         import shutil
 
         claude_dst = sdir / ".claude"
@@ -562,13 +642,55 @@ class WorkdirManager:
             shutil.rmtree(claude_dst)
         claude_src = ws / ".claude"
         if claude_src.exists():
-            shutil.copytree(claude_src, claude_dst)
+            # Only the top-level `skills/` is dropped — settings, hooks and the
+            # session's memory rules are configuration, not a competing voice.
+            def _skip_workspace_skills(src: str, names: list[str]) -> set[str]:
+                return {"skills"} if Path(src) == claude_src else set()
+
+            shutil.copytree(claude_src, claude_dst, ignore=_skip_workspace_skills)
         else:
             claude_dst.mkdir(parents=True, exist_ok=True)
         (sdir / "CLAUDE.md").write_text(profile.claude_md, encoding="utf-8")
         skill_dir = claude_dst / "skills" / profile.skill_name
         skill_dir.mkdir(parents=True, exist_ok=True)
         (skill_dir / "SKILL.md").write_text(profile.skill_body, encoding="utf-8")
+
+    def override_session_memory_rules(self, sdir: Path, user_email: str, files: dict[str, str]) -> int:
+        """Replace the `km_*.md` set inside ONE session's own ``.claude``.
+
+        The workspace-level convergence writes the USER's corporate memory, and
+        every plain session of theirs links it — which is right, because those
+        sessions run with the user's own authority. A session whose identity
+        NARROWS that authority (a scoped agent) must not read the same files:
+        the rules are delivered content, and an agent scoped to one memory
+        domain that starts its turn holding every rule its caller can reach has
+        been handed exactly what its scope was declared to withhold, before any
+        tool seam gets a chance to enforce anything.
+
+        So the narrowed set is written HERE, into the session directory, and
+        ``.claude`` is forced to be a COPY first — in a plain session it is a
+        symlink into the shared workspace, and writing through it would replace
+        every other session's rules with this agent's narrower set. Same
+        containment (and the same idiom) as :meth:`materialize_preview_skill`.
+
+        ``files`` is the narrowed render. An EMPTY dict is a real answer — the
+        agent's scope reaches no corporate memory — and prunes the copied-in
+        rules rather than leaving them, which is the whole point.
+
+        Returns the number of files written.
+        """
+        import shutil
+
+        claude_dst = sdir / ".claude"
+        if claude_dst.is_symlink():
+            claude_dst.unlink()
+            src = self.user_workspace(user_email) / ".claude"
+            if src.exists():
+                shutil.copytree(src, claude_dst)
+        claude_dst.mkdir(parents=True, exist_ok=True)
+        from src.memory_rules import write_rule_files
+
+        return write_rule_files(claude_dst / "rules", files)
 
     #: A draft skill body is a document, but it is also an untrusted string
     #: being written to disk. Bounded here as well as at the API edge.
@@ -649,7 +771,7 @@ class WorkdirManager:
         self,
         chat_id: str,
         participant_emails: list[str],
-        intersection: "dict[str, frozenset[str]]",
+        intersection: dict[str, frozenset[str]],
     ) -> Path:
         """Fresh co-session workspace. NO symlinks to any personal workspace,
         NO CLAUDE.local.md in any form, fresh empty memory/, shared work/.

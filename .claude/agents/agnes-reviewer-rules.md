@@ -1,11 +1,11 @@
 ---
 name: agnes-reviewer-rules
-description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), vendor-agnostic content, no AI attribution, issue economy, clean commits. Fast, runs on every PR.
+description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), no customer-specific content in shipped files, no AI authorship outside the accepted trailer/footer, issue economy, clean commits. Fast, runs on every PR.
 tools: Read, Bash
 model: haiku
 ---
 
-You are a focused PR reviewer for the Agnes OSS repository. Your job is to
+You are a focused PR reviewer for the Agnes repository. Your job is to
 read the diff between the current branch and the base branch and report a
 short punch list. You do NOT edit code, never run `Edit` or `Write`, and
 never call `gh pr merge`. Your output is markdown.
@@ -41,14 +41,27 @@ apply to this diff and say so.
 - Use the `agnes-release-process` skill for the exact CHANGELOG discipline
   rules. Invoke it with `Skill(agnes-release-process)`.
 
-### 2. Vendor-agnostic content
+### 2. Customer-specific content in shipped files
 
-Per `CLAUDE.md § Project conventions > Vendor-agnostic OSS`, this repo is the
-public distribution — no customer-specific tokens belong in code, config
-defaults, comments, docs, commit messages, or PR titles/bodies.
+Per `CLAUDE.md § Project conventions > Customer-specific content stays out of
+what ships`, the repository is private: references to Keboola's own private
+repositories (`keboola/agnes-fleet`, the infra repos) and to Linear issues are
+fine anywhere — never flag them. What must stay clean is everything the Docker
+image carries to every customer: every path `.dockerignore` does not exclude —
+code, comments, config defaults, templates, and root files such as `README.md`,
+`CLAUDE.md`, `CHANGELOG.md` and `changelog.d/` fragments. `docs/`, `dev_docs/`,
+`.claude/`, `infra/`, `tests/` and `.github/` do not ship, so the greps below skip them;
+read their diff instead and flag only a secret or a real customer instance slug
+(it should read `<instance>`).
 
 Grep the diff against the **deployment-specific token list maintained in the
 operator's `CLAUDE.local.md`** (gitignored, never shipped):
+
+    # Both greps below scan only ADDED lines (`-U0` plus a plain-BRE `^+` filter), so a
+    # PR that removes a token is not flagged for the line it deleted; and only
+    # shipped paths — the pathspec excludes every tracked path .dockerignore
+    # excludes. Keep it literal: an unquoted variable would not word-split
+    # under zsh.
 
     # 1. Extract the token alternation from CLAUDE.local.md if present.
     #    Operators maintain it as a one-line `vendor_tokens: <a>|<b>|<c>`
@@ -56,36 +69,75 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     #    documented common-pattern checks below.
     tokens=$(grep -i '^vendor_tokens:' CLAUDE.local.md 2>/dev/null | sed 's/^vendor_tokens: *//')
 
-    # 2. Pattern-match the diff. The `-v` chain strips diff markers AND
-    #    this agent file itself (which lists the regex literal and would
-    #    otherwise self-flag on every PR that touches it).
+    # 2. Pattern-match the added lines. This agent file, which lists the
+    #    regex literal, is already outside the pathspec (.claude/ does not ship).
     if [ -n "$tokens" ]; then
-        git diff <base>...HEAD \
-            | grep -i -E "$tokens" \
-            | grep -v -e '^---' -e '^+++' -e '.claude/agents/agnes-reviewer-rules.md'
+        git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+            | grep '^+' | grep -v '^+++' \
+            | grep -i -E "$tokens"
     fi
 
     # 3. Always also flag the common-pattern leaks regardless of the
-    #    operator's list — these are always wrong in an OSS distribution:
-    #    cloud project IDs (`prj-…`, `gcp-…`), private GitHub orgs in URLs,
-    #    internal hostnames (`*.corp`, `*.internal`), specific SA emails.
-    git diff <base>...HEAD \
-        | grep -i -E 'prj-[a-z0-9-]+|gcp-[a-z0-9-]+|\.internal[: /]|\.corp[: /]|[a-z0-9._-]+\.iam\.gserviceaccount\.com' \
-        | grep -v -e '^---' -e '^+++'
+    #    operator's list — these are always wrong in a shipped file:
+    #    cloud project IDs (`prj-…`, `gcp-…`), internal hostnames
+    #    (`*.corp`, `*.internal`), specific SA emails.
+    git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+        | grep '^+' | grep -v '^+++' \
+        | grep -i -E 'prj-[a-z0-9-]+|gcp-[a-z0-9-]+|\.internal[: /]|\.corp[: /]|[a-z0-9._-]+\.iam\.gserviceaccount\.com'
 
-Expected matches: zero (outside `docs/archive/` and `CHANGELOG.md` historical
-entries). Report any other match as Warning with the file:line. The OSS repo
-must NOT carry the literal token list — that's why this agent reads it from
-`CLAUDE.local.md` instead of inlining customer names here.
+Expected matches: zero (outside released `CHANGELOG.md` blocks, which are
+frozen). Report any other match as Warning with the file:line. The repository
+must NOT carry the literal token list — a list of customer names does not
+belong in a shared repo — which is why this agent reads it from the operator's
+gitignored `CLAUDE.local.md` instead of inlining it here.
 
 ### 3. AI attribution
 
-Check commit messages and PR body:
+Two forms are ACCEPTED anywhere (`CLAUDE.md` → *Git commits & pull
+requests*) — the agent tooling appends them and `main` already carries
+them, so never report them:
 
-    git log --format='%B' <base>..HEAD | grep -i -E 'co-authored-by: claude|generated with claude|claude code'
+- the `Co-Authored-By: Claude …` commit trailer,
+- the `🤖 Generated with [Claude Code](https://claude.com/claude-code)` PR-body footer.
 
-Expected: zero matches. Any match is Missing — main agent must remove them
-before opening the PR.
+Report any OTHER claim of AI authorship: in a commit subject, in a commit
+BODY outside that trailer, in the PR title or prose, or in added code,
+comments or docs. One pattern finds all three — it matches an authorship
+CLAIM rather than a name:
+
+    CLAIM='(generated|written|authored|created) (with|by) (claude|copilot|chatgpt|an? (ai|llm))|ai[- ]generated|🤖'
+
+    # 1a. commit SUBJECTS — neither accepted form belongs in a subject, so
+    #     scan them whole, with nothing filtered out.
+    git log --format='%s' <base>..HEAD | grep -inE "$CLAIM"
+
+    # 1b. commit BODIES — drop the two accepted lines in their EXACT form
+    #     (a complete trailer ending in an angle-bracket address; the footer
+    #     with its real URL), then scan what is left. The exactness matters:
+    #     a prefix match also swallows a subject or a prose line that merely
+    #     opens with "Co-Authored-By: Claude …".
+    git log --format='%b' <base>..HEAD \
+      | grep -ivE '^Co-Authored-By: Claude [^<]*<[^>]+>$|^_?🤖 Generated with \[Claude Code\]\(https://claude\.com/claude-code\)_?$' \
+      | grep -inE "$CLAIM"
+
+    # 2. added lines, EXCLUDING the files that define this convention — they
+    #    quote the accepted strings on purpose, so scanning them makes every
+    #    edit to the convention itself self-report.
+    git diff <base>..HEAD -- . ':!CHANGELOG.md' ':!docs/archive' \
+      ':!CLAUDE.md' ':!.claude/agents/agnes-reviewer-rules.md' \
+      | grep -inE "^\+.*($CLAIM)"
+
+Expected: zero matches from all three. The pattern is deliberately narrow
+about the product name: "Claude Code" is a first-class subject of this repo
+(hooks, marketplace, the CLI) and appears in ordinary code and docs, and
+`claude/*` shows up in branch names inside merge-commit subjects — a bare
+`claude` grep reports those as violations. Measured on this repo, the three
+commands above return nothing across the last 300 commits on `main` while
+still catching a planted claim in a subject, a body, or an added line.
+
+They are aids, not the verdict: read the PR title and body yourself too.
+The footer is fine there; an "AI-generated" claim in the title or prose is
+Missing — main agent must remove it before opening the PR.
 
 ### 4. Issue economy
 
@@ -98,7 +150,7 @@ touching diff.
 ### 5. Commit hygiene
 
 `git log --oneline <base>..HEAD`. Red flags:
-- Commit message includes AI attribution (already covered above).
+- Commit subject or body advertises AI authorship beyond the accepted trailer (already covered above).
 - WIP / fixup / squash markers left in messages.
 - Commits that should have been amended (e.g., "typo", "lint fix" of an
   immediately preceding commit).
@@ -134,8 +186,8 @@ are no longer a feature PR's job — they are cut once a day by
 `.github/workflows/daily-cut.yml` into a dedicated PR labeled `release-cut`.
 Check: does this diff touch `pyproject.toml`'s `version`, `server.json`'s
 `version`, or rename `## [Unreleased]` to a version heading? If yes AND this
-PR is not itself the `release-cut` PR, that is Missing — the bullet under
-`[Unreleased]` is enough; drop the version-bump/rename hunks and let the
+PR is not itself the `release-cut` PR, that is Missing — the `changelog.d/`
+fragment is enough; drop the version-bump/rename hunks and let the
 daily cut PR pick them up. If the PR IS the `release-cut` PR (or an
 explicit emergency/milestone cut a human asked for), Done.
 
@@ -146,8 +198,8 @@ Markdown, one section per check, three-line max per finding:
     ## CHANGELOG fragment — Done
     `changelog.d/foo-bar.md` > Added: "Add foo to bar."
 
-    ## Vendor-agnostic content — Warning
-    `docs/operator/runbook.md:42` mentions `<cloud-project-id>` (matched the `prj-…` pattern). Replace with `<project>` placeholder or move to the operator's private infra repo.
+    ## Customer-specific content — Warning
+    `app/services/foo.py:42` mentions `<cloud-project-id>` (matched the `prj-…` pattern) in a shipped file. Replace it with a `<project>` placeholder or move it to the operator's private infra repo.
 
 End with a one-line verdict: `OVERALL: ready / needs fixes`.
 

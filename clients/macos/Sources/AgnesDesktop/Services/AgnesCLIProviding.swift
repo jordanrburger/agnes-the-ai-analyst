@@ -464,16 +464,28 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     return try AgnesCLIOutputParser.parseSearch(output.standardOutput)
   }
 
+  /// Cancelling the awaiting task cancels this exact child. The one-shot
+  /// read commands have no caller-owned request id to `cancel(requestID:)`
+  /// with, so task cancellation is their only handle — without it, quitting
+  /// while a Chat discovery listing hangs left that child running. The
+  /// runner keeps a cancel that lands before `Process.run()` and escalates
+  /// SIGINT to SIGTERM to SIGKILL on a bounded timer either way.
   private func run(executable: URL, arguments: [String]) async throws -> AgnesCLIProcessOutput {
-    let output = try await runner.run(
-      requestID: UUID(),
-      executable: executable,
-      arguments: arguments,
-      environment: [
-        "NO_COLOR": "1",
-        "AGNES_NO_UPDATE_CHECK": "1",
-      ]
-    )
+    let requestID = UUID()
+    let runner = self.runner
+    let output = try await withTaskCancellationHandler {
+      try await runner.run(
+        requestID: requestID,
+        executable: executable,
+        arguments: arguments,
+        environment: [
+          "NO_COLOR": "1",
+          "AGNES_NO_UPDATE_CHECK": "1",
+        ]
+      )
+    } onCancel: {
+      runner.cancel(requestID: requestID)
+    }
     if output.standardOutputTruncated {
       throw AgnesCLIError.outputLimitExceeded(
         stream: "standard output",

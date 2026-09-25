@@ -303,6 +303,26 @@ case "big-line":
   let payload = String(repeating: "x", count: bytes)
   write(Data(#"{"type":"NOTICE","op_id":null,"payload":"#.utf8), to: out)
   write(Data("\"\(payload)\"}\n".utf8), to: out)
+  // `hang` keeps the process alive afterwards, so a test can prove the runner
+  // shut it down rather than the child leaving on its own.
+  if CommandLine.arguments.dropFirst(3).first == "hang" {
+    while true { Thread.sleep(forTimeInterval: 0.25) }
+  }
+
+case "endless-line":
+  // Bytes forever and never a newline: an unterminated line with no end.
+  let chunk = Data(String(repeating: "x", count: 4_096).utf8)
+  write(Data(#"{"type":"NOTICE","op_id":null,"payload":""#.utf8), to: out)
+  while true { write(chunk, to: out) }
+
+case "flood-records":
+  // Small, valid, numbered records as fast as the pipe takes them, forever.
+  var seq = 0
+  let pad = String(repeating: "p", count: 200)
+  while true {
+    write(Data("{\"type\":\"NOTICE\",\"op_id\":null,\"seq\":\(seq),\"pad\":\"\(pad)\"}\n".utf8), to: out)
+    seq += 1
+  }
 
 case "partial-eof":
   // A complete record, then an unterminated fragment, then exit. The runner

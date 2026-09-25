@@ -29,10 +29,13 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     DateTime,
+    Index,
     Integer,
+    Numeric,
     PrimaryKeyConstraint,
     String,
     Text,
@@ -233,6 +236,12 @@ class AgentMemory(Base):
     owner_user_id: Mapped[str] = mapped_column(String, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     source_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    #: The chat turn / message this memory was written from (migration
+    #: 0117, design 2026-09-08 §3.5) — filled by `remember` from
+    #: `chat:turn:{session_id}` at write time. Postgres-only (A3): the
+    #: frozen DuckDB backend has no matching columns and drops both values.
+    source_turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, server_default=text("'pending'"), nullable=False)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
@@ -262,6 +271,11 @@ class AgentSchedule(Base):
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_status: Mapped[str | None] = mapped_column(String, nullable=True)
     last_job_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    #: Structured-output request carried on every dispatched job
+    #: (``migrations/versions/0164_sched_response_format.py``) — PG-only,
+    #: the DuckDB sibling has no column for it (A3 ratchet, see
+    #: ``src/repositories/agent_schedules.py``'s module docstring).
+    response_format: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
@@ -270,3 +284,64 @@ class AgentSchedule(Base):
     )
 
     __table_args__ = (UniqueConstraint("agent_id", "name", name="uq_agent_schedules_agent_name"),)
+
+
+class AgentRun(Base):
+    """One agent execution, whatever triggered it (``agent_runs``).
+
+    PG-only under the A3 ratchet (``migrations/versions/0121_agent_runs.py``,
+    no ``src/db.py`` ladder step, no DuckDB repository sibling) — wave 1 of
+    ``docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md``.
+
+    Opened at DISPATCH rather than at completion, so a queued run is a
+    visible run; closed by the worker at the one seam every terminal
+    ``agent_response`` path already funnels through
+    (``app/worker/runtime.py``). ``agent_schedules.last_status`` survives as
+    a cache of the newest run for that schedule.
+
+    Whether a run needs its owner is DERIVED
+    (``src.agent_runs.needs_attention`` — ``status`` in
+    ``ATTENTION_STATUSES`` and ``acknowledged_at IS NULL``), never stored:
+    a boolean column would be a second source of truth for something these
+    two already decide, and the pair would eventually disagree.
+
+    Unlike its neighbours in this module this table carries indexes — see
+    the migration's docstring for why the ``_v94_to_v95`` DuckDB ART-index
+    note does not apply to a Postgres-only table.
+    """
+
+    __tablename__ = "agent_runs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(String, nullable=False)
+    #: Whose authority the run held — distinct from ``triggered_by_user_id``
+    #: (who caused it); a delegated run has a caller that is not the owner.
+    owner_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    trigger_kind: Mapped[str] = mapped_column(String, nullable=False)
+    #: Schedule id | inbound trigger id | delegating session id | None.
+    trigger_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    triggered_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    job_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    session_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    outcome_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    attention_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tokens_input: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    tokens_output: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    tokens_cache_read: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    tokens_cache_creation: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    cost_usd: Mapped[float | None] = mapped_column(Numeric(12, 6), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+    __table_args__ = (
+        Index("ix_agent_runs_agent_started", "agent_id", "started_at"),
+        Index("ix_agent_runs_owner_status", "owner_user_id", "status"),
+    )

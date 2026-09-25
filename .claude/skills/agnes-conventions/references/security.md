@@ -17,7 +17,7 @@ values, so `?`-params don't apply. Bare `f'"{name}"'` lets a `"` in the name
 break out.
 
 - ❌ `sql = f'SELECT COUNT("{col_name}") FROM {view}'`
-- ✅ `from src.profiler import quote_ident` → `quote_ident(col_name)` (doubles `"`).
+- ✅ `from src.sql_ident import quote_ident` → `quote_ident(col_name)` (doubles `"`; `src.profiler` re-exports it).
 
 Any new `f'"{...}"'` around an untrusted identifier is a finding. Column names
 from `DESCRIBE`/`information_schema` over an uploaded file ARE untrusted.
@@ -52,6 +52,14 @@ untrusted string) to `innerHTML` directly.
 - ❌ `el.innerHTML = marked.parse(x)`, or building HTML by interpolating
   untrusted values into a template string assigned to `innerHTML`.
 
+Two markdown dialects ship, on purpose. Chat surfaces use `renderMarkdownSafe`
+(the full dialect, sanitized after parsing). The issue thread on `/me/issues`
+and `/admin/issues` uses `js/issue_markdown.js`, a smaller dialect that parses
+to an AST and builds nodes with `createElement` — no HTML string, so no
+blocklist to be incomplete — because those bodies include comments synced from
+a customer's own support tracker. Do not add a third: extend one of these, and
+keep `issue_markdown.js` free of `innerHTML`.
+
 ## 4. Admin-authored templates — sandbox them (F4)
 
 Any admin/user-authored string rendered through Jinja2 is SSTI → RCE. Route
@@ -77,11 +85,14 @@ analyst-supplied SQL or free text is in scope.
 Two layers, always both:
 
 1. **Validate** the segment: single path component, no `..`, no `/`/`\`
-   (`_SAFE_SEGMENT_RE = ^[A-Za-z0-9._-]+$` **plus** an explicit `..`/`.` reject).
+   (`cli/lib/pull_sync.py::_SAFE_SEGMENT_RE = ^[A-Za-z0-9_.\-]+$` **plus** an
+   explicit `..`/`.` reject; `connectors/databricks/extractor.py` keeps a stricter
+   `^[A-Za-z0-9_]+$` for catalog segments).
 2. **Contain**: before writing/reading, assert
    `resolved.resolve().relative_to(base.resolve())` (or `os.path.commonpath`).
 
-Applies to curator plugin names (`src/marketplace_asset_mirror.py`) and any
+Applies to curator plugin names (`src/marketplace_asset_mirror.py` does the
+`relative_to` containment) and any
 caller-supplied path opened by a service (Telegram `send_photo`).
 
 ## 7. Secrets never on argv or in URLs (F7, F13, F14)
@@ -133,10 +144,41 @@ leak one VM's posture onto another. Compute exposure **per instance** and attach
 narrow per-instance network tags (`infra/modules/customer-instance/main.tf`
 raw-http tag).
 
+## 12. `${VAR}` in admin-writable config is a request to read a secret
+
+`config.loader._resolve_env_refs` substitutes any `${VAR}` from the process
+environment, so it is for operator-authored files only. The writable
+`STATE_DIR/instance.yaml` overlay is admin-written: resolve it through
+`app.config_env_refs.resolve_overlay_env_refs` (a credential field outside
+`connectors`, an env var `is_config_overlay_env_ref_allowed` binds to that exact
+field — never one name for every field, because the same admin picks where
+some fields are sent) and refuse the rest at save time (`refused_env_refs`). The read surfaces mask by
+key name only, so a reference resolved into a plain field is served in clear —
+to the editor, the audit log, and any page or endpoint that renders the field.
+
+## 13. `*_env` in admin-writable config picks WHICH secret egresses
+
+A `*_env` field holds the NAME of a server environment variable; the value is
+then sent to a host named by a field beside it (`token_env` + `stack_url`,
+`api_key_env` + `base_url`). Both halves are admin-writable, so an ungated name
+is §8's credential-egress shape with the allowlist removed — the URL guard only
+rejects private/reserved ranges, and every public host passes. Resolve such a
+name only behind its own consumer's predicate in
+`src/orchestrator_security.py` (`is_config_secret_env_allowed` for data-source
+settings resolvers; the narrower `is_producer_key_env_allowed` /
+`is_anonymization_llm_key_env_allowed` for their own classes — never a merged
+one), treat a refused name as unset, and log the NAME, never the value. Refuse
+it at write time too: `_reject_disallowed_token_env` for a connection row,
+`_validate_secret_env_names_in_patch` for `POST /api/admin/server-config` — the
+use-time gate is what stops a row/overlay written before the guard, the
+write-time one is what stops a silently dead config.
+
 ---
 
 **Reviewer quick-scan** (grep the diff): new `f'"{`-quoted identifier;
 `marked.parse`→`innerHTML`; plain `Environment(` on authored text;
 `xff.split(","...)[0]`; `x:{token}@` or `?token=` in a URL; a `typer.Option`
 named `password`; a caller-supplied path opened without containment; a new
-`ATTACH … TOKEN` without `is_attach_host_allowed`; a state-changing GET route.
+`ATTACH … TOKEN` without `is_attach_host_allowed`; a state-changing GET route;
+`_resolve_env_refs` applied to admin-written config; an
+`os.environ.get(<a name read from config>)` with no `is_*_env_allowed` check.

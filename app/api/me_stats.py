@@ -34,14 +34,12 @@ import logging
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, Query
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.services import usage_stats
-
 from src.repositories import (
     audit_repo,
     session_processor_state_repo,
@@ -53,20 +51,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/me/stats", tags=["me"])
 
 
-def _session_data_dir() -> Path:
-    """Like ``app.api.admin_user_sessions._session_data_dir`` but also
-    honoring the legacy ``AGNES_SESSION_DATA_DIR`` env var. The fallback
-    default matches the admin resolver (and the upload API's actual write
-    location, ``${DATA_DIR}/user_sessions``) — the old ``/data/sessions``
-    default pointed at a directory nothing writes to (#640 review)."""
-    return Path(os.environ.get("SESSION_DATA_DIR") or os.environ.get("AGNES_SESSION_DATA_DIR") or "/data/user_sessions")
-
-
-# ---------------------------------------------------------------------------
-# Sessions tab
-# ---------------------------------------------------------------------------
-
-
 def _uploaded_sessions_dir(user_id: str) -> Path:
     """``${DATA_DIR}/user_sessions/<user_id>`` — where ``agnes push``
     deposits JSONL files.  Mirrors ``app.web.router.profile_sessions_page``.
@@ -75,10 +59,48 @@ def _uploaded_sessions_dir(user_id: str) -> Path:
     return data_dir / "user_sessions" / user_id
 
 
+def _since(days: int | None) -> datetime | None:
+    """`?days=N` → the UTC cutoff, or None for the unbounded (legacy) read.
+
+    The Activity center applies ONE period to every block on the page, so its
+    detail reads take the same `days` the strip and leaderboard use — and the
+    same boundary: ``period_start`` is a calendar-day start (today plus the
+    N-1 days before it, UTC), so a session the strip counts on the window's
+    first day is also a row here. Omitted keeps the pre-period behaviour for
+    older callers."""
+    # Tests call these handlers directly, so `days` may arrive as the unfilled
+    # `Query(...)` default rather than an int — treat anything but a positive
+    # int as "no window".
+    if not isinstance(days, int) or days <= 0:
+        return None
+    from app.services.activity_summary import period_start
+
+    return period_start(days)
+
+
+def _on_or_after(value, since: datetime | None) -> bool:
+    """True when a row's timestamp (datetime or ISO text) is inside the window."""
+    if since is None:
+        return True
+    if value is None:
+        return False
+    if not hasattr(value, "tzinfo"):
+        try:
+            value = datetime.fromisoformat(str(value))
+        except (TypeError, ValueError):
+            return False
+    if value.tzinfo is None:
+        from datetime import UTC
+
+        value = value.replace(tzinfo=UTC)
+    return value >= since
+
+
 @router.get("/sessions")
 def list_self_sessions(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    days: int | None = Query(None, ge=1, le=365, description="Only sessions started in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -95,12 +117,11 @@ def list_self_sessions(
     # Both ingestion layouts, same as the admin endpoints (#640): the legacy
     # collector writes under the email LOCAL-PART, the upload API under
     # users.id — scanning one of them hid the other's sessions from the
-    # self-service list until the usage processor indexed them. The base
-    # comes from THIS module's ``_session_data_dir`` (it honors
-    # ``AGNES_SESSION_DATA_DIR`` + this endpoint's historical default).
+    # self-service list until the usage processor indexed them. The scan
+    # itself is `usage_stats.pending_session_files` (honours
+    # ``SESSION_DATA_DIR`` / ``AGNES_SESSION_DATA_DIR``), shared with the
+    # Activity center's strip.
     email_local = (user.get("email") or "").split("@")[0]
-    base = _session_data_dir()
-    user_dirs = [base / name for name in dict.fromkeys([email_local, user_id]) if name]
 
     try:
         rows_db = usage_stats.sessions_for_user(user_id)
@@ -129,39 +150,31 @@ def list_self_sessions(
         processed[Path(d["session_file"]).name] = d
 
     all_rows: list[dict] = list(processed.values())
-    seen_fs: set[str] = set()
-    for user_dir in user_dirs:
-        if not user_dir.is_dir():
-            continue
-        for p in sorted(
-            user_dir.glob("*.jsonl"),
-            key=lambda x: x.stat().st_mtime,
-            reverse=True,
-        ):
-            if p.name in processed or p.name in seen_fs:
-                continue
-            seen_fs.add(p.name)
-            mtime = datetime.fromtimestamp(p.stat().st_mtime).isoformat()
-            all_rows.append(
-                {
-                    "session_file": p.name,
-                    "session_id": p.stem,
-                    "started_at": mtime,
-                    "ended_at": None,
-                    "active_seconds": 0,
-                    "wall_seconds": 0,
-                    "user_messages": 0,
-                    "tool_calls": 0,
-                    "tool_errors": 0,
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "cache_read_tokens": 0,
-                    "cache_creation_tokens": 0,
-                    "tokens_total": 0,
-                    "primary_model": None,
-                    "processed": False,
-                }
-            )
+    # Unprocessed uploads, from the ONE scanner the Activity center's strip
+    # also reads (`usage_stats.pending_session_files`): aware-UTC mtimes, so
+    # the `days` window below places them on the same instant the processed
+    # row will carry once the usage processor indexes them.
+    for pending in usage_stats.pending_session_files(user_id, email_local, set(processed)):
+        all_rows.append(
+            {
+                "session_file": pending["session_file"],
+                "session_id": pending["session_id"],
+                "started_at": pending["started_at"].isoformat(),
+                "ended_at": None,
+                "active_seconds": 0,
+                "wall_seconds": 0,
+                "user_messages": 0,
+                "tool_calls": 0,
+                "tool_errors": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_creation_tokens": 0,
+                "tokens_total": 0,
+                "primary_model": None,
+                "processed": False,
+            }
+        )
 
     # --- Enrich with verification-pipeline status ---
     # State table keys rows by ``<dir>/<filename>`` (the pipeline runner's
@@ -193,6 +206,9 @@ def list_self_sessions(
         else:
             row["download_url"] = None
 
+    since = _since(days)
+    if since is not None:
+        all_rows = [r for r in all_rows if _on_or_after(r.get("started_at"), since)]
     all_rows.sort(
         key=lambda r: r.get("started_at") or "",
         reverse=True,
@@ -251,16 +267,18 @@ def get_tokens(
 ) -> dict:
     """Token breakdown for the Tokens tab.
 
-    Returns a daily series (last *days* days), by-model breakdown
-    (lifetime), top-10 biggest sessions (by total tokens, lifetime),
-    and the lifetime grand total. Single round-trip via three
-    sub-queries — each scans the same per-user partition of
+    Every block answers for the same window, the last *days* days: the
+    daily series, the by-model breakdown, the top-10 biggest sessions (by
+    total tokens) and the grand total. One period for the whole payload is
+    what lets the Activity center put a single 7 / 30 / 90-day picker over
+    all of it — a lifetime total under a period label contradicted the
+    chart beside it. Each read scans the same per-user partition of
     ``usage_session_summary`` (filtered on ``user_id``; no secondary
     index — see ``src/db.py::_v94_to_v95`` for why).
     """
     user_id: str = user["id"]
 
-    canonical = usage_stats.token_totals(user_id, None)
+    canonical = usage_stats.token_totals(user_id, days)
     totals = {
         key: canonical[key]
         for key in ("input", "output", "cache_read", "cache_creation", "total", "sessions", "cost_usd")
@@ -270,7 +288,7 @@ def get_tokens(
         "days": days,
         "daily": usage_stats.daily_token_series(user_id, days),
         "by_model": canonical["by_model"],
-        "top_sessions": usage_stats.top_token_sessions(user_id),
+        "top_sessions": usage_stats.top_token_sessions(user_id, since_days=days),
         "totals": totals,
     }
 
@@ -283,8 +301,9 @@ def get_tokens(
 @router.get("/queries")
 def list_self_queries(
     limit: int = Query(50, ge=1, le=200),
-    cursor_ts: Optional[datetime] = None,
-    cursor_id: Optional[str] = None,
+    cursor_ts: datetime | None = None,
+    cursor_id: str | None = None,
+    days: int | None = Query(None, ge=1, le=365, description="Only events in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -300,6 +319,7 @@ def list_self_queries(
     rows, next_cursor = audit_repo().query(
         user_id=user["id"],
         action_prefix="query.",
+        since=_since(days),
         cursor=cursor,
         limit=limit,
     )
@@ -314,30 +334,30 @@ def list_self_queries(
 @router.get("/sync")
 def list_self_sync_activity(
     limit: int = Query(50, ge=1, le=200),
-    cursor_ts: Optional[datetime] = None,
-    cursor_id: Optional[str] = None,
+    cursor_ts: datetime | None = None,
+    cursor_id: str | None = None,
+    days: int | None = Query(None, ge=1, le=365, description="Only events in the last N days"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """Audit-log rows where action is ``sync.*`` or ``manifest.*``
     for the caller, plus ``users.last_pull_at`` for the header card.
 
-    Two action prefixes are merged with a UNION-ish IN filter via
-    ``AuditRepository.query(action_in=[...])`` — but the repo helper
-    doesn't take both prefix and IN, so we call twice and merge.
-    Cheaper alternative is two SELECTs in the repo; for now we fetch
-    two pages and interleave because cursor merging across two
-    independent streams is fiddly without a unified ORDER. To keep
-    the code obvious, we use ``query_actions(...)`` and accept that
-    the cursor is single-stream (start over to page back; first page
-    is what matters for the dashboard).
+    One repository read, filtered server-side on the caller AND the action
+    set (``AuditRepository.query(user_id=…, action_in=[…])``), with the
+    same keyset cursor the queries endpoint uses. It used to pull the
+    newest N workspace-wide rows and filter to the caller in Python, so on
+    a busy instance a member's own syncs fell off the page before they
+    were even read (review of #2756).
     """
-    actions_seen = audit_repo().query_actions(
-        actions=_sync_action_list(),
+    cursor = (cursor_ts, cursor_id) if cursor_ts and cursor_id else None
+    rows, next_cursor = audit_repo().query(
+        user_id=user["id"],
+        action_in=_sync_action_list(),
+        since=_since(days),
+        cursor=cursor,
         limit=limit,
     )
-    # Filter to this user — query_actions doesn't take user_id.
-    user_rows = [r for r in actions_seen if r.get("user_id") == user["id"]]
 
     row = users_repo().get_by_id(user["id"])
     last_pull_at = row.get("last_pull_at") if row else None
@@ -346,12 +366,7 @@ def list_self_sync_activity(
         "last_pull_at": last_pull_at.isoformat()
         if last_pull_at and hasattr(last_pull_at, "isoformat")
         else last_pull_at,
-        "rows": [_audit_row_to_payload(r) for r in user_rows[:limit]],
-        # No next_cursor in this branch — fetched a single newest-window
-        # page. Pagination beyond the first page is rarely needed for
-        # personal sync history; the timeline tab in /admin/activity is
-        # the place for deeper dives.
-        "next_cursor": None,
+        **_audit_response(rows, next_cursor, limit),
     }
 
 
@@ -362,12 +377,15 @@ def _sync_action_list() -> list[str]:
     - ``sync.trigger`` — admin manually kicks a sync.
     - ``manifest.fetch`` — added in this PR; bumped on every
       ``GET /api/sync/manifest``.
+    - ``session.upload`` — ``agnes push`` delivering a session file; the
+      "pushed sessions" half of what the Workspace syncs view promises
+      (review of #2756).
 
     Listed explicitly (vs. a prefix LIKE) so accidental future
     ``sync.*`` actions (e.g. an admin-only ``sync.config_change``)
     don't leak into the analyst-facing view without review.
     """
-    return ["sync.trigger", "manifest.fetch"]
+    return ["sync.trigger", "manifest.fetch", "session.upload"]
 
 
 # ---------------------------------------------------------------------------

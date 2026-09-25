@@ -437,3 +437,87 @@ class UsersPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql)).mappings().all()
         return [dict(r) for r in rows]
+
+    # -----------------------------------------------------------------
+    # Artifact audience on a service account (wave 2, migration
+    # 0154_artifacts_live_data) — PG-only (A3 ratchet), like every other
+    # service-account method above. The DuckDB sibling raises the typed
+    # RequiresPostgresBackend, which app/main.py turns into a clean 501.
+    # -----------------------------------------------------------------
+
+    def set_artifact_audience(self, user_id: str, group_ids: Optional[List[str]]) -> None:
+        """Name the groups a service account may serve artifact data to.
+
+        ``None`` clears the authority outright (the account can no longer
+        back an artifact at all); an empty list is a real, narrower value
+        meaning "may serve no group" — kept distinguishable because an admin
+        parking an account is not the same act as revoking it, and the
+        audience check reads the two differently.
+        """
+        import json
+
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE users SET artifact_audience_group_ids = CAST(:g AS JSONB) WHERE id = :id"),
+                {"g": json.dumps(list(group_ids)) if group_ids is not None else None, "id": user_id},
+            )
+
+    def artifact_audience(self, user_id: str) -> Optional[List[str]]:
+        """The account's audience, or ``None`` when it may not back an
+        artifact (the default for every row, including every human).
+
+        A missing row also reads ``None`` rather than raising: the caller is
+        an authorization check, and "no such account" must land on the same
+        refusal as "this account has no audience", never on a different
+        branch that could be made to behave differently.
+        """
+        import json
+
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT artifact_audience_group_ids FROM users WHERE id = :id"),
+                {"id": user_id},
+            ).scalar()
+        if value is None:
+            return None
+        if isinstance(value, str):
+            value = json.loads(value)
+        return [str(g) for g in value]
+
+    def list_artifact_backing_accounts(self) -> List[Dict[str, Any]]:
+        """Every ACTIVE service account that may back an artifact, with its
+        audience — what the backing-account picker on the Data panel offers.
+
+        Filtered to ``kind='service'`` and a non-NULL audience on the server
+        side on purpose: the picker must not be able to offer an account the
+        audience rule would then refuse, and an inactive account cannot run
+        a query at all.
+        """
+        import json
+
+        from src.service_accounts import SERVICE_ACCOUNT_KIND
+
+        sql = """
+            SELECT id, email, name, artifact_audience_group_ids
+              FROM users
+             WHERE kind = :kind AND active
+               AND artifact_audience_group_ids IS NOT NULL
+               AND jsonb_array_length(artifact_audience_group_ids::jsonb) > 0
+             ORDER BY email
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), {"kind": SERVICE_ACCOUNT_KIND}).mappings().all()
+        out: List[Dict[str, Any]] = []
+        for row in rows:
+            audience = row["artifact_audience_group_ids"]
+            if isinstance(audience, str):
+                audience = json.loads(audience)
+            out.append(
+                {
+                    "id": row["id"],
+                    "email": row["email"],
+                    "name": row["name"],
+                    "artifact_audience_group_ids": [str(g) for g in (audience or [])],
+                }
+            )
+        return out

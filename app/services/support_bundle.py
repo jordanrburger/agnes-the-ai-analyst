@@ -3,8 +3,9 @@
 One structured, **redacted** snapshot of the instance an operator can attach
 to a support ticket: build fingerprint, schema/migration verdict, per-source
 sync rollup with a capped sample of failing tables, data-dir disk usage,
-process signals, retrieval mode, and secret *presence* (names and booleans
-only — never values; the redaction test pins this).
+process signals, retrieval mode, the outbound support-mirror's configuration
+state, and secret *presence* (names and booleans only — never values; the
+redaction test pins this).
 
 Unlike its sibling ``instance_doctor`` (the new-instance deployment gate,
 active checks with pass/fail verdicts), this module *collects state*: the
@@ -79,6 +80,15 @@ SECRET_ENV_NAMES = (
     "SLACK_APP_TOKEN",
     "SLACK_SIGNING_SECRET",
     "TELEGRAM_BOT_TOKEN",
+    # The support mirror's two credentials, in opposite directions:
+    # AGNES_SUPPORT_INTAKE_SECRET authenticates this instance TO the tracker,
+    # AGNES_SUPPORT_PUSH_SECRET authenticates the tracker to this instance.
+    # Presence alone is not the whole answer here — both have a length floor
+    # that makes a set-but-short value read as unset — so `support_mirror`
+    # below carries the shape. Together they distinguish "absent" from "set
+    # but refused", which a boolean cannot (#2666).
+    "AGNES_SUPPORT_INTAKE_SECRET",
+    "AGNES_SUPPORT_PUSH_SECRET",
 )
 
 
@@ -156,6 +166,7 @@ def _collect_sync() -> dict:
     "has it ever landed") and collapsing them would lose one.
     """
     from src.repositories import sync_state_repo, table_registry_repo
+    from src.sync_state_key import sync_state_row_for_registry_row
 
     states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
     now = datetime.now(timezone.utc)
@@ -177,18 +188,23 @@ def _collect_sync() -> dict:
         )
         agg["tables"] += 1
 
-        # Keyed on NAME, never id: `sync_state.table_id` is sourced from
-        # `_meta.table_name`, which equals `table_registry.name` — the same
-        # convention `app/api/sync.py`'s manifest builder and
-        # `app/api/admin.py`'s registry join document, and every writer obeys
-        # (`update_sync`/`set_error`/`set_skipped` are all called with a name).
-        # An id-keyed lookup has no legitimate hit target, and because nothing
-        # keeps the id and name namespaces disjoint — a PUT-rename leaves `id`
-        # fixed while `name` moves — it can return a truthy row belonging to a
-        # DIFFERENT table, reporting one source's failure against another. A
-        # support artifact that misattributes is worse than one that says
-        # nothing.
-        state = states.get(row.get("name", ""))
+        # A support artifact that misattributes is worse than one that says
+        # nothing, so this lookup is the strict one. It used to key on NAME
+        # alone: `sync_state.table_id` was sourced from `_meta.table_name`
+        # (== `table_registry.name`), and because nothing keeps the id and
+        # name namespaces disjoint, an id-keyed probe could return a truthy
+        # row belonging to a DIFFERENT table — reporting one source's failure
+        # against another. `tests/test_admin_doctor_support.py` pins that.
+        #
+        # #2606 gives a row the provenance to settle it, so the id side opens
+        # for a row that PROVES it is id-keyed — which is what a post-B1
+        # writer now stamps, and a table with `id != name` was otherwise
+        # reported "never synced" in every bundle. An unstamped row (legacy,
+        # or any row on the DuckDB app-state backend) is still refused from
+        # the id side: `accept_unknown_by_id=False` keeps exactly the old
+        # behaviour for exactly the rows the old behaviour was protecting
+        # against.
+        state = sync_state_row_for_registry_row(row, states, accept_unknown_by_id=False)
         if not state:
             agg["never_synced"] += 1
             continue
@@ -274,9 +290,103 @@ def _collect_process() -> dict:
     }
 
 
+def _vault_backed_secret_keys() -> dict[str, str]:
+    """Secret name -> its ``system_secrets`` row, for the readers that
+    resolve env > vault: the Slack tokens, the datasource credentials and the
+    support secrets. Every other name here is read from the environment only,
+    so a vault row of that name is nothing its reader would use."""
+    from app import support_config
+    from app.datasource_secrets import DATA_SOURCE_SECRET_NAMES
+    from services.slack_bot.secrets import SLACK_SECRET_NAMES
+
+    keys = {name: name for name in (*SLACK_SECRET_NAMES, *DATA_SOURCE_SECRET_NAMES)}
+    keys.update(support_config.VAULT_KEYS)
+    return keys
+
+
 def _collect_secrets() -> dict:
     # Presence booleans ONLY. Never values, never lengths, never prefixes.
-    return {name: bool(os.environ.get(name)) for name in SECRET_ENV_NAMES}
+    # Environment OR a `system_secrets` vault row, but the vault only for the
+    # names whose reader falls back to it (_vault_backed_secret_keys): reading
+    # the environment alone would call a vault-held Slack or support secret
+    # absent on an instance that is using it, and asking the vault about an
+    # env-only name (SMTP_PASSWORD) would call a row nobody reads present.
+    # Presence is a row that DECRYPTS (`get`, not `has`): after an
+    # AGNES_VAULT_KEY change the row still exists but its reader gets None.
+    # An unreadable vault answers "absent".
+    try:
+        vault_keys = _vault_backed_secret_keys()
+        from src.repositories import system_secrets_repo
+
+        vault_get = system_secrets_repo().get
+    except Exception:  # noqa: BLE001 - an unreadable vault reports env presence only
+        vault_keys = {}
+
+    def present(name: str) -> bool:
+        if os.environ.get(name):
+            return True
+        key = vault_keys.get(name)
+        if key is None:
+            return False
+        try:
+            return bool((vault_get(key) or "").strip())
+        except Exception:  # noqa: BLE001 - presence is best-effort, never a crash
+            return False
+
+    return {name: present(name) for name in SECRET_ENV_NAMES}
+
+
+def _collect_support_mirror() -> dict:
+    """Whether issue reports leave this instance, and what stops them if not.
+
+    The gap the bundle could not previously show (#2666): on an instance
+    that accepted reports and mirrored none of them, every section here was
+    green and none of them was about the mirror. ``secrets`` alone cannot
+    answer it either — it reads ``os.environ`` only, so it misses the values
+    that live under ``support:`` in ``instance.yaml``, and its booleans call
+    a secret under ``support_config.MIN_SECRET_LENGTH`` present when the
+    sender treats it as unset. ``secret_sources`` says where each of the two
+    secrets resolves from (``env``, ``vault`` or ``unset``), which is the
+    first thing to ask when one environment value would shadow a vault one.
+
+    **Names and reasons, never values** — the same posture as every other
+    section. ``outbound_gap`` is a list of ``(variable, why)``; the ``why``
+    is a fixed sentence written here in this repository, not anything read
+    off the instance, so nothing an operator configured can travel in it.
+    Paired with the ``secrets`` booleans, a reader can tell the two states
+    apart that matter most: absent (``secrets`` false, named in the gap)
+    from set-but-refused (``secrets`` true, still named in the gap).
+
+    **The verdict rides in ``status``**, not in a field beside it, because
+    that is this bundle's contract: ``_collect_retrieval`` puts its degraded
+    mode there too, and a consumer that scans section statuses for a non-ok
+    — the obvious way to write a health rollup — would otherwise read a
+    fully green bundle on exactly the half-configured instance this section
+    exists for (#898's "degradations are loud").
+
+    It is the same ``support_config.outbound_status()`` the new-instance
+    doctor's ``support-mirror`` check grades on, so a bundle and a deploy
+    gate looking at one instance cannot disagree — and ``agnes doctor``,
+    which renders this on somebody's laptop with no access to the
+    configuration, has nothing left to re-grade.
+
+    ``outbound_status`` never returns ``error``, deliberately, so a reader
+    can still tell a verdict here from ``_isolated``'s crash row, which
+    always does.
+
+    The inbound half is reported separately because it is a separate
+    decision — an instance may legitimately receive changes and send
+    nothing (``support_config.configured``).
+    """
+    from app import support_config
+
+    gap = support_config.outbound_gap()
+    return {
+        "status": support_config.outbound_status(gap),
+        "outbound_gap": [{"variable": name, "why": why} for name, why in gap],
+        "inbound_configured": support_config.configured(),
+        "secret_sources": {name: support_config.secret_status(name)[0] for name in support_config.SECRET_NAMES},
+    }
 
 
 def _isolated(name: str, fn: Callable[[], dict]) -> dict:
@@ -302,5 +412,6 @@ def build_support_bundle() -> dict:
         "sync": _isolated("sync", _collect_sync),
         "disk": _isolated("disk", _collect_disk),
         "process": _isolated("process", _collect_process),
+        "support_mirror": _isolated("support_mirror", _collect_support_mirror),
         "secrets": _isolated("secrets", _collect_secrets),
     }

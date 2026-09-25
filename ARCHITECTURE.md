@@ -145,7 +145,7 @@ Unified web server for UI + REST API.
 | `app/main.py` | FastAPI app setup, router registration, startup hooks |
 | `app/api/` | REST API endpoints (sync, data, catalog, admin, auth, query, memory, etc.) |
 | `app/auth/` | Authentication — router, dependencies, PAT resolver, group sync |
-| `app/auth/providers/` | Auth providers: Google OAuth, email magic link, password |
+| `app/auth/providers/` | Auth providers: Google OAuth, Microsoft Entra ID, Keboola, generic SSO, email magic link, password |
 | `app/web/` | HTML dashboard routes + Jinja2 templates |
 | `app/resource_types.py` | `ResourceType` StrEnum + `RESOURCE_TYPES` registry for RBAC |
 
@@ -158,7 +158,7 @@ Each connector produces an `extract.duckdb` following a standard contract.
 | `connectors/keboola/` | Batch pull | DuckDB Keboola extension → parquet files |
 | `connectors/bigquery/` | Remote attach | DuckDB BQ extension → views to BigQuery |
 | `connectors/jira/` | Real-time push | Webhooks → incremental parquet updates |
-| `connectors/llm/` | LLM routing | OpenAI-compatible API client |
+| `connectors/llm/` | LLM routing | Provider-agnostic structured-extraction client (Anthropic native, OpenAI-compatible, Vertex) |
 
 #### extract.duckdb Contract
 
@@ -175,10 +175,10 @@ The `_meta` table (required):
 CREATE TABLE _meta (
     table_name   VARCHAR,
     description  VARCHAR,
-    rows         INTEGER,
-    size_bytes   INTEGER,
+    rows         BIGINT,
+    size_bytes   BIGINT,
     extracted_at TIMESTAMP,
-    query_mode   VARCHAR   -- 'local' or 'remote'
+    query_mode   VARCHAR   -- 'local' | 'remote' | 'materialized'
 );
 ```
 
@@ -196,7 +196,7 @@ The SyncOrchestrator scans `/data/extracts/*/extract.duckdb`, ATTACHes each into
 
 ### 4. CLI (`cli/`)
 
-Command-line tool `da` for sync, query, and admin operations.
+Command-line tool `agnes` for sync, query, and admin operations.
 
 | Command | Role |
 |---------|------|
@@ -236,6 +236,12 @@ Self-contained services with own `__main__.py`, run via Docker Compose profiles.
 | `services/telegram_bot/` | Telegram notification bot + dispatch (opt-in, `--profile full`) |
 | `services/corporate_memory/` | AI knowledge aggregation from analyst sessions |
 | `services/session_collector/` | Claude Code session metadata collector |
+| `services/session_pipeline/`, `services/session_processors/` | Session ingestion pipeline + per-corpus processors (facets, …) |
+| `services/slack_bot/` | Slack chat surface (Socket Mode client, imported in-process by `app/main.py`) |
+| `services/teams_bot/` | Microsoft Teams Bot Framework signature verification only — no Teams route wired yet |
+| `services/apps_runner/` | Hosted data-apps sidecar (the only process holding the Docker socket; `--profile apps`) |
+| `services/egress_proxy/` | Sandbox egress allowlist proxy |
+| `services/verification_detector/`, `services/kai_engine_stub/` | Verification-request detector; local stub of the chat engine for dev |
 
 ### 7. Configuration (`config/`)
 
@@ -247,13 +253,29 @@ Self-contained services with own `__main__.py`, run via Docker Compose profiles.
 
 Table definitions are stored in DuckDB `table_registry` table (not in config files).
 
+### 8. Artifacts (`src/artifacts/`, `app/api/artifacts*.py`)
+
+Self-contained HTML/Markdown documents published at a stable link on a
+dedicated host (`artifacts.host`), with versions, proposals and review,
+inline comments, guests, passwords and versioned design systems — off by
+default, PG-only. Metadata lives in Postgres; blobs in an S3-compatible
+bucket reached through the same `ObjectStore` protocol the distribution
+mirror uses, under a separate `artifacts.object_store` config. Two hosts,
+one process: `app/api/artifacts.py` answers the main-origin REST API, and
+`app/api/artifacts_reader.py` answers `/p/{share_id}` on the dedicated
+host under an enforced sandboxed CSP with no access to the main-origin
+session cookie by construction. `app/worker/kinds.py` runs the three GC job
+kinds (blob-delete outbox, reserved-upload expiry, bucket reconcile).
+See [`docs/artifacts.md`](docs/artifacts.md) and
+[`docs/superpowers/specs/2026-09-15-publications-design.md`](docs/superpowers/specs/2026-09-15-publications-design.md).
+
 ## Config Loading Chain
 
 ```
 config/instance.yaml
     |  (loaded by config/loader.py)
     |  (${ENV_VAR} references resolved from .env / environment)
-    |  (required fields validated: instance.name, auth.allowed_domain, server.host, server.hostname)
+    |  (recommended fields instance.name, auth.allowed_domain: a missing one is logged, never fatal)
     v
 app/instance_config.py
     |  (get_value() for safe nested access)
@@ -276,7 +298,7 @@ FastAPI app + templates
 
 ## Security Model
 
-- **Authentication**: Google OAuth, email magic link, password, PAT, desktop JWT
+- **Authentication**: Google OAuth, Microsoft Entra ID, Keboola, generic SSO, email magic link, password, PAT, desktop JWT
 - **Authorization**: Two-layer RBAC — Admin user-group (god mode) + resource-level grants
 - **Session cookies**: Signed via Starlette SessionMiddleware (secret from `SESSION_SECRET`)
 - **Bootstrap**: `SEED_ADMIN_EMAIL` env var seeds first admin at deploy time

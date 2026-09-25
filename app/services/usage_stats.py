@@ -41,7 +41,9 @@ must keep rendering.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+from datetime import datetime, timedelta, timezone, time
 from typing import Any, Dict, List, Optional
 
 from src.llm_pricing import cost_usd
@@ -146,6 +148,20 @@ def sessions_for_user(user_id: str) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
+def period_start(period_days: int) -> datetime:
+    """The UTC instant a ``period_days`` window opens: 00:00 on the first of
+    the ``period_days`` calendar days that end today. THE window boundary for
+    every ``since_days`` read in this module and for every panel on
+    ``/me/activity`` — the strip, its chart, the audit reads, the leaderboard,
+    the detail views' ``?days=`` and the token totals/series/top sessions —
+    so one ``days`` value describes one span everywhere (Devin Review on
+    #2756: a rolling ``now - days`` cutoff here beside a midnight boundary
+    there let a first-day session be charted but not priced)."""
+    today = datetime.now(timezone.utc).date()
+    first_day = today - timedelta(days=max(period_days, 1) - 1)
+    return datetime.combine(first_day, time.min, tzinfo=timezone.utc)
+
+
 def _summary_by_model(user_id: str, since_days: Optional[int]) -> tuple[List[Dict[str, Any]], Dict[str, int]]:
     """Per-``primary_model`` token sums for one user, and their total.
 
@@ -173,7 +189,7 @@ def _summary_by_model(user_id: str, since_days: Optional[int]) -> tuple[List[Dic
                 "grain": "session",
             }
     else:
-        cutoff = datetime.now(timezone.utc) - timedelta(days=since_days)
+        cutoff = period_start(since_days)
         for row in repo.list_sessions_for_user_self(user_id):
             started = _as_utc(row.get("started_at"))
             # A session that cannot be placed in time cannot be placed in a
@@ -203,7 +219,9 @@ def _turns_by_model(
     """Per-model token sums from ``usage_turns``, or ``None`` when the backend
     has no such table (DuckDB app-state, frozen under A3)."""
     try:
-        result = usage_turns_repo().totals_for_user(user_id, since_days)
+        result = usage_turns_repo().totals_for_user(
+            user_id, since_days, since=None if since_days is None else period_start(since_days)
+        )
     except RequiresPostgresBackend:
         return None
     except Exception:  # pragma: no cover - telemetry must never break a read
@@ -240,7 +258,7 @@ def _session_totals(user_id: str, since_days: Optional[int]) -> Dict[str, Any]:
         return totals_out
     totals = _zero()
     sessions = 0
-    for day in repo.tokens_daily_series(user_id, since_days):
+    for day in repo.tokens_daily_series(user_id, since_days, since=period_start(since_days)):
         _add(totals, _tokens(day))
         sessions += int(day.get("sessions") or 0)
     out: Dict[str, Any] = dict(totals)
@@ -285,6 +303,15 @@ def token_totals(user_id: Optional[str], since_days: Optional[int] = None) -> Di
                 "tokens_source": "unavailable",
             }
         rows, totals = turns
+        # NOT reconciled against the summaries, and that is a known gap rather
+        # than an oversight: this branch can only read `usage_turns`, and the
+        # two aggregates define a window DIFFERENTLY — summaries by a session's
+        # `started_at`, the ledger by each turn's `occurred_at`. A session that
+        # began before the window and took a turn inside it makes them differ
+        # legitimately, so equality is not a completeness test (Devin Review on
+        # #2375). A sound check needs an instance-wide per-category aggregate
+        # with turn-time semantics; that is a new repository read and belongs
+        # with the rest of that work in the follow-up.
         return _assemble(rows, totals, sessions=0, source="turns")
 
     totals = _session_totals(user_id, since_days)
@@ -332,18 +359,191 @@ def _assemble(rows: List[Dict[str, Any]], totals: Dict[str, int], *, sessions: i
 
 
 def daily_token_series(user_id: str, days: int) -> List[Dict[str, Any]]:
-    """Per-day token totals for the caller's chart."""
-    return usage_repo().tokens_daily_series(user_id, days)
+    """Per-day token totals for the caller's chart, over the same
+    calendar-day window (``period_start``) as every other ``days`` read."""
+    return usage_repo().tokens_daily_series(user_id, days, since=period_start(days))
 
 
-def top_token_sessions(user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
+def session_upload_dirs(user_id: str, email_local: str) -> List[Path]:
+    """Both ingestion layouts (#640): the legacy collector writes under the
+    email LOCAL-PART, the upload API under ``users.id``. ``SESSION_DATA_DIR``
+    / ``AGNES_SESSION_DATA_DIR`` override the base, whose default matches the
+    upload API's write location."""
+    base = Path(os.environ.get("SESSION_DATA_DIR") or os.environ.get("AGNES_SESSION_DATA_DIR") or "/data/user_sessions")
+    return [base / name for name in dict.fromkeys([email_local, user_id]) if name]
+
+
+def pending_session_files(user_id: str, email_local: str, processed_basenames: set) -> List[Dict[str, Any]]:
+    """Uploaded ``.jsonl`` sessions the usage processor has not indexed yet,
+    newest first, deduplicated by basename against ``processed_basenames``
+    (the ``session_file`` basenames already in ``usage_session_summary``).
+
+    ``started_at`` is the file's mtime as an AWARE UTC datetime — a naive
+    local-time value, read back as UTC by a period filter, shifted the
+    instant by the server's offset and let a pending session land in the
+    wrong period (review of #2756). This is the one scanner both the
+    self-service Sessions view and the Activity center's strip use, so they
+    cannot disagree on what is pending.
+    """
+    seen: set = set()
+    out: List[Dict[str, Any]] = []
+    for user_dir in session_upload_dirs(user_id, email_local):
+        if not user_dir.is_dir():
+            continue
+        for p in sorted(user_dir.glob("*.jsonl"), key=lambda x: x.stat().st_mtime, reverse=True):
+            if p.name in processed_basenames or p.name in seen:
+                continue
+            seen.add(p.name)
+            out.append(
+                {
+                    "session_file": p.name,
+                    "session_id": p.stem,
+                    "started_at": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc),
+                }
+            )
+    return out
+
+
+def top_token_sessions(user_id: str, limit: int = 10, since_days: Optional[int] = None) -> List[Dict[str, Any]]:
     """The caller's heaviest sessions, priced. Cost here is per SESSION, so it
     uses the summary's ``primary_model`` — a single session's turns are not
-    broken out on this surface."""
-    rows = usage_repo().tokens_top_sessions(user_id, limit)
+    broken out on this surface. ``since_days`` narrows to the same rolling
+    window ``token_totals`` and ``daily_token_series`` use; ``None`` is all
+    time."""
+    since = None if since_days is None else period_start(since_days)
+    rows = usage_repo().tokens_top_sessions(user_id, limit, since=since)
     out: List[Dict[str, Any]] = []
     for row in rows:
         out.append({**row, "cost_usd": price(row.get("primary_model"), _tokens(row))})
+    return out
+
+
+def _group_by_user_and_model(rows: List[Dict[str, Any]]) -> Dict[str, Dict[Any, Dict[str, int]]]:
+    """``{user_id: {model: <the four counts>}}`` from either row shape.
+
+    Both bulk reads already GROUP BY ``(user, model)``, so this fold is a
+    re-key rather than an aggregation — but it must still sum, because a row
+    with no ``user_id`` is dropped and nothing guarantees a backend will not
+    one day split a group (a NULL model spelled two ways, say). Summing costs
+    nothing and cannot be wrong.
+    """
+    out: Dict[str, Dict[Any, Dict[str, int]]] = {}
+    for row in rows:
+        uid = row.get("user_id")
+        if not uid:
+            continue
+        bucket = out.setdefault(uid, {})
+        _add(bucket.setdefault(row.get("model"), _zero()), _tokens(row))
+    return out
+
+
+def _turn_groups_for_users(user_ids: List[str], since: datetime) -> Optional[Dict[str, Dict[Any, Dict[str, int]]]]:
+    """The ``usage_turns`` split for a page of users, or ``None`` when this
+    backend has no such table (DuckDB app-state, frozen under A3) or the read
+    failed. ``None`` means "no finer grain available", never "zero tokens"."""
+    try:
+        rows = usage_turns_repo().totals_by_model_for_users(since, user_ids)
+    except RequiresPostgresBackend:
+        return None
+    except Exception:  # pragma: no cover - telemetry must never break a read
+        logger.exception("bulk usage_turns read failed; pricing from session summaries")
+        return None
+    return _group_by_user_and_model(rows)
+
+
+def _reconciles(candidate: Dict[Any, Dict[str, int]], against: Dict[Any, Dict[str, int]]) -> bool:
+    """Whether ``candidate``'s four token sums equal ``against``'s.
+
+    The same test :func:`token_totals` applies before it trusts the turn
+    split, deliberately the same and not merely similar: the leaderboard row
+    and the per-user drill-down are the same user in the same window, so the
+    two must make the same decision or they report different money.
+
+    **This test is known to be unsound, and it is unsound on ``main`` in
+    exactly the same way.** The two aggregates select different POPULATIONS,
+    not just different rows: the summaries window on a session's
+    ``started_at``, the ledger on each turn's ``occurred_at``. Equal totals
+    therefore do not prove the turn rows belong to the summary sessions — a
+    windowed session whose turns were never backfilled can be balanced by an
+    unrelated older session's turn that landed inside the window, and the
+    split then priced is the wrong session's (Devin Review on #2520). The
+    sound version joins turns to ``usage_session_summary`` and applies the
+    summary's own predicates; the join key is a BASENAME comparison, because a
+    chat session's summary is keyed ``<user_id>/chat-<id>.jsonl`` while its
+    live turns are keyed ``chat-<id>.jsonl`` (the workaround is already in
+    ``services/session_processors/usage.py``, and its comment is the correct
+    one of the two the codebase carries).
+
+    That fix belongs in its own change because it has to move
+    :func:`token_totals` at the same time — fixing only this side would make
+    the leaderboard and the drill-down disagree, which is the defect this
+    function exists to avoid. Reproducing the flaw here is therefore the
+    conservative choice: this PR changes how many queries the page costs, not
+    what it says.
+    """
+    for key in TOKEN_KEYS:
+        if sum(g[key] for g in candidate.values()) != sum(g[key] for g in against.values()):
+            return False
+    return True
+
+
+def costs_for_users(user_ids: List[str], since: datetime) -> Dict[str, float]:
+    """USD per user for a whole page of users, in ONE read per grain.
+
+    The leaderboard used to call :func:`cost_usd_for_user` per row, and each
+    of those did three reads — one of them a Python fold over that user's
+    ENTIRE session list, because the windowed by-model split had no repository
+    aggregate. At ``limit=100`` that was hundreds of sequential queries and a
+    hundred unpaginated history reads for one page (Devin Review on #2375).
+
+    Priced the same way :func:`token_totals` prices, and that means the same
+    GRAIN as well as the same arithmetic — per ``(user, model)`` group,
+    summed, never by pricing a lump total, because prices differ per model and
+    a column has to add up to the figure above it. Where the ``usage_turns``
+    ledger accounts for exactly the tokens the summaries report for a user,
+    that user is priced from the finer turn split; otherwise from the session
+    summaries, whose one ``primary_model`` prices a two-model session at one
+    of them. Per user, not per page: one user's ledger reconciling says
+    nothing about the next one's.
+
+    Getting that grain wrong is not a rounding difference. The leaderboard row
+    and the per-user drill-down are the same user in the same window, and
+    ``test_adoption_leaderboard_prices_the_user_like_the_drill_down`` asserts
+    they agree — an assertion that was trivially true while both called
+    :func:`cost_usd_for_user` and would have started failing, on a Postgres
+    instance with a multi-model session, the moment this function priced from
+    the summaries alone.
+
+    Two reads, not one, and only on Postgres: ``usage_turns`` is PG-only, so a
+    DuckDB instance issues exactly the single summary read it did before and
+    keeps the summary grain it has always had.
+
+    Never raises: a dashboard must not 500 because pricing or telemetry is
+    unavailable. A user with no priceable rows is simply absent from the
+    result, which the caller renders as "unknown" rather than as zero.
+    """
+    if not user_ids:
+        return {}
+    try:
+        summary_rows = usage_repo().tokens_by_model_for_users(since, list(user_ids))
+    except Exception:  # pragma: no cover - defensive
+        logger.exception("bulk cost computation failed for %d users", len(user_ids))
+        return {}
+
+    summaries = _group_by_user_and_model(summary_rows)
+    turns = _turn_groups_for_users(list(user_ids), since)
+
+    out: Dict[str, float] = {}
+    for uid, summary_groups in summaries.items():
+        groups = summary_groups
+        if turns is not None:
+            turn_groups = turns.get(uid, {})
+            if _reconciles(turn_groups, summary_groups):
+                groups = turn_groups
+        out[uid] = round(
+            sum(price(model, tokens) for model, tokens in groups.items()),
+            _COST_PLACES,
+        )
     return out
 
 

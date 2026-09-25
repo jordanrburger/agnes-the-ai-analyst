@@ -5,7 +5,11 @@ See tests/test_chat_subprocess_provider.py for precedent.
 """
 
 import asyncio
+import dataclasses
 import json
+import logging
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,7 +17,7 @@ import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
-from app.chat.manager import ChatManager, SinkEntry
+from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
@@ -107,6 +111,153 @@ def test_create_session_web_does_not_archive_sessions_with_messages(
         _ = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ar = manager._repo.get_session(a.id)
         assert ar is not None and ar.archived is False
+
+    asyncio.run(_run())
+
+
+def test_create_session_web_spares_an_empty_session_that_is_open(manager: ChatManager):
+    """The GC collects ORPHANS, and an empty session somebody has open is not
+    one.
+
+    A second browser tab holds a session that has not been typed into yet;
+    the sweep archived it, the tab then filled it with real turns, and
+    nothing un-archives a row — so the conversation grew in the transcript
+    store while never appearing in its owner's history again. Everything the
+    manager can see as live is excluded now.
+    """
+
+    from datetime import datetime, timezone
+
+    from app.chat.manager import LiveSession
+
+    async def _run():
+        a = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        # What attaching does: the session joins the live registry. States
+        # NEW/ACTIVE/IDLE are "somebody is holding this" — the same predicate
+        # the concurrency cap counts.
+        manager._live[a.id] = LiveSession(
+            chat_id=a.id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+        )
+        b = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        ar = manager._repo.get_session(a.id)
+        br = manager._repo.get_session(b.id)
+        assert ar is not None and ar.archived is False, "a session someone has open was archived"
+        assert br is not None and br.archived is False
+
+    asyncio.run(_run())
+
+
+def test_create_session_web_still_collects_an_empty_session_nobody_holds(
+    manager: ChatManager,
+):
+    """The other half of the same rule: a DEAD live entry is a tab that is
+    gone, so its empty session is exactly the orphan this sweep was written
+    for — the fix must not turn the GC off."""
+
+    from datetime import datetime, timezone
+
+    from app.chat.manager import LiveSession
+
+    async def _run():
+        a = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._live[a.id] = LiveSession(
+            chat_id=a.id,
+            user_email="u@x",
+            state=SessionState.DEAD,
+            handle=None,
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+        )
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        ar = manager._repo.get_session(a.id)
+        assert ar is not None and ar.archived is True
+
+    asyncio.run(_run())
+
+
+def test_create_session_enforces_the_cap_an_admin_just_saved(manager: ChatManager, tmp_path, monkeypatch):
+    """The cap is resolved per create, so raising it in /admin/server-config
+    hands out the next slot without a restart — restarting to apply a limit
+    would kill every conversation currently running, which is the opposite of
+    what the operator is trying to do.
+
+    The manager's own config still says 2 throughout: what changes is the
+    overlay file the panel writes.
+    """
+    import app.instance_config as ic
+    from app.chat.manager import ConcurrencyCapHit, LiveSession
+    from app.chat.types import SessionState
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+
+    def _hold(chat_id: str) -> None:
+        """Make `chat_id` count against the cap, the way an attach does."""
+        from datetime import datetime, timezone
+
+        manager._live[chat_id] = LiveSession(
+            chat_id=chat_id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+        )
+
+    async def _run():
+        (state / "instance.yaml").write_text("instance:\n  name: test\n")
+        ic.reset_cache()
+        # Nothing saved → the cap this process booted with (2) is in force.
+        _hold((await manager.create_session(user_email="u@x", surface=Surface.WEB)).id)
+        _hold((await manager.create_session(user_email="u@x", surface=Surface.WEB)).id)
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        # The admin raises it. No restart, no new ChatManager.
+        (state / "instance.yaml").write_text("chat:\n  concurrency_per_user: 3\n")
+        ic.reset_cache()
+        third = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold(third.id)
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    try:
+        asyncio.run(_run())
+    finally:
+        ic.reset_cache()
+
+
+def test_create_session_skips_the_gc_when_it_cannot_see_other_gateways(manager: ChatManager, monkeypatch):
+    """The sweep fails CLOSED.
+
+    The cap fails open on a coordination outage — refusing to start a
+    conversation because a lease store is down is the worse error. This sweep
+    cannot: an incomplete "what is live" answer is a list of rows to ARCHIVE,
+    and the row it cannot see is a conversation somebody is holding on another
+    gateway. Some `Untitled chat` rows until the next create is the cheaper
+    failure (Devin review on this PR).
+    """
+    import app.chat.manager as manager_mod
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("coordination is down")
+
+    monkeypatch.setattr(manager_mod, "foreign_lease_session_ids", _boom)
+
+    async def _run():
+        abandoned = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        row = manager._repo.get_session(abandoned.id)
+        assert row is not None and row.archived is False, "the sweep ran on a partial view of what is live"
 
     asyncio.run(_run())
 
@@ -418,14 +569,24 @@ def test_crash_respawns_with_notice(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path):
-    """Per-user sliding-window rate limit: more than rate_messages_per_hour
-    messages within the last hour from one user gets refused.
+def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatch):
+    """Per-user message-rate cap: more than rate_messages_per_hour messages
+    from one sender inside one window gets refused.
+
+    The window key is pinned for the duration of the test. The limiter buckets
+    by UTC hour (`ChatManager._msg_window_key`), so a run that happens to
+    straddle an hour boundary put the 4th message in a FRESH bucket, counted
+    it as 1, and refused nothing — the assertion below then failed with "DID
+    NOT RAISE" for a reason that had nothing to do with the code under test.
+    That is a real property of a fixed-window limiter and is documented on
+    `_msg_window_key`; it is simply not what this test is about.
     """
     from datetime import datetime, timezone
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
+
+    monkeypatch.setattr(ChatManager, "_msg_window_key", staticmethod(lambda sender: f"chat-msgs:{sender}:test-window"))
 
     conn = duckdb.connect(":memory:")
     _ensure_schema(conn)
@@ -468,6 +629,67 @@ def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path):
             await mgr.send_user_message(s.id, "msg3")
         kinds = [c.args[0].get("kind") for c in ws.send_json.call_args_list]
         assert "rate_limit" in kinds
+
+    asyncio.run(_run())
+
+
+def test_send_user_message_restores_a_session_that_was_archived_under_it(tmp_path):
+    """A conversation that receives a question belongs in its owner's history.
+
+    The empty-session GC decides "no messages" for one instant and can lose
+    the race with the message about to arrive; the row is then archived AND
+    has turns, which is in no list and which nothing ever puts back. So the
+    user-message path un-archives it — the self-heal for a race that would
+    otherwise cost the conversation.
+    """
+    from datetime import datetime, timezone
+
+    from app.chat.manager import LiveSession
+    from app.chat.types import SessionState
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+    workdir_mgr = _make_workdir_mgr(tmp_path, repo)
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    mgr = ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(
+            enabled=True,
+            concurrency_per_user=5,
+            daily_anthropic_spend_usd=10**6,
+            max_session_tokens=10**9,
+        ),
+    )
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = MagicMock()
+        ws.send_json = AsyncMock()
+        mgr._live[s.id] = LiveSession(
+            chat_id=s.id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=FakeHandle(),
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+            sinks=[SinkEntry(participant_email="u@x", sink=ws)],
+        )
+        # What losing the race looks like: the row is archived while the tab
+        # holding it is still very much alive.
+        repo.archive_session(s.id)
+        assert repo.get_session(s.id).archived is True
+
+        await mgr.send_user_message(s.id, "still here?")
+
+        restored = repo.get_session(s.id)
+        assert restored.archived is False, "an archived session that got a turn stayed hidden"
+        assert restored.message_count >= 1
+        # And it is back where its owner looks for it.
+        assert s.id in {row.id for row in repo.list_sessions("u@x")}
 
     asyncio.run(_run())
 
@@ -984,6 +1206,26 @@ def _attach_fake_live_with_fake_handle(
     )
     mgr._live[chat_id] = live
     return live
+
+
+def _open_card(live, kind: str, request_id: str) -> None:
+    """Register `request_id` as a card this session published and has not
+    seen resolved — what `_consume_frames` does BEFORE it fans the request
+    frame out to the sinks.
+
+    The delivery methods refuse an id no runtime is holding
+    (`ChatManager._card_is_open`), so a test that answers a card must first
+    say the card exists; answering one that was never raised is the very
+    case that now returns `unknown_request`.
+    """
+    registry = live.pending_approvals if kind == "approval" else live.pending_questions
+    if not isinstance(registry, dict):  # a MagicMock stand-in for LiveSession
+        registry = {}
+        if kind == "approval":
+            live.pending_approvals = registry
+        else:
+            live.pending_questions = registry
+    registry[request_id] = {"type": f"{kind}_request", "request_id": request_id}
 
 
 def test_midturn_sink_gets_buffered_frames_replayed(manager: ChatManager):
@@ -2050,8 +2292,10 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
         # env carries the session identity AND the approval knobs for
         # providers whose resumed handle needs them (the kai-agent engine
         # re-mints its session JWT from the identity and keeps the approvals
-        # kill-switch sticky across pause/resume); the sandbox providers
-        # ignore env on resume.
+        # kill-switch sticky across pause/resume), plus whether the session is
+        # co-driven — that provider delivers the caller's chat uploads and a
+        # co-session has none, and `resume` has no session dir to read it off.
+        # The sandbox providers ignore env on resume.
         manager._provider.resume.assert_awaited_once_with(
             sandbox_id="sbx-restart",
             runner_pid=555,
@@ -2059,7 +2303,9 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
                 "AGNES_SESSION_ID": s.id,
                 "AGNES_USER_EMAIL": s.user_email,
                 "AGNES_APPROVAL_TIMEOUT_SECONDS": str(manager._config.approval_timeout_seconds),
+                "AGNES_QUESTION_TIMEOUT_SECONDS": str(manager._config.question_timeout_seconds),
                 "AGNES_APPROVALS": "on",
+                "AGNES_CO_SESSION": "",
             },
         )
         manager._provider.spawn.assert_not_awaited()
@@ -2246,13 +2492,15 @@ def test_spawn_stages_wheel_and_context_for_a_bind_mounting_provider(manager: Ch
 
 
 def test_agnes_server_url_resolution_chain(monkeypatch):
-    """SERVER_URL → AGNES_INTERNAL_URL → loopback; the same chain feeds both
-    the sandbox env (AGNES_SERVER) and the workspace seed (WorkdirManager)."""
+    """Public-first for a remote sandbox: SERVER_URL → AGNES_INTERNAL_URL →
+    loopback. The same chain feeds the sandbox env (AGNES_SERVER) and the
+    workspace seed (WorkdirManager), so the two can never drift."""
     from app.chat.manager import agnes_server_url
 
     monkeypatch.setenv("SERVER_URL", "https://agnes.example.com/")
     monkeypatch.setenv("AGNES_INTERNAL_URL", "http://10.0.0.5:8000")
     assert agnes_server_url() == "https://agnes.example.com"
+    assert agnes_server_url("kai-agent") == "https://agnes.example.com"
 
     monkeypatch.delenv("SERVER_URL", raising=False)
     assert agnes_server_url() == "http://10.0.0.5:8000"
@@ -2265,6 +2513,83 @@ def test_agnes_server_url_resolution_chain(monkeypatch):
     monkeypatch.setenv("SERVER_URL", "")
     monkeypatch.setenv("AGNES_INTERNAL_URL", "http://10.0.0.5:8000")
     assert agnes_server_url() == "http://10.0.0.5:8000"
+
+
+def test_docker_rails_prefer_the_container_reachable_url(monkeypatch):
+    """#2418: for provider=docker the order INVERTS — AGNES_INTERNAL_URL wins.
+
+    A domain instance derives SERVER_URL=https://<domain>, which a sandbox on
+    the internal no-route-out bridge can neither resolve nor reach; the
+    operator must not have to give up the public origin (OAuth redirects,
+    magic links, the MCP issuer all resolve from it) to make chat work.
+    """
+    from app.chat.manager import agnes_server_url
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000/")
+    assert agnes_server_url("docker") == "http://app:8000"
+    # ...while the remote-sandbox answer for the very same environment is
+    # still the public one. One environment, two correct answers.
+    assert agnes_server_url("kai-agent") == "https://agnes.example.com"
+
+    # Fall back to the public origin when no internal address is configured —
+    # an `open`-mode sandbox is on a routable bridge and that URL works.
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    assert agnes_server_url("docker") == "https://agnes.example.com"
+
+    # Empty is unset on this side of the fork too.
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "   ")
+    assert agnes_server_url("docker") == "https://agnes.example.com"
+
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    assert agnes_server_url("docker") == "http://127.0.0.1:8000"
+
+
+def test_rails_source_env_var_names_the_winner(monkeypatch):
+    """Diagnostics must name the variable that WON — naming the loser is how
+    an operator "fixes" a value nothing reads (Devin Review on #1148)."""
+    from app.chat.config import rails_source_env_var
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000")
+    assert rails_source_env_var("docker") == "AGNES_INTERNAL_URL"
+    assert rails_source_env_var("kai-agent") == "SERVER_URL"
+
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    assert rails_source_env_var("docker") == "SERVER_URL"
+
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    # Neither set: no source to name, which is what the boot gate keys its
+    # "set one of these" refusal on.
+    assert rails_source_env_var("docker") == ""
+    assert rails_source_env_var() == ""
+
+
+def test_spawn_agnes_server_prefers_internal_url_over_a_public_one(manager: ChatManager, tmp_path, monkeypatch):
+    """End to end on the env the sandbox actually receives: the docker
+    provider's AGNES_SERVER is the container-reachable address even when a
+    public SERVER_URL is set (the shape every domain instance has)."""
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000")
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+    captured = {}
+
+    async def fake_spawn(**kw):
+        captured.update(kw)
+        return FakeHandle()
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        await manager._spawn_runner(sess, tmp_path)
+
+    asyncio.run(_run())
+
+    assert captured["env"]["AGNES_SERVER"] == "http://app:8000"
 
 
 # ---------------------------------------------------------------------------
@@ -3527,6 +3852,91 @@ class TestRestoreContext:
 
         asyncio.run(_run())
 
+    def test_crash_respawn_redelivery_reuses_persisted_turn_id(self, manager: ChatManager, monkeypatch):
+        """#2365 review finding: the redelivered pending question must join
+        the SAME turn as the answer that follows it, exactly like every
+        other delivery path this PR touched (the direct send, the
+        role-split producer, the interrupted _partial_save). The stored
+        row's turn_id/id (set on Postgres, since both persist-before-deliver
+        paths mint one before the INSERT) must be threaded into
+        ``_deliver_local_user_message`` rather than letting it mint a brand
+        new one — otherwise the answer never pairs with the question it
+        answers."""
+        monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+        async def _run():
+            from app.chat.turn_context import read_turn
+
+            handles = [FakeHandle(), FakeHandle()]
+            spawn_calls = iter(handles)
+
+            async def fake_spawn(**kw):
+                return next(spawn_calls)
+
+            manager._provider.spawn = fake_spawn
+
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            ws = FakeWS()
+            attach_task = asyncio.create_task(manager.attach(s.id, ws))
+            await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+            stored = manager._repo.append_message(session_id=s.id, role="user", content="pending question?")
+            # The DuckDB backend above always drops turn_id on write (A3) --
+            # stand in for the Postgres row, which keeps it.
+            with_turn = dataclasses.replace(stored, turn_id="turn-abc-123")
+            monkeypatch.setattr(manager._repo, "list_recent_messages", lambda *a, **k: [with_turn])
+            handles[0].emit_eof()
+            handles[0].killed = True
+            await _wait_until(lambda: any(m.get("type") == "ready" for m in ws.sent))
+            await _wait_until(lambda: "pending question?" in _stdin_user_texts(handles[1]))
+
+            assert manager._live[s.id].turn_id == "turn-abc-123"
+            record = read_turn(s.id)
+            assert record is not None
+            assert record.message_id == stored.id
+
+            await manager.kill(s.id, reason="test_done")
+            handles[1].emit_eof()
+            await attach_task
+
+        asyncio.run(_run())
+
+    def test_crash_respawn_redelivery_mints_fresh_turn_id_when_stored_row_has_none(
+        self, manager: ChatManager, monkeypatch
+    ):
+        """A legacy row written before the turn_id column existed -- and
+        every row on the frozen DuckDB backend, which drops the column on
+        write (A3) -- has turn_id=None. Redelivery must fall back to
+        minting a fresh one exactly as it always has, never deliver with a
+        None turn id."""
+        monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+        async def _run():
+            handles = [FakeHandle(), FakeHandle()]
+            spawn_calls = iter(handles)
+
+            async def fake_spawn(**kw):
+                return next(spawn_calls)
+
+            manager._provider.spawn = fake_spawn
+
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            ws = FakeWS()
+            attach_task = asyncio.create_task(manager.attach(s.id, ws))
+            await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+            manager._repo.append_message(session_id=s.id, role="user", content="pending question?")
+            handles[0].emit_eof()
+            handles[0].killed = True
+            await _wait_until(lambda: any(m.get("type") == "ready" for m in ws.sent))
+            await _wait_until(lambda: "pending question?" in _stdin_user_texts(handles[1]))
+
+            assert manager._live[s.id].turn_id, "must still mint a fresh turn id"
+
+            await manager.kill(s.id, reason="test_done")
+            handles[1].emit_eof()
+            await attach_task
+
+        asyncio.run(_run())
+
 
 def test_shutdown_drains_inflight_turn_with_notice(tmp_path):
     """A session whose turn is IN FLIGHT at shutdown and is about to be
@@ -3590,7 +4000,13 @@ def test_shutdown_pause_path_suppresses_notice(tmp_path):
 
 def test_shutdown_pause_failure_falls_back_to_notice(tmp_path):
     """If the pause attempt fails, the session falls back to the kill path —
-    the in-flight turn IS lost there, so the drain notice must fire."""
+    the in-flight turn IS lost there, so the drain notice must fire.
+
+    Drives the REAL ``_pause_live`` with a provider whose ``pause()`` raises
+    (a sidecar that is already going down is the live case), not a stubbed
+    ``_pause_live``: the production implementation catches every pause
+    failure and kills the session ITSELF, which silently skipped the notice
+    — a stub that raises could never have shown that."""
 
     async def _run():
         mgr = _make_pause_manager(tmp_path, linger_seconds=999)
@@ -3601,10 +4017,10 @@ def test_shutdown_pause_failure_falls_back_to_notice(tmp_path):
         await _wait_until(lambda: s.id in mgr._live and mgr._live[s.id].handle is not None and mgr._live[s.id].sinks)
         mgr._live[s.id].turn_in_flight = True
 
-        async def _boom(live):
+        async def _boom(handle):
             raise RuntimeError("pause backend down")
 
-        mgr._pause_live = _boom
+        mgr._provider.pause = _boom
 
         await mgr.shutdown()
 
@@ -3644,6 +4060,322 @@ def test_shutdown_no_notice_when_idle(tmp_path):
             await attach_task
         except (asyncio.CancelledError, Exception):
             pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path, caplog):
+    """`budget_s` bounds the WHOLE drain, not each session.
+
+    Pausing/killing is a remote round-trip per session done one at a time, so
+    without a bound N slow sessions hold the lifespan open past the
+    container's stop_grace_period — earning a SIGKILL, which drains nothing.
+    One hung session must consume the budget and the drain must then return
+    rather than walk the rest (#2480)."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        sessions = []
+        attach_tasks = []
+        for _ in range(2):
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+            ws = FakeWS()
+            attach_tasks.append(asyncio.create_task(mgr.attach(s.id, ws)))
+            await _wait_until(lambda sid=s.id: _ws_seated(mgr, sid, ws))
+            sessions.append(s)
+
+        drained: list[str] = []
+        first = next(iter(mgr._live))
+
+        async def _slow_pause(live, **kwargs):
+            drained.append(live.chat_id)
+            if live.chat_id == first:
+                await asyncio.sleep(30)
+
+        mgr._pause_live = _slow_pause
+
+        started = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="app.chat.manager"):
+            await mgr.shutdown(budget_s=0.2)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 5.0, f"shutdown must honour the budget, took {elapsed:.1f}s"
+        assert drained == [first], f"the budget was spent on the first session; got {drained}"
+
+        # The warning is an operator's only signal here, so it must count the
+        # session that timed out MID-drain as undrained — it was cancelled,
+        # not finished — not just the ones never reached.
+        warning = next(r.getMessage() for r in caplog.records if "drain budget exhausted" in r.getMessage())
+        assert "2 live session(s) left undrained" in warning, warning
+        assert first in warning, warning
+
+        for t in attach_tasks:
+            t.cancel()
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):
+                pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_with_spent_budget_drains_nothing(tmp_path):
+    """A budget already exhausted by the drains ahead of this one (the shared
+    shutdown budget is first-come) must skip the drain outright, not start a
+    remote pause the lifespan has no time left for."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+
+        drained: list[str] = []
+
+        async def _record(live):
+            drained.append(live.chat_id)
+
+        mgr._pause_live = _record
+
+        await mgr.shutdown(budget_s=0.0)
+
+        assert drained == [], "a spent budget must not start a session drain"
+
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_stops_the_idle_reaper(tmp_path):
+    """The reaper pauses/kills sessions on its own tick. Left running across
+    the drain it mutates the sessions shutdown() is walking, and leaves a
+    pending task when the loop closes."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        mgr.start_idle_reaper()
+        reaper = mgr._idle_task
+        assert reaper is not None and not reaper.done()
+
+        await mgr.shutdown()
+
+        assert reaper.cancelled() or reaper.done(), "shutdown must stop the idle reaper"
+        assert mgr._idle_task is None
+
+    asyncio.run(_run())
+
+
+def test_shutdown_refuses_new_work_once_armed(tmp_path):
+    """Once the drain is armed, nothing may make a session live behind it.
+
+    The worker loop is cancelled AFTER the chat drain, so an `agent_response`
+    handler that already holds the manager is still running while the drain
+    walks `_live`; a session it created afterwards would keep its tasks and
+    sandbox past the lifespan's database close."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+
+        await mgr.shutdown()
+
+        with pytest.raises(ChatShuttingDown):
+            await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        with pytest.raises(ChatShuttingDown):
+            await mgr.attach("chat_whatever", FakeWS())
+        with pytest.raises(ChatShuttingDown):
+            await mgr.send_user_message("chat_whatever", "hello?")
+
+    asyncio.run(_run())
+
+
+def test_shutdown_resweeps_a_session_that_slipped_in(tmp_path):
+    """A caller already INSIDE create_session/attach when the gate went up
+    lands its session a moment after the first snapshot. The drain re-sweeps
+    `_live` instead of walking one snapshot, so that session is drained too
+    rather than left owning a sandbox past teardown."""
+
+    async def _run():
+        mgr = _make_kill_manager(tmp_path)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+
+        now = datetime.now(UTC)
+        latecomer = LiveSession(
+            chat_id="chat_latecomer",
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=now,
+            last_activity=now,
+        )
+        drained: list[str] = []
+        real_drain = mgr._drain_one_on_shutdown
+
+        async def _drain(live):
+            drained.append(live.chat_id)
+            if live.chat_id == s.id:
+                # The race: a session registered while the first sweep runs.
+                mgr._live["chat_latecomer"] = latecomer
+            await real_drain(live)
+
+        mgr._drain_one_on_shutdown = _drain
+
+        await mgr.shutdown()
+
+        assert "chat_latecomer" in drained, f"the re-sweep must reach it; got {drained}"
+
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_leaves_an_already_paused_session_alone(tmp_path):
+    """A PAUSED session under `on_detach: pause` is already parked exactly as
+    the drain would park it — sandbox paused, refs persisted, resumable by the
+    successor. Killing it would destroy the state a pause-mode restart exists
+    to preserve, and the linger task parks a session on every WS disconnect,
+    so on a busy instance that is most of them when a deploy lands."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        live = mgr._live[s.id]
+        sandbox_id = live.handle.sandbox_id
+
+        # Park it the way a WS disconnect's linger task does.
+        await mgr._pause_live(live)
+        assert live.state == SessionState.PAUSED
+
+        await mgr.shutdown()
+
+        assert live.state == SessionState.PAUSED, "an already-paused session must survive the drain"
+        assert sandbox_id not in mgr._provider.destroyed, "its sandbox must not be destroyed"
+        row = mgr._repo.get_session(s.id)
+        assert row.sandbox_id == sandbox_id, "the refs the successor resumes from must survive"
+
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_stops_the_inbound_consumer(tmp_path):
+    """`inbound_task` is deliberately not part of `live.tasks` — it outlives a
+    pause so a paused session still wakes for a cross-gateway message, and it
+    calls `_resume_live` directly, so neither gate sees it. Left running it
+    un-pauses a session the drain has just parked, seconds before the
+    databases close."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        inbound = mgr._live[s.id].inbound_task
+        assert inbound is not None and not inbound.done()
+
+        await mgr.shutdown()
+
+        assert inbound.done(), "the drain must stop the inbound consumer"
+
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_waits_for_an_activation_already_in_flight(tmp_path):
+    """attach()/send_user_message() hold the per-chat_id session lock across
+    their whole spawn tree, and `_spawn_live` registers into `_live` only once
+    the spawn RETURNS. A spawn that passed the gate a moment before it was
+    armed is therefore invisible to the sweep — and would register a live
+    sandbox while the lifespan is closing the databases."""
+
+    async def _run():
+        mgr = _make_kill_manager(tmp_path)
+        monkeypatch_workdir(mgr)
+
+        lock = mgr._get_session_lock("chat_spawning")
+        await lock.acquire()
+
+        now = datetime.now(UTC)
+        spawned = LiveSession(
+            chat_id="chat_spawning",
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=now,
+            last_activity=now,
+        )
+
+        async def _finish_spawn():
+            # The in-flight attach settles a beat after the drain starts.
+            await asyncio.sleep(0.05)
+            mgr._live["chat_spawning"] = spawned
+            lock.release()
+
+        drained: list[str] = []
+
+        async def _drain(live):
+            drained.append(live.chat_id)
+
+        mgr._drain_one_on_shutdown = _drain
+
+        finisher = asyncio.create_task(_finish_spawn())
+        await mgr.shutdown(budget_s=5.0)
+        await finisher
+
+        assert drained == ["chat_spawning"], f"the in-flight spawn must be drained; got {drained}"
+
+    asyncio.run(_run())
+
+
+def test_shutdown_does_not_wait_out_an_activation_it_cannot_afford(tmp_path):
+    """The in-flight wait spends only what the real drain left. A spawn that
+    never settles must not hold the lifespan open — the budget exists to keep
+    a graceful stop from becoming the SIGKILL that drains nothing."""
+
+    async def _run():
+        mgr = _make_kill_manager(tmp_path)
+        monkeypatch_workdir(mgr)
+
+        lock = mgr._get_session_lock("chat_wedged")
+        await lock.acquire()
+        try:
+            started = time.monotonic()
+            await mgr.shutdown(budget_s=0.2)
+            elapsed = time.monotonic() - started
+            assert elapsed < 5.0, f"a wedged spawn must not hold shutdown, took {elapsed:.1f}s"
+        finally:
+            lock.release()
 
     asyncio.run(_run())
 
@@ -3717,6 +4449,7 @@ def test_approval_decision_local_delivery(manager: ChatManager):
         live.handle = handle
         live._stdin_lock = asyncio.Lock()
         manager._live[s.id] = live
+        _open_card(live, "approval", "appr-1")
         with patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub:
             await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
         pub.assert_not_called()
@@ -3786,17 +4519,21 @@ def test_orphan_sweep_skips_sessions_this_process_serves(manager: ChatManager):
 
 def test_approval_decision_forwarded_to_remote_owner(manager: ChatManager):
     """No local runner but another gateway owns it → forward over the inbound
-    control stream (command='approval')."""
+    control stream (command='approval'), reporting `published`."""
 
     async def _run():
+        from app.chat.manager import DeliveryOutcome
+
         with (
             patch("app.chat.routing.owner_of", return_value="other-gateway"),
             patch("app.chat.routing.this_gateway_id", return_value="this-gateway"),
             patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub,
         ):
-            await manager.deliver_approval_decision("chat_remote", "appr-3", "allow", sender_email="u@x")
+            result = await manager.deliver_approval_decision("chat_remote", "appr-3", "allow", sender_email="u@x")
         pub.assert_awaited_once()
         assert pub.await_args.args[1] == "approval"
+        assert result.outcome is DeliveryOutcome.PUBLISHED
+        assert result.delivered is True
 
     asyncio.run(_run())
 
@@ -3808,11 +4545,14 @@ def test_approval_decision_publish_failure_does_not_escape(manager: ChatManager)
     escaping `InboundPublishFailed` would disconnect the window instead of
     losing just the answer. The gate's own timeout still resolves the
     pending request, so the turn finishes either way. Mirrors the
-    cross-gateway kill path, which already swallows this.
+    cross-gateway kill path, which already swallows this — and the caller
+    still learns the publish failed via `Delivery(FAILED)`.
     """
     from app.chat import inbound
 
     async def _run():
+        from app.chat.manager import DeliveryOutcome
+
         with (
             patch("app.chat.routing.owner_of", return_value="other-gateway"),
             patch("app.chat.routing.this_gateway_id", return_value="this-gateway"),
@@ -3822,7 +4562,9 @@ def test_approval_decision_publish_failure_does_not_escape(manager: ChatManager)
             ),
         ):
             # must not raise
-            await manager.deliver_approval_decision("chat_remote", "appr-9", "allow", sender_email="u@x")
+            result = await manager.deliver_approval_decision("chat_remote", "appr-9", "allow", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert result.delivered is False
 
     asyncio.run(_run())
 
@@ -3835,6 +4577,7 @@ def test_approval_decision_hardens_invalid_to_deny(manager: ChatManager):
         live.handle = handle
         live._stdin_lock = asyncio.Lock()
         manager._live[s.id] = live
+        _open_card(live, "approval", "appr-4")
         await manager.deliver_approval_decision(s.id, "appr-4", "bogus", sender_email="u@x")
         written = b"".join(handle._stdin_buf)
         assert b'"decision": "deny"' in written
@@ -3995,6 +4738,108 @@ def test_agent_api_one_shot_denies_approval_immediately(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_interactive_streaming_sink_keeps_an_api_session_attended(manager: ChatManager):
+    """An API-origin session whose caller opted in (`"interactive": true`)
+    seats a card-capable StreamingSink, so the request is NOT auto-denied —
+    the same derivation that lets a Slack session continued on the web
+    approve (spec Decision 2). Attendance is derived from the attached sinks,
+    never latched at spawn time."""
+
+    async def _run():
+        from app.chat.streaming_sink import StreamingSink
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", StreamingSink(supports_approvals=True), surface=Surface.API.value
+        )
+        await _pump_one_approval_request(manager, live)
+
+        assert _approval_decisions_written(live.handle) == [], "an interactive API turn must not be auto-denied"
+        pending = list(live.pending_approvals.values())
+        assert pending and pending[0]["attended"] is True
+
+    asyncio.run(_run())
+
+
+def test_a_card_raised_after_the_sink_overflowed_is_resolved_not_stranded(manager: ChatManager):
+    """Devin review, "Overflowed streams strand new cards": an interactive SSE
+    client that stops draining until the sink overflows can no longer receive
+    anything — `send_json` is a no-op from that point. The card raised
+    afterwards used to be stamped attended (the sink still claimed
+    `supports_approvals`), so the unattended resolution was skipped and the
+    runner waited out the card's full timeout — up to 30 minutes for a
+    question — for an answer that could never arrive.
+
+    Deterministic: the sink is overflowed by filling its own queue against its
+    own put timeout, not by waiting on a consumer."""
+
+    async def _run():
+        from app.chat.streaming_sink import StreamingSink
+
+        sink = StreamingSink(maxsize=1, put_timeout_s=0.05, supports_approvals=True)
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", sink, surface=Surface.API.value)
+
+        # The consumer has stopped draining: one frame fits, the next times
+        # out and marks the sink overflowed.
+        await sink.send_json({"type": "ready"})
+        await sink.send_json({"type": "token", "content": "nobody is reading"})
+        assert sink._overflowed is True
+
+        await _pump_one_approval_request(manager, live)
+
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"}
+        ], "a card published into an overflowed stream must be resolved, not left to time out"
+        pending = list(live.pending_approvals.values())
+        assert pending and pending[0]["attended"] is False
+
+    asyncio.run(_run())
+
+
+def test_non_interactive_streaming_sink_still_denies_immediately(manager: ChatManager):
+    """`interactive` omitted keeps today's behavior byte-for-byte: the sink is
+    push-only, so the API-origin fast deny fires."""
+
+    async def _run():
+        from app.chat.streaming_sink import StreamingSink
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", StreamingSink(), surface=Surface.API.value)
+        await _pump_one_approval_request(manager, live)
+
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"}
+        ]
+
+    asyncio.run(_run())
+
+
+def test_interactive_client_disconnect_with_a_pending_card_denies_as_unattended(manager: ChatManager):
+    """Disconnect policy, unchanged and documented (spec Decision 3): the sink
+    is pruned by detach_sink, _renotify_unattended_approvals re-derives
+    attendance, and an API-origin session resolves the card immediately as
+    `unattended`. No grace period is promised — the client can resend the
+    prompt."""
+
+    async def _run():
+        from app.chat.streaming_sink import StreamingSink
+
+        sink = StreamingSink(supports_approvals=True)
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", sink, surface=Surface.API.value)
+        await _pump_one_approval_request(manager, live)
+        assert _approval_decisions_written(live.handle) == []
+
+        await manager.detach_sink(s.id, sink)
+
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"}
+        ]
+
+    asyncio.run(_run())
+
+
 def test_web_session_with_no_attached_browser_still_waits(manager: ChatManager):
     """A web session whose browser is closed mid-turn keeps the request
     pending — the user reconnects and answers the replayed card. Only
@@ -4128,6 +4973,280 @@ def test_replaying_a_pending_card_re_derives_who_is_attending(manager: ChatManag
     asyncio.run(_run())
 
 
+def test_confirmation_required_nudges_slack_when_no_web_client_is_watching(manager: ChatManager, monkeypatch):
+    """The silent-stall bug: when the runner stops a turn at its per-turn
+    tool-call budget, `app/web/static/js/chat.js` renders a visible system
+    note — but that only reaches a LIVE web browser. A session whose only
+    sink is the Slack bridge (no `supports_approvals` sink attached) used to
+    get nothing at all: the turn just parked forever waiting on a "continue"
+    nobody knew to send. The confirmation_required frame must now post a
+    visible, actionable nudge to the originating Slack thread."""
+
+    async def _run():
+        from services.slack_bot import sink as sink_mod
+
+        posts: list[str] = []
+
+        async def fake_send(ch, ts, text):
+            posts.append(text)
+
+        monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+        slack = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1", chat_id="chat_1")
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", slack, surface=Surface.SLACK_DM.value)
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+        await _wait_until(lambda: bool(posts))
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+        assert posts, "the Slack-only session was told nothing when the turn stopped at its tool budget"
+        assert "continue" in posts[0].lower()
+        assert "50" in posts[0]
+
+    asyncio.run(_run())
+
+
+def test_confirmation_required_stays_quiet_when_a_web_client_is_watching(manager: ChatManager, monkeypatch):
+    """A live web browser already renders `chat.js`'s system note — nudging
+    the Slack thread too would be noise for someone actively watching."""
+
+    async def _run():
+        from services.slack_bot import sink as sink_mod
+
+        posts: list[str] = []
+
+        async def fake_send(ch, ts, text):
+            posts.append(text)
+
+        monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+        slack = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1", chat_id="chat_1")
+        web = FakeWS()
+        web.supports_approvals = True
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", slack, surface=Surface.SLACK_DM.value, extra_sinks=(web,)
+        )
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+        await _wait_until(lambda: any(f.get("type") == "confirmation_required" for f in web.sent))
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+        assert posts == [], "a live web client is already showing the note; the Slack nudge is redundant"
+
+    asyncio.run(_run())
+
+
+async def _pump_one_confirmation_required(mgr: ChatManager, live):
+    """Run the pump over a single confirmation_required frame and stop."""
+    pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+    live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+    await _wait_until(lambda: live.pending_confirmation is not None)
+    pump.cancel()
+    try:
+        await pump
+    except asyncio.CancelledError:
+        pass
+
+
+def test_a_dead_web_sink_does_not_suppress_the_confirmation_required_nudge(manager: ChatManager):
+    """Same dead-sink gap as approval/question cards (Devin Review on #1157),
+    now confirmed for the tool-call-budget stall (review on #2460): a
+    browser that dropped without a clean close is still in `live.sinks` at
+    stamp time, so the frame went out marked attended, the Slack bridge
+    stayed quiet, and the very same broadcast then pruned the dead sink."""
+
+    class DeadWeb:
+        supports_approvals = True
+
+        async def send_json(self, frame):
+            raise ConnectionError("socket went away without a close frame")
+
+    class RecordingSlack:
+        def __init__(self):
+            self.nudges = []
+
+        async def send_json(self, frame):
+            pass
+
+        async def _post_confirmation_required(self, data):
+            self.nudges.append(data)
+
+    async def _run():
+        slack = RecordingSlack()
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", DeadWeb(), surface=Surface.SLACK_DM.value, extra_sinks=(slack,)
+        )
+        await _pump_one_confirmation_required(manager, live)
+
+        assert slack.nudges, "the dead web sink suppressed the nudge and nobody was told"
+        assert slack.nudges[0]["attended"] is False
+        assert live.pending_confirmation is not None
+        assert live.pending_confirmation["attended"] is False, "the stored frame still claims someone is holding it"
+
+    asyncio.run(_run())
+
+
+def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(manager: ChatManager):
+    """The post-broadcast correction only covers the pump iteration that
+    raised the frame. A browser that leaves LATER — while the turn is still
+    parked at its tool-call budget — would otherwise leave nobody holding it
+    and nobody told (review on #2460, same wider-window gap as
+    #1157's approval/question fix)."""
+
+    class RecordingSlack:
+        def __init__(self):
+            self.nudges = []
+
+        async def send_json(self, frame):
+            pass
+
+        async def _post_confirmation_required(self, data):
+            self.nudges.append(data)
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        web = FakeWS()
+        web.supports_approvals = True
+        slack = RecordingSlack()
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", web, surface=Surface.SLACK_DM.value, extra_sinks=(slack,)
+        )
+        await _pump_one_confirmation_required(manager, live)
+        assert slack.nudges == [], "a browser was watching — no nudge expected yet"
+
+        # The browser goes away while the turn is still parked.
+        await manager.detach_sink(s.id, web)
+
+        assert slack.nudges, "nobody can see the stall any more and nobody was told"
+        assert slack.nudges[0]["attended"] is False
+        # Idempotent: a second detach must not re-post.
+        await manager.detach_sink(s.id, web)
+        assert len(slack.nudges) == 1
+
+    asyncio.run(_run())
+
+
+def test_a_late_attaching_sink_is_told_about_a_pending_confirmation_required(manager: ChatManager):
+    """A Slack bridge (or a fresh browser tab) attaching WHILE the turn is
+    parked at its budget must learn that on attach, not stay silent until
+    some later unrelated frame happens to reveal it (review on #2460,
+    same posture as the approval/question card replay from #1157)."""
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS(), surface=Surface.SLACK_DM.value)
+        await _pump_one_confirmation_required(manager, live)
+        assert live.pending_confirmation is not None
+
+        late = FakeWS()
+        await manager.add_sink(s.id, late, participant_email="u@x")
+        replayed = [f for f in late.sent if f.get("type") == "confirmation_required"]
+        assert replayed, "the newly attached sink was never told about the pending stall"
+
+    asyncio.run(_run())
+
+
+def test_a_resuming_user_message_clears_the_pending_confirmation(manager: ChatManager):
+    """Unlike an approval/question card, a tool-call-budget stall has no
+    decision frame to resolve it — the runner just un-parks on the user's
+    NEXT message, whatever it says. `pending_confirmation` must follow that
+    same rule rather than linger and cause a stale renotify later
+    (review on #2460)."""
+
+    async def _run():
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS(), surface=Surface.SLACK_DM.value)
+        await _pump_one_confirmation_required(manager, live)
+        assert live.pending_confirmation is not None
+
+        await manager._deliver_local_user_message(live, "continue")
+        assert live.pending_confirmation is None
+
+    asyncio.run(_run())
+
+
+def test_a_fast_continuation_during_a_slow_broadcast_does_not_resurrect_the_stall(manager: ChatManager):
+    """`_broadcast` can await a slow sink for a while. `pending_confirmation`
+    is registered BEFORE that fan-out (not after — see the sibling test
+    above) precisely so a user message reaching `_deliver_local_user_message`
+    on a DIFFERENT task, WHILE the broadcast is still stuck on the slow sink,
+    can clear it right away. This test proves the other half: once the slow
+    sink finally returns, the pump's post-broadcast bookkeeping must not
+    write the now-stale frame back (review on #2460) — that would nudge
+    someone to "continue" a turn that already has.
+    """
+
+    async def _run():
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        class SlowWeb:
+            supports_approvals = False
+
+            async def send_json(self, frame):
+                if frame.get("type") == "confirmation_required":
+                    entered.set()
+                    await release.wait()
+
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", SlowWeb(), surface=Surface.SLACK_DM.value)
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+        await entered.wait()
+        # The broadcast is stuck inside the slow sink's send_json right now.
+        # Registration happens before the fan-out, so it is visible already.
+        assert live.pending_confirmation is not None
+
+        # The resuming message arrives on a DIFFERENT task while that
+        # broadcast is still in flight.
+        await manager._deliver_local_user_message(live, "continue")
+        assert live.pending_confirmation is None, "the resuming message must clear it immediately"
+
+        release.set()
+        await asyncio.sleep(0.05)  # let the pump's post-broadcast bookkeeping run
+        assert live.pending_confirmation is None, "the finishing broadcast resurrected an already-resolved stall"
+
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(_run())
+
+
 def test_the_kill_switch_is_settable_again(manager: ChatManager):
     """`docs/cloud-chat.md` advertises `AGNES_APPROVALS=off` as the operator
     kill-switch and the runner still honours it, but the sandbox environment is
@@ -4250,6 +5369,55 @@ def test_a_rebuilt_slack_bridge_learns_about_a_pending_card(manager: ChatManager
     asyncio.run(_run())
 
 
+def test_a_rebuilt_slack_bridge_does_not_replay_a_pending_confirmation(manager: ChatManager):
+    """`_ensure_slack_sink`'s only caller (`_inbound_consumer_loop`) rebuilds
+    the bridge because a forwarded user message is about to be delivered to
+    this same session right after — the very message that resolves a
+    pending tool-call-budget stall. Replaying the "reply `continue`" nudge
+    here would tell the user to continue a turn their own message is about
+    to resume (review on #2460). Approval/question cards are
+    unaffected — their own reply doesn't resolve the gate that raised them,
+    so they still replay (see the sibling test above)."""
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS(), surface=Surface.SLACK_DM.value)
+        await _pump_one_confirmation_required(manager, live)
+        assert live.pending_confirmation is not None, "a stall should be waiting"
+
+        seen = []
+
+        class Bridge:
+            def __init__(self, **kw):
+                pass
+
+            async def send_json(self, frame):
+                seen.append(frame)
+
+        import services.slack_bot.sink as sink_mod
+
+        original = sink_mod.SlackSinkBridge
+        sink_mod.SlackSinkBridge = Bridge
+        try:
+            await manager._ensure_slack_sink(live, {"channel": "C1", "thread_ts": None})
+        finally:
+            sink_mod.SlackSinkBridge = original
+
+        replayed = [f for f in seen if f.get("type") == "confirmation_required"]
+        assert not replayed, "the resolving message is about to land — the rebuilt bridge must not renudge"
+        # The state itself is untouched — only the REPLAY to this one
+        # rebuilt sink is skipped; the caller's very next line still clears
+        # it via _deliver_local_user_message, exactly as the plain
+        # already-attached-sink path does.
+        assert live.pending_confirmation is not None
+
+    asyncio.run(_run())
+
+
 def test_the_rebuilt_slack_bridge_uses_the_documented_public_url(manager: ChatManager, monkeypatch):
     """`_ensure_slack_sink` read SERVER_URL directly while the ordinary Slack
     DM/mention path takes web_base from `get_public_url()` (PUBLIC_URL env >
@@ -4349,6 +5517,7 @@ def test_question_answer_local_delivery(manager: ChatManager):
         live.handle = handle
         live._stdin_lock = asyncio.Lock()
         manager._live[s.id] = live
+        _open_card(live, "question", "ques-1")
         with patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub:
             await manager.deliver_question_answer(s.id, "ques-1", answers={"Which color?": "Red"}, sender_email="u@x")
         pub.assert_not_called()
@@ -4369,6 +5538,7 @@ def test_question_answer_hardens_junk_to_dismissed(manager: ChatManager):
         live.handle = handle
         live._stdin_lock = asyncio.Lock()
         manager._live[s.id] = live
+        _open_card(live, "question", "ques-2")
         await manager.deliver_question_answer(s.id, "ques-2", answers={"k": 42, 3: "v", "s": "   "}, sender_email="u@x")
         written = _question_answers_written(handle)
         assert written == [{"type": "question_answer", "request_id": "ques-2", "dismissed": True}]
@@ -4378,31 +5548,39 @@ def test_question_answer_hardens_junk_to_dismissed(manager: ChatManager):
 
 def test_question_answer_forwarded_to_remote_owner(manager: ChatManager):
     """No local runner but another gateway owns the session → ride the inbound
-    control stream (command='question')."""
+    control stream (command='question'), reporting `published`."""
 
     async def _run():
+        from app.chat.manager import DeliveryOutcome
+
         with (
             patch("app.chat.routing.owner_of", return_value="gw-other"),
             patch("app.chat.routing.this_gateway_id", return_value="gw-me"),
             patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub,
         ):
-            await manager.deliver_question_answer("chat_remote", "ques-3", answers={"q": "a"}, sender_email="u@x")
+            result = await manager.deliver_question_answer(
+                "chat_remote", "ques-3", answers={"q": "a"}, sender_email="u@x"
+            )
         pub.assert_awaited_once()
         assert pub.await_args.args[1] == "question"
         extra = pub.await_args.kwargs["extra"]
         assert extra["request_id"] == "ques-3"
         assert extra["answers"] == {"q": "a"}
         assert extra["dismissed"] is False
+        assert result.outcome is DeliveryOutcome.PUBLISHED
+        assert result.delivered is True
 
     asyncio.run(_run())
 
 
 def test_question_answer_publish_failure_does_not_escape(manager: ChatManager):
     """Same posture as approvals: a coordination hiccup on the WS reader path
-    must cost the answer, not the caller's chat window."""
+    must cost the answer, not the caller's chat window — and the caller
+    still learns the publish failed via `Delivery(FAILED)`."""
 
     async def _run():
         from app.chat import inbound
+        from app.chat.manager import DeliveryOutcome
 
         with (
             patch("app.chat.routing.owner_of", return_value="gw-other"),
@@ -4412,7 +5590,11 @@ def test_question_answer_publish_failure_does_not_escape(manager: ChatManager):
                 new=AsyncMock(side_effect=inbound.InboundPublishFailed("down")),
             ),
         ):
-            await manager.deliver_question_answer("chat_remote", "ques-4", answers={"q": "a"}, sender_email="u@x")
+            result = await manager.deliver_question_answer(
+                "chat_remote", "ques-4", answers={"q": "a"}, sender_email="u@x"
+            )
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert result.delivered is False
 
     asyncio.run(_run())
 
@@ -4694,10 +5876,571 @@ def test_a_resolved_approval_is_recorded_on_the_tool_call_it_gated():
     _record_approval_on_tool_call(buffer, {"type": "approval_resolved", "request_id": "appr-7", "decision": "deny"})
     assert all("approval" not in f or f["tool_use_id"] == "call-2" for f in buffer if f["type"] == "tool_call")
 
+    # …which is why the runner now sends the CLI's tool id alongside it.
+    # Pair on that when it is there, and the native runner's decisions stop
+    # being invisible on the transcript.
+    _record_approval_on_tool_call(
+        buffer,
+        {"type": "approval_resolved", "request_id": "appr-8", "tool_use_id": "call-1", "decision": "deny"},
+    )
+    assert buffer[1]["approval"] == "deny"
+    del buffer[1]["approval"]
+
     # A turn that ended before anyone answered says nothing on the row.
-    _record_approval_on_tool_call(buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "cancelled"})
+    _record_approval_on_tool_call(
+        buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "cancelled"}
+    )
     assert "approval" not in buffer[1]
 
     # Denials and timeouts are recorded too — the row says what happened.
     _record_approval_on_tool_call(buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "timeout"})
     assert buffer[1]["approval"] == "timeout"
+
+
+def test_a_decision_that_beats_its_tool_call_still_lands_on_the_row(manager: ChatManager):
+    """The native runner's REAL order when the gate resolves instantly:
+    request, resolution, THEN the tool call.
+
+    The gate answers inside the SDK's PreToolUse callback while the turn loop
+    is still handing the same call out as a ``tool_call`` frame. A human
+    takes seconds, so the call is normally buffered first — but a remembered
+    "allow for session" or the unattended answer resolves at once and races
+    it. Pairing only against what is already buffered dropped those
+    decisions, on the persisted part and on the live card alike (Devin
+    review on #2726). Held until the call lands, and stamped on the frame
+    BEFORE it is broadcast, one stamp covers both.
+    """
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+        await manager.send_user_message(s.id, "go")
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        try:
+            live.handle.emit(
+                {"type": "approval_request", "request_id": "appr-1-x", "tool": "Bash", "tool_use_id": "toolu_1"}
+            )
+            live.handle.emit(
+                {"type": "approval_resolved", "request_id": "appr-1-x", "tool_use_id": "toolu_1", "decision": "allow"}
+            )
+            live.handle.emit({"type": "tool_call", "tool_use_id": "toolu_1", "tool": "Bash", "args": {"command": "ls"}})
+            await _wait_until(lambda: any(f.get("type") == "tool_call" for f in live.turn_buffer))
+
+            (buffered,) = [f for f in live.turn_buffer if f.get("type") == "tool_call"]
+            assert buffered.get("approval") == "allow", "the persisted part must carry the decision"
+            (sent,) = [f for f in ws.sent if f.get("type") == "tool_call"]
+            assert sent.get("approval") == "allow", "the live card must be drawn with the decision on it"
+            assert live.unpaired_approvals == {}, "a held decision is consumed when its call lands"
+        finally:
+            pump.cancel()
+            try:
+                await pump
+            except asyncio.CancelledError:
+                pass
+
+    asyncio.run(_run())
+
+
+def test_a_held_decision_does_not_outlive_its_turn(manager: ChatManager):
+    """A decision whose call never arrived must not surface on a LATER turn's
+    row that happens to reuse nothing but the bookkeeping."""
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.unpaired_approvals["toolu_stale"] = "deny"
+        await manager.send_user_message(s.id, "next turn")
+        assert live.unpaired_approvals == {}
+
+    asyncio.run(_run())
+
+
+def test_only_a_native_frame_with_a_tool_id_is_held():
+    """An engine frame pairs on ``request_id`` and its call always precedes
+    the card; a native frame with no ``tool_use_id`` has nothing that could
+    ever pair. Holding either would only accumulate."""
+    from app.chat.manager import _hold_unpaired_approval
+
+    held: dict[str, str] = {}
+    _hold_unpaired_approval(held, {"request_id": "call-9", "decision": "allow"})
+    _hold_unpaired_approval(held, {"request_id": "appr-3-x", "decision": "deny"})
+    _hold_unpaired_approval(held, {"tool_use_id": "toolu_2", "decision": "cancelled"})
+    assert held == {}, "nothing pairable, and a cancelled card records nothing"
+    _hold_unpaired_approval(held, {"request_id": "appr-4-x", "tool_use_id": "toolu_3", "decision": "timeout"})
+    assert held == {"toolu_3": "timeout"}
+
+
+def test_local_approval_delivery_reports_accepted_local(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        result = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert result.delivered is True
+        assert result.reason is None
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}
+        ]
+
+        # A native handle has no `knows_approval`, and the card is still open
+        # here (its `approval_resolved` has not been broadcast yet), so a
+        # DUPLICATE answer is still `accepted_local` — the native gate's own
+        # single-resolution claim makes the second write a harmless no-op.
+        # Once the card IS retired, the shared rule refuses it; that is pinned
+        # by `test_an_answer_for_a_card_this_session_never_raised_is_refused`.
+        again = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert again.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"},
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"},
+        ]
+
+    asyncio.run(_run())
+
+
+def test_a_failed_stdin_write_reports_failed_not_accepted(manager: ChatManager):
+    """The local helper used to swallow the exception and return None, so the
+    caller could not tell a delivered decision from a lost one (spec
+    Decision 3)."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        class _DeadStdin:
+            def write(self, b):
+                raise BrokenPipeError("sandbox went away")
+
+            async def drain(self):
+                return None
+
+        class _DeadHandle:
+            stdin = _DeadStdin()
+
+        live.handle = _DeadHandle()
+        result = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert result.delivered is False
+
+    asyncio.run(_run())
+
+
+def test_a_stalled_drain_is_bounded_and_reports_failed(manager: ChatManager, monkeypatch):
+    """`await drain()` against a sandbox whose pipe is full blocks the HTTP
+    route's own event loop for as long as the peer stays stuck. Bounded by
+    `_STDIN_DELIVERY_TIMEOUT_S` (spec Decision 3)."""
+
+    async def _run():
+        import app.chat.manager as manager_mod
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        monkeypatch.setattr(manager_mod, "_STDIN_DELIVERY_TIMEOUT_S", 0.05)
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        class _StalledStdin:
+            def write(self, b):
+                return None
+
+            async def drain(self):
+                await asyncio.sleep(30)
+
+        class _StalledHandle:
+            stdin = _StalledStdin()
+
+        live.handle = _StalledHandle()
+        started = asyncio.get_running_loop().time()
+        result = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.FAILED
+        # Pins that the bound applied is the NAMED, monkeypatchable constant
+        # and not a hardcoded fallback (review Minor 4). The discriminator is
+        # the real 5.0s default: this stub's drain blocks for 30s, so an
+        # implementation ignoring the patched 0.05s would return no earlier
+        # than 5.0s. Anything well under that proves the patched constant is
+        # what bounded the wait.
+        #
+        # The ceiling is a sanity margin, not a performance requirement, so
+        # it is set by what scheduling noise can add rather than by the bound
+        # itself. It was 1.0s and flaked: the ~0.1s of actual work here
+        # stretched to 1.107s on a contended CI runner (xdist workers
+        # competing for two cores), failing a test whose subject had behaved
+        # correctly. 3.0s keeps the 5.0s discrimination intact with room that
+        # load cannot plausibly eat.
+        assert asyncio.get_running_loop().time() - started < 3.0
+
+    asyncio.run(_run())
+
+
+def test_no_live_runner_and_no_owner_reports_no_destination(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+
+        result = await manager.deliver_approval_decision("no-such-session", "appr-1", "deny", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.NO_DESTINATION
+        assert result.delivered is False
+
+    asyncio.run(_run())
+
+
+def test_an_engine_id_the_handle_no_longer_holds_reports_unknown_request(manager: ChatManager):
+    """Decision 5: the engine provider drops an unknown/duplicate id locally.
+    The manager asks the handle first (duck-typed `knows_approval`) so the
+    route reports the drop instead of an `accepted_local` for a decision that
+    goes nowhere."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        real_handle = live.handle
+
+        class _EngineHandle:
+            stdin = real_handle.stdin
+
+            def knows_approval(self, request_id: str) -> bool:
+                return request_id == "call-live"
+
+        live.handle = _EngineHandle()
+        result = await manager.deliver_approval_decision(s.id, "call-gone", "allow", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert result.reason == "unknown_request"
+        assert _approval_decisions_written(real_handle) == [], "a dropped decision must not reach stdin"
+
+        ok = await manager.deliver_approval_decision(s.id, "call-live", "allow", sender_email="u@x")
+        assert ok.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+
+    asyncio.run(_run())
+
+
+def test_an_engine_question_id_the_handle_no_longer_holds_reports_unknown_request(manager: ChatManager):
+    """Devin review round 2: the engine's `_resolve_question` claims membership
+    in `pending_questions` and DROPS an id it no longer holds, so reporting
+    `accepted_local` left the caller waiting forever for a resolution nobody
+    would emit. The manager asks the handle first (duck-typed
+    `knows_question`), exactly as the approval path does."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        real_handle = live.handle
+
+        class _EngineHandle:
+            stdin = real_handle.stdin
+
+            def knows_question(self, request_id: str) -> bool:
+                return request_id == "ques-live"
+
+        live.handle = _EngineHandle()
+        gone = await manager.deliver_question_answer(
+            s.id, "ques-gone", answers={"Which environment?": "staging"}, sender_email="u@x"
+        )
+        assert gone.outcome is DeliveryOutcome.FAILED
+        assert gone.reason == "unknown_request"
+        assert b"".join(real_handle._stdin_buf) == b"", "a dropped answer must not reach stdin"
+
+        ok = await manager.deliver_question_answer(
+            s.id, "ques-live", answers={"Which environment?": "staging"}, sender_email="u@x"
+        )
+        assert ok.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+
+    asyncio.run(_run())
+
+
+def test_a_raising_knows_question_probe_falls_through_to_the_write(manager: ChatManager):
+    """ "Cannot tell" is not "unknown": a broken probe must not turn a real
+    answer into a false `unknown_request` (same posture as the approval
+    path)."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        real_handle = live.handle
+
+        class _BrokenProbeHandle:
+            stdin = real_handle.stdin
+
+            def knows_question(self, request_id: str) -> bool:
+                raise RuntimeError("probe exploded")
+
+        live.handle = _BrokenProbeHandle()
+        result = await manager.deliver_question_answer(
+            s.id, "ques-1", answers={"Which environment?": "staging"}, sender_email="u@x"
+        )
+        assert result.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert b"question_answer" in b"".join(real_handle._stdin_buf)
+
+    asyncio.run(_run())
+
+
+def test_a_native_handle_without_the_probe_keeps_todays_path(manager: ChatManager):
+    """The native runner handle has no `knows_question`; a duplicate answer is
+    a harmless no-op at its own gate, so it still reports `accepted_local`."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        assert not hasattr(live.handle, "knows_question")
+        _open_card(live, "question", "ques-1")
+        first = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
+        again = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
+        assert first.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert again.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+
+    asyncio.run(_run())
+
+
+def test_a_card_answered_during_its_own_fan_out_is_accepted(manager: ChatManager):
+    """Devin review round 3, first half: a card is answerable the instant the
+    request frame reaches a sink, so the session's card registry must be
+    written BEFORE the fan-out — otherwise the fastest possible answer (this
+    sink's, sent from inside its own `send_json`) comes back
+    `unknown_request` for a card that is genuinely open.
+
+    Deterministic: the answer is issued from within the fan-out itself, which
+    is the earliest instant any client could manage, not after a sleep.
+    """
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        outcomes: list = []
+
+        class _AnswersImmediately(FakeWS):
+            supports_approvals = True
+
+            async def send_json(self, data: dict) -> None:
+                await super().send_json(data)
+                if data.get("type") == "approval_request":
+                    outcomes.append(
+                        await manager.deliver_approval_decision(s.id, data["request_id"], "allow", sender_email="u@x")
+                    )
+
+        ws = _AnswersImmediately()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        handle.emit({"type": "approval_request", "request_id": "appr-1", "tool": "Bash", "command": "ls"})
+        await _wait_until(lambda: bool(outcomes))
+
+        assert outcomes[0].outcome is DeliveryOutcome.ACCEPTED_LOCAL, outcomes[0]
+        assert outcomes[0].reason is None
+        assert b"appr-1" in b"".join(handle._stdin_buf), "the decision never reached the runner"
+
+        await manager.kill(s.id, reason="test_done")
+        handle.emit_eof()
+        await attach_task
+
+    asyncio.run(_run())
+
+
+def test_cancel_with_an_expected_turn_id_never_cancels_the_turn_that_replaced_it(manager: ChatManager):
+    """Devin review round 5: checking `turn_id` in the CALLER and cancelling
+    afterwards is not atomic — `cancel` awaits `_stdin_lock`, and a
+    replacement turn installs its own id while holding that same lock. The
+    check therefore has to happen inside the lock.
+
+    The interleaving is staged, not waited for: the lock is held by a fake
+    "replacement turn" that swaps `live.turn_id` before letting the cancel in,
+    which is precisely the window the race needs.
+    """
+
+    async def _run():
+        from app.chat.manager import CANCEL_DELIVERED, CANCEL_TURN_CHANGED
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+
+        # A replacement turn holds the stdin lock and installs its own id —
+        # exactly what `_deliver_local_user_message` does — while the cancel
+        # for turn-a is already on its way in.
+        await live._stdin_lock.acquire()
+        cancel_task = asyncio.create_task(manager.cancel(s.id, expected_turn_id="turn-a"))
+        for _ in range(100):  # let the cancel reach the lock
+            if live._stdin_lock.locked() and not cancel_task.done():
+                break
+            await asyncio.sleep(0.005)
+        live.turn_id = "turn-b"
+        live._stdin_lock.release()
+
+        assert await cancel_task == CANCEL_TURN_CHANGED
+        assert b"cancel" not in b"".join(live.handle._stdin_buf), "the replacement turn was cancelled"
+
+        # And the ordinary case still cancels: the id that is running.
+        assert await manager.cancel(s.id, expected_turn_id="turn-b") == CANCEL_DELIVERED
+        assert b"cancel" in b"".join(live.handle._stdin_buf)
+
+    asyncio.run(_run())
+
+
+def test_cancel_without_an_expected_turn_id_is_unchanged(manager: ChatManager):
+    """Every existing caller (the Stop button, the cancel route, teardown)
+    passes no id and keeps cancelling whatever is running."""
+
+    async def _run():
+        from app.chat.manager import CANCEL_DELIVERED
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+
+        assert await manager.cancel(s.id) == CANCEL_DELIVERED
+        assert b"cancel" in b"".join(live.handle._stdin_buf)
+
+    asyncio.run(_run())
+
+
+def test_an_answer_for_a_card_this_session_never_raised_is_refused(manager: ChatManager):
+    """Devin review round 3, second half: ONE rule for both runtimes. The
+    native gate lives in another process, so the manager uses its own registry
+    of published-and-unresolved cards; an id that is not in it (never raised,
+    or already resolved) is `failed`/`unknown_request` — the same typed
+    refusal the engine path returns — instead of an `accepted_local` for a
+    write the gate will drop."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        never = await manager.deliver_approval_decision(s.id, "appr-ghost", "allow", sender_email="u@x")
+        assert never.outcome is DeliveryOutcome.FAILED
+        assert never.reason == "unknown_request"
+
+        never_q = await manager.deliver_question_answer(s.id, "ques-ghost", dismissed=True, sender_email="u@x")
+        assert never_q.outcome is DeliveryOutcome.FAILED
+        assert never_q.reason == "unknown_request"
+
+        assert b"".join(live.handle._stdin_buf) == b"", "a refused answer must not reach the sandbox"
+
+        # And once a card IS retired (its resolution was broadcast), answering
+        # it again gets the same refusal rather than a hollow acceptance.
+        _open_card(live, "approval", "appr-1")
+        assert (
+            await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        ).outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        live.pending_approvals.pop("appr-1")
+        retired = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert retired.outcome is DeliveryOutcome.FAILED
+        assert retired.reason == "unknown_request"
+
+    asyncio.run(_run())
+
+
+def test_question_answer_delivery_reports_accepted_local(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "question", "ques-1")
+        result = await manager.deliver_question_answer(
+            s.id, "ques-1", answers={"Which environment?": "staging"}, sender_email="u@x"
+        )
+        assert result.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        written = [json.loads(line) for line in b"".join(live.handle._stdin_buf).decode().splitlines() if line.strip()]
+        assert written == [
+            {"type": "question_answer", "request_id": "ques-1", "answers": {"Which environment?": "staging"}}
+        ]
+
+    asyncio.run(_run())
+
+
+def test_a_failed_question_stdin_write_reports_failed_not_accepted(manager: ChatManager):
+    """Same as the approval twin: a lost write must report `failed`, not a
+    swallowed `None` the caller cannot tell from success (spec Decision 3)."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        class _DeadStdin:
+            def write(self, b):
+                raise BrokenPipeError("sandbox went away")
+
+            async def drain(self):
+                return None
+
+        class _DeadHandle:
+            stdin = _DeadStdin()
+
+        live.handle = _DeadHandle()
+        result = await manager.deliver_question_answer(
+            s.id, "ques-1", answers={"Which environment?": "staging"}, sender_email="u@x"
+        )
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert result.delivered is False
+
+    asyncio.run(_run())
+
+
+def test_no_live_runner_and_no_owner_reports_no_destination_for_question(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+
+        result = await manager.deliver_question_answer(
+            "no-such-session", "ques-1", answers={"q": "a"}, sender_email="u@x"
+        )
+        assert result.outcome is DeliveryOutcome.NO_DESTINATION
+        assert result.delivered is False
+
+    asyncio.run(_run())
+
+
+def test_unattended_resolution_still_works_when_delivery_reports(manager: ChatManager):
+    """`_resolve_if_unattended` ignores the new return value — the API-origin
+    fast deny must be unchanged. Asserts the helper's own new bool contract
+    directly (review Minor 5), not just the frame it produces, which is
+    already pinned by `test_agent_api_one_shot_denies_approval_immediately`."""
+
+    async def _run():
+        from app.chat import runner
+        from app.chat.streaming_sink import StreamingSink
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", StreamingSink(), surface=Surface.API.value)
+        assert await manager._deliver_local_approval(live, "appr-1", runner.UNATTENDED) is True
+        await _pump_one_approval_request(manager, live)
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"},
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"},
+        ]
+
+    asyncio.run(_run())

@@ -1,4 +1,4 @@
-{"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.89.1","capabilities":["send","cancel","upload","history","delete","exit"],"limits":{"stdin_line_bytes":1048576,"history_messages":200,"message_content_bytes":262144,"event_payload_bytes":4194304}}
+{"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.101.0","capabilities":["send","cancel","upload","history","delete","exit","approve","answer","artifacts"],"limits":{"stdin_line_bytes":1048576,"op_id_bytes":128,"history_messages":200,"message_content_bytes":262144,"event_payload_bytes":4194304}}
 {"type":"SESSION","op_id":null,"session_id":"s1","agent_id":"a1","agent_slug":"bot","state":"active","resumed":false,"messages":[],"history_truncated":false}
 {"type":"CLI_ERROR","op_id":null,"op":null,"code":"bad_request","message":"stdin line is not a JSON object","reason":"not_json_object"}
 {"type":"CLI_ERROR","op_id":null,"op":null,"code":"bad_request","message":"op_id must be a non-empty string","reason":"missing_op_id"}

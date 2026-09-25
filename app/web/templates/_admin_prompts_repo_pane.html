@@ -68,6 +68,75 @@
   </div>
 </section>
 
+<!-- Agent prompts — the admin surface for binding an agent's system prompt
+     to a repo file (2026-09-21 git-bound-agent-prompts design). Mirrors the
+     Prompt bindings table above; unlike it, this one is NOT read-only —
+     binding is admin-only instance configuration, so it lives here rather
+     than in the owner-facing /agents builder. -->
+<section class="iw-card">
+  <header>
+    <div>
+      <h3>Agent prompts</h3>
+      <div class="section-help">
+        Bind an agent's system prompt to a markdown file in the template
+        repository (conventionally under <code>agents/</code>). While bound,
+        the prompt is read from the repo on every spawn and its owner cannot
+        edit it in the agent builder.
+      </div>
+    </div>
+  </header>
+  <div class="section-body">
+    <label class="ag-prov-filter">
+      <span class="sr-only">Filter agents</span>
+      <input type="search" id="ag-prov-filter" placeholder="Filter by agent or owner…" autocomplete="off">
+    </label>
+    <div class="data-table-wrap">
+      <table class="data-table data-table--pinned-actions">
+        <thead>
+          <tr>
+            <th>Agent</th>
+            <th>Owner</th>
+            <th>Source</th>
+            <th>Bound file</th>
+            <th>Status</th>
+            <th class="num"></th>
+          </tr>
+        </thead>
+        <tbody id="ag-prov-tbody">
+          <tr><td colspan="6" class="cfg-loading">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- Bind-an-agent-prompt modal. The file list is the same `iwt-files` read
+     the other prompt pickers use, so every option is a valid bind target. -->
+<div class="modal-backdrop" id="ag-bind-modal" role="dialog" aria-modal="true" aria-labelledby="ag-bind-title">
+  <div class="modal-card" style="max-width: 520px;">
+    <div class="iw-modal-head">
+      <div>
+        <h3 id="ag-bind-title">Bind agent prompt</h3>
+        <div class="section-help" id="ag-bind-subtitle"></div>
+      </div>
+    </div>
+    <div class="modal-body">
+      <label class="cfg-field">
+        <span>Repository file</span>
+        <select id="ag-bind-path"></select>
+      </label>
+      <p class="section-help">
+        The agent's stored prompt is kept as a fallback and is used if this
+        file is ever removed from the repository.
+      </p>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn" data-ag-bind-cancel>Cancel</button>
+      <button type="button" class="btn btn-primary" id="ag-bind-save">Bind</button>
+    </div>
+  </div>
+</div>
+
 <!-- Initial Workspace Template — register / edit modal. 520px (not the
      480px base default) — matches the other richer-form modals in this file
      and admin_server_config.html/admin_marketplaces.html. 480px was cramped
@@ -599,6 +668,8 @@ async function iwSync() {
     btn.textContent = "Sync now";
     iwLoad();
     loadPromptBindings();
+    // A new commit moves bound files: drift and resolvability are both stale.
+    loadAgentPromptBindings();
   }
 }
 
@@ -618,6 +689,8 @@ async function iwDelete() {
     showBanner("Initial Workspace Template removed.", "success");
     iwLoad();
     loadPromptBindings();
+    // Every binding just became unresolvable — the clone is gone.
+    loadAgentPromptBindings();
   } catch (e) {
     showBanner("Delete failed: " + e.message, "error");
   }
@@ -669,7 +742,160 @@ async function loadPromptBindings() {
   }
 }
 
+// ── Agent prompt bindings (2026-09-21 git-bound-agent-prompts design) ──
+let _agRows = [];
+let _agBindingAgentId = null;
+
+function _agRowHtml(a) {
+  const mode = a.source_mode === "git"
+    ? '<span class="iw-prov-mode git">git</span>'
+    : '<span class="iw-prov-mode editor">editor</span>';
+  const boundFile = a.git_path
+    ? `<span class="iw-prov-path">${escHtml(a.git_path)}</span>`
+    : '<span class="iw-prov-muted">— (stored prompt)</span>';
+  let status;
+  if (a.source_mode !== "git") {
+    status = '<span class="iw-prov-muted">n/a</span>';
+  } else if (!a.resolvable) {
+    // Worse than drift: the bound file is gone, so the agent is silently
+    // running its stored fallback. Say so loudly.
+    status = '<span class="iw-prov-diverged">file missing</span>';
+  } else if (a.drifted) {
+    status = '<span class="iw-prov-diverged">diverged</span>';
+  } else {
+    status = '<span class="iw-prov-ok">● up-to-date</span>';
+  }
+  const action = a.source_mode === "git"
+    ? `<button type="button" class="btn btn-sm" data-ag-unbind="${escHtml(a.agent_id)}">Unbind</button>`
+    : `<button type="button" class="btn btn-sm" data-ag-bind="${escHtml(a.agent_id)}">Bind…</button>`;
+  return `<tr>
+    <td>${escHtml(a.name || a.slug)}</td>
+    <td><span class="iw-prov-muted">${escHtml(a.owner_email || "—")}</span></td>
+    <td>${mode}</td>
+    <td>${boundFile}</td>
+    <td>${status}</td>
+    <td style="text-align:right">${action}</td>
+  </tr>`;
+}
+
+function renderAgentBindings() {
+  const tbody = document.getElementById("ag-prov-tbody");
+  if (!tbody) return;
+  const q = (document.getElementById("ag-prov-filter")?.value || "").trim().toLowerCase();
+  const shown = q
+    ? _agRows.filter(a => ((a.name || "") + " " + (a.slug || "") + " " + (a.owner_email || "")).toLowerCase().includes(q))
+    : _agRows;
+  if (!shown.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="iw-prov-muted">${
+      _agRows.length ? "No agents match that filter." : "No agents on this instance yet."
+    }</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = shown.map(_agRowHtml).join("");
+}
+
+async function loadAgentPromptBindings() {
+  const tbody = document.getElementById("ag-prov-tbody");
+  if (!tbody) return;
+  try {
+    const r = await fetch("/api/admin/agents/prompt-bindings", { credentials: "include" });
+    if (r.status === 501) {
+      // PG-only feature: say why rather than rendering an empty table.
+      tbody.innerHTML = '<tr><td colspan="6" class="iw-prov-muted">Agent prompt binding requires the Postgres app-state backend.</td></tr>';
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    _agRows = (d && d.agents) || [];
+    renderAgentBindings();
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="6" class="iw-prov-muted">Failed to load agent prompts: ${escHtml(e.message)}</td></tr>`;
+  }
+}
+
+async function _agFetchIwtFiles() {
+  // Deliberately NOT cached for the page's lifetime: Sync now and Remove
+  // both change the clone without navigation, so a cache would offer files
+  // that no longer exist and hide ones just added. One small request on an
+  // explicit admin action is cheaper than that being wrong.
+  const r = await fetch("/api/admin/prompts/iwt-files", { credentials: "include" });
+  const d = r.ok ? await r.json() : { files: [] };
+  return (d && d.files) || [];
+}
+
+async function openAgentBindModal(agentId) {
+  const row = _agRows.find(a => a.agent_id === agentId);
+  if (!row) return;
+  _agBindingAgentId = agentId;
+  document.getElementById("ag-bind-subtitle").textContent = row.name || row.slug;
+  const sel = document.getElementById("ag-bind-path");
+  sel.innerHTML = '<option value="">Loading…</option>';
+  openModal("ag-bind-modal", sel);
+  const files = await _agFetchIwtFiles();
+  if (!files.length) {
+    sel.innerHTML = '<option value="">No files — sync a template repository first</option>';
+    return;
+  }
+  // The conventional location floats to the top; any repo file is still valid.
+  const suggested = "agents/" + (row.slug || "") + ".md";
+  const ordered = files.slice().sort((a, b) => (a === suggested ? -1 : b === suggested ? 1 : 0));
+  sel.innerHTML = ordered.map(f => `<option value="${escHtml(f)}">${escHtml(f)}</option>`).join("");
+}
+
+async function saveAgentBinding() {
+  const path = document.getElementById("ag-bind-path").value;
+  if (!path || !_agBindingAgentId) return;
+  const r = await fetch(`/api/admin/agents/${encodeURIComponent(_agBindingAgentId)}/prompt-binding`, {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ git_path: path }),
+  });
+  if (!r.ok) {
+    let detail = "HTTP " + r.status;
+    try {
+      const b = await r.json();
+      detail = (b.detail && (b.detail.message || b.detail.code)) || b.detail || detail;
+    } catch (e) { /* keep the status */ }
+    showBanner("Bind failed: " + detail, "error");
+    return;
+  }
+  closeModal("ag-bind-modal");
+  showBanner("Agent prompt bound to " + path + ".", "success");
+  loadAgentPromptBindings();
+}
+
+async function unbindAgentPrompt(agentId) {
+  const row = _agRows.find(a => a.agent_id === agentId);
+  if (!row) return;
+  // confirmModal(), never a native dialog — design-system rule (#497 §1),
+  // and it is what the rest of this pane already uses.
+  const ok = await confirmModal(`Unbind "${row.name || row.slug}"? Its owner will be able to edit the prompt again, and it will fall back to the stored one.`);
+  if (!ok) return;
+  const r = await fetch(`/api/admin/agents/${encodeURIComponent(agentId)}/prompt-binding`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!r.ok && r.status !== 204) {
+    showBanner("Unbind failed: HTTP " + r.status, "error");
+    return;
+  }
+  showBanner("Agent prompt unbound.", "success");
+  loadAgentPromptBindings();
+}
+
+document.addEventListener("click", (e) => {
+  const bind = e.target.closest("[data-ag-bind]");
+  if (bind) { openAgentBindModal(bind.getAttribute("data-ag-bind")); return; }
+  const unbind = e.target.closest("[data-ag-unbind]");
+  if (unbind) { unbindAgentPrompt(unbind.getAttribute("data-ag-unbind")); return; }
+  if (e.target.closest("[data-ag-bind-cancel]")) { closeModal("ag-bind-modal"); return; }
+  if (e.target.closest("#ag-bind-save")) { saveAgentBinding(); }
+});
+document.getElementById("ag-prov-filter")?.addEventListener("input", renderAgentBindings);
+
 // Self-firing — no harness dependency.
 iwLoad();
 loadPromptBindings();
+loadAgentPromptBindings();
 </script>

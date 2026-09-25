@@ -15,8 +15,17 @@ finds them.
 """
 
 import duckdb
+import pytest
 
 from src.remote_extension_prewarm import prewarm_remote_attach_extensions
+from tests._remote_attach_gate_util import allow_every_remote_source
+
+
+@pytest.fixture(autouse=True)
+def _registry_gate_open(monkeypatch):
+    """#2587 — see tests/_remote_attach_gate_util.py. This file's subject is
+    what the attach path does once a source is known to still be registered."""
+    allow_every_remote_source(monkeypatch)
 
 
 def _extract_with_remote_attach(root, source, alias, extension):

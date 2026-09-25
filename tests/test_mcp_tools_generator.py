@@ -5,6 +5,7 @@ parameterless callable, NOT a ``**kwargs`` wrapper. FastMCP renders
 ``**kwargs`` as a required ``kwargs`` field, so empty (the only valid) calls
 to a no-arg tool would 422.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -52,8 +53,9 @@ def _capture_call_tool_async(monkeypatch):
 
     captured: dict = {}
 
-    async def _fake(source, original_name, *, arguments=None, caller_user_id=None):
+    async def _fake(source, original_name, *, arguments=None, caller_user_id=None, caller_agent_id=None):
         captured["caller_user_id"] = caller_user_id
+        captured["caller_agent_id"] = caller_agent_id
         captured["arguments"] = arguments
         return ToolCallResult(text="ok", data=None, is_error=False)
 
@@ -69,7 +71,9 @@ def test_passthrough_threads_caller_id_schema_path(monkeypatch):
     captured = _capture_call_tool_async(monkeypatch)
     source = {"id": "src1", "name": "fake", "transport": "stdio", "command": "/bin/true"}
     fn = _make_passthrough_callable(
-        source, "lookup", {"type": "object", "properties": {"q": {"type": "string"}}},
+        source,
+        "lookup",
+        {"type": "object", "properties": {"q": {"type": "string"}}},
         caller_id_fn=lambda: "analyst1",
     )
     asyncio.run(fn(q="Alice"))
@@ -84,7 +88,9 @@ def test_passthrough_threads_caller_id_kwargs_path(monkeypatch):
     captured = _capture_call_tool_async(monkeypatch)
     source = {"id": "src1", "name": "fake", "transport": "stdio", "command": "/bin/true"}
     fn = _make_passthrough_callable(
-        source, "lookup", {"type": "object", "properties": {"weird-key": {"type": "string"}}},
+        source,
+        "lookup",
+        {"type": "object", "properties": {"weird-key": {"type": "string"}}},
         caller_id_fn=lambda: "analyst1",
     )
     asyncio.run(fn(**{"weird-key": "v"}))
@@ -101,3 +107,32 @@ def test_passthrough_no_caller_id_fn_forwards_none(monkeypatch):
     fn = _make_passthrough_callable(source, "lookup", None)
     asyncio.run(fn())
     assert captured["caller_user_id"] is None
+    assert captured["caller_agent_id"] is None
+
+
+def test_passthrough_threads_caller_agent_id_both_paths(monkeypatch):
+    """Agent credential vault (§A): the transport's agent resolver reaches
+    call_tool_async on both the synthesized and the **kwargs closure, so an
+    agent holding its own credential for the source forwards under it."""
+    import asyncio
+
+    captured = _capture_call_tool_async(monkeypatch)
+    source = {"id": "src1", "name": "fake", "transport": "stdio", "command": "/bin/true"}
+    fn = _make_passthrough_callable(
+        source,
+        "lookup",
+        {"type": "object", "properties": {"q": {"type": "string"}}},
+        caller_id_fn=lambda: "owner1",
+        caller_agent_fn=lambda: "ag_1",
+    )
+    asyncio.run(fn(q="x"))
+    assert captured["caller_agent_id"] == "ag_1"
+    fn2 = _make_passthrough_callable(
+        source,
+        "lookup",
+        {"type": "object", "properties": {"weird-key": {"type": "string"}}},
+        caller_id_fn=lambda: "owner1",
+        caller_agent_fn=lambda: "ag_2",
+    )
+    asyncio.run(fn2(**{"weird-key": "v"}))
+    assert captured["caller_agent_id"] == "ag_2"

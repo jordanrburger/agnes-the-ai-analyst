@@ -592,9 +592,22 @@ def invalidate_cache() -> None:
 def get_cowork_zip(plugin: dict) -> Tuple[bytes, str]:
     """Cached, single-flight entry point. Returns (zip_bytes, etag).
 
+    Thin wrapper over :func:`get_cowork_zip_with_stats` that drops the
+    ``cache_hit`` flag — kept for existing callers that don't need it.
+    """
+    data, etag, _cache_hit = get_cowork_zip_with_stats(plugin)
+    return data, etag
+
+
+def get_cowork_zip_with_stats(plugin: dict) -> Tuple[bytes, str, bool]:
+    """Cached, single-flight entry point. Returns (zip_bytes, etag, cache_hit).
+
     Builds at most once per ``(prefixed_name, version)`` within the cache TTL
     — so a download plus its If-None-Match revalidations don't each re-walk
     and re-zip thousands of files. Raises ``CoworkZipError`` on cap breaches.
+    ``cache_hit`` is True whenever the TTL cache served the result instead of
+    a fresh build (incl. the re-check after losing the single-flight race) —
+    surfaced so the caller can log/measure build cost accurately.
 
     The ``version`` (a content hash of the composed source dirs) is part of
     the key because per-user bundles (e.g. ``flea``) share one
@@ -611,19 +624,23 @@ def get_cowork_zip(plugin: dict) -> Tuple[bytes, str]:
     """
     key = (plugin.get("prefixed_name") or "", plugin.get("version") or "")
     if not key[0]:
-        return build_cowork_zip(plugin)  # no identity to key a cache/lock on
+        data, etag = build_cowork_zip(plugin)  # no identity to key a cache/lock on
+        return data, etag, False
     with _ZIP_CACHE_LOCK:
         hit = _ZIP_CACHE.get(key)
     if hit is not None:
-        return hit
+        data, etag = hit
+        return data, etag, True
     with _build_lock(key[0]):
         # Re-check under the build lock: the thread that held it before us
         # may have already built and cached this exact key.
         with _ZIP_CACHE_LOCK:
             hit = _ZIP_CACHE.get(key)
         if hit is not None:
-            return hit
+            data, etag = hit
+            return data, etag, True
         result = build_cowork_zip(plugin)
         with _ZIP_CACHE_LOCK:
             _ZIP_CACHE[key] = result
-        return result
+        data, etag = result
+        return data, etag, False

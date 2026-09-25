@@ -69,7 +69,9 @@ def usage_for_session(agent_id: str, session_id: str) -> Dict[str, int]:
 def agent_config_hash(agent: Dict[str, Any]) -> str:
     """First 16 hex chars of the sha256 of a canonical JSON encoding of
     the agent's effective scope + the config fields that shape its
-    behavior (system prompt, model, slug).
+    behavior (system prompt, model, slug). The system prompt is the
+    EFFECTIVE one — the bound repo file when the agent is git-bound,
+    otherwise the stored column.
 
     Deterministic per agent config: two calls against an unchanged agent
     row produce the same hash; any scope-mode or field change produces a
@@ -80,11 +82,48 @@ def agent_config_hash(agent: Dict[str, Any]) -> str:
 
     scope_items = agents_repo().get_scope(agent["id"])
     effective_scope = compute_effective_scope(agent, scope_items)
+    # The EFFECTIVE prompt, not the stored column: while an agent is
+    # git-bound its persona comes from the repo file, so hashing the stored
+    # fallback would report "configuration unchanged" across a commit that
+    # changed how the agent behaves — the opposite of what this hash is for.
+    from src.initial_workspace import resolve_agent_prompt
+
+    effective_prompt = resolve_agent_prompt(agent) or agent.get("system_prompt") or ""
     material = {
         "scope": effective_scope,
-        "system_prompt": agent.get("system_prompt") or "",
+        "system_prompt": effective_prompt,
         "model": agent.get("model") or "",
         "slug": agent.get("slug") or "",
     }
     canonical = json.dumps(material, sort_keys=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def cost_usd_for_session(agent_id: str, session_id: str) -> float:
+    """Measured USD cost of one session, priced per row at ITS OWN model.
+
+    Deliberately not "sum the tokens, then price them at the agent's current
+    model": the agent row is mutable, so an owner who switches models while a
+    run is in flight would have the whole run repriced at the new rate — the
+    run's recorded cost would then be a number that never happened. Every
+    ``llm_usage`` row carries the model the call actually used, so summing
+    per-row cost is a measurement rather than a reconstruction.
+
+    Rows are priced through ``src.llm_pricing.cost_usd``, the one
+    model-aware, cache-aware table in the codebase.
+    """
+    from src.llm_pricing import cost_usd
+    from src.repositories import llm_usage_repo
+
+    total = 0.0
+    for row in llm_usage_repo().list_for_session(session_id, limit=_USAGE_SCAN_LIMIT):
+        if row.get("agent_id") != agent_id:
+            continue
+        total += cost_usd(
+            model=row.get("model"),
+            input_tokens=int(row.get("input_tokens") or 0),
+            output_tokens=int(row.get("output_tokens") or 0),
+            cache_read_tokens=int(row.get("cache_read_tokens") or 0),
+            cache_creation_tokens=int(row.get("cache_creation_tokens") or 0),
+        )
+    return total

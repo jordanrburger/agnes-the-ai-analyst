@@ -19,7 +19,7 @@
 .adopt-back:hover{ text-decoration:underline; }
 
 
-.obs-kpis{ display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:8px; }
+.obs-kpis{ display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:8px; }
 @media(max-width:1100px){ .obs-kpis{ grid-template-columns:repeat(3,1fr); } }
 @media(max-width:620px){ .obs-kpis{ grid-template-columns:repeat(2,1fr); } }
 .obs-kpi{ padding:14px 16px; border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
@@ -107,6 +107,7 @@
     <div class="obs-kpi"><span class="obs-kpi-label">Sessions</span><span class="obs-kpi-value" id="k-sessions">—</span><span class="obs-kpi-sub" id="k-days">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Prompts</span><span class="obs-kpi-value" id="k-prompts">—</span><span class="obs-kpi-sub">user messages</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Tokens</span><span class="obs-kpi-value" id="k-tokens">—</span><span class="obs-kpi-sub">in + out + cache</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Cost</span><span class="obs-kpi-value" id="k-cost">—</span><span class="obs-kpi-sub" id="k-cost-sub">those tokens, priced</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Tool calls</span><span class="obs-kpi-value" id="k-tools">—</span><span class="obs-kpi-sub" id="k-errs">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Distinct skills</span><span class="obs-kpi-value" id="k-dskills">—</span><span class="obs-kpi-sub">used</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Distinct tools</span><span class="obs-kpi-value" id="k-dtools">—</span><span class="obs-kpi-sub">used</span></div>
@@ -141,6 +142,16 @@
   const BASE = '/api/admin/adoption/users/' + encodeURIComponent(UID);
   const state = { window: '7d' };
   const $ = id => document.getElementById(id);
+
+  // Dollars, the way /me/activity already renders them: `null` means "could
+  // not be computed", which is NOT the same as free, and anything under a
+  // cent says so instead of rounding down to $0.00.
+  function fmtUsd(v){
+    if (v == null) return '\u2014';
+    if (v === 0) return '$0.00';
+    if (v < 0.01) return '<$0.01';
+    return '$' + v.toFixed(2);
+  }
 
   function fmtN(n){ n=Number(n)||0;
     if(n>=1e6) return (n/1e6).toFixed(1)+'M';
@@ -178,6 +189,19 @@
     $('k-days').textContent     = 'active ' + d.active_days + ' days';
     $('k-prompts').textContent  = fmtN(d.prompts);
     $('k-tokens').textContent   = fmtN(d.tokens);
+    $('k-cost').textContent     = fmtUsd(d.cost_usd);
+    // Pricing is keyed on users.id; the token count beside it also includes
+    // legacy sessions matched by username alone. When those exist the figure
+    // covers fewer sessions than the tokens do, and the sub-label has to say
+    // so rather than claim "those tokens, priced".
+    const unpriced = Number(d.cost_unpriced_sessions || 0);
+    const unpricedTokens = Number(d.cost_unpriced_tokens || 0);
+    // The count alone reads the same for a trivial session and an expensive
+    // one, so the magnitude rides along when there is one to report.
+    $('k-cost-sub').textContent = unpriced
+      ? fmtN(unpriced) + ' legacy session' + (unpriced === 1 ? '' : 's')
+        + (unpricedTokens ? ' (' + fmtN(unpricedTokens) + ' tokens)' : '') + ' not priced'
+      : 'those tokens, priced';
     $('k-tools').textContent    = fmtN(d.tool_calls);
     $('k-errs').textContent     = fmtN(d.tool_errors) + ' errors';
     $('k-dskills').textContent  = fmtN(d.distinct_skills);

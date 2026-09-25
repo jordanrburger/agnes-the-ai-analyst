@@ -281,10 +281,13 @@ class CorpusFilesRepository:
         vacuously match every row with no ``corpus_id`` to compare against.
 
         Returns candidate ROWS, not a decision — a substring hit is not the
-        same claim as an equality match. The caller (``resolve_document_url``)
-        re-normalizes ``filename``/``path`` the same way :func:`app.chat.
-        sources.verify` does and treats more than one distinct file id as no
-        match at all, rather than guessing.
+        same claim as an equality match. The caller
+        (``app.chat.document_links.resolve_document_matches``) re-normalizes
+        ``filename``/``path`` the same way :func:`app.chat.sources.verify`
+        does; ``resolve_document_url`` still links only when exactly one
+        distinct file id survives, but more than one is no longer collapsed
+        to "no match" — it is reported as an ambiguous list for the caller to
+        pick from (#2591), never guessed at.
         """
         if not needles:
             return []
@@ -304,15 +307,34 @@ class CorpusFilesRepository:
                 params.extend(extra_file_ids)
             where.append("(" + " OR ".join(scope_clauses) + ")")
         like_clauses = []
+        # Ranked so an EXACT name wins the LIMIT window before any mere
+        # substring hit. Without it the cap is spent alphabetically: twenty
+        # accessible `A Report draft NN.pdf` sort ahead of two real
+        # `Report.pdf`, the repository returns only the drafts, every one of
+        # them fails the caller's normalized-equality check, and a citation
+        # with two perfectly good matches is reported as naming nothing
+        # (#2591). The rank is a cheap SQL approximation of
+        # that Python check — it need only pull the right rows INTO the
+        # window; the caller still decides what actually matches.
+        exact_clauses: list[str] = []
+        exact_params: list[Any] = []
         for n in needles:
             like_clauses.append("(LOWER(filename) LIKE LOWER(?) ESCAPE '\\' OR LOWER(path) LIKE LOWER(?) ESCAPE '\\')")
             pattern = f"%{self._escape_like(n)}%"
             params.extend([pattern, pattern])
+            exact_clauses.append(
+                "(LOWER(filename) = LOWER(?) OR LOWER(path) = LOWER(?) OR LOWER(path) LIKE LOWER(?) ESCAPE '\\')"
+            )
+            exact_params.extend([n, n, f"%/{self._escape_like(n)}"])
         where.append("(" + " OR ".join(like_clauses) + ")")
+        rank = "CASE WHEN " + " OR ".join(exact_clauses) + " THEN 0 ELSE 1 END"
         sql = (
             f"SELECT {self._SELECT} FROM corpus_files WHERE {' AND '.join(where)} "
-            "ORDER BY LOWER(filename) ASC, id ASC LIMIT ?"
+            f"ORDER BY {rank} ASC, LOWER(filename) ASC, id ASC LIMIT ?"
         )
+        # ORDER BY is rendered after WHERE, so its placeholders bind after the
+        # WHERE ones and before LIMIT — the order below is load-bearing.
+        params.extend(exact_params)
         params.append(limit)
         rows = self.conn.execute(sql, params).fetchall()
         return [self._decode_row(dict(zip(self._COLS, r))) for r in rows]
@@ -468,22 +490,35 @@ class CorpusFilesRepository:
             [status, detail_json, file_id],
         )
 
-    def move_to_corpus(self, file_id: str, target_corpus_id: str) -> bool:
+    def move_to_corpus(self, file_id: str, target_corpus_id: str, *, expected_corpus_id: str | None = None) -> bool:
         """Reparent a file into another corpus (the Library's drag-and-drop).
 
         Returns False if the file doesn't exist. ``path`` is cleared: it is
         unique per ``(corpus_id, path)`` and describes a location inside the
         OLD corpus, so carrying it over could collide with an existing file in
         the target and would misdescribe the file either way.
+
+        ``expected_corpus_id`` makes the reparent a compare-and-set, and also
+        returns False when the file has since moved elsewhere. Two concurrent
+        moves both validate the source before writing anything, so both reach
+        this call; last-writer-wins would let the later one overwrite a move
+        that already completed while the loser's chunks sit at ITS target,
+        leaving the file in one collection and its body in another. The caller
+        (``app/api/collections.py::move_file``) passes the source it
+        validated, and on False looks up where the file actually is.
         """
         row = self.get(file_id)
         if row is None:
             return False
-        self.conn.execute(
-            "UPDATE corpus_files SET corpus_id = ?, path = NULL, updated_at = current_timestamp WHERE id = ?",
-            [target_corpus_id, file_id],
-        )
-        return True
+        if expected_corpus_id is not None and row.get("corpus_id") != expected_corpus_id:
+            return False
+        sql = "UPDATE corpus_files SET corpus_id = ?, path = NULL, updated_at = current_timestamp WHERE id = ?"
+        params: list[Any] = [target_corpus_id, file_id]
+        if expected_corpus_id is not None:
+            sql += " AND corpus_id = ?"
+            params.append(expected_corpus_id)
+        updated = self.conn.execute(sql + " RETURNING id", params).fetchall()
+        return bool(updated)
 
     def delete(self, file_id: str) -> None:
         """Hard-delete a file row (individual files are not soft-deleted)."""

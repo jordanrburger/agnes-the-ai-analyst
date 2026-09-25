@@ -1,0 +1,179 @@
+name: Promote :daily
+
+# Daily release channel. Instances that pin `image_tag = "daily"` get at most
+# one upgrade a day: this workflow re-points `:daily` at the build `:rapid`
+# (every main merge) holds at 03:00 UTC. The VM side is unchanged —
+# agnes-auto-upgrade.sh keeps ticking every 5 minutes and simply sees a new
+# digest once a day.
+#
+# Manual dispatch promotes on demand, or rolls `:daily` back by passing a
+# specific `stable-YYYY.MM.N` as source_tag.
+#
+# `:standard` is the older name of this channel and moves with `:daily` on
+# every run, scheduled or `source_tag` rollback, for instances already pinned
+# to it.
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: 'Image tag to promote to :daily and :standard — `rapid` or a specific stable-YYYY.MM.N (rollback)'
+        type: string
+        default: 'rapid'
+
+permissions:
+  contents: read
+  packages: write
+
+# A scheduled promotion and a manual rollback must not interleave.
+concurrency:
+  group: promote-daily-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate source tag
+        id: source
+        env:
+          SOURCE_INPUT: ${{ inputs.source_tag }}
+        run: |
+          SOURCE="${SOURCE_INPUT:-rapid}"
+          if ! printf '%s' "$SOURCE" | grep -qE '^(rapid|stable-[0-9]{4}\.[0-9]{2}\.[0-9]+)$'; then
+            echo "::error::source_tag must be 'rapid' or 'stable-YYYY.MM.N', got '$SOURCE'"
+            exit 1
+          fi
+          echo "tag=$SOURCE" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve AR mirror config
+        id: armirror
+        env:
+          AR_LOCATION: ${{ vars.AR_LOCATION }}
+          AR_PROJECT: ${{ vars.AR_PROJECT }}
+          AR_REPO: ${{ vars.AR_REPO }}
+        run: |
+          if [ -n "$AR_LOCATION" ] && [ -n "$AR_PROJECT" ] && [ -n "$AR_REPO" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "repo=${AR_LOCATION}-docker.pkg.dev/${AR_PROJECT}/${AR_REPO}/agnes" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Authenticate to Google Cloud (Artifact Registry mirror)
+        id: gcp_auth
+        if: steps.armirror.outputs.enabled == 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          token_format: access_token
+
+      - name: Log in to Artifact Registry
+        if: steps.gcp_auth.outcome == 'success'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ vars.AR_LOCATION }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp_auth.outputs.access_token }}
+
+      - name: Re-point :daily
+        env:
+          SOURCE: ${{ steps.source.outputs.tag }}
+          REPO_SLUG: ${{ github.repository }}
+          AR_ENABLED: ${{ steps.armirror.outputs.enabled }}
+          AR_REPO: ${{ steps.armirror.outputs.repo }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RETRY_BACKOFF_SECONDS: 10
+        run: |
+          set -euo pipefail
+          REPO="ghcr.io/${REPO_SLUG}"
+
+          # A build a rollback marked broken must not reach :daily. Fails
+          # closed: only a registry 404 proves the :deprecated-* tag is absent;
+          # any other answer (timeout, auth, 5xx) stops the promotion. Secrets
+          # go to curl through -K on stdin, never on argv.
+          if [ "$SOURCE" != "rapid" ]; then
+            DEPRECATED="deprecated-${SOURCE#stable-}"
+            REGISTRY_TOKEN=$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GH_TOKEN" \
+              | curl -sf --max-time 30 -K - \
+                  "https://ghcr.io/token?scope=repository:${REPO_SLUG}:pull&service=ghcr.io" \
+              | jq -er .token)
+            STATUS=$(printf 'header = "Authorization: Bearer %s"\n' "$REGISTRY_TOKEN" \
+              | curl -s --max-time 30 -o /dev/null -w '%{http_code}' -K - -I \
+                  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+                  "https://ghcr.io/v2/${REPO_SLUG}/manifests/${DEPRECATED}") || true
+            case "$STATUS" in
+              404) ;;
+              200)
+                echo "::error::$SOURCE carries :$DEPRECATED from a prior rollback — refusing to promote it"
+                exit 1 ;;
+              *)
+                echo "::error::could not confirm whether :$DEPRECATED exists (registry answered '${STATUS:-no response}') — not promoting"
+                exit 1 ;;
+            esac
+          fi
+
+          # Resolve the digest once so :rapid moving mid-step cannot leave
+          # the two registries on different builds.
+          DIGEST=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest}}' | jq -er .digest)
+          echo "Promoting $REPO:$SOURCE ($DIGEST) to :daily"
+
+          # --prefer-index=false makes each alias a carbon copy of the source
+          # manifest. The default wraps a single-platform manifest in a NEW
+          # manifest list: the alias then gets a different digest, and the
+          # weekly prune sees the source version as alias-less and may delete
+          # the child the list still points at. The mirror is fed from GHCR,
+          # not from its own :rapid, because rollback.yml re-points only the
+          # GHCR tags.
+          ALIASES=("$REPO:daily" "$REPO:standard")
+          if [ "$AR_ENABLED" = "true" ]; then
+            ALIASES+=("$AR_REPO:daily" "$AR_REPO:standard")
+          fi
+
+          # `:standard` is the older name of this channel, so a failed publish
+          # must not stop the step before every alias is checked: record the
+          # failure, keep going, and verify all of them before exiting.
+          FAILED_PUBLISH=0
+          for alias in "${ALIASES[@]}"; do
+            published=0
+            for attempt in 1 2 3; do
+              if docker buildx imagetools create --prefer-index=false -t "$alias" "$REPO@$DIGEST"; then
+                published=1
+                break
+              fi
+              echo "::warning::publishing $alias failed (attempt $attempt/3)"
+              sleep "$((attempt * RETRY_BACKOFF_SECONDS))"
+            done
+            [ "$published" = "1" ] || FAILED_PUBLISH=1
+          done
+
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          }
+          MISMATCH=0
+          for alias in "${ALIASES[@]}"; do
+            GOT=$(digest_of "$alias" || echo "unresolved")
+            if [ "$GOT" != "$DIGEST" ]; then
+              echo "::error::$alias is $GOT, not the promoted $DIGEST — re-run this workflow with the same source_tag"
+              MISMATCH=1
+            fi
+          done
+          if [ "$FAILED_PUBLISH" = "1" ] || [ "$MISMATCH" = "1" ]; then
+            exit 1
+          fi
+
+          {
+            echo "### :daily and :standard promoted"
+            echo "- source: \`$SOURCE\`"
+            echo "- digest: \`$DIGEST\`"
+            echo "- tags: \`daily\`, \`standard\`"
+          } >> "$GITHUB_STEP_SUMMARY"

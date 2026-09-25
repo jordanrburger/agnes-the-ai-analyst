@@ -54,8 +54,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional
+from typing import Any
 
 #: The fenced block the workspace prompt asks for. Tolerant on purpose — a
 #: model writing ```` ```sources ```` with trailing spaces, or with the CRLF a
@@ -83,7 +84,18 @@ _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 #: One claim per line: `kind: ref`. Anything else in the block is ignored
 #: rather than treated as an error — a stray blank line or a comment must not
 #: cost the reader the whole block.
-_CLAIM_RE = re.compile(r"^\s*(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE)
+#:
+#: The optional leading group tolerates a markdown list marker in front of the
+#: kind word (`- table: mrr`, `2. document: x.pdf`) — a model asked for "one
+#: claim per line" routinely reaches for a bullet or a numbered list instead
+#: of the bare form the prompt shows, and the more lines the block has (a
+#: multi-document run naming five files) the more likely that habit is. Before
+#: this every line in such a block silently failed to match, so a real block
+#: with real claims parsed as `declared=True, claims=[]` — on the wire and in
+#: the UI, indistinguishable from an answer that named nothing at all (#2495).
+_CLAIM_RE = re.compile(
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE
+)
 
 #: Claim kinds that name something the agent should have touched, and can
 #: therefore be checked. `assumption` is free text about the analyst's own
@@ -225,7 +237,7 @@ _SEGMENT_RE = re.compile(
 )
 
 
-def normalize_origin(raw: Optional[str]) -> Optional[str]:
+def normalize_origin(raw: str | None) -> str | None:
     """One of :data:`ASSUMPTION_ORIGINS`, or ``None`` for anything else."""
     if not raw:
         return None
@@ -233,7 +245,7 @@ def normalize_origin(raw: Optional[str]) -> Optional[str]:
     return _ORIGIN_ALIASES.get(key)
 
 
-def _split_assumption(ref: str) -> tuple[str, Optional[str], Optional[str]]:
+def _split_assumption(ref: str) -> tuple[str, str | None, str | None]:
     """``(statement, origin, why)`` out of one assumption line's body.
 
     The statement is everything up to the first ``|`` segment that carries
@@ -264,12 +276,12 @@ class SourceClaim:
     kind: str  # "table" | "metric" | "glossary" | "document" | "assumption"
     ref: str
     #: None for kinds that carry nothing to check (see VERIFIABLE_KINDS).
-    verified: Optional[bool] = None
+    verified: bool | None = None
     #: ``assumption`` only: one of ASSUMPTION_ORIGINS, or None when the line
     #: did not say (or said something outside the vocabulary).
-    origin: Optional[str] = None
+    origin: str | None = None
     #: ``assumption`` only: the one-sentence rationale, or None.
-    why: Optional[str] = None
+    why: str | None = None
 
 
 @dataclass(frozen=True)
@@ -316,7 +328,7 @@ def _first_block_span(content: str, open_re: re.Pattern[str] = _OPEN_RE):
     return (m.start(), body_start, body_end, body_end + len(_CLOSE))
 
 
-def extract_block(content: str) -> Optional[str]:
+def extract_block(content: str) -> str | None:
     """The raw body of the first `sources` block, or None."""
     if not content:
         return None
@@ -414,7 +426,7 @@ def parse_claims(block_body: str) -> list[SourceClaim]:
     return out
 
 
-def _tool_call_haystack(tool_calls: Optional[Iterable[Any]]) -> str:
+def _tool_call_haystack(tool_calls: Iterable[Any] | None) -> str:
     """Everything the turn's tool calls said, as one lowercase string.
 
     Deliberately crude. The alternative — parsing SQL out of each call and
@@ -480,7 +492,13 @@ def _document_needles(ref: str) -> list[str]:
     head = _DESCRIPTION_SEP_RE.split(ref, 1)[0].strip()
     if head:
         cands.add(head)
-    for cand in list(cands):
+    # `list()` is load-bearing, not a stray cast PERF101 can drop: the loop
+    # body calls `cands.update(...)`, and iterating the set directly raises
+    # `RuntimeError: Set changed size during iteration` the first time a
+    # candidate needs peeling — every `document:` claim with a `/` or a `.`
+    # in it, found live while writing this fix (#2495). ruff's autofix cannot
+    # see that the body mutates the very thing it walks.
+    for cand in list(cands):  # noqa: PERF101
         base = cand.rsplit("/", 1)[-1]
         cands.update((base, base.rsplit(".", 1)[0]))
     return [c for c in cands if c == ref or len(c) >= _MIN_DERIVED_NEEDLE]
@@ -488,8 +506,8 @@ def _document_needles(ref: str) -> list[str]:
 
 def verify(
     claims: list[SourceClaim],
-    tool_calls: Optional[Iterable[Any]],
-    tool_results: Optional[Iterable[Any]] = None,
+    tool_calls: Iterable[Any] | None,
+    tool_results: Iterable[Any] | None = None,
 ) -> list[SourceClaim]:
     """Judge each checkable claim against the record of what the turn ran.
 
@@ -515,7 +533,7 @@ def verify(
     # a tool's output (a query's rows, a fact dump), this runs on every
     # assistant message of every history read, and a turn with no document
     # claim never needs it.
-    document_haystack: Optional[tuple[str, str]] = None
+    document_haystack: tuple[str, str] | None = None
     out: list[SourceClaim] = []
     for c in claims:
         if c.kind not in VERIFIABLE_KINDS:
@@ -554,8 +572,8 @@ def verify(
 
 def verdict(
     content: str,
-    tool_calls: Optional[Iterable[Any]] = None,
-    tool_results: Optional[Iterable[Any]] = None,
+    tool_calls: Iterable[Any] | None = None,
+    tool_results: Iterable[Any] | None = None,
 ) -> SourcesVerdict:
     """The whole pass: parse the block, check what can be checked.
 
