@@ -290,6 +290,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # External outcomes (autonomous-coding-agents design §G).
     "/api/v1/agents/{slug}/runs/{run_id}/outcome": ("agent run outcome", "agent_run_report_outcome"),
     "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
+    "/api/v1/agent-runs/attention/acknowledge": ("agent runs", "agent_attention_dismiss"),
     # Owner-wide schedule listing (agent activity view). `agnes agent schedule
     # list` with no slug is the CLI half — the command-UX standard's
     # "default scope = everywhere", rather than a second command.

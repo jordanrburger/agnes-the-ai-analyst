@@ -379,6 +379,32 @@ class AgentRunsPgRepository:
             )
         return bool(res.rowcount)
 
+    def acknowledge_attention_for_owner(self, owner_user_id: str, user_id: str, *, trigger_ref: str | None = None) -> int:
+        """Dismiss every run currently asking this owner — or one schedule's.
+
+        "Dismiss all" in one statement, not one request per run: a row that
+        half-dismissed after a dropped connection used to leave the badge and
+        the row disagreeing. The WHERE clause is the owner-level attention
+        predicate verbatim (`_ATTENTION_STATUSES_SQL` + `_ATTENTION_SQL`), so
+        it can only clear what the badge is counting — never a chat turn's
+        failure or a deleted schedule's run nobody can see. Returns how many
+        runs stopped asking.
+        """
+        where = (
+            f"owner_user_id = :o AND status IN ({_ATTENTION_STATUSES_SQL}) "
+            f"AND acknowledged_at IS NULL AND {_ATTENTION_SQL}"
+        )
+        params: dict[str, Any] = {"o": owner_user_id, "now": datetime.now(UTC), "by": user_id}
+        if trigger_ref is not None:
+            where += " AND trigger_ref = :ref"
+            params["ref"] = trigger_ref
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(f"UPDATE agent_runs SET acknowledged_at = :now, acknowledged_by = :by WHERE {where}"),
+                params,
+            )
+        return int(res.rowcount or 0)
+
     def delete_for_agent(self, agent_id: str) -> int:
         """Drop an agent's runs — called from the agent-delete cascade, the
         same way ``agent_schedules``/``agent_webhooks`` are cleaned up."""

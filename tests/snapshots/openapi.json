@@ -5107,6 +5107,43 @@
         "title": "ArtifactsGcResponse",
         "type": "object"
       },
+      "AttentionAcknowledgeOut": {
+        "properties": {
+          "acknowledged": {
+            "title": "Acknowledged",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "acknowledged",
+          "count"
+        ],
+        "title": "AttentionAcknowledgeOut",
+        "type": "object"
+      },
+      "AttentionAcknowledgeRequest": {
+        "description": "Body of `POST /api/v1/agent-runs/attention/acknowledge`.",
+        "properties": {
+          "schedule_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
+          }
+        },
+        "title": "AttentionAcknowledgeRequest",
+        "type": "object"
+      },
       "AudienceClassIn": {
         "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of Agnes groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
         "properties": {
@@ -80720,6 +80757,79 @@
           }
         },
         "summary": "List Agent Run Attention",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agent-runs/attention/acknowledge": {
+      "post": {
+        "description": "Dismiss every run asking you, or one schedule's, in one request.\n\nThe same set `GET /agent-runs/attention` lists (the repo reuses its\npredicate verbatim), so it can only clear what the badge is counting.\nA `schedule_id` that is not yours clears nothing and says so\n(`acknowledged: 0`), rather than a 404 that would confirm it exists.\nAcknowledging never changes a run's status. `count` is the badge's\nnumber afterwards \u2014 the same field the sibling GET returns.\n\nSession-scoped like the GET: an agent PAT is refused, since dismissing\nacross its owner's whole stack is not an agent's call to make.",
+        "operationId": "acknowledge_agent_run_attention_api_v1_agent_runs_attention_acknowledge_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AttentionAcknowledgeRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionAcknowledgeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Agent Run Attention",
         "tags": [
           "agent-runtime"
         ]

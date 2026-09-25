@@ -109,6 +109,7 @@ class TestWhoMayReadRuns:
     def test_reading_runs_requires_authentication(self, env):
         assert env["client"].get(_RUNS).status_code == 401
         assert env["client"].get(_ATTENTION).status_code == 401
+        assert env["client"].post(f"{_ATTENTION}/acknowledge").status_code == 401
 
     def test_another_users_agent_is_not_readable(self, other_client):
         # Refused on ownership, before the backend is consulted at all — so
@@ -166,3 +167,7 @@ class TestTheDuckDbSideFailsClean:
 
     def test_the_attention_feed(self, owner_client):
         _assert_typed_501(owner_client.get(_ATTENTION))
+
+    def test_dismissing_everything_at_once(self, owner_client):
+        _assert_typed_501(owner_client.post(f"{_ATTENTION}/acknowledge"))
+        _assert_typed_501(owner_client.post(f"{_ATTENTION}/acknowledge", json={"schedule_id": "sch_1"}))

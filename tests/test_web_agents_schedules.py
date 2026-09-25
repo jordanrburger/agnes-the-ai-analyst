@@ -1529,11 +1529,19 @@ class TestDismissMovesEveryCount:
 
     def test_the_row_menu_dismisses_every_run_the_row_counts(self):
         """One of two cleared and the dot left on is a control that looks like
-        it worked."""
+        it worked — so the row's Dismiss is ONE request for the whole schedule
+        (it can no longer half-succeed across a dropped connection), and the
+        badge takes the server's own count afterwards."""
         js = self._js()
         body = js[js.index("function dismissRow") :]
         body = body[: body.index("\n  }\n")]
-        assert "askingIds(row)" in body and "reduce(" in body
+        assert "acknowledgeAttention(row.dataset.scheduleId)" in body
+        assert "settleRowDismissed(row)" in body and "setAttentionTotal(res.count)" in body
+        assert "reduce(" not in body, "back to one request per run"
+        settle = js[js.index("function settleRowDismissed") :]
+        settle = settle[: settle.index("\n  }\n")]
+        assert "askingIds(row)" in settle and "noteRowDismissed(row, id)" in settle
+        assert '"/api/v1/agent-runs/attention/acknowledge"' in js
 
     def test_older_unseen_failures_are_fetched_by_id(self):
         """A failure six successes ago is off the recent-runs page and still

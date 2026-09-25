@@ -919,6 +919,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A human marked an agent run's question or failure as seen.",
     ),
+    "agent_run.acknowledge_bulk": AuditEvent(
+        "agent_run.acknowledge_bulk",
+        "mutation",
+        "A human dismissed every agent run asking for them, or every run of one schedule, in one action.",
+    ),
     "agent.run_outcome.record": AuditEvent(
         "agent.run_outcome.record",
         "mutation",

@@ -1452,6 +1452,44 @@ async def list_agent_run_attention(
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r) for r in rows]}
 
 
+class AttentionAcknowledgeRequest(BaseModel):
+    """Body of `POST /api/v1/agent-runs/attention/acknowledge`."""
+
+    #: Narrow to one schedule's runs — a row's Dismiss. Omitted: every run
+    #: asking you, across every agent you own ("Dismiss all").
+    schedule_id: str | None = Field(default=None, max_length=200)
+
+
+class AttentionAcknowledgeOut(BaseModel):
+    acknowledged: int
+    count: int
+
+
+@router.post("/agent-runs/attention/acknowledge", response_model=AttentionAcknowledgeOut)
+async def acknowledge_agent_run_attention(
+    body: AttentionAcknowledgeRequest | None = None,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Dismiss every run asking you, or one schedule's, in one request.
+
+    The same set `GET /agent-runs/attention` lists (the repo reuses its
+    predicate verbatim), so it can only clear what the badge is counting.
+    A `schedule_id` that is not yours clears nothing and says so
+    (`acknowledged: 0`), rather than a 404 that would confirm it exists.
+    Acknowledging never changes a run's status. `count` is the badge's
+    number afterwards — the same field the sibling GET returns.
+
+    Session-scoped like the GET: an agent PAT is refused, since dismissing
+    across its owner's whole stack is not an agent's call to make.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "session_required"})
+    repo = agent_runs_repo()
+    schedule_id = body.schedule_id if body else None
+    acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
+    return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
+
+
 @router.get("/jobs/{job_id}")
 async def get_agent_job(
     job_id: str,

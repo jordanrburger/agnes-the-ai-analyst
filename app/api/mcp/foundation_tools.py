@@ -763,6 +763,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_runs",
     "agent_run_get",
     "agent_attention",
+    # Dismiss what is waiting — triple-surface with
+    # POST /api/v1/agent-runs/attention/acknowledge + `agnes agent runs
+    # --attention --dismiss`.
+    "agent_attention_dismiss",
     # Owner-wide schedule listing — triple-surface with
     # GET /api/v1/agent-schedules + `agnes agent schedule list`.
     "agent_schedules",
@@ -1056,6 +1060,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_runs",
         "agent_run_get",
         "agent_attention",
+        "agent_attention_dismiss",
         "agent_schedules",
         "agent_run_report_outcome",
         "agent_job_get",
@@ -5843,6 +5848,38 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/v1/agent-schedules",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_attention_dismiss(schedule_id: str = "") -> dict:
+        """Dismiss what is waiting on you — everything, or one schedule's runs.
+
+        Clears exactly the set ``agent_attention`` lists (failures, questions
+        and flagged runs of your schedules that nobody has dismissed yet). It
+        never changes a run's status: a failed run stays failed in its
+        history, it only stops asking. Idempotent — dismissing twice is not
+        two events.
+
+        Args:
+            schedule_id: Optional. One schedule's id (from ``agent_schedules``)
+                to clear only its runs. Empty clears everything.
+
+        Returns ``{acknowledged, count}``: how many runs stopped asking, and
+        how many schedules still need you afterwards. Mirrors
+        ``POST /api/v1/agent-runs/attention/acknowledge`` and
+        ``agnes agent runs --attention --dismiss``.
+        """
+        body: dict[str, Any] = {}
+        if schedule_id:
+            body["schedule_id"] = schedule_id
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/agent-runs/attention/acknowledge",
+                json=body,
                 headers=headers_fn(),
                 timeout=30,
             )

@@ -549,26 +549,51 @@
     }
   }
 
+  /** Dismiss what is asking — one schedule's runs, or (no id) everything —
+   *  in ONE request. The server clears exactly the set the badge counts and
+   *  answers with the badge's number afterwards (`count`), which is the
+   *  authoritative total: resolves `{ok, count}`. */
+  function acknowledgeAttention(scheduleId) {
+    return fetch("/api/v1/agent-runs/attention/acknowledge", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scheduleId ? { schedule_id: scheduleId } : {}),
+    })
+      .then(function (r) {
+        return r.ok ? r.json() : null;
+      })
+      .then(function (d) {
+        return d ? { ok: true, count: d.count } : { ok: false };
+      })
+      .catch(function () {
+        return { ok: false };
+      });
+  }
+
+  /** The DOM half of a row whose every asking run was just dismissed: the
+   *  row's own marks through `noteRowDismissed` (one bookkeeping path for
+   *  every way in), and any open history's Dismiss buttons settled rather
+   *  than left to POST the same acknowledgement again. */
+  function settleRowDismissed(row) {
+    askingIds(row).forEach(function (id) {
+      noteRowDismissed(row, id);
+      var shown = row.parentNode && row.parentNode.querySelector('.act-run[data-run-id="' + id + '"] .act-run-ack');
+      if (shown) settleDismissed(shown);
+    });
+  }
+
   /** The row menu's Dismiss: every run of this schedule still asking, not
    *  only the newest — a menu that cleared one of two and left the dot on
-   *  would be a control that looks like it worked. */
+   *  would be a control that looks like it worked. One request, so it can no
+   *  longer half-succeed. */
   function dismissRow(row) {
-    var ids = askingIds(row);
-    return ids.reduce(function (chain, id) {
-      return chain.then(function (okAll) {
-        return acknowledgeRun(row.dataset.agentSlug, id).then(function (ok) {
-          if (ok) {
-            noteRowDismissed(row, id);
-            // An open history may be showing this very run with its own
-            // Dismiss; settle it rather than leave a button that would POST
-            // the same acknowledgement again.
-            var shown = row.parentNode && row.parentNode.querySelector('.act-run[data-run-id="' + id + '"] .act-run-ack');
-            if (shown) settleDismissed(shown);
-          }
-          return okAll && ok;
-        });
-      });
-    }, Promise.resolve(true));
+    return acknowledgeAttention(row.dataset.scheduleId).then(function (res) {
+      if (!res.ok) return false;
+      settleRowDismissed(row);
+      setAttentionTotal(res.count);
+      return true;
+    });
   }
 
   function menuFor(row) {

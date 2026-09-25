@@ -464,6 +464,53 @@ class TestALaterSuccessClearsEarlierFailures:
         assert repo.count_attention_for_owner("u_owner") == 1
 
 
+class TestDismissingManyAtOnce:
+    """`acknowledge_attention_for_owner` — "Dismiss all", and a row's Dismiss,
+    as one statement over exactly the set the badge counts."""
+
+    def test_it_clears_everything_the_badge_counts(self, repo, pg_engine):
+        sid, sid2 = _live_schedule(pg_engine), _live_schedule(pg_engine, "sch_2")
+        for i, ref in enumerate([sid, sid, sid2]):
+            _open(repo, f"run_{i}", trigger_ref=ref, started=_T0 + timedelta(hours=i))
+            repo.close_run(f"run_{i}", "failed", error_code="boom")
+
+        assert repo.acknowledge_attention_for_owner("u_owner", "u_owner") == 3
+        assert repo.count_attention_for_owner("u_owner") == 0
+        assert repo.get("run_0")["status"] == "failed"
+        assert repo.get("run_0")["acknowledged_by"] == "u_owner"
+
+    def test_one_schedule_only(self, repo, pg_engine):
+        sid, sid2 = _live_schedule(pg_engine), _live_schedule(pg_engine, "sch_2")
+        for rid, ref in (("run_a", sid), ("run_b", sid2)):
+            _open(repo, rid, trigger_ref=ref)
+            repo.close_run(rid, "failed", error_code="boom")
+
+        assert repo.acknowledge_attention_for_owner("u_owner", "u_owner", trigger_ref=sid) == 1
+        assert repo.count_attention_by_schedule("u_owner") == {sid2: 1}
+
+    def test_it_never_reaches_what_the_badge_does_not_count(self, repo, pg_engine):
+        """Another owner's runs, a chat turn's failure and a deleted schedule's
+        run are outside the predicate, so a bulk dismiss cannot touch them."""
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_theirs", owner="u_other", trigger_ref=sid)
+        _open(repo, "run_chat", kind="chat")
+        _open(repo, "run_orphan", trigger_ref="sch_deleted")
+        for rid in ("run_theirs", "run_chat", "run_orphan"):
+            repo.close_run(rid, "failed", error_code="boom")
+
+        assert repo.acknowledge_attention_for_owner("u_owner", "u_owner") == 0
+        for rid in ("run_theirs", "run_chat", "run_orphan"):
+            assert repo.get(rid)["acknowledged_at"] is None
+
+    def test_a_second_call_is_a_no_op(self, repo, pg_engine):
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_1", trigger_ref=sid)
+        repo.close_run("run_1", "failed", error_code="boom")
+        repo.acknowledge_attention_for_owner("u_owner", "u_owner")
+        assert repo.acknowledge_attention_for_owner("u_owner", "someone") == 0
+        assert repo.get("run_1")["acknowledged_by"] == "u_owner"
+
+
 class TestListing:
     def test_runs_come_back_newest_first_for_one_agent_only(self, repo):
         for i in range(3):
