@@ -182,8 +182,13 @@ public final class ChatModel: ObservableObject {
   /// excluded — the uncertainty banner's "Refresh history" action and the
   /// always-allowed cancel must keep working while either is set; `send()`
   /// and `upload()` layer their own extra checks on top of this.
+  ///
+  /// `isTerminating` is checked alongside `isShuttingDown`: it latches
+  /// synchronously when quit begins, while `isShuttingDown` is only set once
+  /// the coordinator's `Task` reaches `disconnect` — a command admitted in
+  /// between would start a turn the quit never cancels.
   var canIssueCommand: Bool {
-    guard controller != nil, isConnected, !isShuttingDown else { return false }
+    guard controller != nil, isConnected, !isShuttingDown, !isTerminating else { return false }
     guard let session = sessionInfo, session.isSendable else { return false }
     return currentState.lastFatal == nil
   }
@@ -203,7 +208,9 @@ public final class ChatModel: ObservableObject {
   /// can show *why* Send is disabled instead of a dead control (round 1,
   /// Important 5).
   public var sendBlockedReason: String? {
-    guard controller != nil, isConnected, !isShuttingDown else { return SendBlockedReason.notConnected }
+    guard controller != nil, isConnected, !isShuttingDown, !isTerminating else {
+      return SendBlockedReason.notConnected
+    }
     guard let session = sessionInfo, session.isSendable else { return SendBlockedReason.sessionNotReady }
     let state = currentState
     if state.lastFatal != nil { return SendBlockedReason.fatal }

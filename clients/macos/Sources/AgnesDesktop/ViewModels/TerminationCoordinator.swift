@@ -67,8 +67,6 @@ final class TerminationCoordinator {
     // spawn, whichever of `beginTerminating()`/the `Task` below runs first.
     runs.beginTerminating()
 
-    let cancelRunningTurn = chat.turn.isActive
-
     Task {
       // Re-review round 2, Important 1 + 2: the transition join, `disconnect`,
       // AND the one-shot run's own cancellation now share ONE clock — moving
@@ -80,7 +78,10 @@ final class TerminationCoordinator {
         // Chat's discovery listings run on their own CLI client, so the
         // runs-side `cancelAll()` above never reaches them.
         async let listingCancellation: Void = self.chat.cancelDirectoryListingsForTermination()
-        let outcome = await self.chat.disconnect(cancelRunningTurn: cancelRunningTurn)
+        // Always `true`: `disconnect` cancels whatever turn is live when it
+        // actually runs (`turn.opID`, nil when idle), never a decision
+        // snapshotted before this Task was scheduled.
+        let outcome = await self.chat.disconnect(cancelRunningTurn: true)
         await runCancellation
         await listingCancellation
         return outcome
