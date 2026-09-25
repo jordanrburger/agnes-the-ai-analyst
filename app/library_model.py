@@ -2303,7 +2303,24 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     try:
         from app.api.store import ORGANIZATION_PUBLISHER_LABEL
 
-        for g in granted_plugins(uid) if _sweep_needed("plugin") else ():
+        _granted_plugins = granted_plugins(uid) if _sweep_needed("plugin") else []
+        # Which registered marketplace each plugin came from, by its display
+        # name — the Marketplace facet's value. An organization that keeps one
+        # marketplace per business domain filters by domain through it. Read
+        # only when a plugin row exists; a missing registry row falls back to
+        # the id rather than dropping the plugin out of the facet.
+        _marketplace_names: dict = {}
+        if _granted_plugins:
+            try:
+                from src.repositories import marketplace_registry_repo
+
+                _marketplace_names = {
+                    m["id"]: (m.get("name") or m["id"]) for m in marketplace_registry_repo().list_all()
+                }
+            except Exception as e:
+                logger.warning("/library: could not read marketplace names: %s", e)
+
+        for g in _granted_plugins:
             pl = g.row
             mid, pname = pl.get("marketplace_id"), pl.get("name")
             _add_shared_row(
@@ -2331,8 +2348,17 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # The tier is real for plugins too, so the Optional/Required
                 # facet slices them the way it slices data packages.
                 requirement=("required" if g.requirement == "required" else "optional"),
+                # The category is a Tag here exactly as it is on a store
+                # entity's row — `marketplace-metadata.json` promises it as a
+                # filter, and without this a curated plugin was the one kind
+                # the Tags facet could never match.
+                tags=[pl["category"]] if pl.get("category") else [],
             )
             row = items[-1]
+            row["marketplace_key"] = mid or ""
+            row["marketplace_label"] = _marketplace_names.get(mid) or mid or ""
+            if row["marketplace_label"]:
+                row["search"] = f"{row['search']} {row['marketplace_label'].lower()}"
             # Same three fields the store-entity rows carry, so the trust
             # marker macro reads one vocabulary across every Library row.
             # A curated plugin has no per-item verification state — the

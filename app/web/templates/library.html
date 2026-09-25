@@ -191,6 +191,9 @@
                    longer exists. #}
                 data-type-label="{{ c.type_label }}"
                 data-origin="{{ c.origin }}"
+                {# Which registered marketplace a curated plugin came from (its
+                   id); empty on rows built inside Agnes. The Marketplace facet. #}
+                data-marketplace="{{ c.marketplace_key or '' }}"
                 data-requirement="{{ c.requirement }}"
                 {# One attribute, two consumers: the "In stack" segment keeps
                    rows whose value is `in_stack`, and the Filter menu's "Not
@@ -2443,7 +2446,10 @@
          menu is not built at all rather than built empty. It comes back on its
          own — these are page-load facts, and the next render with two of
          anything in it has a live control again. #}
-      {% set _cats = (library_entity_cats or []) + [
+      {# Marketplace first: on the Marketplace page "which marketplace (and so
+         which team or domain) is this from" is the question people browse by.
+         Offered only when the caller reaches plugins from two or more. #}
+      {% set _cats = [('marketplace', 'Marketplace', library_marketplaces or [])] + (library_entity_cats or []) + [
          ('tag', 'Tags', library_tags),
          ('age', 'Added', library_ages),
          ('ownership', 'Yours or shared', library_ownerships),
@@ -3864,6 +3870,7 @@
     // in the menu (value="available"), a chip that states the condition.
     { key: 'availability', attr: 'data-stack', label: 'Not added yet', toggle: true },
     { key: 'requirement', attr: 'data-requirement', label: 'Access' },
+    { key: 'marketplace', attr: 'data-marketplace', label: 'Marketplace' },
     // Entity facets from the fact graph — `multi` because a collection is
     // about as many clients as its documents name. Emitted from the SAME
     // server list that renders the menu and the row attributes; an entry
