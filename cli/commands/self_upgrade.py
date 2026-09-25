@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Optional, Union
 from urllib.parse import urlparse
 
 import typer
@@ -20,7 +21,7 @@ import typer
 from cli.config import _config_dir, get_server_url
 from cli.lib.hooks import maybe_refresh_claude_hooks
 from cli.update_check import UpdateInfo, check, format_outdated_notice
-from cli.upgrade_status import record_outcome
+from cli.upgrade_status import record_outcome, stage_pending_hint
 from cli.win_app_control import block_reason, is_app_control_block
 from cli.win_app_control import hint as app_control_hint
 
@@ -119,7 +120,7 @@ def _read_last_known_good_meta() -> dict:
         return {}
 
 
-def _read_last_known_good() -> str | None:
+def _read_last_known_good() -> Optional[str]:
     """Back-compat shim: the prior wheel's download URL (or None). Kept so old
     callers/tests that only need the URL keep working; the full record is
     ``_read_last_known_good_meta``."""
@@ -186,7 +187,7 @@ def _gc_wheel_cache(keep_name: str) -> None:
         pass
 
 
-def _record_wheel_cache(version: str, wheel_path: Path, download_url: str | None = None) -> dict:
+def _record_wheel_cache(version: str, wheel_path: Path, download_url: Optional[str] = None) -> dict:
     """Copy a verified wheel into the cache, GC to the last N, and return the
     ``{version, wheel_filename, sha256}`` metadata. ``{}`` on any error (the
     caller still records the download URL — the cache is a best-effort rollback
@@ -213,7 +214,7 @@ def _record_wheel_cache(version: str, wheel_path: Path, download_url: str | None
         return {}
 
 
-def _cached_wheel_for(meta: dict) -> Path | None:
+def _cached_wheel_for(meta: dict) -> Optional[Path]:
     """Return the cached wheel Path iff it exists AND its sha256 matches the
     recorded digest (defends against a truncated/corrupt cache). Else None."""
     if not meta:
@@ -239,13 +240,13 @@ def _rollback_artifact_ok(meta: dict) -> bool:
     return _cached_wheel_for(meta) is not None
 
 
-def _uv_tool_bin_path() -> Path | None:
+def _uv_tool_bin_path() -> Optional[Path]:
     """Locate the agnes shim uv installed.
 
     Tries `uv tool dir --bin` (uv >= 0.5). Falls back to uv's documented
     default install location on older uv where `--bin` is rejected.
     """
-    bin_dir: Path | None = None
+    bin_dir: Optional[Path] = None
     try:
         out = subprocess.run(
             ["uv", "tool", "dir", "--bin"],
@@ -276,7 +277,7 @@ def _uv_tool_bin_path() -> Path | None:
     return None
 
 
-def _pip_bin_path(user: bool = False) -> Path | None:
+def _pip_bin_path(user: bool = False) -> Optional[Path]:
     """Console-script path for a pip install.
 
     Normally `<venv>/bin/agnes` (POSIX) or `<venv>\\Scripts\\agnes.exe`
@@ -463,7 +464,7 @@ def _install_with_pip(download_url: str, *, quiet: bool, user: bool = False) -> 
         return subprocess.run(cmd, stdout=out).returncode
 
 
-def _download_wheel(url: str, dest_dir: Path, *, quiet: bool) -> Path | None:
+def _download_wheel(url: str, dest_dir: Path, *, quiet: bool) -> Optional[Path]:
     """Download the wheel to ``dest_dir`` via curl. Returns the local path (on
     curl exit 0) or None. Used to obtain a local copy for the wheel cache after
     a successful install; the return is rc-based (not existence-checked) so it
@@ -490,7 +491,7 @@ def _install_local_wheel(wheel: Path, *, method: str, quiet: bool, user: bool) -
     return subprocess.run(cmd, stdout=out).returncode
 
 
-def _helper_interpreter() -> str | None:
+def _helper_interpreter() -> Optional[str]:
     """A Python interpreter OUTSIDE the agnes tool venv, to run the Windows
     deferred-update helper. Using the target venv's own python would re-create
     the self-lock the helper exists to avoid. ``sys.base_prefix`` is the base
@@ -509,7 +510,7 @@ def _helper_interpreter() -> str | None:
     return None
 
 
-def _staged_wheel_name(download_url: str | None, version: str | None) -> str:
+def _staged_wheel_name(download_url: Optional[str], version: Optional[str]) -> str:
     """A PEP 427-valid wheel filename for the locally-staged wheel.
 
     ``uv tool install <file>`` parses the FILENAME (``name-version-<tags>.whl``)
@@ -586,6 +587,16 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         )
     except OSError:
         return False
+    # Record the from -> to pair now, at hand-off, rather than waiting for
+    # the detached helper to report success later: the helper runs after
+    # this process exits and — unlike every other outcome recorder in this
+    # module — has no way back into `cli.upgrade_status` (it deliberately
+    # imports nothing from `cli`, see its own module docstring), so if it
+    # crashes before writing its own outcome the hint would otherwise never
+    # exist at all. `_win_deferred_update.py::_write_status` merges into
+    # this rather than overwriting the file, so the pair survives the
+    # helper's own later write.
+    stage_pending_hint(info.installed, info.latest)
     return True
 
 
@@ -708,7 +719,7 @@ _REDIRECT_REASONS = {
 }
 
 
-def _probe_redirect(server_url: str) -> _Redirected | None:
+def _probe_redirect(server_url: str) -> Optional[_Redirected]:
     """A redirect verdict when ``/cli/latest`` redirects, else ``None``.
 
     Runs only after the normal probe already came back empty, so the happy
@@ -734,7 +745,7 @@ def _probe_redirect(server_url: str) -> _Redirected | None:
     return _Redirected(moved_server_message(resp.status_code, location, server_url), reason)
 
 
-def _resolve_info(force: bool) -> UpdateInfo | _Unreachable | _Offline | _Redirected | None:
+def _resolve_info(force: bool) -> Union[UpdateInfo, _Unreachable, _Offline, _Redirected, None]:
     """Returns:
     UpdateInfo  — install this wheel
     _UNREACHABLE — --force specified, server probe failed
@@ -849,7 +860,7 @@ def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool) -> int
     except OSError:
         cache = None  # fall back to URL-based install; second download will run
 
-    staged: Path | None = None
+    staged: Optional[Path] = None
     if cache is not None:
         with tempfile.TemporaryDirectory(prefix="agnes_stage.") as td:
             dl = _download_wheel(info.download_url, Path(td), quiet=quiet)

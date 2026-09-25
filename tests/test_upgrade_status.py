@@ -173,7 +173,7 @@ def test_no_hint_when_version_unchanged(_tmp_config):
 
 def test_hint_cleared_after_shown(_tmp_config):
     us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
-    us.mark_changelog_hint_shown()
+    us.mark_changelog_hint_shown("1.2.0", "1.3.0")
     assert us.pending_changelog_hint() is None
 
 
@@ -192,10 +192,84 @@ def test_later_failure_does_not_erase_unshown_hint(_tmp_config):
     assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
 
 
-def test_fresh_upgrade_replaces_prior_unshown_hint(_tmp_config):
+def test_fresh_upgrade_keeps_original_from_while_hint_unshown(_tmp_config):
+    """Two self-upgrades land before the analyst's next interactive command
+    sees either — the hint keeps announcing the version they're actually
+    still running (1.1.0), not the intermediate hop, and only moves the
+    destination forward to the latest install."""
     us.record_outcome(success=True, from_version="1.1.0", to_version="1.2.0")
     us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+    assert us.pending_changelog_hint() == ("1.1.0", "1.3.0")
+
+
+def test_fresh_upgrade_after_shown_hint_starts_a_new_pair(_tmp_config):
+    us.record_outcome(success=True, from_version="1.1.0", to_version="1.2.0")
+    us.mark_changelog_hint_shown("1.1.0", "1.2.0")
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
     assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+
+
+def test_mark_shown_is_a_noop_when_the_pair_moved_on(_tmp_config):
+    """Compare-and-set: marking shown for a STALE pair (a second upgrade
+    landed between the read and this write) must not touch the newer,
+    still-unshown hint."""
+    us.record_outcome(success=True, from_version="1.1.0", to_version="1.2.0")
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+    # A caller that read the hint before the second upgrade landed tries to
+    # mark the now-stale (1.1.0, 1.2.0) pair shown.
+    us.mark_changelog_hint_shown("1.1.0", "1.2.0")
+    assert us.pending_changelog_hint() == ("1.1.0", "1.3.0")
+
+
+def test_mark_shown_matching_pair_clears_it(_tmp_config):
+    us.record_outcome(success=True, from_version="1.1.0", to_version="1.2.0")
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+    us.mark_changelog_hint_shown("1.1.0", "1.3.0")
+    assert us.pending_changelog_hint() is None
+
+
+def test_stage_pending_hint_records_pair_without_touching_outcome(_tmp_config):
+    """`stage_pending_hint` (used before spawning the Windows deferred-update
+    helper) records only the hint fields -- it must not fabricate a
+    last_outcome/consecutive_failures the install hasn't earned yet."""
+    us.record_outcome(success=False)  # counter = 1
+    us.stage_pending_hint("1.2.0", "1.3.0")
+    assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+    assert us.consecutive_failures() == 1  # untouched
+
+
+def test_stage_pending_hint_noop_for_same_version(_tmp_config):
+    us.stage_pending_hint("1.3.0", "1.3.0")
+    assert us.pending_changelog_hint() is None
+
+
+def test_windows_helper_write_status_preserves_staged_hint(_tmp_config):
+    """The detached Windows helper's own success write must not blow away
+    the hint `stage_pending_hint` recorded before it was spawned -- the
+    concrete bug this pairing of fixes closes."""
+    import importlib
+
+    win_helper = importlib.import_module("cli.commands._win_deferred_update")
+
+    us.stage_pending_hint("1.2.0", "1.3.0")
+    win_helper._write_status(str(_tmp_config), success=True)
+
+    assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+    assert us.read_status()["last_outcome"] == "success"
+
+
+def test_windows_helper_write_status_preserves_hint_on_failure_too(_tmp_config):
+    import importlib
+
+    win_helper = importlib.import_module("cli.commands._win_deferred_update")
+
+    us.stage_pending_hint("1.2.0", "1.3.0")
+    win_helper._write_status(str(_tmp_config), success=False, reason="verify failed")
+
+    assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+    s = us.read_status()
+    assert s["last_outcome"] == "failure"
+    assert s["last_failure_reason"] == "verify failed"
 
 
 def test_format_changelog_hint_names_both_versions_and_the_command():

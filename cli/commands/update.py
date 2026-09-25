@@ -965,4 +965,4 @@ def update(
     hint = pending_changelog_hint()
     if hint:
         typer.echo(format_changelog_hint(*hint))
-        mark_changelog_hint_shown()
+        mark_changelog_hint_shown(*hint)

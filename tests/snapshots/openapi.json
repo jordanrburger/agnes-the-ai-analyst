@@ -84549,7 +84549,7 @@
     },
     "/api/whats-new": {
       "get": {
-        "description": "The product changelog, parsed and returned as JSON.\n\nReuses `app.whats_new`'s parse (never re-parses the changelog\ndifferently): `load_versions()` (released versions, newest first) with\n`load_build()`'s pending-fragment pseudo-version prepended when this\nbuild carries unreleased changes. `since` compares with\n`whats_new.base_version()` and proper (PEP 440) version ordering, and\nalways keeps the `__build__` group when one exists \u2014 it is always newer\nthan any released version.",
+        "description": "The product changelog, parsed and returned as JSON.\n\nReuses `app.whats_new`'s parse (never re-parses the changelog\ndifferently): `load_versions()` (released versions, newest first) with\n`load_build()`'s pending-fragment pseudo-version prepended when this\nbuild carries unreleased changes. `since` compares with\n`whats_new.base_version()` and proper (PEP 440) version ordering, and\nalways keeps the `__build__` group when one exists \u2014 it is always newer\nthan any released version. An unparseable `since` is a 422 client\nerror; a released version whose own label doesn't parse (very old,\npre-semver entries) is excluded from a `since`-filtered result rather\nthan guessed at.\n\nThis is the PRODUCT changelog only \u2014 unlike the `/whats-new` web page,\nwhich pins the admin-authored news item on top when that feature is on,\nthis endpoint never mixes the two. There is no news-parity claim here.",
         "operationId": "api_whats_new_api_whats_new_get",
         "parameters": [
           {

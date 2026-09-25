@@ -11,7 +11,9 @@ can see what changed.
 Server-only read (see "Server-only reads" in
 ``.claude/skills/agnes-conventions/references/command-ux.md``): the product
 changelog is the server's own shipped history, not local workspace data —
-there is nothing a `--scope local` could mean here.
+there is nothing a `--scope local` could mean here. Human output ends with
+``source: server``, matching every other server-only read (`agnes chat
+sessions`, `agnes artifact list`); machine (`--json`) output never carries it.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from cli.client import api_get, error_detail
 
 changelog_app = typer.Typer(
     name="changelog",
-    help="Show what's new in this Agnes instance — recent product changes from the server.",
+    help="Show what's new in this Agnes instance — recent product changes from the server (server-only; no --scope).",
     invoke_without_command=True,
 )
 
@@ -68,6 +70,7 @@ def changelog(
     if not versions:
         suffix = f" since {since}" if since else ""
         typer.echo(f"No changelog entries{suffix}.")
+        typer.echo("source: server")
         return
 
     for v in versions:
@@ -78,4 +81,23 @@ def changelog(
             for entry in section.get("entries", []):
                 marker = "BREAKING: " if entry.get("breaking") else ""
                 typer.echo(f"  - {marker}{entry.get('headline', '')}")
+                detail = _compact_detail(entry.get("detail", ""))
+                if detail:
+                    typer.echo(f"      {detail}")
         typer.echo("")
+    typer.echo("source: server")
+
+
+#: Cap a printed detail line so one verbose entry can't scroll the rest of
+#: the (already-short, 5-versions-by-default) listing off screen.
+_MAX_DETAIL_LEN = 200
+
+
+def _compact_detail(detail: str) -> str:
+    """Plain-text, single-line, length-capped rendering of an entry's
+    detail — the terminal has no Markdown renderer, so this collapses
+    whitespace/newlines rather than showing raw multi-line source."""
+    flat = " ".join(detail.split())
+    if len(flat) > _MAX_DETAIL_LEN:
+        flat = flat[: _MAX_DETAIL_LEN - 1].rstrip() + "…"
+    return flat

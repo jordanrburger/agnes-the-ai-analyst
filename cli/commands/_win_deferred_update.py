@@ -296,23 +296,34 @@ def _sha256(path: str) -> str:
 
 def _write_status(config_dir: str, *, success: bool, reason: str | None = None) -> None:
     """Mirror ``cli.upgrade_status.record_outcome`` from outside the venv:
-    reset the failure counter on success, increment + record reason on failure."""
+    reset the failure counter on success, increment + record reason on
+    failure.
+
+    Read-modify-write: preserves every OTHER key already in the file,
+    notably the pending "what's new" hint
+    (``last_upgrade_from``/``last_upgrade_to``/``changelog_hint_shown``)
+    ``cli/commands/self_upgrade.py::_spawn_windows_deferred_update`` stages
+    there before spawning this helper. An earlier version of this function
+    overwrote the whole file with only its own 3-4 keys, silently dropping
+    that hint the moment the deferred install finished."""
     p = os.path.join(config_dir, "upgrade_status.json")
-    prior_failures = 0
+    prior: dict = {}
     try:
         if os.path.exists(p):
             with open(p, encoding="utf-8") as fh:
-                prior = json.load(fh)
-            v = prior.get("consecutive_failures", 0)
-            if isinstance(v, int) and v >= 0:
-                prior_failures = v
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                prior = loaded
     except (OSError, json.JSONDecodeError):
+        prior = {}
+    prior_failures = prior.get("consecutive_failures", 0)
+    if not isinstance(prior_failures, int) or prior_failures < 0:
         prior_failures = 0
-    entry = {
-        "last_attempt_ts": time.time(),
-        "last_outcome": "success" if success else "failure",
-        "consecutive_failures": 0 if success else prior_failures + 1,
-    }
+    entry = dict(prior)
+    entry["last_attempt_ts"] = time.time()
+    entry["last_outcome"] = "success" if success else "failure"
+    entry["consecutive_failures"] = 0 if success else prior_failures + 1
+    entry.pop("last_failure_reason", None)
     if not success and reason:
         entry["last_failure_reason"] = reason[:200]
     try:

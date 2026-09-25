@@ -31,6 +31,8 @@ import json
 import re
 import time
 
+from filelock import FileLock, Timeout
+
 from cli.config import _config_dir
 from cli.win_app_control import is_app_control_block
 
@@ -85,12 +87,66 @@ def _write_status(entry: dict) -> None:
         pass  # best-effort — a status-write failure must not break the flow
 
 
+def _lock_path():
+    return _config_dir() / (_STATUS_FILENAME + ".lock")
+
+
+#: This guards only a few milliseconds of read-decide-write, never a long
+#: operation, so a stuck lock must not hang an interactive command for long.
+_LOCK_TIMEOUT_S = 2.0
+
+
+def _locked_read_modify_write(mutate) -> None:
+    """Serialize a read -> mutate -> write cycle against other `agnes`
+    processes touching the same status file — chiefly `record_outcome`
+    (self-upgrade) and `mark_changelog_hint_shown` (statusline / `agnes
+    update`) racing right after a background self-upgrade landed.
+
+    ``mutate(prior: dict) -> dict | None`` returns the new full status dict
+    to write, or ``None`` to skip the write entirely (a compare-and-set that
+    no longer applies — see `mark_changelog_hint_shown`). Best-effort: on a
+    lock timeout this proceeds WITHOUT the lock rather than blocking a
+    working `agnes` command — the same contract as the rest of this module.
+    The residual unlocked-race risk is covered by `mutate` itself carrying
+    its own compare-and-set logic where it matters.
+    """
+    try:
+        with FileLock(str(_lock_path()), timeout=_LOCK_TIMEOUT_S):
+            entry = mutate(read_status())
+    except Timeout:
+        entry = mutate(read_status())
+    if entry is not None:
+        _write_status(entry)
+
+
 #: Fields carrying the pending "what's new" hint (see ``pending_changelog_
 #: hint`` below) — copied forward on every ``record_outcome`` call that
 #: doesn't itself report a fresh version change, so an unrelated later call
 #: (a no-op "already current" success, a later failure) never erases a hint
 #: nobody has seen yet.
 _CHANGELOG_HINT_FIELDS = ("last_upgrade_from", "last_upgrade_to", "changelog_hint_shown")
+
+
+def _apply_hint_fields(prior: dict, entry: dict, from_version: str, to_version: str) -> None:
+    """Mutate ``entry`` in place with the pending-hint fields for a
+    successful outcome naming ``from_version``/``to_version``.
+
+    An unshown hint from an EARLIER upgrade keeps its original
+    ``last_upgrade_from`` — the version the analyst is actually still
+    running — and only ``last_upgrade_to`` moves forward to the latest
+    install; a fresh pair starts only once the previous one has been shown
+    (or there was none). Otherwise two self-upgrades landing before the
+    analyst's next interactive command would announce only the second hop
+    and silently drop the first.
+    """
+    prior_shown = prior.get("changelog_hint_shown")
+    prior_from = prior.get("last_upgrade_from")
+    if prior_shown is False and isinstance(prior_from, str) and prior_from:
+        entry["last_upgrade_from"] = prior_from
+    else:
+        entry["last_upgrade_from"] = from_version
+    entry["last_upgrade_to"] = to_version
+    entry["changelog_hint_shown"] = False
 
 
 def record_outcome(
@@ -117,36 +173,61 @@ def record_outcome(
     to show — see ``pending_changelog_hint`` / ``mark_changelog_hint_shown``.
     """
     ts = time.time() if now is None else now
-    prior = read_status()
-    prior_failures = prior.get("consecutive_failures", 0)
-    if not isinstance(prior_failures, int) or prior_failures < 0:
-        prior_failures = 0
-    if success:
-        entry = {
-            "last_attempt_ts": ts,
-            "last_outcome": "success",
-            "consecutive_failures": 0,
-        }
-        if from_version and to_version and from_version != to_version:
-            entry["last_upgrade_from"] = from_version
-            entry["last_upgrade_to"] = to_version
-            entry["changelog_hint_shown"] = False
+
+    def _mutate(prior: dict) -> dict:
+        prior_failures = prior.get("consecutive_failures", 0)
+        if not isinstance(prior_failures, int) or prior_failures < 0:
+            prior_failures = 0
+        if success:
+            entry = {
+                "last_attempt_ts": ts,
+                "last_outcome": "success",
+                "consecutive_failures": 0,
+            }
+            if from_version and to_version and from_version != to_version:
+                _apply_hint_fields(prior, entry, from_version, to_version)
+            else:
+                for k in _CHANGELOG_HINT_FIELDS:
+                    if k in prior:
+                        entry[k] = prior[k]
         else:
+            entry = {
+                "last_attempt_ts": ts,
+                "last_outcome": "failure",
+                "consecutive_failures": prior_failures + 1,
+            }
+            if reason:
+                entry["last_failure_reason"] = _redact(reason)
             for k in _CHANGELOG_HINT_FIELDS:
                 if k in prior:
                     entry[k] = prior[k]
-    else:
-        entry = {
-            "last_attempt_ts": ts,
-            "last_outcome": "failure",
-            "consecutive_failures": prior_failures + 1,
-        }
-        if reason:
-            entry["last_failure_reason"] = _redact(reason)
-        for k in _CHANGELOG_HINT_FIELDS:
-            if k in prior:
-                entry[k] = prior[k]
-    _write_status(entry)
+        return entry
+
+    _locked_read_modify_write(_mutate)
+
+
+def stage_pending_hint(from_version: str, to_version: str) -> None:
+    """Record a self-upgrade's version pair as a pending "what's new" hint
+    WITHOUT touching the failure counter or ``last_outcome``.
+
+    Called at STAGING time, before the Windows deferred-update helper is
+    spawned (`cli/commands/self_upgrade.py::_spawn_windows_deferred_update`),
+    so the hint survives even if the detached helper crashes before writing
+    its own outcome — that helper runs outside this process and outside the
+    agnes venv, and deliberately never imports `cli` (see its own module
+    docstring), so it cannot call `record_outcome` itself. Applies the same
+    "keep the original `from` while a hint is still unshown" merge as
+    `record_outcome`.
+    """
+    if not from_version or not to_version or from_version == to_version:
+        return
+
+    def _mutate(prior: dict) -> dict:
+        entry = dict(prior)
+        _apply_hint_fields(prior, entry, from_version, to_version)
+        return entry
+
+    _locked_read_modify_write(_mutate)
 
 
 def pending_changelog_hint() -> tuple | None:
@@ -164,15 +245,29 @@ def pending_changelog_hint() -> tuple | None:
     return from_v, to_v
 
 
-def mark_changelog_hint_shown() -> None:
-    """Record that the pending "what's new" hint has been shown — at most
-    once, across whichever human-facing surface renders it first
-    (``agnes update``'s summary or ``agnes statusline``)."""
-    s = read_status()
-    if not s:
-        return
-    s["changelog_hint_shown"] = True
-    _write_status(s)
+def mark_changelog_hint_shown(from_version: str, to_version: str) -> None:
+    """Record that the pending "what's new" hint for exactly
+    ``(from_version, to_version)`` — the pair the caller just rendered —
+    has been shown.
+
+    Compare-and-set: a caller passes back the exact pair it read from
+    `pending_changelog_hint` and displayed. If a concurrent `record_outcome`
+    moved the pair forward between that read and this write (a second
+    self-upgrade landing in between), the stored pair no longer matches and
+    this is a no-op — the newer, still-unshown hint is left alone rather
+    than being clobbered into "shown" for a version nobody saw announced.
+    """
+
+    def _mutate(prior: dict) -> dict | None:
+        if prior.get("last_upgrade_from") != from_version or prior.get("last_upgrade_to") != to_version:
+            return None  # pair moved on since it was read — don't touch it
+        if prior.get("changelog_hint_shown"):
+            return None  # already shown — nothing to do
+        entry = dict(prior)
+        entry["changelog_hint_shown"] = True
+        return entry
+
+    _locked_read_modify_write(_mutate)
 
 
 def format_changelog_hint(from_version: str, to_version: str) -> str:

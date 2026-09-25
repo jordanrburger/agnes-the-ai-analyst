@@ -146,6 +146,33 @@ def test_whats_new_since_always_includes_pending_build(seeded_app, auth_headers,
     assert [v["version"] for v in versions] == [whats_new.BUILD_VERSION]
 
 
+def test_whats_new_invalid_since_is_a_client_error(seeded_app, auth_headers, monkeypatch):
+    monkeypatch.setattr(whats_new, "load_versions", list)
+    monkeypatch.setattr(whats_new, "load_build", lambda: None)
+
+    r = seeded_app["client"].get("/api/whats-new", params={"since": "not-a-version"}, headers=auth_headers)
+    assert r.status_code == 422, r.text
+    assert "not-a-version" in r.json()["detail"]
+
+
+def test_whats_new_since_excludes_unparseable_historical_labels(seeded_app, auth_headers, monkeypatch):
+    """A released version whose OWN label doesn't parse (a handful of very
+    old, pre-semver changelog entries) is dropped from a `since`-filtered
+    result rather than guessed at via string comparison — it never appears
+    on either side of the cut."""
+    versions = [
+        _version("1.3.0", None, []),
+        _version("not-semver-legacy", None, []),
+        _version("1.1.0", None, []),
+    ]
+    monkeypatch.setattr(whats_new, "load_versions", lambda: versions)
+    monkeypatch.setattr(whats_new, "load_build", lambda: None)
+
+    r = seeded_app["client"].get("/api/whats-new", params={"since": "1.1.0", "limit": 20}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert [v["version"] for v in r.json()["versions"]] == ["1.3.0"]
+
+
 def test_whats_new_running_version_strips_build_stamp(seeded_app, auth_headers, monkeypatch):
     monkeypatch.setattr(whats_new, "load_versions", list)
     monkeypatch.setattr(whats_new, "load_build", lambda: None)

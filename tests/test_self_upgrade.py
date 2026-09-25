@@ -1394,6 +1394,13 @@ def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_pa
     # which `uv tool install` rejects with "Must have a version" — that was the bug).
     assert (tmp_path / "wheels" / "agnes_the_ai_analyst-0.72.2-py3-none-any.whl").exists()
 
+    from cli import upgrade_status as us
+
+    # The pending "what's new" hint is recorded at hand-off, in THIS process
+    # — the detached helper never imports `cli` and so cannot call
+    # `record_outcome`/`stage_pending_hint` itself.
+    assert us.pending_changelog_hint() == ("0.72.1", "0.72.2")
+
 
 @pytest.mark.no_routing_override
 def test_spawn_windows_deferred_update_no_interpreter_fails_safe(monkeypatch, tmp_path):

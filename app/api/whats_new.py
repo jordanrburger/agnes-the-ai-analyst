@@ -5,13 +5,20 @@ Same source as the ``/whats-new`` web page (`app.web.router.whats_new_page`):
 ``changelog.d/`` fragments of exactly this build. This endpoint exists so a
 non-browser caller — chiefly `agnes changelog` — can read the same content.
 Any authenticated user; no admin gate, matching the web page.
+
+Deliberately narrower than the web page: `whats_new_page` also pins the
+admin-authored news item on top when that feature is enabled
+(`get_news_enabled()`), so one "what's new" destination serves both. This
+endpoint returns ONLY the product changelog — an agent or script reading it
+is asking "what changed in the software", not "what has an admin announced" —
+and makes no claim of parity with the page's rendered content.
 """
 
 from __future__ import annotations
 
 import os
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel
 
@@ -50,26 +57,42 @@ class WhatsNewResponse(BaseModel):
 
 
 def _version_key(version: str) -> Version | None:
-    """Parsed `packaging.version.Version`, or ``None`` when unparseable —
-    an unparseable version never satisfies a `since` filter rather than
-    raising out of the endpoint."""
+    """Parsed `packaging.version.Version`, or ``None`` when unparseable."""
     try:
         return Version(version)
     except InvalidVersion:
         return None
 
 
-def _is_newer_than(version: whats_new.Version, since_base: str) -> bool:
-    """True iff `version` is strictly newer than the released version
-    `since_base`. The `__build__` pseudo-version (this build's still-pending
+def _parse_since(since: str) -> Version:
+    """Strictly parse the caller-supplied `since` version.
+
+    Validated up front, once, rather than folded into the per-version
+    comparison: `since` is caller input, so an unparseable value is a
+    client error (422) with a message naming what was wrong — never
+    silently treated as "matches nothing" or "matches everything"."""
+    base = whats_new.base_version(since)
+    key = _version_key(base)
+    if key is None:
+        raise HTTPException(status_code=422, detail=f"'since' is not a valid version: {since!r}")
+    return key
+
+
+def _is_newer_than(version: whats_new.Version, since_key: Version) -> bool:
+    """True iff `version` is strictly newer than `since_key`.
+
+    The `__build__` pseudo-version (this build's still-pending
     changelog.d/ fragments) is always newer — it sits ahead of every
-    released version by definition."""
+    released version by definition. A released version whose OWN version
+    string fails to parse (a handful of very old, pre-semver changelog
+    labels) is EXCLUDED from a `since`-filtered result entirely — documented
+    policy, never a string-inequality fallback, which could put it on
+    either side of the cut for the wrong reason."""
     if version.is_build:
         return True
-    since_key = _version_key(since_base)
     this_key = _version_key(version.version)
-    if since_key is None or this_key is None:
-        return version.version != since_base
+    if this_key is None:
+        return False
     return this_key > since_key
 
 
@@ -105,7 +128,14 @@ async def api_whats_new(
     build carries unreleased changes. `since` compares with
     `whats_new.base_version()` and proper (PEP 440) version ordering, and
     always keeps the `__build__` group when one exists — it is always newer
-    than any released version.
+    than any released version. An unparseable `since` is a 422 client
+    error; a released version whose own label doesn't parse (very old,
+    pre-semver entries) is excluded from a `since`-filtered result rather
+    than guessed at.
+
+    This is the PRODUCT changelog only — unlike the `/whats-new` web page,
+    which pins the admin-authored news item on top when that feature is on,
+    this endpoint never mixes the two. There is no news-parity claim here.
     """
     versions = whats_new.load_versions()
     build = whats_new.load_build()
@@ -113,8 +143,8 @@ async def api_whats_new(
         versions = [build, *versions]
 
     if since:
-        since_base = whats_new.base_version(since)
-        versions = [v for v in versions if _is_newer_than(v, since_base)]
+        since_key = _parse_since(since)
+        versions = [v for v in versions if _is_newer_than(v, since_key)]
 
     versions = versions[:limit]
 

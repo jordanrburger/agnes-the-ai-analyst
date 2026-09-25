@@ -32,6 +32,68 @@ def test_run_success_writes_status_and_lkg(monkeypatch, tmp_path):
     assert lkg["sha256"]
 
 
+def test_write_status_preserves_pending_changelog_hint(tmp_path):
+    """`self_upgrade.py::_spawn_windows_deferred_update` stages the pending
+    "what's new" hint before handing off to this helper. `_write_status`
+    must merge into the existing file rather than overwrite it, or the
+    hint is silently lost the moment the deferred install finishes."""
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "upgrade_status.json").write_text(
+        json.dumps(
+            {
+                "last_attempt_ts": 1,
+                "last_outcome": "success",
+                "consecutive_failures": 0,
+                "last_upgrade_from": "0.72.1",
+                "last_upgrade_to": "0.72.2",
+                "changelog_hint_shown": False,
+            }
+        )
+    )
+
+    h._write_status(str(cfg), success=True)
+
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_outcome"] == "success"
+    assert status["last_upgrade_from"] == "0.72.1"
+    assert status["last_upgrade_to"] == "0.72.2"
+    assert status["changelog_hint_shown"] is False
+
+
+def test_write_status_failure_preserves_hint_and_sets_reason(tmp_path):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "upgrade_status.json").write_text(
+        json.dumps(
+            {
+                "last_upgrade_from": "0.72.1",
+                "last_upgrade_to": "0.72.2",
+                "changelog_hint_shown": False,
+            }
+        )
+    )
+
+    h._write_status(str(cfg), success=False, reason="verify mismatch")
+
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_outcome"] == "failure"
+    assert status["last_failure_reason"] == "verify mismatch"
+    assert status["last_upgrade_from"] == "0.72.1"
+    assert status["last_upgrade_to"] == "0.72.2"
+
+
+def test_write_status_success_clears_stale_failure_reason(tmp_path):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "upgrade_status.json").write_text(json.dumps({"last_failure_reason": "old reason"}))
+
+    h._write_status(str(cfg), success=True)
+
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert "last_failure_reason" not in status
+
+
 def test_run_install_fails_records_failure_reason(monkeypatch, tmp_path):
     monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
     monkeypatch.setattr(h, "_uv_install", lambda wheel, **k: (2, ""))  # never succeeds

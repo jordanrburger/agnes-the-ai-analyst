@@ -6016,9 +6016,14 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
   parse as the `/whats-new` web page (`app/whats_new.py`): the bundled
   `CHANGELOG.md` plus any pending `changelog.d/` fragments of exactly this
   build. Any authenticated user. Query params: `limit` (default 5, max 20)
-  and `since=<version>` (only versions strictly newer than the given one;
+  and `since=<version>` (only versions strictly newer than the given one,
+  PEP 440-compared; an unparseable `since` is a 422; a released version
+  whose own label doesn't parse is excluded from a `since`-filtered result;
   the pending `__build__` group, when present, is always included). Also
-  `agnes changelog`.
+  `agnes changelog`. Deliberately narrower than the web page: it never mixes
+  in the admin-authored news item the page pins on top when that feature is
+  enabled — no parity claim with the page's rendered content, product
+  changelog only.
 
 ### Config surface & marketplace plugin controls (admin)
 

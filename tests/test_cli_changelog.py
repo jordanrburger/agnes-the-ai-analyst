@@ -58,6 +58,35 @@ def test_changelog_human_output_marks_breaking():
     assert "BREAKING: The old flag is gone." in result.stdout
 
 
+def test_changelog_human_output_renders_detail_indented_under_headline():
+    with patch("cli.commands.changelog.api_get", return_value=_fake_resp(_PAYLOAD)):
+        result = runner.invoke(changelog_app, [])
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    headline_idx = next(i for i, ln in enumerate(lines) if "A new thing." in ln)
+    detail_line = lines[headline_idx + 1]
+    assert "Detail." in detail_line
+    assert detail_line.startswith("      ")  # indented deeper than the bullet
+    # The entry with no detail ("The old flag is gone.") prints no detail line.
+    breaking_idx = next(i for i, ln in enumerate(lines) if "BREAKING: The old flag is gone." in ln)
+    assert "Detail." not in lines[breaking_idx + 1]
+
+
+def test_changelog_human_output_ends_with_source_server():
+    with patch("cli.commands.changelog.api_get", return_value=_fake_resp(_PAYLOAD)):
+        result = runner.invoke(changelog_app, [])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.rstrip().splitlines()[-1] == "source: server"
+
+
+def test_changelog_json_output_never_carries_source_trailer():
+    with patch("cli.commands.changelog.api_get", return_value=_fake_resp(_PAYLOAD)):
+        result = runner.invoke(changelog_app, ["--json"])
+    assert result.exit_code == 0, result.output
+    assert "source: server" not in result.stdout
+    json.loads(result.stdout)  # still exactly one JSON object
+
+
 def test_changelog_since_and_limit_forwarded_as_params():
     with patch("cli.commands.changelog.api_get", return_value=_fake_resp(_PAYLOAD)) as mock_get:
         result = runner.invoke(changelog_app, ["--since", "1.2.0", "--limit", "3"])
@@ -70,6 +99,7 @@ def test_changelog_empty_versions_prints_message():
         result = runner.invoke(changelog_app, ["--since", "9.9.9"])
     assert result.exit_code == 0, result.output
     assert "No changelog entries since 9.9.9" in result.stdout
+    assert "source: server" in result.stdout
 
 
 def test_changelog_server_error_exits_nonzero():
