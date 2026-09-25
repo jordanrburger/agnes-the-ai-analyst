@@ -157,12 +157,15 @@ What this means for work in *this* repo:
 
 - This repo ships the image and `infra/modules/customer-instance/`; the fleet
   decides which instance runs which of them. Releasing to an instance,
-  changing one instance's configuration, or rotating a fleet secret is fleet
-  work, not a change here.
+  changing what the fleet manages for it (release, platform, release channel,
+  machine) or rotating a fleet secret is fleet work, not a change here.
+  Runtime settings an admin changes in `/admin/server-config` stay on the
+  instance (see the configuration map below for which layer wins).
 - A change to `infra/modules/customer-instance/`, the VM startup script, the
   release channels or the image's boot-time contract reaches every fleet
-  instance. Check the fleet's consumer side (its `platforms/` and
-  `docs/architecture.md`) before changing them.
+  instance — not at merge, but as each instance adopts the release or infra
+  tag carrying it (see *Release cadence* above). Check the fleet's consumer
+  side (its `platforms/` and `docs/architecture.md`) before changing them.
 - The fleet repository is private. An agent without access stops and asks for
   it rather than guessing how an instance is deployed.
 

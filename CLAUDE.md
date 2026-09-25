@@ -55,9 +55,12 @@ Full step-by-step (local dev, Docker, TLS) lives in [`docs/QUICKSTART.md`](docs/
 Terraform module; it does not deploy anything. The Keboola-operated instances
 are defined in the private fleet repository `keboola/agnes-fleet` (one file per
 instance, releases and platforms, runbooks for deployments still released by
-hand). Releasing to an instance or changing one instance's configuration is
-fleet work; a change here to `infra/modules/customer-instance/`, the VM startup
-script or the release channels reaches every fleet instance. See
+hand). Releasing to an instance or changing what the fleet manages for it
+(release, platform, release channel, machine, fleet secrets) is fleet work;
+runtime settings an admin changes in `/admin/server-config` stay on the
+instance. A change here to `infra/modules/customer-instance/`, the VM startup
+script or the release channels reaches every fleet instance once the fleet
+adopts the release or infra tag carrying it. See
 [`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*. No access to the
 fleet repository: stop and ask, do not guess how an instance is deployed.
 
