@@ -263,7 +263,11 @@ def _lister_refusal(tool: dict[str, Any] | None) -> tuple[str, str] | None:
         return None  # unknown id — the extractor answers for it, as before
     name = tool_name(tool)
     if tool.get("enabled") is False:
-        return f"'{name}' is disabled, so it cannot be the app lister.", _LISTER_DISABLED_HINT
+        # The remedy is in the MESSAGE too: the panel renders only `message`.
+        return (
+            f"'{name}' is disabled, so it cannot be the app lister. Switch it on in the source's Tools section first.",
+            _LISTER_DISABLED_HINT,
+        )
     if is_write_shaped(name):
         return f"'{name}' is named as a tool that changes data, so it cannot be the app lister.", _LISTER_HINT
     required = required_arguments(tool.get("input_schema"))

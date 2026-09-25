@@ -1680,6 +1680,8 @@ def test_a_server_whose_only_lister_is_switched_off_says_so():
     html = res["html"]
     assert "switched off" in html, "the row does not say why it cannot be chosen"
     assert "cannot list apps" not in html
+    # The empty state above the rows names the other fix too — turn it on, not add one.
+    assert "has to be switched on" in html and "add a lister tool to one of them" not in html
     assert "data-la-src" not in html, "a server with no usable lister is still clickable"
 
 
@@ -1693,6 +1695,7 @@ def test_a_server_with_no_lister_at_all_still_says_it_cannot_list_apps():
     )
     assert "cannot list apps" in res["html"]
     assert "switched off" not in res["html"]
+    assert "add a lister tool to one of them" in res["html"] and "has to be switched on" not in res["html"]
 
 
 def test_a_probe_answers_for_the_connection_it_was_sent_over():

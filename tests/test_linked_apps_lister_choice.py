@@ -246,6 +246,8 @@ def test_lister_is_refused_for_a_disabled_row(seeded_app, never_dialled):
     detail = r.json()["detail"]
     assert detail["error"] == "not_a_lister_tool"
     assert "disabled" in detail["message"]
+    # The panel renders only `message`, so the remedy has to be in it.
+    assert "switch it on" in detail["message"].lower()
     # The hint fits the reason: this one is fixed by switching the tool on, not by
     # choosing another.
     assert "switch the tool on" in detail["hint"].lower()

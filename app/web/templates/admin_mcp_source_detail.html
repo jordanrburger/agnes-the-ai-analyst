@@ -77,6 +77,7 @@
   .mode-materialize { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   .mode-passthrough { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
   .mode-skip        { background: var(--ds-surface-dim);       color: var(--ds-text-secondary); }
+  .mode-disabled    { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
 
   /* Edit form */
   .edit-form { display: none; }
@@ -569,13 +570,13 @@ function parseEnvText(raw) {
   return env;
 }
 
-function toast(msg, kind = "") {
+function toast(msg, kind = "", ms = 3500) {
   const el = document.createElement("div");
   el.className = "toast " + kind;
   el.textContent = msg;
   document.getElementById("toast-stack").appendChild(el);
   requestAnimationFrame(() => el.classList.add("show"));
-  setTimeout(() => { el.classList.remove("show"); setTimeout(() => el.remove(), 250); }, 3500);
+  setTimeout(() => { el.classList.remove("show"); setTimeout(() => el.remove(), 250); }, ms);
 }
 
 let source = null;
@@ -1201,7 +1202,9 @@ function suggestExposedName(originalName, sourceName) {
   // Prefix with the source's short slug-ish name so collisions across
   // sources are unlikely. Admin can override per row.
   const slug = (sourceName || "src").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-  return `${slug}_${originalName}`;
+  // Safe as a table name too (a materialized tool becomes one): an upstream name
+  // may carry a hyphen or a dot, and a source called "2fa" starts with a digit.
+  return `${slug}_${originalName}`.replace(/[^A-Za-z0-9_]/g, "_").replace(/^(\d)/, "t_$1").slice(0, 64);
 }
 
 // What the "Exposed name" input starts as. A tool the source already has a row
@@ -1375,22 +1378,23 @@ async function saveTools() {
       schedule: (mode === "materialize" && schedule) ? schedule : null,
       enabled: true,
       mutating: writeNamed || proposal.read_only !== true,
-      declared_write: writeNamed || proposal.read_only === false,
+      // Only the upstream's own `readOnlyHint: false`, not a name that merely looks like a
+      // write: this is what a re-register may TIGHTEN, and a name is a guess.
+      declared_write: proposal.read_only === false,
     });
   });
-  if (validationErrors.length) {
-    toast(
-      `Schedule is required for materialize mode. Add one for: ${validationErrors.join(", ")}.`,
-      "error",
-    );
-    return;
-  }
-  if (nameErrors.length) {
-    toast(
-      `A materialized tool becomes a table, so its exposed name must be letters, digits and underscores, ` +
-      `not start with a digit, and be at most 64 characters: ${nameErrors.join(", ")}.`,
-      "error",
-    );
+  if (validationErrors.length || nameErrors.length) {
+    const parts = [];
+    if (validationErrors.length) {
+      parts.push(`Schedule is required for materialize mode. Add one for: ${validationErrors.join(", ")}.`);
+    }
+    if (nameErrors.length) {
+      parts.push(
+        `A materialized tool becomes a table, so its exposed name must be ASCII letters, digits and ` +
+        `underscores, not start with a digit, and be at most 64 characters: ${nameErrors.join(", ")}.`,
+      );
+    }
+    toast(parts.join(" "), "error", 10000);
     return;
   }
   if (!selections.length) {
@@ -1400,6 +1404,7 @@ async function saveTools() {
   btn.disabled = true;
   let ok = 0;
   let createdMutating = 0;
+  let tightened = 0;
   const failures = [];
   for (const sel of selections) {
     const rowName = sel.__row_name;
@@ -1413,7 +1418,9 @@ async function saveTools() {
       });
       if (r.ok) {
         ok++;
-        if (req.method === "POST" && req.body.mutating) createdMutating++;
+        // Only a passthrough tool is CALLED by a group; a materialized one is read as a table.
+        if (req.method === "POST" && req.body.mutating && req.body.mode === "passthrough") createdMutating++;
+        if (req.method === "PUT" && req.body.mutating) tightened++;
       } else {
         // Surface the server's detail string in the per-row error toast.
         let detail = `HTTP ${r.status}`;
@@ -1428,18 +1435,27 @@ async function saveTools() {
     }
   }
   btn.disabled = false;
+  // A mutating tool is refused for a group even when it is granted, until an admin
+  // opts that group in per tool — say so, or "Saved" reads as "callable". It is said
+  // on every outcome, because a save that half worked still registered some.
+  const notes = [];
+  if (createdMutating) {
+    notes.push(
+      `${createdMutating} new passthrough tool(s) are registered as mutating (the upstream did not declare them ` +
+      `read-only, or their names look like writes): a group can call them only through a tool grant with allow_mutating.`,
+    );
+  }
+  if (tightened) {
+    notes.push(`${tightened} existing tool(s) are now mutating because the upstream declares a write.`);
+  }
+  const note = notes.length ? " " + notes.join(" ") : "";
+  const readable = note ? 14000 : 3500;
   if (!failures.length) {
-    // A mutating tool is refused for a group even when it is granted, until an admin
-    // opts that group in per tool — say so, or "Saved" reads as "callable".
-    const note = createdMutating
-      ? ` ${createdMutating} of them are registered as mutating because the upstream did not declare them read-only: ` +
-        `a group can call them only through a tool grant with allow_mutating.`
-      : "";
-    toast(`Saved ${ok} tool(s).${note}`, "success");
+    toast(`Saved ${ok} tool(s).${note}`, "success", readable);
   } else {
     const head = failures.length === 1 ? "1 tool failed:" : `${failures.length} tools failed:`;
     const summary = failures.map(f => `${f.row} — ${f.detail}`).join("; ");
-    toast(`${head} ${summary}`, "error");
+    toast(`${head} ${summary}${note}`, "error", 14000);
   }
   await loadRegistered();
 }
@@ -1490,7 +1506,7 @@ function registeredRowHtml(t) {
   return `
       <td><span class="tool-name">${esc(t.original_name)}</span></td>
       <td><span class="tool-name">${esc(t.exposed_name)}</span></td>
-      <td><span class="mode-pill mode-${esc(t.mode)}">${esc(t.mode)}</span>${off ? ` <span class="mode-pill" title="Disabled: not callable and not materialized. Switch it back on from the source's edit page.">disabled</span>` : ""}</td>
+      <td><span class="mode-pill mode-${esc(t.mode)}">${esc(t.mode)}</span>${off ? ` <span class="mode-pill mode-disabled" title="Disabled: not callable and not materialized. Switch it back on from the source's edit page.">disabled</span>` : ""}</td>
       <td>${t.schedule ? `<span class="tool-name">${esc(t.schedule)}</span>` : `<span style="color:var(--ds-text-muted)">—</span>`}</td>
       <td>
         <div class="row-actions">

@@ -17,16 +17,18 @@
   existing row in place under its own id. It starts the form from the row's
   exposed name instead of the page's suggestion, so agents that call the tool by
   name do not lose it; it does not change whether the row is enabled; and it only
-  tightens `mutating`, and only when the upstream declares a write. A materialized
-  tool whose exposed name is not a safe table name is refused before it is sent,
-  instead of being dropped silently by the sync engine, and the registered-tools
-  table now marks a disabled row and does not offer to run it.
+  tightens `mutating`, and only when the upstream itself declares a write. A
+  materialized tool whose exposed name is not a safe table name is refused before
+  it is sent, instead of being dropped silently by the sync engine (the suggested
+  name is now always a safe one), and the registered-tools table marks a disabled
+  row and does not offer to run it.
 - **Tools registered from a source's page are registered as writes unless the
   upstream declared them read-only.** The page never sent `mutating`, so the API
   defaulted it to false and a write tool was a plain read for every grant. The
   builder and the CLI already apply this rule; a tool that declares nothing is now
-  `mutating` here too, which means it is callable only through a grant with
-  `allow_mutating`, and Save now says so when it registers one.
+  `mutating` here too (as is one whose name looks like a write), which means it is
+  callable only through a grant with `allow_mutating`. Save now says so, and keeps
+  the message up long enough to read, when it registers one.
 - **`agnes admin mcp source register-suggested` skips a tool the source already
   has under any id.** It compared only its own `<source>.<exposed name>` ids, so a
   tool registered by the builder or the source page was registered a second time.
