@@ -429,8 +429,9 @@ Mark the route `spa: true` in `web/spa-routes.json`. What blocks the flip is
 **structural parity** (`web/gates/structure.spec.ts`) plus the **accessibility
 twin audit** (`a11y.spec.ts`) — not a pixel comparison. `structure.spec.ts`
 extracts the page body's text records and its action inventory (every visible
-link, button and form control by accessible name and, for a link, its target:
-path, query and fragment on the instance, the whole URL off it) from both the
+link, button and form control by accessible name, whether it is disabled, a
+form control's kind — the input `type`, `select` or `textarea` — and a link's
+target: path, query and fragment on the instance, the whole URL off it) from both the
 React page and its `/_legacy` twin, and fails on any surplus or missing
 record or action — order-insensitive, multiplicity-sensitive, so a
 re-ordered card and a genuinely dropped row are told apart. It runs against

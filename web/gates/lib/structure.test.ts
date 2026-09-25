@@ -23,10 +23,33 @@ describe('diffStructure', () => {
   it('names a missing form control', () => {
     const withSearch = {
       ...base,
-      actions: [...base.actions, { role: 'field' as const, name: 'Search digests' }],
+      actions: [
+        ...base.actions,
+        { role: 'field' as const, kind: 'search', name: 'Search digests' },
+      ],
     }
     expect(diffStructure(base, withSearch)).toEqual([
-      'action missing in React: field "Search digests"',
+      'action missing in React: field[search] "Search digests"',
+    ])
+  })
+  it('tells a search box from a checkbox of the same name', () => {
+    const control = (kind: string) => ({
+      ...base,
+      actions: [{ role: 'field' as const, kind, name: 'Filter' }],
+    })
+    expect(diffStructure(control('checkbox'), control('search'))).toEqual([
+      'action missing in React: field[search] "Filter"',
+      'action extra in React: field[checkbox] "Filter"',
+    ])
+  })
+  it('tells a disabled control from a usable one', () => {
+    const button = (disabled: boolean) => ({
+      ...base,
+      actions: [{ role: 'button' as const, name: 'Save', ...(disabled ? { disabled } : {}) }],
+    })
+    expect(diffStructure(button(true), button(false))).toEqual([
+      'action missing in React: button "Save"',
+      'action extra in React: button "Save" (disabled)',
     ])
   })
   it('tells links apart by fragment', () => {
