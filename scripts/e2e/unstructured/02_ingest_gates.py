@@ -3,8 +3,8 @@
 
 Creates one throwaway collection and one throwaway SharePoint connection
 (never a real Graph credential — the gates below never call out to
-SharePoint), then proves the three ``POST /api/facts/ingest`` enforcement
-gates documented in ``app/api/facts.py`` and ``docs/anonymization.md``:
+SharePoint), then proves the three ``POST /api/graph/ingest`` enforcement
+gates documented in ``app/api/graph.py`` and ``docs/anonymization.md``:
 
   (a) an evidence item with a malformed ``audience`` tag is refused whole-
       batch, 422 ``invalid_audience`` (spec §4.2, Task 10) — BEFORE either
@@ -19,10 +19,10 @@ gates documented in ``app/api/facts.py`` and ``docs/anonymization.md``:
       instance's backend and is reported for visibility, but is not what
       this script is checking — see the note printed at (c).
 
-Mirrors the HTTP-level assertions in ``tests/test_api_facts_ingest.py``
+Mirrors the HTTP-level assertions in ``tests/test_api_graph_ingest.py``
 (``test_ingest_refuses_anonymize_marked_corpus_without_declaration`` /
 ``test_ingest_accepts_when_declaration_covers_the_corpus``) and the format
-gate in ``app/api/facts.py::_validate_evidence_audience`` — run here over a
+gate in ``app/api/graph.py::_validate_evidence_audience`` — run here over a
 live instance's actual HTTP surface instead of an in-process TestClient.
 
 "Corpus rows" in this script's scope means the ``documents[]`` entries on
@@ -107,16 +107,16 @@ def main() -> int:
     with client_for(cfg, token=cfg.admin_token) as admin_client:
         # ------------------------------------------------------------------
         # Setup: does the facts flag even let us in? A 404 here means the
-        # whole /api/facts* router is off — nothing below is testable.
+        # whole /api/graph* router is off — nothing below is testable.
         # ------------------------------------------------------------------
-        probe = admin_client.post("/api/facts/ingest", json={})
+        probe = admin_client.post("/api/graph/ingest", json={})
         if probe.status_code == 404:
             report.skip(
                 "gate (a) invalid audience -> 422",
-                "facts.enabled is off on this instance (POST /api/facts/ingest -> 404) — see 01's flag check",
+                "graph.enabled is off on this instance (POST /api/graph/ingest -> 404) — see 01's flag check",
             )
-            report.skip("gate (b) undeclared anonymize-marked corpus -> 403", "facts.enabled is off")
-            report.skip("gate (c) declared anonymize-marked corpus clears the gate", "facts.enabled is off")
+            report.skip("gate (b) undeclared anonymize-marked corpus -> 403", "graph.enabled is off")
+            report.skip("gate (c) declared anonymize-marked corpus clears the gate", "graph.enabled is off")
             report.print_table()
             return report.exit_code
 
@@ -128,7 +128,7 @@ def main() -> int:
 
             # -- (a) invalid audience format --------------------------------
             resp_a = admin_client.post(
-                "/api/facts/ingest",
+                "/api/graph/ingest",
                 json={
                     "nodes": [
                         {
@@ -162,7 +162,7 @@ def main() -> int:
             # -- (b) anonymize-marked corpus, no declaration -----------------
             doc_id_b = f"e2e-doc-{suffix}-b"
             resp_b = admin_client.post(
-                "/api/facts/ingest",
+                "/api/graph/ingest",
                 json={"documents": [{"doc_id": doc_id_b, "corpus_id": collection_id, "path": f"e2e/{suffix}-b.md"}]},
             )
             detail_b = resp_b.json().get("detail") if resp_b.status_code == 403 else {}
@@ -181,7 +181,7 @@ def main() -> int:
             # -- (c) same shape, WITH the declaration ------------------------
             doc_id_c = f"e2e-doc-{suffix}-c"
             resp_c = admin_client.post(
-                "/api/facts/ingest",
+                "/api/graph/ingest",
                 json={
                     "documents": [{"doc_id": doc_id_c, "corpus_id": collection_id, "path": f"e2e/{suffix}-c.md"}],
                     "anonymization": {"declared": True, "scopes": {collection_id: {"docs_anonymized": 1}}},

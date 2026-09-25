@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import contextlib
+import dataclasses
 import inspect
 import json
 import logging
@@ -28,7 +28,12 @@ from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
-from app.chat.message_parts import build_message_parts, parts_to_tool_calls, parts_to_tool_results
+from app.chat.message_parts import (
+    build_message_parts,
+    extend_tool_history,
+    parts_to_tool_calls,
+    parts_to_tool_results,
+)
 from app.chat.persistence import ChatRepository
 from app.chat.profiles import get_profile
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
@@ -201,6 +206,50 @@ _MSG_CLAIM_HOLDER = "accepted"
 
 def _msg_claim_key(chat_id: str, client_msg_id: str) -> str:
     return f"chat-msg-claim:{chat_id}:{client_msg_id}"
+
+
+def _agent_uses_git_broker(agent_id: object) -> bool:
+    """Whether a native sandbox for ``agent_id`` gets the git broker leg (§D).
+
+    ``src.agent_credentials.agent_has_git_credential`` — tolerant by
+    construction (a DuckDB-backed or failed vault read is "no") — imported
+    lazily so this module stays importable without the vault.
+    """
+    from src.agent_credentials import agent_has_git_credential
+
+    return agent_has_git_credential(agent_id)
+
+
+#: Sentinel for ``LiveSession.native_exec_fingerprint`` before the first
+#: turn boundary has established a baseline — distinct from every real
+#: fingerprint (``None`` included, which means "no profile / no override").
+_NATIVE_FP_UNSET = "\x00native-exec-fingerprint-unset\x00"
+
+
+async def _native_agent_exec_fingerprint(agent_id: str) -> str | None:
+    """Canonical fingerprint of the runner-env overrides the agent's CURRENT
+    execution profile would hand a freshly spawned native runner for
+    ``agent_id`` — ``None`` for no profile / no override.
+
+    Mirrors ``kai_engine_provider.py``'s ``_profile_fingerprint`` freshness
+    check for the native runner (Devin review on #2787, "native session
+    limits remain stale"): a native runner reads ``AGNES_MAX_TURNS`` /
+    ``AGNES_PER_TOOL_CALL_SECONDS`` — and passes ``max_turns`` into
+    ``ClaudeAgentOptions`` — exactly once, at spawn, and never again, so this
+    is compared at every turn boundary rather than trusted to stay current
+    for the sandbox's whole life.
+
+    Raises whatever ``load_effective_profile(strict=True)`` raises on a
+    genuine repository read failure — never on the frozen-DuckDB-backend "no
+    such table" case, which that loader already turns into a clean ``None``
+    regardless of ``strict`` — so the caller can tell "confirmed unchanged"
+    apart from "couldn't tell".
+    """
+    from app import agent_execution_policy as _exec_policy
+
+    profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id, strict=True)
+    overrides = _exec_policy.runner_env_overrides(profile)
+    return json.dumps(overrides, sort_keys=True) if overrides else None
 
 
 async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
@@ -562,6 +611,15 @@ class LiveSession:
     # late-seated sinks and persisted as an interrupted message on forced
     # death. Cleared when the turn's assistant_message lands.
     turn_buffer: list[dict] = field(default_factory=list)
+    #: Approval decisions that arrived BEFORE the ``tool_call`` they are
+    #: about, keyed by ``tool_use_id``. The native runner's gate resolves
+    #: inside the SDK's PreToolUse callback while the turn loop is handing
+    #: the same call out as a ``tool_call`` frame; a human answering takes
+    #: seconds, so the call is almost always buffered first, but a gate that
+    #: resolves instantly (a remembered "allow for session", the unattended
+    #: answer) races it. Held here, the decision is stamped onto the call
+    #: when it lands. Per turn, like ``turn_buffer`` — cleared with it.
+    unpaired_approvals: dict[str, str] = field(default_factory=dict)
     #: Approval cards raised but not yet answered, keyed by request_id.
     #: Deliberately NOT in turn_buffer: that is a per-turn replay buffer
     #: with a seq watermark, and a pending approval outlives its turn
@@ -598,6 +656,20 @@ class LiveSession:
     #: (``_flush_pending_tool_audits``) so the attempt is never lost.
     pending_tool_audits: dict[str, tuple[float, float | None, dict]] = field(default_factory=dict)
     turn_in_flight: bool = False
+    #: Set the instant the ``error``-frame handler persists a
+    #: ``human_input_timeout`` interrupted-notice row for the turn currently
+    #: in flight (#2834 / TEAG-215) — BEFORE ``done``/``assistant_message``
+    #: clear ``turn_in_flight``. A ``kill()`` racing that window (an explicit
+    #: session delete, ``all_participants_left``, ``server_shutdown``, ...)
+    #: still finds ``turn_in_flight`` true and would otherwise persist a
+    #: SECOND interrupted-notice row for the same turn via ``_partial_save``;
+    #: this flag is what lets ``_partial_save`` recognize the notice is
+    #: already on disk and skip the duplicate write. Reset wherever a new
+    #: turn starts (``turn_in_flight`` set back to ``True``) and wherever a
+    #: turn completes normally (``assistant_message``/``done`` clearing
+    #: ``turn_in_flight`` to ``False``), so a later, unrelated turn on the
+    #: same session starts clean.
+    turn_interrupted_notice_persisted: bool = False
     #: Observability (spec 3.2). The id minted for the turn currently in
     #: flight — stamped onto every frame the turn broadcasts, written to
     #: ``usage_turns.turn_uuid``, and published under ``chat:turn:{id}`` so
@@ -615,6 +687,24 @@ class LiveSession:
     #: The ``kind`` of this turn's error frame, if one arrived — the turn
     #: span's status. A label, never the message.
     turn_error_kind: str | None = None
+    #: That error frame's message, kept in memory only (never exported) so a
+    #: headless continuation that attaches after the turn ended can still
+    #: report the cause (``app/chat/headless.py``). Reset with the kind.
+    turn_error_message: str | None = None
+    #: How many of this turn's approval requests ``_resolve_if_unattended``
+    #: auto-denied because no client could ever answer them (``Surface.API``
+    #: with nobody watching). Counted rather than a flag: the number itself
+    #: is worth showing. Reset with the rest of the per-turn bookkeeping so a
+    #: stale count from a PRIOR turn on the same session can never leak into
+    #: this one's close.
+    turn_unattended_denials: int = 0
+    #: The first denied tool's name, kept for the close (``app/chat/
+    #: headless.py`` -> ``app/chat/agent_run_close.py`` /
+    #: ``app/api/agent_runtime.py``), which demotes an otherwise-``succeeded``
+    #: run to ``needs_attention`` (``src.agent_runs.unattended_denial_
+    #: outcome``) so the owner can tell a clean answer from one that worked
+    #: around a refusal it never got to weigh in on.
+    turn_unattended_denied_tool: str | None = None
     #: The open ``agent_runs`` row this turn is being recorded as (#2594),
     #: or ``None`` when the turn opens none — a session with no agent, the
     #: ``api`` surface (whose runs ``app/api/agent_runtime.py`` already
@@ -648,10 +738,30 @@ class LiveSession:
     #: session THIS process spawned as a delegate target, so that a
     #: delegate-target session can never itself delegate further.
     delegation_depth: int = 0
+    #: The agent profile this session runs as (``chat_sessions.agent_id``),
+    #: or ``None`` for a session with no agent. Read by
+    #: ``_resolve_if_unattended`` to look up the owner's unattended tool
+    #: approvals (``app/chat/tool_approvals.py``); set from the session row
+    #: at every construction site, never from client input.
+    agent_id: str | None = None
     #: Track C7 — one delegation per turn. Set the moment a delegation
     #: request clears the depth guard (``handle_delegation``); reset when
     #: the NEXT user turn starts (``_deliver_local_user_message``).
     delegated_this_turn: bool = False
+    #: Fingerprint of the agent execution profile's runner-env overrides as
+    #: of the last turn boundary (see ``_native_agent_exec_fingerprint`` /
+    #: ``_refresh_native_exec_profile``) — ``_NATIVE_FP_UNSET`` until the
+    #: first turn boundary after a spawn or respawn establishes it as a
+    #: baseline. Meaningless (never read) for a kai-engine-backed session or
+    #: an agent-less one. Devin review on #2787, "native session limits
+    #: remain stale".
+    native_exec_fingerprint: str | None = _NATIVE_FP_UNSET
+    #: Serializes the profile-freshness check + respawn above across
+    #: concurrent turn deliveries (co-drivers landing at once) — deliberately
+    #: its OWN lock, never ``_stdin_lock``: the respawn awaits
+    #: ``_push_ticket_frame``, which takes ``_stdin_lock`` itself, and
+    #: ``asyncio.Lock`` is not reentrant.
+    native_profile_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # Linger task: fires _linger_then_pause after the last sink detaches.
     linger_task: asyncio.Task | None = None
     # Session workdir; set at spawn/resume so helpers can access it.
@@ -810,7 +920,7 @@ class Delivery(NamedTuple):
         return self.outcome in (DeliveryOutcome.ACCEPTED_LOCAL, DeliveryOutcome.PUBLISHED)
 
 
-def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
+def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> bool:
     """Stamp a resolved approval's decision onto the buffered ``tool_call`` it
     was about, so the transcript keeps a trace of it.
 
@@ -824,18 +934,58 @@ def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
     "approved by you" note live and on reload. A call the provider let through
     on an earlier "Allow for session" arrives the same way (its resolution is
     marked ``remembered``), so those rows say so too instead of looking
-    ungated. A ``request_id`` that matches no buffered call (the native
-    runner's ``appr-…`` ids are unrelated to tool ids) records nothing — the
-    row cannot claim a decision it cannot pair.
+    ungated.
+
+    The native runner's own ``appr-…`` request ids are unrelated to tool
+    ids, which is why NO decision taken in a docker-provider session was
+    ever recorded here — #2161 fixed the engine path and the native one
+    silently kept recording nothing. Its frames now carry the CLI's
+    ``tool_use_id`` alongside the request id, so pair on that when it is
+    there and fall back to ``request_id`` for the engine provider. A key
+    that matches no buffered call records nothing HERE — the row cannot
+    claim a decision it cannot pair — and the caller decides whether to hold
+    it for a call still on its way (``_hold_unpaired_approval``).
+
+    Returns True when the decision landed on a buffered call.
     """
-    request_id = str(frame.get("request_id") or "")
+    key = str(frame.get("tool_use_id") or frame.get("request_id") or "")
     decision = frame.get("decision")
-    if not request_id or decision not in _RECORDED_APPROVAL_DECISIONS:
-        return
+    if not key or decision not in _RECORDED_APPROVAL_DECISIONS:
+        return False
     for buffered in reversed(turn_buffer):
-        if buffered.get("type") == "tool_call" and str(buffered.get("tool_use_id") or "") == request_id:
+        if buffered.get("type") == "tool_call" and str(buffered.get("tool_use_id") or "") == key:
             buffered["approval"] = decision
-            return
+            return True
+    return False
+
+
+def _hold_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
+    """Keep a decision whose ``tool_call`` has not arrived yet.
+
+    Only a frame carrying ``tool_use_id`` is held: that is the native
+    runner, whose gate can resolve before its call is buffered (see
+    ``LiveSession.unpaired_approvals``). An engine-provider frame pairs on
+    ``request_id`` and its call always precedes the card, and an id-less
+    native frame (fake agent, an SDK that passed none) has nothing that
+    could ever pair with it — holding either would only accumulate.
+    """
+    key = str(frame.get("tool_use_id") or "")
+    decision = frame.get("decision")
+    if key and decision in _RECORDED_APPROVAL_DECISIONS:
+        unpaired[key] = decision
+
+
+def _apply_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
+    """Stamp a held decision onto the ``tool_call`` it was waiting for.
+
+    Runs BEFORE the frame is broadcast, so the live card is drawn with its
+    decision already on it (the web client reads ``frame.approval`` for a
+    live call exactly as it does for a replayed one) and the buffered copy
+    persists it — one stamp covers both.
+    """
+    decision = unpaired.pop(str(frame.get("tool_use_id") or ""), None)
+    if decision is not None:
+        frame["approval"] = decision
 
 
 #: `ChatManager.cancel`'s outcomes. `turn_changed` is the one a caller has to
@@ -2638,6 +2788,7 @@ class ChatManager:
                 participant_emails=emails,
                 session_dir=session_dir,
                 active_since=_t.monotonic(),
+                agent_id=session.agent_id,
                 # Track C7: consume this chat_id's pending delegation depth
                 # tag, if `handle_delegation` set one before calling
                 # attach() — 0 (an ordinary session) otherwise.
@@ -3289,6 +3440,7 @@ class ChatManager:
             session_dir=session_dir,
             active_since=_t.monotonic(),
             participant_emails=emails,
+            agent_id=session.agent_id,
         )
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
@@ -3497,6 +3649,7 @@ class ChatManager:
             sinks=[],
             participant_emails=emails,
             session_dir=session_dir,
+            agent_id=session.agent_id,
         )
         self._live[chat_id] = live
         await self._claim_routing_lease(chat_id)
@@ -3784,6 +3937,7 @@ class ChatManager:
 
     async def _spawn_runner(self, session: ChatSession, session_dir: Path):
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
+        from app.instance_config import get_instance_brand_short
 
         if session.is_co_session:
             # SR-5: NO seed fallback for co-sessions. A mint failure re-raises
@@ -3831,6 +3985,15 @@ class ChatManager:
             # the turn rather than denying one tool call, so it waits far
             # longer than an approval does.
             "AGNES_QUESTION_TIMEOUT_SECONDS": str(self._config.question_timeout_seconds),
+            # The native runner executes as a standalone script INSIDE the
+            # sandbox — a separate process/filesystem with no access to the
+            # host's instance.yaml. Copy the configured brand from the HOST
+            # (where it resolves correctly) so runner.py's own
+            # get_instance_brand_short() call — which checks this env var
+            # FIRST, before falling back to YAML/default — picks it up
+            # instead of silently resolving "Agnes" for a white-labeled
+            # instance's Docker-backed chats.
+            "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
             # Which agent engine drives the session (app/chat/harness.py
             # seam; boot-validated against APPROVED_HARNESSES).
             "AGNES_HARNESS": getattr(self._config, "harness", "claude-code"),
@@ -3885,13 +4048,42 @@ class ChatManager:
             "LANG": "C.UTF-8",
             "PYTHONUNBUFFERED": "1",
         }
+        # Test/dev switch (the e2e stack's AGNES_E2E_FAKE_AGENT): the runner
+        # reads it from its OWN environment, which is exactly this dict, so a
+        # server started with it set must forward it or the sandbox runs the
+        # real agent loop regardless.
+        if os.environ.get("AGNES_RUNNER_FAKE_AGENT") == "1":
+            env["AGNES_RUNNER_FAKE_AGENT"] = "1"
         # The in-sandbox runner is staged as a single file (present in the
         # sandbox image / staged at spawn time), so we invoke it directly as
         # a script. The legacy ``python -m app.chat.runner`` form relied on
         # the host's installed package — there is no ``app.chat.runner``
         # module inside the sandbox.
+        # Agent execution profile (§E of the 2026-09-23 autonomous-coding-
+        # agents design): per-agent turn cap / tool timeout into the runner
+        # env, and a sandbox template for the provider. Read once, off the
+        # event loop; None for an agent-less session, a session whose agent
+        # has no profile, and -- silently -- the DuckDB app-state backend
+        # (the table is Postgres-only). Non-strict: a failed read spawns
+        # with the instance defaults rather than refusing the chat; the
+        # broker's run budget re-reads strictly on every completion.
+        sandbox_template: str | None = None
+        agent_id = getattr(session, "agent_id", None)
+        if agent_id:
+            from app import agent_execution_policy as _exec_policy
+
+            exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
+            env.update(_exec_policy.runner_env_overrides(exec_profile))
+            sandbox_template = (exec_profile or {}).get("sandbox_template")
+            # Git broker (§D): tells the runner to route `https://github.com/`
+            # through its relay's `/git` leg. Carries no credential — the
+            # ticket arrives in the `ticket_push` frame, the token never.
+            if agent_id and await asyncio.to_thread(_agent_uses_git_broker, agent_id):
+                env["AGNES_GIT_BROKER"] = "1"
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
-        handle = await self._spawn_with_capacity_reclaim(workdir=session_dir, env=env, argv=argv)
+        handle = await self._spawn_with_capacity_reclaim(
+            workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template
+        )
         # Provider-mediated file staging — runs for EVERY provider, including
         # the ones that mount the workspace themselves.
         await self._stage_boot_files(handle, session)
@@ -3982,11 +4174,17 @@ class ChatManager:
         resolving uploads from ``user_email`` alone would hand a co-session
         its OWNER's files.
         """
+        from app.instance_config import get_instance_brand_short
+
         return {
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
             "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._config.approval_timeout_seconds),
             "AGNES_QUESTION_TIMEOUT_SECONDS": str(self._config.question_timeout_seconds),
+            # See ``_spawn_runner``'s env dict — same reason: the native
+            # runner has no host-side access to instance.yaml, so the brand
+            # is resolved here and forwarded.
+            "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
             "AGNES_APPROVALS": "on" if self._config.approvals_enabled else "off",
             "AGNES_CO_SESSION": "1" if session.is_co_session else "",
         }
@@ -4044,7 +4242,19 @@ class ChatManager:
         # own _feature_gate() when the feature is off, so an unused ticket
         # never reaches a live route.
         data_apps = ticket_repo().mint(live.chat_id, "data_apps")
-        payload = json.dumps({"type": "ticket_push", "main": main, "mcp": mcp, "data_apps": data_apps}) + "\n"
+        frame = {"type": "ticket_push", "main": main, "mcp": mcp, "data_apps": data_apps}
+        # Git broker (§D of the 2026-09-23 autonomous-coding-agents design):
+        # a `git` ticket exists only for a session whose agent holds a git
+        # credential — every other sandbox's relay has no `/git` leg to open.
+        # The key is omitted (not "") otherwise so the frame is unchanged for
+        # every session that predates the feature.
+        # `live.agent_id` is set at spawn; an agent-less session (the common
+        # case) takes no extra thread hop, so the push stays as prompt as it
+        # was before the feature.
+        agent_id = getattr(live, "agent_id", None)
+        if agent_id and await asyncio.to_thread(_agent_uses_git_broker, agent_id):
+            frame["git"] = ticket_repo().mint(live.chat_id, "git")
+        payload = json.dumps(frame) + "\n"
         async with live._stdin_lock:
             live.handle.stdin.write(payload.encode("utf-8"))
             await live.handle.stdin.drain()
@@ -4156,10 +4366,30 @@ class ChatManager:
                 # citation judged on `tool_calls` alone could never verify.
                 # They ride the verdict, not the row — `parts` already
                 # persists them once.
+                #
+                # Nor is this turn's own activity the whole record: a
+                # follow-up answered from context the model already holds,
+                # with no new tool call, must still see what an EARLIER turn
+                # in this same chat ran — otherwise a document read and
+                # verified two messages ago reads as unverified the moment
+                # the model stops re-fetching it (TEAG-216). None of it is
+                # THIS message — `append_message` below has not run yet.
+                #
+                # `list_recent_messages`, NOT `list_messages`: past 500
+                # messages the latter's oldest-first `LIMIT` returns the
+                # OLDEST 500, nowhere near this turn, so a long chat would
+                # fold in ancient history and miss every turn that actually
+                # precedes this one (Devin Review on this PR). Reversed back
+                # to chronological order for the fold, which only cares
+                # about presence, not position.
+                prior_tool_calls: list[Any] = []
+                prior_tool_results: list[Any] = []
+                for earlier_message in reversed(self._repo.list_recent_messages(live.chat_id)):
+                    extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
                 frame["sources"] = sources_verdict(
                     frame.get("content", "") or "",
-                    frame.get("tool_calls"),
-                    parts_to_tool_results(frame.get("parts")),
+                    prior_tool_calls + (frame.get("tool_calls") or []),
+                    prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
                 ).to_dict()
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real
@@ -4187,6 +4417,8 @@ class ChatManager:
                 if rid:
                     pending = live.pending_approvals if ftype == "approval_request" else live.pending_questions
                     pending[rid] = frame
+            if ftype == "tool_call" and live.unpaired_approvals:
+                _apply_unpaired_approval(live.unpaired_approvals, frame)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
             # save. tool_result MUST ride along: a reconnect mid-turn replays
@@ -4198,14 +4430,65 @@ class ChatManager:
             if ftype in ("token", "tool_call", "tool_result"):
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
-                live.pending_approvals.pop(frame.get("request_id"), None)
-                _record_approval_on_tool_call(live.turn_buffer, frame)
+                retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
+                if not _record_approval_on_tool_call(live.turn_buffer, frame):
+                    _hold_unpaired_approval(live.unpaired_approvals, frame)
+                if frame.get("decision") == runner.UNATTENDED:
+                    # `_resolve_if_unattended` denied this on behalf of an
+                    # owner who was never asked — see that method's
+                    # docstring. Counted here, at the one seam every
+                    # `approval_resolved` frame passes through regardless of
+                    # which provider (native runner or kai engine) raised
+                    # it, rather than at the two `_resolve_if_unattended`
+                    # call sites, so a future third caller inherits the
+                    # bookkeeping for free.
+                    live.turn_unattended_denials += 1
+                    if live.turn_unattended_denied_tool is None:
+                        tool = retired_request.get("tool") if retired_request else None
+                        live.turn_unattended_denied_tool = str(tool) if tool else "unknown_tool"
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
             elif ftype == "error":
                 # The turn span's status (spec 3.2). The KIND only — an error
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
+                live.turn_error_message = str(frame.get("message") or live.turn_error_kind)
+                if live.turn_error_kind == "human_input_timeout":
+                    # QuestionGate/ApprovalGate's own graceful timeout just
+                    # interrupted this turn (runner.py / kai_engine_provider.py)
+                    # — no ``assistant_message`` follows (the turn produced no
+                    # answer), so without this write the notice above is the
+                    # ONLY place it ever existed: broadcast live, replayed to a
+                    # reconnect inside the bounded window (app/chat/replay.py),
+                    # and gone for good past it. A user who actually walked
+                    # away for the timeout's whole duration — the case this
+                    # exists for — reloads onto raw tool-call JSON and no
+                    # explanation (#2834 / TEAG-215). Persisted the instant the
+                    # frame lands rather than waiting for ``done``, so a
+                    # teardown racing the very next frame still leaves the row
+                    # behind (``_partial_save`` would otherwise find no pending
+                    # card left to notice, since the resolution already ran).
+                    #
+                    # The flag is set ONLY on a genuine write: a failed
+                    # attempt (swallowed inside `_persist_interrupted_message`
+                    # as best-effort) must not tell a `kill()` racing in right
+                    # after that this turn already has a durable row — that
+                    # would make `_partial_save` skip its own persist and
+                    # leave the turn with none at all.
+                    #
+                    # AND only when the stop actually landed (`resumable`
+                    # true): a failed stop means the engine may keep working
+                    # and still produce a real answer, whose later
+                    # ``assistant_message`` must persist normally rather than
+                    # being deduplicated against a turn that never actually
+                    # ended — that answer disappearing behind the stop-failed
+                    # notice would be a worse bug than the duplicate row this
+                    # flag exists to prevent.
+                    persisted = self._persist_interrupted_message(
+                        live, reason="human_input_timeout", content=live.turn_error_message
+                    )
+                    if persisted and frame.get("resumable"):
+                        live.turn_interrupted_notice_persisted = True
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.
@@ -4258,23 +4541,40 @@ class ChatManager:
                 # Broker-observed usage: drain once per turn, hydrate a
                 # usage-less frame BEFORE persist so chat_messages, the
                 # daily counters and usage_turns all see one set of numbers.
+                # ALWAYS drained here, even when the persisted row below is
+                # skipped: `_hydrate_frame_usage` is the ONLY place the
+                # broker's per-turn counters are drained, and its own
+                # docstring calls the drain "ALWAYS (destructively)" —
+                # leaving it undrained for this turn would silently hand its
+                # real spend to whatever the user's NEXT turn hydrates.
                 self._hydrate_frame_usage(live, frame)
-                self._repo.append_message(
-                    session_id=live.chat_id,
-                    role="assistant",
-                    content=frame.get("content", ""),
-                    tool_calls=frame.get("tool_calls"),
-                    parts=frame.get("parts"),
-                    tokens_in=frame.get("tokens_in"),
-                    tokens_out=frame.get("tokens_out"),
-                    cache_read_tokens=frame.get("cache_read_tokens"),
-                    cache_creation_tokens=frame.get("cache_creation_tokens"),
-                    llm_calls=frame.get("llm_calls"),
-                    llm_duration_ms=frame.get("llm_duration_ms"),
-                    llm_ttfb_ms=frame.get("llm_ttfb_ms"),
-                    model=frame.get("model"),
-                    turn_id=live.turn_id,
-                )
+                if live.turn_interrupted_notice_persisted:
+                    # The `human_input_timeout` handler above already wrote
+                    # this turn's durable notice row the instant the engine's
+                    # graceful stop landed — this frame carries no real
+                    # content of its own (kai_engine_provider._finish_turn
+                    # still emits it, now unconditionally, so usage keeps
+                    # draining through the branch below). Persisting it too
+                    # would put a second, near-empty assistant row next to
+                    # the notice the user already sees.
+                    pass
+                else:
+                    self._repo.append_message(
+                        session_id=live.chat_id,
+                        role="assistant",
+                        content=frame.get("content", ""),
+                        tool_calls=frame.get("tool_calls"),
+                        parts=frame.get("parts"),
+                        tokens_in=frame.get("tokens_in"),
+                        tokens_out=frame.get("tokens_out"),
+                        cache_read_tokens=frame.get("cache_read_tokens"),
+                        cache_creation_tokens=frame.get("cache_creation_tokens"),
+                        llm_calls=frame.get("llm_calls"),
+                        llm_duration_ms=frame.get("llm_duration_ms"),
+                        llm_ttfb_ms=frame.get("llm_ttfb_ms"),
+                        model=frame.get("model"),
+                        turn_id=live.turn_id,
+                    )
                 # Feed the turn's token delta into the shared daily-spend
                 # counters _daily_token_totals checks in send_user_message.
                 self._record_daily_tokens(
@@ -4292,9 +4592,11 @@ class ChatManager:
                 # trace and the usage row price one turn identically.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
+                live.turn_interrupted_notice_persisted = False
                 # Auto-title backstop: the primary trigger is the first
                 # user message (``_deliver_local_user_message``); the first
                 # assistant_message re-arms it for a session whose title
@@ -4311,9 +4613,11 @@ class ChatManager:
                 # cancelled or errored turn); a no-op after one.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
+                live.turn_interrupted_notice_persisted = False
                 # #2268: copy this turn's deliverables OUT of the sandbox
                 # while it is still there. Best-effort and off this task —
                 # see _schedule_artifact_harvest.
@@ -4976,6 +5280,123 @@ class ChatManager:
         """
         emit_chat_message_event(chat_id=chat_id, surface=surface, sender=sender)
 
+    async def _refresh_native_exec_profile(self, live: LiveSession) -> None:
+        """Turn-boundary freshness check for a native runner's execution
+        profile (Devin review on #2787, "native session limits remain
+        stale"). Mirrors the kai-engine provider's own per-turn
+        ``_profile_fingerprint`` re-check in ``_bearer``
+        (``app/chat/kai_engine_provider.py``): that path re-mints its
+        session JWT the moment the claim it carries goes stale; this is the
+        native-runner equivalent for a sandbox process, which cannot be
+        handed a new claim mid-life — the only way to make it see a
+        tightened profile is to respawn it.
+
+        No-op for an agent-less session, and for a kai-engine-backed one —
+        that provider already freshens itself over its own JWT claim, so
+        checking here too would just duplicate the read.
+
+        Tolerant of a lookup failure exactly like the kai engine's own
+        check: keeps the running sandbox as-is and logs a warning, never
+        refuses the turn. An unchanged profile never respawns; the very
+        first turn boundary after a spawn or respawn only ADOPTS the
+        current fingerprint as a baseline (nothing to compare it against
+        yet) rather than respawning a sandbox that has not run a turn.
+        """
+        if not live.agent_id:
+            return
+        if getattr(self._provider, "provides_own_credentials", False) is True:
+            return
+        async with live.native_profile_lock:
+            try:
+                current = await _native_agent_exec_fingerprint(live.agent_id)
+            except Exception:
+                logger.warning(
+                    "native exec profile: refresh failed for agent %s on %s; keeping current limits",
+                    live.agent_id,
+                    live.chat_id,
+                    exc_info=True,
+                )
+                return
+            if live.native_exec_fingerprint is _NATIVE_FP_UNSET:
+                live.native_exec_fingerprint = current
+                return
+            if current == live.native_exec_fingerprint:
+                return
+            logger.info(
+                "native execution profile changed for agent %s on %s; respawning before this turn",
+                live.agent_id,
+                live.chat_id,
+            )
+            await self._respawn_native_runner_for_profile_change(live)
+            live.native_exec_fingerprint = current
+
+    async def _respawn_native_runner_for_profile_change(self, live: LiveSession) -> None:
+        """Kill and replace this session's native sandbox because its
+        agent's execution profile changed since it was spawned, so the turn
+        about to be delivered runs under the CURRENT
+        ``AGNES_MAX_TURNS``/``AGNES_PER_TOOL_CALL_SECONDS`` instead of the
+        ones the sandbox booted with — a native runner reads both once, at
+        ``ClaudeAgentOptions`` construction, and never again
+        (``app/chat/runner.py``).
+
+        Mirrors ``_respawn_co_runner``'s kill-then-spawn-then-swap-tasks
+        shape and reasons — cancel the crash-respawn watcher BEFORE the kill
+        so it never mistakes this intentional exit for a crash and
+        double-respawns; conversation continuity travels via the
+        restored-context transcript ``_spawn_runner`` uploads, never a stdin
+        replay — but keeps the SAME ``session_dir``/workspace: a profile
+        change narrows turn/tool limits, never the grant intersection, so
+        there is nothing to recompute there.
+
+        Deliberately does NOT call ``_redeliver_pending_question``: unlike a
+        crash respawn, the caller (``_refresh_native_exec_profile``, called
+        from ``_deliver_local_user_message`` before its own stdin write) is
+        about to deliver the very message this respawn was triggered for —
+        there is no orphaned prior turn to resend.
+        """
+        session = self._repo.get_session(live.chat_id)
+        if session is None:
+            return
+        session_dir = live.session_dir
+        if session_dir is None:
+            return
+        old_wait = live.current_wait
+        if old_wait is not None and not old_wait.done():
+            old_wait.cancel()
+            try:
+                await old_wait
+            except (asyncio.CancelledError, Exception):
+                pass
+        if old_wait is not None and old_wait in live.tasks:
+            live.tasks.remove(old_wait)
+        live.current_wait = None
+        if live.handle is not None:
+            try:
+                await live.handle.kill()
+            except Exception:
+                logger.exception("_respawn_native_runner_for_profile_change: kill old handle failed")
+        new_handle = await self._spawn_runner(session, session_dir)
+        await self._install_runner(live, new_handle)
+        live.state = SessionState.ACTIVE
+        self._repo.set_sandbox_ref(live.chat_id, sandbox_id=new_handle.sandbox_id, runner_pid=new_handle.pid)
+        await self._push_ticket_frame(live)
+        await self._broadcast(live, {"type": "ready"})
+        old_pump = live.current_pump
+        if old_pump is not None and not old_pump.done():
+            old_pump.cancel()
+            try:
+                await old_pump
+            except (asyncio.CancelledError, Exception):
+                pass
+        if old_pump is not None and old_pump in live.tasks:
+            live.tasks.remove(old_pump)
+        new_pump = asyncio.create_task(self._pump_subprocess_to_ws(live))
+        live.current_pump = new_pump
+        live.tasks.append(new_pump)
+        new_wait = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
+        live.current_wait = new_wait
+        live.tasks.append(new_wait)
+
     async def _enforce_sender_limits(self, sender: str, chat_id: str, live: LiveSession | None) -> None:
         """Sender-keyed daily-budget / per-session-token / rate-limit gate
         shared by both send_user_message's direct-owner path and the
@@ -5062,7 +5483,17 @@ class ChatManager:
         opened (so it is never left dangling and unexported) and re-raises;
         it does not resurrect the previous turn, whose span this call
         already closed as part of establishing the new one.
+
+        BEFORE any of that: a native-runner session with an agent gets its
+        execution profile re-checked here, at the turn boundary, and
+        respawned first if it has drifted (``_refresh_native_exec_profile``)
+        — deliberately OUTSIDE ``_stdin_lock`` below, since the respawn
+        machinery takes that same lock itself (``_push_ticket_frame``) and
+        it is not reentrant. By the time the lock below is taken,
+        ``live.handle`` already points at whatever runner should receive
+        this message.
         """
+        await self._refresh_native_exec_profile(live)
         payload = json.dumps({"type": "user_msg", "text": text}) + "\n"
         try:
             async with live._stdin_lock:
@@ -5095,6 +5526,9 @@ class ChatManager:
                 live.turn_tool_calls = 0
                 live.turn_tool_spans = {}
                 live.turn_error_kind = None
+                live.turn_error_message = None
+                live.turn_unattended_denials = 0
+                live.turn_unattended_denied_tool = None
                 # A fresh turn starts with a clean slate: the previous
                 # turn's cancel or budget stall must not colour the idle
                 # status this one ends on.
@@ -5137,7 +5571,9 @@ class ChatManager:
             self._close_turn(live, {"type": "done"})
             raise
         live.turn_buffer.clear()
+        live.unpaired_approvals.clear()
         live.turn_in_flight = True
+        live.turn_interrupted_notice_persisted = False
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
         # The single funnel every delivery path shares (direct send, the
@@ -5381,6 +5817,8 @@ class ChatManager:
         if not request_id or live.handle is None:
             return
         is_question = frame.get("type") == "question_request"
+        if not is_question and await self._auto_allow_if_approved(live, frame, request_id):
+            return
         logger.info(
             "%s request %s on %s auto-resolved — agent-API session has no client that can answer",
             "question" if is_question else "approval",
@@ -5396,6 +5834,57 @@ class ChatManager:
             await self._deliver_local_question(live, request_id, unattended=True)
         else:
             await self._deliver_local_approval(live, request_id, runner.UNATTENDED)
+
+    async def _auto_allow_if_approved(self, live: LiveSession, frame: dict, request_id: str) -> bool:
+        """Answer an unattended ``approval_request`` ``allow`` when the
+        session's agent owner pre-approved the tool (§B of the 2026-09-23
+        autonomous-coding-agents design). Returns whether it did.
+
+        Only ever reached for a card nobody can answer (see
+        :meth:`_resolve_if_unattended`), so an approval never overrides a
+        human who is present. A plan card (the ``plan`` field, or the
+        ``ExitPlanMode`` tool however it is named) is never auto-approvable:
+        a plan exists to be read. The approval skips the card only — the
+        forward seam still enforces ``tool_grants``, ``check_mutating`` and
+        the agent's connection scope.
+
+        Any lookup failure (the DuckDB app-state backend has no
+        ``agent_tool_approvals``) is "not approved" and falls through to the
+        unattended deny; this runs inside the pump and never raises.
+        """
+        if not live.agent_id or frame.get("plan"):
+            return False
+        tool = frame.get("tool")
+        if not isinstance(tool, str) or not tool or tool.rsplit("__", 1)[-1] == "ExitPlanMode":
+            return False
+        from app.chat import tool_approvals
+
+        engine = getattr(self._provider, "provides_own_credentials", False) is True
+        grant_key = await asyncio.to_thread(
+            tool_approvals.approved_grant_key_for_frame, tool, live.agent_id, engine=engine
+        )
+        if not grant_key:
+            return False
+        logger.info(
+            "approval request %s on %s auto-allowed by unattended approval %s (agent %s)",
+            request_id,
+            live.chat_id,
+            grant_key,
+            live.agent_id,
+        )
+        write_audit(
+            user_email=live.user_email,
+            action="chat.approval_auto_allowed",
+            details={
+                "session_id": live.chat_id,
+                "request_id": request_id,
+                "agent_id": live.agent_id,
+                "tool": tool,
+                "grant_key": grant_key,
+            },
+        )
+        await self._deliver_local_approval(live, request_id, "allow")
+        return True
 
     async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> bool:
         """Write one ``approval_decision`` frame to the runner's stdin.
@@ -6662,6 +7151,61 @@ class ChatManager:
         async with self._get_session_lock(chat_id):
             await self._kill_locked(chat_id, reason=reason)
 
+    def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
+        """Persist one assistant row for a turn that did not end normally:
+        ``tool_calls=[{"interrupted": True, "reason": reason}]`` ahead of the
+        ordered ``parts`` of whatever tool calls the turn had already made
+        (#1973), so the row still reflects real work alongside the note.
+
+        The ONE call site both ``_partial_save`` (a forced teardown — any of
+        ``kill()``'s several independent triggers) and the ``error``-frame
+        handler below (a graceful in-turn stop — QuestionGate/ApprovalGate's
+        own timeout) go through, so a turn cut short by EITHER path renders
+        through the identical marker shape on reload — ``_isInterruptedRow``
+        in chat.js is the one client-side reader of it (#2834 / TEAG-215).
+
+        Returns whether the row was actually written. The write is still
+        best-effort (a failure here must never abort the caller's teardown),
+        but the caller needs to know whether it landed: the ``error``-frame
+        handler below sets ``live.turn_interrupted_notice_persisted`` only on
+        a ``True`` return — a swallowed failure that still set the flag
+        would tell a racing ``kill()`` this turn already has a durable row
+        when it does not, and ``_partial_save`` would then skip its own
+        persist and leave the turn with none at all.
+        """
+        parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
+        tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
+        if parts:
+            tool_calls.extend(parts_to_tool_calls(parts) or [])
+        try:
+            self._repo.append_message(
+                session_id=live.chat_id,
+                role="assistant",
+                content=content,
+                tool_calls=tool_calls,
+                parts=parts,
+                tokens_in=None,
+                tokens_out=None,
+                model=None,
+                # #2365 review: the user row of this same turn was persisted
+                # with a turn_id (send_user_message / produce_inbound_user_
+                # message mint one before persist) -- this row must share
+                # it, or a reload can never rate it or join it to its own
+                # turn in the corpus export. None when a caller reaches here
+                # with no live turn ever delivered (turn_id defaults to
+                # None); the frozen DuckDB backend accepts and drops the
+                # value regardless (A3, same as the normal assistant write
+                # above this method).
+                turn_id=live.turn_id,
+            )
+        except Exception:
+            # Teardown/mid-turn persistence is best-effort throughout — a
+            # failed write must not abort the rest of the caller (kill's
+            # sandbox destroy / lease release, or the still-live frame pump).
+            logger.exception("interrupted-turn persist failed for %s (reason=%s)", live.chat_id, reason)
+            return False
+        return True
+
     def _partial_save(self, live: LiveSession, *, reason: str) -> None:
         """Persist an interrupted turn so a torn-down session never dead-ends.
 
@@ -6679,39 +7223,43 @@ class ChatManager:
         ``turn_buffer``: a turn suspended on an approval, or one killed
         between delivery and its first frame, has an empty buffer and is
         exactly the case that used to vanish.
+
+        A question or approval card still open when THIS teardown fires is a
+        second case of the same bug (#2834 / TEAG-215): QuestionGate/
+        ApprovalGate's own graceful timeout is what would normally end a
+        turn like this durably (the ``error``-frame handler below), but
+        ``live.handle.kill()`` a few lines after this call is about to
+        cancel that very sleeper before it gets there — reachable because
+        several of ``kill()``'s triggers (idle reap, an explicit session
+        delete, ws-disconnect, server_shutdown, all_participants_left) fire
+        with no regard for a pending card. Detected here as
+        ``live.pending_questions`` / ``live.pending_approvals`` still being
+        non-empty — accurate at this exact point because it is read BEFORE
+        ``live.handle.kill()`` runs — and routed through the SAME marker +
+        copy (``runner.turn_stopped_no_answer_message()``) rather than the raw kill
+        ``reason`` string ("idle_ttl", "ws_disconnect", ...), so the reload
+        path renders the ONE explanation instead of the generic "this answer
+        was interrupted" note, which names no next step.
         """
         if not live.turn_in_flight and not live.turn_buffer:
             return
-        partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
-        parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
-        tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
-        if parts:
-            tool_calls.extend(parts_to_tool_calls(parts) or [])
-        try:
-            self._repo.append_message(
-                session_id=live.chat_id,
-                role="assistant",
-                content=partial,
-                tool_calls=tool_calls,
-                parts=parts,
-                tokens_in=None,
-                tokens_out=None,
-                model=None,
-                # #2365 review: the user row of this same turn was persisted
-                # with a turn_id (send_user_message / produce_inbound_user_
-                # message mint one before persist) -- the partial answer must
-                # share it, or a reload can never rate it or join it to its
-                # own turn in the corpus export. None when a caller reaches
-                # here with no live turn ever delivered (turn_id defaults to
-                # None); the frozen DuckDB backend accepts and drops the
-                # value regardless (A3, same as the normal assistant write
-                # above this method).
-                turn_id=live.turn_id,
-            )
-        except Exception:
-            # Teardown is best-effort throughout — a failed partial-save must
-            # not abort the rest of the kill (sandbox destroy, lease release).
-            logger.exception("partial-save failed for %s", live.chat_id)
+        if live.turn_interrupted_notice_persisted:
+            # The ``error``-frame handler already wrote this turn's
+            # interrupted-notice row the instant the ``human_input_timeout``
+            # frame landed (#2834 / TEAG-215) — this ``kill()`` just raced
+            # that write rather than preceding it. Nothing new to persist;
+            # still run the rest of this method's teardown (span close,
+            # buffer clear, status publish) below.
+            pass
+        else:
+            pending_human_timeout = bool(live.pending_questions) or bool(live.pending_approvals)
+            if pending_human_timeout:
+                self._persist_interrupted_message(
+                    live, reason="human_input_timeout", content=runner.turn_stopped_no_answer_message()
+                )
+            else:
+                partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
+                self._persist_interrupted_message(live, reason=reason, content=partial)
         self._flush_pending_tool_audits(live)
         # This path clears `turn_in_flight` outside the pump, so it owes the
         # turn span its end too — an unended span is never exported at all.
@@ -6723,7 +7271,9 @@ class ChatManager:
         # answer this method just persisted is what the run points at.
         self._close_turn(live, {"type": "done"}, reason="session_ended")
         live.turn_buffer.clear()
+        live.unpaired_approvals.clear()
         live.turn_in_flight = False
+        live.turn_interrupted_notice_persisted = False
         # A turn that died without a ``done`` never reaches the pump's status
         # publish, and the rail would keep a torn-down session pulsing
         # forever. The state is forced rather than derived: the pending cards
@@ -7286,7 +7836,9 @@ class ChatManager:
         )
         return True
 
-    async def _spawn_with_capacity_reclaim(self, *, workdir, env, argv) -> SandboxHandle:
+    async def _spawn_with_capacity_reclaim(
+        self, *, workdir, env, argv, sandbox_template: str | None = None
+    ) -> SandboxHandle:
         """``provider.spawn``, but a full host frees a parked slot and retries.
 
         A provider with a host-wide ceiling (the docker one) refuses to spawn
@@ -7305,7 +7857,11 @@ class ChatManager:
         attempts = 0
         while True:
             try:
-                return await self._provider.spawn(workdir=workdir, env=env, argv=argv)
+                # sandbox_template only when a profile set one, so a provider
+                # (or a test double) that predates the keyword keeps its
+                # exact old call shape.
+                extra = {"sandbox_template": sandbox_template} if sandbox_template else {}
+                return await self._provider.spawn(workdir=workdir, env=env, argv=argv, **extra)
             except SandboxCapacityError:
                 attempts += 1
                 if attempts > _SPAWN_RECLAIM_MAX_ATTEMPTS or not await self._reclaim_paused_sandbox():
@@ -7387,22 +7943,37 @@ class ChatManager:
             # Idle TTL: last_activity recency check.
             if (now - live.last_activity).total_seconds() > idle_cutoff:
                 if self._config.on_detach != "pause":
-                    to_kill.append((chat_id, "idle_ttl"))
-                    continue
-                # #1973: pausing mid-turn discards the in-flight answer —
-                # _pause_live cancels the pump, so the assistant_message that
-                # would have been persisted never arrives. The detach path
-                # (_linger_then_pause) has always waited for the turn to finish
-                # first; the reaper must agree, or a turn whose client
-                # disconnected loses its reply on the next sweep. The
-                # max_session_seconds ceiling above still ALWAYS kills, so a
-                # turn whose in-flight flag never clears cannot leak. An
-                # in-flight turn falls THROUGH to the keepalive below rather
-                # than skipping the sweep: it is the case that most needs the
-                # sandbox kept alive.
-                if not live.turn_in_flight:
-                    to_pause.append(chat_id)
-                    continue
+                    # Same exemption as the pause branch below, extended to
+                    # kill mode (#2834 / TEAG-215): idle_ttl_seconds and
+                    # question_timeout_seconds share the same 1800s default
+                    # (coincidence, not an enforced pairing), so an idle-TTL
+                    # reap used to race a pending question/approval's own
+                    # graceful timeout and routinely win — tearing the
+                    # session down through kill() before QuestionGate/
+                    # ApprovalGate ever got to run its own stop (which used
+                    # to vanish silently; ``_partial_save`` below now renders
+                    # it durably for the triggers that still reach a turn in
+                    # flight). An in-flight turn — including one parked on a
+                    # pending card — is left alone here and falls through to
+                    # the keepalive sweep, same as the pause branch does.
+                    if not live.turn_in_flight:
+                        to_kill.append((chat_id, "idle_ttl"))
+                        continue
+                else:
+                    # #1973: pausing mid-turn discards the in-flight answer —
+                    # _pause_live cancels the pump, so the assistant_message
+                    # that would have been persisted never arrives. The
+                    # detach path (_linger_then_pause) has always waited for
+                    # the turn to finish first; the reaper must agree, or a
+                    # turn whose client disconnected loses its reply on the
+                    # next sweep. The max_session_seconds ceiling above still
+                    # ALWAYS kills, so a turn whose in-flight flag never
+                    # clears cannot leak. An in-flight turn falls THROUGH to
+                    # the keepalive below rather than skipping the sweep: it
+                    # is the case that most needs the sandbox kept alive.
+                    if not live.turn_in_flight:
+                        to_pause.append(chat_id)
+                        continue
             # Keepalive heartbeat for ACTIVE sessions with at least one sink —
             # or with a turn still running, which is the case a mid-answer
             # browser reload creates: no sink, but an answer being written that

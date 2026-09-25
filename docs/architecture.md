@@ -942,9 +942,43 @@ an unscannable app from the operator's own policy. No findings are
 persisted and there is no admin UI for them in v1 — each one lives for
 exactly the one deploy request's response and audit row.
 
-**Network egress** (GCP metadata): a data-app container sits on the `agnes-apps`
-bridge with normal egress (its runtime image installs dependencies from PyPI/npm
-at boot). On a cloud VM that reach includes the instance **metadata server**
+**Network egress**: a data-app container sits on the `agnes-dataapps-internal`
+bridge, which is `internal` — no default route. Its only way out is the
+`dataapps-egress-proxy` sidecar. Its host allowlist is any host — the runtime
+image installs dependencies from PyPI/npm at boot, so a narrow one breaks
+apps — and static: how it should be configured is an open decision, not
+something this change settled. The proxy denies the cloud metadata endpoints
+and the private ranges whatever the allowlist says, which is what keeps the
+rest of the deployment out of reach.
+
+**Egress is HTTP and HTTPS — a platform constraint, not an
+oversight.** The proxy speaks `CONNECT` and absolute-form HTTP; a raw TCP
+client does not use `HTTP_PROXY` and the bridge offers no other route, so a
+database driver or an SMTP send is outside what a hosted app can do. What a
+hosted app is for is the data Agnes already holds, reached over
+`AGNES_INTERNAL_URL`, and the warehouses worth reaching directly (BigQuery,
+Snowflake, Databricks) all speak REST. Carrying arbitrary TCP would mean a
+second proxy protocol and a compatibility promise across drivers that honour
+no proxy setting at all; if a use case ever needs it, that is the decision to
+revisit. `apps-runner`, which holds the Docker
+socket, is on neither bridge; `app` is, because ingress addresses the container
+by name. What this does NOT separate is one hosted app from another: they share
+the bridge and can address each other directly, as they did before. Isolating
+them needs a network per app, which means attaching `app` to each at runtime --
+multi-homing the API container is what previously broke its BigQuery metadata
+auth, and the `gw_priority` pin in `docker-compose.yml` exists to prevent
+exactly that. Which bridge an existing app lands on depends on
+whether its container is RECREATED: a deploy recreates it, and so does a wake
+that goes through `redeploy_current`, but a `sleep_mode: pause` app is merely
+unpaused and keeps the container it had. A VM replacement takes every
+container with it, so nothing survives it to keep the old bridge; an in-place
+upgrade restarts compose services only, so an app still running (or paused)
+there stays on `agnes-apps` until something recreates it (AGN-001 /
+TEAG-138).
+
+The host firewall below predates that and still applies to `agnes-apps`, where
+those older containers live. On a cloud VM their reach includes the instance
+**metadata server**
 (`169.254.169.254`), from which a compromised app could read the VM's
 service-account token and pivot to the whole cloud project. The
 `customer-instance` Terraform module blocks this at the host firewall — an
@@ -1291,15 +1325,28 @@ The `/api/query` endpoint enforces a strict SQL allowlist:
   the SQL text. Query is rejected if user lacks access to any referenced table.
 - Analytics DB opened in `read_only=True` mode per request.
 
-### Script Sandbox (`app/api/scripts.py`)
+### Admin script runner (`app/api/scripts.py`): not a sandbox
 
-Deployed and ad-hoc Python scripts are checked against a pattern blocklist before execution:
+Deployed and ad-hoc Python scripts run as a subprocess of the API, as the same uid, with
+no container, namespace or seccomp isolation. The only control is `require_admin` on
+every `/api/scripts*` route.
 
-- Blocked: `subprocess`, `shutil`, `ctypes`, `importlib`, `socket`, `requests`, `httpx`,
-  `urllib`, `os`, `sys`, `signal`, `open(`, `pathlib`, `exec(`, `eval(`, `compile(`,
-  `__import__`, and others.
-- Scripts run in a subprocess with a configurable timeout (`SCRIPT_TIMEOUT`, default 300 s)
-  and capped output (`SCRIPT_MAX_OUTPUT`, default 64 KB).
+- Scripts are checked against a source denylist (`subprocess`, `socket`, `os`, `open(`,
+  `exec(`, `__import__` and others). It is defense in depth only and bypassable by design:
+  any installed package stays importable, and `import duckdb` alone gives file and network
+  access.
+- A script can therefore read what the API process can: its environment through
+  `/proc/<ppid>/environ` (the whole `.env`, including `JWT_SECRET_KEY` and
+  `AGNES_VAULT_KEY`), and the secret files under `DATA_DIR/state`. An Admin credential,
+  whether a browser session, an admin PAT or `SCHEDULER_API_TOKEN`, is equivalent to
+  control of the server.
+- This is an accepted risk, not an oversight: the 2026 internal penetration test
+  (AGN-002, TEAG-139) recommended real isolation, and it was declined on 2026-09-24
+  because an admin is a trusted operator. What changed instead is that no non-admin path
+  mints a credential that reaches it.
+- Scripts run with a timeout (`SCRIPT_TIMEOUT`, default 300 s) and capped output
+  (`SCRIPT_MAX_OUTPUT`, default 64 KB). A scheduled run stores only its outcome (`success` or
+  `failure`) and when it ran, never its output.
 
 ### Identifier Validation (`src/orchestrator.py`, `src/db.py`)
 

@@ -78,6 +78,12 @@
     {# app.js is loaded by _app_rail.html itself (the sole nav partial now),
        so any page rendering it gets the nav-dropdown wiring regardless of
        which base template it extends. #}
+    {# Shared JS globals inline page scripts call (window.AgnesTime,
+       window.AgnesIdentity). In <head> on purpose: `_app_scripts.html` at
+       the end of <body> is parsed after the content block, so a helper
+       loaded there cannot be guaranteed to exist when an inline page
+       script calls it. See _shared_globals.html. #}
+    {% include "_shared_globals.html" %}
     {% block head_extra %}{% endblock %}
     {% include '_theme.html' %}
     {# Operator-injected scripts (placement=head_end, the default) —

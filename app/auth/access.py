@@ -697,21 +697,21 @@ def require_agent_profiles_enabled() -> None:
         )
 
 
-def require_facts_enabled() -> None:
-    """Dependency: 404 the whole request when ``facts.enabled`` is off.
+def require_graph_enabled() -> None:
+    """Dependency: 404 the whole request when ``graph.enabled`` is off.
 
     Mounted as a router-level ``dependencies=[...]`` entry (not
-    per-endpoint) on ``app/api/facts.py``'s router — the entire
-    ``/api/facts*`` surface disappears at once, same "close the whole
+    per-endpoint) on ``app/api/graph.py``'s router — the entire
+    ``/api/graph*`` surface disappears at once, same "close the whole
     surface" posture as ``require_agent_profiles_enabled`` above, but `404`
     rather than `403`: this is a genuinely new, off-by-default feature
     (fact-graph-over-Collections design doc §2), not an existing surface an
     operator deliberately switched off — a caller with no route to have
     ever discovered should see "not found", not "forbidden".
     """
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    if not feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
+    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="facts_disabled")
 
 
@@ -720,7 +720,7 @@ def require_sharepoint_enabled() -> None:
 
     Mounted as a router-level ``dependencies=[...]`` entry on
     ``app/api/sharepoint_webhooks.py``'s router — same "close the whole
-    surface" posture as :func:`require_facts_enabled`, `404` rather than
+    surface" posture as :func:`require_graph_enabled`, `404` rather than
     `403`: a caller (Microsoft Graph) that never had a route to discover
     should see "not found", not "forbidden". This is the ONLY gate on that
     router — it carries no session/PAT auth (Graph is the caller; its own
@@ -772,6 +772,29 @@ def access_denied_detail(resource_type: ResourceType, resource_id: str) -> str:
         label = getattr(spec, "display_name", None) or resource_type.value
         return f"Access denied to {label} — it is not enabled for your account."
     return f"Access denied to {resource_type.value} {resource_id!r}"
+
+
+def has_resource_access(user, resource_type: ResourceType, resource_id: str) -> bool:
+    """Whether *user* may reach ``resource_id``, as a plain boolean.
+
+    The same decision :func:`require_resource_access` makes, for the callers
+    that cannot use a FastAPI dependency — a handler that has to read the
+    request body before it knows the gate applies, or a router that is not
+    FastAPI at all. Both of those existed, each with its own copy of "check,
+    resync Google groups on a miss, check again", which for an authorization
+    rule is a divergence waiting to happen.
+
+    Sync on purpose: the resync is a network call to Google, so an async
+    caller must reach this through ``run_in_threadpool`` rather than let it
+    run on the event loop.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        return can_access_session(user, resource_type.value, resource_id)
+    if can_access(user["id"], resource_type.value, resource_id):
+        return True
+    if _maybe_resync_google_groups(user["id"], user.get("email", "")):
+        return can_access(user["id"], resource_type.value, resource_id)
+    return False
 
 
 def require_resource_access(

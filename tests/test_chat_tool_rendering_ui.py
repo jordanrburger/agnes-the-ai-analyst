@@ -391,7 +391,7 @@ def test_a_tabular_result_that_arrived_as_text_still_becomes_a_table():
     query` over **Bash**, whose stdout is a string, so the object-shaped check
     never saw it and a 400-row answer rendered as one line of JSON in a
     paragraph. The preview now tests the payload AS AN OBJECT, parsing a string
-    first — through the SAME `_asToolResultObject` the fact_claims route uses,
+    first — through the SAME `_asToolResultObject` the graph_claims route uses,
     not a second near-copy of it.
 
     Narrow by construction: parsing decides nothing on its own. Only a payload
@@ -1216,7 +1216,7 @@ def test_a_replayed_card_shows_the_outcome_the_record_actually_carries():
     on both. A part with NO state (a pre-v123 row) still claims nothing."""
     js = _read(CHAT_JS)
     fn = js[js.index("function _buildToolCard") : js.index("function renderToolCallStart")]
-    # `tool` rides along too (facts-graph wave — routes `fact_claims` through
+    # `tool` rides along too (facts-graph wave — routes `graph_claims` through
     # its own preview) but it is still the ONE shared call for both paths.
     assert "_renderToolResultPreview(result, tool, wrapIsError)" in fn, "one result renderer for both paths"
     assert 'state === "output-error"' in fn and 'state === "output-available"' in fn, (
@@ -1290,7 +1290,10 @@ def test_history_renders_parts_in_order_with_nothing_hoisted():
     assert "if (!formatToolCall(tc)) continue;" in fn
     # The primary article is whichever text bubble comes first, and a
     # tool-only row still gets one — appended LAST so cards keep their spots.
-    assert "if (primary === null) pushTextBubble(m.content)" in fn
+    # An interrupted (TEAG-215) row pushes it empty: the notice below already
+    # renders m.content via chatErrorCopy, and pushing it here too would
+    # double the same sentence onto the row.
+    assert 'if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content)' in fn
 
 
 def test_a_tool_first_turn_reloads_card_before_prose():
@@ -2146,4 +2149,46 @@ def test_a_follow_up_label_can_shrink_inside_a_narrow_bubble():
     wrapper = css.split(".rdb-action-txt {", 1)[1].split("}", 1)[0]
     assert "min-width: 0" in wrapper and "overflow: hidden" in wrapper, (
         "the wrapper is only load-bearing while it carries the shrink rules"
+    )
+
+
+# ── approval card vs its tool row: either may arrive first ───────────────────
+
+
+def test_a_tool_row_finds_an_approval_that_arrived_before_it():
+    """The native gate raises its card while the SDK is still handing the
+    call out, so the card can land before the row it gates. The row asks on
+    its way in; runs the SHIPPED helper under node, for both key styles
+    (native `tool_use_id`, engine `request_id` = call id) and a miss."""
+    js = _read(CHAT_JS)
+    fn = js[js.index("function _pendingApprovalForTool") : js.index("function renderApprovalRequest")]
+    script = (
+        "const pendingApprovalFrames = new Map([\n"
+        "  ['appr-1-x', {request_id: 'appr-1-x', tool_use_id: 'toolu_1'}],\n"
+        "  ['call-9',   {request_id: 'call-9'}],\n"
+        "]);\n" + fn + "\nprocess.stdout.write(JSON.stringify(["
+        "  !!_pendingApprovalForTool('toolu_1'),"
+        "  !!_pendingApprovalForTool('call-9'),"
+        "  !!_pendingApprovalForTool('appr-1-x'),"
+        "  !!_pendingApprovalForTool('toolu_other'),"
+        "  !!_pendingApprovalForTool(undefined),"
+        "]));\n"
+    )
+    res = json.loads(_node_run(script))
+    assert res == [True, True, False, False, False], (
+        "native card matched by tool id, engine card by request id; a native "
+        "request id is not a tool id, and no key means no match"
+    )
+
+
+def test_both_arrival_orders_mark_the_row_as_waiting():
+    """Call-first: the card marks the row it finds. Card-first: the row
+    consults the pending cards when it is created. Losing either leaves the
+    row saying "running…" for the whole wait in that order."""
+    js = _read(CHAT_JS)
+    card = js[js.index("function renderApprovalRequest") : js.index("function resolveApprovalCard")]
+    assert "inFlightToolCalls.get(requestToolKey)" in card, "call-first order: the card marks an existing row"
+    start = js.index("inFlightToolCalls.set(_toolCallId(frame), wrap);")
+    assert "_pendingApprovalForTool(_toolCallId(frame))" in js[start : start + 400], (
+        "card-first order: a new row must pick up an approval already pending for it"
     )

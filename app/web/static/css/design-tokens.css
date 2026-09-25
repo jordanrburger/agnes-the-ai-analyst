@@ -29,6 +29,12 @@
     --ds-primary: #2ea877;          /* brand-dark green */
     --ds-primary-dark: #1f8a5e;     /* hover/active */
     --ds-primary-light: #e6f9f0;    /* mint tint */
+    /* Label colour ON --ds-primary. White for every theme shipped here, which
+       is why `.btn-primary` hardcoded it — but an operator brand states its own
+       `primaryForeground`, and a brand with a light primary needs dark ink or
+       its one prominent CTA is unreadable. Themes that do not redeclare it
+       inherit this value, so the token is an identity for all of them. */
+    --ds-primary-ink: #ffffff;
     --ds-brand-accent: #54d3a0;     /* brand (lighter) */
 
     /* Hero surface — deep navy used by setup hero + first-session
@@ -503,6 +509,7 @@
     --ds-primary: #0284c7;
     --ds-primary-dark: #0369a1;
     --ds-primary-light: #e0f2fe;
+    --ds-primary-ink: #ffffff;
     --ds-brand-accent: #7dd3fc;
     /* NB: --ds-agnes stays emerald (defined globally) — it's the Agnes
        *platform* green kept for the "connect to Agnes" banners + AI
@@ -686,6 +693,34 @@
     --ds-accent-info-bg:  rgba(79, 157, 235, 0.18);
     --ds-accent-info-line: #4f9deb;
     --ds-accent-info-ink:  #a8c8f5;
+}
+
+/* Dark mode on a PAPER instance (`data-theme="dark"` + `data-theme-variant=
+   "paper"`, stamped by _theme_resolve.html). The palette is the dark set
+   above; only the paper brand's resource-colour remap comes along, so the
+   detail pages, cards and trust markers keep the SAME accent per resource
+   kind they have in light — read from the dark `--ds-resource-*` inks, which
+   are tuned for a dark ground. The `blue` variant block above is the
+   precedent; a scoped block, never a change to the shared dark block. */
+:root[data-theme="dark"][data-theme-variant="paper"] {
+    --ds-kind-data: var(--ds-resource-data-ink);
+    --ds-kind-data-soft: var(--ds-resource-data-soft);
+    --ds-kind-skill: var(--ds-resource-skill-ink);
+    --ds-kind-skill-soft: var(--ds-resource-skill-soft);
+    --ds-kind-plugin: var(--ds-resource-plugin-ink);
+    --ds-kind-plugin-soft: var(--ds-resource-plugin-soft);
+    --ds-kind-file: var(--ds-resource-file-ink);
+    --ds-kind-file-soft: var(--ds-resource-file-soft);
+    --ds-kind-library: var(--ds-resource-collection-ink);
+    --ds-kind-library-soft: var(--ds-resource-collection-soft);
+    --ds-kind-agent: var(--ds-resource-agent-ink);
+    --ds-kind-agent-soft: var(--ds-resource-agent-soft);
+    --ds-kind-memory: var(--ds-resource-memory-ink);
+    --ds-kind-memory-soft: var(--ds-resource-memory-soft);
+    --ds-kind-recipe: var(--ds-resource-recipe-ink);
+    --ds-kind-recipe-soft: var(--ds-resource-recipe-soft);
+    --ds-kind-app: var(--ds-resource-app-ink);
+    --ds-kind-app-soft: var(--ds-resource-app-soft);
 }
 
 /* ─── Theme: dark ──────────────────────────────────────────────────

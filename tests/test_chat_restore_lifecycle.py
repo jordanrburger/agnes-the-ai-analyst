@@ -25,7 +25,7 @@ test_chat_session_url_sync.py — there is no headless browser in CI.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -107,8 +107,8 @@ def _seat_live(
         user_email="u@x",
         state=SessionState.ACTIVE,
         handle=cast(Any, FakeHandle()),
-        started_at=datetime.now(timezone.utc),
-        last_activity=last_activity or datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
+        last_activity=last_activity or datetime.now(UTC),
         sinks=sinks if sinks is not None else [],
     )
     live.turn_in_flight = turn_in_flight
@@ -236,7 +236,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=True, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.ACTIVE
@@ -249,7 +249,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=False, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.PAUSED
@@ -277,7 +277,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=True, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.ACTIVE
@@ -857,7 +857,7 @@ class TestDeepLinkRestoreIsNotSilent:
     def test_history_load_reports_its_outcome(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };" in body
@@ -880,14 +880,14 @@ class TestDeepLinkRestoreIsNotSilent:
         """
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "const authHandled = handleExpiredSession(err);" in body
 
         opener = _slice(
             _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId);",
+            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
             "  // A recovery nobody asked for must not cost the reader their transcript.",
         )
         # Still the panel for an ORDINARY restore failure (404, a 5xx) —
@@ -911,7 +911,7 @@ class TestDeepLinkRestoreIsNotSilent:
         """
         opener = _slice(
             _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId);",
+            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
             "  // A recovery nobody asked for must not cost the reader their transcript.",
         )
         assert "} else if (hydrated.authStatus !== 401) {" in opener
@@ -972,11 +972,14 @@ class TestConcurrentOpensCannotClobberEachOther:
     def test_history_render_bails_when_it_has_been_superseded(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** Put the newest message in view.",
         )
         assert "const gen = _openGeneration;" in body
-        assert body.count("gen !== _openGeneration") == 2, "both the success and the error path"
+        # The success path, the error path, and (TEAG-158/Devin Review on
+        # #2814) a third check after `await _agentsLoaded` — the empty-
+        # history branch's own await, which a newer open can also outlive.
+        assert body.count("gen !== _openGeneration") == 3, "success, error, and post-_agentsLoaded"
         # The check sits between the fetch and any rendering.
         fetch = body.index("history = await api(")
         first_render = body.index("renderMessage(m)")
@@ -987,7 +990,7 @@ class TestRestoredSessionOpensAtTheLatestMessage:
     def test_full_render_scrolls_to_the_newest_message(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "if (history.length > 0) scrollToLatestMessage();" in body
@@ -1055,7 +1058,7 @@ class TestReattachShowsThatSomethingIsRunning:
         set, after which no later placeholder could ever render."""
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert body.index("clearThinkingPlaceholder();") < body.index("let history = [];")
@@ -1082,5 +1085,7 @@ class TestInterruptedRowsAreLegible:
         render = _slice(js, "function renderMessage(m) {", "// ---------- Result table enhancement")
         assert "_isInterruptedRow(m)" in render
         assert "interrupted before it finished" in render
-        # The case that used to persist nothing at all gets its own wording.
-        assert "interrupted before Agnes wrote anything" in render
+        # The case that used to persist nothing at all gets its own wording,
+        # naming the instance's own brand (`_brandName()`) rather than a
+        # hardcoded "Agnes" — see TEAG-217.
+        assert "interrupted before ${_brandName()} wrote anything" in render

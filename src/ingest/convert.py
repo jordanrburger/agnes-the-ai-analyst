@@ -334,6 +334,10 @@ ENGINE_PDF_FALLBACK = "libreoffice_pdf_fallback"
 #: directly with openpyxl in streaming mode, never through markitdown's full
 #: in-memory parse. See :func:`_read_xlsx_as_text`.
 ENGINE_XLSX_STREAMING = "openpyxl_streaming"
+#: Rendering an Office document for a visual preview (chat deck pane), not
+#: for text extraction — kept distinct so conversion telemetry can tell the
+#: two workloads apart.
+ENGINE_DECK_PREVIEW = "libreoffice_deck_preview"
 
 
 def conversion_budget_seconds(size_bytes: int, *, base_seconds: float = CONVERSION_BUDGET_BASE_SECONDS) -> float:
@@ -615,7 +619,7 @@ _IMAGE_MARKER_RE = re.compile(
 _MAX_LOCATION_HEADING_CHARS = 80
 
 
-def _match_is_the_whole_line(text: str, m: "re.Match[str]") -> bool:
+def _match_is_the_whole_line(text: str, m: re.Match[str]) -> bool:
     """Is this match the entire line it sits on?
 
     markitdown emits a pptx picture placeholder as a paragraph of its own
@@ -1075,6 +1079,18 @@ def _run_libreoffice_convert(path: Path, filename: str, target_format: str, *, e
     except BaseException:
         shutil.rmtree(tmpdir, ignore_errors=True)
         raise
+
+
+def convert_office_to_pdf(path: Path, filename: str) -> Path:
+    """Convert one Office document to PDF with this process's LibreOffice.
+
+    The public face of ``_run_libreoffice_convert`` for callers that want the
+    rendered document rather than its text. Same guarantees: one conversion
+    at a time per process, a private profile, ``LIBREOFFICE_TIMEOUT_SECONDS``.
+    The returned PDF lives in a fresh temp directory the CALLER must remove
+    (``shutil.rmtree(result.parent)``).
+    """
+    return _run_libreoffice_convert(path, filename, "pdf", engine=ENGINE_DECK_PREVIEW)
 
 
 def _convert_legacy_office(path: Path, filename: str, suffix: str, *, max_chars: int) -> tuple[str, str, str]:

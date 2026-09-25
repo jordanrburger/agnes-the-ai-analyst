@@ -391,6 +391,11 @@ def _render_markdown(bundle: dict) -> str:
             f"- [{_status_mark('ok' if inbound else 'info')}] inbound: "
             f"changes are {'accepted' if inbound else 'not accepted'}"
         )
+        # Where each shared secret resolves from (env wins over the vault).
+        # Absent on a server older than the vault fallback.
+        sources = mirror.get("secret_sources")
+        if isinstance(sources, dict) and sources:
+            lines.append("- secrets: " + ", ".join(f"{name} from {src}" for name, src in sorted(sources.items())))
     lines.append("")
 
     secrets = server.get("secrets", {})

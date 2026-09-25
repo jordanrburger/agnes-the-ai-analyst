@@ -15,7 +15,7 @@ for every model the user can read — the one-line catalog; `instructions`
 is the author's own `ai_context.instructions`, truncated),
 semantic_layer.cache_ttl_hours (the TTL `agnes pull` stamps into every
 rendered `semantic/<slug>/…` cache file's header,
-src/semantic/cache_render.py), facts.enabled (True iff the `facts` feature
+src/semantic/cache_render.py), graph.enabled (True iff the `graph` feature
 switch is on for this instance), collections.{entries,total} (the document
 collections the caller can reach — `entries` is RBAC-filtered
 {id,slug,name,description,source,files} capped at PROMPT_COLLECTIONS_LIMIT,
@@ -240,19 +240,19 @@ def _semantic_layer_models(conn: duckdb.DuckDBPyConnection | None, *, user: dict
         return []
 
 
-def _facts_enabled() -> bool:
-    """True iff this instance has the `facts` feature switched on.
+def _graph_enabled() -> bool:
+    """True iff this instance has the `graph` feature switched on.
 
     Gates the "Facts — entity and relationship questions" CLAUDE.md section:
     an instance with the feature off must not steer its agent toward tools
-    that would all 404 (``app.auth.access.require_facts_enabled``). No RBAC
+    that would all 404 (``app.auth.access.require_graph_enabled``). No RBAC
     narrowing here — the section only teaches WHEN to reach for the fact
-    tools; the tools themselves (`facts_repo()`) enforce per-caller
+    tools; the tools themselves (`graph_repo()`) enforce per-caller
     visibility on every call regardless of what this file says.
     """
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    return feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False)
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: dict[str, Any]) -> list[dict[str, Any]]:
@@ -448,7 +448,7 @@ def build_claude_md_context(
             # prose here can never drift from what the CLI actually writes.
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
-        "facts": {"enabled": _facts_enabled()},
+        "graph": {"enabled": _graph_enabled()},
         "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {
@@ -539,6 +539,47 @@ def _with_locale_rule(rendered: str) -> str:
     return rendered.rstrip("\n") + "\n" + WRITING_LOCALE_RULE
 
 
+#: The open-period date-bound convention (TEAG-221). Same shape as
+#: :data:`WRITING_LOCALE_MARKER` and for the same reason: the shipped
+#: template carries this as one paragraph of the Metrics Workflow section,
+#: and an admin override saved at /admin/workspace-prompt REPLACES that
+#: template wholesale, so the rule would silently vanish on every instance
+#: that customized its prompt. Same wording as
+#: ``app/chat/agent_profile.PERIOD_BOUND_RAILS``, which does the same job
+#: for a persona that replaces the workspace prompt.
+PERIOD_BOUND_MARKER = "<!-- agnes:period-bound-today -->"
+
+#: The phrase the rule is recognised by, next to the marker.
+PERIOD_BOUND_PHRASE = "bound the upper end of the date range to today's actual date"
+
+PERIOD_BOUND_RULE = f"""
+---
+
+## Open periods default to today {PERIOD_BOUND_MARKER}
+
+An open-ended or "current" period in a question — "this year", "this
+quarter", "this month", "YTD" — has no fixed end date of its own. Unless a
+metric definition, a glossary term, or the user's own words say otherwise,
+{PERIOD_BOUND_PHRASE}, not the calendar period's nominal end. State that
+choice as an `assumption:` line in the answer's provenance block, `origin:
+judgment`, whenever you resolved it yourself rather than being told or
+asked.
+"""
+
+
+def _states_period_bound_rule(rendered: str) -> bool:
+    """True when ``rendered`` carries BOTH the marker and the phrase — see
+    :func:`_states_locale_rule` for why both are required."""
+    return PERIOD_BOUND_MARKER in rendered and PERIOD_BOUND_PHRASE in rendered
+
+
+def _with_period_bound_rule(rendered: str) -> str:
+    """Append :data:`PERIOD_BOUND_RULE` unless ``rendered`` states the rule."""
+    if _states_period_bound_rule(rendered):
+        return rendered
+    return rendered.rstrip("\n") + "\n" + PERIOD_BOUND_RULE
+
+
 def render_claude_md(
     # Optional because Postgres instances pass ``None``: the function routes
     # its own state reads through the repository factory, so on PG there is no
@@ -576,7 +617,8 @@ def render_claude_md(
     see :data:`WRITING_LOCALE_MARKER`) gets :data:`WRITING_LOCALE_RULE`
     appended after rendering (#2499) — the rule
     is a platform convention the shipped template carries and an override
-    would otherwise drop.
+    would otherwise drop. Same for the open-period date-bound rule (TEAG-221,
+    see :data:`PERIOD_BOUND_MARKER`).
     """
     from src.initial_workspace import resolve_prompt
 
@@ -591,5 +633,8 @@ def render_claude_md(
     )
     # An override replaced the shipped template, and with it the spelling
     # rule the template carries; the rule is a platform convention, not part
-    # of what an admin customizes — see WRITING_LOCALE_RULE.
-    return _with_locale_rule(rendered) if content else rendered
+    # of what an admin customizes — see WRITING_LOCALE_RULE. Same reasoning
+    # for the open-period date-bound rule — see PERIOD_BOUND_RULE.
+    if not content:
+        return rendered
+    return _with_period_bound_rule(_with_locale_rule(rendered))

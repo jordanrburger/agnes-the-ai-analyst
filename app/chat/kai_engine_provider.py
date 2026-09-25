@@ -116,12 +116,12 @@ import httpx
 # `workdir` owns where a caller's uploads live, so the writer, the docker
 # provider's symlink and this provider cannot drift onto three directories.
 from app.chat import runner, sandbox_uploads
-from app.chat.workdir import UPLOADS_DIRNAME, user_uploads_dir
 
 # The shared queue+EOF StreamReader shim and the str→bytes write coercion —
 # the same cross-provider imports docker_provider.py already makes, so all
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
+from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 
 logger = logging.getLogger(__name__)
 
@@ -224,6 +224,15 @@ def _default_mint(user_email: str, session_id: str) -> tuple[str, int]:
     return mint_engine_session_token(user_email, session_id)
 
 
+def _default_profile_fingerprint(session_id: str) -> str:
+    """The session's current ``sandbox_profile`` claim fingerprint, via the
+    host wiring's own helper. Late import for the same reason as
+    ``_default_mint`` (tests inject a fake fingerprint fn)."""
+    from app.api.kai import sandbox_profile_fingerprint
+
+    return sandbox_profile_fingerprint(session_id)
+
+
 class _FrameReader(_StreamReaderAdapter):
     """The shared stdout adapter plus dict-level framing.
 
@@ -320,6 +329,18 @@ class _TurnState:
         return "\n\n".join(p for p in ("".join(deltas).strip() for deltas in self.parts.values()) if p)
 
 
+def _resolution_label(decision: str, approved: bool) -> str:
+    """The ``approval_resolved`` frame's ``decision``: the one submitted, or
+    ``deny`` for anything not approved — except an unattended auto-denial,
+    which keeps its own label exactly as the native runner reports it, so the
+    manager can tell "nobody was there to approve" from a human's deny
+    (``ChatManager`` counts those for the run's ``needs_attention`` status).
+    The engine itself still only ever receives ``approved: false``."""
+    if approved:
+        return decision
+    return "unattended" if decision == "unattended" else "deny"
+
+
 class KaiEngineHandle:
     """SandboxHandle adapter driving one chat's turns against the engine.
 
@@ -336,6 +357,7 @@ class KaiEngineHandle:
         user_email: str,
         base_url: str,
         mint: Callable[[str, str], tuple[str, int]],
+        profile_fingerprint: Callable[[str], str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
         question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
@@ -349,12 +371,19 @@ class KaiEngineHandle:
         self._user_email = user_email
         self._base_url = base_url.rstrip("/")
         self._mint = mint
+        self._profile_fingerprint = profile_fingerprint or _default_profile_fingerprint
         self._approval_timeout_seconds = approval_timeout_seconds
         self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
         self._token: str | None = None
         self._token_expires_at = 0
+        #: The fingerprint (``sandbox_profile`` claim, stably serialized) the
+        #: CURRENT ``self._token`` was minted with. ``None`` only until the
+        #: first mint — ``self._token`` being ``None`` already forces that
+        #: mint regardless, so the sentinel never needs to compare equal to a
+        #: real fingerprint.
+        self._token_profile_fingerprint: str | None = None
         self._client = httpx.AsyncClient(
             transport=transport,
             timeout=httpx.Timeout(
@@ -398,14 +427,14 @@ class KaiEngineHandle:
         self._uploads_dir = uploads_dir
         #: name -> stamp for uploads this handle has put in the sandbox,
         #: recorded only once the engine ACCEPTED the turn carrying them.
-        self._delivered_uploads: "dict[str, tuple[int, int, int]]" = {}
+        self._delivered_uploads: dict[str, tuple[int, int, int]] = {}
         #: name -> stamp for uploads this handle has already told the agent it
         #: could not deliver. Said once per file, not once per turn: the scan
         #: is over the whole uploads directory, so an unreported file would
         #: have gone on steering every later answer back to a deck nobody
         #: asked about again. A re-upload is a new stamp and is worth saying
         #: again.
-        self._reported_undeliverable: "dict[str, tuple[int, int, int]]" = {}
+        self._reported_undeliverable: dict[str, tuple[int, int, int]] = {}
         self._main_task = asyncio.create_task(self._main_loop())
 
     # --- SandboxHandle contract ------------------------------------------
@@ -468,18 +497,45 @@ class KaiEngineHandle:
     # --- auth --------------------------------------------------------------
 
     async def _bearer(self) -> str:
-        """The session JWT, re-minted when its remaining life gets short.
+        """The session JWT, re-minted when its remaining life gets short OR
+        the ``sandbox_profile`` claim it carries has gone stale.
 
         The mint is synchronous repo work (the ``kai_session`` credential row),
         so it runs off the event loop. Re-minting never revokes the previous
         token — both stay valid to their own ``exp``, the same coexistence the
         external ``/api/kai/sessions`` consumers rely on.
+
+        The session JWT lives up to 12 h (``_SESSION_TTL_SECONDS``) and is
+        reused turn over turn with only a 15-minute refresh margin — nowhere
+        near tight enough for an operator lowering an
+        ``agents.execution.*_ceiling`` or an owner editing the agent's
+        execution profile to reach an open session's NEXT turn, only its next
+        token refresh up to 12 h later. So every turn re-checks the current
+        claim fingerprint (one cheap repo read, same one the mint itself would
+        do) and forces a re-mint the moment it differs from the one the cached
+        token carries — the profile the engine sees is never staler than one
+        turn old, cache or no cache.
         """
         now = int(time.time())
         token = self._token
-        if token is None or self._token_expires_at - now < _TOKEN_REFRESH_MARGIN_SECONDS:
+        try:
+            current_fingerprint = await asyncio.to_thread(self._profile_fingerprint, self._chat_id)
+        except Exception:
+            # The check is a freshness optimisation, not the enforcement: the
+            # mint recomputes the claim itself and the broker re-checks the
+            # spend cap on every completion. An unreadable fingerprint keeps
+            # the cached token rather than failing the turn.
+            logger.warning("kai engine: sandbox_profile fingerprint check failed for %s", self._chat_id, exc_info=True)
+            current_fingerprint = self._token_profile_fingerprint
+        stale = (
+            token is None
+            or self._token_expires_at - now < _TOKEN_REFRESH_MARGIN_SECONDS
+            or current_fingerprint != self._token_profile_fingerprint
+        )
+        if stale:
             minted, self._token_expires_at = await asyncio.to_thread(self._mint, self._user_email, self._chat_id)
             self._token = minted
+            self._token_profile_fingerprint = current_fingerprint
             return minted
         return token
 
@@ -719,13 +775,33 @@ class KaiEngineHandle:
             # suppress — and leaving the flag up would swallow a genuine
             # engine error for the rest of a turn that is still running.
             self._stop_requested = False
+        if self._turn_state is not state:
+            # The SAME race as the check above, on the OTHER side of the
+            # await: `_stop_within_budget` posts to the engine and waits, and
+            # in that window this turn can finish on its own (`_finish_turn`
+            # clears `_turn_state`) — or even a queued message can already be
+            # running as the next turn. Emitting the `human_input_timeout`
+            # error now would persist an "interrupted" notice for a turn that
+            # actually completed, or worse, attach it to whatever turn is
+            # live by the time control returns. Nothing to post either way:
+            # a stop that landed here
+            # stopped a turn nobody is listening for any more, and a stop
+            # that didn't land has nothing to report.
+            logger.info(
+                "kai engine handle: question %s on %s stop resolved after its turn ended — not posting a notice",
+                request_id,
+                self._chat_id,
+            )
+            return
         self.stdout.feed_frame(
             {
                 "type": "error",
                 "kind": "human_input_timeout",
-                "message": runner.TURN_STOPPED_NO_ANSWER if stopped else runner.TURN_STOP_FAILED_NO_ANSWER,
+                "message": (
+                    runner.turn_stopped_no_answer_message() if stopped else runner.turn_stop_failed_no_answer_message()
+                ),
                 # Whether "pick up from here" is a safe offer — see the flag's
-                # note beside the two constants in app/chat/runner.py.
+                # note beside the two functions in app/chat/runner.py.
                 "resumable": stopped,
             }
         )
@@ -1033,7 +1109,7 @@ class KaiEngineHandle:
                     {
                         "type": "approval_resolved",
                         "request_id": request_id,
-                        "decision": "deny" if not approved else decision,
+                        "decision": _resolution_label(decision, approved),
                         "remembered": True,
                     }
                 )
@@ -1042,7 +1118,7 @@ class KaiEngineHandle:
                     {
                         "type": "approval_resolved",
                         "request_id": request_id,
-                        "decision": "deny" if not approved else decision,
+                        "decision": _resolution_label(decision, approved),
                     }
                 )
         try:
@@ -1118,7 +1194,7 @@ class KaiEngineHandle:
         state = self._turn_state
         return state is not None and request_id in state.pending_questions
 
-    def _attachment_parts(self, text: str) -> "tuple[list[dict], str, list, list]":
+    def _attachment_parts(self, text: str) -> tuple[list[dict], str, list, list]:
         """``(file parts, the text to send, the entries the parts carry, the
         entries the text reports as undeliverable)`` — the mid-session half of
         chat-upload delivery.
@@ -1159,9 +1235,13 @@ class KaiEngineHandle:
             return [], text, [], []
         archived = sandbox_uploads.archive_uploads(self._chat_id)
         delivered = {**(archived or {}), **self._delivered_uploads}
+        visible_names = sandbox_uploads.visible_upload_names(self._user_email, self._chat_id)
         try:
             ship, too_big = sandbox_uploads.pending_turn_uploads(
-                self._uploads_dir, delivered, budget_bytes=sandbox_uploads.turn_upload_budget(text)
+                self._uploads_dir,
+                delivered,
+                budget_bytes=sandbox_uploads.turn_upload_budget(text),
+                visible_names=visible_names,
             )
             parts = [sandbox_uploads.file_part(entry) for entry in ship]
         except OSError:
@@ -1174,7 +1254,7 @@ class KaiEngineHandle:
                 self._chat_id,
                 ", ".join(e.name for e in ship),
             )
-        unreported: "list" = []
+        unreported: list = []
         if archived is not None:
             # Said in the message, not only in a log: the composer's line
             # already named the path, and an agent that cannot find it looks
@@ -1420,6 +1500,17 @@ class KaiEngineHandle:
             # the broker-observed turn counters (ChatManager._hydrate_frame_usage
             # over app/chat/turn_usage.py), which is what meters the
             # token-derived caps for engine sessions.
+            #
+            # Emitted even when a graceful question/approval timeout just
+            # stopped this turn with nothing to say (the question's own tool
+            # call already left `state.tool_names` non-empty): the manager,
+            # not this provider, is what decides whether this frame still
+            # needs its own persisted row alongside the `human_input_timeout`
+            # notice it already wrote (#2834 / TEAG-215 follow-up; Devin
+            # review — suppressing the frame here also silently dropped this
+            # turn's broker-observed usage, since `_hydrate_frame_usage`
+            # drains only on an `assistant_message` frame reaching the
+            # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
         self.stdout.feed_frame({"type": "done"})
 
@@ -1620,10 +1711,12 @@ class KaiEngineProvider:
         *,
         base_url: str,
         mint: Callable[[str, str], tuple[str, int]] | None = None,
+        profile_fingerprint: Callable[[str], str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url = base_url
         self._mint = mint or _default_mint
+        self._profile_fingerprint = profile_fingerprint or _default_profile_fingerprint
         self._transport = transport
         #: Latched once the engine answers 404 to a pre-warm: this build does
         #: not speak the route, and it will not start to without a redeploy
@@ -1640,7 +1733,7 @@ class KaiEngineProvider:
         #: therefore left one row behind per composer focus — ~120 an hour for
         #: a conversation someone keeps clicking into. Reusing the token makes
         #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
-        self._prepare_tokens: "dict[str, tuple[str, int]]" = {}
+        self._prepare_tokens: dict[str, tuple[str, int]] = {}
 
     def _handle(self, *, chat_id: str, user_email: str, env: dict, uploads_dir: Path | None = None) -> KaiEngineHandle:
         try:
@@ -1675,6 +1768,7 @@ class KaiEngineProvider:
             user_email=user_email,
             base_url=self._base_url,
             mint=self._mint,
+            profile_fingerprint=self._profile_fingerprint,
             transport=self._transport,
             approval_timeout_seconds=timeout,
             question_timeout_seconds=question_timeout,
@@ -1684,38 +1778,72 @@ class KaiEngineProvider:
         )
 
     @staticmethod
-    def _uploads_dir(workdir: Path, user_email: str) -> Path | None:
+    def _uploads_dir(workdir: Path, user_email: str, *, is_co_session: bool) -> Path | None:
         """The caller's chat uploads, or ``None`` for a session that has none.
 
-        ``prepare_session_dir`` symlinks ``uploads`` at the LIVE workspace
-        directory (``WORKSPACE_LINK_ENTRIES``), which is what lets a file
-        pasted mid-session be seen at all; ``prepare_ephemeral_session_dir``
-        links nothing. So the LINK answers "does this session have uploads at
-        all" by construction, rather than by a second co-session test that
-        could drift from the native one — a symlink specifically, because the
-        session dir is agent-writable and a plain ``uploads/`` inside it is
-        the agent's own scratch, not the user's inbox.
+        ``is_co_session`` is checked FIRST and is authoritative — it comes
+        from ``AGNES_CO_SESSION`` on ``env``, set by the server before spawn
+        and never handed to the agent to rewrite, the same signal
+        ``resume()`` already trusts alone. The marker-file check below is a
+        second, independent gate, not a substitute for it: the ephemeral
+        session dir a co-drive agent runs in is agent-writable, so an agent
+        could otherwise plant its own ``uploads/`` + marker and have this
+        method believe a server sync had run, handing a co-drive
+        participant the OWNER's personal uploads — exactly the leak SR-6
+        forbids (#2869, round 6).
 
-        What is READ, though, is the workspace directory that link is made
-        from, not the link: ``prepare_session_dir`` writes a target relative
-        to the server's CWD (``DATA_DIR`` is commonly relative in
-        development), so resolving the link from the session dir lands
-        nowhere. The two always name the same directory by construction, and
-        only one of them is a path this process can open from anywhere.
+        ``prepare_session_dir`` populates ``uploads`` (a real directory of
+        PER-FILE symlinks, chat-filtered — TEAG-212's
+        ``WorkdirManager._sync_visible_uploads``, keyed off the same
+        ``WORKSPACE_LINK_ENTRIES`` this provider's docker sibling also mounts
+        from); ``prepare_ephemeral_session_dir`` creates nothing under that
+        name at all. Checked via ``UPLOADS_SYNC_MARKER``, a file only that
+        sync writes, rather than mere directory existence: a co-drive
+        agent's own ordinary scratch directory happening to be named
+        ``uploads`` must not be mistaken for a server-synced one — exactly
+        the mixup a plain ``is_dir()`` would make. Before TEAG-212 scoped
+        delivery per chat, ``uploads`` here was itself a whole-directory
+        symlink and this checked ``is_symlink()`` for the same "does this
+        session have uploads at all" reason; it is a real, agent-writable
+        directory now, so a marker only the server writes is what
+        is_symlink() used to be for free.
+
+        What is READ, though, is the workspace directory those per-file
+        links are made FROM, not the session-dir copy: ``prepare_session_dir``
+        writes each link's target relative to the server's CWD (``DATA_DIR``
+        is commonly relative in development), so resolving a link from the
+        session dir lands nowhere. The two always name the same directory by
+        construction, and only one of them is a path this process can open
+        from anywhere. Delivery itself still filters by chat through
+        ``visible_upload_names`` — this only gates whether there is anything
+        to filter.
         """
+        if is_co_session:
+            return None
         try:
-            if not (workdir / UPLOADS_DIRNAME).is_symlink():
+            if not (workdir / UPLOADS_DIRNAME / UPLOADS_SYNC_MARKER).is_file():
                 return None
         except OSError:
             return None
         return user_uploads_dir(user_email) if user_email else None
 
-    async def spawn(self, *, workdir: Path, env: dict, argv: list) -> KaiEngineHandle:
+    async def spawn(
+        self, *, workdir: Path, env: dict, argv: list, sandbox_template: str | None = None
+    ) -> KaiEngineHandle:
+        # ``sandbox_template`` is accepted for the provider protocol and
+        # deliberately unused: the engine learns an agent's template from the
+        # ``sandbox_profile`` claim on its session JWT
+        # (``app.api.kai.mint_engine_session_token``), not from the spawn.
+        del sandbox_template
         return self._handle(
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
-            uploads_dir=self._uploads_dir(workdir, env.get("AGNES_USER_EMAIL", "")),
+            uploads_dir=self._uploads_dir(
+                workdir,
+                env.get("AGNES_USER_EMAIL", ""),
+                is_co_session=str(env.get("AGNES_CO_SESSION", "")) == "1",
+            ),
         )
 
     @property
@@ -1778,7 +1906,7 @@ class KaiEngineProvider:
             return False
         try:
             token = await self._prepare_bearer(chat_id, user_email)
-        except Exception:  # noqa: BLE001 - a pre-warm never surfaces its own failure
+        except Exception:
             logger.debug("kai engine prepare: could not mint a session token", exc_info=True)
             return False
         try:
@@ -1794,7 +1922,7 @@ class KaiEngineProvider:
                     headers={"Authorization": f"Bearer {token}"},
                     json={},
                 )
-        except Exception:  # noqa: BLE001 - see the docstring: never raises
+        except Exception:
             logger.debug("kai engine prepare: request failed for %s", chat_id, exc_info=True)
             return False
         if resp.status_code == 404:

@@ -10,6 +10,10 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.agent_credentials import AgentCredential
+from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_tool_approvals import AgentToolApproval
+from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agents import (
     Agent,
     AgentArtifact,
@@ -22,25 +26,42 @@ from src.models.agents import (
     IdempotencyKey,
     LlmUsage,
 )
+from src.models.artifacts import (
+    Artifact,
+    ArtifactBlobDeletion,
+    ArtifactCommentReply,
+    ArtifactCommentThread,
+    ArtifactCounter,
+    ArtifactDataSnapshot,
+    ArtifactGrant,
+    ArtifactRead,
+    ArtifactUserTag,
+    ArtifactVersion,
+    ArtifactWatch,
+    ArtifactWatchChannel,
+    ArtifactWebhook,
+)
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_uploads import ChatUpload
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
-from src.models.fact_collection_stats import (
+from src.models.graph_collection_stats import (
     EdgeCollectionMembership,
-    FactCollectionMembership,
-    FactCollectionStats,
-    FactCollectionTypeCounts,
+    NodeCollectionMembership,
+    GraphCollectionStats,
+    NodeCollectionTypeCounts,
 )
-from src.models.facts import Claim, Correction, Edge, Fact, FactAlias, FactAliasSource, IngestRun
+from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
@@ -140,18 +161,37 @@ __all__ = [
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
+    "AgentCredential",
+    "AgentExecutionProfile",
     "AgentMemory",
     "AgentRun",
     "AgentSchedule",
     "AgentScope",
     "AgentScopeSnapshot",
+    "AgentToolApproval",
+    "AgentTrigger",
+    "AgentTriggerDelivery",
     "AgentWebhook",
+    "Artifact",
+    "ArtifactBlobDeletion",
+    "ArtifactCommentReply",
+    "ArtifactCommentThread",
+    "ArtifactCounter",
+    "ArtifactDataSnapshot",
+    "ArtifactGrant",
+    "ArtifactRead",
+    "ArtifactUserTag",
+    "ArtifactVersion",
+    "ArtifactWatch",
+    "ArtifactWatchChannel",
+    "ArtifactWebhook",
     "AuditLog",
     "BqMetadataCache",
     "ChatBrokerTicket",
     "ChatMessage",
     "ChatMessageFeedback",
     "ChatSession",
+    "ChatUpload",
     "Claim",
     "ColumnMetadata",
     "ConnectionSecret",
@@ -166,17 +206,19 @@ __all__ = [
     "DataPackageSemanticModel",
     "DataPackageTable",
     "DataPackageTool",
+    "DesignSystem",
+    "DesignSystemVersion",
     "Edge",
     "EdgeCollectionMembership",
     "ExportWatermark",
     "ExtractionCondition",
     "ExtractionRun",
-    "Fact",
-    "FactAlias",
-    "FactAliasSource",
-    "FactCollectionMembership",
-    "FactCollectionStats",
-    "FactCollectionTypeCounts",
+    "Node",
+    "NodeAlias",
+    "NodeAliasSource",
+    "NodeCollectionMembership",
+    "GraphCollectionStats",
+    "NodeCollectionTypeCounts",
     "FactsLlmCache",
     "FileCorpus",
     "GlossaryTerm",

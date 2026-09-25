@@ -75,7 +75,7 @@ import time
 import uuid
 from base64 import urlsafe_b64encode
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -89,6 +89,7 @@ from app.chat import sandbox_uploads
 from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
+from src.agent_credentials import agent_has_git_credential
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
 
 logger = logging.getLogger(__name__)
@@ -151,7 +152,13 @@ _CREDENTIAL_SCOPE = "kai_session"
 #: NATIVE chat sandbox's `mcp` ticket can no longer reach `/api/kai/mcp` —
 #: which is what made that route reachable from sessions it was never designed
 #: for in the first place. Both halves found by Devin Review on this PR.
-_EGRESS_SCOPES: Dict[str, str] = {"llm": "llm", "mcp": "kai_mcp", "otlp": "kai_otlp"}
+_EGRESS_SCOPES: dict[str, str] = {"llm": "llm", "mcp": "kai_mcp", "otlp": "kai_otlp"}
+
+#: Broker scope of the engine's `git` egress ticket (§D) — minted per session,
+#: not per instance, so it is added on top of `_EGRESS_SCOPES` only when the
+#: session's agent holds a git credential. Distinct from the native relay's
+#: `git` scope for the same reason `kai_mcp` is distinct from `mcp`.
+_GIT_BROKER_SCOPE = "kai_git"
 
 
 def _secret() -> str:
@@ -224,7 +231,7 @@ def _b64url(raw: bytes) -> str:
     return urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
-def _sign_session_jwt(*, claims: Dict[str, Any], secret: str) -> str:
+def _sign_session_jwt(*, claims: dict[str, Any], secret: str) -> str:
     """Sign ``claims`` as a compact HS256 JWT.
 
     Hand-rolled rather than pulling a JWT library into this path on purpose:
@@ -385,23 +392,78 @@ def mint_engine_session_token(user_email: str, session_id: str) -> tuple[str, in
     credential = ticket_repo().mint(session_id, _CREDENTIAL_SCOPE, ttl_seconds=_SESSION_TTL_SECONDS)
     now = int(time.time())
     expires_at = now + _SESSION_TTL_SECONDS
-    token = _sign_session_jwt(
-        claims={
-            "sub": user_email,
-            "tenant": _tenant_id(),
-            "scope_id": session_id,
-            "downstream_credential": credential,
-            # The engine reads this as its `isReadOnly` turn gate; Agnes has
-            # no read-only chat mode, so every session is read-write.
-            "read_only": False,
-            "iss": _issuer(),
-            "aud": _audience(),
-            "iat": now,
-            "exp": expires_at,
-        },
-        secret=secret,
-    )
+    claims: dict[str, Any] = {
+        "sub": user_email,
+        "tenant": _tenant_id(),
+        "scope_id": session_id,
+        "downstream_credential": credential,
+        # The engine reads this as its `isReadOnly` turn gate; Agnes has
+        # no read-only chat mode, so every session is read-write.
+        "read_only": False,
+        "iss": _issuer(),
+        "aud": _audience(),
+        "iat": now,
+        "exp": expires_at,
+    }
+    profile_claim = _sandbox_profile_claim(session_id)
+    if profile_claim is not None:
+        claims["sandbox_profile"] = profile_claim
+    token = _sign_session_jwt(claims=claims, secret=secret)
     return token, expires_at
+
+
+def _sandbox_profile_claim(session_id: str) -> dict[str, Any] | None:
+    """The ``sandbox_profile`` claim for the session's agent, or ``None``.
+
+    Agent execution profile, §E/§F of the 2026-09-23 autonomous-coding-agents
+    design: ``{template, allow_out, max_turns, tool_timeout_ms,
+    turn_budget_usd}`` (unset limits omitted), already clamped to the
+    operator's current ``agents.execution`` policy. Omitted entirely — so an
+    engine that predates the claim sees the exact token it always did — for
+    an agent-less session, an agent without a profile, and (silently) the
+    DuckDB app-state backend, where the table cannot exist. A failed profile
+    read also omits it (logged): the spend cap the claim carries is enforced
+    again, strictly, at the broker on every completion.
+
+    Plus ``git: true`` (§D) when the agent holds a git credential — the one
+    case that emits a claim for an agent with no profile (``{"git": true}``).
+    """
+    from app import agent_execution_policy as exec_policy
+
+    session = chat_session_repo().get_session(session_id)
+    agent_id = getattr(session, "agent_id", None) if session is not None else None
+    if not agent_id:
+        return None
+    claim = exec_policy.engine_claim(exec_policy.load_effective_profile(agent_id))
+    # Git broker (§D/§F): the engine enables its `insteadOf` rewrite only on
+    # `sandbox_profile.git is true`, so the flag rides here under the same
+    # condition `/api/kai/tickets` mints the `git` ticket on — and is emitted
+    # on its own (`{"git": true}`) for an agent with no execution profile.
+    if agent_has_git_credential(agent_id):
+        claim = {**(claim or {}), "git": True}
+    return claim
+
+
+def sandbox_profile_fingerprint(session_id: str) -> str:
+    """A stable, comparable fingerprint of the session's CURRENT
+    ``sandbox_profile`` claim (``""`` when the claim would be omitted).
+
+    Exists so a long-lived caller — ``KaiEngineHandle._bearer`` holds a
+    session JWT across many turns — can tell, without re-minting, whether the
+    claim it last sent is still the one the engine would get today. An
+    operator lowering an ``agents.execution.*_ceiling`` or an owner editing an
+    agent's execution profile must reach every OPEN session's next turn, not
+    only sessions that happen to mint a fresh token because their JWT is
+    expiring; the mint's own margin (``_TOKEN_REFRESH_MARGIN_SECONDS``, 15 of
+    a 12 h life) is nowhere near tight enough for that. ``json.dumps(...,
+    sort_keys=True)`` rather than the dict itself: two calls must compare
+    equal by value, and a dict is not hashable/comparable-by-value the way a
+    cache key needs.
+    """
+    claim = _sandbox_profile_claim(session_id)
+    if not claim:
+        return ""
+    return json.dumps(claim, sort_keys=True, default=str)
 
 
 @router.post(
@@ -449,7 +511,7 @@ async def create_kai_session(response: Response, user: dict = Depends(require_ch
     return KaiSessionResponse(chat_id=session_id, token=token, expires_at=expires_at)
 
 
-def _require_session_credential(request: Request) -> Dict[str, Any]:
+def _require_session_credential(request: Request) -> dict[str, Any]:
     """Resolve the session credential the engine presents, or 401.
 
     Plain ``def`` (not ``async def``) so FastAPI offloads it to the anyio
@@ -523,7 +585,7 @@ def _require_session_credential(request: Request) -> Dict[str, Any]:
     return row
 
 
-def _rotate_egress_tickets(session_id: str, scopes: Dict[str, str]) -> Dict[str, str]:
+def _rotate_egress_tickets(session_id: str, scopes: dict[str, str]) -> dict[str, str]:
     """The synchronous DB half of ticket minting — one offload hop for the
     whole revoke-then-mint sequence.
 
@@ -564,8 +626,8 @@ def _rotate_egress_tickets(session_id: str, scopes: Dict[str, str]) -> Dict[str,
 
 @router.post("/tickets")
 async def issue_kai_tickets(
-    response: Response, row: Dict[str, Any] = Depends(_require_session_credential)
-) -> Dict[str, str]:
+    response: Response, row: dict[str, Any] = Depends(_require_session_credential)
+) -> dict[str, str]:
     """Mint this turn's scope-split broker tickets for the engine's relay.
 
     Called once per turn by the engine's server (never by the sandbox), which
@@ -583,6 +645,14 @@ async def issue_kai_tickets(
         scopes.pop("mcp", None)
     if not _broker_otlp_enabled():
         scopes.pop("otlp", None)
+    # Git broker (§D): a `git` ticket (broker scope `kai_git`, which only
+    # `/api/broker/git/*` accepts) exists only when the session's agent holds a
+    # git credential — the same condition that puts `git: true` in the
+    # engine's `sandbox_profile` claim, so the engine never enables its
+    # `insteadOf` rewrite without a ticket to carry it, or the reverse.
+    agent_id = getattr(row.get("session"), "agent_id", None)
+    if await asyncio.to_thread(agent_has_git_credential, agent_id):
+        scopes["git"] = _GIT_BROKER_SCOPE
     response.headers.update(_NO_STORE)
     return await asyncio.to_thread(_rotate_egress_tickets, row["session_id"], scopes)
 
@@ -673,7 +743,7 @@ _MCP_SCOPES = ["read"]
 #: unbounded leak rather than a cache: a chat's entry is never read again once
 #: the chat ends, but it would hold a full JWT for the process lifetime, so
 #: memory grew with the number of engine chats ever served and never shrank.
-_mcp_token_cache: Dict[str, tuple[str, int, str]] = {}
+_mcp_token_cache: dict[str, tuple[str, int, str]] = {}
 
 #: Guards every read, prune and write of `_mcp_token_cache`. A `threading.Lock`
 #: rather than an asyncio one because the function that touches the cache runs
@@ -915,7 +985,7 @@ def _require_mcp_surface() -> None:
 async def kai_mcp(
     request: Request,
     _gate: None = Depends(_require_mcp_surface),
-    row: Dict[str, Any] = Depends(require_broker_ticket),
+    row: dict[str, Any] = Depends(require_broker_ticket),
 ) -> Response:
     """Forward the engine sandbox's MCP request to Agnes's own MCP server,
     under the ticket's real identity.
@@ -1063,12 +1133,12 @@ _MAX_WORKSPACE_ARCHIVE_BYTES = 100 * 1024 * 1024
 _WORKSPACE_ARCHIVE_HEADROOM_BYTES = 8 * 1024 * 1024
 
 
-def _workspace_template_root() -> "Path":
+def _workspace_template_root() -> Path:
     """The tree to pack. See :func:`_workspace_source`."""
     return _workspace_source()[0]
 
 
-def _workspace_source() -> "tuple[Path, bool]":
+def _workspace_source() -> tuple[Path, bool]:
     """``(tree to pack, is the admin's git template override in force)``.
 
     The tree is an admin-registered Initial Workspace Template when one is
@@ -1151,7 +1221,7 @@ def _editor_prompt_overrides_a_git_template() -> bool:
         return False
 
 
-def _workspace_prompt_for(session: Any, *, override_active: bool = False) -> Optional[str]:
+def _workspace_prompt_for(session: Any, *, override_active: bool = False) -> str | None:
     """This session's rendered Workspace Prompt, or ``None`` to ship the
     template's static ``CLAUDE.md`` unchanged.
 
@@ -1217,7 +1287,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False) -> Opt
     return rendered if rendered and rendered.strip() else None
 
 
-def _agent_workspace_members(session: Any) -> Dict[str, bytes]:
+def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     """The agent-persona overlay for this session's workspace tarball, keyed
     by arcname — empty for a session with no (live) agent.
 
@@ -1264,7 +1334,7 @@ def _agent_workspace_members(session: Any) -> Dict[str, bytes]:
         if agent is None or agent.get("deleted_at") is not None:
             return {}
 
-        members: Dict[str, bytes] = {}
+        members: dict[str, bytes] = {}
         profile = agent_profile.build_profile(
             agent, advertise_memory_write=False, user_email=getattr(session, "user_email", None)
         )
@@ -1283,8 +1353,8 @@ def _agent_workspace_members(session: Any) -> Dict[str, bytes]:
 def _memory_rule_members(
     session: Any,
     conn: Any = None,
-    owner: Optional[Dict[str, Any]] = None,
-) -> Dict[str, bytes]:
+    owner: dict[str, Any] | None = None,
+) -> dict[str, bytes]:
     """The corporate-memory rules for this session's tarball, keyed by arcname
     — ``.claude/rules/km_*.md``, the directory Claude Code loads as project
     rules.
@@ -1362,7 +1432,7 @@ def _memory_rule_members(
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
-def _uploads_dir_for(session: Any) -> "Path | None":
+def _uploads_dir_for(session: Any) -> Path | None:
     """Where this session's chat uploads live, or ``None`` for a session that
     has none. They are packed at ``uploads/<name>``, the path the composer's
     own message names.
@@ -1408,6 +1478,25 @@ def _uploads_dir_for(session: Any) -> "Path | None":
     return user_uploads_dir(user_email)
 
 
+def _visible_upload_names_for(session: Any) -> frozenset[str]:
+    """This session's chat-scoped subset of ``_uploads_dir_for`` (TEAG-212).
+
+    Same co-session / missing-email short-circuit as :func:`_uploads_dir_for`
+    (an empty set either way, so the archive carries no uploads for a session
+    that has none by design) — the chat id is what narrows the shared
+    directory down to what THIS chat may see.
+    """
+    if session is None or getattr(session, "is_co_session", False):
+        return frozenset()
+    user_email = getattr(session, "user_email", None)
+    chat_id = getattr(session, "id", None)
+    if not user_email or not chat_id:
+        return frozenset()
+    from app.chat.sandbox_uploads import visible_upload_names
+
+    return visible_upload_names(user_email, chat_id)
+
+
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
 #: have to end up, since this shape has no installed plugin to carry them.
 _SETTINGS_ARCNAME = ".claude/settings.json"
@@ -1416,7 +1505,7 @@ _SETTINGS_ARCNAME = ".claude/settings.json"
 _MCP_ARCNAME = ".mcp.json"
 
 
-def _marketplace_identity(session: Any, owner: Optional[Dict[str, Any]]) -> Any:
+def _marketplace_identity(session: Any, owner: dict[str, Any] | None) -> Any:
     """The identity the marketplace overlay is resolved FOR — see
     :func:`app.chat.session_identity.content_principal`, which is the whole of
     it and is shared with the corporate-memory overlay below (#2293) so two
@@ -1431,8 +1520,8 @@ def _marketplace_identity(session: Any, owner: Optional[Dict[str, Any]]) -> Any:
 
 
 def _marketplace_components(
-    conn: Any, owner: Optional[Dict[str, Any]]
-) -> "tuple[Dict[str, Path], Dict[str, Any], Dict[str, Any]]":
+    conn: Any, owner: dict[str, Any] | None
+) -> tuple[dict[str, Path], dict[str, Any], dict[str, Any]]:
     """``(files, hooks, mcp_servers)`` from the caller's stack, or all empty.
 
     This is the kai-agent half of ``chat.bootstrap_marketplace``, and it is
@@ -1454,7 +1543,7 @@ def _marketplace_components(
     marketplace that fails to resolve must degrade to "no marketplace content",
     never to a failed turn (the engine treats any non-200/204 as fatal).
     """
-    empty: "tuple[Dict[str, Path], Dict[str, Any], Dict[str, Any]]" = ({}, {}, {})
+    empty: tuple[dict[str, Path], dict[str, Any], dict[str, Any]] = ({}, {}, {})
     if owner is None:
         return empty
     try:
@@ -1482,7 +1571,7 @@ def _marketplace_components(
         return empty
 
 
-def _merged_json_member(template_bytes: Optional[bytes], key: str, additions: Dict[str, Any]) -> Optional[bytes]:
+def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[str, Any]) -> bytes | None:
     """The template's JSON file with ``additions`` merged under ``key``.
 
     Returns ``None`` when there is nothing to add, so the caller ships the
@@ -1502,7 +1591,7 @@ def _merged_json_member(template_bytes: Optional[bytes], key: str, additions: Di
     """
     if not additions:
         return None
-    base: Dict[str, Any] = {}
+    base: dict[str, Any] = {}
     if template_bytes:
         try:
             parsed = json.loads(template_bytes.decode("utf-8"))
@@ -1519,14 +1608,14 @@ def _merged_json_member(template_bytes: Optional[bytes], key: str, additions: Di
     return (json.dumps(base, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-def _with_approved_mcp_servers(settings_bytes: Optional[bytes], names: "list[str]") -> Optional[bytes]:
+def _with_approved_mcp_servers(settings_bytes: bytes | None, names: list[str]) -> bytes | None:
     """Add ``names`` to the settings' ``enabledMcpjsonServers`` allow-list.
 
     Returns ``None`` when there is nothing to do or the file cannot be parsed —
     the caller then ships the template's own settings rather than replacing them
     with a synthesized guess.
     """
-    base: Dict[str, Any] = {}
+    base: dict[str, Any] = {}
     if settings_bytes:
         try:
             parsed = json.loads(settings_bytes.decode("utf-8"))
@@ -1544,7 +1633,7 @@ def _with_approved_mcp_servers(settings_bytes: Optional[bytes], names: "list[str
     return (json.dumps(base, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-def _preview_skill_dir(session: Any) -> "Optional[Path]":
+def _preview_skill_dir(session: Any) -> Path | None:
     """The one draft-skill directory in this session's workspace, if any.
 
     A preview session has exactly one (``WorkdirManager.materialize_preview_
@@ -1590,8 +1679,8 @@ def _build_workspace_archive(
     session: Any = None,
     *,
     conn: Any = None,
-    owner: Optional[Dict[str, Any]] = None,
-) -> Optional[bytes]:
+    owner: dict[str, Any] | None = None,
+) -> bytes | None:
     """Pack this caller's workspace into the gzipped tar the engine expects,
     or ``None`` when there is nothing to ship.
 
@@ -1656,7 +1745,7 @@ def _build_workspace_archive(
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         claude_md = _workspace_prompt_for(session, override_active=override_active)
 
-    paths: Dict[str, Path] = {}
+    paths: dict[str, Path] = {}
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.is_symlink():
             continue
@@ -1705,7 +1794,7 @@ def _build_workspace_archive(
     # to live in). Config files merge into the template's own rather than
     # replacing it, so an operator's settings survive; a synthesized arcname
     # wins over a same-named tree/overlay file at pack time.
-    synthesized: Dict[str, bytes] = dict(agent_members)
+    synthesized: dict[str, bytes] = dict(agent_members)
     # Corporate memory: distinct arcnames from every other overlay (the
     # `km_*.md` namespace is server-managed and nothing else writes it), so
     # order against the agent overlay does not matter. The template's own
@@ -1716,7 +1805,7 @@ def _build_workspace_archive(
     synthesized.update(_memory_rule_members(session, conn, owner))
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
-    settings_additions: Dict[str, Any] = dict(hooks)
+    settings_additions: dict[str, Any] = dict(hooks)
     for arcname, key, additions in (
         (_MCP_ARCNAME, "mcpServers", mcp_servers),
         (_SETTINGS_ARCNAME, "hooks", settings_additions),
@@ -1767,6 +1856,7 @@ def _build_workspace_archive(
             sandbox_uploads.MAX_ARCHIVE_UPLOAD_BYTES,
             _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - base_bytes,
         ),
+        visible_names=_visible_upload_names_for(session),
     )
     # They are the user's file at the path the user's own message names, so
     # they win any collision with a template or marketplace member spelled
@@ -1786,31 +1876,30 @@ def _build_workspace_archive(
     # carries `mtime=0` — two packs of an identical tree a second apart then
     # differ in 4 header bytes. So the gzip layer is constructed explicitly
     # with `mtime=0` and the tar written into it uncompressed (`w|`).
-    with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as gz:
-        with tarfile.open(fileobj=gz, mode="w|") as tar:
-            for arcname in names:
-                if arcname in synthesized:
-                    # Synthesized rather than read: the rendered prompt and the
-                    # merged config files have no file on disk, and building the
-                    # header here keeps them under the same pinning as every
-                    # other member.
-                    payload = synthesized[arcname]
-                    info = tarfile.TarInfo(name=arcname)
-                    info.size = len(payload)
-                    info.mode = 0o644
-                    body: Any = io.BytesIO(payload)
-                else:
-                    path = paths[arcname]
-                    info = tar.gettarinfo(str(path), arcname=arcname)
-                    body = path.open("rb")
-                info.mtime = 0
-                info.uid = info.gid = 0
-                info.uname = info.gname = ""
-                try:
-                    tar.addfile(info, body)
-                finally:
-                    body.close()
-                members += 1
+    with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w|") as tar:
+        for arcname in names:
+            if arcname in synthesized:
+                # Synthesized rather than read: the rendered prompt and the
+                # merged config files have no file on disk, and building the
+                # header here keeps them under the same pinning as every
+                # other member.
+                payload = synthesized[arcname]
+                info = tarfile.TarInfo(name=arcname)
+                info.size = len(payload)
+                info.mode = 0o644
+                body: Any = io.BytesIO(payload)
+            else:
+                path = paths[arcname]
+                info = tar.gettarinfo(str(path), arcname=arcname)
+                body = path.open("rb")
+            info.mtime = 0
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            try:
+                tar.addfile(info, body)
+            finally:
+                body.close()
+            members += 1
 
     if members == 0:
         return None
@@ -1862,7 +1951,7 @@ def _build_workspace_archive(
     },
 )
 async def kai_workspace(
-    row: Dict[str, Any] = Depends(_require_session_credential),
+    row: dict[str, Any] = Depends(_require_session_credential),
     conn: Any = Depends(_get_db),
 ) -> Response:
     """Serve this caller's workspace tree as one gzipped tarball.

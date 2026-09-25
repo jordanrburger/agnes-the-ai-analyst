@@ -216,6 +216,15 @@
     font-size: 12px; color: var(--text-secondary, #6b7280); margin-top: 4px;
   }
   .cfg-section .section-body { padding: 18px; }
+  .cfg-section .cfg-help { margin-top: 8px; }
+  .cfg-section .cfg-help summary { cursor: pointer; color: var(--ds-primary); }
+  .cfg-section .cfg-help ol { margin: 6px 0 0; padding-left: 18px; }
+  .cfg-section .cfg-help pre {
+    margin: 6px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto;
+    background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-md); font-family: var(--ds-font-mono);
+    font-size: 11px; line-height: 1.5; white-space: pre;
+  }
   .cfg-section .section-actions {
     padding: 12px 18px;
     background: var(--border-light, #fafafa);
@@ -440,14 +449,22 @@
           here. Storing a token requires <code>AGNES_VAULT_KEY</code> on the
           server.
           <br>
-          Create the Slack app from the shipped manifest —
-          <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/slack-manifest-http.md"
-             target="_blank" rel="noopener">docs/slack-manifest-http.md</a>
-          (or the
-          <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/slack-manifest-socket.md"
-             target="_blank" rel="noopener">Socket&nbsp;Mode variant</a>)
-          — never by hand-picking scopes. The manifest is the minimal
-          bot-token scope set; the bot needs no user scopes at all.
+          Create the Slack app from the manifest below (api.slack.com/apps →
+          <em>Create New App</em> → <em>From a manifest</em>) — never by
+          hand-picking scopes. It is the minimal bot-token scope set; the bot
+          needs no user scopes at all. This instance's host is already filled in.
+          <details class="cfg-help">
+            <summary>Manifest — HTTP transport (default)</summary>
+            <pre id="slack-manifest-http">{{ slack_manifest_http }}</pre>
+          </details>
+          <details class="cfg-help">
+            <summary>Manifest — Socket&nbsp;Mode variant</summary>
+            For an instance with no publicly reachable webhook URL. Also needs
+            <code>SLACK_APP_TOKEN</code> (<code>xapp-…</code>, with
+            <code>connections:write</code>), <code>chat.slack.transport: socket</code>
+            and a single server worker.
+            <pre id="slack-manifest-socket">{{ slack_manifest_socket }}</pre>
+          </details>
         </div>
       </div>
     </header>
@@ -474,6 +491,48 @@
     </div>
   </section>
 
+  <!-- Support mirror secrets: bespoke panel (vault-backed, never instance.yaml).
+       Presence/source from GET /api/admin/support-secrets, writes via
+       PUT /api/admin/support-secrets/{name}. The non-secret keys are the
+       ordinary `support` section above. -->
+  <section class="cfg-section" id="support-secrets-section">
+    <header>
+      <div>
+        <h3>Support mirror secrets</h3>
+        <div class="section-help">
+          The two shared secrets of the issue-report mirror, stored encrypted
+          in the server vault and never returned by any endpoint.
+          <code>AGNES_SUPPORT_INTAKE_SECRET</code> authenticates this instance
+          to the support tracker; <code>AGNES_SUPPORT_PUSH_SECRET</code>
+          authenticates the tracker to this instance. An environment variable
+          of the same name always takes precedence, so a secret shown as
+          <code>env</code> can't be changed here until that variable is
+          removed. To move it without a gap, stage the new value first with
+          <code>agnes admin support-secret set</code>, which stores it for
+          when the variable is gone. Each must be at least 32
+          characters. Read on every request, so a save takes effect at once.
+          Storing a secret requires <code>AGNES_VAULT_KEY</code> on the server.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="support-secrets-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="support-intake-secret">AGNES_SUPPORT_INTAKE_SECRET</label>
+        <input type="password" id="support-intake-secret" data-secret="AGNES_SUPPORT_INTAKE_SECRET"
+               placeholder="(leave blank to keep existing)" autocomplete="off">
+      </div>
+      <div class="iw-form-field">
+        <label for="support-push-secret">AGNES_SUPPORT_PUSH_SECRET</label>
+        <input type="password" id="support-push-secret" data-secret="AGNES_SUPPORT_PUSH_SECRET"
+               placeholder="(leave blank to keep existing)" autocomplete="off">
+      </div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-primary" id="support-secrets-save-btn">Save secrets</button>
+    </div>
+  </section>
+
   <!-- External SSO sign-in — bespoke panel (runtime DB config, not part of
        instance.yaml). Config from GET /api/admin/sso/config; the client
        secret is write-only via PUT /api/admin/sso/client-secret. -->
@@ -490,9 +549,30 @@
           <strong>required</strong> and deliberately not inherited from
           <code>auth.allowed_domain</code>: list only domains the external
           tenant is entitled to assert identities for. Requires the Postgres
-          app-state backend. Setup checklist:
-          <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/auth-sso-entra.md"
-             target="_blank" rel="noopener">docs/auth-sso-entra.md</a>.
+          app-state backend.
+          <details class="cfg-help">
+            <summary>Setup checklist</summary>
+            <ol>
+              <li>Ask the customer's Entra admin to register a <em>Web</em> app with
+                redirect URI <code>{{ sso_callback_url }}</code> (one per hostname
+                users sign in from — each host sends its own callback) and
+                delegated scopes <code>openid email profile</code>; to set
+                <em>Assignment required?</em> to <strong>Yes</strong> on its
+                Enterprise Application and assign the intended users or groups
+                (otherwise any account in the tenant can authenticate); and to grant
+                admin consent once for the organization.</li>
+              <li>Get back the directory (tenant) ID, the application (client) ID,
+                the client secret value and its expiry date — calendar the rotation,
+                an expired secret only shows up as a failed sign-in.</li>
+              <li>Save the config here with <em>Enabled</em> off, store the secret,
+                then run <em>Test config</em> and <em>Test sign-in</em>. The test
+                sign-in shows the email Agnes resolves for a real user; derive the
+                allowed domains from it (a tenant without a vanity domain asserts
+                <code>…@&lt;tenant&gt;.onmicrosoft.com</code>).</li>
+              <li>Enable. If <code>auth.providers</code> pins a list, add
+                <code>sso</code> to it too — otherwise no button appears.</li>
+            </ol>
+          </details>
         </div>
       </div>
     </header>
@@ -544,6 +624,37 @@
       <button type="button" class="btn btn-secondary" id="sso-clear-secret-btn">Clear secret</button>
       <button type="button" class="btn btn-secondary" id="sso-delete-btn">Delete config</button>
       <span id="sso-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>
+    </div>
+  </section>
+
+  <!-- Artifact summaries — bespoke panel: ONE leaf of the `artifacts`
+       section (`artifacts.summaries.llm_enabled`). The section as a whole is
+       not editable here (it holds the reader host and bucket credentials),
+       so this leaf has its own route: GET/PUT /api/admin/artifacts/summaries,
+       written to the same overlay and audited as `instance_config.update`. -->
+  <section class="cfg-section" id="artifact-summaries-section">
+    <header>
+      <div>
+        <h3>Artifact summaries</h3>
+        <div class="section-help">
+          When on, a version published without a summary gets one-to-two
+          sentences and a few keywords from the server-side model, in the
+          background. An author's own summary is never replaced. Independent
+          of this switch, people who may edit a summary can always press
+          <strong>Generate with AI</strong> in its editor while a model is
+          configured. The document's text is sent to the model below.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="asum-model" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label><input type="checkbox" id="asum-enabled"> Write a summary automatically when a version is published without one</label>
+      </div>
+      <div id="asum-lock" class="section-help" hidden></div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-primary" id="asum-save-btn">Save</button>
     </div>
   </section>
 
@@ -678,9 +789,9 @@ const SECTION_META = {
     title: "Session analysis",
     help: "Conversation facet extraction \u2014 distills every conversation (web chat, Slack, Telegram, agent API, and uploaded analyst sessions) into PII-free facets aggregated at /admin/session-analysis. OFF by default: it costs one LLM call per conversation, and enabling it starts a pass over existing history \u2014 price that first from the page's estimate button. Postgres-only. A blank model inherits ai.model above; pinning a small model here is the cost control.",
   },
-  facts: {
-    title: "Fact graph",
-    help: "Typed facts and edges extracted from Collections documents, each claim carrying its evidencing document and a verbatim quote. Postgres-only; visibility derives from collection grants. visibility_mode: any_evidence (default) shows a subject when any readable claim evidences it, all_evidence requires every claim to be readable.",
+  graph: {
+    title: "Node graph",
+    help: "Typed nodes and edges extracted from Collections documents, each claim carrying its evidencing document and a verbatim quote. Postgres-only; visibility derives from collection grants. visibility_mode: any_evidence (default) shows a subject when any readable claim evidences it, all_evidence requires every claim to be readable.",
   },
   sharepoint: {
     title: "SharePoint connector",
@@ -693,6 +804,14 @@ const SECTION_META = {
   extraction: {
     title: "Document extraction",
     help: "Document extraction as its own worker lane, gated by the sharepoint switch above. Turning that switch on is not enough by itself to run the worker — see docs/DEPLOYMENT.md#multi-process. Extraction runs Agnes's built-in pipeline in the worker process; there is no external command to point it at. A field a deployment pins via an env var renders read-only below (\"set by deployment (Terraform)\") and cannot be saved from this panel.",
+  },
+  support: {
+    title: "Support mirror",
+    help: "Mirrors issue reports to an external support tracker. Non-secret settings only; the two shared secrets are set in the Support mirror secrets card below, never here. A field an AGNES_SUPPORT_* variable sets renders read-only.",
+  },
+  artifacts: {
+    title: "Artifacts security check",
+    help: "The model that checks each version of an artifact before per-reader live data (\"Each reader sees their own\") reaches its script. Only this is editable here; turning Artifacts on, its reader host and its storage are set by the deployment.",
   },
   mcp: {
     title: "MCP access",
@@ -718,6 +837,18 @@ const SECTION_META = {
 const LOCK_ICON = {{ ico.icon('lock', size=14)|string|tojson }};
 
 let DANGER_SECTIONS = new Set(["auth", "server"]);
+// Field-level companion to DANGER_SECTIONS — a section can be mostly
+// harmless (`instance`: name, subtitle, theme, ...) but carry a few leaves
+// whose blast radius rivals a whole danger section (`instance.logo_svg` /
+// `logo_mark_svg` / `support` / `overview` / `custom_scripts` all render raw
+// via `| safe`). Driven by the server-shipped `danger_fields` map (see
+// `_DANGER_FIELDS` in app/api/admin.py) for the same reason DANGER_SECTIONS
+// is — the literal fallback here is only for an older API that doesn't send
+// the field yet. Values are Sets of bare field names (not `section.field`) so
+// the save flow's lookup by section stays a plain membership test.
+let DANGER_FIELDS = {
+  instance: new Set(["logo_svg", "logo_mark_svg", "support", "overview", "custom_scripts"]),
+};
 
 // ── Banner ─────────────────────────────────────────────────────────────
 let _bannerTimer = null;
@@ -892,6 +1023,9 @@ function renderLeafInput(fieldId, section, pathSegments, kind, value, opts, isUn
       placeholderAttr = ` placeholder="(defaults to ${escHtml(String(resolved))})"`;
     }
   }
+  // Remember a multi-line stored value: the input cannot carry its line breaks (see `keepMultiline`).
+  if (typeof v === "string" && /[\r\n]/.test(v)) multilineOriginals.set(fieldId, v);
+  else multilineOriginals.delete(fieldId);
   return `<input id="${fieldId}" type="text" data-section="${section}" data-key="${escHtml(dottedKey)}" data-path="${dataPath}" value="${escHtml(v)}"${placeholderAttr}>`;
 }
 
@@ -1286,16 +1420,18 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "facts", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio"] },
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio"] },
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
   // exclusive (buildSidenav()/renderAll() read them independently). "Chat
   // access" is a real registry section (SECTION_META above) that belongs in
   // the same group as "Cloud chat", just not the same card: it toggles the
   // feature, the bespoke card holds the provider keys the feature needs.
-  { label: "Services",     sections: ["chat"], bespoke: [
+  { label: "Services",     sections: ["chat", "support", "artifacts"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
+    { id: "support-secrets-section", title: "Support mirror secrets" },
     { id: "sso-section",           title: "External SSO sign-in" },
+    { id: "artifact-summaries-section", title: "Artifact summaries" },
     { id: "feature-flags-section", title: "Feature flags" },
   ]},
   { label: "Danger zone",  sections: ["auth", "server"], isDanger: true },
@@ -1777,7 +1913,7 @@ function collectSection(section) {
     }
     const dotKey = el.dataset.key;
     if (!dotKey && !el.dataset.path) continue;
-    let raw = el.value;
+    let raw = keepMultiline(el.value, multilineOriginals.get(el.id));
     // Skip empty secret fields — operator left them blank to preserve the
     // existing value. Sending "" would overwrite the secret with empty.
     if (el.classList.contains("is-secret") && raw === "") continue;
@@ -1896,7 +2032,7 @@ async function onSaveSection(section) {
     return;
   }
 
-  const isDanger = DANGER_SECTIONS.has(section);
+  const isDanger = isDangerSave(section, patch);
   if (isDanger) {
     const confirmed = await confirmDanger(section, patch);
     if (!confirmed) return;
@@ -1920,11 +2056,66 @@ function diffPreview(section, patch) {
   return rows;
 }
 
+// A multi-line string leaf (a YAML block scalar, the way config/instance.yaml.example writes a logo) is
+// rendered as <input type="text">, and the value of a text input has no line breaks, so an UNTOUCHED leaf
+// reads back flattened. Send the stored text instead: the resend is then exactly what GET returned, the
+// server can compare exactly, and a change of line breaks stays an edit (in a script a newline ends a `//`
+// comment, so it is not formatting). `renderLeafInput` remembers the stored text per field id.
+const multilineOriginals = new Map();
+function keepMultiline(raw, stored) {
+  return typeof stored === "string" && /[\r\n]/.test(stored) && raw === stored.replace(/[\r\n]/g, "")
+    ? stored
+    : raw;
+}
+
+// False for "nothing here" — undefined/null/""/[]/{}. `collectSection`
+// resends every leaf of the section it's saving, including an unset
+// field's rendered-blank default, so a bare inequality against the
+// original snapshot would flag every future save of an instance that has
+// never had a custom logo (before=undefined, after="") — not just the one
+// that actually sets it. Mirrors `_is_meaningfully_set` in app/api/admin.py.
+function isMeaningfullySet(value) {
+  if (value === undefined || value === null || value === "") return false;
+  if (Array.isArray(value) && value.length === 0) return false;
+  if (typeof value === "object" && Object.keys(value).length === 0) return false;
+  return true;
+}
+
+// Dotted `section.field` paths among DANGER_FIELDS[section] whose patch
+// value is a real, non-empty payload that differs from the original
+// snapshot. Mirrors `_danger_fields_touched` in app/api/admin.py — the
+// server is still the actual gate; this is what lets the UI show the right
+// dialog instead of a bare 400.
+function dangerFieldsTouched(section, patch) {
+  const fields = DANGER_FIELDS[section];
+  if (!fields) return [];
+  const before = (original.sections && original.sections[section]) || {};
+  const touched = [];
+  for (const field of fields) {
+    if (!(field in patch)) continue;
+    const newVal = patch[field];
+    if (!isMeaningfullySet(newVal)) continue;
+    if (JSON.stringify(newVal) !== JSON.stringify(before[field])) {
+      touched.push(`${section}.${field}`);
+    }
+  }
+  return touched;
+}
+
+function isDangerSave(section, patch) {
+  return DANGER_SECTIONS.has(section) || dangerFieldsTouched(section, patch).length > 0;
+}
+
 function confirmDanger(section, patch) {
   return new Promise(resolve => {
     const rows = diffPreview(section, patch);
-    const sub = `You're about to change the <strong>${escHtml(section)}</strong> section. ` +
-      `This is flagged as danger-zone — a typo here can lock you out or break OAuth callbacks.`;
+    const fieldPaths = dangerFieldsTouched(section, patch);
+    const sub = DANGER_SECTIONS.has(section)
+      ? `You're about to change the <strong>${escHtml(section)}</strong> section. ` +
+        `This is flagged as danger-zone — a typo here can lock you out or break OAuth callbacks.`
+      : `You're about to change ${fieldPaths.map(p => `<strong>${escHtml(p)}</strong>`).join(", ")}. ` +
+        `This renders raw HTML/JS on every page that shows it — including the sign-in page, before ` +
+        `login — so it's flagged as danger-zone rather than saved silently.`;
     document.getElementById("danger-sub").innerHTML = sub;
     document.getElementById("danger-diff").innerHTML = rows.length
       ? rows.map(r => `<div class="diff-row"><span class="path">${escHtml(r.path)}</span> &mdash; ${escHtml(JSON.stringify(r.before))} &rarr; <strong>${escHtml(JSON.stringify(r.after))}</strong></div>`).join("")
@@ -2012,6 +2203,14 @@ async function loadConfig() {
     // field leaves the hardcoded pair in place).
     if (Array.isArray(original.danger_sections) && original.danger_sections.length) {
       DANGER_SECTIONS = new Set(original.danger_sections);
+    }
+    // Same override, field-level — an older API without `danger_fields`
+    // leaves the hardcoded DANGER_FIELDS map above.
+    if (original.danger_fields && typeof original.danger_fields === "object"
+        && Object.keys(original.danger_fields).length) {
+      DANGER_FIELDS = Object.fromEntries(
+        Object.entries(original.danger_fields).map(([section, fields]) => [section, new Set(fields)])
+      );
     }
     renderAll(original);
     loadDsVaultHint();
@@ -2292,6 +2491,144 @@ document.getElementById("slack-secrets-save-btn").addEventListener("click", (e) 
 slackSecretsLoad();
 
 // ════════════════════════════════════════════════════════════════════════
+// Support mirror secrets: vault-backed, same lifecycle as the Slack secrets
+// above. Presence/source from GET /api/admin/support-secrets, write-only
+// rotation via PUT /api/admin/support-secrets/{name}. A 400 carries the
+// server's reason (unknown name, or shorter than the length floor).
+// ════════════════════════════════════════════════════════════════════════
+
+const SUPPORT_SECRETS_API = "/api/admin/support-secrets";
+const SUPPORT_SECRET_INPUTS = ["support-intake-secret", "support-push-secret"];
+
+function supportSourceBadge(row) {
+  if (row.source === "env" && !row.usable) {
+    return '<span style="color: var(--ds-accent-warn-ink);">env (from environment, locked) - too short, treated as unset</span>';
+  }
+  if (row.source === "env") return '<span style="color: var(--ds-text-muted);">env (from environment, locked)</span>';
+  if (row.source === "vault" && !row.usable) {
+    return '<span style="color: var(--ds-accent-warn-ink);">vault - unreadable or too short, treated as unset</span>';
+  }
+  if (row.source === "vault") return '<span style="color: var(--ds-accent-success-ink);">✓ vault</span>';
+  return '<span style="color: var(--ds-text-muted);">unset</span>';
+}
+
+// An env-pinned secret can't be rotated here: the environment always wins,
+// so a vault write would read as saved while the old value stayed in use.
+// (The API still stores one, answering active: false, for staging a move.)
+function supportLockEnvInputs(rows) {
+  const envNames = new Set(rows.filter((row) => row.source === "env").map((row) => row.name));
+  SUPPORT_SECRET_INPUTS.forEach((id) => {
+    const inp = document.getElementById(id);
+    if (!inp) return;
+    const pinned = envNames.has(inp.dataset.secret);
+    inp.disabled = pinned;
+    inp.placeholder = pinned
+      ? "(set in the server environment, which wins - see above)"
+      : "(leave blank to keep existing)";
+    if (pinned) inp.value = "";
+  });
+}
+
+async function supportSecretsLoad() {
+  const el = document.getElementById("support-secrets-status");
+  if (!el) return;
+  try {
+    const r = await fetch(SUPPORT_SECRETS_API, { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    el.className = "";
+    el.innerHTML =
+      '<ul style="list-style: none; padding: 0; margin: 0;">' +
+      (s.secrets || []).map((row) => {
+        // Only a vault-stored secret can be cleared here: an env one is owned
+        // by the environment, an unset one has nothing to clear.
+        const clear = row.source === "vault"
+          ? ` <button type="button" class="btn btn-secondary btn-sm" data-support-clear="${escHtml(row.name)}" style="margin-left: 6px;">Clear</button>`
+          : "";
+        return `<li style="padding: 2px 0;"><code>${escHtml(row.name)}</code>: ${supportSourceBadge(row)}${clear}</li>`;
+      }).join("") +
+      '</ul>';
+    supportLockEnvInputs(s.secrets || []);
+    el.querySelectorAll("[data-support-clear]").forEach((btn) =>
+      btn.addEventListener("click", (e) => supportSecretClear(e.currentTarget))
+    );
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load support secrets: ' + escHtml(e.message) + '</span>';
+  }
+}
+
+async function supportSecretClear(btn) {
+  const name = btn.dataset.supportClear;
+  btn.disabled = true;
+  try {
+    const r = await fetch(SUPPORT_SECRETS_API + "/" + encodeURIComponent(name), {
+      method: "DELETE",
+      credentials: "include",
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("Cleared " + name + ".", "success");
+  } catch (e) {
+    showBanner("Failed to clear " + name + ": " + e.message, "error");
+  } finally {
+    supportSecretsLoad();
+  }
+}
+
+async function supportSecretsSave(btn) {
+  const entered = SUPPORT_SECRET_INPUTS
+    .map((id) => document.getElementById(id))
+    .filter((inp) => inp && !inp.disabled && inp.value.trim())
+    .map((inp) => ({ inp, name: inp.dataset.secret, value: inp.value.trim() }));
+  if (entered.length === 0) {
+    showBanner("No secret entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  const saved = [];
+  const staged = [];
+  try {
+    for (const { inp, name, value } of entered) {
+      const r = await fetch(SUPPORT_SECRETS_API + "/" + encodeURIComponent(name), {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value }),
+      });
+      if (r.status === 409) {
+        showBanner("AGNES_VAULT_KEY is not configured on the server, so support secrets cannot be stored.", "error");
+        return;
+      }
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(window.apiDetailText(body.detail) || "HTTP " + r.status);
+      }
+      inp.value = "";  // don't let the secret linger in the DOM
+      const result = await r.json().catch(() => ({}));
+      (result.active === false ? staged : saved).push(name);
+    }
+    if (staged.length) {
+      // The environment was set after this card loaded: stored, not in use.
+      showBanner(
+        "Stored " + staged.join(", ") + " in the vault, but the server environment sets it and wins. " +
+        "It takes effect once that variable is removed.",
+        "error"
+      );
+    } else {
+      showBanner("Saved " + saved.join(", ") + ".", "success");
+    }
+  } catch (e) {
+    showBanner("Failed to save support secrets: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    supportSecretsLoad();
+  }
+}
+
+document.getElementById("support-secrets-save-btn").addEventListener("click", (e) => supportSecretsSave(e.currentTarget));
+supportSecretsLoad();
+
+// ════════════════════════════════════════════════════════════════════════
 // External SSO sign-in — runtime DB config (design 2026-08-28). Status +
 // form from GET /api/admin/sso/config; the client secret is write-only
 // (PUT /api/admin/sso/client-secret) and never echoed back. Requires the
@@ -2524,5 +2861,73 @@ document.getElementById("sso-delete-btn").addEventListener("click", (e) =>
     "Delete the SSO configuration? Linked identities are kept; the login button disappears.",
     "SSO configuration deleted."));
 ssoLoad();
+
+// ════════════════════════════════════════════════════════════════════════
+// Artifact summaries — the one editable leaf `artifacts.summaries.
+// llm_enabled`, plus which model a summary would come from (provider, model
+// name, an OpenAI-compatible server's host — never a key).
+// ════════════════════════════════════════════════════════════════════════
+
+const ASUM_API = "/api/admin/artifacts/summaries";
+
+function asumRender(s) {
+  const modelEl = document.getElementById("asum-model");
+  const box = document.getElementById("asum-enabled");
+  const lockEl = document.getElementById("asum-lock");
+  const btn = document.getElementById("asum-save-btn");
+  const m = s.model || {};
+  modelEl.className = "";
+  if (m.configured) {
+    let text = "Model: <code>" + escHtml(m.model || "(provider default)") + "</code> via <code>" + escHtml(m.provider || "?") + "</code>";
+    if (m.endpoint) text += " at <code>" + escHtml(m.endpoint) + "</code>";
+    modelEl.innerHTML = text;
+  } else {
+    modelEl.innerHTML = '<span class="badge badge--warn">No server-side model configured — set one in the AI config</span>';
+  }
+  box.checked = !!s.llm_enabled;
+  const locked = !!s.locked_by_env;
+  box.disabled = locked;
+  btn.disabled = locked;
+  lockEl.hidden = !locked;
+  lockEl.textContent = locked ? "Set by the deployment (" + s.locked_by_env + ") — change it there." : "";
+}
+
+async function asumLoad() {
+  const modelEl = document.getElementById("asum-model");
+  try {
+    const r = await fetch(ASUM_API, { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    asumRender(await r.json());
+  } catch (e) {
+    modelEl.className = "";
+    modelEl.textContent = "Failed to load: " + e.message;
+  }
+}
+
+async function asumSave(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch(ASUM_API, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ llm_enabled: document.getElementById("asum-enabled").checked }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const d = body.detail;
+      throw new Error((d && (d.message || d)) || "HTTP " + r.status);
+    }
+    asumRender(body);
+    showBanner(body.llm_enabled ? "Automatic summaries are on." : "Automatic summaries are off.", "success");
+  } catch (e) {
+    showBanner("Could not save: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("asum-save-btn").addEventListener("click", (e) => asumSave(e.currentTarget));
+asumLoad();
 </script>
 {% endblock %}

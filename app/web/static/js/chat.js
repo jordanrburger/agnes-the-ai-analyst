@@ -587,6 +587,48 @@ function showCapabilities() {
   if (panel) panel.hidden = false;
 }
 
+// --- history-loading skeleton (TEAG-158) ---------------------------
+// Painted by loadAndRenderHistory while switching onto a different
+// conversation's history is in flight — see that function's ``switching``
+// doc comment for why this is gated the way it is.
+
+function _paintHistoryLoading() {
+  const host = $("chat-messages");
+  if (!host) return;
+  const wrap = document.createElement("div");
+  wrap.className = "cloud-chat-history-loading";
+  // Deliberately its own markup rather than reused .msg/.msg-bubble nodes:
+  // the rail layout restyles those per-role (avatars dropped, assistant
+  // bubbles go transparent/full-width, user bubbles get a forced solid
+  // fill — chat.css ~4316), all at higher specificity than a shimmer
+  // override could win cleanly. Shaped to match what rail actually draws
+  // instead: assistant turns as plain text lines, one user pill on the
+  // right — see chat.css's ``.cloud-chat-history-loading`` rules.
+  //
+  // #chat-messages is `aria-live="polite"` (chat.html), which is what a
+  // sighted reader gets for free from the shimmer and what a screen-reader
+  // user got NONE of before this: the whole wrap used to be aria-hidden, so
+  // the only accessible content during a switch was silence (Devin Review
+  // on #2814) — the exact complaint this ticket is about, just for a
+  // population who never saw the bug report because they can't see a
+  // spinner either way. The bars stay aria-hidden (decorative); the status
+  // line is the one thing meant to be announced.
+  wrap.innerHTML = [
+    '<span class="chl-status">Loading conversation…</span>',
+    '<div class="chl-line" aria-hidden="true" style="width:70%"></div>',
+    '<div class="chl-line" aria-hidden="true" style="width:46%"></div>',
+    '<div class="chl-bubble" aria-hidden="true" style="width:34%"></div>',
+    '<div class="chl-line" aria-hidden="true" style="width:60%"></div>',
+    '<div class="chl-line" aria-hidden="true" style="width:38%"></div>',
+  ].join("");
+  host.appendChild(wrap);
+}
+
+function _clearHistoryLoading() {
+  const host = $("chat-messages");
+  if (host) host.innerHTML = "";
+}
+
 /** Set the chat-status banner with a visual tone.
  *  ``kind`` is one of "info" | "ok" | "warn" | "error". CSS maps each
  *  to a colored variant so a "Disconnected." line stands out from a
@@ -1982,18 +2024,18 @@ function stripNextActionsFence(markdown) {
 // apart from "you can't see it" after a fact-graph-using turn.
 
 /** Append the end-of-turn scope line under an answer, when this turn's
- *  `fact_claims` tool results named at least one document.
+ *  `graph_claims` tool results named at least one document.
  *
  *  MECHANISM, stated plainly: N/M are a purely CLIENT-SIDE tally of the
  *  `corpus_file_id`/`corpus_id` pairs already shown in this turn's rendered
- *  `fact_claims` result cards (`_turnFactDocumentIds` / `_turnFactCollectionIds`,
+ *  `graph_claims` result cards (`_turnFactDocumentIds` / `_turnFactCollectionIds`,
  *  filled by `_recordFactClaimsEvidence` as each tool_result frame arrives) —
  *  NOT a fresh server-side aggregate query. That makes it honest in one
- *  direction only: since every `fact_claims` call already ran through the
+ *  direction only: since every `graph_claims` call already ran through the
  *  caller-scoped repository (spec §5), the tally can never OVERCLAIM more
  *  than the caller can actually see — but it CAN undercount, e.g. an agent
- *  that called `fact_search`/`fact_neighbors` without ever reading evidence
- *  via `fact_claims` shows no line at all, same as a turn with no sources.
+ *  that called `graph_search`/`graph_neighbors` without ever reading evidence
+ *  via `graph_claims` shows no line at all, same as a turn with no sources.
  *  Resets the tally after rendering — see `_resetFactsTurnEvidence`. */
 function renderFactsScopeLine(bubble) {
   if (!bubble) return;
@@ -2227,7 +2269,7 @@ async function fetchTranscriptMarkdown(chatId, title) {
   const msgs = await res.json();
   const out = [`# ${title}`, "", `Session: \`${chatId}\``, `Exported: ${new Date().toISOString()}`, ""];
   for (const m of msgs) {
-    const who = m.role === "user" ? "You" : m.role === "assistant" ? "Agnes" : m.role;
+    const who = m.role === "user" ? "You" : m.role === "assistant" ? _brandName() : m.role;
     out.push(`## ${who} · ${m.created_at}`, "", stripNextActionsFence((m.content || "").trim()), "");
     for (const tc of m.tool_calls || []) {
       const call = formatToolCall(tc);
@@ -2804,6 +2846,7 @@ async function deleteSession(chatId) {
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    ChatAttachments.setChatId(currentChatId);
     // No conversation is open any more — the status module must stop treating
     // the deleted one as "on screen" (see openSession for the other half).
     window.agnesSessionStatus?.setCurrent(null);
@@ -2815,6 +2858,9 @@ async function deleteSession(chatId) {
     // conversation that no longer exists. (Devin Review.)
     closeCitationPanel(false);
     setCitationReturn(null);
+    // Same for the deck pane: its slides and Download link belong to the
+    // deleted conversation.
+    document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
     _syncSessionUrl(null);
     markActiveSidebar(null);
     if (ws) { ws.close(); ws = null; }
@@ -3975,7 +4021,7 @@ function _submitFailureNotice(err) {
   // The sentence for a failure NOBODY explained: a socket that never opened, a
   // dropped connection, a fetch that threw. This is what the catch used to say
   // for every failure, and it is right for exactly these.
-  const UNREACHABLE = "Agnes couldn't be reached just now.";
+  const UNREACHABLE = `${_brandName()} couldn't be reached just now.`;
   const cause = refusalCopy({ ...(detail || {}), status, code }, UNREACHABLE);
   return {
     message: `${cause} ${BACK}`,
@@ -4104,6 +4150,40 @@ async function newChat(agentSlug) {
   await loadSidebar();
 }
 
+/** A chat_id for an upload that may fire before any session exists (paste,
+ *  drop, or either "+" upload dialog on the fresh landing page — TEAG-212).
+ *  `chat_id` is required and scopes delivery to one conversation, but
+ *  `newChat`/`ensureWsReady` only create that conversation ON SEND — so an
+ *  upload landing here with `currentChatId` still null recorded against an
+ *  empty id, one the real session (created moments later, on send) could
+ *  never match, and the file silently never reached it (#2869). Creating
+ *  the session now, at upload time, instead of waiting for
+ *  send is exactly what "+ New chat" already does before its own landing
+ *  paints — this just does it a little earlier, from the first attachment
+ *  rather than the first click. */
+let _pendingUploadChatId = null;
+async function _ensureUploadChatId() {
+  if (currentChatId) return currentChatId;
+  // Several files dropped/pasted at once each call this independently, with
+  // no `await` between them before the first `newChat()` sets `currentChatId`
+  // — without sharing ONE in-flight call, each file's upload raced its own
+  // `newChat()`, and only the LAST one to finish stayed `currentChatId`,
+  // stranding the earlier files under a chat now abandoned (#2869, round 2).
+  if (!_pendingUploadChatId) {
+    // Same agent `ensureWsReady`'s own no-session branch would pick on
+    // send — a picked-but-unbound agent (the switcher's `choose`, above)
+    // ignored here created the chat under the DEFAULT agent instead, and
+    // the first send then created a SECOND, differently-agent-bound chat
+    // and switched to it, stranding this upload's chat_id in the abandoned
+    // first one (#2869, round 2).
+    _pendingUploadChatId = newChat(_pendingAgentSlug || undefined).finally(() => {
+      _pendingUploadChatId = null;
+    });
+  }
+  await _pendingUploadChatId;
+  return currentChatId;
+}
+
 /** What the transcript on screen was rendered FROM — the conversation and a
  *  fingerprint of the `/messages` payload `loadAndRenderHistory` last drew.
  *  `reconcileHistory` compares a fresh fetch against it, so the reconciliation
@@ -4198,8 +4278,17 @@ async function reconcileHistory(chatId) {
  * ``prefetched`` is a `/messages` payload the caller already holds —
  * `reconcileHistory` passes the one its own fetch returned — and is drawn in
  * place of a new request. Everything else (the wipe, the resets, the empty vs
- * started branches) is identical either way. */
-async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
+ * started branches) is identical either way.
+ *
+ * ``switching`` marks a reader-visible move onto a DIFFERENT conversation —
+ * `openSession` passes its own `_switchingSession` — as opposed to a resync
+ * of the one already on screen (`full_refresh`, `reconcileHistory`, a
+ * same-session reconnect). Only `switching` paints the loading skeleton
+ * (TEAG-158): those other callers already redraw an established transcript
+ * from a payload in hand or a fast local fetch, and flashing a skeleton over
+ * a conversation the reader is actively looking at would be a regression,
+ * not a fix. */
+async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {
   // Whichever open (or `full_refresh`) we belong to. If another one starts
   // while our fetch is in flight, the transcript below is no longer ours to
   // draw — see `_openGeneration`.
@@ -4207,6 +4296,19 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
   $("chat-messages").innerHTML = "";
   _endToolGroup();
   clearThinkingPlaceholder();
+  // The reader just clicked a different conversation and nothing has told
+  // them yet — #chat-messages collapses to `display:none` the instant it's
+  // empty (it's `:empty`), so whatever was on screen before (the "Ask
+  // anything" hero, or a previous transcript) would otherwise just sit there
+  // unchanged for however long the fetch below takes. On a slow connection
+  // that reads as "nothing happened" and is exactly what TEAG-158 reports.
+  // Harmless to call every time: for the `prefetched` path below there is no
+  // `await` between this paint and the clear further down, so the browser
+  // never gets a frame in which to show it.
+  if (switching) {
+    hideCapabilities();
+    _paintHistoryLoading();
+  }
   // Nothing trustworthy is on screen from here until the fetch below lands —
   // `reconcileHistory` must not take a failed or half-done load for a render.
   _renderedHistory = { chatId: null, fingerprint: null };
@@ -4241,6 +4343,18 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
     _renderedHistory = { chatId, fingerprint: _historyFingerprint(history) };
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+    // The skeleton promised a transcript was on its way; a failed fetch has
+    // to take that back. Clearing it alone left the reader on a blank panel
+    // behind the warning below — nothing rendered there before this skeleton
+    // existed either, but the skeleton is what makes the emptiness read as
+    // a dead end instead of "nothing happened yet" (Devin Review on #2814).
+    // showCapabilities() is the same fallback `_clearInaccessibleRestore`
+    // uses for the restoring case: not a claim that this conversation is
+    // new, just something other than a blank rectangle under the warning.
+    if (switching) {
+      _clearHistoryLoading();
+      showCapabilities();
+    }
     // Same split as every other entry path: a signed-out reader gets the
     // login, not a warning about history they cannot reach either way.
     const authHandled = handleExpiredSession(err);
@@ -4274,7 +4388,18 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
     // has typed anything, and the whole point of an authored greeting is that
     // the words already exist. Re-rendered on every open of a still-empty
     // session, so a reload before the first message keeps it.
+    //
+    // The skeleton stays up through this await rather than being cleared
+    // before it (Devin Review on #2814): `_agentsLoaded` is normally
+    // already resolved, but when it isn't, clearing first exposed a blank
+    // panel for however long it took — the exact gap this skeleton exists
+    // to close, just moved a few lines later.
     await _agentsLoaded;
+    // A newer open (or full_refresh) may have taken over while we waited —
+    // its own render owns the screen now, and this one drawing over it
+    // would be the same clobber `_openGeneration` guards everywhere else.
+    if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+    if (switching) _clearHistoryLoading();
     const agent = _agentById(_currentAgentId);
     if (agent && agent.greeting) {
       hideCapabilities();
@@ -4283,6 +4408,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
       showCapabilities();
     }
   } else {
+    if (switching) _clearHistoryLoading();
     hideCapabilities();
     _markConversationStarted();
     lastAssistantArticle = null;
@@ -4401,6 +4527,7 @@ function scrollToLatestMessage() {
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
   currentChatId = null;
+  ChatAttachments.setChatId(currentChatId);
   window.agnesSessionStatus?.setCurrent(null);
   _syncSessionUrl(null);
   markActiveSidebar(null);
@@ -4545,6 +4672,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
+  ChatAttachments.setChatId(currentChatId);
   if (_switchingSession) _clearPendingAgent();   // a reconnect keeps the pick — see `_clearPendingAgent`
   // The earliest point this page knows WHICH conversation a message would go
   // to — and for a brand-new chat the only one, since the composer was focused
@@ -4614,7 +4742,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // session has no messages yet — otherwise the chat-main area is a
   // blank rectangle and the user has no visual guidance about what
   // they can ask.
-  const hydrated = await loadAndRenderHistory(chatId);
+  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });
   if (openGen !== _openGeneration) return;   // superseded while fetching
   // A restore whose history fetch failed has nothing to show and no honest
   // fallback: the id may be gone, archived, or someone else's. Say that,
@@ -5487,6 +5615,17 @@ function _isInterruptedRow(m) {
   return Array.isArray(m.tool_calls) && m.tool_calls.some(tc => tc && tc.interrupted === true);
 }
 
+/** The `reason` on an interrupted row's marker (see `_isInterruptedRow`), or
+ *  `undefined` for a row with no marker. `"human_input_timeout"` is the ONE
+ *  reason with its own reload copy (a question/approval nobody answered) —
+ *  every other reason ("idle_ttl", "ws_disconnect", a server restart, ...)
+ *  is an ordinary forced teardown and keeps the generic note (#2834 /
+ *  TEAG-215). */
+function _interruptedReason(m) {
+  const marker = Array.isArray(m.tool_calls) ? m.tool_calls.find(tc => tc && tc.interrupted === true) : null;
+  return marker ? marker.reason : undefined;
+}
+
 /** A message from history.
  *
  *  An assistant turn is a SEQUENCE — prose, a tool call, more prose about what
@@ -5600,8 +5739,14 @@ function renderMessage(m) {
     }
     // Degenerate row: tools but no text at all. The message still needs a
     // primary article to carry the copy row — appended LAST so the cards keep
-    // the positions they actually had.
-    if (primary === null) pushTextBubble(m.content);
+    // the positions they actually had. An interrupted row's `m.content` IS
+    // the timeout notice, and the `_isInterruptedRow` branch below already
+    // renders it (via `chatErrorCopy`) in the warning note under this
+    // bubble — passing it here too would show the identical sentence twice
+    // on reload (#2834 / TEAG-215). The bubble itself still must exist (code
+    // right after this block dereferences `primary` unconditionally), so it
+    // is pushed empty instead of skipped.
+    if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content);
   }
 
   const bubble = primary.querySelector(".msg-bubble");
@@ -5644,9 +5789,20 @@ function renderMessage(m) {
     const note = document.createElement("div");
     note.className = "cloud-chat-system-note is-warn";
     note.setAttribute("role", "status");
-    note.textContent = (m.content || "").trim()
-      ? "This answer was interrupted before it finished."
-      : "This answer was interrupted before Agnes wrote anything — ask again to retry.";
+    // A question/approval card nobody answered stops the turn on
+    // QuestionGate/ApprovalGate's own graceful timeout — persisted with this
+    // specific reason (ChatManager._persist_interrupted_message) precisely so
+    // reload can say THAT, not the generic "this answer was interrupted"
+    // note below, which names no next step (#2834 / TEAG-215). Reuses
+    // chatErrorCopy — the server's own sentence — rather than a third copy
+    // of it, which is the whole point #2484 centralized it for. The generic
+    // fallback below reads the instance's own brand (TEAG-217), not the
+    // literal "Agnes".
+    note.textContent = _interruptedReason(m) === "human_input_timeout"
+      ? chatErrorCopy(m.content, "human_input_timeout")
+      : (m.content || "").trim()
+        ? "This answer was interrupted before it finished."
+        : `This answer was interrupted before ${_brandName()} wrote anything — ask again to retry.`;
     nodes.push(note);
   }
   // Runs of consecutive cards fold into groups here exactly as they do live,
@@ -7227,12 +7383,25 @@ const _TOOL_LABELS = {
   // row, which otherwise read "Exitplanmode".
   EnterPlanMode: "Entering plan mode",
   ExitPlanMode: "Presenting a plan",
-  // Fact graph over Collections (design doc §13.2 "Chat") — the same
+  // Node graph over Collections (design doc §13.2 "Chat") — the same
   // "raw tool id -> human head" precedent as everything else in this table;
-  // `fact_claims` additionally gets a bespoke RESULT preview instead of the
+  // `graph_claims` additionally gets a bespoke RESULT preview instead of the
   // generic JSON/table fallback (see _renderFactClaimsPreview below).
+  graph_search: "Searched the knowledge graph",
+  graph_neighbors: "Walked related nodes",
+  graph_edges: "Listed relationships",
+  graph_claims: "Read the evidence",
+  // TRANSCRIPT COMPATIBILITY — not missed migration sites. These are the
+  // `fact_*` names the 2026-09-22 vocabulary alignment retired. They are kept
+  // deliberately: the tools stay callable over MCP for one release, and a turn
+  // REPLAYED FROM HISTORY carries whichever name was recorded at the time, so
+  // a stored transcript would otherwise render the raw tool id forever —
+  // outliving the alias window. Remove the MCP aliases with the legacy router;
+  // revisit these labels only once no stored transcript can still contain the
+  // old names. Mirrored in cli/commands/chat.py::_TOOL_LABELS, which a drift
+  // guard pins equal.
   fact_search: "Searched the knowledge graph",
-  fact_neighbors: "Walked related facts",
+  fact_neighbors: "Walked related nodes",
   fact_edges: "Listed relationships",
   fact_claims: "Read the evidence",
   // Track C7 (@delegation MVP) — the in-sandbox SDK tool
@@ -7275,6 +7444,25 @@ function _toolLabel(tool, args) {
   const words = bare.replace(/[_-]+/g, " ").trim();
   if (!words) return "tool";
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The approval still waiting on a human for the tool call keyed
+ *  `toolKey`, or null. Keyed the way tool rows are: the native runner puts
+ *  the call's id on the card as `tool_use_id`, the engine provider's
+ *  `request_id` IS the call id.
+ *
+ *  Exists because a card and its call arrive in EITHER order. When the
+ *  call's row is on screen first, `renderApprovalRequest` marks it; when the
+ *  card comes first — the native gate raises it while the SDK is still
+ *  handing the call out — the row does not exist yet, so the row has to ask
+ *  on its way in or it says "running…" for the whole wait (Devin review on
+ *  #2726). */
+function _pendingApprovalForTool(toolKey) {
+  if (!toolKey) return null;
+  for (const pending of pendingApprovalFrames.values()) {
+    if ((pending.tool_use_id || pending.request_id) === toolKey) return pending;
+  }
+  return null;
 }
 
 function renderApprovalRequest(frame) {
@@ -7357,7 +7545,13 @@ function renderApprovalRequest(frame) {
   // card for this call is already on screen it claims "running…" while the
   // tool is actually parked on this decision — say so. (Native-runner ids
   // are unrelated to tool ids; the lookup just misses there.)
-  const inflightCard = inFlightToolCalls.get(frame.request_id);
+  // Same key derivation as resolveApprovalCard: the engine provider's
+  // request_id IS the tool id, the native runner sends the tool id
+  // separately, and tool rows are keyed by the tool id. Looking this up by
+  // request_id alone left every native approval's row saying "running…" for
+  // the whole wait (Devin review on #2726).
+  const requestToolKey = frame.tool_use_id || frame.request_id;
+  const inflightCard = requestToolKey ? inFlightToolCalls.get(requestToolKey) : null;
   if (inflightCard) {
     const meta = inflightCard.querySelector(".cloud-chat-tool-meta");
     if (meta) meta.textContent = "waiting for approval";
@@ -7417,7 +7611,10 @@ function resolveApprovalCard(frame) {
   // Undo renderApprovalRequest's "waiting for approval" on the matching
   // tool card: the call either resumes (allow) or is about to land its
   // error result, which overwrites the meta anyway.
-  const inflightCard = frame.request_id ? inFlightToolCalls.get(frame.request_id) : null;
+  // The engine provider's request_id IS the tool id; the native runner
+  // sends the tool id separately (its `appr-…` ids name nothing on screen).
+  const toolKey = frame.tool_use_id || frame.request_id;
+  const inflightCard = toolKey ? inFlightToolCalls.get(toolKey) : null;
   if (inflightCard) {
     const meta = inflightCard.querySelector(".cloud-chat-tool-meta");
     if (meta) meta.textContent = "running…";
@@ -7486,7 +7683,7 @@ function renderQuestionRequest(frame) {
   head.appendChild(icon);
   const name = document.createElement("span");
   name.className = "cloud-chat-tool-name";
-  name.textContent = questions.length > 1 ? "Agnes has some questions" : "Agnes has a question";
+  name.textContent = questions.length > 1 ? `${_brandName()} has some questions` : `${_brandName()} has a question`;
   head.appendChild(name);
   wrap.appendChild(head);
 
@@ -7857,7 +8054,7 @@ function _buildToolCard({ tool, args, status, state, result, isError, approval }
   // SAME preview builder the live path uses in renderToolCallEnd, so a table
   // is a table and an MCP envelope is unwrapped on both paths — the card is
   // one component with one body, not two that resemble each other. `tool`
-  // is passed through so a replayed `fact_claims` card gets the SAME
+  // is passed through so a replayed `graph_claims` card gets the SAME
   // bespoke quote/document preview a live one does (see
   // _renderFactClaimsPreview) instead of a generic JSON dump.
   if (status !== "running" && result !== undefined) {
@@ -8091,6 +8288,12 @@ function renderToolCallStart(frame) {
   wrap.dataset.startedAt = String(performance.now());
   _appendToolCard(wrap);
   inFlightToolCalls.set(_toolCallId(frame), wrap);
+  // Its approval card may already be up (card-first order): say so now,
+  // since that card's own lookup ran before this row existed.
+  if (_pendingApprovalForTool(_toolCallId(frame))) {
+    const meta = wrap.querySelector(".cloud-chat-tool-meta");
+    if (meta) meta.textContent = "waiting for approval";
+  }
   _currentTurnToolCards.push(wrap);
   maybeScrollToBottom();
   // A running tool proves a running turn — belt and braces for a reattach
@@ -8157,12 +8360,12 @@ function renderToolCallEnd(frame) {
   // `wrap.dataset.tool` (not `frame.tool`, which for a tool_result frame is
   // often the CALL ID, not the name — see the tool_result case's own
   // comment) is the reliable tool name: `_buildToolCard` stamped it at
-  // tool_call time. Facts-graph evidence (fact_claims only — search/
+  // tool_call time. Facts-graph evidence (graph_claims only — search/
   // neighbors carry no document identifiers) is recorded here too, once per
   // result, for the end-of-turn scope-line footer (see
   // _recordFactClaimsEvidence / finalizeAssistantMessage).
   const toolName = wrap.dataset.tool;
-  if (_bareToolName(toolName) === "fact_claims") {
+  if (_isClaimsTool(toolName)) {
     _recordFactClaimsEvidence(_asToolResultObject(result));
   }
   const body = _renderToolResultPreview(result, toolName, isError);
@@ -8337,9 +8540,9 @@ function _asToolResultObject(result) {
   return _unwrapMcpEnvelope(result);
 }
 
-/** Fact-graph evidence gathered from `fact_claims` tool results during the
+/** Node-graph evidence gathered from `graph_claims` tool results during the
  *  turn in progress — the ONLY fact tool whose response names documents
- *  (`fact_search`/`fact_neighbors` don't carry document identifiers, so
+ *  (`graph_search`/`graph_neighbors` don't carry document identifiers, so
  *  they contribute nothing here). Read once at the end of the turn by
  *  `renderFactsScopeLine` and reset there — see its docstring for the full
  *  mechanism and its honesty note. */
@@ -8359,7 +8562,7 @@ function _recordFactClaimsEvidence(result) {
   }
 }
 
-/** The `fact_claims` tool result's bespoke preview (design doc §13.2
+/** The `graph_claims` tool result's bespoke preview (design doc §13.2
  *  "Chat"): each claim's verbatim quote + evidencing document name, with an
  *  "Open in source" link only when `document.source_url` is present. Falls
  *  back to `null` (letting the generic renderer take over) for anything
@@ -8457,17 +8660,17 @@ const _CONSOLE_TABLE_RE = /[\u2500-\u257F]/;
  *  Returns a DOM element ready to append, or null if the result is
  *  empty.
  *
- *  `toolName` (optional) routes ONE tool — `fact_claims` — through a
+ *  `toolName` (optional) routes ONE tool — `graph_claims` — through a
  *  bespoke preview instead of this generic ladder (design doc §13.2
  *  "Chat"): the endpoint that carries quotes/documents reads far better as
- *  a quote list than as a JSON dump or an accidental table. `fact_search`/
- *  `fact_neighbors` are left on the generic path — their JSON already reads
+ *  a quote list than as a JSON dump or an accidental table. `graph_search`/
+ *  `graph_neighbors` are left on the generic path — their JSON already reads
  *  fine here, and they get their human head from `_TOOL_LABELS` alone.
  */
 function _renderToolResultPreview(result, toolName, isError) {
   if (result == null || result === "") return null;
 
-  if (_bareToolName(toolName) === "fact_claims") {
+  if (_isClaimsTool(toolName)) {
     const preview = _renderFactClaimsPreview(_asToolResultObject(result));
     if (preview) return preview;
     // Unexpected shape (e.g. an error payload) — fall through to the
@@ -8852,6 +9055,21 @@ function _definitionLookupLabel(toolName) {
   return _DEFINITION_LOOKUP_TOOLS[_bareToolName(toolName)] || null;
 }
 
+/** True for the evidence-reading tool under EITHER spelling.
+ *
+ *  `fact_claims` is the name the 2026-09-22 vocabulary alignment retired. It
+ *  stays callable over MCP for one release, so a long-lived agent sandbox — or
+ *  any turn replayed from history — can still produce a claims payload. Both
+ *  the evidence tally and the bespoke quote preview key off this one predicate
+ *  so a legacy call cannot be handled by one and missed by the other, which
+ *  would show the card as generic JSON and drop its documents from the turn's
+ *  provenance scope line.
+ */
+function _isClaimsTool(toolName) {
+  const bare = _bareToolName(toolName);
+  return bare === "graph_claims" || bare === "fact_claims";
+}
+
 function _bareToolName(toolName) {
   if (!toolName) return "";
   return toolName.includes("__") ? toolName.slice(toolName.lastIndexOf("__") + 2) : toolName;
@@ -8923,6 +9141,9 @@ let previewSlug = null;
 /** Lazily build the split-pane DOM the first time a preview directive
  *  arrives. Idempotent — a second call just returns the existing pane. */
 function _ensurePreviewPane() {
+  // One right-hand pane at a time: the deck preview island yields to an app
+  // preview, on every activation — a reused pane included.
+  document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
   if (previewPaneEl) return previewPaneEl;
   const shell = document.querySelector(".cloud-chat-shell");
   if (!shell) return null;
@@ -8971,7 +9192,12 @@ function _ensurePreviewPane() {
   return pane;
 }
 
-function _teardownPreviewPane() {
+/** The deck preview island shares the app pane's grid track. */
+function _deckPaneOpen() {
+  return !!document.querySelector('[data-agnes-island="deck-preview"]:not([hidden])');
+}
+
+function _teardownPreviewPane({ keepGrid = false } = {}) {
   if (previewIframeEl) {
     // Drop the iframe's document so the app's JS stops running once the
     // pane is gone rather than lingering as a detached background tab.
@@ -8979,11 +9205,18 @@ function _teardownPreviewPane() {
   }
   if (previewPaneEl) previewPaneEl.remove();
   const shell = document.querySelector(".cloud-chat-shell");
-  if (shell) shell.classList.remove("has-preview-pane");
+  // Keep the track while the deck pane holds it, or it collapses under the deck.
+  if (shell && !keepGrid && !_deckPaneOpen()) shell.classList.remove("has-preview-pane");
   previewPaneEl = null;
   previewIframeEl = null;
   previewSlug = null;
 }
+
+document.addEventListener("chat:side-panel-open", (e) => {
+  // The deck is taking the track but has not unhidden its mount yet: keep the
+  // class, or the track collapses for a frame until the island re-adds it.
+  if (e.detail === "deck-preview" && previewPaneEl) _teardownPreviewPane({ keepGrid: true });
+});
 
 /** Install the preview cookie on the (same-site) app origin by hitting the
  *  preview-grant endpoint same-origin — the browser is already the chat user,
@@ -9068,6 +9301,8 @@ async function renderDataAppPreview(directive) {
   // The cookie MUST land on the app origin before the iframe's first request,
   // so the proxy's preview-token branch authorizes it.
   await _installPreviewCookie(directive.slug);
+  // A deck (or a close directive) may have taken the slot while this waited.
+  if (previewPaneEl !== pane) return;
   if (placeholder) placeholder.hidden = true;
   if (iframe) {
     iframe.hidden = false;
@@ -9087,6 +9322,8 @@ function refreshDataAppPreview(directive) {
 }
 
 function closeDataAppPreview(directive) {
+  // Nothing to close: the pane is already gone (a deck may hold the slot now).
+  if (!previewPaneEl) return;
   if (previewSlug && directive.slug && previewSlug !== directive.slug) return;
   _teardownPreviewPane();
 }
@@ -9277,6 +9514,14 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
     return;
   } else if (currentChatId) {
     await openSession(currentChatId);
+  } else if (_pendingUploadChatId) {
+    // An upload's own `_ensureUploadChatId` (TEAG-212) is already creating a
+    // chat for this landing — pressing Send in that same window must join
+    // THAT creation, not start an independent one: two concurrent `newChat`
+    // calls each open their own session, and whichever opens last becomes
+    // `currentChatId` while the upload stays scoped to the one it created
+    // itself (#2869, round 5).
+    await _pendingUploadChatId;
   } else {
     // The agent the empty state was showing when the reader hit send. This is
     // the ONLY place a picked agent becomes a session — see the switcher's
@@ -9808,6 +10053,7 @@ async function startNewChatFromGesture() {
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
     currentChatId = null;
+    ChatAttachments.setChatId(currentChatId);
     window.agnesSessionStatus?.setCurrent(null);
     // "New chat" is an explicit ask for the default agent, so a pick from the
     // previous landing must not survive the failed create either.
@@ -10471,6 +10717,18 @@ const ChatAttachments = (() => {
   let _items = [];
   /** True while this conversation is co-driven — see setCoDrive(). */
   let _coDrive = false;
+  /** The chat this upload belongs to (TEAG-212) — see setChatId(). Uploads
+   *  land in one flat per-user workspace directory, but delivery is scoped
+   *  per chat server-side; without this every paste/drop would be sent with
+   *  no owning chat at all. */
+  let _chatId = null;
+  /** How `_upload` gets a chat_id when none exists yet (fresh landing page,
+   *  TEAG-212) — an injected hook rather than a direct call to the page's
+   *  `newChat`, so this module stays the same self-contained thing the node
+   *  harness runs standalone (see setChatIdResolver()). Defaults to the old
+   *  behavior (just `_chatId`, however it currently stands) until the page
+   *  wires the real one in. */
+  let _resolveChatId = async () => _chatId;
   /** Monotonic id + name disambiguator; never reset, so two screenshots
    *  pasted inside the same second cannot collide on a filename. */
   let _seq = 0;
@@ -10654,11 +10912,22 @@ const ChatAttachments = (() => {
 
   async function _upload(item) {
     try {
+      // A paste/drop can land before any session exists (fresh landing
+      // page) — create one now rather than post with an empty chat_id the
+      // real session, created only on send, could never match. Resolved
+      // through the injected hook rather than a direct global reference —
+      // see `setChatIdResolver` — so this module stays self-contained the
+      // way `setChatId`/`setCoDrive` already keep it.
+      const chatId = await _resolveChatId();
       const fd = new FormData();
       // The third argument is what the server sees as the filename — this is
       // where the sanitized name (not the OS's) is bound to the upload.
       fd.append("file", item.file, item.uploadName);
       fd.append("kind", item.kind);
+      // `chat_id` is required server-side (TEAG-212 scopes every upload to
+      // one chat) — `_resolveChatId` above already creates one when none
+      // exists yet, so this is never actually empty in practice.
+      fd.append("chat_id", chatId || "");
       const res = await fetch("/api/chat/uploads", {
         method: "POST",
         body: fd,
@@ -10727,6 +10996,46 @@ const ChatAttachments = (() => {
     };
     item.promise = _upload(item);
     _items.push(item);
+    _render();
+    return true;
+  }
+
+  /** Register a chip for a file the CALLER already uploaded — the "+" menu's
+   *  Data/Image/Document dialogs build their own FormData (extra fields the
+   *  paste path never sends: table registration, a picker-derived kind) and
+   *  POST it themselves, so this is the strip-side half of ``add()`` without
+   *  the fetch. Before this the dialogs showed only a toast on success: no
+   *  chip, nothing in the outgoing message's attachments — the upload had
+   *  genuinely happened (the agent could find it by listing ``uploads/``
+   *  itself) but nothing in the conversation ever said so (TEAG-211).
+   *
+   *  ``deliveryWarning`` is passed through so the same note renders under the
+   *  chip as for a paste, but ``warningShown`` starts true: the dialog's own
+   *  success handler already toasted it once, and ``settle()``'s "late
+   *  warning" catch-up must not repeat that.
+   *
+   *  Returns false (with the same toast ``add()`` shows) when the strip is
+   *  already full — the file is on the server either way, only the chip is
+   *  refused. */
+  function addUploaded({ uploadName, path, kind, deliveryWarning = null }) {
+    if (_items.length >= MAX_ITEMS) {
+      showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
+      return false;
+    }
+    _seq += 1;
+    _items.push({
+      id: `att-${_seq}`,
+      file: null,
+      uploadName,
+      kind,
+      status: "ready",
+      path,
+      error: null,
+      deliveryWarning,
+      warningShown: true,
+      previewUrl: null,
+      promise: null,
+    });
     _render();
     return true;
   }
@@ -11015,6 +11324,75 @@ const ChatAttachments = (() => {
     _coDrive = !!on;
   }
 
+  /** Told which chat this composer belongs to (TEAG-212), so a
+   *  paste/drop upload records the chat that should be allowed to see it.
+   *
+   *  A REAL switch (a live chat, non-null, changing to a DIFFERENT non-null
+   *  one — never the first-ever assignment when `_chatId` was null, which
+   *  is `_ensureUploadChatId` creating THIS chat out of the very upload
+   *  already sitting in `_items`) drops whatever is parked in the shared
+   *  composer strip: each item was scoped, server-side, to the chat_id it
+   *  uploaded under, but the strip itself carries no such tag, so a chip
+   *  parked in chat A and still visible after switching to B sent B a path
+   *  its sandbox — scoped only to A — can never open (#2869, round 2).
+   */
+  function setChatId(id) {
+    const next = id || null;
+    // Leaving a real chat — for another one, or for none at all (a delete,
+    // a failed creation) — must drop the strip either way: the composer is
+    // shared, and a later chat starting from `null` must not inherit chips
+    // scoped to the conversation just left (#2869, round 4). Only the very
+    // first assignment (`_chatId` still null, e.g. an upload that creates
+    // its own session) is exempt, so that upload's own chips survive it.
+    if (_chatId && next !== _chatId && _items.length) {
+      _items = [];
+      _render();
+      showToast("Attachments from the previous conversation were left behind.", "warn");
+    }
+    _chatId = next;
+  }
+
+  /** The chat the strip currently believes it belongs to (TEAG-212) — lets a
+   *  caller with an in-flight async request (the picker's attach) tell a
+   *  stale completion from a current one before inserting a chip. */
+  function getChatId() {
+    return _chatId;
+  }
+
+  /** Told how to get (creating one if needed) a chat_id when none exists yet
+   *  (TEAG-212) — the page wires this to its own session-creation flow once,
+   *  at boot; see `_resolveChatId`'s own comment for why this is a hook
+   *  rather than a direct reference. */
+  function setChatIdResolver(fn) {
+    if (typeof fn === "function") _resolveChatId = fn;
+  }
+
+  /** Refuse — with the SAME toast paste/drop show — and return true when this
+   *  conversation cannot take an attachment at all. The "+" menu dialogs call
+   *  this before uploading: without it a co-drive upload still succeeded
+   *  server-side (the file lands in the personal workspace, which the
+   *  co-session's ephemeral sandbox never mounts), and the outgoing message
+   *  then told the agent to read ``uploads/<name>`` from a sandbox that could
+   *  never reach it. */
+  function refuseIfCoDrive() {
+    return _refusedForCoDrive();
+  }
+
+  /** Refuse — with the SAME toast ``add()`` shows — and return true when the
+   *  strip is already at ``MAX_ITEMS``. The "+" menu dialogs call this BEFORE
+   *  uploading: ``addUploaded()`` already declines a chip past the cap, but
+   *  by the time a dialog calls it the file has already been POSTed and
+   *  saved server-side, and the dialog has already closed on the "success"
+   *  toast — so the sender is told it worked while the next message quietly
+   *  omits that file. Checking capacity first turns that into "can't add
+   *  more" up front, before any request is made, matching what happens when
+   *  the strip is already full for a paste or a drop. */
+  function refuseIfFull() {
+    if (_items.length < MAX_ITEMS) return false;
+    showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
+    return true;
+  }
+
   /** The filename a §6 DIALOG upload should bind, sanitized the same way a
    *  pasted one is.
    *
@@ -11035,11 +11413,17 @@ const ChatAttachments = (() => {
 
   return {
     add,
+    addUploaded,
     count,
     take,
     restore,
     settle,
     setCoDrive,
+    setChatId,
+    getChatId,
+    setChatIdResolver,
+    refuseIfCoDrive,
+    refuseIfFull,
     composeText,
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
@@ -11050,6 +11434,10 @@ const ChatAttachments = (() => {
   },
   };
 })();
+
+// A paste/drop upload before any session exists gets one now (TEAG-212) —
+// see `_ensureUploadChatId` and `_resolveChatId`'s own comments.
+ChatAttachments.setChatIdResolver(_ensureUploadChatId);
 
 // Gap C (TEAG-126): a 401 mid-submit stashed the draft's already-uploaded
 // attachments with the text; the files still sit in the workspace, only the
@@ -11390,15 +11778,32 @@ if (_recoveredDraftAttachments.length) {
   if (dataSubmitBtn) {
     dataSubmitBtn.addEventListener("click", async () => {
       if (!_dataFile) return;
+      // A co-drive sandbox never mounts the personal workspace this endpoint
+      // writes to — the same refusal the paste/drop path already shows.
+      if (ChatAttachments.refuseIfCoDrive()) return;
+      // Checked BEFORE uploading, not just at addUploaded() time: past this
+      // point the file is already saved server-side and the dialog closes on
+      // its own success toast, so a cap hit after the fact reads as "it
+      // worked" while the chip silently never lands.
+      if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(dataErrorEl);
       setSubmitBusy(dataSubmitBtn, true, "Uploading…");
 
       try {
+        // May run before any session exists (fresh landing page) — create
+        // one now so the upload's chat_id matches the one the user actually
+        // ends up in, rather than an empty id the real session (created on
+        // send) could never match (TEAG-212, #2869).
+        const chatId = await _ensureUploadChatId();
+        const uploadName = ChatAttachments.uploadName(_dataFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _dataFile, ChatAttachments.uploadName(_dataFile));
+        fd.append("file", _dataFile, uploadName);
         fd.append("kind", "data");
+        // `chat_id` is required server-side (TEAG-212) — `_ensureUploadChatId`
+        // above already creates one when none exists yet.
+        fd.append("chat_id", chatId || "");
         if (dataRegisterCb && dataRegisterCb.checked) {
           fd.append("register_as_table", "true");
           const tname = (dataTableNameIn && dataTableNameIn.value.trim()) || "";
@@ -11420,6 +11825,15 @@ if (_recoveredDraftAttachments.length) {
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
+          // Without this the upload succeeded but the conversation never
+          // learned about it: no chip, no attachment on the next message —
+          // just a toast that flashed and disappeared (TEAG-211).
+          ChatAttachments.addUploaded({
+            uploadName,
+            path: data.workspace_path || `uploads/${uploadName}`,
+            kind: "data",
+            deliveryWarning: data.delivery_warning || null,
+          });
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {
@@ -11695,16 +12109,33 @@ if (_recoveredDraftAttachments.length) {
   if (mediaSubmitBtn) {
     mediaSubmitBtn.addEventListener("click", async () => {
       if (!_mediaFile) return;
+      // A co-drive sandbox never mounts the personal workspace this endpoint
+      // writes to — the same refusal the paste/drop path already shows.
+      if (ChatAttachments.refuseIfCoDrive()) return;
+      // Checked BEFORE uploading, not just at addUploaded() time: past this
+      // point the file is already saved server-side and the dialog closes on
+      // its own success toast, so a cap hit after the fact reads as "it
+      // worked" while the chip silently never lands.
+      if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(mediaErrorEl);
       setSubmitBusy(mediaSubmitBtn, true, "Uploading…");
 
       try {
+        // May run before any session exists (fresh landing page) — create
+        // one now so the upload's chat_id matches the one the user actually
+        // ends up in, rather than an empty id the real session (created on
+        // send) could never match (TEAG-212, #2869).
+        const chatId = await _ensureUploadChatId();
         const kind = _mediaKind(_mediaFile);
+        const uploadName = ChatAttachments.uploadName(_mediaFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _mediaFile, ChatAttachments.uploadName(_mediaFile));
+        fd.append("file", _mediaFile, uploadName);
         fd.append("kind", kind);
+        // `chat_id` is required server-side (TEAG-212) — `_ensureUploadChatId`
+        // above already creates one when none exists yet.
+        fd.append("chat_id", chatId || "");
 
         const res = await fetch("/api/chat/uploads", {
           method: "POST", body: fd, credentials: "same-origin",
@@ -11721,6 +12152,15 @@ if (_recoveredDraftAttachments.length) {
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
+          // Without this the upload succeeded but the conversation never
+          // learned about it: no chip, no attachment on the next message —
+          // just a toast that flashed and disappeared (TEAG-211).
+          ChatAttachments.addUploaded({
+            uploadName,
+            path: data.workspace_path || `uploads/${uploadName}`,
+            kind,
+            deliveryWarning: data.delivery_warning || null,
+          });
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {
@@ -11742,6 +12182,207 @@ if (_recoveredDraftAttachments.length) {
     });
   }
 
+  // ── Dialog 4: Attach an existing upload from another chat (TEAG-212) ──────
+  //
+  // An upload is scoped to the chat it landed in (server-side, TEAG-212);
+  // this dialog is the explicit, user-driven way to widen that — never
+  // automatic. GET /api/chat/uploads lists the caller's OWN uploads across
+  // their OWN chats (never another user's); POST .../attach widens the
+  // chosen upload's visibility to include the current chat. No file is
+  // re-uploaded: attaching drops a ready chip straight in, referencing the
+  // same on-disk file the original upload already put in the workspace.
+
+  const EXISTING_OVERLAY   = "chat-upload-existing-overlay";
+  wireCloseButtons(EXISTING_OVERLAY);
+
+  const existingStatusEl = $("chat-existing-status");
+  const existingEmptyEl  = $("chat-existing-empty");
+  const existingListEl   = $("chat-existing-list");
+  const existingErrorEl  = $("chat-existing-error");
+
+  function _fmtWhen(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  }
+
+  /** One row: filename, which chat it came from, when, and a button to use
+   *  it here. Built with createElement/textContent throughout — filenames
+   *  and chat ids are caller-controlled but still untrusted-by-origin data
+   *  reaching the DOM. */
+  function _renderExistingRow(upload) {
+    const li = document.createElement("li");
+    li.className = "cloud-chat-existing-upload-row";
+
+    const info = document.createElement("span");
+    info.className = "cloud-chat-existing-upload-info";
+
+    const name = document.createElement("span");
+    name.className = "cloud-chat-existing-upload-name";
+    name.textContent = upload.filename;
+    info.appendChild(name);
+
+    const meta = document.createElement("span");
+    meta.className = "cloud-chat-existing-upload-meta";
+    const already = (upload.visible_chat_ids || []).includes(currentChatId);
+    const when = _fmtWhen(upload.created_at);
+    // The sidebar cache is the only client-side source for a chat's title —
+    // best-effort: an archived or not-yet-loaded origin chat falls back to
+    // the generic label rather than an empty one (#2869:
+    // the row named its origin only as "another conversation", never which).
+    const origin = _sessionsCache.find((s) => s.id === upload.owner_chat_id);
+    const originLabel = origin && origin.title ? `"${origin.title}"` : "another conversation";
+    meta.textContent = already
+      ? "Already available in this conversation"
+      : `From ${originLabel}${when ? " · " + when : ""}`;
+    info.appendChild(meta);
+
+    li.appendChild(info);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-secondary cloud-chat-existing-upload-use";
+    if (already) {
+      btn.textContent = "Already here";
+      btn.disabled = true;
+    } else {
+      btn.textContent = "Use here";
+      btn.addEventListener("click", () => _attachExisting(upload, btn));
+    }
+    li.appendChild(btn);
+
+    return li;
+  }
+
+  async function _attachExisting(upload, btn) {
+    // Checked BEFORE attaching, same as the other three upload paths: past
+    // this point the file's visibility already widened server-side and the
+    // dialog closes on its own success toast, so a cap hit after the fact
+    // would read as "it worked" while `restore()` — built for putting an
+    // already-capped batch BACK after a failed send, not for adding a new
+    // item — silently grew the strip past MAX_ITEMS (#2869).
+    // A co-drive sandbox never mounts the personal workspace this endpoint
+    // widens visibility into — the same refusal the paste/drop/dialog paths
+    // already show (#2869, round 6).
+    if (ChatAttachments.refuseIfCoDrive()) return;
+    if (ChatAttachments.refuseIfFull()) return;
+    clearDialogError(existingErrorEl);
+    btn.disabled = true;
+    const originalLabel = btn.textContent;
+    btn.textContent = "Attaching…";
+    try {
+      // May run on the fresh landing page, before any session exists — the
+      // attach endpoint 404s on a null chat_id, so create one first (same
+      // gate as the three upload paths above, TEAG-212).
+      const chatId = await _ensureUploadChatId();
+      const res = await fetch(`/api/chat/uploads/${encodeURIComponent(upload.id)}/attach`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ chat_id: chatId }),
+      });
+      if (!res.ok) {
+        const msg = await requestErrorCopy(res, "Could not attach that file.");
+        showDialogError(existingErrorEl, msg, await _responseTone(res));
+        btn.disabled = false;
+        btn.textContent = originalLabel;
+        return;
+      }
+      const data = await res.json();
+      // The reader may have switched chats while this request was in
+      // flight — the server already widened visibility onto the chat
+      // CAPTURED above, not whatever chat is open now, so inserting a chip
+      // here would name a file the now-current chat's sandbox was never
+      // granted (#2869, round 6). The file is still
+      // attached where it was asked to be; the reader can attach it again
+      // from the picker if that's the conversation they meant.
+      if (ChatAttachments.getChatId() !== chatId) {
+        showToast(`${data.filename} was attached to the other conversation, not this one.`, "warn");
+        closeOverlay(EXISTING_OVERLAY);
+        return;
+      }
+      // A reused file rides neither an engine turn nor a fresh-sandbox
+      // tarball build — both only ever run for a NEW upload — so one too
+      // big for the per-turn cap has no delivery channel into an
+      // already-running engine sandbox at all (#2869, round 6). Toasted
+      // now, same as a fresh oversized upload's dialog success, since
+      // `warningShown` below starts true.
+      if (data.delivery_warning) {
+        showToast(data.delivery_warning, "warn", { durationMs: 9000 });
+      }
+      // Re-checked here, not just at the top: the first check only refuses
+      // a click that was already over the cap — it cannot see a SECOND
+      // row's attach that started concurrently and is only now resolving
+      // (each row has its own button, so both requests can be in flight at
+      // once). The file is already attached server-side either way; this
+      // only decides whether the strip also gets a chip for it now, same
+      // as a paste/drop landing on an already-full strip (#2869, round 7).
+      //
+      // Left OPEN, not closed, and the button left USABLE, not "Already
+      // here" — a closed dialog with a disabled row was a dead end: the
+      // next open renders this row from a fresh list where the server
+      // already reports it visible here, so the row shows "Already here"
+      // and refuses the very retry that would have added the chip once
+      // there was room (round 8). `attach` is idempotent (re-widening an
+      // already-widened set is a no-op), so clicking the SAME button again
+      // after freeing a slot repeats this whole call and succeeds.
+      if (ChatAttachments.refuseIfFull()) {
+        btn.disabled = false;
+        btn.textContent = originalLabel;
+        return;
+      }
+      // Drop it straight in as a ready chip — the file is already on disk
+      // (the flat per-user uploads directory), so there is nothing to
+      // upload; only the visibility just changed server-side.
+      ChatAttachments.restore([
+        {
+          id: `att-existing-${data.id}`,
+          uploadName: data.filename,
+          path: `uploads/${data.filename}`,
+          kind: ChatAttachments._pure.kindFor(data.filename, ""),
+          status: "ready",
+          promise: null,
+          previewUrl: null,
+          error: null,
+          deliveryWarning: data.delivery_warning || null,
+          warningShown: true,
+        },
+      ]);
+      showToast(`${data.filename} is ready to use in this conversation.`, "ok");
+      closeOverlay(EXISTING_OVERLAY);
+    } catch (err) {
+      showDialogError(existingErrorEl, "Could not attach that file: " + String(err));
+      btn.disabled = false;
+      btn.textContent = originalLabel;
+    }
+  }
+
+  async function _loadExistingUploads() {
+    clearDialogError(existingErrorEl);
+    existingListEl.replaceChildren();
+    existingEmptyEl.hidden = true;
+    existingStatusEl.hidden = false;
+    try {
+      const res = await fetch("/api/chat/uploads", { credentials: "same-origin" });
+      if (!res.ok) {
+        const msg = await requestErrorCopy(res, "Could not load your previous uploads.");
+        showDialogError(existingErrorEl, msg, await _responseTone(res));
+        return;
+      }
+      const uploads = await res.json();
+      if (!Array.isArray(uploads) || uploads.length === 0) {
+        existingEmptyEl.hidden = false;
+        return;
+      }
+      existingListEl.replaceChildren(...uploads.map(_renderExistingRow));
+    } catch (err) {
+      showDialogError(existingErrorEl, "Could not load your previous uploads: " + String(err));
+    } finally {
+      existingStatusEl.hidden = true;
+    }
+  }
+
   // ── Wire menu items → dialogs ─────────────────────────────────────────────
 
   if (plusMenu) {
@@ -11758,6 +12399,9 @@ if (_recoveredDraftAttachments.length) {
         } else if (action === "media") {
           resetMediaDialog();
           openOverlay(MEDIA_OVERLAY);
+        } else if (action === "existing") {
+          openOverlay(EXISTING_OVERLAY);
+          _loadExistingUploads();
         }
       };
       item.addEventListener("click", handler);
@@ -11772,10 +12416,117 @@ if (_recoveredDraftAttachments.length) {
   // header "Files" button opens an overlay listing the session's files
   // (GET .../files), each row with a preview action (GET .../files/preview,
   // rendered by the shared modal in static/js/file_preview.js), a download
-  // link (GET .../files/download — served attachment+nosniff) and a
-  // save-to-Library action (POST .../files/save-artefact). Rows are built
-  // with createElement + textContent — file names/paths are agent-chosen
+  // link (GET .../files/download — served attachment+nosniff), a
+  // save-to-Library action (POST .../files/save-artefact) and — for
+  // .html/.htm/.md/.markdown files — a Publish action (POST
+  // .../files/publish, plan Task 11 / spec §19). Rows are built with
+  // createElement + textContent — file names/paths are agent-chosen
   // strings, never innerHTML.
+
+  const PUBLISHABLE_FILE_EXTS = ["html", "htm", "md", "markdown"];
+  function _fileExt(name) {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  }
+
+  /** A small, dynamically-built form (title / visibility / design system) —
+   *  the "Publish" action's own dialog, built the same way modal.js builds
+   *  confirm/alert/prompt (same `.modal-backdrop`/`.modal-card`/
+   *  `.modal-actions` global classes) since this repo's design-system
+   *  contract keeps page CSS out of chat.js and there is no chat template
+   *  this task owns to carry static dialog markup instead.
+   *  Resolves `{title, visibility, design_system}` or `null` on cancel. */
+  function openPublishDialog(defaultTitle) {
+    return new Promise((resolve) => {
+      const backdrop = document.createElement("div");
+      backdrop.className = "modal-backdrop is-open";
+      backdrop.setAttribute("role", "dialog");
+      backdrop.setAttribute("aria-modal", "true");
+      backdrop.dataset.noEscClose = "1"; // this dialog owns its own Escape handling below
+
+      const card = document.createElement("div");
+      card.className = "modal-card";
+      card.innerHTML =
+        '<h3>Publish</h3>' +
+        '<p class="sub">Creates an Artifact at a stable link.</p>' +
+        '<label for="pub-dlg-title">Title</label>' +
+        '<input type="text" id="pub-dlg-title" placeholder="Derived from the content when left blank">' +
+        '<label for="pub-dlg-visibility">Visibility</label>' +
+        '<select id="pub-dlg-visibility">' +
+        '<option value="">Instance default</option>' +
+        '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
+        '<option value="public">Public — anyone with the link</option>' +
+        '</select>' +
+        '<label for="pub-dlg-design-system">Design system</label>' +
+        '<select id="pub-dlg-design-system"><option value="">None</option></select>';
+      backdrop.appendChild(card);
+
+      const titleInput = card.querySelector("#pub-dlg-title");
+      const visSelect = card.querySelector("#pub-dlg-visibility");
+      const dsSelect = card.querySelector("#pub-dlg-design-system");
+      titleInput.value = defaultTitle || "";
+
+      // Best-effort: an unreachable/disabled catalogue just leaves "None".
+      fetch("/api/design-systems", { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : { data: [] }))
+        .then((body) => {
+          (body.data || []).forEach((d) => {
+            // `design_system` is provenance and must pin a VERSION:
+            // `ArtifactsService._require_design_system` only accepts
+            // `<ref>@<number>`, so a bare slug 422s. A system with no
+            // version yet has nothing to render against, so it is not
+            // offered at all.
+            if (!d.head_version) return;
+            const opt = document.createElement("option");
+            opt.value = `${d.id}@${d.head_version}`;
+            opt.textContent = `${d.name} (${d.slug}) \u00b7 v${d.head_version}`;
+            dsSelect.appendChild(opt);
+          });
+        })
+        .catch(() => {});
+
+      const actions = document.createElement("div");
+      actions.className = "modal-actions";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-secondary";
+      cancelBtn.textContent = "Cancel";
+      const okBtn = document.createElement("button");
+      okBtn.type = "button";
+      okBtn.className = "btn btn-primary";
+      okBtn.textContent = "Publish";
+      actions.appendChild(cancelBtn);
+      actions.appendChild(okBtn);
+      card.appendChild(actions);
+
+      let done = false;
+      function settle(value) {
+        if (done) return;
+        done = true;
+        document.removeEventListener("keydown", onKey, true);
+        backdrop.remove();
+        resolve(value);
+      }
+      function onKey(e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); settle(null); }
+        else if (e.key === "Enter" && e.target !== dsSelect && e.target !== visSelect) {
+          e.preventDefault();
+          settle({ title: titleInput.value.trim() || null, visibility: visSelect.value || null, design_system: dsSelect.value || null });
+        }
+      }
+      backdrop.addEventListener("click", (e) => { if (e.target === backdrop) settle(null); });
+      cancelBtn.addEventListener("click", () => settle(null));
+      okBtn.addEventListener("click", () => settle({
+        title: titleInput.value.trim() || null,
+        visibility: visSelect.value || null,
+        design_system: dsSelect.value || null,
+      }));
+      document.addEventListener("keydown", onKey, true);
+
+      document.body.appendChild(backdrop);
+      titleInput.focus();
+    });
+  }
 
   const filesListEl = $("chat-files-list");
   const filesStatusEl = $("chat-files-status");
@@ -11791,11 +12542,26 @@ if (_recoveredDraftAttachments.length) {
     filesStatusEl.hidden = !msg;
   }
 
+  // Deck preview widget island (ADR-FE-7). Decks go to the React pane when
+  // it is on the page and mounted; otherwise to the text modal as before.
+  const DECK_ISLAND = '[data-agnes-island="deck-preview"][data-ready]';
+  function isDeck(f) {
+    return /\.pptx$/i.test(f.name || f.path || "");
+  }
+  function openDeckPreview(chatId, f, auto) {
+    if (!isDeck(f) || !document.querySelector(DECK_ISLAND)) return false;
+    document.dispatchEvent(new CustomEvent("agnes:deck-preview-open", {
+      detail: { chatId: chatId, path: f.path, name: f.name, auto: !!auto },
+    }));
+    return true;
+  }
+
   // Opens the shared preview modal on one session file. Defined here rather
   // than inline so the row's two entry points (the eye button, the name)
   // cannot drift apart. No-ops when file_preview.js has not loaded — the
   // download and save actions still work, which is the pre-preview behaviour.
   function openPreview(chatId, f) {
+    if (openDeckPreview(chatId, f, false)) return;
     if (typeof window.openFilePreview !== "function") return;
     window.openFilePreview({
       previewUrl:
@@ -11950,6 +12716,64 @@ if (_recoveredDraftAttachments.length) {
     actions.appendChild(preview);
     actions.appendChild(dl);
     actions.appendChild(save);
+
+    // Publish — only for the extensions an Artifact accepts (spec §9,
+    // §19). A stable button (never replaced on success, unlike Save above):
+    // publishing again creates a NEW Artifact rather than updating one,
+    // so there is no single "open it" state to collapse into.
+    if (PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name))) {
+      const ICON_PUBLISH =
+        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M8 1.5v8.5"/><path d="M4.5 5 8 1.5 11.5 5"/>' +
+        '<path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>';
+      const publish = document.createElement("button");
+      publish.type = "button";
+      publish.className = "cloud-chat-files-btn";
+      publish.innerHTML = ICON_PUBLISH;
+      publish.setAttribute("data-tip", "Publish — a stable link anyone with access can open");
+      publish.setAttribute("aria-label", "Publish " + f.name);
+      publish.addEventListener("click", async () => {
+        const opts = await openPublishDialog(f.name.replace(/\.[^.]+$/, ""));
+        if (!opts) return;
+        publish.disabled = true;
+        clearDialogError(filesErrorEl);
+        try {
+          const res = await fetch(
+            "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/publish",
+            {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ path: f.path, ...opts }),
+            }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const link = data.url || "";
+            showToast(link ? "Published — " + link : "Published to your Artifacts", "ok", { durationMs: 8000 });
+            if (link && navigator.clipboard) {
+              try { await navigator.clipboard.writeText(link); } catch (_) { /* clipboard denied — toast still has it */ }
+            }
+          } else {
+            let msg = "Could not publish.";
+            try {
+              const j = await res.json();
+              const d = j && j.detail;
+              if (d && typeof d === "object") msg = d.message || d.error || msg;
+              else if (typeof d === "string" && d) msg = d;
+            } catch (_) {}
+            showDialogError(filesErrorEl, msg);
+          }
+        } catch (err) {
+          showDialogError(filesErrorEl, "Could not publish: " + String(err));
+        } finally {
+          publish.disabled = false;
+        }
+      });
+      actions.appendChild(publish);
+    }
+
     li.appendChild(icon);
     li.appendChild(meta);
     li.appendChild(actions);
@@ -12042,7 +12866,7 @@ if (_recoveredDraftAttachments.length) {
     renderFileList(chatId, files, truncated, supported);
     updateFilesBadge(files.length);
     _filesSessionId = chatId;
-    _knownOutputs = new Set(files.filter(isDeliverable).map((f) => f.path));
+    _knownOutputs = knownFrom(files);
     _baselineKnown = true;
   }
 
@@ -12109,7 +12933,7 @@ if (_recoveredDraftAttachments.length) {
   // Anything else only moves the count on the button.
 
   const OUTPUTS_PREFIX = "outputs/";
-  let _knownOutputs = new Set();
+  let _knownOutputs = new Map();
   // Two different questions, and conflating them was a bug: `_filesSessionId`
   // is which conversation the drawer is BOUND to (claimed synchronously, so
   // the badge/row reset can happen before the listing round-trip), while
@@ -12126,6 +12950,13 @@ if (_recoveredDraftAttachments.length) {
 
   function isDeliverable(f) {
     return typeof f.path === "string" && f.path.startsWith(OUTPUTS_PREFIX);
+  }
+
+  // The deliverables seen so far, each path mapped to its `modified_at`. A
+  // deck the agent saves again keeps its path, and only the stamp moving says
+  // its slides changed.
+  function knownFrom(files) {
+    return new Map(files.filter(isDeliverable).map((f) => [f.path, f.modified_at]));
   }
 
   // The baseline is established when the conversation OPENS. Deriving it
@@ -12153,7 +12984,7 @@ if (_recoveredDraftAttachments.length) {
     // conversation's count and rows, whose links carry the old chat id.
     const seq = ++_filesSeq;
     _filesSessionId = chatId;
-    _knownOutputs = new Set();
+    _knownOutputs = new Map();
     _baselineKnown = false;
     updateFilesBadge(0);
     if (drawerOpen() && filesListEl) {
@@ -12164,7 +12995,7 @@ if (_recoveredDraftAttachments.length) {
     // A newer switch (or a turn-end baseline) landed while this was in
     // flight — that one owns the state now.
     if (!ok || seq !== _filesSeq || currentChatId !== chatId) return;
-    _knownOutputs = new Set(files.filter(isDeliverable).map((f) => f.path));
+    _knownOutputs = knownFrom(files);
     _baselineKnown = true;
     updateFilesBadge(files.length);
     if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
@@ -12188,7 +13019,7 @@ if (_recoveredDraftAttachments.length) {
       // exists to avoid — and would stop this branch from retrying.
       if (!seed.ok || seq !== _filesSeq || currentChatId !== chatId) return;
       _filesSessionId = chatId;
-      _knownOutputs = new Set(seed.files.filter(isDeliverable).map((f) => f.path));
+      _knownOutputs = knownFrom(seed.files);
       _baselineKnown = true;
       updateFilesBadge(seed.files.length);
       return;
@@ -12200,16 +13031,27 @@ if (_recoveredDraftAttachments.length) {
     // same files as fresh.
     if (!ok || seq !== _filesSeq || currentChatId !== chatId) return;
     updateFilesBadge(files.length);
-    const fresh = files.filter(isDeliverable).filter((f) => !_knownOutputs.has(f.path));
-    _knownOutputs = new Set(files.filter(isDeliverable).map((f) => f.path));
+    const deliverables = files.filter(isDeliverable);
+    const fresh = deliverables.filter((f) => !_knownOutputs.has(f.path));
+    // A deck saved again under its old path is not fresh (its chip is already
+    // on the answer that first made it), but its slides changed, so it is
+    // shown again.
+    const rewritten = deliverables.filter(
+      (f) => isDeck(f) && _knownOutputs.has(f.path) && _knownOutputs.get(f.path) !== f.modified_at,
+    );
+    _knownOutputs = knownFrom(files);
     if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
-    if (!fresh.length) return;
+    if (!fresh.length && !rewritten.length) return;
     // The file belongs to the turn that made it, so it is delivered THERE —
     // as a chip on the answer, beside the sentence naming it — rather than by
     // throwing a panel over the conversation. The drawer stays reachable from
     // the header for everything the session has accumulated; it just stops
     // being the thing that interrupts the read.
     renderFileChips(chatId, fresh);
+    // A deck the turn just wrote is shown, not only mentioned — unless the
+    // user closed the pane in this chat (the island ignores `auto` then).
+    const newestDeck = [...rewritten, ...fresh.filter(isDeck)].pop();
+    if (newestDeck) openDeckPreview(chatId, newestDeck, true);
   });
 
   /** Attach file chips to the newest assistant bubble. Hovering (or focusing)
@@ -12271,6 +13113,16 @@ if (_recoveredDraftAttachments.length) {
     save.textContent = "Save to Library";
     save.addEventListener("click", () => saveChipToLibrary(chatId, f, save));
 
+    let preview = null;
+    if (isDeck(f)) {
+      preview = document.createElement("button");
+      preview.type = "button";
+      preview.className = "cloud-chat-file-chip-action";
+      preview.textContent = "Preview";
+      preview.addEventListener("click", () => openPreview(chatId, f));
+    }
+
+    if (preview) actions.appendChild(preview);
     actions.appendChild(dl);
     actions.appendChild(save);
     chip.appendChild(label);

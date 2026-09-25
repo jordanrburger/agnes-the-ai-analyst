@@ -66,7 +66,7 @@ Retention, per trail:
 | `llm_usage` | `retention.llm_usage_days` | 0 = forever | daily `retention-prune` |
 | `llm_calls` | `retention.llm_calls_days` | 0 = forever | daily `retention-prune` |
 | `agent_scope_snapshots` | `retention.agent_scope_snapshots_days` | 0 = forever | daily `retention-prune` |
-| `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`; `agnes admin usage …` is a deprecated alias of `telemetry`) |
+| `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`) |
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
 | CLI session JSONLs | — | no policy | — (filesystem, out of scope for DB retention) |
 | Exported chat-session JSONLs | `sessions.include_chat` (default: on) | no policy, same as CLI session JSONLs above | — (filesystem, out of scope for DB retention; viewer: `/admin/sessions`) |
@@ -459,7 +459,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`),
+`session_analysis`, `artifacts`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -490,7 +490,7 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   four ids is required — this is a drill-down into one unit of work, never
   an unbounded dump of every call the instance ever made.
 - `GET /api/admin/telemetry/feedback?window=&verdict=up|down` (`agnes admin
-  usage feedback`) — the chat-turn thumbs queue, see *Feedback* below.
+  telemetry feedback`) — the chat-turn thumbs queue, see *Feedback* below.
 - `/admin/telemetry` has an "LLM cost" section reading `llm-cost` by
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything
@@ -520,7 +520,9 @@ opinion. Audited as `chat.feedback` (session, turn, verdict — never the
 comment). The web chat renders thumbs on every completed assistant bubble
 (the frame carries `turn_id`) and a short optional comment on thumbs-down;
 read the queue with `agnes admin telemetry feedback` (never prints the comment
-text in its table — use `--json` for that).
+text in its table — use `--json` for that). The queue also lists external
+outcomes reported for agent runs (`POST /api/v1/agents/{slug}/runs/{run_id}/outcome`),
+labelled by `source='external_outcome'` and `user_id='external:<run_id>:<kind>'`.
 
 ### Suggested actions
 
@@ -1145,7 +1147,7 @@ One record per session:
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
 | `first_user_message`, `last_message_role`, `final_assistant_message_complete` | derived |
 | `last_run_status`, `has_error`, `error_types` | the session's `llm_calls` statuses and error frames, plus the transcript's own last word (`interrupted` when the turn was lost, `cancelled` when a person stopped it — the second is not an error) — a call is `ok`, `error` (the upstream refused or was unreachable) or `incomplete` (a stream that returned HTTP 200 but never reached its stop reason, i.e. a half-delivered answer), and `has_error` counts everything that is not `ok` |
-| `feedback_json` | `[{turn_id, user_id, verdict, comment, created_at}]` |
+| `feedback_json` | `[{turn_id, user_id, verdict, comment, created_at, updated_at, source}]` — `source` is `user` (a person's thumb) or `external_outcome` (an agent run's reported outcome, `user_id="external:<run_id>:<kind>"`) |
 | `memory_writes_json` | `[{memory_id, turn_id, status, content_length}]` — the memory's own content is never included, only its length |
 | `content_mode` | `full` or `pseudonymized` — what this record's text went through |
 | `exported_at` | |

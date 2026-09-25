@@ -1,0 +1,2 @@
+### Fixed
+- Artifacts: the `artifact-live-data` skill (and the Artifacts docs) now tell authors to start every `Agnes` call from `DOMContentLoaded`. The helper is appended after the document's own script, so the skill's top-level examples failed with `Agnes is not defined` and left the page on its loading state. The skill also no longer claims `Agnes.data` never runs a query: in viewer mode a reader's first read runs the queries for them once.

@@ -28,8 +28,8 @@ import secrets
 import subprocess
 import urllib.error
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable, Optional
 from urllib.parse import urlparse
 
 import pytest
@@ -85,7 +85,7 @@ class AgnesClient:
         method: str,
         path: str,
         *,
-        json_body: Optional[dict] = None,
+        json_body: dict | None = None,
         timeout: float = 30.0,
     ) -> tuple[int, dict]:
         url = self.base_url + path
@@ -111,11 +111,14 @@ class AgnesClient:
                 payload = {"raw": body.decode("utf-8", "replace")}
             return exc.code, payload
 
-    def post(self, path: str, json_body: Optional[dict] = None) -> tuple[int, dict]:
+    def post(self, path: str, json_body: dict | None = None) -> tuple[int, dict]:
         return self._req("POST", path, json_body=json_body)
 
     def get(self, path: str) -> tuple[int, dict]:
         return self._req("GET", path)
+
+    def put(self, path: str, json_body: dict | None = None) -> tuple[int, dict]:
+        return self._req("PUT", path, json_body=json_body)
 
     def delete(self, path: str) -> tuple[int, dict]:
         return self._req("DELETE", path)

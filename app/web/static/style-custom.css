@@ -668,7 +668,7 @@ a.logo:hover h1 { color: var(--primary); }
        the link / accent colour elsewhere; only the filled button
        background flips to green. */
     background-color: var(--ds-primary);
-    color: white;
+    color: var(--ds-primary-ink);
     font-weight: 500;
     transition: all 0.15s ease;
 }
@@ -1779,7 +1779,7 @@ footer {
 
 .btn-primary-v2 {
     background-color: var(--primary);
-    color: white;
+    color: var(--ds-primary-ink);
 }
 
 .btn-primary-v2:hover {
@@ -4640,7 +4640,7 @@ a.news-cta:hover { background: #0056A3; }
 
 .btn-primary {
     background-color: var(--ds-primary);
-    color: #fff;
+    color: var(--ds-primary-ink);
     border: 1px solid var(--ds-primary);
     transition: all 0.15s ease;
 }

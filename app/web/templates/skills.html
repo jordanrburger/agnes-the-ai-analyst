@@ -482,8 +482,14 @@
    The back link is re-rendered at the top of the surface in that state, so it
    stays put visually while sitting in the same band as the heading it
    precedes. #}
+{# Where "back" and "Open in …" go: under `named_browse_destinations` the
+   Library no longer holds skills, plugins or agent templates — Marketplace
+   does, and `/library?new=` redirects there anyway — so the builder names
+   the page the reader will actually land on. #}
+{% set _sk_home = {'href': '/marketplace', 'label': 'Marketplace'} if named_browse_destinations | default(false)
+                  else {'href': '/library', 'label': 'Library'} %}
 <div id="sk-page-head">
-  <a class="sk-back" href="/library">← Library</a>
+  <a class="sk-back" href="{{ _sk_home.href }}">← {{ _sk_home.label }}</a>
   <div class="sk-head">
     <div>
       <h1 class="page-title">Builder</h1>
@@ -507,6 +513,7 @@
    page-level warning introducing the page instead of following it. Only the
    condition crosses over. #}
 <script type="application/json" id="sk-no-review">{{ (guardrails_enabled and not guardrails_llm_ready) | tojson }}</script>
+<script type="application/json" id="sk-home">{{ _sk_home | tojson }}</script>
 <script type="application/json" id="sk-categories">{{ store_categories | tojson }}</script>
 
 <div id="sk-builder-view"></div>
@@ -529,6 +536,7 @@
   'use strict';
 
   var CATEGORIES = JSON.parse(document.getElementById('sk-categories').textContent || '[]');
+  var HOME = JSON.parse(document.getElementById('sk-home').textContent || '{"href":"/library","label":"Library"}');
   var NO_REVIEW = JSON.parse(document.getElementById('sk-no-review').textContent || 'false');
   var USER_ID = "{{ session.user.id }}";
   // What the store appends to every name, and the floors it enforces.
@@ -1574,7 +1582,7 @@
       view.innerHTML = '<div class="sk-bgrid sk-bgrid--solo"><div>' +
         noReviewHtml() +
         '<div id="sk-alerts">' + alertsHtml() + '</div>' +
-        '<p class="ag-note"><a href="/library">Back to the Library</a></p>' +
+        '<p class="ag-note"><a href="' + esc(HOME.href) + '">Back to the ' + esc(HOME.label) + '</a></p>' +
       '</div></div>';
       return;
     }
@@ -1584,7 +1592,7 @@
     BuilderShell.keepCfgScroll('sk-steps', function () {
     view.innerHTML =
       BuilderShell.head({
-        backLabel: 'Library',
+        backLabel: HOME.label,
         titleHtml: titleMenuHtml(c),
         title: draft.name || c.newTitle,
         titleId: 'sk-build-title',
@@ -2737,7 +2745,7 @@
        move that makes sense instead. */
     if (justSaved) {
       return mark +
-        '<a class="cc-btn" href="/library?new=' + encodeURIComponent(justSaved.id) + '">Open in Library</a>' +
+        '<a class="cc-btn" href="/library?new=' + encodeURIComponent(justSaved.id) + '">Open in ' + esc(HOME.label) + '</a>' +
         '<button type="button" class="cc-btn cc-btn--primary" id="sk-again">Build another ' + esc(justSaved.label) + '</button>';
     }
     /* Editing something saved: no draft controls (there is no draft), and the
@@ -3952,7 +3960,7 @@
         if (state.kind === 'ok') {
           actionsHtml =
             '<div class="sk-review-actions">' +
-              '<a class="cc-btn cc-btn--primary" href="/library?new=' + encodeURIComponent(created.id) + '">Open in Library →</a>' +
+              '<a class="cc-btn cc-btn--primary" href="/library?new=' + encodeURIComponent(created.id) + '">Open in ' + esc(HOME.label) + ' →</a>' +
             '</div>';
         } else if (state.kind === 'err') {
           /* It used to send the author to Library to "delete & retry" — a
@@ -3965,7 +3973,7 @@
           actionsHtml =
             '<div class="sk-review-actions">' +
               '<button type="button" class="cc-btn cc-btn--primary" data-sk-revise>Back to editing</button>' +
-              '<a class="cc-btn" href="/library?new=' + encodeURIComponent(created.id) + '">See it in Library</a>' +
+              '<a class="cc-btn" href="/library?new=' + encodeURIComponent(created.id) + '">See it in ' + esc(HOME.label) + '</a>' +
             '</div>';
         }
         _reviewBannerHtml =
@@ -4672,7 +4680,7 @@
          "your changes will be discarded" dialog would be claiming a loss
          that does not happen, which is how people learn to click through
          the dialogs that do matter. */
-      window.location.href = '/library';
+      window.location.href = HOME.href;
     }
     else if (t.hasAttribute('data-ag-toggle-sec')) {
       /* In place, never a re-render: rebuilding would throw away the panel's
@@ -4840,7 +4848,9 @@
       openedFor[type] = false;
       persist();
       toast('Draft discarded.');
-      window.location.replace('/library');
+      // HOME: Marketplace under named destinations, where the Build menu
+      // and the drafts live; the Library otherwise.
+      window.location.replace(HOME.href);
     }
   });
 
@@ -5100,33 +5110,6 @@
     }
   });
 
-  /* ── Spotlight onboarding ──
-     Authors arrive here from the Marketplace's "Submit a skill or plugin"
-     CTA (/skills?spotlight=new-skill). One-shot: the query param is stripped
-     once the coach-mark is up, so a reload or a back-button return doesn't
-     re-pop it. Silent no-op if the anchor is missing or the engine fails to
-     load — onboarding is additive and must never block the page. */
-  function maybeSpotlightNew() {
-    var params = new URLSearchParams(window.location.search);
-    if (params.get('spotlight') !== 'new-skill') return;
-    /* Strip FIRST. The param is one-shot, and returning before this left it
-       in the URL — so a visitor with a draft (no picker on screen) re-armed
-       the coach-mark on every later visit and never saw it once. */
-    params.delete('spotlight');
-    var qs = params.toString();
-    try {
-      history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
-    } catch (e) { /* history unavailable — non-fatal */ }
-    /* Anchor on whatever this arrival actually shows: the type cards on a
-       cold visit, the Identity section once a type is chosen (a deep link, or
-       a resumed draft). The old fallback was the header's Change button,
-       which is gone — and was inert long before that. */
-    if (!document.querySelector('[data-sk-type], [data-sec="identity"]')) return;
-    import("{{ static_url('js/tour.js') }}")
-      .then(function (mod) { mod.launchTour('skill-builder'); })
-      .catch(function () { /* coach-mark is additive — never block the page */ });
-  }
-
   /* ── Boot ──
      `?type=` lands with step 1 already answered and collapsed (the Library's
      "+ Add" menu deep-links this way — the menu item already made the choice,
@@ -5163,9 +5146,8 @@
        Kept CLIENT-side deliberately. The drafts are in localStorage, so a
        server-side redirect on a missing `?type=` could not see the one-draft
        resume above and would strand it. */
-    else window.location.replace('/library');
+    else window.location.replace(HOME.href);  // Marketplace under named destinations
   }
-  maybeSpotlightNew();
 
   /* Load a saved item into the builder. Order matters: `chooseType` resets
      the draft (it is how a type switch works), so `editing` is set BEFORE it

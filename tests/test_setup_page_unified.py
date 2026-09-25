@@ -114,7 +114,7 @@ def test_setup_page_renders_marketplace_for_user_with_grants(client, monkeypatch
     assert "agnes refresh-marketplace" not in text
     assert "Register the Agnes Claude Code marketplace" not in text
     assert "Needs git and claude on PATH" not in text
-    assert "agnes connectors show" not in text
+    assert "agnes tools show" not in text
     assert "claude mcp add --transport sse atlassian" not in text
 
 

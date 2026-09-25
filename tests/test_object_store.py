@@ -323,6 +323,38 @@ def test_s3_object_store_missing_boto3_raises_clean_runtime_error(monkeypatch):
         S3ObjectStore(bucket="b", prefix="p")
 
 
+# --- list_keys() / iter_bytes() (artifacts reconcile job) -------------
+
+
+def test_list_keys_strips_prefix(monkeypatch):
+    client = _fake_client(monkeypatch)
+    paginator = MagicMock()
+    paginator.paginate.return_value = [{"Contents": [{"Key": "agnes/artifacts/artifacts/p1/v1/index.html"}]}]
+    client.get_paginator.return_value = paginator
+    store = S3ObjectStore(bucket="b", prefix="agnes/artifacts")
+    assert list(store.list_keys("artifacts/p1/")) == ["artifacts/p1/v1/index.html"]
+    paginator.paginate.assert_called_once_with(Bucket="b", Prefix="agnes/artifacts/artifacts/p1/")
+
+
+def test_iter_bytes_streams_chunks(monkeypatch):
+    client = _fake_client(monkeypatch)
+    body = MagicMock()
+    body.iter_chunks.return_value = [b"ab", b"", b"c"]
+    client.get_object.return_value = {"Body": body}
+    store = S3ObjectStore(bucket="b", prefix="")
+    assert list(store.iter_bytes("k", chunk_size=2)) == [b"ab", b"c"]
+
+
+def test_iter_bytes_raises_keyerror_on_404(monkeypatch):
+    from botocore.exceptions import ClientError
+
+    client = _fake_client(monkeypatch)
+    client.get_object.side_effect = ClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "GetObject")
+    store = S3ObjectStore(bucket="b", prefix="p")
+    with pytest.raises(KeyError):
+        list(store.iter_bytes("missing.html"))
+
+
 # --- hash_file_md5() (issue #1360) ---------------------------------------
 
 

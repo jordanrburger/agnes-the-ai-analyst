@@ -332,6 +332,141 @@ class TestSupportMirrorSection:
         assert report["secrets"]["AGNES_SUPPORT_INTAKE_SECRET"] is False
         assert report["support_mirror"]["inbound_configured"] is True
 
+    def test_a_vault_held_secret_is_present_and_its_source_is_named(self, seeded_app, monkeypatch):
+        """env > vault: a secret only the vault holds must not read as absent
+        in `secrets`, and `secret_sources` says where each one comes from."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("support/push_secret", self.SECRET)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("support/push_secret")
+            _reset_ephemeral_key_for_tests()
+        assert self.SECRET not in str(report)
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is True
+        assert report["secrets"]["AGNES_SUPPORT_INTAKE_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"] == {
+            "AGNES_SUPPORT_INTAKE_SECRET": "unset",
+            "AGNES_SUPPORT_PUSH_SECRET": "vault",
+        }
+        assert report["support_mirror"]["inbound_configured"] is True
+
+    def test_an_undecryptable_vault_row_reads_vault_as_the_admin_card_does(self, seeded_app, monkeypatch):
+        """After a vault-key change the row still exists but will not decrypt.
+        The admin card calls it an unusable vault row; the bundle (and so
+        `agnes doctor`) must name the same source, not `unset`, while still
+        not counting it as present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("support/push_secret", self.SECRET)
+            monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+            _reset_ephemeral_key_for_tests()
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+            card = seeded_app["client"].get(
+                "/api/admin/support-secrets",
+                headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            )
+        finally:
+            system_secrets_repo().delete("support/push_secret")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"]["AGNES_SUPPORT_PUSH_SECRET"] == "vault"
+        card_row = {row["name"]: row for row in card.json()["secrets"]}["AGNES_SUPPORT_PUSH_SECRET"]
+        assert (card_row["source"], card_row["usable"]) == ("vault", False)
+
+    def test_a_vault_held_slack_token_is_present_too(self, seeded_app, monkeypatch):
+        """The Slack tokens resolve env > vault as well, and read the same
+        way: a token only the vault holds is not absent."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SLACK_BOT_TOKEN", "xoxb-" + "t" * 30)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SLACK_BOT_TOKEN"] is True
+        assert "xoxb-" + "t" * 30 not in str(report)
+
+    def test_an_undecryptable_vault_row_is_not_present(self, seeded_app, monkeypatch):
+        """After an AGNES_VAULT_KEY change the row still exists, but its
+        reader gets None, so the bundle must not call it present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SLACK_BOT_TOKEN", "xoxb-" + "t" * 30)
+            monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+            _reset_ephemeral_key_for_tests()
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("SLACK_BOT_TOKEN")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SLACK_BOT_TOKEN"] is False
+
+    def test_a_vault_row_for_an_env_only_name_is_not_present(self, seeded_app, monkeypatch):
+        """SMTP_PASSWORD is read from the environment only, so a vault row of
+        that name is nothing its reader would use and must not read present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SMTP_PASSWORD", "p" * 40)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("SMTP_PASSWORD")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SMTP_PASSWORD"] is False
+
+    def test_a_support_row_under_the_variable_name_is_not_present(self, seeded_app, monkeypatch):
+        """The support secrets live under ``support/<name>``; a row keyed by
+        the variable name is not what the resolver reads."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("AGNES_SUPPORT_PUSH_SECRET", self.SECRET)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("AGNES_SUPPORT_PUSH_SECRET")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"]["AGNES_SUPPORT_PUSH_SECRET"] == "unset"
+
     def test_the_bundle_and_the_deploy_gate_grade_the_same_instance_alike(self, seeded_app, monkeypatch):
         """One verdict, two surfaces. They had no shared owner before, and a
         bundle that said "fine" over a deploy gate that said "half-set" is

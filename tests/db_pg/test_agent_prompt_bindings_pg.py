@@ -2,7 +2,7 @@
 
 No DuckDB half to parametrize against (PG-first ratchet, A3) — see
 ``docs/migrations.md`` -> "Adding a PG-only feature". Construction helper
-follows ``tests/db_pg/test_facts_ingest_runs_pg.py``.
+follows ``tests/db_pg/test_graph_ingest_runs_pg.py``.
 """
 
 from __future__ import annotations

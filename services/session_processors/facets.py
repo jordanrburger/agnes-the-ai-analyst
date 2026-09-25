@@ -208,6 +208,9 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
         total_tokens=None,
         total_cost=None,
         primary_model=model,
+        # No agent run behind a laptop session, so nothing can report what
+        # became of its work.
+        external_outcome_rating=None,
     )
 
 

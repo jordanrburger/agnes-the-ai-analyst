@@ -881,8 +881,15 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
     try:
         landed = int(repo.count_uploads(str(comment["id"])))
     except Exception:
-        logger.exception("could not count uploads for comment %s; sending rather than deferring", comment.get("id"))
-        return False
+        # Sending costs a comment with words at most a picture. One with none
+        # would be stamped as having nothing to send, over a blip, so it waits.
+        words = _has_words(comment)
+        logger.exception(
+            "could not count uploads for comment %s; %s",
+            comment.get("id"),
+            "sending rather than deferring" if words else "deferring: it has no text to send without them",
+        )
+        return not words
     return landed < expected
 
 
@@ -902,7 +909,23 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
 #: fails as well and nothing is stamped, so an outage alone never costs a
 #: picture; what costs one is a tracker that takes the words and keeps
 #: refusing the file.
+#:
+#: **A comment with no words is bounded by it too**, although there are no
+#: words to protect: an unbounded hold would keep it the thread's oldest
+#: unsent comment for ever, and every later reply behind it. Past the bound
+#: it is stamped rather than sent (:func:`_refuse_wordless_comment`), and that
+#: is the one case where an outage alone can cost a file.
 _UPLOAD_HOLD_ATTEMPTS = 5
+
+
+def _has_words(comment: dict[str, Any]) -> bool:
+    """Whether a comment says anything, as opposed to carrying only files.
+
+    ``add_comment`` stores blank text as ``""`` and accepts it only when files
+    were announced, so this is the one question that separates a reply that
+    is only a PDF from every other comment.
+    """
+    return bool(str(comment.get("body") or "").strip())
 
 
 def _send_upload(upload: dict[str, Any], repo: Any) -> tuple[SendResult, int]:
@@ -1214,6 +1237,9 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     if named is None:
         logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
         return False
+    if not named and not _has_words(comment):
+        _refuse_wordless_comment(repo, str(comment["id"]), issue_key=issue_key)
+        return False
 
     result = post_comment(comment, attachment_ids=named)
     if not result.ok and not result.permanent_error and result.attempted:
@@ -1277,6 +1303,34 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     return False
 
 
+#: What a comment with no words and no file that crossed is stamped with.
+_WORDLESS_COMMENT_ERROR = "not sent: it has no text, and none of its files reached the tracker"
+
+#: And each of its files, including one uploaded onto it afterwards.
+_WORDLESS_COMMENT_FILE_ERROR = "not in the thread: its comment had no text and was never sent"
+
+
+def _refuse_wordless_comment(repo: Any, comment_id: str, *, issue_key: str) -> None:
+    """Take a comment with no words and no file left out of the queue.
+
+    Its files were refused, withdrawn, never arrived inside the window, or
+    ran out their hold, so there is nothing to send: the receiver refuses a
+    blank body naming no file, permanently, and would be right to. Stamped
+    here rather than sent to be refused, and rather than left queued, where it
+    would hold every later reply on the thread behind it
+    (``oldest_pending_comment_id``).
+
+    The same clearable stamp a refusal leaves, and **guarded on the ticket the
+    same way**: an unlink while this held the claim has already released the
+    stamps, and an unguarded write would strand the comment for the next
+    filing.
+    """
+    if not repo.mark_comment_external_error(comment_id, error=_WORDLESS_COMMENT_ERROR, issue_key=issue_key):
+        return
+    logger.warning("comment %s has no text and no file that reached the tracker; not sending it", comment_id)
+    _stamp_refused_comment_files(repo, comment_id, error=_WORDLESS_COMMENT_FILE_ERROR)
+
+
 #: What a file on a comment the tracker refused for good is stamped with.
 _REFUSED_COMMENT_FILE_ERROR = "not in the thread: the tracker refused the comment it belongs to"
 
@@ -1324,7 +1378,10 @@ def deliver_comment_after_upload(comment_id: str) -> bool:
         if comment.get("external_error"):
             # Refused for good: the same dead end as a sent comment, one
             # branch over, and nothing would ever send this file either.
-            _stamp_refused_comment_files(repo, comment_id)
+            wordless = comment["external_error"] == _WORDLESS_COMMENT_ERROR
+            _stamp_refused_comment_files(
+                repo, comment_id, error=_WORDLESS_COMMENT_FILE_ERROR if wordless else _REFUSED_COMMENT_FILE_ERROR
+            )
             return False
         return _deliver_comment(comment)
 
@@ -1646,8 +1703,9 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
 
     **Never before the first row, though**, or a short retry interval strands
     the queue for ever. The worker gives a tick ``retry_interval * 0.6`` and
-    ``retry_interval_seconds`` accepts any positive value, so an interval of
-    50 s or less yields a budget smaller than the margin: the test would be
+    ``retry_interval_seconds`` can return as little as 60 (any positive value,
+    rounded up to whole minutes), which leaves a budget barely over the
+    margin, and a budget under it would make the test
     true on entry, every tick would break before doing anything, and nothing
     would ever drain. Guaranteeing one call costs at most one timeout's
     overrun, and the lock keeps that from compounding.

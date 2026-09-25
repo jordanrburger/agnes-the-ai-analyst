@@ -197,8 +197,8 @@ def test_open_session_drops_the_replay_watermark_for_every_caller():
     body = _open_session_body()
     assert "lastSeenSeqByChat.delete(chatId);" in body
     # Only correct BECAUSE the reload below it is unconditional.
-    assert "await loadAndRenderHistory(chatId);" in body
-    assert body.index("lastSeenSeqByChat.delete(chatId);") < body.index("await loadAndRenderHistory(chatId);"), (
+    assert "await loadAndRenderHistory(chatId, { switching: _switchingSession });" in body
+    assert body.index("lastSeenSeqByChat.delete(chatId);") < body.index("await loadAndRenderHistory(chatId, { switching: _switchingSession });"), (
         "drop the watermark before the reload, not after"
     )
 

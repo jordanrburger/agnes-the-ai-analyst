@@ -59,6 +59,17 @@ class TestFrameToAgui:
             "args": None,
         }
 
+    def test_tool_events_carry_the_id_the_approval_events_carry(self):
+        # APPROVAL_REQUEST/RESOLVED name the gated call by `tool_use_id`; a
+        # client can only put the decision on the right row if the tool
+        # events carry the same key — several calls often share a name.
+        start = frame_to_agui({"type": "tool_call", "tool": "Bash", "args": {}, "tool_use_id": "toolu_1"})
+        end = frame_to_agui({"type": "tool_result", "result": "ok", "tool_use_id": "toolu_1"})
+        resolved = frame_to_agui(
+            {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow", "tool_use_id": "toolu_1"}
+        )
+        assert start["tool_use_id"] == end["tool_use_id"] == resolved["tool_use_id"] == "toolu_1"
+
     def test_tool_result_maps_to_tool_call_end(self):
         frame = {"type": "tool_result", "result": "ok"}
         assert frame_to_agui(frame) == {"type": "TOOL_CALL_END", "result": "ok"}
@@ -130,6 +141,18 @@ class TestFrameToAgui:
         # Optional on the wire, not null-filled: a client checks presence.
         out = frame_to_agui({"type": "approval_request", "request_id": "a1", "tool": "Bash", "command": "ls"})
         assert "plan" not in out
+
+    def test_approval_frames_forward_the_tool_use_id(self):
+        # What lets a client stamp the decision onto the tool row it gated.
+        req = frame_to_agui({"type": "approval_request", "request_id": "a1", "tool": "Bash", "tool_use_id": "toolu_1"})
+        assert req["tool_use_id"] == "toolu_1"
+        res = frame_to_agui(
+            {"type": "approval_resolved", "request_id": "a1", "decision": "allow", "tool_use_id": "toolu_1"}
+        )
+        assert res["tool_use_id"] == "toolu_1"
+        # Optional on the wire, like every other optional here.
+        assert "tool_use_id" not in frame_to_agui({"type": "approval_request", "request_id": "a1"})
+        assert "tool_use_id" not in frame_to_agui({"type": "approval_resolved", "request_id": "a1", "decision": "deny"})
 
     def test_approval_request_never_forwards_attended(self):
         # `attended` is server-internal bookkeeping (ChatManager._approval_attended);
