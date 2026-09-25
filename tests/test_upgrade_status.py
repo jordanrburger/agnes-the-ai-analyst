@@ -150,3 +150,57 @@ def test_banner_rearms_on_higher_failure_count(_tmp_config, monkeypatch):
     assert us.should_warn() is True
     again = runner.invoke(app, ["catalog", "--help"])
     assert "self-upgrade has failed 4 times" in again.stderr
+
+
+# --- pending changelog hint (#478 companion: "what's new" after an upgrade) -
+
+
+def test_successful_upgrade_records_pending_hint(_tmp_config):
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+    assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+
+
+def test_no_hint_when_no_upgrade_recorded(_tmp_config):
+    assert us.pending_changelog_hint() is None
+
+
+def test_no_hint_when_version_unchanged(_tmp_config):
+    """A no-op success (CLI already current) names the same version on both
+    sides — nothing changed, so there is nothing to announce."""
+    us.record_outcome(success=True, from_version="1.3.0", to_version="1.3.0")
+    assert us.pending_changelog_hint() is None
+
+
+def test_hint_cleared_after_shown(_tmp_config):
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+    us.mark_changelog_hint_shown()
+    assert us.pending_changelog_hint() is None
+
+
+def test_later_noop_success_does_not_erase_unshown_hint(_tmp_config):
+    """A later `record_outcome(success=True)` with no version info (e.g. a
+    subsequent 'CLI already current' check) must not silently drop a hint
+    nobody has seen yet."""
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+    us.record_outcome(success=True)  # e.g. `agnes update`'s own re-check
+    assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+
+
+def test_later_failure_does_not_erase_unshown_hint(_tmp_config):
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+    us.record_outcome(success=False, reason="network blip")
+    assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+
+
+def test_fresh_upgrade_replaces_prior_unshown_hint(_tmp_config):
+    us.record_outcome(success=True, from_version="1.1.0", to_version="1.2.0")
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+    assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+
+
+def test_format_changelog_hint_names_both_versions_and_the_command():
+    line = us.format_changelog_hint("1.2.0", "1.3.0")
+    assert "1.2.0" in line
+    assert "1.3.0" in line
+    assert "agnes changelog --since 1.2.0" in line
+    assert "\n" not in line

@@ -30,7 +30,6 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Optional
 
 from cli.config import _config_dir
 from cli.win_app_control import is_app_control_block
@@ -86,7 +85,22 @@ def _write_status(entry: dict) -> None:
         pass  # best-effort — a status-write failure must not break the flow
 
 
-def record_outcome(success: bool, *, reason: Optional[str] = None, now: Optional[float] = None) -> None:
+#: Fields carrying the pending "what's new" hint (see ``pending_changelog_
+#: hint`` below) — copied forward on every ``record_outcome`` call that
+#: doesn't itself report a fresh version change, so an unrelated later call
+#: (a no-op "already current" success, a later failure) never erases a hint
+#: nobody has seen yet.
+_CHANGELOG_HINT_FIELDS = ("last_upgrade_from", "last_upgrade_to", "changelog_hint_shown")
+
+
+def record_outcome(
+    success: bool,
+    *,
+    reason: str | None = None,
+    from_version: str | None = None,
+    to_version: str | None = None,
+    now: float | None = None,
+) -> None:
     """Record a self-upgrade attempt outcome.
 
     On success the consecutive-failure counter resets to 0 (and any prior
@@ -95,6 +109,12 @@ def record_outcome(success: bool, *, reason: Optional[str] = None, now: Optional
     ``last_failure_reason`` so the next non-quiet command can surface WHY it
     failed, not just that it did. ``last_outcome`` is ``"success"`` or
     ``"failure"`` and ``last_attempt_ts`` is the wall-clock time of the attempt.
+
+    When a successful attempt names distinct ``from_version``/``to_version``
+    (an actual install, not a "CLI is already current" re-check), the pair is
+    persisted as a pending "what's new" hint for the next interactive,
+    human-facing surface (``agnes update``'s summary, ``agnes statusline``)
+    to show — see ``pending_changelog_hint`` / ``mark_changelog_hint_shown``.
     """
     ts = time.time() if now is None else now
     prior = read_status()
@@ -107,6 +127,14 @@ def record_outcome(success: bool, *, reason: Optional[str] = None, now: Optional
             "last_outcome": "success",
             "consecutive_failures": 0,
         }
+        if from_version and to_version and from_version != to_version:
+            entry["last_upgrade_from"] = from_version
+            entry["last_upgrade_to"] = to_version
+            entry["changelog_hint_shown"] = False
+        else:
+            for k in _CHANGELOG_HINT_FIELDS:
+                if k in prior:
+                    entry[k] = prior[k]
     else:
         entry = {
             "last_attempt_ts": ts,
@@ -115,7 +143,44 @@ def record_outcome(success: bool, *, reason: Optional[str] = None, now: Optional
         }
         if reason:
             entry["last_failure_reason"] = _redact(reason)
+        for k in _CHANGELOG_HINT_FIELDS:
+            if k in prior:
+                entry[k] = prior[k]
     _write_status(entry)
+
+
+def pending_changelog_hint() -> tuple | None:
+    """``(from_version, to_version)`` of the last self-upgrade that actually
+    changed version, iff it hasn't been surfaced on any interactive,
+    human-facing command yet. ``None`` otherwise (no recorded upgrade, or
+    already shown).
+    """
+    s = read_status()
+    if s.get("changelog_hint_shown"):
+        return None
+    from_v, to_v = s.get("last_upgrade_from"), s.get("last_upgrade_to")
+    if not (isinstance(from_v, str) and from_v and isinstance(to_v, str) and to_v):
+        return None
+    return from_v, to_v
+
+
+def mark_changelog_hint_shown() -> None:
+    """Record that the pending "what's new" hint has been shown — at most
+    once, across whichever human-facing surface renders it first
+    (``agnes update``'s summary or ``agnes statusline``)."""
+    s = read_status()
+    if not s:
+        return
+    s["changelog_hint_shown"] = True
+    _write_status(s)
+
+
+def format_changelog_hint(from_version: str, to_version: str) -> str:
+    """One-line, terminal-safe "what's new" pointer after a self-upgrade."""
+    return (
+        f"Agnes CLI updated {from_version} -> {to_version} — "
+        f"run `agnes changelog --since {from_version}` to see what's new."
+    )
 
 
 def consecutive_failures() -> int:

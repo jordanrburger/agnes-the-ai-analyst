@@ -30,6 +30,7 @@ from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
+from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
 from cli.commands.collections import collections_app
 from cli.commands.config import config_app
@@ -324,6 +325,7 @@ app.add_typer(mark_private_app, name="mark-private")
 app.add_typer(statusline_app, name="statusline")
 app.add_typer(update_workspace_app, name="update-workspace")
 app.add_typer(update_app, name="update")
+app.add_typer(changelog_app, name="changelog", rich_help_panel="Getting Started")
 app.add_typer(refresh_marketplace_app, name="refresh-marketplace")
 app.command("query")(query_command)
 app.add_typer(status_app, name="status")

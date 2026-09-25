@@ -13,7 +13,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional, Union
 from urllib.parse import urlparse
 
 import typer
@@ -120,7 +119,7 @@ def _read_last_known_good_meta() -> dict:
         return {}
 
 
-def _read_last_known_good() -> Optional[str]:
+def _read_last_known_good() -> str | None:
     """Back-compat shim: the prior wheel's download URL (or None). Kept so old
     callers/tests that only need the URL keep working; the full record is
     ``_read_last_known_good_meta``."""
@@ -187,7 +186,7 @@ def _gc_wheel_cache(keep_name: str) -> None:
         pass
 
 
-def _record_wheel_cache(version: str, wheel_path: Path, download_url: Optional[str] = None) -> dict:
+def _record_wheel_cache(version: str, wheel_path: Path, download_url: str | None = None) -> dict:
     """Copy a verified wheel into the cache, GC to the last N, and return the
     ``{version, wheel_filename, sha256}`` metadata. ``{}`` on any error (the
     caller still records the download URL — the cache is a best-effort rollback
@@ -214,7 +213,7 @@ def _record_wheel_cache(version: str, wheel_path: Path, download_url: Optional[s
         return {}
 
 
-def _cached_wheel_for(meta: dict) -> Optional[Path]:
+def _cached_wheel_for(meta: dict) -> Path | None:
     """Return the cached wheel Path iff it exists AND its sha256 matches the
     recorded digest (defends against a truncated/corrupt cache). Else None."""
     if not meta:
@@ -240,13 +239,13 @@ def _rollback_artifact_ok(meta: dict) -> bool:
     return _cached_wheel_for(meta) is not None
 
 
-def _uv_tool_bin_path() -> Optional[Path]:
+def _uv_tool_bin_path() -> Path | None:
     """Locate the agnes shim uv installed.
 
     Tries `uv tool dir --bin` (uv >= 0.5). Falls back to uv's documented
     default install location on older uv where `--bin` is rejected.
     """
-    bin_dir: Optional[Path] = None
+    bin_dir: Path | None = None
     try:
         out = subprocess.run(
             ["uv", "tool", "dir", "--bin"],
@@ -277,7 +276,7 @@ def _uv_tool_bin_path() -> Optional[Path]:
     return None
 
 
-def _pip_bin_path(user: bool = False) -> Optional[Path]:
+def _pip_bin_path(user: bool = False) -> Path | None:
     """Console-script path for a pip install.
 
     Normally `<venv>/bin/agnes` (POSIX) or `<venv>\\Scripts\\agnes.exe`
@@ -464,7 +463,7 @@ def _install_with_pip(download_url: str, *, quiet: bool, user: bool = False) -> 
         return subprocess.run(cmd, stdout=out).returncode
 
 
-def _download_wheel(url: str, dest_dir: Path, *, quiet: bool) -> Optional[Path]:
+def _download_wheel(url: str, dest_dir: Path, *, quiet: bool) -> Path | None:
     """Download the wheel to ``dest_dir`` via curl. Returns the local path (on
     curl exit 0) or None. Used to obtain a local copy for the wheel cache after
     a successful install; the return is rc-based (not existence-checked) so it
@@ -491,7 +490,7 @@ def _install_local_wheel(wheel: Path, *, method: str, quiet: bool, user: bool) -
     return subprocess.run(cmd, stdout=out).returncode
 
 
-def _helper_interpreter() -> Optional[str]:
+def _helper_interpreter() -> str | None:
     """A Python interpreter OUTSIDE the agnes tool venv, to run the Windows
     deferred-update helper. Using the target venv's own python would re-create
     the self-lock the helper exists to avoid. ``sys.base_prefix`` is the base
@@ -510,7 +509,7 @@ def _helper_interpreter() -> Optional[str]:
     return None
 
 
-def _staged_wheel_name(download_url: Optional[str], version: Optional[str]) -> str:
+def _staged_wheel_name(download_url: str | None, version: str | None) -> str:
     """A PEP 427-valid wheel filename for the locally-staged wheel.
 
     ``uv tool install <file>`` parses the FILENAME (``name-version-<tags>.whl``)
@@ -709,7 +708,7 @@ _REDIRECT_REASONS = {
 }
 
 
-def _probe_redirect(server_url: str) -> Optional[_Redirected]:
+def _probe_redirect(server_url: str) -> _Redirected | None:
     """A redirect verdict when ``/cli/latest`` redirects, else ``None``.
 
     Runs only after the normal probe already came back empty, so the happy
@@ -735,7 +734,7 @@ def _probe_redirect(server_url: str) -> Optional[_Redirected]:
     return _Redirected(moved_server_message(resp.status_code, location, server_url), reason)
 
 
-def _resolve_info(force: bool) -> Union[UpdateInfo, _Unreachable, _Offline, _Redirected, None]:
+def _resolve_info(force: bool) -> UpdateInfo | _Unreachable | _Offline | _Redirected | None:
     """Returns:
     UpdateInfo  — install this wheel
     _UNREACHABLE — --force specified, server probe failed
@@ -850,7 +849,7 @@ def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool) -> int
     except OSError:
         cache = None  # fall back to URL-based install; second download will run
 
-    staged: Optional[Path] = None
+    staged: Path | None = None
     if cache is not None:
         with tempfile.TemporaryDirectory(prefix="agnes_stage.") as td:
             dl = _download_wheel(info.download_url, Path(td), quiet=quiet)
@@ -926,7 +925,11 @@ def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool) -> int
                 cache_meta = _record_wheel_cache(info.latest, dl, info.download_url)
     _record_last_known_good_meta({"download_url": info.download_url, "version": info.latest, **cache_meta})
     _invalidate_update_cache()
-    record_outcome(success=True)  # clears any prior failure reason + resets counter
+    # Clears any prior failure reason + resets the counter, and records the
+    # from -> to version pair as a pending "what's new" hint for the next
+    # interactive, human-facing command (`agnes update`'s summary, `agnes
+    # statusline`) — see `cli/upgrade_status.py::pending_changelog_hint`.
+    record_outcome(success=True, from_version=info.installed, to_version=info.latest)
     if not quiet:
         typer.echo(f"agnes self-upgrade: installed {info.latest}", err=True)
     return _INSTALL_OK

@@ -31,13 +31,11 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Optional
 
 import typer
 
 from cli.lib.private_list import is_private
 from cli.upgrade_status import read_status
-
 
 # A Windows deferred self-update (cli/commands/_win_deferred_update) drops this
 # sentinel in the config dir while it swaps the tool venv. Every render of this
@@ -91,7 +89,7 @@ _MAX_SUMMARY_LEN = 80
 _NOISE_STATUSES = {"ok", "skipped"}
 
 
-def _running_version() -> Optional[str]:
+def _running_version() -> str | None:
     """Best-effort read of the CLI version actually running right now."""
     try:
         import importlib.metadata as _md
@@ -109,7 +107,7 @@ def _summary_marker_path(workspace: Path) -> Path:
     return _update_log_path(workspace).with_name(_SUMMARY_MARKER_NAME)
 
 
-def _read_last_update_entry(workspace: Path) -> Optional[dict]:
+def _read_last_update_entry(workspace: Path) -> dict | None:
     """Return the last JSON line of `update.log` as a dict, or None on any
     missing-file / read / parse problem (never raises)."""
     try:
@@ -146,7 +144,7 @@ _VERSION_ARROW_RE = re.compile(r"^(\S+)\s*->\s*(\S+)")
 _PLUGIN_COUNT_RE = re.compile(r"re-enabled (\d+)")
 
 
-def _cli_phrase(step: dict) -> Optional[str]:
+def _cli_phrase(step: dict) -> str | None:
     """Render the "cli" stage, honest about staged-vs-live activation."""
     status = step.get("status")
     detail = step.get("detail")
@@ -176,7 +174,7 @@ def _cli_phrase(step: dict) -> Optional[str]:
     return f"CLI {from_version} -> {to_version} (active next session)"
 
 
-def _stage_phrase(step: dict) -> Optional[str]:
+def _stage_phrase(step: dict) -> str | None:
     stage = step.get("stage")
     status = step.get("status")
     detail = step.get("detail")
@@ -217,7 +215,7 @@ def _truncate(line: str, max_len: int) -> str:
     return line[: max_len - 1].rstrip() + "…"
 
 
-def _update_summary_line(workspace: Path) -> Optional[str]:
+def _update_summary_line(workspace: Path) -> str | None:
     entry = _read_last_update_entry(workspace)
     if entry is None:
         return None
@@ -242,7 +240,7 @@ def _update_summary_line(workspace: Path) -> Optional[str]:
     return _truncate("Agnes: " + " · ".join(parts), _MAX_SUMMARY_LEN)
 
 
-def _update_summary_line_safe(workspace: Path) -> Optional[str]:
+def _update_summary_line_safe(workspace: Path) -> str | None:
     """Never-raise wrapper — statusline must stay best-effort."""
     try:
         return _update_summary_line(workspace)
@@ -293,3 +291,25 @@ def statusline() -> None:
     line = _update_summary_line_safe(workspace)
     if line:
         typer.echo(line)
+        return
+
+    # No fresh `agnes update` convergence to report — this is the surface a
+    # QUIET SessionStart self-upgrade (which prints nothing) most reliably
+    # reaches next: a render happens on every interactive Claude Code
+    # session, unlike a manual `agnes update` rerun. Shares the same
+    # persisted "shown" flag as `agnes update`'s own summary
+    # (`cli/upgrade_status.py`), so whichever renders first shows it once.
+    _changelog_hint_safe()
+
+
+def _changelog_hint_safe() -> None:
+    """Best-effort "what's new" pointer after a self-upgrade — never raises."""
+    try:
+        from cli.upgrade_status import format_changelog_hint, mark_changelog_hint_shown, pending_changelog_hint
+
+        hint = pending_changelog_hint()
+    except Exception:
+        return  # never poison the status bar
+    if hint:
+        typer.echo(format_changelog_hint(*hint))
+        mark_changelog_hint_shown()

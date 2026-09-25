@@ -23146,6 +23146,109 @@
         "title": "WebhookTestUrl",
         "type": "object"
       },
+      "WhatsNewEntryModel": {
+        "properties": {
+          "breaking": {
+            "title": "Breaking",
+            "type": "boolean"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          }
+        },
+        "required": [
+          "headline",
+          "detail",
+          "breaking"
+        ],
+        "title": "WhatsNewEntryModel",
+        "type": "object"
+      },
+      "WhatsNewResponse": {
+        "properties": {
+          "running_version": {
+            "title": "Running Version",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/WhatsNewVersionModel"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "running_version",
+          "versions"
+        ],
+        "title": "WhatsNewResponse",
+        "type": "object"
+      },
+      "WhatsNewSectionModel": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/WhatsNewEntryModel"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "entries"
+        ],
+        "title": "WhatsNewSectionModel",
+        "type": "object"
+      },
+      "WhatsNewVersionModel": {
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "is_build": {
+            "title": "Is Build",
+            "type": "boolean"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/WhatsNewSectionModel"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "date",
+          "is_build",
+          "sections"
+        ],
+        "title": "WhatsNewVersionModel",
+        "type": "object"
+      },
       "_AppendRowsBody": {
         "properties": {
           "idempotency_key": {
@@ -84441,6 +84544,94 @@
         "summary": "Get Welcome",
         "tags": [
           "claude_md"
+        ]
+      }
+    },
+    "/api/whats-new": {
+      "get": {
+        "description": "The product changelog, parsed and returned as JSON.\n\nReuses `app.whats_new`'s parse (never re-parses the changelog\ndifferently): `load_versions()` (released versions, newest first) with\n`load_build()`'s pending-fragment pseudo-version prepended when this\nbuild carries unreleased changes. `since` compares with\n`whats_new.base_version()` and proper (PEP 440) version ordering, and\nalways keeps the `__build__` group when one exists \u2014 it is always newer\nthan any released version.",
+        "operationId": "api_whats_new_api_whats_new_get",
+        "parameters": [
+          {
+            "description": "Number of versions to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "description": "Number of versions to return.",
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only versions strictly newer than this one (e.g. the version you upgraded from).",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only versions strictly newer than this one (e.g. the version you upgraded from).",
+              "title": "Since"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsNewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Whats New",
+        "tags": [
+          "whats-new"
         ]
       }
     },

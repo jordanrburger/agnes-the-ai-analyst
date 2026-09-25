@@ -6010,6 +6010,16 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 - /api/version
 - /api/welcome
 
+### `/api/whats-new` — Product changelog
+
+- /api/whats-new — the product changelog of the running build, as JSON. Same
+  parse as the `/whats-new` web page (`app/whats_new.py`): the bundled
+  `CHANGELOG.md` plus any pending `changelog.d/` fragments of exactly this
+  build. Any authenticated user. Query params: `limit` (default 5, max 20)
+  and `since=<version>` (only versions strictly newer than the given one;
+  the pending `__build__` group, when present, is always included). Also
+  `agnes changelog`.
+
 ### Config surface & marketplace plugin controls (admin)
 
 - /api/admin/config-surface — read this instance's complete configurable surface: every config knob with its resolved value + source (env/yaml/default), the registered Initial Workspace Template, the registered marketplaces, and `infra_repo_url`. Also exposed as `agnes admin config-surface` and an MCP tool.
