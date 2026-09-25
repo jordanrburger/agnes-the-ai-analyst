@@ -273,12 +273,38 @@ async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
     duplicate question is a visible annoyance; a silently dropped question is
     a lost one, and this guard is not the only thing standing between the
     reported bug and the user (see ``ChatManager._accepted_msg_ids``).
+
+    Cancellation-safe: the ``lease_acquire`` call runs on a worker thread
+    (``asyncio.to_thread``) that cannot be stopped once started, so a caller
+    cancelled while awaiting it (server shutdown draining the WS handler, or
+    any caller cancelling a send) would otherwise leave a claim the thread
+    still wins ORPHANED for its whole TTL — a retry under the same
+    ``client_msg_id`` would then see it as busy forever. The acquire is
+    scheduled as its own task and shielded from this coroutine's
+    cancellation so it can be awaited to its real outcome from the
+    ``except`` handler, and a claim it did win is handed back before the
+    ``CancelledError`` is re-raised.
     """
     if not client_msg_id:
         return True
     key = _msg_claim_key(chat_id, client_msg_id)
+    acquire = asyncio.ensure_future(
+        asyncio.to_thread(coordination().lease_acquire, key, _MSG_CLAIM_HOLDER, ttl_s=_MSG_CLAIM_TTL_SEC)
+    )
     try:
-        return await asyncio.to_thread(coordination().lease_acquire, key, _MSG_CLAIM_HOLDER, ttl_s=_MSG_CLAIM_TTL_SEC)
+        return await asyncio.shield(acquire)
+    except asyncio.CancelledError:
+        # Only this await was cancelled (shield's contract) — `acquire`
+        # keeps running on its worker thread. Wait for its real result
+        # (shielded again: we are cleaning up, not racing a fresh send) so an
+        # orphaned win is released instead of left for the claim's TTL.
+        try:
+            won = await asyncio.shield(acquire)
+        except BaseException:
+            won = False
+        if won:
+            await release_user_message_claim(chat_id, client_msg_id)
+        raise
     except Exception:
         logger.warning(
             "message-claim backend unavailable for %s (client_msg_id=%s) — accepting the send",
