@@ -142,7 +142,7 @@ def _evaluation_problem(parsed: Any, schema: Any) -> str | None:
     satisfies it.
 
     The schema is evaluated by ``src/schema_evaluation.py`` in a child process under a
-    wall-clock bound (see the module docstring). What the child says about the SCHEMA and
+    bound on its CPU time (see the module docstring). What the child says about the SCHEMA and
     the answer (it matches, it does not, it is not a valid schema, it cannot be evaluated,
     it ran too long or used too much memory) comes back as a verdict, phrased here. What
     goes wrong with the child ITSELF (it cannot start, it exits abnormally after its tries,
@@ -194,11 +194,12 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     machine-readable reply — this is the half that does not depend on the
     model having listened.
 
-    The schema is evaluated out of process, under a wall-clock bound and a memory cap
+    The schema is evaluated out of process, under a bound on its CPU time and a memory cap
     (module docstring): a hostile schema costs one child at most
-    ``schema_evaluation.EVALUATION_TIMEOUT_S`` seconds (and the runner's kill grace,
-    normally nothing). The call blocks that long, which is why an ``async`` caller uses
-    :func:`validate_async`.
+    ``schema_evaluation.EVALUATION_CPU_S`` seconds of CPU: about that many seconds of wall
+    clock on an idle host, several times more on a busy one, and never more than
+    ``schema_evaluation.EVALUATION_WALL_CLOCK_S``. The call blocks that long, which is why an
+    ``async`` caller uses :func:`validate_async`.
 
     Raises :class:`EvaluatorUnavailable` when the evaluator ITSELF failed. That is not
     a verdict, and returning one would tell the caller their schema is wrong about a

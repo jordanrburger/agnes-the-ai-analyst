@@ -82,10 +82,14 @@ analyst-supplied SQL or free text is in scope.
 
 When the **pattern itself** is caller-supplied (a `pattern` in a `response_format` JSON
 Schema) you cannot make it disjoint, and a thread does not help: `re` holds the GIL for the
-whole match. Evaluate the untrusted schema in a killable child under a wall-clock bound and a
-memory cap (`src/schema_evaluation.py` -> `src/_schema_eval_worker.py`, through
-`src/_subprocess_runner.py`: `RLIMIT_AS` as headroom above the child's own address
-space, on a small pool of its own), and never let jsonschema fetch a `$ref` from a URL. Do not
+whole match. Evaluate the untrusted schema in a killable child under a bound on its CPU time
+and a memory cap (`src/schema_evaluation.py` -> `src/_schema_eval_worker.py`, through
+`src/_subprocess_runner.py`: `RLIMIT_CPU` set from the payload so the kernel stops it, which a
+`re` match holding the GIL cannot prevent; `RLIMIT_AS` as headroom above the child's own address
+space; a wall-clock backstop only for a starved child; a small pool of its own), and never let
+jsonschema fetch a `$ref` from a URL. Bound CPU time, not the wall clock: a wall-clock bound
+moves with the host's load, so a legitimate value that fits on an idle host is refused on a busy
+one (2.6 MB of JSON took 0.7 s idle and 4.1 s beside one busy process per CPU). Do not
 answer with a hand-rolled "safe regex" check: `^(a+)+$` and its relatives are not the only
 way a schema costs unbounded time (a `$ref` chain over `anyOf` needs no regex at all).
 Keep the two failure classes apart: what the child says about the input (it does not match,

@@ -13,7 +13,7 @@ schema (a ``file:`` ``$ref``).
 
 :class:`BoundedClientSession` overrides the SDK's one hook for that check,
 ``_validate_tool_result``, and hands the schema and the result to ``src/schema_evaluation.py``
-(a child process under a wall-clock bound and a memory cap, that resolves nothing outside the
+(a child process under a bound on its CPU time and a memory cap, that resolves nothing outside the
 schema it was given). Everything else the hook does — refreshing the schema cache for a tool it
 has not seen, skipping a tool that declares no schema, refusing a schema'd tool that returned no
 structured content — is the SDK's, kept as it was, and so are the error class and the wording of
@@ -22,8 +22,9 @@ evaluated (it did not finish, outgrew its memory allowance, or points outside it
 evaluator that is itself down (it could not start, it crashed), refuses the result, cleanly, as
 ``RuntimeError`` like the other two. The result is never handed on unchecked because its check
 could not be made. The wording says the CHECK failed, not that the
-schema is at fault: a very large result that cannot be checked inside the bound (roughly 15 MB of
-JSON on an idle host, a few MB while every CPU is busy) ends the same way.
+schema is at fault: a very large result that cannot be checked inside the bound (roughly 20 MB of
+JSON on a fast machine, less on a slower CPU, and the same whether or not the host is busy) ends
+the same way.
 
 Every MCP session Agnes opens is built from this class, never from the SDK's
 (``tests/test_mcp_output_schema_bound.py`` fails on a module that constructs or extends
