@@ -123,12 +123,7 @@
                               placeholder="Add more detail, or answer a question…",
                               attrs='maxlength="8000" rows="3"') }}
           {% endif %}
-          {#
-            The picked files, directly under the words: a picture for an image,
-            a chip naming anything else. That is where the sent comment's strip
-            and the ticket both put them, so what the reporter sees while
-            writing is what support gets. Empty, it takes no space.
-          #}
+          {# The picked files, previewed as they will be sent. See chipNode in js/issue_pages.js. #}
           <div class="iss-chips" id="iss-attach-chips"></div>
           {{ ds.button('Send reply' if is_admin_queue else 'Post comment', variant='secondary', id='iss-comment-submit') }}
           {#

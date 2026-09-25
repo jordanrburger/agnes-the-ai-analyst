@@ -1354,33 +1354,32 @@
     releasePreview(entry);
   }
 
-  // A picture of a file that has not been sent yet, made once per entry from
-  // the file itself: a `blob:` URL on this page's own origin, so drawing it
-  // sends nothing anywhere. Null when the browser cannot make one, and then
-  // the chip names the file, which is all any chip did before previews.
-  function previewUrl(entry) {
-    if (entry.previewUrl === undefined) {
-      entry.previewUrl = null;
+  // The picture of a file that has not been sent yet, made once per entry
+  // from the file itself: a `blob:` URL on this page's own origin, so drawing
+  // it sends nothing anywhere. The same class as the sent strip's picture, so
+  // the two cannot come to look different. Kept on the entry, because
+  // `renderChips` repaints on every state change and a new element per repaint
+  // would decode each screenshot again. Null when the browser cannot make a
+  // URL, and then the chip names the file, as every chip did before previews.
+  function previewImage(entry) {
+    if (entry.preview === undefined) {
+      entry.preview = null;
       try {
-        if (window.URL && window.URL.createObjectURL) entry.previewUrl = window.URL.createObjectURL(entry.file);
+        var src = window.URL.createObjectURL(entry.file);
+        entry.preview = { src: src, img: el("img", { className: "iss-upload-img", attrs: { src: src, alt: entry.file.name } }) };
       } catch (e) {
         // No preview; the name still says what is attached.
       }
     }
-    return entry.previewUrl;
+    return entry.preview && entry.preview.img;
   }
 
   // Let go of the picture when its entry leaves the list. A `blob:` URL keeps
-  // the whole file in memory until it is revoked, and five screenshots held
-  // for the life of the tab is worth one call to avoid.
+  // the whole file in memory until it is revoked.
   function releasePreview(entry) {
-    if (!entry.previewUrl) return;
-    try {
-      window.URL.revokeObjectURL(entry.previewUrl);
-    } catch (e) {
-      // Nothing to do: the page keeps working either way.
-    }
-    entry.previewUrl = null;
+    if (!entry.preview) return;
+    window.URL.revokeObjectURL(entry.preview.src);
+    entry.preview = null;
   }
 
   // What the × does: drop the entry AND stop it if it is already in the air.
@@ -1400,10 +1399,8 @@
     dropPendingUpload(entry);
   }
 
-  // One chip per picked file, directly under the words, which is where the
-  // thread and the ticket both put a comment's files. Built with
-  // `createElement` like everything else here: the name came off a person's
-  // own filesystem.
+  // One chip per picked file. Built with `createElement` like everything else
+  // here: the name came off a person's own filesystem.
   function renderChips() {
     var box = document.getElementById("iss-attach-chips");
     if (!box) return;
@@ -1417,18 +1414,17 @@
   // as one, otherwise a chip naming it. Then its state, and the controls that
   // state earns.
   //
-  // The picture is a preview UNDER the text, never a placeholder written into
-  // it. The reporter's words are sent as they typed them and the files always
-  // follow, on both sides, so a marker in the text would show them a position
-  // the file cannot take, and would reach support as literal text.
+  // It sits UNDER the words, where the sent comment's strip and the ticket
+  // both put a comment's files, never as a placeholder written into the text:
+  // the words are sent as typed and the files always follow, so a marker in
+  // the text would show a position the file cannot take, and would reach
+  // support as literal text.
   function chipNode(entry) {
-    var picture = isInlineImage(entry.file.type) ? previewUrl(entry) : null;
+    var picture = isInlineImage(entry.file.type) ? previewImage(entry) : null;
     var chip = el("div", {
       className: "iss-chip" + (picture ? " iss-chip--image" : "") + (entry.state === "error" ? " iss-chip--error" : ""),
     });
-    if (picture) {
-      chip.appendChild(el("img", { className: "iss-chip-preview", attrs: { src: picture, alt: entry.file.name } }));
-    }
+    if (picture) chip.appendChild(picture);
     var bar = picture ? chip.appendChild(el("div", { className: "iss-chip-bar" })) : chip;
     bar.appendChild(el("span", { className: "iss-chip-name", text: entry.file.name }));
     if (entry.state === "uploading") {

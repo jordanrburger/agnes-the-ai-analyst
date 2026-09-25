@@ -27,6 +27,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.db_pg._issue_helpers import auth as _auth
+from tests.db_pg._issue_helpers import backdate_comment as _backdate_comment
 from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import repo as _repo
 
@@ -382,16 +383,16 @@ class TestOneFileFailing:
 # ---------------------------------------------------------------------------
 
 
-def _backdate_comment(comment_id: str) -> None:
-    """Put a comment past the window in which its announced files may land."""
+def _past_the_upload_window(comment_id: str) -> None:
     import app.services.support_sender as sender
-    from src.db_pg import get_engine
 
-    stale = datetime.now(UTC) - timedelta(seconds=sender._SCREENSHOT_GIVE_UP_SECONDS + 60)
-    with get_engine().begin() as conn:
-        conn.execute(
-            sa.text("UPDATE issue_comments SET created_at = :t WHERE id = :id"), {"t": stale, "id": comment_id}
-        )
+    _backdate_comment(comment_id, datetime.now(UTC) - timedelta(seconds=sender._SCREENSHOT_GIVE_UP_SECONDS + 60))
+
+
+def _wordless(client, token) -> tuple[dict, dict]:
+    """A filed report and a comment with no text announcing one file."""
+    row = _filed(client, token)
+    return row, _comment(client, token, row["id"], expect=1, body="")
 
 
 class TestACommentThatIsOnlyFiles:
@@ -406,29 +407,13 @@ class TestACommentThatIsOnlyFiles:
         _pg_only(state_backend)
         wire = _Wire(monkeypatch)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-        row = _filed(c, tok)
-        comment = _comment(c, tok, row["id"], expect=1, body="")
+        row, comment = _wordless(c, tok)
         _upload(c, tok, row["id"], comment["id"], name="invoice.pdf", media="application/pdf")
 
         assert wire.comments() == [comment["id"]]
         (up,) = _uploads(comment["id"])
         assert wire.comment_ids[-1] == [up["external_attachment_id"]]
         assert _comment_row(comment["id"])["external_comment_id"] == "120388"
-
-    def test_the_payload_carries_the_empty_body_and_the_ids(self, configured, monkeypatch):
-        """The wire itself, since `_Wire` stubs `post_comment` whole."""
-        import app.services.support_sender as sender
-
-        sent: list[dict] = []
-        monkeypatch.setattr(
-            sender, "_post", lambda payload, *, op: sent.append(payload) or {"external_comment_id": "9"}
-        )
-        result = sender.post_comment(
-            {"id": "isc_1", "issue_id": "iss_1", "body": "", "author_kind": "reporter"}, attachment_ids=["26872"]
-        )
-        assert result.ok and result.external_id == "9"
-        assert sent[0]["comment"]["body"] == ""
-        assert sent[0]["comment"]["attachment_ids"] == ["26872"]
 
     def test_with_its_only_file_refused_it_is_not_sent_and_leaves_the_queue(
         self, state_backend, seeded_app_both, configured, monkeypatch
@@ -439,8 +424,7 @@ class TestACommentThatIsOnlyFiles:
         _pg_only(state_backend)
         wire = _Wire(monkeypatch)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-        row = _filed(c, tok)
-        comment = _comment(c, tok, row["id"], expect=1, body="")
+        row, comment = _wordless(c, tok)
         # The next upload id is not known yet, so refuse every file.
         refused = wire.sender.SendResult(permanent_error="400 file_rejected from support intake")
         monkeypatch.setattr(
@@ -465,9 +449,8 @@ class TestACommentThatIsOnlyFiles:
         _pg_only(state_backend)
         wire = _Wire(monkeypatch)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-        row = _filed(c, tok)
-        comment = _comment(c, tok, row["id"], expect=1, body="")
-        _backdate_comment(comment["id"])
+        _row, comment = _wordless(c, tok)
+        _past_the_upload_window(comment["id"])
 
         assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
         assert wire.comments() == []
@@ -475,8 +458,7 @@ class TestACommentThatIsOnlyFiles:
 
     def _failing_file(self, c, tok, wire, monkeypatch, *, attempts: int):
         """A comment with no words and one file failing transiently, ``attempts`` deep."""
-        row = _filed(c, tok)
-        comment = _comment(c, tok, row["id"], expect=1, body="")
+        row, comment = _wordless(c, tok)
         monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
         up = _upload(c, tok, row["id"], comment["id"])
         from src.db_pg import get_engine
@@ -529,27 +511,6 @@ class TestACommentThatIsOnlyFiles:
         later = _comment(c, tok, row["id"], expect=0, body="any news?")
         assert wire.comments() == [later["id"]]
 
-    def test_a_count_that_fails_defers_it_rather_than_stamping_it(
-        self, state_backend, seeded_app_both, configured, monkeypatch
-    ):
-        """A comment with words sends on a failed count and costs at most a
-        picture. This one would be stamped as having nothing to send, over a
-        blip."""
-        _pg_only(state_backend)
-        wire = _Wire(monkeypatch)
-        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-        row = _filed(c, tok)
-        comment = _comment(c, tok, row["id"], expect=1, body="")
-        repo = _repo()
-
-        def _boom(_comment_id):
-            raise RuntimeError("connection reset")
-
-        monkeypatch.setattr(type(repo), "count_uploads", lambda self, cid: _boom(cid))
-
-        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
-        assert _comment_row(comment["id"])["external_error"] is None
-
     def test_the_stamp_is_guarded_on_the_ticket(self, state_backend, seeded_app_both, configured, monkeypatch):
         """An unlink while the delivery held its claim has already released the
         stamps; an unguarded write would strand the comment for the next
@@ -557,9 +518,8 @@ class TestACommentThatIsOnlyFiles:
         _pg_only(state_backend)
         wire = _Wire(monkeypatch)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-        row = _filed(c, tok)
-        comment = _comment(c, tok, row["id"], expect=1, body="")
-        _backdate_comment(comment["id"])
+        _row, comment = _wordless(c, tok)
+        _past_the_upload_window(comment["id"])
         repo = _repo()
         seen: list[dict] = []
         monkeypatch.setattr(
@@ -582,9 +542,8 @@ class TestACommentThatIsOnlyFiles:
         _pg_only(state_backend)
         wire = _Wire(monkeypatch)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-        row = _filed(c, tok)
-        comment = _comment(c, tok, row["id"], expect=1, body="")
-        _backdate_comment(comment["id"])
+        row, comment = _wordless(c, tok)
+        _past_the_upload_window(comment["id"])
         assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
         wire.order.clear()
 

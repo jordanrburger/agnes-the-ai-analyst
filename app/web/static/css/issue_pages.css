@@ -586,8 +586,7 @@
   gap: var(--space-2);
   margin: var(--space-2) 0;
 }
-/* Nothing picked, no space taken: the box sits between the words and the
-   Post button, so an empty one would push the button down. */
+/* Nothing picked, no space taken: an empty box would push the button down. */
 .iss-chips:empty {
   display: none;
 }
@@ -608,18 +607,12 @@
   background: var(--ds-accent-danger-bg);
   color: var(--ds-accent-danger-ink);
 }
-/* An image as the thread will draw it once sent: the picture, capped like
-   `.iss-upload-img`, with its name and controls in a bar beneath. */
+/* An image chip: the picture, drawn with the sent strip's own
+   `.iss-upload-img`, and its name and controls in a bar beneath. */
 .iss-chip--image {
   flex-direction: column;
-  align-items: stretch;
+  align-items: flex-start;
   padding: var(--space-1);
-}
-.iss-chip-preview {
-  display: block;
-  max-width: 100%;
-  max-height: 18rem;
-  border-radius: var(--radius-sm);
 }
 .iss-chip-bar {
   display: flex;

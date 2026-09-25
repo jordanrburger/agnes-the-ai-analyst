@@ -58,10 +58,10 @@ def _report(client, token: str, title: str = "The chart axis is inverted") -> di
     return r.json()
 
 
-def _comment(client, token: str, issue_id: str, *, expect: int = 1) -> dict:
+def _comment(client, token: str, issue_id: str, *, expect: int = 1, body: str = "here is what I see") -> dict:
     r = client.post(
         f"/api/issues/{issue_id}/comments",
-        json={"body": "here is what I see", "attachment_count": expect},
+        json={"body": body, "attachment_count": expect},
         headers=_auth(token),
     )
     assert r.status_code == 201, r.text
@@ -248,19 +248,13 @@ class TestACommentThatIsOnlyFiles:
     queue already reads, because the files arrive on later requests and this
     route never sees them."""
 
-    def _post(self, c, tok, issue_id, **payload):
-        return c.post(f"/api/issues/{issue_id}/comments", json=payload, headers=_auth(tok))
-
     def test_no_text_is_accepted_when_a_file_is_announced(self, state_backend, seeded_app_both):
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _report(c, tok)
         for body in ("", "   \n\t"):
-            r = self._post(c, tok, row["id"], body=body, attachment_count=1)
-            assert r.status_code == 201, r.text
-            # Stored empty, not as the whitespace that arrived: nothing
-            # downstream should hold a body that looks like words and is not.
-            assert r.json()["body"] == ""
+            # Stored empty, not as the whitespace that arrived.
+            assert _comment(c, tok, row["id"], body=body)["body"] == ""
 
     def test_no_text_and_no_file_is_still_refused(self, state_backend, seeded_app_both):
         """The CLI and MCP callers send ``{body}`` alone; for them nothing
@@ -269,7 +263,7 @@ class TestACommentThatIsOnlyFiles:
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _report(c, tok)
         for payload in ({"body": ""}, {"body": "  "}, {"body": "", "attachment_count": 0}):
-            r = self._post(c, tok, row["id"], **payload)
+            r = c.post(f"/api/issues/{row['id']}/comments", json=payload, headers=_auth(tok))
             assert r.status_code == 400, (payload, r.text)
             assert r.json()["detail"]["error"] == "missing_body"
 
@@ -278,7 +272,7 @@ class TestACommentThatIsOnlyFiles:
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _report(c, tok)
-        comment = self._post(c, tok, row["id"], body="", attachment_count=1).json()
+        comment = _comment(c, tok, row["id"], body="")
         assert _upload(c, tok, row["id"], comment["id"], name="invoice.pdf", media="application/pdf").status_code == 201
 
         (only,) = c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"]

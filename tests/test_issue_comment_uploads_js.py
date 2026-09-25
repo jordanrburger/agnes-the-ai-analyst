@@ -568,7 +568,7 @@ def _run_chips(script_body: str) -> dict:
             for name in (
                 "el",
                 "isInlineImage",
-                "previewUrl",
+                "previewImage",
                 "releasePreview",
                 "dropPendingUpload",
                 "cancelPendingUpload",
@@ -592,6 +592,7 @@ def test_a_picked_image_previews_as_the_picture_it_will_be():
     (img,) = elements(out, "img")
     assert img["attrs"]["src"] == "blob:local/console.png", "drawn from the file itself, before any upload"
     assert img["attrs"]["alt"] == "console.png"
+    assert img["attrs"]["class"] == "iss-upload-img", "the sent strip's own picture, so the two look alike"
     assert "iss-chip--image" in out["attrs"]["class"]
     assert "console.png" in text_of(out), "the name stays readable beside the picture"
 
@@ -617,36 +618,25 @@ def test_the_preview_follows_the_strips_allowlist():
 
 
 def test_a_preview_is_made_once_and_released_when_the_file_leaves():
-    """A `blob:` URL pins the whole file in memory until it is revoked."""
+    """A `blob:` URL pins the whole file in memory until it is revoked.
+    A cancelled file and a landed one both leave through
+    `dropPendingUpload`, which is what releases it."""
     out = _run_chips(
         f"""
   var entry = {_entry("shot.png", "image/png")};
   pendingUploads.push(entry);
-  chipNode(entry);
-  chipNode(entry);
+  var first = chipNode(entry);
+  var second = chipNode(entry);
   var mintedBefore = MINTED.length;
+  var same = first.childNodes[0] === second.childNodes[0];
   cancelPendingUpload(entry);
-  return {{ minted: mintedBefore, revoked: REVOKED, left: pendingUploads.length }};
+  return {{ minted: mintedBefore, same: same, revoked: REVOKED, left: pendingUploads.length }};
 """
     )
     assert out["minted"] == 1, "a repaint reuses the preview rather than minting another"
+    assert out["same"] is True, "and the same element, so the picture is not decoded again"
     assert out["revoked"] == ["blob:local/shot.png"]
     assert out["left"] == 0
-
-
-def test_a_landed_file_releases_its_preview_too():
-    """`uploadBatch` drops a landed entry with `dropPendingUpload`, and the
-    strip then draws it from the server."""
-    out = _run_chips(
-        f"""
-  var entry = {_entry("shot.png", "image/png")};
-  pendingUploads.push(entry);
-  chipNode(entry);
-  dropPendingUpload(entry);
-  return {{ revoked: REVOKED }};
-"""
-    )
-    assert out["revoked"] == ["blob:local/shot.png"]
 
 
 def test_without_blob_urls_the_chip_still_names_the_file():

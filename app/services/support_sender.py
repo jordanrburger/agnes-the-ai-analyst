@@ -1238,7 +1238,8 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
         return False
     if not named and not _has_words(comment):
-        return _refuse_wordless_comment(repo, str(comment["id"]), issue_key=issue_key)
+        _refuse_wordless_comment(repo, str(comment["id"]), issue_key=issue_key)
+        return False
 
     result = post_comment(comment, attachment_ids=named)
     if not result.ok and not result.permanent_error and result.attempted:
@@ -1309,7 +1310,7 @@ _WORDLESS_COMMENT_ERROR = "not sent: it has no text, and none of its files reach
 _WORDLESS_COMMENT_FILE_ERROR = "not in the thread: its comment had no text and was never sent"
 
 
-def _refuse_wordless_comment(repo: Any, comment_id: str, *, issue_key: str) -> bool:
+def _refuse_wordless_comment(repo: Any, comment_id: str, *, issue_key: str) -> None:
     """Take a comment with no words and no file left out of the queue.
 
     Its files were refused, withdrawn, never arrived inside the window, or
@@ -1325,10 +1326,9 @@ def _refuse_wordless_comment(repo: Any, comment_id: str, *, issue_key: str) -> b
     filing.
     """
     if not repo.mark_comment_external_error(comment_id, error=_WORDLESS_COMMENT_ERROR, issue_key=issue_key):
-        return False
+        return
     logger.warning("comment %s has no text and no file that reached the tracker; not sending it", comment_id)
     _stamp_refused_comment_files(repo, comment_id, error=_WORDLESS_COMMENT_FILE_ERROR)
-    return False
 
 
 #: What a file on a comment the tracker refused for good is stamped with.
