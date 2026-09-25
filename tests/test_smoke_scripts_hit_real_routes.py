@@ -19,6 +19,11 @@ This module is that tie. It reads every request URL out of both scripts and reso
 against the real app, and it refuses any executable line that mentions 404 (what an unrouted
 GET answers) unless it says why with a ``smoke-allow-404: <reason>`` comment.
 
+Step 1b of ``smoke-test.sh`` needs a third check, because its answer to a missing route is not
+a 404: a POST to a path nothing serves gets the catch-all's 405, and the probe's verdict block
+once passed anything below 500. ``probe_verdict`` runs the script's own ``case "$DB_PROBE"``
+block, so what it decides for each status is asserted on the shipped text.
+
 The URL matcher is the leaf-route ``Match.FULL`` rule ``tests/test_scheduler_job_routes.py``
 uses for the scheduler's job table (PR #2890); fold the two into one helper when both are on
 ``main``.
@@ -28,6 +33,8 @@ from __future__ import annotations
 
 import difflib
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -112,6 +119,32 @@ def treats_404_as_an_answer(text: str) -> list[tuple[int, str]]:
             continue
         hits.append((number, line.strip()[:110]))
     return hits
+
+
+_PROBE_BLOCK = re.compile(r'^case "\$DB_PROBE" in\n.*?^esac$', re.DOTALL | re.MULTILINE)
+_BASH = shutil.which("bash") or "bash"
+
+
+def probe_verdict(script_text: str, status: str) -> str:
+    """What step 1b decides for an HTTP ``status``: ``pass``, ``fail``, ``skip``, or ``silent``.
+
+    Runs the script's own ``case "$DB_PROBE" in ... esac`` block under bash with ``check`` stubbed,
+    so the shipped text is what is judged rather than a copy of it. ``silent`` (no arm matched) and
+    ``other`` are verdicts too: a status the block does not speak for must not read as a pass.
+    """
+    block = _PROBE_BLOCK.search(script_text)
+    assert block, 'the `case "$DB_PROBE" in ... esac` block is gone or has moved; update _PROBE_BLOCK'
+    program = f'check() {{ echo "check|$1|$2"; }}\nDB_PROBE={status}\n{block.group(0)}\n'
+    result = subprocess.run([_BASH, "-c", program], capture_output=True, text=True, timeout=30, check=True)
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if not lines:
+        return "silent"
+    if len(lines) > 1:
+        return "other"
+    line = lines[0]
+    if line.startswith("check|"):
+        return "pass" if line.endswith("|true") else "fail"
+    return "skip" if line.strip().startswith("SKIP") else "other"
 
 
 def _leaf_routes(app) -> list[Route]:
@@ -275,3 +308,36 @@ def test_the_404_rule_lets_through_what_is_not_an_answer():
     assert treats_404_as_an_answer('echo "HTTP 4040 is not a status"') == []
     # A 404 that is expected says so, on the same line.
     assert treats_404_as_an_answer("404) echo SKIP ;;  # smoke-allow-404: the handler never ran") == []
+
+
+# ---------------------------------------------------------------------------
+# Step 1b's verdict: the same hole, at run time
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "verdict"),
+    [
+        ("200", "pass"),  # the handler ran and looked the address up
+        ("404", "skip"),  # the magic-link door is off: the provider gate answered before the handler
+        ("405", "fail"),  # what the catch-all answers a POST to a path with no route: the route is gone
+        ("422", "fail"),  # the request no longer matches the handler's model, so it is not being exercised
+        ("429", "fail"),
+        ("301", "fail"),  # nothing may go unjudged: a status no arm names must not read as a pass either
+        ("204", "fail"),
+        ("500", "fail"),
+        ("503", "fail"),
+        ("000", "fail"),  # curl could not connect
+    ],
+)
+def test_the_db_probe_passes_only_on_a_200_and_only_skips_on_a_404(status, verdict):
+    assert probe_verdict(_read(SCRIPTS[0]), status) == verdict
+
+
+def test_the_probe_helper_can_tell_the_old_verdict_block_from_the_new():
+    """The block as it was: anything below 500 passed, so a removed route (405) read as healthy."""
+    old = 'case "$DB_PROBE" in\n    5*|000) check "x" "false" ;;\n    *)      check "y" "true" ;;\nesac'
+    assert probe_verdict(old, "405") == "pass"
+    assert probe_verdict(old, "500") == "fail"
+    silent = 'case "$DB_PROBE" in\n    500) check "x" "false" ;;\nesac'
+    assert probe_verdict(silent, "200") == "silent"

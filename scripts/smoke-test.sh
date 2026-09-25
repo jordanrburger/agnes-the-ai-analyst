@@ -37,7 +37,10 @@ check "health ($HEALTH)" "true"
 # 500s on permission/IO errors. POST /auth/email/send-link looks the address up
 # in the users table, which catches the class of regression where a host-mounted
 # /data is root-owned and USER agnes can't open the DB.
-# Fail loudly on 5xx; any other answer from the handler is a pass.
+# 200 is the only pass: the handler ran and looked the address up. Everything
+# else fails. 5xx is the failure this probe exists for, and 405 is what the web
+# catch-all answers a POST to a path with no route, so a route that has gone
+# missing must not read as a pass.
 #
 # The magic-link door is opt-in (auth.providers), and a router-level gate answers
 # 404 BEFORE the handler runs when it is not offered — the default, and what the
@@ -49,9 +52,9 @@ DB_PROBE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$HOST/auth/email/send
   -H "Content-Type: application/json" \
   -d '{"email":"smoke-probe@test.local"}' 2>/dev/null || echo "000")
 case "$DB_PROBE" in
-    5*|000) check "db-touching probe (HTTP $DB_PROBE — expected non-5xx)" "false" ;;
+    200)    check "db-touching probe (HTTP 200)" "true" ;;
     404)    echo "  SKIP db-touching probe (HTTP 404 — magic-link door not offered, handler never ran; bootstrap below opens the users table)" ;; # smoke-allow-404: gate answers before the handler
-    *)      check "db-touching probe (HTTP $DB_PROBE)" "true" ;;
+    *)      check "db-touching probe (HTTP $DB_PROBE — expected 200, or 404 with the magic-link door off; 405 means the route is gone)" "false" ;; # smoke-allow-404: message text only
 esac
 
 # 1c. The HTML chrome renders, unauthenticated. /api/health answers from a
