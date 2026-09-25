@@ -10,12 +10,17 @@ other terminal response (C13)."""
 
 from __future__ import annotations
 
+import http.server
+import json
+import threading
+import time
 import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
+from app.chat import structured_output
 from app.chat.structured_output import response_format_error, schema_directive, validate
 
 # ---------------------------------------------------------------------------
@@ -618,9 +623,10 @@ def test_response_format_error_does_not_mistake_names_or_data_for_references():
 )
 def test_response_format_error_refuses_a_regex_in_a_scheduled_schema(schema):
     """The regex is applied to the model's answer on every tick. A caller-supplied
-    one cannot be proven linear-time, and `^(a+)+$` against a near-match pins the
-    worker (security playbook: regexes over untrusted input must be linear-time),
-    so a schema that runs unattended may not carry one."""
+    one cannot be proven linear-time, and `^(a+)+$` against a near-match only ends
+    when `validate()` cuts it off (security playbook: regexes over untrusted input
+    must be linear-time), so a schema that runs unattended may not carry one: it
+    would spend a turn on a timed-out verdict at every tick."""
     message = response_format_error({"type": "json_schema", "schema": schema})
     assert message and "may not" in message
 
@@ -703,3 +709,319 @@ def test_validate_still_accepts_ordinary_floats():
     ok, parsed, err = validate("[1.5, 1e10, -2.25e-3, 0.0]", {"type": "json_schema", "schema": {}})
     assert ok and err is None
     assert parsed == [1.5, 1e10, -0.00225, 0.0]
+
+
+# ---------------------------------------------------------------------------
+# The schema is the CALLER's: evaluating it must not be able to hurt the server
+# ---------------------------------------------------------------------------
+#
+# `response_format.schema` on a direct call is code in all but name. jsonschema
+# applies its `pattern` regexes with Python's `re`, follows its `$ref`s (to a URL
+# as well) and fans out over `anyOf`, so the owner of any agent could stall the
+# API process, or make it fetch a URL, with one request. `re` doubles its work
+# per extra character (Python 3.12, measured): `^(a+)+$` against N 'a's and a '!'
+# takes ~6 s at N=28, ~25 s at 30, ~100 s at 32 and hours at 40. A worker thread
+# does not help, because `re` holds the GIL for the whole match, so `validate()`
+# evaluates the schema in a killable child process under a wall-clock bound.
+
+_CATASTROPHIC_FORMAT = {
+    "type": "json_schema",
+    "schema": {"type": "string", "pattern": "^(a+)+$"},
+}
+_NEAR_MATCH = json.dumps("a" * 32 + "!")
+#: What the tests shrink the evaluator's bound to, and how long a bounded call may
+#: then take: the bound, plus starting and killing a child, plus a loaded runner.
+#: Unbounded, every call below runs for minutes.
+_TEST_BOUND_S = 2
+_TEST_BUDGET_S = 15
+
+
+@pytest.fixture
+def short_evaluation_bound(monkeypatch):
+    monkeypatch.setattr(structured_output, "_EVALUATION_TIMEOUT_S", _TEST_BOUND_S)
+
+
+def _fan_out_format(depth: int) -> dict:
+    """`anyOf: [d(n-1), d(n-1)]` all the way down: 2**depth evaluations of a schema
+    a kilobyte or two long, with no regex anywhere."""
+    defs: dict = {"d0": {"type": "integer"}}
+    for i in range(1, depth):
+        ref = {"$ref": f"#/$defs/d{i - 1}"}
+        defs[f"d{i}"] = {"anyOf": [ref, ref]}
+    return {
+        "type": "json_schema",
+        "schema": {"$defs": defs, "$ref": f"#/$defs/d{depth - 1}"},
+    }
+
+
+def test_validate_gives_up_on_a_catastrophic_pattern_instead_of_stalling(
+    short_evaluation_bound,
+):
+    started = time.monotonic()
+    ok, parsed, err = validate(_NEAR_MATCH, _CATASTROPHIC_FORMAT)
+    elapsed = time.monotonic() - started
+
+    assert elapsed < _TEST_BUDGET_S
+    assert ok is False and parsed is None
+    assert "could not be evaluated" in err
+    assert f"{_TEST_BOUND_S} seconds" in err
+
+
+def test_validate_gives_up_on_a_reference_fan_out_instead_of_stalling(
+    short_evaluation_bound,
+):
+    """No regex at all: thirty levels of two-way `anyOf` over `$ref` is 2**29
+    evaluations from a schema of about a kilobyte and a half."""
+    started = time.monotonic()
+    ok, parsed, err = validate('"not-an-integer"', _fan_out_format(30))
+    elapsed = time.monotonic() - started
+
+    assert elapsed < _TEST_BUDGET_S
+    assert ok is False and parsed is None
+    assert "could not be evaluated" in err
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected_ok"),
+    [('"ABC-123"', True), ('"abc-123"', False), ('"ABC-"', False)],
+)
+def test_validate_still_applies_an_ordinary_pattern(answer, expected_ok):
+    """Isolating the evaluation must not change a verdict: the same library
+    decides, in a child, and reports in the same words."""
+    schema = {"type": "string", "pattern": r"^[A-Z]{3}-\d+$"}
+    ok, parsed, err = validate(answer, {"type": "json_schema", "schema": schema})
+    assert ok is expected_ok
+    if expected_ok:
+        assert parsed == json.loads(answer) and err is None
+    else:
+        assert parsed is None and err.startswith("answer does not match schema: ")
+
+
+def test_validate_still_reports_a_pattern_that_is_not_a_regex_as_an_invalid_schema():
+    ok, parsed, err = validate('"x"', {"type": "json_schema", "schema": {"type": "string", "pattern": "["}})
+    assert not ok and parsed is None
+    assert "response_format schema is invalid" in err
+
+
+_LOCAL_REFS = {"n": {"type": "integer"}}
+
+
+@pytest.mark.parametrize(
+    ("schema", "answer", "expected_ok"),
+    [
+        (
+            {"$defs": _LOCAL_REFS, "properties": {"x": {"$ref": "#/$defs/n"}}},
+            '{"x": 1}',
+            True,
+        ),
+        (
+            {"$defs": _LOCAL_REFS, "properties": {"x": {"$ref": "#/$defs/n"}}},
+            '{"x": "a"}',
+            False,
+        ),
+        (
+            {
+                "$defs": {"n": {"$anchor": "num", "type": "integer"}},
+                "properties": {"x": {"$ref": "#num"}},
+            },
+            '{"x": 1}',
+            True,
+        ),
+        (
+            {
+                "$id": "https://example.test/root",
+                "$defs": {"n": {"$id": "n", "type": "integer"}},
+                "properties": {"x": {"$ref": "n"}},
+            },
+            '{"x": 1}',
+            True,
+        ),
+        ({"type": "array", "items": {"$ref": "#"}}, "[[], [[]]]", True),
+        ({"type": "array", "items": {"$ref": "#"}}, "[[], [1]]", False),
+        (
+            {
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "definitions": _LOCAL_REFS,
+                "properties": {"x": {"$ref": "#/definitions/n"}},
+            },
+            '{"x": 1}',
+            True,
+        ),
+    ],
+)
+def test_validate_still_resolves_references_inside_the_schema(schema, answer, expected_ok):
+    """Only a reference that points OUTSIDE the schema is refused (below); the
+    ordinary ways a schema reuses its own definitions keep working."""
+    ok, _, err = validate(answer, {"type": "json_schema", "schema": schema})
+    if expected_ok:
+        assert ok and err is None
+    else:
+        assert not ok and "does not match schema" in err
+
+
+def test_validate_never_fetches_a_reference_to_a_url():
+    """jsonschema's default registry answers a `$ref` to a URL with a blocking
+    HTTP GET (no timeout, a DeprecationWarning at most), so a caller could make
+    the server request any address it can reach and stall a request behind a
+    server that never answers. The reference is unresolvable instead."""
+    hits: list[str] = []
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            body = b'{"type": "integer"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/schema.json"
+        ok, parsed, err = validate("1", {"type": "json_schema", "schema": {"$ref": url}})
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert hits == []
+    assert ok is False and parsed is None
+    assert "could not be evaluated" in err
+
+
+def test_validate_reports_an_evaluator_that_fails_as_a_verdict_not_a_crash(monkeypatch):
+    """The child could not start, crashed, or ran out of memory: the run is
+    already paid for, so the caller gets a verdict (and the raw answer with it),
+    never an exception, and the schema is never evaluated in the API process."""
+    from src._subprocess_runner import SubprocessJobError
+
+    def _boom(*args, **kwargs):
+        raise SubprocessJobError("subprocess exited -9", exit_code=-9)
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _boom)
+    ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "could not be evaluated" in err
+
+
+def test_validate_reports_an_evaluator_that_cannot_start_as_a_verdict(monkeypatch):
+    def _cannot_fork(*args, **kwargs):
+        raise OSError(11, "Resource temporarily unavailable")
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _cannot_fork)
+    ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "could not be evaluated" in err
+
+
+@pytest.mark.parametrize("reply", [{"verdict": "shrug"}, {}, "ok", None, ["ok"]])
+def test_validate_fails_closed_on_a_reply_it_does_not_recognise(monkeypatch, reply):
+    """Only an explicit `ok` lets an answer through."""
+    monkeypatch.setattr(structured_output, "run_subprocess_job", lambda *args, **kwargs: reply)
+    ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "could not be evaluated" in err
+
+
+def test_responses_catastrophic_pattern_leaves_the_event_loop_turning(
+    env, shared_app, short_evaluation_bound, monkeypatch
+):
+    """The synchronous branch of `/responses` validates the answer inside an
+    `async def`. While `re` chews on a near-match the whole process makes no
+    progress, so every other request waits. A heartbeat on the SAME loop shows
+    whether the loop kept turning; the caller still gets its structured 422."""
+    import asyncio
+
+    import httpx
+
+    _patch_run_one_shot(monkeypatch, chat_id="chat-redos", answer=_NEAR_MATCH)
+
+    async def _drive():
+        gaps: list[float] = []
+
+        async def _heartbeat():
+            last = time.monotonic()
+            while True:
+                await asyncio.sleep(0.02)
+                now = time.monotonic()
+                gaps.append(now - last)
+                last = now
+
+        transport = httpx.ASGITransport(app=shared_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            # A first request through a cold app pays for lazy imports on the loop; do that
+            # before the heartbeat starts, so the silence measured is the validation's alone.
+            await client.post(
+                "/api/v1/agents/support-bot/responses",
+                json={"input": "warm up"},
+                headers=_auth(env["owner_token"]),
+            )
+            beat = asyncio.create_task(_heartbeat())
+            try:
+                response = await client.post(
+                    "/api/v1/agents/support-bot/responses",
+                    json={"input": "anything", "response_format": _CATASTROPHIC_FORMAT},
+                    headers=_auth(env["owner_token"]),
+                )
+            finally:
+                beat.cancel()
+        return response, max(gaps)
+
+    response, longest_silence = asyncio.run(_drive())
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "schema_validation_failed"
+    assert "could not be evaluated" in body["message"]
+    assert body["raw_answer"] == _NEAR_MATCH
+    assert longest_silence < 1.5
+
+
+def test_background_job_catastrophic_pattern_fails_the_job_inside_the_bound(env, short_evaluation_bound, monkeypatch):
+    import asyncio
+
+    from app.chat import headless
+
+    async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
+        return {"chat_id": "chat-bg-redos", "answer": _NEAR_MATCH, "timed_out": False}
+
+    monkeypatch.setattr(headless, "run_one_shot", _fake_run_one_shot)
+
+    from app.worker.kinds import _run_agent_response
+
+    async def _drive():
+        from app.chat.manager import set_current_chat_manager
+        from src.repositories import jobs_repo
+
+        set_current_chat_manager(object())
+        try:
+            job = jobs_repo().enqueue(
+                "agent_response",
+                {
+                    "mode": "fresh",
+                    "owner_user_id": "owner1",
+                    "owner_email": "owner@test.com",
+                    "agent_id": env["agent_id"],
+                    "prompt": "anything",
+                    "response_format": _CATASTROPHIC_FORMAT,
+                },
+            )
+            claimed = jobs_repo().claim_next(kinds=["agent_response"], worker_id="w1")
+            assert claimed["id"] == job["id"]
+            started = time.monotonic()
+            with pytest.raises(RuntimeError) as failed:
+                await asyncio.to_thread(_run_agent_response, claimed["payload_json"])
+            return time.monotonic() - started, str(failed.value)
+        finally:
+            set_current_chat_manager(None)
+
+    elapsed, error = asyncio.run(_drive())
+
+    assert elapsed < _TEST_BUDGET_S
+    assert "schema_validation_failed" in error
+    assert "could not be evaluated" in error

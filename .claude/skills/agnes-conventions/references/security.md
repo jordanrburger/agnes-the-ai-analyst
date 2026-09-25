@@ -80,6 +80,14 @@ alternation branches **disjoint** (e.g. `[^'\\]` first, then `\\.`), bound the
 match length, or use a real tokenizer. Anything applying a regex to
 analyst-supplied SQL or free text is in scope.
 
+When the **pattern itself** is caller-supplied (a `pattern` in a `response_format` JSON
+Schema) you cannot make it disjoint, and a thread does not help: `re` holds the GIL for the
+whole match. Evaluate the untrusted schema in a killable child under a wall-clock bound
+(`app/chat/structured_output.py` -> `src/_schema_eval_worker.py`, through
+`src/_subprocess_runner.py`), and never let jsonschema fetch a `$ref` from a URL. Do not
+answer with a hand-rolled "safe regex" check: `^(a+)+$` and its relatives are not the only
+way a schema costs unbounded time (a `$ref` chain over `anyOf` needs no regex at all).
+
 ## 6. Filesystem paths from untrusted names — validate + contain (F6, F15)
 
 Two layers, always both:

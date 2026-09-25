@@ -41,6 +41,7 @@ rules governing a reservation whose owning request crashed.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import hashlib
@@ -730,7 +731,10 @@ async def _create_agent_response_impl(
                 # path below as every other terminal response: a retry under the
                 # same Idempotency-Key replays this 422 verbatim instead of
                 # re-running `run_one_shot`.
-                ok, parsed, validation_error = validate(run_result["answer"], response_format)
+                # `validate()` evaluates the caller's schema in a child process and
+                # blocks until it answers (bounded, see `app.chat.structured_output`),
+                # so it goes through a thread: this is the event loop.
+                ok, parsed, validation_error = await asyncio.to_thread(validate, run_result["answer"], response_format)
                 turn_error = run_result.get("error")
                 if isinstance(turn_error, dict) and not run_result["answer"]:
                     # The turn ended on an `error` frame with nothing answered

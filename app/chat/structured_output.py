@@ -19,11 +19,23 @@ Callers (`app/api/agent_runtime.py`'s `/responses`, `app/worker/kinds.py`'s
 `_run_agent_response`) are responsible for: appending
 :func:`schema_directive`'s output to the prompt before the run, and calling
 :func:`validate` on the resulting `answer` afterward.
+
+**The schema is the caller's, so it is never evaluated in this process.**
+jsonschema applies a schema's ``pattern`` regexes with Python's ``re`` — which
+holds the GIL for a whole match, so a worker thread does not help — follows its
+``$ref`` chains, and fans out over ``anyOf``: a schema of a couple of kilobytes
+keeps a core busy for hours, and both callers of :func:`validate` sit on the event loop
+or on a job worker. :func:`validate` therefore hands the parsed answer and the
+schema to ``src/_schema_eval_worker.py`` in a child process that is killed after
+:data:`_EVALUATION_TIMEOUT_S`, and a schema that does not finish is a verdict, not
+a stall. It blocks while the child runs, so an ``async`` caller awaits it through
+``asyncio.to_thread``.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from typing import Any, Optional, Tuple
@@ -31,6 +43,9 @@ from typing import Any, Optional, Tuple
 import jsonschema
 
 from app.chat.sources import strip_block, strip_next_actions_block
+from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+
+logger = logging.getLogger(__name__)
 
 #: Matches a fenced code block anywhere in the text (```json ... ``` or
 #: plain ``` ... ```) — greedy-minimal so the FIRST fenced block wins, which
@@ -98,6 +113,59 @@ def _loads(text: str) -> Any:
     return json.loads(text, parse_constant=_refuse, parse_float=_finite)
 
 
+#: How long ONE schema may take to be evaluated against ONE answer, in seconds. A
+#: real schema takes milliseconds; the rest is the child's own start (~0.1 s) and
+#: headroom for a loaded host. A backstop against a schema written to run forever,
+#: not a tuning knob.
+_EVALUATION_TIMEOUT_S = 10
+
+_EVALUATOR_MODULE = "src._schema_eval_worker"
+
+
+def _evaluation_problem(parsed: Any, schema: Any) -> str | None:
+    """Why ``parsed`` fails ``schema`` (phrased for the caller), or ``None`` when it
+    satisfies it.
+
+    The schema is evaluated by ``src/_schema_eval_worker.py`` in a child process
+    under :data:`_EVALUATION_TIMEOUT_S` (see the module docstring). Every way the
+    child can fail — time out, crash, not start — comes back as a verdict, never as
+    an exception and never as a fallback to evaluating in this process: the run is
+    already paid for, so the caller keeps its answer and usage alongside the
+    failure, and an unbounded evaluation is exactly what is being avoided.
+    """
+    try:
+        result = run_subprocess_job(
+            _EVALUATOR_MODULE,
+            {"instance": parsed, "schema": schema},
+            timeout_sec=_EVALUATION_TIMEOUT_S,
+        )
+    except SubprocessJobError as exc:
+        if exc.exit_code is None:  # the runner's only exit_code=None failure is the wall-clock timeout
+            logger.warning("response_format schema evaluation exceeded %ss and was killed", _EVALUATION_TIMEOUT_S)
+            return (
+                "response_format schema could not be evaluated: "
+                f"it did not finish within {_EVALUATION_TIMEOUT_S} seconds"
+            )
+        logger.warning("response_format schema evaluator failed: %s (stderr tail: %r)", exc, exc.stderr[-300:])
+        return "response_format schema could not be evaluated: the evaluator failed"
+    except (OSError, TypeError, ValueError, RecursionError) as exc:
+        # The child could not be started (OSError), or the pair cannot be sent to it
+        # (json.dumps refuses a non-JSON value, or nesting past the recursion limit).
+        return f"response_format schema could not be evaluated: {str(exc)[:300]}"
+
+    verdict = result.get("verdict") if isinstance(result, dict) else None
+    message = str(result.get("message", "")) if isinstance(result, dict) else ""
+    if verdict == "ok":
+        return None
+    if verdict == "mismatch":
+        return f"answer does not match schema: {message}"
+    if verdict == "schema":
+        return f"response_format schema is invalid: {message}"
+    # "unevaluable" — in practice a `$ref` that resolves to nothing or leaves the
+    # schema — and any reply this code does not know: fail closed, as a verdict.
+    return f"response_format schema could not be evaluated: {message or 'unrecognised evaluator reply'}"
+
+
 def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, Optional[str]]:
     """Validate ``answer`` against ``response_format``.
 
@@ -130,6 +198,11 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     valid JSON". The prompt also tells the model to skip the trailer for a
     machine-readable reply — this is the half that does not depend on the
     model having listened.
+
+    The schema is evaluated out of process and under a wall-clock bound (module
+    docstring), so a call returns within :data:`_EVALUATION_TIMEOUT_S` however
+    hostile the schema — and blocks for as long as the child runs, which is why an
+    ``async`` caller runs it in a thread.
     """
     if not response_format or response_format.get("type") != "json_schema":
         return True, None, None
@@ -149,19 +222,13 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     if _too_deep(parsed):
         return False, None, f"answer is not valid JSON: nested deeper than {_MAX_ANSWER_DEPTH} levels"
 
-    try:
-        jsonschema.validate(parsed, schema)
-    except jsonschema.ValidationError as exc:
-        return False, None, f"answer does not match schema: {exc.message}"
-    except jsonschema.SchemaError as exc:
-        return False, None, f"response_format schema is invalid: {exc.message}"
-    except Exception as exc:
-        # jsonschema could not evaluate the schema at all — in practice an
-        # unresolvable `$ref`, which it reports with its own wrapped
-        # referencing error. That is the SCHEMA's fault, not the answer's, and
-        # it has to come back as a verdict: letting it escape fails the whole
-        # job with a bare traceback after the turn was already paid for.
-        return False, None, f"response_format schema could not be evaluated: {str(exc)[:300]}"
+    # A schema jsonschema cannot evaluate at all (in practice an unresolvable
+    # `$ref`) is the SCHEMA's fault, not the answer's, and has to come back as a
+    # verdict: letting it escape fails the whole job with a bare traceback after
+    # the turn was already paid for.
+    problem = _evaluation_problem(parsed, schema)
+    if problem is not None:
+        return False, None, problem
 
     return True, parsed, None
 
@@ -171,8 +238,9 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
 _REFERENCE_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
 
 #: Keywords that apply a caller-supplied regex to the model's answer. A regex
-#: cannot be proven linear-time, and ``^(a+)+$`` against a near-match pins the
-#: worker on every tick (security playbook section 5).
+#: cannot be proven linear-time, and ``^(a+)+$`` against a near-match only ends
+#: when :func:`validate` cuts it off at :data:`_EVALUATION_TIMEOUT_S` — a paid turn
+#: spent on a timed-out verdict at every tick (security playbook section 5).
 _REGEX_KEYWORDS = ("pattern", "patternProperties")
 
 #: The ONLY keywords whose value holds subschemas. jsonschema ignores every
@@ -257,9 +325,9 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
     and a scheduled schema is small enough to inline), a regex
     (``pattern``/``patternProperties``: applied to the model's answer on every
     tick it cannot be proven linear-time, and one pathological pattern against
-    a near-match pins the worker — the security playbook's rule on regexes
-    over untrusted text), and a schema so large that repeating it in every
-    prompt is itself the cost.
+    a near-match ends only when :func:`validate` cuts the evaluation off — a paid
+    turn spent on a timed-out verdict at every tick), and a schema so large that
+    repeating it in every prompt is itself the cost.
     """
     if response_format is None:
         return None

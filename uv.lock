@@ -242,7 +242,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "itsdangerous", marker = "extra == 'server'", specifier = ">=2.1.0" },
     { name = "jinja2", marker = "extra == 'server'", specifier = ">=3.1.0" },
-    { name = "jsonschema", specifier = ">=4.0.0" },
+    { name = "jsonschema", specifier = ">=4.18.0" },
     { name = "kbcstorage", marker = "extra == 'server'", specifier = ">=0.9.0" },
     { name = "langdetect", marker = "extra == 'session-analysis'", specifier = ">=1.0.9" },
     { name = "linkify-it-py", marker = "extra == 'server'", specifier = ">=2.0.0" },
