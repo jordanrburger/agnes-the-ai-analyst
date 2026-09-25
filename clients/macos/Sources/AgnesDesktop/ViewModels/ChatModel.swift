@@ -162,6 +162,11 @@ public final class ChatModel: ObservableObject {
   /// list`), so termination can cancel them and wait for their children.
   var directoryListings: [UUID: Task<Void, Never>] = [:]
   private var sendTexts: [String: String] = [:]
+  /// Conversation rows this model inserted itself (from SESSION, FATAL or
+  /// CLI_EXIT) that no listing has returned yet. Only these survive a
+  /// listing that omits them; once a listing includes one it is an ordinary
+  /// server row, and a later omission (archived, deleted) removes it.
+  var pendingConversationIDs: Set<String> = []
 
   private enum Transition: Equatable {
     case new(agentSlug: String)
@@ -225,8 +230,13 @@ public final class ChatModel: ObservableObject {
   /// excluded — the uncertainty banner's "Refresh history" action and the
   /// always-allowed cancel must keep working while either is set; `send()`
   /// and `upload()` layer their own extra checks on top of this.
+  ///
+  /// `isTerminating` is checked alongside `isShuttingDown`: it latches
+  /// synchronously when quit begins, while `isShuttingDown` is only set once
+  /// the coordinator's `Task` reaches `disconnect` — a command admitted in
+  /// between would start a turn the quit never cancels.
   var canIssueCommand: Bool {
-    guard controller != nil, isConnected, !isShuttingDown else { return false }
+    guard controller != nil, isConnected, !isShuttingDown, !isTerminating else { return false }
     guard let session = sessionInfo, session.isSendable else { return false }
     return currentState.lastFatal == nil
   }
@@ -248,7 +258,9 @@ public final class ChatModel: ObservableObject {
   /// Important 5).
   public var sendBlockedReason: String? {
     if isEmptyChatState { return firstMessageBlockedReason }
-    guard controller != nil, isConnected, !isShuttingDown else { return SendBlockedReason.notConnected }
+    guard controller != nil, isConnected, !isShuttingDown, !isTerminating else {
+      return SendBlockedReason.notConnected
+    }
     guard let session = sessionInfo, session.isSendable else { return SendBlockedReason.sessionNotReady }
     let state = currentState
     if state.lastFatal != nil { return SendBlockedReason.fatal }
@@ -417,6 +429,8 @@ public final class ChatModel: ObservableObject {
     transportFailureSummary = nil
     resetLiveFields()
     conversations = []
+    // The previous workspace's locally inserted rows are not "pending" here.
+    pendingConversationIDs = []
     agents = []
     agentCards = []
     agentCardsError = nil
@@ -480,6 +494,7 @@ public final class ChatModel: ObservableObject {
   /// refresh that finds the row genuinely gone server-side.
   public func reconcileLocallyDeletedConversation(_ id: String) {
     conversations.removeAll { $0.id == id }
+    pendingConversationIDs.remove(id)
     guard selectedConversationID == id else { return }
     deletedElsewhereNotice = nil
     Task { _ = await disconnect(cancelRunningTurn: false) }
@@ -980,6 +995,7 @@ public final class ChatModel: ObservableObject {
     if !conversations.contains(where: { $0.id == info.sessionID }) {
       conversations.insert(
         ConversationRow(id: info.sessionID, agentID: info.agentID), at: 0)
+      pendingConversationIDs.insert(info.sessionID)
     }
     applyHistory(info.messages, historyTruncated: info.historyTruncated, key: info.sessionID)
   }
@@ -1050,7 +1066,8 @@ public final class ChatModel: ObservableObject {
       try await controller.send(.send(opID: opID, input: text))
     } catch {
       // Never auto-retry a send.
-      failSend(opID: opID, key: key, tag: "not sent: \(error.localizedDescription)")
+      failSend(
+        opID: opID, key: key, tag: "not sent: \(error.localizedDescription)", sentText: text)
     }
   }
 
@@ -1185,6 +1202,7 @@ public final class ChatModel: ObservableObject {
       appendActivity("Fatal: \(fatal.code) — \(fatal.message)", raw: fatal.body, key: key)
       if let sessionID = fatal.sessionID, !conversations.contains(where: { $0.id == sessionID }) {
         conversations.insert(ConversationRow(id: sessionID), at: 0)
+        pendingConversationIDs.insert(sessionID)
       }
       // The spec lists FATAL among the records that satisfy the malformed
       // watchdog; the fatal golden also carries a TURN_END right after it
@@ -1196,6 +1214,7 @@ public final class ChatModel: ObservableObject {
     case .cliExit(let reason, let exitCode, let sessionID):
       if let sessionID, !conversations.contains(where: { $0.id == sessionID }) {
         conversations.insert(ConversationRow(id: sessionID), at: 0)
+        pendingConversationIDs.insert(sessionID)
       }
       reconcileDisconnection(
         summary: "The CLI exited (\(reason), status \(exitCode)).",
@@ -1459,16 +1478,26 @@ public final class ChatModel: ObservableObject {
     appendActivity("Command refused: \(label) — \(error.message)", raw: error.body, key: key)
   }
 
+  /// Ends a send that never reached the CLI. The turn state is model-wide
+  /// and belongs to whichever connection is live NOW: a write still queued
+  /// on an old controller can fail after a switch has torn that connection
+  /// down and the next conversation has started its own turn, so only the
+  /// op that still owns `turn` may reset it (and its watchdog). The item tag
+  /// and the draft restore are keyed by `key` and always apply — `sentText`
+  /// carries the text because a teardown already emptied `sendTexts`.
+  ///
   /// `tag`: the text this rejection appends to the originating user item,
   /// `nil` when the rejection is better left to another, more truthful
   /// indicator already on screen (`Self.rejectionText`'s `session_uncertain`
   /// case). The raw wire code always still reaches the activity feed via
   /// `applyCLIError`'s own `appendActivity` call, regardless of `tag`.
-  private func failSend(opID: String, key: String, tag: String?) {
-    let text = sendTexts.removeValue(forKey: opID)
-    turn = .idle
-    watchdog?.cancel()
-    watchdog = nil
+  private func failSend(opID: String, key: String, tag: String?, sentText: String? = nil) {
+    let text = sendTexts.removeValue(forKey: opID) ?? sentText
+    if turn.opID == opID {
+      turn = .idle
+      watchdog?.cancel()
+      watchdog = nil
+    }
     mutate(key) { state in
       if let tag, let index = state.items.firstIndex(where: { $0.id == opID }) {
         state.items[index].tags.append(tag)

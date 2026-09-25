@@ -80,8 +80,6 @@ final class TerminationCoordinator {
     // through the registry's termination handler.
     processes.beginTerminating()
 
-    let cancelRunningTurn = chat.turn.isActive
-
     Task {
       // Re-review round 2, Important 1 + 2: the transition join, `disconnect`,
       // AND the one-shot run's own cancellation now share ONE clock — moving
@@ -94,7 +92,10 @@ final class TerminationCoordinator {
         // runs-side `cancelAll()` above never reaches them.
         async let listingCancellation: Void = self.chat.cancelDirectoryListingsForTermination()
         async let processDrain: Void = self.processes.waitUntilIdle()
-        let outcome = await self.chat.disconnect(cancelRunningTurn: cancelRunningTurn)
+        // Always `true`: `disconnect` cancels whatever turn is live when it
+        // actually runs (`turn.opID`, nil when idle), never a decision
+        // snapshotted before this Task was scheduled.
+        let outcome = await self.chat.disconnect(cancelRunningTurn: true)
         await runCancellation
         await listingCancellation
         await processDrain

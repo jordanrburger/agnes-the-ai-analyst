@@ -811,6 +811,41 @@ final class ChatModelTests: XCTestCase {
       "the previous conversation is disconnected gracefully, exactly like detach() elsewhere")
   }
 
+  /// Devin review on #2488: a send still suspended in the OLD conversation's
+  /// writer when the user switches away must not, on failing later, reset
+  /// the turn the NEW conversation has since started — that reopened the
+  /// gate for a second concurrent send.
+  func testADelayedSendFailureFromAPreviousConversationLeavesTheCurrentTurnAlone() async throws {
+    model.conversations = [ConversationRow(id: "s1", agentID: "a1"), ConversationRow(id: "s2", agentID: "a1")]
+    await connect()
+    runner.holdNextSend()
+    model.setDraft("from s1")
+    let oldSend = Task { await model.send() }
+    await runner.waitUntilSendIsHeld()
+    let oldOpID = try XCTUnwrap(model.turn.opID)
+
+    let startsBeforeSwitch = runner.startCount
+    async let switched: Void = model.select(conversationID: "s2")
+    await runner.waitUntilStartCount(atLeast: startsBeforeSwitch + 1)
+    runner.emitLine(hello)
+    runner.emitLine(sessionLine(id: "s2", agent: nil, resumed: true))
+    await switched
+
+    model.setDraft("from s2")
+    await model.send()
+    let currentOpID = try XCTUnwrap(model.turn.opID)
+    XCTAssertNotEqual(currentOpID, oldOpID)
+
+    runner.failHeldSend(ChatCommandError.closed)
+    await oldSend.value
+
+    XCTAssertEqual(model.turn.opID, currentOpID, "the current conversation's turn is not the failing send's to end")
+    XCTAssertFalse(model.canSend, "a second send must stay refused while the current turn runs")
+    let oldItem = try XCTUnwrap(model.state(for: "s1").items.first { $0.id == oldOpID })
+    XCTAssertTrue(oldItem.tags.contains { $0.hasPrefix("not sent") }, "the failure still lands on its own item")
+    XCTAssertEqual(model.state(for: "s1").draft, "from s1", "the unsent text returns to its own composer")
+  }
+
   func testASecondSelectDuringAnInFlightTransitionReturnsOnlyAfterItsOwnTargetIsSelected() async {
     model.conversations = [
       ConversationRow(id: "A", agentID: "a1"),

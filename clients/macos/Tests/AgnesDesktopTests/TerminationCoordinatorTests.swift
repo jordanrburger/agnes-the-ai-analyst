@@ -79,6 +79,33 @@ final class TerminationCoordinatorTests: XCTestCase {
     XCTAssertEqual(runner.shutdownCalls(), [.graceful(cancelRunningTurn: nil)])
   }
 
+  /// Devin review on #2488: between the synchronous latch and the
+  /// coordinator's `disconnect`, a Send must already be refused — otherwise
+  /// it starts a turn the quit then exits under without cancelling.
+  func testASendIssuedAfterTerminationBeginsIsRefusedBeforeDisconnectRuns() async {
+    let runner = FakeChatSessionRunner()
+    let chat = await makeConnectedModel(runner)
+
+    let coordinator = TerminationCoordinator(chat: chat, runs: AppModel(cli: ChatTestCLI()))
+    coordinator.beginTermination { _ in }
+    // Still on the MainActor turn that latched: the coordinator's Task has
+    // not run, so `disconnect` has not set anything yet.
+    chat.setDraft("late")
+    XCTAssertFalse(chat.canSend, "Send is refused as soon as termination is latched")
+    XCTAssertNotNil(chat.sendBlockedReason)
+    await chat.send()
+
+    let deadline = Date().addingTimeInterval(3)
+    while coordinator.replyCount == 0, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+
+    XCTAssertFalse(
+      runner.sentCommands().contains { if case .send = $0 { return true } else { return false } },
+      "no turn may start once the quit has begun")
+    XCTAssertEqual(runner.shutdownCalls(), [.graceful(cancelRunningTurn: nil)])
+  }
+
   func testASecondTerminationRequestDoesNotReplyTwice() async {
     let runner = FakeChatSessionRunner()
     let chat = await makeConnectedModel(runner)
