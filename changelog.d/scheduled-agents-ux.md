@@ -30,3 +30,9 @@
   Schedules tab already filtered to them, and each agent card with a problem
   says "2 schedules need you". The cards add up to the badge.
   `/agents/schedules?show=<state>` opens the tab on any of its Show filters.
+
+### Fixed
+
+- The Schedules table no longer runs off the right edge at common desktop
+  widths with the sidebar open: "N earlier need you" moved under the Last
+  run badge, so the column that says whether anything broke stays in view.

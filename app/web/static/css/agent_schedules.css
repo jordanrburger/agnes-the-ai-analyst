@@ -512,15 +512,21 @@
     font-weight: 700;
 }
 
-/* ── "· 1 earlier needs you" beside a Succeeded badge ─────────────────────
+/* ── "1 earlier needs you" under a Succeeded badge ───────────────────────
    The newest run succeeded, an older one failed and nobody has seen it. The
    dot on the row says SOMETHING is unseen; this says what, in the cell that
    would otherwise be claiming all is well. Secondary ink, small, because it is
    a qualification of the badge beside it rather than a second badge — and the
    row's dot already carries the "unseen" colour. */
+/* On its own line under the badge, the way the connection note sits under
+   Next run: inline, it made Last run the widest column and pushed that
+   column — the one that answers "did anything break" — off the right edge
+   at 1280px with the sidebar open. */
 .act-attn-note {
-    margin-left: 6px;
+    display: block;
+    margin-top: 3px;
     font-size: 12px;
+    line-height: 1.35;
     color: var(--ds-text-secondary);
     white-space: nowrap;
 }

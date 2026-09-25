@@ -49,7 +49,7 @@
       here, in the cell that made the claim, and the row's dot marks it. -#}
   {%- set _older = s.attention_count - (1 if s.last_run.needs_attention else 0) -%}
   {%- if _older > 0 %}
-  <span class="act-attn-note" data-attn-note title="{{ _older }} earlier run{{ 's' if _older != 1 }} of this schedule failed and nobody has dismissed {{ 'it' if _older == 1 else 'them' }} yet — open the row to see {{ 'it' if _older == 1 else 'them' }}.">· {{ _older }} earlier need{{ 's' if _older == 1 }} you</span>
+  <span class="act-attn-note" data-attn-note title="{{ _older }} earlier run{{ 's' if _older != 1 }} of this schedule failed and nobody has dismissed {{ 'it' if _older == 1 else 'them' }} yet — open the row to see {{ 'it' if _older == 1 else 'them' }}.">{{ _older }} earlier need{{ 's' if _older == 1 }} you</span>
   {%- endif -%}
 {%- elif s.last_dispatch_status -%}
   {#- No outcome to show, so the DISPATCH status is all this instance knows.
