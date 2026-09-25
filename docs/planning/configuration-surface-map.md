@@ -32,7 +32,7 @@ these files moved by hundreds of lines within a week.
 | Terraform variables | 66 | 51 in `customer-instance`, 15 in `cloud-pg` |
 | DB tables that carry configuration | ~35 | see §7 |
 | Precedence levels | 5 | see §2, with 3 exceptions |
-| Lock mechanisms (a UI write is refused because something else decides the value) | 4, covering 10 leaves | see §2 → Locked fields |
+| Lock mechanisms (a UI write is refused because something else decides the value) | 4, covering 9 distinct leaves (`support.intake_url` by two) | see §2 → Locked fields |
 | Write paths into configuration | 5 | `.env`, Secret Manager, first-boot seed, admin overlay, `/api/admin/configure` |
 
 ---
@@ -88,7 +88,7 @@ hand-written and breaks where history demanded it (`features.news_enabled` →
 
 **Footgun (documented in `CONFIGURATION.md`):** a knob pinned in `.env` can
 never be changed through `/admin/server-config`, because the UI writes the tier
-the env var shadows. The editor says so for ten leaves; for everything else the
+the env var shadows. The editor says so for nine leaves; for everything else the
 save is accepted and does nothing (below).
 
 ### Locked fields
@@ -115,7 +115,7 @@ Terraform module assembles the pin in `main.tf`: `pin_keboola_endpoints` turns
 `keboola_stack_url` into the three Keboola entries and `config_endpoint_locks`
 appends free-form ones, which is how two entries for one path arise (F6).
 
-**Every other env-decided value is unlocked.** The 40 editable switches declare
+**Every other env-decided value is unlocked.** The 39 editable switches declare
 their env var in the registry, yet no pass reads it: a set `AGNES_*_ENABLED`
 leaves the section field editable, the save answers 200, lands in the overlay
 and changes nothing. Verified on `5cbc18487`: with `AGNES_NEWS_ENABLED=0`,
@@ -570,7 +570,7 @@ the day-1 name and passes review.
 | F15 | Low | Three client-side sync-state files, two schemas. | `cli/config.py`, `cli/lib/pull_sync.py` |
 | F16 | Low | Four places express "when does this run": `extraction.schedule`, per-connection crawl schedule, `table_registry.sync_schedule`, `agent_schedules`. | — |
 | F17 | High | An unparseable overlay at first load fails open. An *unreadable* overlay makes the process refuse to start; an *unparseable* one only degrades — with no last-good config yet, the process continues on the static base (built-in defaults on a Terraform VM) and stores that as its last-good config. The defaults leave `auth.allowed_domain` empty; the Google provider then skips its domain check, so any Google account can sign in and self-provision, and the Microsoft provider admits the tenant's B2B guests the same way. | `app/instance_config.py` (`load_instance_config`), `app/auth/providers/google.py`, `app/auth/providers/microsoft.py` — tracked in TEAG-134 |
-| F18 | Medium | Lock honesty covers 10 leaves (§2 → Locked fields). The 40 editable switches declare their env var in the registry but are never marked `env_locked` nor refused, so with the env var set a save answers 200 and does nothing; the ~35 hand-rolled env/YAML pairs likewise. Four lock mechanisms each carry their own "is it set" rule (a blank value locks in two of them, not in the other two) and two 409 body shapes. | `app/api/admin.py` (`_known_fields_resolved`, `update_server_config`), `app/api/artifacts_admin.py` |
+| F18 | Medium | Lock honesty covers 9 distinct leaves (§2 → Locked fields). The 39 editable switches declare their env var in the registry but are never marked `env_locked` nor refused, so with the env var set a save answers 200 and does nothing; the ~35 hand-rolled env/YAML pairs likewise. Four lock mechanisms each carry their own "is it set" rule (a blank value locks in two of them, not in the other two) and two 409 body shapes. | `app/api/admin.py` (`_known_fields_resolved`, `update_server_config`), `app/api/artifacts_admin.py` |
 | F19 | Low | Overlay writes are serialized per process only: `_overlay_write_lock` is a `threading.Lock`, `write_backend_state` takes `MigrationLock` instead, and all writers share the temp path `instance.yaml.tmp`. With `UVICORN_WORKERS > 1`, or a backend migration concurrent with a settings save, one save can drop the other's change — including a `database.backend` flip — or fail on a temp file another writer already renamed. | `app/api/admin.py`, `src/db_state_machine.py` |
 | F20 | Low | Code comments misdescribe the lock mechanism. `src/connection_resolver.py` says the repository's row decoder applies the endpoint pin, and `_CONNECTION_ENDPOINT_FIELDS` says the resolver does; neither does — it is enforced in the client constructors and refused on write in `connection_specs.py` (`endpoint_pin_refusal` explains why the decoder approach was dropped). `_apply_extraction_env_overrides` says `_EXTRACTION_ENV_LOCKS` is empty; it holds one entry. `_SUMMARIES_ENV` lists the same name twice. | `src/connection_resolver.py`, `src/orchestrator_security.py`, `app/api/admin.py`, `app/api/artifacts_admin.py` |
 

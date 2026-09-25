@@ -141,11 +141,11 @@ session in use by a live request is not torn down underneath it.
 ### Locks
 
 Today "locked" means "something other than the overlay decides this value and
-the editor knows it". Four mechanisms implement that, for 10 leaves in total
+the editor knows it". Four mechanisms implement that, for 9 distinct leaves in total
 (map → *Locked fields*): the credential-endpoint pin
 `AGNES_CONFIG_ENDPOINT_LOCKS`, two per-section env-lock tables (`extraction`,
 `support`) and one endpoint-local check (artifacts summaries). Every other
-env-decided value — the 40 switches included — is silently shadowed instead
+env-decided value — the 39 editable switches included — is silently shadowed instead
 (F18). In the target state a lock is not a precedence rule but **ownership**:
 the registry says who may write a key, the write path refuses everyone else,
 and there is only ever one value, so nothing needs overriding at read time.
@@ -286,7 +286,7 @@ move or corrects a behaviour that is wrong today. Recommended, not decided:
    beside `_apply_extraction_env_locks` marks every editable switch whose
    `env_var` is set, and the save path refuses it with the same 409. It is
    derived from `Switch.env_var`, so it needs no new table and becomes the
-   registry's ownership check later. It turns 40 silent no-op saves into
+   registry's ownership check later. It turns 39 silent no-op saves into
    visible refusals. The ~35 hand-rolled env/YAML pairs stay out of scope:
    each would need declaring first, which is the registry work itself.
 2. **Compare lock entries through `normalize_endpoint` (F6).** One line in

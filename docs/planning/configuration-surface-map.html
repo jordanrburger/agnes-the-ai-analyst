@@ -950,8 +950,8 @@ footer{
   </div>
 
   <div class="finding md">
-    <div class="top"><span class="chip md">medium</span><b>F18 · Only 10 leaves are locked; every other env-pinned value is silently shadowed</b></div>
-    <p>Four lock mechanisms — the endpoint pin, the <code>extraction</code> and <code>support</code> env-lock tables, and the artifacts-summaries check — mark 10 leaves read-only and refuse a save with 409. The 40 editable switches declare their env var in the registry, but none of that applies to them: with <code>AGNES_NEWS_ENABLED=0</code> a save of <code>features.news_enabled: true</code> answers 200 and changes nothing. The four mechanisms also disagree on whether a blank variable counts as set.</p>
+    <div class="top"><span class="chip md">medium</span><b>F18 · Only 9 leaves are locked; every other env-pinned value is silently shadowed</b></div>
+    <p>Four lock mechanisms — the endpoint pin, the <code>extraction</code> and <code>support</code> env-lock tables, and the artifacts-summaries check — mark 9 distinct leaves read-only and refuse a save with 409. The 39 editable switches declare their env var in the registry, but none of that applies to them: with <code>AGNES_NEWS_ENABLED=0</code> a save of <code>features.news_enabled: true</code> answers 200 and changes nothing. The four mechanisms also disagree on whether a blank variable counts as set.</p>
     <p class="src">app/api/admin.py (_known_fields_resolved) · app/api/artifacts_admin.py</p>
   </div>
 

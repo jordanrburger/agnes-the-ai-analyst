@@ -41,7 +41,9 @@ Most knobs resolve in this order — **first non-empty wins**:
 > The UI warns you only for the fields listed under
 > [Locked fields](#locked-fields). For every other env-pinned knob — the
 > feature switches included — the save succeeds and changes nothing; the
-> *Feature flags* table then shows the switch's source as `env`.
+> *Feature flags* table then shows the switch's source as `env`. The one
+> exception is `data_source.type`, where the saved value outranks `DATA_SOURCE`
+> (see the ownership map below), so the save does take effect.
 
 ### Locked fields
 
