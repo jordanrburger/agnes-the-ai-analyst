@@ -10,6 +10,10 @@ import Foundation
 final class TerminationCoordinator {
   private let chat: ChatModel
   private let runs: AppModel
+  /// Review C6: every one-shot CLI runner in the app. Production passes
+  /// `CLIProcessRegistry.shared`; the default is a fresh, empty registry so
+  /// a test's simulated quit never latches the shared one.
+  private let processes: CLIProcessRegistry
   private var started = false
   private let deadline: TimeInterval
 
@@ -45,9 +49,13 @@ final class TerminationCoordinator {
     2 * ChatShutdownEnvelope.worstCase + ChatSessionController.defaultStartupTimeout
     + deadlineMargin
 
-  init(chat: ChatModel, runs: AppModel, deadline: TimeInterval = TerminationCoordinator.defaultDeadline) {
+  init(
+    chat: ChatModel, runs: AppModel, processes: CLIProcessRegistry = CLIProcessRegistry(),
+    deadline: TimeInterval = TerminationCoordinator.defaultDeadline
+  ) {
     self.chat = chat
     self.runs = runs
+    self.processes = processes
     self.deadline = deadline
   }
 
@@ -66,6 +74,11 @@ final class TerminationCoordinator {
     // Important): a run requested after termination has begun must never
     // spawn, whichever of `beginTerminating()`/the `Task` below runs first.
     runs.beginTerminating()
+    // Review C6: every other CLI child — Library, Agents, Chats, the
+    // dashboard, the account's sign-in — is refused from here on and the
+    // running ones are cancelled; the refresh timer stops synchronously
+    // through the registry's termination handler.
+    processes.beginTerminating()
 
     let cancelRunningTurn = chat.turn.isActive
 
@@ -80,9 +93,11 @@ final class TerminationCoordinator {
         // Chat's discovery listings run on their own CLI client, so the
         // runs-side `cancelAll()` above never reaches them.
         async let listingCancellation: Void = self.chat.cancelDirectoryListingsForTermination()
+        async let processDrain: Void = self.processes.waitUntilIdle()
         let outcome = await self.chat.disconnect(cancelRunningTurn: cancelRunningTurn)
         await runCancellation
         await listingCancellation
+        await processDrain
         return outcome
       }
       self.lastOutcome = outcome

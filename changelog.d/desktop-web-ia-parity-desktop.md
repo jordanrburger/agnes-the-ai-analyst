@@ -72,6 +72,10 @@
   one's files, and a download could then fetch from the wrong conversation;
   the drawer now re-lists on every switch and downloads only from the
   conversation a file was listed for.
+- **Quitting stops every Agnes CLI process the desktop started.** A Library
+  listing, an upload or a sign-in still running at quit used to outlive the
+  app; quitting now stops the refresh timer, refuses new CLI work and waits
+  for each running child to exit.
 - **"Load more" no longer gets stuck.** A refresh landing while Library or
   Chats was loading the next page left "Load more" disabled for the rest of
   the session.

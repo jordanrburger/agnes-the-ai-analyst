@@ -42,6 +42,8 @@ public final class RefreshCoordinator: ObservableObject {
   /// The rail search's owner. Optional only so a test that does not care
   /// about search can leave it out; production always passes it.
   private let app: AppModel?
+  /// Review C6: once quitting began, no sweep may start and the timer stops.
+  private let processes: CLIProcessRegistry
   private let scheduler: any RefreshScheduling
   private var timerTask: Task<Void, Never>?
   /// The last executable any `refreshAll` was given — what a mutation fired
@@ -101,9 +103,11 @@ public final class RefreshCoordinator: ObservableObject {
     account: AccountModel, library: LibraryBrowseModel, agents: AgentsBrowseModel,
     chats: ChatsBrowseModel, dashboard: ChatDashboardModel, chat: ChatModel,
     app: AppModel? = nil,
+    processes: CLIProcessRegistry = .shared,
     scheduler: any RefreshScheduling = SystemRefreshScheduler()
   ) {
     self.app = app
+    self.processes = processes
     self.account = account
     self.library = library
     self.agents = agents
@@ -134,6 +138,9 @@ public final class RefreshCoordinator: ObservableObject {
   /// filter must not appear, newly inserted, at the top of the rail's
   /// active list.
   public func attach() {
+    // Review C6: the quit stops the timer synchronously, before its next
+    // tick could start a sweep of six CLI commands.
+    processes.onTerminating { [weak self] in self?.stopTimer() }
     account.onWorkspaceChanged = { [weak self] _ in
       self?.invalidateCaches()
     }
@@ -209,7 +216,7 @@ public final class RefreshCoordinator: ObservableObject {
     // Deferred wave, B2: an explicit guard here, not just at every call
     // site — `onSignedIn` (below) calls this too, and must not start a
     // loop the app is not currently visible for.
-    guard account.state != .signedOut, isVisible else { return }
+    guard account.state != .signedOut, isVisible, !processes.isTerminating else { return }
     timerTask = Task { [weak self] in
       while !Task.isCancelled {
         guard let self else { return }
@@ -259,6 +266,7 @@ public final class RefreshCoordinator: ObservableObject {
   /// broadest pending one) would close this; not implemented because
   /// nothing on this branch depends on the distinction today.
   public func refreshAll(reason: Reason, executable: URL?) async {
+    guard !processes.isTerminating else { return }
     pendingSweep = (reason, executable)
     if let running = sweepTask {
       await running.value
@@ -276,6 +284,8 @@ public final class RefreshCoordinator: ObservableObject {
   }
 
   private func runSweep(reason: Reason, executable: URL?) async {
+    // A sweep already queued when quitting began must not start either.
+    guard !processes.isTerminating else { return }
     if reason == .workspaceChanged {
       // Idempotent with the immediate drop in `attach()`'s handler — this
       // covers a caller that invokes `refreshAll(reason: .workspaceChanged)`

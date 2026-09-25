@@ -66,7 +66,8 @@ struct AgnesDesktopApp: App {
           // replacing a coordinator that already has state (`started`,
           // `replyCount`) accumulated.
           if appDelegate.coordinator == nil {
-            appDelegate.coordinator = TerminationCoordinator(chat: chat, runs: model)
+            appDelegate.coordinator = TerminationCoordinator(
+              chat: chat, runs: model, processes: .shared)
           }
         }
         // Task 3, spec 3.6: the user menu's "Desktop settings…" item opens

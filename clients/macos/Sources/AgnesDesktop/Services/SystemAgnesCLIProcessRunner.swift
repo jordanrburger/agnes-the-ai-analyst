@@ -44,13 +44,22 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
 
   func escalationCountForTesting() -> Int { lock.withLock { escalationCount } }
 
+  /// Review C6: the app-wide registry quitting cancels through.
+  private let registry: CLIProcessRegistry
+
+  /// Children started and not yet reaped.
+  var activeProcessCount: Int { lock.withLock { activeProcesses.count } }
+
   init(
+    registry: CLIProcessRegistry = .shared,
     standardOutputLimit: Int = defaultStandardOutputLimit,
     standardErrorLimit: Int = defaultStandardErrorLimit
   ) {
     precondition(standardOutputLimit > 0 && standardErrorLimit > 0)
+    self.registry = registry
     self.standardOutputLimit = standardOutputLimit
     self.standardErrorLimit = standardErrorLimit
+    registry.register(self)
   }
 
   func run(
@@ -59,7 +68,10 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
     arguments: [String],
     environment: [String: String]
   ) async throws -> AgnesCLIProcessOutput {
-    try await withCheckedThrowingContinuation { continuation in
+    // Review C6: once the app is quitting, no new child is started at all.
+    // A quit landing after this check is caught in `setActiveProcess`.
+    if registry.isTerminating { throw CancellationError() }
+    return try await withCheckedThrowingContinuation { continuation in
       let process = Process()
       let slot = ProcessSlot(process: process)
       let stdout = Pipe()
@@ -179,7 +191,11 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
   private func setActiveProcess(_ slot: ProcessSlot, requestID: UUID) {
     lock.withLock {
       precondition(activeProcesses[requestID] == nil, "Duplicate Agnes CLI request id")
-      slot.cancelRequested = pendingCancellationIDs.remove(requestID) != nil
+      // A quit that began after `run`'s own check but before this slot was
+      // visible to `cancelAll()` still cancels it: `run` interrupts right
+      // after `Process.run()` when `cancelRequested` is set.
+      slot.cancelRequested =
+        pendingCancellationIDs.remove(requestID) != nil || registry.isTerminating
       activeProcesses[requestID] = slot
     }
   }
