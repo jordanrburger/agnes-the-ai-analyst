@@ -1,0 +1,2 @@
+### Changed
+- Artifacts: the security check for per-reader live data now shows the model's own reasoning — one or two sentences on what the document's code does with the data and why that led to its verdict — on the artifact's detail page, in `agnes artifact code-review` and through the API. An approval now explains itself too, not only a rejection. The reasoning never decides the verdict; a check whose model gives none behaves exactly as before.

@@ -457,6 +457,7 @@ REVIEW_SCHEMA: dict = {
     "type": "object",
     "properties": {
         "verdict": {"type": "string", "enum": ["approve", "reject", "unknown"]},
+        "assessment": {"type": "string"},
         "findings": {
             "type": "array",
             "items": {
@@ -472,7 +473,11 @@ REVIEW_SCHEMA: dict = {
             },
         },
     },
-    "required": ["verdict", "findings"],
+    # `assessment` is required HERE because OpenAI-compatible strict
+    # structured output (`response_format.json_schema.strict`) rejects a
+    # schema whose properties are not all required. It is still optional to
+    # the parser (`_parse_verdict`): it explains a verdict, never decides one.
+    "required": ["verdict", "assessment", "findings"],
     "additionalProperties": False,
 }
 
@@ -512,7 +517,9 @@ Answer strictly in the JSON schema. verdict: "reject" if you can trace data to a
 is obfuscated around a sink; "unknown" if you cannot be confident either way (for example the relevant code \
 is in another part of the document you cannot see); "approve" only if you are confident no data can leave. \
 For every finding give a source-to-effect trace ("Agnes.data('q') -> rows -> url -> location.href"), where \
-it is (script number/line or element), and why. Keep each field under 300 characters."""
+it is (script number/line or element), and why. Always set "assessment": one or two plain sentences, for the \
+person who reads the check, saying what the code does with the live data and why that led to your verdict \
+(for an approve, where the data ends up and why it stays on the page). Keep each field under 300 characters."""
 
 
 def _prompt(chunk: str, *, part: int, parts: int, mode: str, scan: ScanResult, title: str) -> str:
@@ -614,7 +621,11 @@ def _clip(value: Any) -> str:
     return text if len(text) <= _MAX_FIELD else text[: _MAX_FIELD - 1] + "…"
 
 
-def _parse_verdict(result: Any) -> tuple[str, list[dict]] | None:
+def _parse_verdict(result: Any) -> tuple[str, list[dict], str] | None:
+    """``(verdict, findings, assessment)``. The assessment is the model's own
+    one-line reasoning, shown to whoever reads the check; it explains a
+    verdict but never decides one, so a missing or empty one is ``""``, not a
+    failed parse (the verdict and findings stay fail-closed)."""
     if not isinstance(result, dict):
         return None
     verdict = result.get("verdict")
@@ -623,6 +634,7 @@ def _parse_verdict(result: Any) -> tuple[str, list[dict]] | None:
     raw = result.get("findings")
     if not isinstance(raw, list):
         return None
+    assessment = _clip(result.get("assessment")) if isinstance(result.get("assessment"), str) else ""
     findings = []
     for item in raw[:MAX_FINDINGS]:
         if not isinstance(item, dict):
@@ -637,7 +649,7 @@ def _parse_verdict(result: Any) -> tuple[str, list[dict]] | None:
                 "source": "llm",
             }
         )
-    return verdict, findings
+    return verdict, findings, assessment
 
 
 # ---------------------------------------------------------------------------
@@ -760,6 +772,7 @@ def run_code_review_job(payload: dict) -> dict:
     deadline = time.monotonic() + cfg["timeout_seconds"]
     verdicts: list[str] = []
     llm_findings: list[dict] = []
+    assessments: list[tuple[str, str]] = []  # (chunk verdict, its assessment)
     title = str(version.get("title") or "")
     for index, chunk in enumerate(chunks, start=1):
         remaining = deadline - time.monotonic()
@@ -783,19 +796,38 @@ def run_code_review_job(payload: dict) -> dict:
         parsed = _parse_verdict(result)
         if parsed is None:
             return finish("error", scan_findings, reviewer=model, note="the model's answer could not be understood")
-        verdict, found = parsed
+        verdict, found, assessment = parsed
         verdicts.append(verdict)
         llm_findings += found
+        if assessment and (verdict, assessment) not in assessments:
+            assessments.append((verdict, assessment))
     findings = [*llm_findings, *scan_findings]
+
+    # The note carries the model's own reasoning, so a person reading the
+    # check sees WHY — not just the verdict. Only the chunks whose verdict
+    # decided the outcome speak for it: a flagged version must show the
+    # rejecting chunk's reason, never an approving chunk's that happened to
+    # come first. It explains, never decides: with no such assessment a held
+    # version keeps its fixed explanation and an approval shows none.
+    def reasoning_for(decisive: str) -> str | None:
+        texts = [text for verdict, text in assessments if verdict == decisive]
+        return _clip(" ".join(texts)) if texts else None
+
     if "reject" in verdicts:
         return finish(
-            "flagged", findings, reviewer=model, note="the model found a way for reader data to leave the page"
+            "flagged",
+            findings,
+            reviewer=model,
+            note=reasoning_for("reject") or "the model found a way for reader data to leave the page",
         )
     if "unknown" in verdicts:
         return finish(
-            "needs_admin", findings, reviewer=model, note="the model could not decide; an admin reviews this version"
+            "needs_admin",
+            findings,
+            reviewer=model,
+            note=reasoning_for("unknown") or "the model could not decide; an admin reviews this version",
         )
-    return finish("approved", findings, reviewer=model, note=None)
+    return finish("approved", findings, reviewer=model, note=reasoning_for("approve"))
 
 
 def _record(artifact: dict, number: int, *, state: str, findings: list[dict], reviewer: str | None) -> None:

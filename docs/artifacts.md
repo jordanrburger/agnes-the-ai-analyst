@@ -519,7 +519,16 @@ approved author (no model spend on data that could not be served anyway).
   the author code framed as hostile input (comments, strings and filenames
   may lie; safety is never inferred from intent). It answers strict JSON:
   `approve` | `reject` | `unknown`, each finding with a source-to-effect
-  trace. A document that fits one chunk goes whole; a larger one goes as its
+  trace, plus a one-or-two-sentence `assessment` of what the code does with
+  the data and why that led to the verdict. The assessment is stored as the
+  version's check note, so a person sees the reasoning — for an approval
+  too, where there are no findings to read, and only the assessments of the
+  chunks whose verdict decided the outcome are used. It explains a verdict and
+  never decides one. It is *required in the JSON schema* sent to the model,
+  because OpenAI-compatible strict structured output rejects a schema whose
+  properties are not all required, but *optional to the parser*: a missing or
+  malformed assessment is ignored rather than failing the check, and without
+  one a held version keeps its fixed note. A document that fits one chunk goes whole; a larger one goes as its
   code only, in chunks — unless the raw text shows code the parser did not
   extract (more `<script` tags than it saw, a handler or script URL with no
   matching segment), which holds the version for an Admin (`needs_admin`). **Only HTML/code is sent, never a data row** — the
@@ -554,8 +563,8 @@ account's, identical for every reader, and never a reader's own.
 
 **What the owner and an Admin see.** The detail page's *Data* section shows,
 in `viewer` mode, a *Security check for per-reader data* panel: the state,
-the findings with their traces, who checked it (model id, `scan`, or
-`admin:<id>`) and when, whether the version's author is approved, and
+the findings with their traces, the model's own reasoning, who checked it
+(model id, `scan`, or `admin:<id>`) and when, whether the version's author is approved, and
 *Re-run check*. An Editor may re-run only a failed (`error`), never-run or
 stuck (`pending` for over 15 minutes) check — re-running a `flagged` verdict
 until a model happens to approve it is exactly what the rule prevents; fix
