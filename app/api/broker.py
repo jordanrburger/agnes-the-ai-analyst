@@ -49,6 +49,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import unquote, urlsplit
 
+import httpcore
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -303,6 +304,101 @@ _ANTHROPIC_TIMEOUT = httpx.Timeout(connect=15.0, read=600.0, write=60.0, pool=15
 #   users' calls behind long answers and fail them with PoolTimeout.
 _UPSTREAM_LIMITS = httpx.Limits(max_connections=None, max_keepalive_connections=32, keepalive_expiry=240.0)
 
+# HTTP/2 on the upstream client. The keep-alive pool alone did not survive a
+# real chat burst behind a NAT gateway that admits only ~32 concurrent new
+# connections per VM to one destination: a few concurrent sessions sent
+# hundreds of calls a minute, far more than 32 in flight at once, and every
+# call past the idle pool dialled a connection the NAT then dropped (15 s
+# ConnectTimeout). Over HTTP/2 every concurrent call to one upstream is a
+# stream on ONE connection -- measured on such an instance, 150 concurrent
+# calls all succeeded over a single connection where HTTP/1.1 lost 117 of
+# them. ALPN picks the protocol per origin, so an upstream that does not offer
+# h2 (a dispatcher over plain http://, a TLS endpoint without h2) keeps
+# HTTP/1.1 through the same client with no configuration.
+#
+# One HTTP/2 hazard is handled here rather than accepted: while the first
+# connection to an origin is still being dialled, httpcore queues every other
+# call on it, and when that connect fails each queued call dials again in
+# turn, under the connection's lock -- a burst of N calls during a blackholed
+# connect took N x 15 s to fail instead of 15 s. ``_FailTogetherConnection``
+# hands the failure to every call queued on the attempt, so a failed connect
+# costs every one of them the same single connect timeout it did on HTTP/1.1.
+
+
+class _FailTogetherConnection(httpcore.AsyncHTTPConnection):
+    """A connection whose failed connect fails every call queued on it.
+
+    httpcore serialises calls on a not-yet-connected connection behind its
+    request lock and lets each one re-dial after the first failed. Remembering
+    the failure makes the waiters raise it too; a connection is never reused
+    after a failed connect (httpcore expires it), so the memory never outlives
+    the one attempt. A cancelled connect is not a failure of the upstream and is
+    not remembered -- the next waiter dials itself."""
+
+    _connect_error: Exception | None = None
+
+    async def _connect(self, request: httpcore.Request) -> httpcore.AsyncNetworkStream:
+        failed = self._connect_error
+        if failed is not None:
+            # A fresh instance of the same class: httpx maps httpcore's
+            # exception types onto its own, so the caller sees the same
+            # ``httpx.ConnectTimeout`` / ``ConnectError`` the first call did.
+            raise type(failed)(*failed.args)
+        try:
+            return await super()._connect(request)
+        except Exception as exc:
+            self._connect_error = exc
+            raise
+
+
+class _UpstreamPool(httpcore.AsyncConnectionPool):
+    def create_connection(self, origin: httpcore.Origin) -> httpcore.AsyncConnectionInterface:
+        return _FailTogetherConnection(
+            origin=origin,
+            ssl_context=self._ssl_context,
+            keepalive_expiry=self._keepalive_expiry,
+            http1=self._http1,
+            http2=self._http2,
+            retries=self._retries,
+            local_address=self._local_address,
+            uds=self._uds,
+            network_backend=self._network_backend,
+            socket_options=self._socket_options,
+        )
+
+
+class _UpstreamTransport(httpx.AsyncHTTPTransport):
+    """httpx's own transport over :class:`_UpstreamPool`, HTTP/2 enabled.
+
+    Direct connections only: a proxy configured through the environment is
+    mounted by the client as its own, more specific transport (built with the
+    client's ``http2``/``limits``) and does not reach this one. ``http1`` and
+    ``network_backend`` exist for the tests (h2c prior knowledge, a scripted
+    network)."""
+
+    def __init__(
+        self,
+        *,
+        limits: httpx.Limits,
+        http1: bool = True,
+        network_backend: Any = None,
+    ) -> None:
+        super().__init__(http2=True, http1=http1, limits=limits)
+        self._pool = _UpstreamPool(
+            ssl_context=httpx.create_ssl_context(),
+            max_connections=limits.max_connections,
+            max_keepalive_connections=limits.max_keepalive_connections,
+            keepalive_expiry=limits.keepalive_expiry,
+            http1=http1,
+            http2=True,
+            network_backend=network_backend,
+        )
+
+
+def _upstream_transport() -> httpx.AsyncBaseTransport:
+    return _UpstreamTransport(limits=_UPSTREAM_LIMITS)
+
+
 # One client per event loop: an httpx pool's connections and locks belong to
 # the loop that opened them. Production runs one loop per process, so this is
 # one client per process; a caller that runs each call under ``asyncio.run``
@@ -331,7 +427,16 @@ def _upstream_client() -> httpx.AsyncClient:
         del _upstream_clients[stale]
     client = _upstream_clients.get(loop)
     if client is None or getattr(client, "is_closed", False):
-        client = httpx.AsyncClient(timeout=_ANTHROPIC_TIMEOUT, limits=_UPSTREAM_LIMITS)
+        client = httpx.AsyncClient(
+            timeout=_ANTHROPIC_TIMEOUT,
+            # ``limits`` and ``http2`` configure the proxy transport the client
+            # mounts from the environment (``https://`` beats ``all://``, so a
+            # configured proxy still wins); direct traffic goes through the
+            # ``all://`` mount, which carries both itself.
+            limits=_UPSTREAM_LIMITS,
+            http2=True,
+            mounts={"all://": _upstream_transport()},
+        )
         _upstream_clients[loop] = client
     return client
 
@@ -349,6 +454,13 @@ async def close_upstream_clients() -> None:
 # typed 503 within about two connect timeouts, not after a long hidden stall.
 # Nothing that fails later -- a write, a read, a protocol error -- is replayed:
 # the upstream may already be processing, and billing, the request.
+#
+# Over HTTP/2 the re-dial is cheap: the calls whose connect failed together
+# (``_FailTogetherConnection``) re-dial onto ONE new connection, so a burst
+# costs the upstream one extra connection attempt rather than one per call.
+# That is why it stays: on HTTP/1.1 behind an exhausted NAT the re-dial
+# doubled the SYNs of a burst the NAT was already dropping, which is no longer
+# the shape of a failure here.
 _CONNECT_RETRY_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError)
 _MAX_CONNECT_RETRIES = 1
 _CONNECT_RETRY_BASE_DELAY_SEC = 0.25
