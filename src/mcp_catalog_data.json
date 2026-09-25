@@ -2,17 +2,6 @@
   "_comment": "One-click MCP catalog (issue #2828). Each entry's endpoint was verified against the vendor's own official docs (docs_url) \u2014 see the PR description for the full sourcing table. verified_note carries anything a connecting admin should know (beta/plan-gating/scope caveats). Add an entry by appending an object here; no code change needed.",
   "entries": [
     {
-      "slug": "devrev",
-      "name": "DevRev",
-      "description": "Search and manage DevRev work items, tickets, and objects.",
-      "category": "CRM & Sales",
-      "endpoint": "https://api.devrev.ai/mcp/v1",
-      "transport": "http",
-      "auth_type": "bearer",
-      "docs_url": "https://devrev.ai/docs/product/remote-mcp",
-      "verified_note": "PAT (api_key) is the stable, documented path. OAuth2 is also offered but explicitly alpha status and unsupported in some clients (e.g. Claude Code) \u2014 recommend defaulting the catalog to PAT auth."
-    },
-    {
       "slug": "hubspot",
       "name": "HubSpot",
       "description": "Read/write access to HubSpot CRM objects, activities, and marketing content.",
@@ -30,75 +19,9 @@
       "category": "Cloud & Infra",
       "endpoint": "https://mcp.cloudflare.com/mcp",
       "transport": "http",
-      "auth_type": "oauth",
+      "auth_type": "bearer",
       "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
       "verified_note": "Cloudflare's own docs enumerate this as one of a family of distinct hosted remote MCP servers, all sharing the same OAuth flow against a Cloudflare account."
-    },
-    {
-      "slug": "cloudflare-audit-logs",
-      "name": "Cloudflare Audit Logs",
-      "description": "Query Cloudflare audit logs and generate review reports.",
-      "category": "Cloud & Infra",
-      "endpoint": "https://auditlogs.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-dex",
-      "name": "Cloudflare Digital Experience Monitoring (DEX)",
-      "description": "Monitor critical application experience for an organization.",
-      "category": "Cloud & Infra",
-      "endpoint": "https://dex.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-dns-analytics",
-      "name": "Cloudflare DNS Analytics",
-      "description": "Optimize DNS performance and debug DNS issues.",
-      "category": "Cloud & Infra",
-      "endpoint": "https://dns-analytics.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-logpush",
-      "name": "Cloudflare Logpush",
-      "description": "Quick summaries and health checks for Logpush jobs.",
-      "category": "Cloud & Infra",
-      "endpoint": "https://logs.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-observability",
-      "name": "Cloudflare Observability",
-      "description": "Debug and inspect application logs and analytics on Cloudflare.",
-      "category": "Cloud & Infra",
-      "endpoint": "https://observability.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-casb",
-      "name": "Cloudflare One CASB",
-      "description": "Identify security misconfigurations across connected SaaS applications.",
-      "category": "Cloud & Infra",
-      "endpoint": "https://casb.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
     },
     {
       "slug": "digitalocean-apps",
@@ -151,7 +74,7 @@
       "category": "Cloud & Infra",
       "endpoint": "https://mcp.neon.tech/mcp",
       "transport": "http",
-      "auth_type": "oauth",
+      "auth_type": "bearer",
       "docs_url": "https://neon.com/docs/ai/connect-mcp-clients-to-neon",
       "verified_note": "Also accepts a Neon API key as a bearer token for agents/CI. Docs explicitly say it's 'intended for development and testing only.' The older SSE endpoint is deprecated (shutting down on/after Oct 1, 2026)."
     },
@@ -184,7 +107,7 @@
       "category": "Cloud & Infra",
       "endpoint": "https://mcp.supabase.com/mcp",
       "transport": "http",
-      "auth_type": "oauth",
+      "auth_type": "bearer",
       "docs_url": "https://supabase.com/docs/guides/ai-tools/mcp",
       "verified_note": "Dynamic OAuth against the caller's Supabase org, no manual token needed in the typical flow. All tool groups enabled by default except Storage."
     },
@@ -206,7 +129,7 @@
       "category": "Communication",
       "endpoint": "https://mcp.intercom.com/mcp",
       "transport": "http",
-      "auth_type": "oauth",
+      "auth_type": "bearer",
       "docs_url": "https://developers.intercom.com/docs/guides/mcp",
       "verified_note": "A separate EU endpoint exists (mcp.eu.intercom.com); AU-hosted workspaces are explicitly not yet supported. Direct API-token bearer auth is also supported. Mostly read-only tool set."
     },
@@ -220,50 +143,6 @@
       "auth_type": "oauth",
       "docs_url": "https://docs.slack.dev/ai/slack-mcp-server/",
       "verified_note": "GA. Requires a Slack app (directory-published or internal) authorized by a workspace admin \u2014 not a bare personal connect flow. Slack explicitly does not support SSE or Dynamic Client Registration."
-    },
-    {
-      "slug": "twilio",
-      "name": "Twilio",
-      "description": "Search Twilio's public API docs and specs (does not send messages or place calls).",
-      "category": "Communication",
-      "endpoint": "https://mcp.twilio.com/docs",
-      "transport": "http",
-      "auth_type": "none",
-      "docs_url": "https://www.twilio.com/docs/ai/mcp",
-      "verified_note": "Explicitly Public Beta. IMPORTANT: this server only indexes/searches public API specs and docs \u2014 it does NOT execute real Twilio API calls (no sending SMS/calls). A separate local/self-run open-source package (twilio-labs/mcp) does expose live API tools but is not this remote endpoint."
-    },
-    {
-      "slug": "apify",
-      "name": "Apify",
-      "description": "AI-agent access to Apify's 70,000+ Actors (scrapers/crawlers) and platform docs.",
-      "category": "Data & Analytics",
-      "endpoint": "https://mcp.apify.com",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://docs.apify.com/integrations/mcp",
-      "verified_note": "Also supports bearer_token (Apify API token). A narrow unauthenticated mode exists only for tools explicitly marked safe for unauthenticated use."
-    },
-    {
-      "slug": "cloudflare-graphql-analytics",
-      "name": "Cloudflare GraphQL Analytics",
-      "description": "Query Cloudflare analytics data through its GraphQL API.",
-      "category": "Data & Analytics",
-      "endpoint": "https://graphql.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-radar",
-      "name": "Cloudflare Radar",
-      "description": "Global Internet traffic insights, trends, and URL scans.",
-      "category": "Data & Analytics",
-      "endpoint": "https://radar.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
     },
     {
       "slug": "keboola-azure-north-europe",
@@ -387,94 +266,6 @@
       "verified_note": "Personal API Token (bearer_token) supported as a fallback for headless/automated setups."
     },
     {
-      "slug": "cloudflare-agents-sdk-docs",
-      "name": "Cloudflare Agents SDK Documentation",
-      "description": "Token-efficient search of the Cloudflare Agents SDK documentation.",
-      "category": "Dev tools",
-      "endpoint": "https://agents.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence. Note this one lives on a different subdomain pattern (agents.cloudflare.com) than its 16 siblings (*.mcp.cloudflare.com)."
-    },
-    {
-      "slug": "cloudflare-ai-gateway",
-      "name": "Cloudflare AI Gateway",
-      "description": "Search AI Gateway logs and inspect prompts/responses.",
-      "category": "Dev tools",
-      "endpoint": "https://ai-gateway.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-autorag",
-      "name": "Cloudflare AutoRAG (AI Search)",
-      "description": "List and search documents indexed in Cloudflare AI Search (AutoRAG).",
-      "category": "Dev tools",
-      "endpoint": "https://autorag.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-browser-rendering",
-      "name": "Cloudflare Browser Rendering",
-      "description": "Fetch web pages, convert to markdown, and take screenshots.",
-      "category": "Dev tools",
-      "endpoint": "https://browser.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-docs",
-      "name": "Cloudflare Documentation",
-      "description": "Up-to-date reference search over Cloudflare's own documentation.",
-      "category": "Dev tools",
-      "endpoint": "https://docs.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-container",
-      "name": "Cloudflare Sandbox (Container)",
-      "description": "Spin up a sandboxed development environment on Cloudflare.",
-      "category": "Dev tools",
-      "endpoint": "https://containers.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-workers-bindings",
-      "name": "Cloudflare Workers Bindings",
-      "description": "Build Workers applications with storage, AI, and compute primitives.",
-      "category": "Dev tools",
-      "endpoint": "https://bindings.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
-      "slug": "cloudflare-workers-builds",
-      "name": "Cloudflare Workers Builds",
-      "description": "Insights into and management of Cloudflare Workers Builds.",
-      "category": "Dev tools",
-      "endpoint": "https://builds.mcp.cloudflare.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
-      "verified_note": "High confidence, listed on Cloudflare's own servers page."
-    },
-    {
       "slug": "context7",
       "name": "Context7",
       "description": "Up-to-date, version-specific library documentation for LLMs and code editors.",
@@ -506,17 +297,6 @@
       "auth_type": "oauth",
       "docs_url": "https://docs.descope.com/mcp/mcp-server",
       "verified_note": "A separate EU endpoint exists (mcp.euc1.descope.com). No explicit GA/beta label found; appears production. Starts read-only, write access needs explicit elevation. Private-cloud-deployment customers need a separate arrangement."
-    },
-    {
-      "slug": "digitalocean-docs",
-      "name": "DigitalOcean Documentation",
-      "description": "Search DigitalOcean's own product documentation.",
-      "category": "Dev tools",
-      "endpoint": "https://docs.mcp.digitalocean.com/mcp",
-      "transport": "http",
-      "auth_type": "none",
-      "docs_url": "https://docs.digitalocean.com/reference/mcp/configure-mcp/",
-      "verified_note": "Unlike every other DigitalOcean service server, the Documentation server explicitly requires no authentication."
     },
     {
       "slug": "github",
@@ -574,17 +354,6 @@
       "verified_note": "Multiple mode-specific paths exist (/minimal, /code, /mcp, /learn, /context-graph) plus an EU mirror at mcp.eu.postman.com; the EU region supports only API-key (bearer_token) auth, not OAuth."
     },
     {
-      "slug": "semgrep",
-      "name": "Semgrep",
-      "description": "AI-assisted static analysis with Semgrep (experimental, unauthenticated hosted server).",
-      "category": "Dev tools",
-      "endpoint": "https://mcp.semgrep.ai/mcp",
-      "transport": "http",
-      "auth_type": "none",
-      "docs_url": "https://github.com/semgrep/mcp",
-      "verified_note": "LOW-MEDIUM CONFIDENCE \u2014 Semgrep's own docs flag mcp.semgrep.ai as 'an experimental server that may break unexpectedly,' unauthenticated, and NOT the vendor's recommended path (that's the local stdio server, which does the actual code scanning and is not remote). An SSE variant exists at /sse. Recommend a visible 'experimental' badge if included."
-    },
-    {
       "slug": "sentry",
       "name": "Sentry",
       "description": "AI agent access to Sentry issues, errors, projects, and Seer AI debugging.",
@@ -594,17 +363,6 @@
       "auth_type": "oauth",
       "docs_url": "https://mcp.sentry.dev/",
       "verified_note": "High confidence, hosted on Sentry's own domain. Can be scoped to an org/project via URL path. Clients supporting custom headers can pass a Sentry API token via a 'Sentry-Bearer' header instead of OAuth."
-    },
-    {
-      "slug": "webflow",
-      "name": "Webflow",
-      "description": "Manage Webflow sites, CMS collections, and pages.",
-      "category": "Dev tools",
-      "endpoint": "https://mcp.webflow.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.webflow.com/mcp/reference/overview",
-      "verified_note": "Open source, hosted by Webflow. Some specific tools (Campaigns, page branches, Analytics) are plan/program-gated, but the core MCP connection is not stated as plan-restricted. A separate 'Beta server' for experimental features also exists (not verified here)."
     },
     {
       "slug": "paypal",
@@ -646,31 +404,9 @@
       "category": "Finance",
       "endpoint": "https://mcp.stripe.com",
       "transport": "http",
-      "auth_type": "oauth",
+      "auth_type": "bearer",
       "docs_url": "https://docs.stripe.com/mcp",
       "verified_note": "Live, not beta-labeled. Also supports bearer_token via Stripe 'Agent API keys' (required for autonomous/non-interactive clients). Starting Oct 31, 2026 Stripe stops accepting plain secret/restricted keys without the 'Agent' tag."
-    },
-    {
-      "slug": "elevenlabs",
-      "name": "ElevenLabs",
-      "description": "Manage the ElevenLabs Conversational AI (Eleven Agents) workspace \u2014 create/configure/list agents.",
-      "category": "Other",
-      "endpoint": "https://api.elevenlabs.io/v1/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp",
-      "verified_note": "SCOPE CAVEAT: this hosted MCP is for Eleven Agents platform management (agent CRUD, conversation review) only, not general-purpose text-to-speech generation. Regional variants exist for EU/India/Singapore."
-    },
-    {
-      "slug": "wordpress-com",
-      "name": "WordPress.com",
-      "description": "Manage WordPress.com sites \u2014 content, settings \u2014 via AI agents.",
-      "category": "Other",
-      "endpoint": "https://public-api.wordpress.com/wpcom/v2/mcp/v1",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developer.wordpress.com/docs/mcp/",
-      "verified_note": "OAuth 2.1 with PKCE and Dynamic Client Registration, no client secret required. Available on paid WordPress.com plans and Jetpack-connected sites with the right tier \u2014 plan-gated but not beta-labeled. Distinct from the self-hosted WordPress.org 'mcp-adapter' plugin project, which is not a hosted remote endpoint."
     },
     {
       "slug": "airtable",
@@ -695,17 +431,6 @@
       "verified_note": "GA since August 2025 per Box support docs, free to connect on all plans. Requires a Box admin to explicitly enable MCP and create integration credentials first \u2014 not self-serve per end user. A separate open-source self-hosted server is deprecated in favor of this hosted one."
     },
     {
-      "slug": "canva",
-      "name": "Canva",
-      "description": "Generate, edit, and manage real Canva designs, assets, and exports.",
-      "category": "Productivity",
-      "endpoint": "https://mcp.canva.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://www.canva.dev/docs/apps/mcp/",
-      "verified_note": "Do not confuse with Canva's separate 'Dev MCP server' (local-only, npx-run, docs-lookup only, no access to real designs) \u2014 this entry is the genuine remote design-access server."
-    },
-    {
       "slug": "dropbox",
       "name": "Dropbox",
       "description": "Browse, search, and manage Dropbox files and sharing.",
@@ -715,17 +440,6 @@
       "auth_type": "oauth",
       "docs_url": "https://help.dropbox.com/integrations/connect-dropbox-mcp-server",
       "verified_note": "Explicitly beta per Dropbox's own help docs. A separate, distinct product (Dropbox Dash, cross-source AI search) has its own MCP server at mcp.dropbox.com/dash \u2014 not the same tool surface as plain file storage covered here."
-    },
-    {
-      "slug": "figma",
-      "name": "Figma",
-      "description": "Bring Figma files, Dev Mode context, and design data into an AI agent; can create/modify designs.",
-      "category": "Productivity",
-      "endpoint": "https://mcp.figma.com/mcp",
-      "transport": "http",
-      "auth_type": "oauth",
-      "docs_url": "https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/",
-      "verified_note": "Available on all seats/plans (unlike Figma's separate local/desktop server, which needs a paid Dev or Full seat). Only MCP clients in Figma's own client catalog can connect without a waitlist."
     },
     {
       "slug": "notion",
@@ -825,6 +539,281 @@
       "auth_type": "bearer",
       "docs_url": "https://docs.perplexity.ai/docs/getting-started/integrations/mcp-server",
       "verified_note": "Also supports an OAuth 2.1 sign-in flow for interactive clients. Tool calls are billed at standard API pricing against whichever key/org authenticates."
+    },
+    {
+      "slug": "tableau",
+      "name": "Tableau",
+      "description": "Query and explore published Tableau Cloud dashboards and data sources.",
+      "category": "Data & Analytics",
+      "endpoint": "https://mcp.tableau.com",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://tableau.github.io/tableau-mcp/docs/hosted-tableau-mcp",
+      "verified_note": "Tableau Cloud only (one URL routes to every pod via the OAuth token) \u2014 Tableau Server users self-host the OSS tableau-mcp instead. Access follows each signer's own Tableau site role and content permissions."
+    },
+    {
+      "slug": "power-bi",
+      "name": "Power BI",
+      "description": "Run natural-language and DAX queries against Power BI semantic models.",
+      "category": "Data & Analytics",
+      "endpoint": "https://api.fabric.microsoft.com/v1/mcp/powerbi",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://learn.microsoft.com/en-us/power-bi/developer/mcp/remote-mcp-server-get-started",
+      "verified_note": "Preview \u2014 the tenant admin must enable \"Users can use the Power BI MCP server endpoint\" first. Row-level security is only enforced under user-delegated auth (this path), not a service principal."
+    },
+    {
+      "slug": "posthog",
+      "name": "PostHog",
+      "description": "Query product analytics, feature flags, and session data in PostHog.",
+      "category": "Data & Analytics",
+      "endpoint": "https://mcp.posthog.com/mcp",
+      "transport": "http",
+      "auth_type": "bearer",
+      "docs_url": "https://posthog.com/docs/model-context-protocol",
+      "verified_note": "A project-scoped personal API key over Authorization: Bearer is PostHog's own documented alternative to OAuth \u2014 used here since access is account/project-wide, not personal. EU tenants use mcp-eu.posthog.com/mcp instead."
+    },
+    {
+      "slug": "mixpanel",
+      "name": "Mixpanel",
+      "description": "Query product analytics events, funnels, and reports in Mixpanel.",
+      "category": "Data & Analytics",
+      "endpoint": "https://mcp.mixpanel.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.mixpanel.com/docs/mcp",
+      "verified_note": "EU/India tenants use mcp-eu.mixpanel.com/mcp / mcp-in.mixpanel.com/mcp. A beta service-account mode (static headers, no browser login) also exists for shared/automated use."
+    },
+    {
+      "slug": "amplitude",
+      "name": "Amplitude",
+      "description": "Query product analytics events, cohorts, and dashboards in Amplitude.",
+      "category": "Data & Analytics",
+      "endpoint": "https://mcp.amplitude.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://amplitude.com/docs/amplitude-ai/amplitude-mcp",
+      "verified_note": "EU tenants use mcp.eu.amplitude.com/mcp. Access follows org-role gating rather than per-person data segmentation."
+    },
+    {
+      "slug": "hex",
+      "name": "Hex",
+      "description": "Search and run Hex data notebooks and projects.",
+      "category": "Data & Analytics",
+      "endpoint": "https://app.hex.tech/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://learn.hex.tech/docs/api-integrations/mcp-server",
+      "verified_note": "Standard multi-tenant endpoint; EU (eu.hex.tech), HIPAA (hc.hex.tech), and single-tenant deployments use a different base domain. Project/notebook access follows each signer's own Hex sharing permissions."
+    },
+    {
+      "slug": "airbyte",
+      "name": "Airbyte",
+      "description": "Check sync status and trigger runs for Airbyte data pipelines.",
+      "category": "Data & Analytics",
+      "endpoint": "https://mcp.airbyte.ai/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.airbyte.com/ai-agents/interfaces/mcp",
+      "verified_note": "Airbyte-hosted and managed \u2014 nothing to install. Pipeline/connection state is workspace-wide, not personal."
+    },
+    {
+      "slug": "pipedrive",
+      "name": "Pipedrive",
+      "description": "Search deals, contacts, and activities, and analyze pipelines in Pipedrive.",
+      "category": "CRM & Sales",
+      "endpoint": "https://mcp.pipedrive.ai/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://support.pipedrive.com/en/article/mcp",
+      "verified_note": "GA on every Pipedrive plan. \"Visibility groups\" (Premium+) can restrict a connecting user to their own deals/contacts \u2014 access genuinely varies per signer."
+    },
+    {
+      "slug": "close",
+      "name": "Close",
+      "description": "Look up leads and activity, and update records in Close CRM.",
+      "category": "CRM & Sales",
+      "endpoint": "https://mcp.close.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://help.close.com/docs/mcp-server",
+      "verified_note": "GA. \"Lead Visibility Permissions\" can restrict a user to leads/opportunities they own, so access varies per signer where that's configured. A Close-Scope header sets read/write/delete capability."
+    },
+    {
+      "slug": "gong",
+      "name": "Gong",
+      "description": "Ask natural-language questions about accounts and deals, and generate call/email activity briefs in Gong.",
+      "category": "CRM & Sales",
+      "endpoint": "https://mcp.gong.io/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://help.gong.io/docs/create-an-integration-to-connect-to-the-mcp-server",
+      "verified_note": "Deliberately read-only and summary-only (3 tools: ask_account, ask_deal, generate_brief) \u2014 never returns raw transcripts or writes to Gong/the CRM. Private/personal calls are always excluded. Access follows each signer's own permission profile and reporting line."
+    },
+    {
+      "slug": "klaviyo",
+      "name": "Klaviyo",
+      "description": "Report on campaign, flow, and segment performance, and inspect customer profiles in Klaviyo.",
+      "category": "Marketing & Growth",
+      "endpoint": "https://mcp.klaviyo.com/mcp",
+      "transport": "http",
+      "auth_type": "bearer",
+      "docs_url": "https://developers.klaviyo.com/en/docs/klaviyo_mcp_server",
+      "verified_note": "GA, vendor-hosted. Klaviyo's roles gate capability (edit vs. view) but don't segment marketing data by ownership, so a private API key is used here instead of per-analyst OAuth."
+    },
+    {
+      "slug": "braze",
+      "name": "Braze",
+      "description": "Read campaign, Canvas, and segment analytics, and manage content in Braze.",
+      "category": "Marketing & Growth",
+      "endpoint": "https://mcp.braze.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://www.braze.com/docs/user_guide/brazeai/mcp_server/setup",
+      "verified_note": "EU tenants use mcp.braze.eu/mcp. Access mirrors each signer's own dashboard/team permissions \u2014 a user scoped to one team may find some tools unavailable."
+    },
+    {
+      "slug": "customer-io",
+      "name": "Customer.io",
+      "description": "Manage segments, campaigns, and broadcasts, and inspect customer profiles in Customer.io.",
+      "category": "Marketing & Growth",
+      "endpoint": "https://mcp.customer.io/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.customer.io/ai/mcp/get-started/",
+      "verified_note": "EU tenants use mcp-eu.customer.io/mcp. Granular scopes (read, read:sensitive, write, write:live, configure) are approved per connection and follow each signer's own role \u2014 a reporting-only role sees less than an Owner/Admin."
+    },
+    {
+      "slug": "gitlab",
+      "name": "GitLab",
+      "description": "Search and manage GitLab issues, merge requests, and pipelines.",
+      "category": "Dev tools",
+      "endpoint": "https://gitlab.com/api/v4/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.gitlab.com/user/model_context_protocol/mcp_server/",
+      "verified_note": "Beta as of GitLab 18.6, moving to GitLab Free in 19.2. Self-managed instances use their own https://<instance>/api/v4/mcp instead of gitlab.com. \"Every user authorizes individually and receives their own access token\" \u2014 not a shared credential."
+    },
+    {
+      "slug": "datadog",
+      "name": "Datadog",
+      "description": "Query metrics, logs, traces, monitors, and incidents in Datadog.",
+      "category": "Dev tools",
+      "endpoint": "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.datadoghq.com/mcp_server/setup/",
+      "verified_note": "Other Datadog sites (EU, US3, US5, etc.) use their own mcp.<site> host. Path includes /unstable/ per Datadog's own docs. Access uses the authenticated user's own Datadog RBAC role, not a blanket account grant; a PAT/API-key+app-key fallback exists for automation."
+    },
+    {
+      "slug": "new-relic",
+      "name": "New Relic",
+      "description": "Query telemetry, entities, dashboards, alerts, and incidents in New Relic.",
+      "category": "Dev tools",
+      "endpoint": "https://mcp.newrelic.com/mcp/",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.newrelic.com/docs/agentic-ai/mcp/setup/",
+      "verified_note": "GA. EU/JP tenants use mcp.eu.newrelic.com/mcp/ or mcp.jp.newrelic.com/mcp/. Vendor recommends connecting an account with least-privilege RBAC already applied."
+    },
+    {
+      "slug": "grafana-cloud",
+      "name": "Grafana Cloud",
+      "description": "Query dashboards, metrics, logs, and alerts in Grafana Cloud.",
+      "category": "Dev tools",
+      "endpoint": "https://mcp.grafana.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://grafana.com/docs/grafana-cloud/ai-tools/mcp-servers/cloud-mcp/",
+      "verified_note": "GA (announced 2026-07-28). Vendor's own words: \"the agent has only the permissions your Grafana RBAC grants you\" \u2014 genuinely per-signer, not account-wide."
+    },
+    {
+      "slug": "honeycomb",
+      "name": "Honeycomb",
+      "description": "Query traces, metrics, and SLOs in Honeycomb.",
+      "category": "Dev tools",
+      "endpoint": "https://mcp.honeycomb.io/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.honeycomb.io/integrations/mcp/configuration-guide",
+      "verified_note": "Public beta, free on all plans. EU tenants use mcp.eu1.honeycomb.io/mcp. Vendor explicitly offers a team-owner-scoped Management API key as the alternative for non-interactive agents."
+    },
+    {
+      "slug": "aws-mcp-server",
+      "name": "AWS MCP Server",
+      "description": "Call AWS APIs directly \u2014 not just search docs (see AWS Knowledge for that).",
+      "category": "Cloud & Infra",
+      "endpoint": "https://aws-mcp.us-east-1.api.aws/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.aws.amazon.com/agent-toolkit/latest/userguide/getting-started-aws-mcp-server.html",
+      "verified_note": "GA May 2026, only us-east-1 and eu-central-1 regions live. Exposes essentially the account's whole API surface unless narrowed with IAM condition keys \u2014 recommend attaching a read-only IAM policy before enabling. Access is tied to the connecting IAM principal's own permissions, by design (for CloudTrail auditability), so per-analyst sign-in isn't removable friction here."
+    },
+    {
+      "slug": "ramp",
+      "name": "Ramp",
+      "description": "Query transactions, vendors, and spend data in Ramp.",
+      "category": "Finance",
+      "endpoint": "https://mcp.ramp.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.ramp.com/developer-api/v1/guides/ramp-mcp-remote",
+      "verified_note": "Admin controls who may connect (all/none/specific employees). Ramp's own words: \"Ramp attributes MCP calls to the signed-in user... Ramp permissions come with you\" \u2014 genuinely per-employee."
+    },
+    {
+      "slug": "brex",
+      "name": "Brex",
+      "description": "Query corporate card spend, transactions, and budgets in Brex.",
+      "category": "Finance",
+      "endpoint": "https://api.brex.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://developer.brex.com/docs/mcp",
+      "verified_note": "Beta. Access varies per connecting employee's own Brex capabilities; a bearer API key exists as a fallback for non-interactive use but would flatten everyone to one shared capability set."
+    },
+    {
+      "slug": "google-drive",
+      "name": "Google Drive",
+      "description": "Search, read, and create files in Google Drive.",
+      "category": "Productivity",
+      "endpoint": "https://drivemcp.googleapis.com/mcp/v1",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://developers.google.com/workspace/drive/api/guides/configure-mcp-server",
+      "verified_note": "Google's own first-party server, but currently gated behind the Google Workspace Developer Preview Program (application-based enrollment, Workspace account + a GCP project required) \u2014 not yet a plain self-serve connect. Access inherits the connecting user's own Drive permissions."
+    },
+    {
+      "slug": "google-sheets",
+      "name": "Google Sheets",
+      "description": "Read and write Google Sheets spreadsheets.",
+      "category": "Productivity",
+      "endpoint": "https://sheetsmcp.googleapis.com/mcp/v1",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://developers.google.com/workspace/sheets/api/guides/configure-mcp-server",
+      "verified_note": "Same Google Workspace Developer Preview Program gate as Google Drive (one enrollment covers all Workspace MCP servers). Access inherits the connecting user's own Sheets permissions."
+    },
+    {
+      "slug": "google-docs",
+      "name": "Google Docs",
+      "description": "Search, read, and create Google Docs.",
+      "category": "Productivity",
+      "endpoint": "https://docsmcp.googleapis.com/mcp/v1",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://developers.google.com/workspace/docs/api/guides/configure-mcp-server",
+      "verified_note": "Same Google Workspace Developer Preview Program gate as Google Drive. Access inherits the connecting user's own Docs permissions."
+    },
+    {
+      "slug": "google-calendar",
+      "name": "Google Calendar",
+      "description": "List calendars and events, check free/busy, and manage meetings in Google Calendar.",
+      "category": "Productivity",
+      "endpoint": "https://calendarmcp.googleapis.com/mcp/v1",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://developers.google.com/workspace/calendar/api/v3/reference/mcp",
+      "verified_note": "Same Google Workspace Developer Preview Program gate as Google Drive. Read and write (create/update/delete/respond to events), not read-only."
     }
   ]
 }
