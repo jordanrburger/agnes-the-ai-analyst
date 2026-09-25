@@ -146,11 +146,11 @@ final class ChatSessionRunnerTests: XCTestCase {
     }
   }
 
-  /// A descendant of the direct child can inherit
-  /// fd 1/2 and keep them open after the direct child itself has exited —
-  /// `.processExited` must still be delivered, bounded by
-  /// `ChatRunnerState.postExitDrainTimeout`, rather than the stream hanging
-  /// forever waiting for a double EOF that will never come from this alone.
+  /// A descendant of the direct child can inherit fd 1/2 and keep them open
+  /// after the direct child itself has exited — `.processExited` must still
+  /// be delivered, bounded by `ChatRunnerState.postExitDrainTimeout`,
+  /// rather than the stream hanging forever waiting for a double EOF that
+  /// will never come from this alone.
   func testADescendantHoldingThePipeDoesNotStallProcessExitedForever() async throws {
     let runner = ChatSessionRunner()
     let start = Date()
@@ -161,12 +161,12 @@ final class ChatSessionRunnerTests: XCTestCase {
     let records = await collect(connection, upToTimeout: 10)
     let elapsed = Date().timeIntervalSince(start)
 
-    // Pin the mechanism, not just the outcome —
-    // without this, the test would pass unchanged even if the fake's
-    // descendant failed to hold the pipe open at all (an immediate natural
-    // EOF also produces the same three records, just in milliseconds
-    // instead of via the drain timer). Only a genuinely held-open pipe
-    // forces `.processExited` to wait for `postExitDrainTimeout`.
+    // Pin the mechanism, not just the outcome — without this, the test
+    // would pass unchanged even if the fake's descendant failed to hold the
+    // pipe open at all (an immediate natural EOF also produces the same
+    // three records, just in milliseconds instead of via the drain timer).
+    // Only a genuinely held-open pipe forces `.processExited` to wait for
+    // `postExitDrainTimeout`.
     XCTAssertGreaterThanOrEqual(
       elapsed, ChatRunnerState.postExitDrainTimeout,
       "processExited arrived before the drain bound — the descendant did not actually hold the pipe")

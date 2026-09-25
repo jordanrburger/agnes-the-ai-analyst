@@ -28,12 +28,12 @@ final class ChatRenderingTests: XCTestCase {
     XCTAssertEqual(count, 2)
   }
 
-  /// `ChatView` used to hold `private let cache =
-  /// ChatMarkdownCache()` — a stored property re-initialized every time the
-  /// value-type `View` is constructed, which SwiftUI does on every body
-  /// re-evaluation of the parent. Two `ChatView`s built over the same model
-  /// must resolve to the identical cache actor, not two fresh ones, or the
-  /// cap and `retainOnly` eviction are dead code.
+  /// `ChatView` used to hold `private let cache = ChatMarkdownCache()` — a
+  /// stored property re-initialized every time the value-type `View` is
+  /// constructed, which SwiftUI does on every body re-evaluation of the
+  /// parent. Two `ChatView`s built over the same model must resolve to the
+  /// identical cache actor, not two fresh ones, or the cap and `retainOnly`
+  /// eviction Task 7 introduced are dead code.
   @MainActor
   func testTwoChatViewsOverTheSameModelShareOneMarkdownCache() {
     let model = ChatModel(
@@ -41,8 +41,11 @@ final class ChatRenderingTests: XCTestCase {
       cli: ChatTestCLI(),
       executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
 
-    let first = ChatView(model: model).cache
-    let second = ChatView(model: model).cache
+    let app = AppModel(cli: ChatTestCLI())
+    let account = AccountModel(cli: ChatTestCLI())
+    let dashboard = ChatDashboardModel(cli: ChatTestCLI())
+    let first = ChatView(model: model, app: app, account: account, dashboard: dashboard).cache
+    let second = ChatView(model: model, app: app, account: account, dashboard: dashboard).cache
 
     XCTAssertTrue(first === second, "every ChatView over one model must share one markdown cache")
     XCTAssertTrue(first === model.markdownCache)
@@ -63,7 +66,7 @@ final class ChatRenderingTests: XCTestCase {
     XCTAssertTrue(throttle.shouldPublish(now: start.addingTimeInterval(0.04)))
   }
 
-  // MARK: a publish outside `shouldPublish` must still count
+  // MARK: A publish outside `shouldPublish` must still count
 
   func testMarkPublishedResetsTheWindowSoTheVeryNextDeltaDoesNotAlsoPublish() {
     var throttle = TranscriptPublishThrottle()
@@ -81,7 +84,7 @@ final class ChatRenderingTests: XCTestCase {
       "a delta right after a recorded publish must wait for the next window")
   }
 
-  // MARK: the Markdown cache is bounded
+  // MARK: The Markdown cache is bounded
 
   func testTheCacheEvictsTheOldestEntryOnceTheCapIsReached() async {
     let cache = ChatMarkdownCache()

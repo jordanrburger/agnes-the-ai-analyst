@@ -4,16 +4,15 @@ import Foundation
 /// actor. A 30 Hz publish rate bounds how often the UI redraws; it does not
 /// bound how expensive one parse is, which is what this cache exists for.
 ///
-/// `internal`, not `public`: nothing outside this module
-/// consumes this type or the ones it returns, so the earlier `public` was
-/// only a side effect of a compiler error, not a decision.
+/// `internal`, not `public`: nothing outside this module consumes this type
+/// or the ones it returns, so the earlier `public` was only a side effect
+/// of a compiler error, not a decision.
 actor ChatMarkdownCache {
   /// Caps memory: a parsed block tree can be larger than its source text
   /// (tables, code blocks especially). Oldest-inserted evicts first: simpler
   /// than true LRU, and enough for a screen that shows one conversation's
-  /// transcript at a time. (The earlier per-id
-  /// `forget(id:)` was dead code with no caller since `retainOnly(_:)`
-  /// replaced it — removed.)
+  /// transcript at a time. (The earlier per-id `forget(id:)` was dead code
+  /// with no caller once `retainOnly(_:)` replaced it — removed.)
   static let maxEntries = 512
 
   private var cache: [String: (revision: Int, blocks: [AgentMarkdownBlock])] = [:]
@@ -42,8 +41,8 @@ actor ChatMarkdownCache {
   /// Drops every cached entry whose id is not in `visibleIDs` — called by the
   /// transcript when the visible conversation's item list changes (a
   /// conversation switch, or a teardown that settles/clears items), so the
-  /// cache does not go on holding parsed blocks for a conversation the
-  /// screen no longer shows.
+  /// cache does not go on holding parsed blocks for a conversation the screen
+  /// no longer shows.
   func retainOnly(_ visibleIDs: Set<String>) {
     guard !cache.isEmpty else { return }
     insertionOrder.removeAll { id in
@@ -120,9 +119,9 @@ enum TranscriptTag {
   static func recordsDropped(_ count: Int) -> String { "\(count) records dropped" }
 
   /// The human-facing text for a tag capsule — most tags already read fine
-  /// verbatim, but a couple are wire identifiers: the
-  /// stored value stays the wire form (tests and other tags compare against
-  /// it), only the rendered text changes.
+  /// verbatim, but a couple are wire identifiers: the stored value stays
+  /// the wire form (tests and other tags compare against it), only the
+  /// rendered text changes.
   static func displayName(for tag: String) -> String {
     switch tag {
     case cancelledLocally: "cancelled locally"
@@ -133,17 +132,30 @@ enum TranscriptTag {
 }
 
 /// One short, named reason per `canSend`/`canIssueCommand` gate — shown under
-/// a disabled Send button and as its `.help()` text.
-/// No inline literals at the call site: `ChatModel.sendBlockedReason` returns
-/// one of these constants, never a string it assembles itself.
+/// a disabled Send button and as its `.help()` text. No inline literals at
+/// the call site: `ChatModel.sendBlockedReason` returns one of these
+/// constants, never a string it assembles itself.
 enum SendBlockedReason {
-  static let notConnected = "Not connected to the Agnes CLI."
-  static let sessionNotReady = "The session is not ready to send yet."
-  static let fatal = "The session failed; start a new conversation to keep going."
-  static let readOnly = "This conversation is read-only."
-  static let uncertain = "Resolve the previous request before sending another."
-  static let turnRunning = "A response is still running."
-  static let cancelPending = "Waiting for the cancel to be acknowledged."
-  static let uploadPending = "Waiting for the upload to finish."
-  static let emptyDraft = "Type a message to send."
+  static let notConnected = Vocabulary.desktopSendBlockedNotConnected
+  static let sessionNotReady = Vocabulary.desktopSendBlockedSessionNotReady
+  static let fatal = Vocabulary.desktopSendBlockedFatal
+  static let readOnly = Vocabulary.desktopSendBlockedReadOnly
+  static let uncertain = Vocabulary.desktopSendBlockedUncertain
+  static let turnRunning = Vocabulary.desktopSendBlockedTurnRunning
+  static let cancelPending = Vocabulary.desktopSendBlockedCancelPending
+  static let uploadPending = Vocabulary.desktopSendBlockedUploadPending
+  static let emptyDraft = Vocabulary.desktopSendBlockedEmptyDraft
+}
+
+/// Why a "Suggested for you" chip in the empty state cannot be tapped right
+/// now — the same "named constant,
+/// never an inline literal" discipline as `SendBlockedReason`.
+///
+/// Both strings now come from the catalog (`chat.gate_starting_conversation`
+/// / `chat.gate_no_default_agent`, both `desktop_only` — no web equivalent
+/// exists for either) instead of being literals declared here, so
+/// `VocabularyTests`'s literal scan can see them.
+enum ChatGateReason {
+  static let startingConversation = Vocabulary.chatGateStartingConversation
+  static let noDefaultAgent = Vocabulary.chatGateNoDefaultAgent
 }

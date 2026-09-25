@@ -63,6 +63,10 @@ public final class ChatSessionController {
   private var startTask: Task<StartupResult, Never>?
   private var startupContinuation: CheckedContinuation<StartupResult, Never>?
   private var startupResult: StartupResult?
+  /// Set by a `shutdown` that arrives while `runner.start` is still
+  /// spawning the child — there is no connection to stop yet. `performStart`
+  /// shuts the connection down the moment the runner hands it back.
+  private var shutdownDuringStartup: ShutdownPolicy?
 
   public init(
     generation: Int,
@@ -122,6 +126,10 @@ public final class ChatSessionController {
       return finishStartup(.failed("The Agnes CLI could not be started: \(error.localizedDescription)"))
     }
     self.connection = connection
+    if let policy = shutdownDuringStartup {
+      _ = await connection.shutdown(policy)
+      return finishStartup(.failed("The Agnes CLI was stopped before its session opened."))
+    }
 
     // Off the main actor by construction (`Task.detached`): the loop that
     // drains `connection.records` must not inherit this controller's main-
@@ -165,7 +173,15 @@ public final class ChatSessionController {
     try await connection.commands.send(command)
   }
 
+  /// Stops the child. Called while the runner is still spawning it, the
+  /// shutdown is recorded for `performStart` to apply as soon as the
+  /// connection exists, and this waits for that start to finish so the
+  /// caller never returns while a child it asked to stop is still coming up.
   public func shutdown(_ policy: ShutdownPolicy) async -> ShutdownOutcome {
+    if connection == nil, startupResult == nil, let startTask {
+      shutdownDuringStartup = policy
+      _ = await startTask.value
+    }
     guard let connection else { return .graceful }
     return await connection.shutdown(policy)
   }
