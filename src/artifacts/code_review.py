@@ -602,9 +602,11 @@ def _extractor(cfg: dict | None = None) -> Any:
     except (ValueError, FileNotFoundError):
         ai_config = None
     model = (cfg or {}).get("model")
-    if model and isinstance(ai_config, dict):
+    if model and isinstance(ai_config, dict) and ai_config:
         ai_config = {**ai_config, "model": model}
-    return create_extractor_from_env_or_config(ai_config)
+    # With no `ai:` block the factory falls back to env credentials; the
+    # override still applies there instead of the factory's default model.
+    return create_extractor_from_env_or_config(ai_config, model=model or None)
 
 
 def _clip(value: Any) -> str:

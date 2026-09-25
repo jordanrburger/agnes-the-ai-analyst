@@ -170,3 +170,17 @@ def test_an_export_omits_the_section_when_no_editable_leaf_is_set(seeded_app):
         .json()["sections"]
     )
     assert "artifacts" not in exported
+
+
+def test_a_null_code_review_is_refused_so_it_cannot_wipe_the_subtree(seeded_app):
+    _seed_overlay(seeded_app, {"code_review": {"model": "claude-sonnet-5", "timeout_seconds": 90}})
+    r = _post(seeded_app, {"code_review": None})
+    assert r.status_code == 422, r.text
+    assert _overlay(seeded_app)["artifacts"]["code_review"] == {"model": "claude-sonnet-5", "timeout_seconds": 90}
+
+
+def test_a_whitespace_only_model_is_refused(seeded_app):
+    r = _post(seeded_app, {"code_review": {"model": "   "}})
+    assert r.status_code == 422, r.text
+    assert "empty value" in r.text
+    assert "artifacts" not in _overlay(seeded_app)

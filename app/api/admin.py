@@ -962,9 +962,11 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 "editable at runtime. The rest of artifacts is set in instance.yaml or by the deployment."
             ),
         )
-    code_review = patch.get("code_review")
-    if code_review is None:
+    if "code_review" not in patch:
         return
+    code_review = patch["code_review"]
+    # A null (or any non-object) would REPLACE the whole code_review subtree
+    # in the deep merge, silently resetting its other settings to defaults.
     if not isinstance(code_review, dict):
         raise HTTPException(status_code=422, detail="artifacts.code_review must be an object")
     extra = sorted(k for k in code_review if k not in _ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS)
@@ -976,6 +978,13 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
     model = code_review.get("model")
     if model is not None and not isinstance(model, str):
         raise HTTPException(status_code=422, detail="artifacts.code_review.model must be a string (a model id)")
+    if isinstance(model, str) and model and not model.strip():
+        # The resolver strips it to "unset", so the panel would show spaces
+        # while the check silently used the `ai:` model.
+        raise HTTPException(
+            status_code=422,
+            detail="artifacts.code_review.model is blank; send an empty value to use the model in the AI settings",
+        )
 
 
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
