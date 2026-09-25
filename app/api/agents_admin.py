@@ -423,6 +423,15 @@ def _validate_new_slug(slug: str) -> None:
         )
     if slug in _RESERVED_SLUGS:
         raise _err(400, "slug_reserved", f"slug '{slug}' is reserved for the seeded default agent")
+    from app.api.agents_builder_shared import _looks_like_agent_id
+
+    if _looks_like_agent_id(slug):
+        # TEAG-220 (Devin review on PR #2865): agent ids are always
+        # `str(uuid.uuid4())`, and `get_runnable_by_slug` checks the caller's
+        # own slug namespace before falling back to an id lookup — an owned
+        # slug shaped like some OTHER agent's id would silently run this
+        # agent instead of the one a caller meant to address by that id.
+        raise _err(400, "invalid_slug", "slug cannot look like a UUID — that shape is reserved for agent ids")
 
 
 def _validate_mode_values(updates: dict[str, Any]) -> None:
