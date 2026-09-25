@@ -220,6 +220,23 @@ class SyncResult:
 def apply_user_groups(user_id: str, email: str, conn) -> SyncResult:
     """Refresh this user's ``source='google_sync'`` group memberships.
 
+    Every call — whatever its outcome — also stamps the user's sync clock
+    (``google_group_sync_state``, PG-only; a no-op on DuckDB), which is what
+    lets ``app/auth/group_resync.py`` skip a user synced moments ago by the
+    OAuth callback, the refresh endpoint, or another replica. See
+    :func:`_apply_user_groups` for the outcome contract.
+    """
+    result = _apply_user_groups(user_id, email, conn)
+    from app.auth.group_resync import record_attempt
+
+    outcome = "applied" if result.applied else "denied" if result.denied else "soft_failed"
+    record_attempt(user_id, outcome, applied=result.applied)
+    return result
+
+
+def _apply_user_groups(user_id: str, email: str, conn) -> SyncResult:
+    """Fetch + write, without touching the sync clock.
+
     Same write path as the OAuth callback: fetch via DWD, apply prefix
     filter + admin/everyone mapping, then ``replace_google_sync_groups``.
     Splits out so the OAuth callback and the post-login refresh

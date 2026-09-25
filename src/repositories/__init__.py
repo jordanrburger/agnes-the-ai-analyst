@@ -225,6 +225,8 @@ __all__ = [
     "chat_message_feedback_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
+    # Per-user Google Workspace group sync clock — Postgres-only
+    "google_group_sync_state_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -857,6 +859,13 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # DuckDB-backed instance never resolves this key at all.
     "export_watermarks": {
         PG: ("src.repositories.export_watermarks_pg", "ExportWatermarksPgRepository"),
+    },
+    # Per-user Google Workspace group sync clock (migration
+    # 0165_google_group_sync_state) — POSTGRES-ONLY, A3 ratchet. The only
+    # caller, ``app/auth/group_resync.py``, swallows RequiresPostgresBackend:
+    # on DuckDB the background resync is a no-op.
+    "google_group_sync_state": {
+        PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
     },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
@@ -1514,6 +1523,13 @@ def chat_message_feedback_repo() -> Any:
 # RequiresPostgresBackend before ever asking for a watermark.
 def export_watermarks_repo() -> Any:
     return _build("export_watermarks")
+
+
+# Per-user Google Workspace group sync clock — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; the only caller
+# (app/auth/group_resync.py) treats that as "feature off".
+def google_group_sync_state_repo() -> Any:
+    return _build("google_group_sync_state")
 
 
 # App-owned tables for hosted data apps (write-back declarations) —
