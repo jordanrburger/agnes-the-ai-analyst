@@ -333,6 +333,49 @@ def test_validate_takes_a_fenced_value_from_an_answer_with_windows_line_endings(
     assert parsed == _PERSON
 
 
+def test_validate_takes_the_outcome_not_json_quoted_in_a_snippet_in_another_language():
+    """A shell snippet the prose quoted can hold JSON (`curl -d ...`), and it is the last
+    thing in the answer. It is not the outcome; the json block before it is."""
+    answer = 'Outcome:\n```json\n{"name": "Ada", "age": 30}\n```\nTo reproduce:\n```bash\n{"foo": 1}\n```'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+@pytest.mark.parametrize("language", ["bash", "python", "yaml", "json5"])
+def test_validate_does_not_take_json_from_an_unclosed_snippet_in_another_language(language):
+    ok, parsed, err = validate(f'Working.\n```{language}\n{{"name": "Ada", "age": 30}}', _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+@pytest.mark.parametrize("example", ['{"x": NaN}', '{"x": 1e999}', "[Infinity]"])
+def test_validate_is_not_blocked_by_an_earlier_example_that_holds_a_non_json_number(example):
+    """The example fails on its content, not its syntax: it ends where the syntax says,
+    and the outcome after it is still found."""
+    answer = f'For instance:\n{example}\n\nOutcome:\n{{"name": "Ada", "age": 30}}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+@pytest.mark.parametrize("closer", ["```extra", "```json", "```{}", "```}"])
+def test_validate_refuses_a_fenced_value_whose_closing_fence_carries_text(closer):
+    """A closing fence carries nothing but whitespace. What follows the value here is
+    not a closing fence, so the block is not closed and the answer is malformed."""
+    answer = f'Working.\n```json\n{{"name": "Ada", "age": 30}}\n{closer}\nBye.'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_takes_a_fenced_value_whose_closing_fence_has_trailing_spaces():
+    answer = 'Working.\n```json\n{"name": "Ada", "age": 30}\n```   \nBye.'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
 @pytest.mark.parametrize(
     ("schema", "tail", "expected"),
     [
