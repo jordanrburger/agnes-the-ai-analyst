@@ -2977,6 +2977,10 @@ async def _render_library(
     #: organization with one marketplace per business domain browses by. Rows
     #: built inside Agnes come from no marketplace and carry no value.
     library_marketplaces = _present("marketplace_key", "marketplace_label")
+    # The marketplace Agnes bundles is not a domain; it trails the ones an
+    # admin registered rather than sorting among them by name.
+    _builtin_keys = {c.get("marketplace_key") for c in items if c.get("marketplace_builtin")}
+    library_marketplaces.sort(key=lambda o: o[0] in _builtin_keys)
 
     # Stack is a single "In stack only" TOGGLE, not a category: its two states
     # are complementary, so an Available/In-Stack submenu was a longer way to

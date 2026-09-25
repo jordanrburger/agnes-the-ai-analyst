@@ -28,6 +28,10 @@ from app.web import vocabulary
 
 logger = logging.getLogger(__name__)
 
+#: What a member reads for the marketplace Agnes ships with every instance,
+#: wherever marketplaces are named beside the ones an admin registered.
+BUILTIN_MARKETPLACE_LABEL = "From Agnes"
+
 
 # Artifact type facets for the /artefacts toolbar filter. A single-file
 # artifact filters by its file's kind (so "Images", "Spreadsheets" etc. group
@@ -2309,14 +2313,22 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # marketplace per business domain filters by domain through it. Read
         # only when a plugin row exists; a missing registry row falls back to
         # the id rather than dropping the plugin out of the facet.
+        #
+        # The marketplace Agnes bundles with every instance is not a team or a
+        # domain, and its admin-facing name read like one beside them, so a
+        # member sees it as `BUILTIN_MARKETPLACE_LABEL` and it sorts last.
         _marketplace_names: dict = {}
+        _builtin_marketplaces: set = set()
         if _granted_plugins:
             try:
                 from src.repositories import marketplace_registry_repo
 
-                _marketplace_names = {
-                    m["id"]: (m.get("name") or m["id"]) for m in marketplace_registry_repo().list_all()
-                }
+                for m in marketplace_registry_repo().list_all():
+                    if m.get("is_builtin"):
+                        _builtin_marketplaces.add(m["id"])
+                        _marketplace_names[m["id"]] = BUILTIN_MARKETPLACE_LABEL
+                    else:
+                        _marketplace_names[m["id"]] = m.get("name") or m["id"]
             except Exception as e:
                 logger.warning("/library: could not read marketplace names: %s", e)
 
@@ -2334,7 +2346,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 origin="granted",
                 origin_label="Shared with you",
                 added=None,
-                meta_text=pl.get("category") or "",
+                # The card's meta line names the marketplace ("Plugin ·
+                # Marketing"): where an item comes from is what the reader
+                # browses by, and the category it used to print here is now
+                # the row's tag pill, so it would have read twice.
+                meta_text=_marketplace_names.get(mid) or mid or "",
                 # A curated plugin is served off an admin-registered
                 # marketplace: the organization stands behind it, exactly as
                 # `/api/marketplace/items` reports it (`publisher_kind=
@@ -2357,6 +2373,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             row = items[-1]
             row["marketplace_key"] = mid or ""
             row["marketplace_label"] = _marketplace_names.get(mid) or mid or ""
+            row["marketplace_builtin"] = mid in _builtin_marketplaces
             if row["marketplace_label"]:
                 row["search"] = f"{row['search']} {row['marketplace_label'].lower()}"
             # Same three fields the store-entity rows carry, so the trust
