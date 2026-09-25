@@ -13570,18 +13570,32 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Chat Uploads
+         * @description Every upload the caller owns, across every one of their own chats.
+         *
+         *     The candidate list for the "attach an existing upload" picker. Scoped to
+         *     ``user["email"]`` alone — never another user's files, whatever chat_id is
+         *     later passed to attach.
+         */
+        get: operations["list_chat_uploads_api_chat_uploads_get"];
         put?: never;
         /**
          * Chat Upload
          * @description Upload a file into your chat workspace.
          *
          *     The file lands under ``uploads/`` in your per-user workspace so it is
-         *     available in your next chat sandbox session (synced on spawn).
+         *     available in your next chat sandbox session (synced on spawn) — but ONLY
+         *     in ``chat_id``'s sandbox (TEAG-212). The directory itself is still one
+         *     flat per-user tree; ``chat_id`` records which conversation owns this
+         *     upload, and delivery to any OTHER chat is filtered out unless the user
+         *     explicitly attaches it there (``POST /api/chat/uploads/{id}/attach``).
          *
          *     Args (multipart/form-data):
          *         file: The file to upload.
          *         kind: One of ``data``, ``image``, ``document``.
+         *         chat_id: The chat this upload is attached to. Required — an upload
+         *             with no owning chat is not deliverable anywhere.
          *         register_as_table: When ``true`` (data files only), register the file
          *             as a workspace-local queryable table so ``agnes query`` can reach
          *             it in-session.  Does NOT mutate the server admin table_registry.
@@ -13600,6 +13614,32 @@ export interface paths {
          *             otherwise (TEAG-95).
          */
         post: operations["chat_upload_api_chat_uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/uploads/{upload_id}/attach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Attach Chat Upload
+         * @description Make an existing upload of the caller's ALSO visible in ``body.chat_id``.
+         *
+         *     No file is copied — this only widens the ``visible_chat_ids`` set on the
+         *     existing row. RBAC is two independent checks, both must pass:
+         *       - the upload must be owned by the caller (enforced by the repository);
+         *       - ``chat_id`` must be one of the caller's OWN chats (enforced here).
+         *     Either mismatch is a 404, not a 403 — see ``_require_own_chat_or_404``.
+         */
+        post: operations["attach_chat_upload_api_chat_uploads__upload_id__attach_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26462,6 +26502,20 @@ export interface components {
              */
             status: string;
         };
+        /** AttachUploadRequest */
+        AttachUploadRequest: {
+            /** Chat Id */
+            chat_id: string;
+        };
+        /** AttachUploadResponse */
+        AttachUploadResponse: {
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+            /** Visible Chat Ids */
+            visible_chat_ids: string[];
+        };
         /**
          * AudienceClassIn
          * @description One per-scope audience-class row (2026-08-30 plan, Task 8; spec
@@ -26549,6 +26603,8 @@ export interface components {
         };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
+            /** Chat Id */
+            chat_id: string;
             /** File */
             file: string;
             kind: components["schemas"]["UploadKind"];
@@ -27066,6 +27122,19 @@ export interface components {
         ChatSecretsBody: {
             /** Anthropic Api Key */
             anthropic_api_key?: string | null;
+        };
+        /** ChatUploadListItem */
+        ChatUploadListItem: {
+            /** Created At */
+            created_at?: string | null;
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+            /** Owner Chat Id */
+            owner_chat_id: string | null;
+            /** Visible Chat Ids */
+            visible_chat_ids: string[];
         };
         /** ChatUploadResponse */
         ChatUploadResponse: {
@@ -58121,6 +58190,51 @@ export interface operations {
             };
         };
     };
+    list_chat_uploads_api_chat_uploads_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatUploadListItem"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     chat_upload_api_chat_uploads_post: {
         parameters: {
             query?: never;
@@ -58143,6 +58257,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatUploadResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_chat_upload_api_chat_uploads__upload_id__attach_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachUploadResponse"];
                 };
             };
             /** @description Not authenticated */
