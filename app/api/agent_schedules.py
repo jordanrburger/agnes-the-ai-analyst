@@ -270,11 +270,18 @@ async def update_schedule(
     if updates.get("response_format") is not None:  # an explicit null is a "clear"
         updates["response_format"] = _validate_response_format(updates["response_format"])
 
+    # A CADENCE change re-anchors the schedule at now, so the next run is the
+    # new cadence's next tick — never a catch-up run fired because the old
+    # anchor makes a slot look missed (see `reanchor`). Only a real change:
+    # re-sending the same cadence must not quietly delay the next run.
+    cadence_changed = "schedule" in updates and updates["schedule"] != row["schedule"]
     if updates:
         try:
             repo.update(schedule_id, **updates)
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
+        if cadence_changed:
+            repo.reanchor(schedule_id, datetime.now(timezone.utc))
         _audit(user["id"], "agent_schedule.update", schedule_id, {"fields": sorted(updates)})
 
     updated = repo.get(schedule_id)

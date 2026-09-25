@@ -190,6 +190,23 @@ class AgentSchedulesRepository:
         """Cascade leg of agent delete — schedules die with the agent."""
         self.conn.execute("DELETE FROM agent_schedules WHERE agent_id = ?", [agent_id])
 
+    def reanchor(self, id: str, now: datetime) -> None:
+        """Move the cadence anchor to ``now`` without recording a run.
+
+        Called when a schedule's CADENCE changes. ``is_table_due`` measures
+        from ``last_run_at``, so without this an edit can make the very next
+        sweep tick fire a run nobody asked for: "every 1h" edited to
+        "daily 07:00" at 08:00, with the last run at 06:00, reads as a missed
+        07:00 slot and catches up at once. Re-anchoring applies the rule a
+        NEW schedule already follows (its first run is the next cadence tick,
+        never an immediate one). ``last_status`` / ``last_job_id`` are left
+        alone: they describe the last real dispatch, which still happened.
+        """
+        self.conn.execute(
+            "UPDATE agent_schedules SET last_run_at = ?, updated_at = ? WHERE id = ?",
+            [now, now, id],
+        )
+
     def claim_for_run(self, id: str, expected_last_run_at: Optional[datetime], now: datetime) -> bool:
         """Atomically set ``last_run_at = now`` iff it still equals
         ``expected_last_run_at`` (the value the caller read just before

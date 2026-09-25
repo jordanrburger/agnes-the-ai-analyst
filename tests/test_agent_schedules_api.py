@@ -881,3 +881,89 @@ class TestTheOwnerWideListing:
         assert resp.status_code in (401, 403), (
             "an agent PAT reached its owner's whole schedule listing"
         )
+
+
+# ---------------------------------------------------------------------------
+# PATCH — a cadence edit never fires a catch-up run (scheduled-agents UX
+# plan, Task 6). `is_table_due` measures from `last_run_at`, so an edit that
+# made an old anchor look like a missed slot used to run on the next sweep.
+# ---------------------------------------------------------------------------
+
+
+def _anchor(schedule_id: str, at: datetime) -> None:
+    from src.repositories import agent_schedules_repo
+
+    repo = agent_schedules_repo()
+    row = repo.get(schedule_id)
+    assert row is not None
+    assert repo.claim_for_run(schedule_id, row["last_run_at"], at) is True
+
+
+def _is_due_now(schedule_id: str) -> bool:
+    from src.repositories import agent_schedules_repo
+    from src.scheduler import is_table_due
+
+    row = agent_schedules_repo().get(schedule_id)
+    last = row["last_run_at"]
+    last_iso = last.isoformat() if hasattr(last, "isoformat") else last
+    return is_table_due(row["schedule"], last_iso, now=datetime.now(timezone.utc))
+
+
+def test_a_cadence_edit_does_not_fire_a_catch_up_run(owner_client):
+    now = datetime.now(timezone.utc)
+    if now.hour < 2:
+        pytest.skip("the premise needs a slot earlier TODAY (UTC); rerun after 02:00 UTC")
+    created = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "schedule": "every 12h"}
+    ).json()
+    _anchor(created["id"], now - timedelta(hours=2))
+    earlier_today = (now - timedelta(hours=1)).strftime("%H:%M")
+    new_cadence = f"daily {earlier_today}"
+    # The premise: with the OLD anchor, the new cadence's slot an hour ago
+    # reads as missed, so the next sweep would run it at once.
+    from src.scheduler import is_table_due
+
+    assert is_table_due(new_cadence, (now - timedelta(hours=2)).isoformat(), now=now) is True
+
+    resp = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"schedule": new_cadence}
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert _is_due_now(created["id"]) is False, "the edit fired a run nobody asked for"
+
+
+def test_editing_only_the_prompt_keeps_the_anchor(owner_client):
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    past = datetime.now(timezone.utc) - timedelta(hours=5)
+    _anchor(created["id"], past)
+    before = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+
+    owner_client.patch(f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"prompt": "new words"})
+
+    after = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    assert after == before, "a prompt edit must not delay the next run"
+
+
+def test_re_sending_the_same_cadence_keeps_the_anchor(owner_client):
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _anchor(created["id"], datetime.now(timezone.utc) - timedelta(hours=5))
+    before = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+
+    owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"schedule": _VALID_PAYLOAD["schedule"]}
+    )
+
+    after = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    assert after == before
+
+
+def test_an_edit_keeps_the_schedule_s_identity(owner_client):
+    """Runs belong to a schedule by id. Editing, unlike the old delete-and-
+    recreate workaround, keeps the id, so the history stays attached."""
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    resp = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}",
+        json={"name": "evening-briefing", "schedule": "daily 18:00", "prompt": "evening"},
+    )
+    assert resp.json()["id"] == created["id"]

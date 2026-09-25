@@ -1326,6 +1326,43 @@ def schedule_add(
     typer.echo(f"Created schedule id={row.get('id')} name={row.get('name')} schedule={row.get('schedule')}")
 
 
+@schedule_app.command("edit")
+def schedule_edit(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    name: str = typer.Argument(..., help="Schedule name"),
+    new_name: str | None = typer.Option(None, "--name", help="Rename the schedule"),
+    schedule: str | None = typer.Option(
+        None,
+        "--schedule",
+        help="New cadence: 'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
+    ),
+    prompt: str | None = typer.Option(None, "--prompt", help="New prompt sent to the agent on each run"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change a scheduled run's name, cadence or prompt — its run history stays.
+
+    A changed cadence counts from now: the next run is the new cadence's next
+    tick, never an immediate catch-up. Maps to
+    `PATCH /api/v1/agents/{slug}/schedules/{id}`."""
+    payload = {k: v for k, v in (("name", new_name), ("schedule", schedule), ("prompt", prompt)) if v is not None}
+    if not payload:
+        typer.echo("Nothing to change — pass --name, --schedule and/or --prompt.", err=True)
+        typer.echo(f"Try: agnes agent schedule edit {slug} '{name}' --prompt '<new prompt>'", err=True)
+        raise typer.Exit(2)
+    row = _resolve_schedule(slug, name)
+    resp = api_patch(f"/api/v1/agents/{slug}/schedules/{row['id']}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    out = resp.json()
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    changed = ", ".join(sorted(payload))
+    typer.echo(f"Updated schedule {out.get('name')} ({changed}).")
+    if "schedule" in payload:
+        typer.echo(f"Its next run is the next tick of '{out.get('schedule')}' from now.")
+
+
 @schedule_app.command("remove")
 def schedule_remove(
     slug: str = typer.Argument(..., help="Agent slug"),

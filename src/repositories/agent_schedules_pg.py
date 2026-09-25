@@ -217,6 +217,14 @@ class AgentSchedulesPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM agent_schedules WHERE agent_id = :agent_id"), {"agent_id": agent_id})
 
+    def reanchor(self, id: str, now: datetime) -> None:
+        """See ``AgentSchedulesRepository.reanchor``'s docstring."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_schedules SET last_run_at = :now, updated_at = :now WHERE id = :id"),
+                {"now": now, "id": id},
+            )
+
     def claim_for_run(self, id: str, expected_last_run_at: Optional[datetime], now: datetime) -> bool:
         """See ``AgentSchedulesRepository.claim_for_run``'s docstring — same
         NULL-safe ``IS NOT DISTINCT FROM`` comparison, standard SQL on both

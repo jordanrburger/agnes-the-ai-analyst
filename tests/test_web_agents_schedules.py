@@ -1811,7 +1811,23 @@ class TestEditScheduleLandsOnSchedules:
         page = self._page()
         assert "params.get('section')" in page
         assert "params.delete('section')" in page, "the param survives into the address bar"
-        assert "openBuilder(openId, wantSection" in page
+        assert "var openOpts = wantSection ? { section: wantSection } : undefined;" in page
+        assert "openBuilder(openId, openOpts)" in page
+
+    def test_edit_opens_that_schedule_not_just_its_section(self):
+        """The row menu names ONE schedule; the builder opens its edit form."""
+        js = self._js()
+        assert '"&section=schedules&schedule="' in js
+        page = self._page()
+        assert "params.get('schedule')" in page and "params.delete('schedule')" in page
+        assert "if (opts && opts.schedule) focus = startScheduleEdit(opts.schedule);" in page
+
+    def test_save_sends_only_what_changed(self):
+        page = self._page()
+        save = page[page.index("function saveScheduleEdit") :]
+        save = save[: save.index("\n  }\n")]
+        assert "if (next[k] !== o[k]) body[k] = next[k];" in save
+        assert "method: 'PATCH'" in save
 
     def test_an_unknown_section_is_ignored_not_thrown(self):
         """A stale link opens the builder plainly rather than erroring."""

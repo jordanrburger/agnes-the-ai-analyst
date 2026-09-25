@@ -799,9 +799,12 @@
             // card grid: "/agents" alone meant finding the agent again, opening
             // it, then expanding a collapsed Schedules section, to reach the row
             // you were already looking at.
+            // …and straight into THIS schedule's edit form (`&schedule=`), not
+            // just its section: the reader chose "Edit" on one row.
             var id = row.dataset.agentId;
             window.location.href = id
-              ? "/agents?open=" + encodeURIComponent(id) + "&section=schedules"
+              ? "/agents?open=" + encodeURIComponent(id) + "&section=schedules&schedule=" +
+                encodeURIComponent(row.dataset.scheduleId || "")
               : "/agents";
           },
         },

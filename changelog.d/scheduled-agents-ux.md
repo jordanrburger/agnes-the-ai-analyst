@@ -30,8 +30,17 @@
   Schedules tab already filtered to them, and each agent card with a problem
   says "2 schedules need you". The cards add up to the badge.
   `/agents/schedules?show=<state>` opens the tab on any of its Show filters.
+- **Edit a schedule.** Each schedule in the agent builder has **Edit**,
+  which opens the form filled in; the Schedules tab's "Edit schedule" opens
+  that schedule's form directly. The schedule keeps its run history. CLI:
+  `agnes agent schedule edit <slug> <name> [--name] [--schedule] [--prompt]`.
 
 ### Fixed
+
+- Changing a schedule's cadence no longer fires an unrequested run: the new
+  cadence counts from the edit, the way a new schedule's does. Before, an
+  edit such as "every 1h" to "daily 07:00" made at 08:00 read the 07:00 slot
+  as missed and ran at once.
 
 - The Schedules table no longer runs off the right edge at common desktop
   widths with the sidebar open: "N earlier need you" moved under the Last
