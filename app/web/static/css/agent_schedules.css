@@ -552,6 +552,10 @@
    connection never set up — the card lists lapsed sign-ins only). */
 .act-conn-note { display: block; margin-top: 3px; font-size: 12px; line-height: 1.35; white-space: nowrap; }
 .act-conn-note__txt { color: var(--ds-accent-warn-ink); }
+/* A next run already in the past (agent_schedules.js `overdue`): the one
+   Next run value that is a warning rather than a time. Same register as the
+   connection note under it — nothing has failed, something is not happening. */
+.act-overdue { color: var(--ds-accent-warn-ink); font-weight: 600; }
 .act-conn-note__fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
 .act-conn-note__fix:hover, .act-conn-note__fix:focus-visible { text-decoration: underline; }
 

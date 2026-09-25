@@ -52,6 +52,11 @@
   card alone — only a connection never set up, which the card does not list,
   keeps a Connect link on its row. Before, one expired sign-in repeated in
   red on every row it touched made a mostly healthy page look broken.
+- **A next run already in the past reads "Overdue"**, in warning ink, rather
+  than "Next run: 2d ago"; hovering says when it was due and that the
+  scheduler is probably not running. Within five minutes of its time it reads
+  "Due now". A run with no conversation no longer carries a grey
+  "No transcript" label on every line of its history.
 - The summary sentence above the table is gone: the toolbar's Show filter
   carries the same counts against each option, and the badge already says
   how many schedules need you.

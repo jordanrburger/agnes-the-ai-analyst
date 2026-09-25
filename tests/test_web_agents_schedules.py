@@ -730,12 +730,19 @@ class TestTheClientScript:
         )
 
     def test_a_failed_run_is_not_offered_a_transcript_link(self):
-        """A run that failed never got far enough to write a conversation.
-        Offering a link that goes nowhere is worse than saying so — and this is
-        why the error message rides on the run row itself."""
+        """A run that failed never got far enough to write a conversation, so
+        it gets no link — and no grey "No transcript" either, which repeated on
+        every such line made a history read as a list of things missing."""
         js = self._js()
-        assert "No transcript" in js
+        assert "\"No transcript\")" not in js, "the empty slot is back as a label"
         assert "if (run.session_id)" in js, "the link must be conditional on a transcript existing"
+
+    def test_a_next_run_in_the_past_reads_overdue_not_ago(self):
+        """ "Next run: 2d ago" contradicts itself. Only the Next run cell is
+        marked, so a Last run time in the past still reads "2d ago"."""
+        js = self._js()
+        assert 'node.hasAttribute("data-act-next") && overdue(node, iso)' in js
+        assert '"Overdue"' in js and '"Due now"' in js
 
     def test_a_failed_fetch_is_not_rendered_as_an_empty_history(self):
         """An empty history and an unreachable one are different facts, and the

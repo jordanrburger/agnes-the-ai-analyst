@@ -105,8 +105,9 @@
     row.appendChild(cell("act-run-sum", text));
 
     // A run that failed never got far enough to write a conversation, so
-    // there is nothing to open. Said in words rather than offered as a link
-    // that goes nowhere — which is also why the error is on the row above.
+    // there is nothing to open — and nothing is offered. The empty slot says
+    // it; a grey "No transcript" on every such line was noise that made a
+    // history read as a list of things missing. The error rides on the row.
     var tail = document.createElement("span");
     tail.className = "act-run-tail";
     // A run WAITING on someone gets the way to stop waiting, right next to the
@@ -138,8 +139,6 @@
       a.href = "/chat?session=" + encodeURIComponent(run.session_id);
       a.textContent = "Open transcript →";
       tail.appendChild(a);
-    } else {
-      tail.appendChild(cell("act-run-nolink", "No transcript"));
     }
     // No Reconnect here on purpose. The connection warning belongs to the
     // NEXT run (the Next run cell, and the card above the table) — a past run
@@ -387,7 +386,9 @@
   function hydrateTimes(root) {
     var nodes = (root || document).querySelectorAll("time[data-act-when]");
     Array.prototype.forEach.call(nodes, function (node) {
-      var rel = when(node.getAttribute("datetime"));
+      var iso = node.getAttribute("datetime");
+      if (node.hasAttribute("data-act-next") && overdue(node, iso)) return;
+      var rel = when(iso);
       if (!rel) return;
       // The absolute time becomes the tooltip rather than being thrown away:
       // "in 13h" is what you scan, "2026-09-16 06:00 UTC" is what you act on
@@ -395,6 +396,31 @@
       node.title = node.textContent.trim();
       node.textContent = rel;
     });
+  }
+
+  /** A Next run that is already in the past. "Next run: 2d ago" is a
+   *  sentence that contradicts itself, and it only happens one way: the sweep
+   *  checks every minute and advances the time even when it backlogs a run,
+   *  so a next run minutes late means nothing has been checking. Inside the
+   *  grace window it is simply about to go, and says so. Returns true when it
+   *  rendered the cell itself. */
+  var OVERDUE_GRACE_SECS = 5 * 60;
+  function overdue(node, iso) {
+    var then = new Date(iso);
+    if (isNaN(then)) return false;
+    var late = Math.round((Date.now() - then.getTime()) / 1000);
+    if (late < 0) return false;
+    node.title = node.textContent.trim();
+    if (late < OVERDUE_GRACE_SECS) {
+      node.textContent = "Due now";
+      return true;
+    }
+    node.textContent = "Overdue";
+    node.classList.add("act-overdue");
+    node.title =
+      "Was due " + when(iso) + " (" + node.title + "). Agnes checks schedules every minute, " +
+      "so a run this late usually means the scheduler is not running.";
+    return true;
   }
 
   /** Pause or resume a schedule, in place. The action a person wants at 9am

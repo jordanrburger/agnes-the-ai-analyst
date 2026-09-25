@@ -402,7 +402,7 @@
           <td><code class="act-cadence">{{ s.schedule }}</code></td>
           <td class="act-when">
             {%- if s.next_run_at -%}
-              <time datetime="{{ s.next_run_at }}" data-hydrated="1" data-act-when>{{ s.next_run_at[:16] | replace('T', ' ') }} UTC</time>
+              <time datetime="{{ s.next_run_at }}" data-hydrated="1" data-act-when data-act-next>{{ s.next_run_at[:16] | replace('T', ' ') }} UTC</time>
               {#- The run is going to happen AND it is going to hit a source the
                   owner's sign-in to has lapsed. Said in the cell that promises
                   the run — a confident "in 6h" over a run that cannot use its
