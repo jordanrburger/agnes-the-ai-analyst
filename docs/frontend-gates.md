@@ -256,20 +256,29 @@ changes the page's **height** — a table that grows while the run is in
 progress, say — no mask can stabilise it, and the honest answer is `skip`
 with the reason written out.
 
-62 of the 89 manifest entries are gated today. The 27 skips fall into six
-kinds, and each entry says which it is:
+66 of the 97 manifest entries carry the full gate today; `/documentation/api`
+carries the axe audit alone (`skipParity`), and the remaining 30 render
+nothing to compare. Those 31 fall into seven kinds, and each entry says which
+it is. The counts drift as pages are added and skips are repaired, so recount
+from the manifest rather than trusting the numbers here:
 
-- **redirects with no page of their own** (17) — `/`, `/dashboard`, and the
-  permanent aliases like `/admin/groups` → `/admin/access` or `/stack` →
-  `/library`. The target is gated under its own path; gating the alias
-  would audit that target twice under a name it does not have.
+```bash
+python3 -c "import json;p=json.load(open('web/gates/pages.json'))['pages'];print(len(p),'entries',sum(1 for x in p if not x.get('skip') and not x.get('skipParity')),'fully gated',sum(1 for x in p if x.get('skip')),'skipped')"
+```
+
+- **redirects and aliases with no page of their own** (18) — `/`,
+  `/dashboard`, and the permanent aliases like `/admin/groups` →
+  `/admin/access` or `/stack` → `/library`. The target is gated under its
+  own path; gating the alias would audit that target twice under a name it
+  does not have.
 - **inverted by dev mode** (2) — `/login` and `/first-time-setup` render
   only for a visitor who is *not* signed in, and `LOCAL_DEV_MODE=1` seeds
   an admin session, which is the same thing that makes every other page
   renderable. `/login/email` and `/login/password` do render and are gated.
-- **off behind a switch the gate server does not set** (3) — the two
-  `_debug` routes (`DEBUG=1`) and `/admin/linked-apps`
-  (`data_apps.enabled`).
+- **off behind a switch the gate server does not set** (6) — the two
+  `_debug` routes (`DEBUG=1`), `/admin/linked-apps` (`data_apps.enabled`),
+  and the three `/artifacts*` routes, whose startup guard wants Postgres
+  app-state plus a reader host and an object-store bucket.
 - **Postgres-only under the A3 ratchet** (2) — `/me/issues` and
   `/admin/issues` redirect home on the DuckDB-backed gate server.
   Unblocked by pointing `serve.sh` at Postgres.
@@ -277,16 +286,21 @@ kinds, and each entry says which it is:
   instance's own activity, and every page view the gates make is audited,
   so the table gains rows between the two renders and the capture changes
   height. No mask stabilises that; only a frozen audit store would.
-- **real defects the gate surfaced** (2) — `/admin/users` calls
-  `AgnesIdentity` from an inline handler before the deferred `identity.js`
-  has run, and `/skills` client-side-redirects to `/library` unless it is
-  entered as a deep link. Both are skipped rather than masked precisely so
-  the defect stays visible in the manifest.
+- **not photographable** (1) — `/documentation/api` renders correctly but
+  is ~120,000 px tall, and Chromium drops a raster tile from `fullPage` at
+  a different place on each run. That is a capture artifact rather than a
+  live element, so no mask reaches it. Only the pixel comparison is waived
+  here — the axe audit still runs on the page.
+- **not expressible as a bare router path** (1) — `/skills` answers 200 but
+  bounces client-side to `/library` unless it is entered as a deep link
+  (`?type=skill|plugin|agent`), and every manifest entry is a bare path.
+  Unblocked by a per-entry render query or a seed that plants a draft
+  first.
 
 ## The accessibility allowlist only shrinks
 
-`web/gates/a11y-allowlist.json` is the recorded baseline — 582 findings
-across 66 pages, as of the last re-record. Those two numbers move with every
+`web/gates/a11y-allowlist.json` is the recorded baseline — 601 findings
+across 67 pages, as of the last re-record. Those two numbers move with every
 recording pass, so read them from the file rather than from here when it
 matters:
 
