@@ -659,7 +659,7 @@ def test_session_start_reads_the_report_the_updater_writes(tmp_path, monkeypatch
     assert "- marketplace:" not in result.output
 
 
-def _user_scope_start(monkeypatch, cwd):
+def _user_scope_start(monkeypatch, cwd, source="startup"):
     import os
 
     cfg_dir = Path(os.environ["AGNES_LOCAL_DIR"]) / "cfg"
@@ -669,7 +669,9 @@ def _user_scope_start(monkeypatch, cwd):
     result = runner.invoke(
         statusline_app,
         ["--session-start", "--user-scope"],
-        input=json.dumps({"session_id": "abc-123", "hook_event_name": "SessionStart", "cwd": str(cwd)}),
+        input=json.dumps(
+            {"session_id": "abc-123", "hook_event_name": "SessionStart", "source": source, "cwd": str(cwd)}
+        ),
     )
     assert result.exit_code == 0
     return result.output.strip()
@@ -729,6 +731,59 @@ def test_user_scope_session_start_survives_malformed_project_settings(tmp_path, 
     repo = tmp_path / "repo"
     (repo / ".claude").mkdir(parents=True)
     (repo / ".claude" / "settings.json").write_text('{"hooks": {"SessionStart": {"not": "a list"}}}', encoding="utf-8")
+
+    assert "- pull:" in _user_scope_start(monkeypatch, repo)
+
+
+def _project_settings(repo, cfg):
+    (repo / ".claude").mkdir(parents=True, exist_ok=True)
+    (repo / ".claude" / "settings.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+
+def test_user_scope_session_start_survives_null_hooks(tmp_path, monkeypatch):
+    # `"hooks": null` is valid JSON; it must read as "not covered", not raise
+    # into the handler that silences the hook (Devin on #2912).
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(tmp_path, _entry(steps=[{"stage": "pull", "status": "error", "detail": "x"}]))
+    repo = tmp_path / "repo"
+    _project_settings(repo, {"hooks": None})
+
+    assert "- pull:" in _user_scope_start(monkeypatch, repo)
+
+
+@pytest.mark.parametrize(
+    ("matcher", "source", "covered"),
+    [
+        ("compact", "startup", False),  # the project entry does not fire at startup
+        ("compact", "compact", True),
+        ("startup|resume", "resume", True),
+        ("*", "clear", True),
+        ("[", "startup", False),  # unparseable pattern: assume it does not fire
+    ],
+)
+def test_user_scope_session_start_honours_the_project_matcher(tmp_path, monkeypatch, matcher, source, covered):
+    # Coverage only counts when the project's entry actually fires for this
+    # session's source; otherwise neither hook would speak (Devin on #2912).
+    from cli.lib.hooks import SESSION_START_CONTEXT_HOOK_CMD
+
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(tmp_path, _entry(steps=[{"stage": "pull", "status": "error", "detail": "x"}]))
+    repo = tmp_path / "repo"
+    entry = {"matcher": matcher, "hooks": [{"type": "command", "command": SESSION_START_CONTEXT_HOOK_CMD}]}
+    _project_settings(repo, {"hooks": {"SessionStart": [entry]}})
+
+    out = _user_scope_start(monkeypatch, repo, source=source)
+    assert (out == "") is covered
+
+
+def test_user_scope_session_start_ignores_non_command_hooks(tmp_path, monkeypatch):
+    from cli.lib.hooks import SESSION_START_CONTEXT_HOOK_CMD
+
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(tmp_path, _entry(steps=[{"stage": "pull", "status": "error", "detail": "x"}]))
+    repo = tmp_path / "repo"
+    entry = {"hooks": [{"type": "prompt", "command": SESSION_START_CONTEXT_HOOK_CMD}]}
+    _project_settings(repo, {"hooks": {"SessionStart": [entry]}})
 
     assert "- pull:" in _user_scope_start(monkeypatch, repo)
 

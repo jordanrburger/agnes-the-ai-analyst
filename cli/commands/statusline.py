@@ -604,31 +604,54 @@ def _update_report_workspace() -> Path:
     return _resolve_workspace() or Path.cwd().resolve()
 
 
-def _workspace_hook_covers(project_dir: Path) -> bool:
+def _workspace_hook_covers(project_dir: Path, source: object) -> bool:
     """True when ``project_dir``'s own `.claude/settings.json` carries the
-    workspace SessionStart context hook (`cli/lib/hooks.py`).
+    workspace SessionStart context hook (`cli/lib/hooks.py`) and that entry
+    fires for this session's ``source`` (`startup`, `resume`, ...).
 
     Claude Code runs user-level and project-level hooks side by side, so in
     the analyst workspace the user-level copy would hand the model the same
     context a second time. Only the directory the session was opened in is
     checked, not its ancestors: a project's settings load from its own root,
     and a false "covered" costs the user the message while a false "not
-    covered" only repeats it. Matched on the command, not the exact literal,
-    so a workspace seeded by another CLI version still counts."""
+    covered" only repeats it — so every doubt (unreadable file, a `matcher`
+    that does not select this source, a hook that is not a command) resolves
+    to "not covered". Matched on the command, not the exact literal, so a
+    workspace seeded by another CLI version still counts."""
     try:
         cfg = json.loads((project_dir / ".claude" / "settings.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    entries = cfg.get("hooks", {}).get("SessionStart") if isinstance(cfg, dict) else None
+    hooks_cfg = cfg.get("hooks") if isinstance(cfg, dict) else None
+    entries = hooks_cfg.get("SessionStart") if isinstance(hooks_cfg, dict) else None
     if not isinstance(entries, list):
         return False
     for entry in entries:
-        hooks = entry.get("hooks") if isinstance(entry, dict) else None
+        if not isinstance(entry, dict) or not _matcher_selects(entry.get("matcher"), source):
+            continue
+        hooks = entry.get("hooks")
         for hook in hooks if isinstance(hooks, list) else []:
-            cmd = hook.get("command") if isinstance(hook, dict) else None
+            if not isinstance(hook, dict) or hook.get("type") != "command":
+                continue
+            cmd = hook.get("command")
             if isinstance(cmd, str) and "agnes statusline --session-start" in cmd and "--user-scope" not in cmd:
                 return True
     return False
+
+
+def _matcher_selects(matcher: object, source: object) -> bool:
+    """Whether a SessionStart entry's ``matcher`` fires for ``source``.
+    No matcher, an empty one or ``*`` fires for every source (the workspace
+    installer writes none); anything else is a pattern over the source, and
+    an unknown source or an unparseable pattern counts as not firing."""
+    if matcher is None or matcher in ("", "*"):
+        return True
+    if not isinstance(matcher, str) or not isinstance(source, str):
+        return False
+    try:
+        return re.fullmatch(matcher, source) is not None
+    except re.error:
+        return False
 
 
 def _session_dir(payload: dict) -> Path:
@@ -685,7 +708,7 @@ def statusline(
 
     if session_start:
         try:
-            if user_scope and _workspace_hook_covers(_session_dir(payload)):
+            if user_scope and _workspace_hook_covers(_session_dir(payload), payload.get("source")):
                 return
             workspace = _update_report_workspace()
         except Exception:
