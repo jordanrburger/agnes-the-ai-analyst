@@ -9,3 +9,8 @@
   `no-restricted-syntax` banning `dangerouslySetInnerHTML` under
   `src/routes/**`, `src/patterns/**`, `src/features/**`) that steer new pages
   toward composing an archetype instead of hand-built layout.
+
+### Fixed
+- The `/admin/knowledge-digests` subtitle shows the delivered file name in
+  full (`.claude/rules/ka_<slug>.md`); the browser used to swallow `<slug>` as
+  an unknown HTML tag and print `ka_.md`.

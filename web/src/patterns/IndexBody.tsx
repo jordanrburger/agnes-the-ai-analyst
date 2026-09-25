@@ -28,17 +28,26 @@ export interface IndexBodyProps<T> {
   rows: T[] | undefined
   rowKey: (row: T) => string
   state: ViewState | 'ready'
-  messages: { loading: ReactNode; empty: ReactNode; nothingFound?: ReactNode; failed?: ReactNode }
+  messages: {
+    loading: ReactNode
+    empty: ReactNode
+    nothingFound?: ReactNode
+    failed?: ReactNode
+    blocked?: ReactNode
+    notFound?: ReactNode
+  }
   rowActions?: (row: T) => ReactNode
   pinnedActions?: boolean
   tableClassName?: 'data-table' | 'ds-table'
 }
 
-const MESSAGE_BY_STATE: Record<string, keyof IndexBodyProps<unknown>['messages'] | undefined> = {
+const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['messages']> = {
   loading: 'loading',
   empty: 'empty',
   nothing_found: 'nothingFound',
   failed: 'failed',
+  blocked: 'blocked',
+  not_found: 'notFound',
 }
 
 export function IndexBody<T>({

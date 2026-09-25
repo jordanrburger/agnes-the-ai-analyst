@@ -16,12 +16,8 @@ import type {
   DigestPreview,
 } from '../../features/knowledge-digests/types'
 
-// Legacy quirk kept on purpose: the Jinja page renders this subtitle through
-// `| safe`, so the browser parses the literal `<slug>` as an unknown tag.
-// Plan B's structural gate compares rendered text, so the React twin renders
-// the same characters as plain, escaped JSX text instead of reproducing the
-// HTML-injection mechanism (TCRD follow-up: fix both twins in one change once
-// the page is flipped — Plan C "What comes after" item 8).
+// The Jinja twin sets the same sentence with `<slug>` escaped, since its hero renders the
+// subtitle through `| safe`; here JSX escapes it.
 const SUBTITLE =
   'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull.'
 

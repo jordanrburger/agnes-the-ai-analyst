@@ -54,13 +54,56 @@ export function rootTags(source: string): string[] {
   return tags
 }
 
+/**
+ * Archetype each local name stands for: only a binding imported from `patterns` counts, under
+ * whatever alias, and a name the file also declares itself is no archetype, whatever its spelling.
+ */
+export function archetypeBindings(source: string): Map<string, string> {
+  const sf = ts.createSourceFile(
+    'route.tsx',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  )
+  const bindings = new Map<string, string>()
+  const declared = new Set<string>()
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      /(^|\/)patterns(\/index)?$/.test(node.moduleSpecifier.text) &&
+      node.importClause?.namedBindings &&
+      ts.isNamedImports(node.importClause.namedBindings)
+    )
+      for (const el of node.importClause.namedBindings.elements)
+        bindings.set(el.name.text, (el.propertyName ?? el.name).text)
+    if (
+      (ts.isFunctionDeclaration(node) ||
+        ts.isClassDeclaration(node) ||
+        ts.isVariableDeclaration(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name)
+    )
+      declared.add(node.name.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  for (const name of declared) bindings.delete(name)
+  return bindings
+}
+
 describe('archetype guard', () => {
   it('every route renders exactly one archetype at its root, or is allowlisted with a reason', () => {
     const offenders = routeFiles().flatMap((file) => {
       const rel = relative(ROUTES, file)
       if (rel in bespoke.routes) return []
-      const tags = rootTags(readFileSync(file, 'utf8'))
-      const ok = tags.length > 0 && tags.every((t) => (ARCHETYPES as readonly string[]).includes(t))
+      const source = readFileSync(file, 'utf8')
+      const tags = rootTags(source)
+      const bindings = archetypeBindings(source)
+      const ok =
+        tags.length > 0 &&
+        tags.every((t) => (ARCHETYPES as readonly string[]).includes(bindings.get(t) ?? ''))
       return ok
         ? []
         : [
@@ -81,5 +124,20 @@ describe('archetype guard', () => {
         `const Route = createFileRoute('/x')({ component: X }); function X() { return <div/> }`,
       ),
     ).toEqual(['div'])
+  })
+  it('does not take a local component for the archetype it is named after', () => {
+    const impostor = `const Route = createFileRoute('/x')({ component: X })
+      function IndexPage() { return <div><table /></div> }
+      function X() { return <IndexPage /> }`
+    expect(rootTags(impostor)).toEqual(['IndexPage'])
+    expect(archetypeBindings(impostor).has('IndexPage')).toBe(false)
+  })
+  it('resolves an archetype imported from patterns, under an alias too', () => {
+    const bindings = archetypeBindings(
+      `import { IndexPage, IndexPage as Listing } from '../../patterns'\nimport { Other } from './IndexPage'`,
+    )
+    expect(bindings.get('IndexPage')).toBe('IndexPage')
+    expect(bindings.get('Listing')).toBe('IndexPage')
+    expect(bindings.has('Other')).toBe(false)
   })
 })
