@@ -57,6 +57,13 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `facts_repo()` (see src/repositories/facts_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/chat/uploads": (
+        "chat_uploads_repo() is PG-only (0164_chat_upload_visibility, TEAG-212, A3 ratchet) -- "
+        "DuckDB has no implementation to resolve; see src/repositories/chat_uploads_pg.py. The "
+        "501 is deliberate rather than a graceful empty listing: the 'attach an existing upload' "
+        "picker this backs cannot work at all on this backend, and an empty list would silently "
+        "hide that from the caller."
+    ),
     "GET /api/admin/agents/prompt-bindings": (
         "agent_prompt_bindings_repo() is PG-only (2026-09-21 git-bound-agent-prompts design, A3 "
         "ratchet) -- DuckDB has no implementation to resolve; see "
