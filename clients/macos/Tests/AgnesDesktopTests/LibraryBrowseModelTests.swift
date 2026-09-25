@@ -476,4 +476,44 @@ final class LibraryBrowseModelTests: XCTestCase {
        "next_cursor": null}
       """#)
   }
+
+  private static func sectionPage(kind: String, rowID: String, nextCursor: String?) throws -> LibraryModel {
+    let cursorJSON = nextCursor.map { "\"\($0)\"" } ?? "null"
+    return try AgnesCLIOutputParser.parseLibraryList(
+      """
+      {"generated_for": {"account_id": "u_1", "instance_id": "i_1", "credential": "stack_pat"},
+       "definitions": {"semantic_models": 0, "metrics": 0, "glossary_terms": 0},
+       "counts": {"knowledge": 2, "capabilities": 0, "in_stack": 0},
+       "tabs": [{"key": "knowledge", "label": "Knowledge", "sections": [
+         {"key": "\(kind)", "label": "\(kind)", "total": 1, "rows": [
+           {"key": "\(kind):\(rowID)", "kind": "\(kind)", "id": "\(rowID)", "name": "\(rowID)",
+            "owner": {"kind": "me", "label": "You", "is_me": true},
+            "sharing": {"kind": "private", "label": "Private"},
+            "access": {"member": false, "requirement": "none",
+              "actions": {"add": {"available": true, "reason": "not_member"},
+                          "remove": {"available": false, "reason": "not_member"}}}}
+         ]}
+       ]}],
+       "next_cursor": \(cursorJSON)}
+      """)
+  }
+
+  /// The server lists only sections with rows on each page, so a section can
+  /// first appear on a later page; its rows must be kept, not dropped while
+  /// the cursor moves past them.
+  func testLoadMoreKeepsASectionThatFirstAppearsOnALaterPage() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResultsQueue = [
+      .success(try Self.sectionPage(kind: "data_package", rowID: "crm", nextCursor: "page-2")),
+      .success(try Self.sectionPage(kind: "recipe", rowID: "weekly", nextCursor: nil)),
+    ]
+    let model = LibraryBrowseModel(cli: cli)
+    await model.refresh(executable: executable)
+    await model.loadMore(executable: executable)
+
+    let sections = try XCTUnwrap(model.currentTab?.sections)
+    XCTAssertEqual(sections.map(\.key), ["data_package", "recipe"])
+    XCTAssertEqual(sections.last?.rows.map(\.id), ["weekly"])
+    XCTAssertFalse(model.hasMoreRows)
+  }
 }

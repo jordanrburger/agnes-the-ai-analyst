@@ -209,20 +209,34 @@ public final class LibraryBrowseModel: ObservableObject {
     do {
       let page = try await cli.libraryList(executable: executable, query: pageQuery)
       guard sequence == latestRefreshSequence, let current = model else { return }
-      let mergedTabs = current.tabs.map { tab -> LibraryTab in
-        guard let newTab = page.tabs.first(where: { $0.key == tab.key }) else { return tab }
-        let mergedSections = tab.sections.map { section -> LibrarySection in
-          guard let newSection = newTab.sections.first(where: { $0.key == section.key })
-          else { return section }
-          return section.appending(rows: newSection.rows, total: newSection.total)
-        }
-        return LibraryTab(key: tab.key, label: tab.label, sections: mergedSections)
-      }
-      model = current.replacingTabs(mergedTabs).withNextCursor(page.nextCursor)
+      model = current.replacingTabs(Self.merge(page: page.tabs, into: current.tabs))
+        .withNextCursor(page.nextCursor)
     } catch {
       guard sequence == latestRefreshSequence else { return }
       apply(error)
     }
+  }
+
+  /// Appends a later page to the rows already shown. The server lists only
+  /// the sections (and tabs) that have rows on a given page, so a page can
+  /// bring a section — or a tab — the earlier pages never had: those are
+  /// appended after the known ones, in the page's own order, rather than
+  /// dropped while the cursor moves past them.
+  static func merge(page: [LibraryTab], into current: [LibraryTab]) -> [LibraryTab] {
+    var merged = current.map { tab -> LibraryTab in
+      guard let newTab = page.first(where: { $0.key == tab.key }) else { return tab }
+      var sections = tab.sections.map { section -> LibrarySection in
+        guard let newSection = newTab.sections.first(where: { $0.key == section.key })
+        else { return section }
+        return section.appending(rows: newSection.rows, total: newSection.total)
+      }
+      let known = Set(tab.sections.map(\.key))
+      sections += newTab.sections.filter { !known.contains($0.key) }
+      return LibraryTab(key: tab.key, label: tab.label, sections: sections)
+    }
+    let knownTabs = Set(current.map(\.key))
+    merged += page.filter { !knownTabs.contains($0.key) }
+    return merged
   }
 
   public func setTab(_ key: String, executable: URL) async {
