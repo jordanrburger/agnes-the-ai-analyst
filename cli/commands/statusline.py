@@ -28,6 +28,10 @@ signature check) to reconcile it. Measured at ~0.6 ms per render against
 synchronous SessionStart hook: when the last `agnes update` report carries a
 problem it prints Claude Code's hook JSON with ``additionalContext``, so the
 model tells the user at the top of the session (see ``_session_start_context``).
+``--user-scope`` marks the copy `agnes global enable` installs in
+``~/.claude/settings.json``: it stays silent in a directory whose own
+``.claude/settings.json`` already runs the workspace copy, so a session opened
+in the analyst workspace gets the context once, not twice.
 
 All failure modes (malformed JSON, missing session_id, unreadable list)
 end with exit 0 + empty stdout. Polluting Claude Code's status bar with
@@ -600,6 +604,40 @@ def _update_report_workspace() -> Path:
     return _resolve_workspace() or Path.cwd().resolve()
 
 
+def _workspace_hook_covers(project_dir: Path) -> bool:
+    """True when ``project_dir``'s own `.claude/settings.json` carries the
+    workspace SessionStart context hook (`cli/lib/hooks.py`).
+
+    Claude Code runs user-level and project-level hooks side by side, so in
+    the analyst workspace the user-level copy would hand the model the same
+    context a second time. Only the directory the session was opened in is
+    checked, not its ancestors: a project's settings load from its own root,
+    and a false "covered" costs the user the message while a false "not
+    covered" only repeats it. Matched on the command, not the exact literal,
+    so a workspace seeded by another CLI version still counts."""
+    try:
+        cfg = json.loads((project_dir / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    entries = cfg.get("hooks", {}).get("SessionStart") if isinstance(cfg, dict) else None
+    if not isinstance(entries, list):
+        return False
+    for entry in entries:
+        hooks = entry.get("hooks") if isinstance(entry, dict) else None
+        for hook in hooks if isinstance(hooks, list) else []:
+            cmd = hook.get("command") if isinstance(hook, dict) else None
+            if isinstance(cmd, str) and "agnes statusline --session-start" in cmd and "--user-scope" not in cmd:
+                return True
+    return False
+
+
+def _session_dir(payload: dict) -> Path:
+    cwd = payload.get("cwd")
+    if isinstance(cwd, str) and cwd:
+        return Path(cwd)
+    return Path.cwd()
+
+
 def _emit_session_start_context(workspace: Path) -> None:
     try:
         context = _session_start_context(workspace)
@@ -623,6 +661,12 @@ def statusline(
         hidden=True,
         help="Run as the SessionStart hook: hand update problems to the model as additionalContext.",
     ),
+    user_scope: bool = typer.Option(
+        False,
+        "--user-scope",
+        hidden=True,
+        help="With --session-start: the user-level copy; silent where the workspace copy already runs.",
+    ),
 ) -> None:
     """Read stdin session JSON; emit private indicator or update-summary line."""
     # Windows deferred self-update in flight: step aside at once so this render
@@ -640,7 +684,13 @@ def statusline(
         return
 
     if session_start:
-        _emit_session_start_context(_update_report_workspace())
+        try:
+            if user_scope and _workspace_hook_covers(_session_dir(payload)):
+                return
+            workspace = _update_report_workspace()
+        except Exception:
+            return  # a hook must never fail the session start
+        _emit_session_start_context(workspace)
         return
 
     session_id = payload.get("session_id")

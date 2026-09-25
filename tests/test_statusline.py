@@ -659,6 +659,80 @@ def test_session_start_reads_the_report_the_updater_writes(tmp_path, monkeypatch
     assert "- marketplace:" not in result.output
 
 
+def _user_scope_start(monkeypatch, cwd):
+    import os
+
+    cfg_dir = Path(os.environ["AGNES_LOCAL_DIR"]) / "cfg"
+    cfg_dir.mkdir(exist_ok=True)
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg_dir))
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    result = runner.invoke(
+        statusline_app,
+        ["--session-start", "--user-scope"],
+        input=json.dumps({"session_id": "abc-123", "hook_event_name": "SessionStart", "cwd": str(cwd)}),
+    )
+    assert result.exit_code == 0
+    return result.output.strip()
+
+
+def test_user_scope_session_start_reaches_sessions_outside_the_workspace(tmp_path, monkeypatch):
+    # The point of the user-level copy: a repository with no Agnes hooks of
+    # its own still hears about the workspace's failing update.
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(tmp_path, _entry(steps=[{"stage": "pull", "status": "error", "detail": "x"}]))
+    repo = tmp_path / "some-repo"
+    (repo / ".claude").mkdir(parents=True)
+    (repo / ".claude" / "settings.json").write_text(
+        json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo hi"}]}]}}),
+        encoding="utf-8",
+    )
+
+    out = json.loads(_user_scope_start(monkeypatch, repo))
+    assert "- pull:" in out["hookSpecificOutput"]["additionalContext"]
+
+
+def test_user_scope_session_start_defers_to_the_workspace_copy(tmp_path, monkeypatch):
+    # In the workspace Claude Code runs the project AND the user-level hook;
+    # the user-level one stays silent so the model gets the context once.
+    from cli.lib.hooks import install_claude_hooks
+
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(tmp_path, _entry(steps=[{"stage": "pull", "status": "error", "detail": "x"}]))
+    install_claude_hooks(tmp_path)
+
+    assert _user_scope_start(monkeypatch, tmp_path) == ""
+    # ...while the workspace copy itself still speaks.
+    assert "- pull:" in _session_start(monkeypatch)
+
+
+def test_user_scope_session_start_is_not_silenced_by_its_own_entry(tmp_path, monkeypatch):
+    # Opened in the home directory, `<cwd>/.claude/settings.json` IS the user
+    # settings file carrying the `--user-scope` entry — that is not the
+    # workspace copy and must not count as coverage.
+    from cli.lib.user_scope import GLOBAL_CONTEXT_HOOK_CMD
+
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(tmp_path, _entry(steps=[{"stage": "pull", "status": "error", "detail": "x"}]))
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude" / "settings.json").write_text(
+        json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": GLOBAL_CONTEXT_HOOK_CMD}]}]}}),
+        encoding="utf-8",
+    )
+
+    assert "- pull:" in _user_scope_start(monkeypatch, home)
+
+
+def test_user_scope_session_start_survives_malformed_project_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(tmp_path, _entry(steps=[{"stage": "pull", "status": "error", "detail": "x"}]))
+    repo = tmp_path / "repo"
+    (repo / ".claude").mkdir(parents=True)
+    (repo / ".claude" / "settings.json").write_text('{"hooks": {"SessionStart": {"not": "a list"}}}', encoding="utf-8")
+
+    assert "- pull:" in _user_scope_start(monkeypatch, repo)
+
+
 def test_session_start_ignores_private_sessions_marker(tmp_path, monkeypatch):
     # The status bar yields to the private marker; the context hook does not —
     # a broken sync is worth knowing about in a private session too.
