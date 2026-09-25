@@ -590,6 +590,26 @@ def test_add_uploaded_delivery_warning_renders_but_does_not_double_toast():
     assert out["toasts"] == [], "no duplicate toast — the dialog already showed this one"
 
 
+def test_refuse_if_co_drive_mirrors_the_paste_refusal():
+    """The "+" menu dialogs call this before uploading — a co-drive sandbox
+    never mounts the personal workspace `/api/chat/uploads` writes to, so an
+    upload that proceeded anyway would leave the outgoing message pointing
+    the agent at a path it cannot open (Devin Review on TEAG-211's PR — the
+    paste/drop path already refused this; the dialogs had no copy of the
+    guard)."""
+    out = _run("""
+      ChatAttachments.setCoDrive(true);
+      const duringRefused = ChatAttachments.refuseIfCoDrive();
+      const saidDuring = toasts.map((t) => t[0]).join(" ");
+      ChatAttachments.setCoDrive(false);
+      const afterRefused = ChatAttachments.refuseIfCoDrive();
+      console.log(JSON.stringify({ duringRefused, saidDuring, afterRefused }));
+    """)
+    assert out["duringRefused"] is True
+    assert "co-drive" in out["saidDuring"]
+    assert out["afterRefused"] is False
+
+
 def test_oversized_paste_never_reaches_the_wire():
     """The substantive claim is `calls == 0` — nothing is uploaded.
 

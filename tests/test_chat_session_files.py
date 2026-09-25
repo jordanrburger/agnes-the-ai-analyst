@@ -237,14 +237,15 @@ def test_list_excludes_the_workspace_template(client: TestClient, session_dir: P
     )
 
 
-def test_list_includes_uploaded_files_unlike_the_template(client: TestClient, session_dir: Path) -> None:
-    """``uploads/`` is symlinked into every session dir the same way
-    ``.claude``/``scaffolds`` are (``WORKSPACE_LINK_ENTRIES``), so it used to
-    be swept into the same top-level exclusion as those operator-bundled
-    template trees — even though a user's own upload is not a template
-    (TEAG-211). `POST /api/chat/uploads` writes there, and the Files drawer
-    said "No files here yet" for a file that really existed, because the
-    walk skipped the whole directory before ever looking inside it."""
+def test_list_still_excludes_uploads_pending_teag_212(client: TestClient, session_dir: Path) -> None:
+    """TEAG-211 tried listing ``uploads/`` (it is symlinked into every
+    session dir the same way ``.claude``/``scaffolds`` are, and a user's own
+    upload is not a template) — Devin Review caught that ``uploads/`` is ONE
+    shared per-user directory with no chat id recorded, so listing it here
+    made an upload in chat A immediately appear, previewable and
+    downloadable, in chat B's Files drawer too. That is worse than the
+    original "No files here yet" bug, so this stays excluded until TEAG-212
+    scopes uploads per chat. See the comment on ``_TEMPLATE_ENTRIES``."""
     ws = session_dir.resolve().parent.parent / "workspace"
     (ws / "uploads").mkdir(parents=True, exist_ok=True)
     (ws / "uploads" / "deck.pptx").write_bytes(b"uploaded bytes")
@@ -255,7 +256,7 @@ def test_list_includes_uploaded_files_unlike_the_template(client: TestClient, se
     resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
     assert resp.status_code == 200
     paths = {f["path"] for f in resp.json()["files"]}
-    assert "uploads/deck.pptx" in paths, f"uploaded file missing from listing: {sorted(paths)}"
+    assert "uploads/deck.pptx" not in paths, f"uploads/ leaked into another session's listing: {sorted(paths)}"
 
 
 def test_outputs_sort_ahead_of_other_session_files(client: TestClient, session_dir: Path) -> None:

@@ -68,7 +68,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES
+from app.chat.workdir import WORKSPACE_LINK_ENTRIES
 
 logger = logging.getLogger(__name__)
 
@@ -117,10 +117,12 @@ _CHUNK_BYTES = 64 * 1024
 #:
 #: Derived from the same source of truth as the host side rather than
 #: re-typed, so a new template entry cannot be filtered on one surface and
-#: leak on the other. ``uploads`` is excluded from THIS set the same way the
-#: host side excludes it (TEAG-211): it is symlinked in for the same reason
-#: the template entries are, but it is what the user uploaded, not a template.
-_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES) - {UPLOADS_DIRNAME}
+#: leak on the other. ``uploads`` stays IN this set — see the matching
+#: comment in ``app/api/chat_session_files.py``: it is one shared per-user
+#: directory with no chat id recorded, so listing it here would surface an
+#: upload from one conversation inside every other one until TEAG-212 scopes
+#: uploads per chat (TEAG-211, caught by Devin Review before merge).
+_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 
 class EngineFilesUnavailable(Exception):

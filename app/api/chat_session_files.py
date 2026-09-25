@@ -88,7 +88,7 @@ from app.chat.kai_engine_files import (
     fetch_engine_listing,
     open_engine_download,
 )
-from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES, _safe_email_dir
+from app.chat.workdir import WORKSPACE_LINK_ENTRIES, _safe_email_dir
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
 from src.object_store import object_store
@@ -196,11 +196,19 @@ _SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "ve
 #: was never going to be reachable there either. The workspace prompt now
 #: tells the agent to write deliverables to ``outputs/`` instead.
 #:
-#: ``uploads`` is symlinked the same way (``WORKSPACE_LINK_ENTRIES``) so the
-#: link resolves, but it is what the USER handed in, not a bundled template —
-#: excluding it here made an uploaded file invisible in the Files drawer even
-#: though ``POST /api/chat/uploads`` had written it successfully (TEAG-211).
-_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES) - {UPLOADS_DIRNAME}
+#: ``uploads`` stays in this exclusion — do not special-case it out again
+#: without reading this first. It is symlinked the same way
+#: (``WORKSPACE_LINK_ENTRIES``), but at ONE shared per-user directory that
+#: every one of the user's sessions links to; ``POST /api/chat/uploads``
+#: writes there with no chat id recorded (TEAG-212 is the fix for that).
+#: TEAG-211 tried excluding only the template entries and keeping ``uploads``
+#: listed, and Devin Review caught the consequence: a file uploaded in chat A
+#: immediately showed up in chat B's Files drawer too, offering preview and
+#: download of another conversation's — potentially another client's —
+#: document. That is a worse failure than the original "No files here yet"
+#: bug, so ``uploads`` stays excluded from this listing until TEAG-212 scopes
+#: uploads per chat and this directory actually is that session's own.
+_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 #: Deliverables live here by convention (the workspace prompt says so, and the
 #: agent-API harvest scans the same directory). Sorted ahead of everything

@@ -153,20 +153,20 @@ def test_listing_skips_the_workspace_template(data_dir: Path, monkeypatch: pytes
     assert "scaffolds" not in requested and "snapshots" not in requested
 
 
-def test_listing_walks_into_uploads_unlike_the_template(
+def test_listing_still_skips_uploads_pending_teag_212(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
 ) -> None:
-    """``uploads`` is symlinked into the sandbox the same way ``scaffolds`` is
-    (``WORKSPACE_LINK_ENTRIES``), so it used to be filtered by the same
-    top-level template exclusion — even though it is what the user uploaded,
-    not an operator-bundled template (TEAG-211). Unlike ``scaffolds`` it MUST
-    be walked."""
+    """TEAG-211 tried walking into ``uploads`` here too — Devin Review caught
+    that it is ONE shared per-user directory with no chat id recorded, so
+    walking it would surface an upload from one conversation inside every
+    other one's Files drawer until TEAG-212 scopes uploads per chat. See the
+    comment on ``_TEMPLATE_ENTRIES``."""
     requested: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requested.append(request.url.params.get("path") or "")
         if request.url.params.get("path") == "uploads":
-            return _entries({"name": "deck.pptx", "path": "uploads/deck.pptx", "type": "file", "size": 10})
+            raise AssertionError("walked into the shared, unscoped uploads/ directory")
         return _entries(
             {"name": "uploads", "path": "uploads", "type": "dir"},
             {"name": "scaffolds", "path": "scaffolds", "type": "dir"},
@@ -174,8 +174,8 @@ def test_listing_walks_into_uploads_unlike_the_template(
 
     client = _make_client(data_dir, monkeypatch, handler)
     body = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()
-    assert [f["path"] for f in body["files"]] == ["uploads/deck.pptx"]
-    assert "uploads" in requested
+    assert body["files"] == []
+    assert "uploads" not in requested
 
 
 def test_listing_engine_404_degrades_to_unsupported(

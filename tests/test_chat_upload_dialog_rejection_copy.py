@@ -130,9 +130,14 @@ function closePlusMenu() {}
 const plusMenu = null;
 const SAY = {};
 const addUploadedCalls = [];
+let _coDriveRefused = false;
 const ChatAttachments = {
   uploadName: (f) => f.name,
   addUploaded: (details) => { addUploadedCalls.push(details); return true; },
+  refuseIfCoDrive: () => {
+    if (_coDriveRefused) toasts.push(["Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace.", "error"]);
+    return _coDriveRefused;
+  },
 };
 class FormData {
   constructor() { this.fields = {}; }
@@ -403,3 +408,39 @@ def test_a_successful_data_upload_registers_an_attachment_chip_too():
     assert out["addUploadedCalls"] == [
         {"uploadName": "q1.csv", "path": "uploads/q1.csv", "kind": "data", "deliveryWarning": None}
     ]
+
+
+# ---------------------------------------------------------------------------
+# A co-drive session refuses the dialog upload outright (TEAG-211, Devin
+# Review): the paste/drop path already refused this — the dialogs had no
+# copy of the guard, so an upload still succeeded server-side and the next
+# message told the agent to read a path its ephemeral sandbox cannot reach.
+# ---------------------------------------------------------------------------
+
+
+def test_a_co_drive_media_dialog_never_uploads():
+    out = _run("""
+      (async () => {
+        _coDriveRefused = true;
+        dropOnZone(rtf);
+        await pressUpload();
+        console.log(JSON.stringify({ requests, addUploadedCalls, toasts }));
+      })();
+    """)
+    assert out["requests"] == []
+    assert out["addUploadedCalls"] == []
+    assert any("co-drive" in t for t, _ in out["toasts"])
+
+
+def test_a_co_drive_data_dialog_never_uploads():
+    out = _run("""
+      (async () => {
+        _coDriveRefused = true;
+        dropOnDataZone(q1);
+        await pressDataUpload();
+        console.log(JSON.stringify({ requests, addUploadedCalls, toasts }));
+      })();
+    """)
+    assert out["requests"] == []
+    assert out["addUploadedCalls"] == []
+    assert any("co-drive" in t for t, _ in out["toasts"])

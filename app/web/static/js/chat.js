@@ -11177,6 +11177,18 @@ const ChatAttachments = (() => {
     _coDrive = !!on;
   }
 
+  /** Refuse — with the SAME toast paste/drop show — and return true when this
+   *  conversation cannot take an attachment at all. The "+" menu dialogs call
+   *  this before uploading: without it a co-drive upload still succeeded
+   *  server-side (the file lands in the personal workspace, which the
+   *  co-session's ephemeral sandbox never mounts), and the outgoing message
+   *  then told the agent to read ``uploads/<name>`` from a sandbox that could
+   *  never reach it (Devin Review on TEAG-211's PR — the paste/drop guard
+   *  existed, the dialogs never got their own copy). */
+  function refuseIfCoDrive() {
+    return _refusedForCoDrive();
+  }
+
   /** The filename a §6 DIALOG upload should bind, sanitized the same way a
    *  pasted one is.
    *
@@ -11203,6 +11215,7 @@ const ChatAttachments = (() => {
     restore,
     settle,
     setCoDrive,
+    refuseIfCoDrive,
     composeText,
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
@@ -11553,6 +11566,9 @@ if (_recoveredDraftAttachments.length) {
   if (dataSubmitBtn) {
     dataSubmitBtn.addEventListener("click", async () => {
       if (!_dataFile) return;
+      // A co-drive sandbox never mounts the personal workspace this endpoint
+      // writes to — the same refusal the paste/drop path already shows.
+      if (ChatAttachments.refuseIfCoDrive()) return;
       clearDialogError(dataErrorEl);
       setSubmitBusy(dataSubmitBtn, true, "Uploading…");
 
@@ -11868,6 +11884,9 @@ if (_recoveredDraftAttachments.length) {
   if (mediaSubmitBtn) {
     mediaSubmitBtn.addEventListener("click", async () => {
       if (!_mediaFile) return;
+      // A co-drive sandbox never mounts the personal workspace this endpoint
+      // writes to — the same refusal the paste/drop path already shows.
+      if (ChatAttachments.refuseIfCoDrive()) return;
       clearDialogError(mediaErrorEl);
       setSubmitBusy(mediaSubmitBtn, true, "Uploading…");
 
