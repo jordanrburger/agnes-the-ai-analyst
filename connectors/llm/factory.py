@@ -199,6 +199,8 @@ def llm_configured(ai_config: dict | None = None) -> bool:
 
 def create_extractor_from_env_or_config(
     ai_config: dict | None,
+    *,
+    model: str | None = None,
 ) -> StructuredExtractor:
     """Build an extractor from config, falling back to env vars.
 
@@ -215,6 +217,10 @@ def create_extractor_from_env_or_config(
     5. Otherwise raise ``ValueError`` with a clear actionable message — never
        silently exit, never return ``None``. The previous "skip when ai: is
        missing" behavior was the silent-failure root cause in #176.
+
+    ``model`` overrides the model on the env-var fallbacks (2-4), which
+    otherwise use ``DEFAULT_MODEL``; with an ``ai_config`` the caller sets
+    the model in that dict.
     """
     if ai_config:
         return create_extractor(ai_config)
@@ -224,16 +230,16 @@ def create_extractor_from_env_or_config(
 
     if anthropic_key:
         logger.info("No ai: block in instance.yaml; falling back to ANTHROPIC_API_KEY env var")
-        return AnthropicExtractor(api_key=anthropic_key, model=DEFAULT_MODEL)
+        return AnthropicExtractor(api_key=anthropic_key, model=model or DEFAULT_MODEL)
 
     if llm_key:
         logger.info("No ai: block in instance.yaml; falling back to LLM_API_KEY env var")
-        return AnthropicExtractor(api_key=llm_key, model=DEFAULT_MODEL)
+        return AnthropicExtractor(api_key=llm_key, model=model or DEFAULT_MODEL)
 
     vertex = vertex_config_or_none(None)
     if vertex:
         logger.info("No ai: block in instance.yaml; falling back to Vertex env vars (project=%s)", vertex[0])
-        return VertexExtractor(project_id=vertex[0], region=vertex[1], model=DEFAULT_MODEL)
+        return VertexExtractor(project_id=vertex[0], region=vertex[1], model=model or DEFAULT_MODEL)
 
     raise ValueError(
         "LLM not configured. Add an ai: block to instance.yaml (see "

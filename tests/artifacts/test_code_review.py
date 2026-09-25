@@ -599,3 +599,30 @@ def test_the_owner_cannot_re_run_a_version_of_an_unapproved_author(env, monkeypa
     assert svc.repo.get_version(pub["id"], v2)["code_review_state"] is None
     # an admin may still ask for the review (the route audits it as before)
     assert cr.rerun(pub, number=v2, is_admin=True, repo=svc.repo)["state"] == "pending"
+
+
+# -- the configured model reaches the extractor -------------------------------------
+
+
+def test_the_review_model_overrides_an_ai_block(monkeypatch):
+    monkeypatch.setattr(
+        "app.instance_config.load_instance_config",
+        lambda: {"ai": {"provider": "anthropic", "api_key": "sk-test", "model": "claude-sonnet-5"}},
+    )
+    assert cr._extractor({"model": "claude-opus-5-5"})._model == "claude-opus-5-5"
+
+
+def test_the_review_model_applies_with_env_only_credentials(monkeypatch):
+    # No `ai:` block: the factory falls back to env credentials, and the
+    # override must still win over the factory's default model.
+    monkeypatch.setattr("app.instance_config.load_instance_config", lambda: {})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    assert cr._extractor({"model": "claude-opus-5-5"})._model == "claude-opus-5-5"
+
+
+def test_no_review_model_keeps_the_default(monkeypatch):
+    from connectors.llm.factory import DEFAULT_MODEL
+
+    monkeypatch.setattr("app.instance_config.load_instance_config", lambda: {})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    assert cr._extractor({"model": None})._model == DEFAULT_MODEL
