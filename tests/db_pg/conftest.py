@@ -128,6 +128,36 @@ def _worker_database_name(worker_id: str) -> str | None:
     return None if worker_id == "master" else f"agnes_{worker_id}"
 
 
+#: Lock-table slots per connection on the test server (Postgres default: 64).
+_TEST_MAX_LOCKS_PER_TRANSACTION = 1024
+
+
+def _configure_new_pgdata() -> None:
+    """Give every pgserver data dir this run creates a larger lock table.
+
+    - A per-test ``DROP SCHEMA public CASCADE`` / ``alembic upgrade head`` locks
+      every object in the schema; several workers doing it at once on the shared
+      server exhaust the default table (``out of shared memory``).
+    - Runs inside pgserver's interprocess lock, between ``initdb`` and the first
+      start, and only for a data dir it just initialised.
+    """
+    from pixeltable_pgserver.postgres_server import PostgresServer
+
+    if getattr(PostgresServer.ensure_pgdata_inited, "_agnes_configured", False):
+        return
+    original = PostgresServer.ensure_pgdata_inited
+
+    def ensure_pgdata_inited(self) -> None:
+        fresh = not (self.pgdata / "PG_VERSION").exists()
+        original(self)
+        if fresh:
+            with open(self.pgdata / "postgresql.conf", "a", encoding="utf-8") as conf:
+                conf.write(f"\nmax_locks_per_transaction = {_TEST_MAX_LOCKS_PER_TRANSACTION}\n")
+
+    ensure_pgdata_inited._agnes_configured = True
+    PostgresServer.ensure_pgdata_inited = ensure_pgdata_inited
+
+
 def _start_dedicated_pgserver() -> Iterator[str]:
     """A private, throwaway Postgres for one fixture — the pre-sharing behavior.
 
@@ -147,6 +177,7 @@ def _start_dedicated_pgserver() -> Iterator[str]:
 
     tmpdir = tempfile.mkdtemp(prefix="agnes-pgserver-")
     server = None
+    _configure_new_pgdata()
     try:
         server = pgserver.get_server(tmpdir, cleanup_mode="stop")
         (Path(tmpdir) / OWNER_SENTINEL).write_text(str(os.getpid()), encoding="utf-8")
@@ -200,6 +231,7 @@ def _start_pgserver(testrun_uid: str, worker_id: str) -> Iterator[str]:
     pgdata.mkdir(parents=True, exist_ok=True)
 
     server = None
+    _configure_new_pgdata()
     try:
         # Idempotent + interprocess-locked: the first worker to arrive runs
         # initdb and starts the postmaster, the rest attach to it.
@@ -446,13 +478,18 @@ def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
 
 
 @pytest.fixture
-def seeded_app_both(state_backend, tmp_path, monkeypatch):
+def seeded_app_both(state_backend, tmp_path, monkeypatch, _shared_seeded_app):
     """Backend-parametrized TestClient with seeded admin + analyst users.
 
     Drop-in for tests that want to verify endpoint behaviour identically
     against DuckDB and Postgres. Returns the same dict shape as the
     legacy ``seeded_app`` fixture (client + token strings + env), with
     one extra key ``backend`` for diagnostic assertions.
+
+    - The app is the session-shared one (``_shared_seeded_app``); the backend,
+      DATA_DIR, seed and TestClient are per test.
+    - Teardown restores ``app.state`` and clears ``dependency_overrides``, as
+      ``seeded_app`` does.
     """
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
@@ -460,7 +497,6 @@ def seeded_app_both(state_backend, tmp_path, monkeypatch):
         (tmp_path / sub).mkdir(exist_ok=True)
 
     from app.auth.jwt import create_access_token
-    from app.main import create_app
     from fastapi.testclient import TestClient
     from src.repositories import users_repo, user_group_members_repo
 
@@ -490,7 +526,7 @@ def seeded_app_both(state_backend, tmp_path, monkeypatch):
 
     user_group_members_repo().add_member("admin1", admin_gid, source="system_seed")
 
-    app = create_app()
+    app, pristine_state = _shared_seeded_app
     # ``state_backend`` above ALWAYS reloads ``src.repositories`` (even for
     # the "duckdb" param — the fixture's docstring parametrization runs it
     # unconditionally), which rebinds ``RequiresPostgresBackend`` to a NEW
@@ -504,13 +540,17 @@ def seeded_app_both(state_backend, tmp_path, monkeypatch):
     _reregister_requires_pg_handler(app)
     client = TestClient(app)
 
-    return {
+    yield {
         "client": client,
         "admin_token": create_access_token("admin1", "admin@test.com"),
         "analyst_token": create_access_token("analyst1", "analyst@test.com"),
         "backend": state_backend,
         "data_dir": tmp_path,
     }
+
+    app.state._state.clear()
+    app.state._state.update(pristine_state)
+    app.dependency_overrides.clear()
 
 
 # ---------------------------------------------------------------------------
