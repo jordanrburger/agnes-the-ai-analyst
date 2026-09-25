@@ -267,6 +267,11 @@
       "masks": []
     },
     {
+      "path": "/agents/schedules",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/apps",
       "maxDiffRatio": 0.001,
       "masks": []
