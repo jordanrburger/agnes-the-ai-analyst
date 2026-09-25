@@ -1943,15 +1943,29 @@ async def list_messages(
             # `_ownRowsAfter`, reconciling a tab's own just-sent submits
             # after a reconnect — must not start its verification
             # accumulator empty, or it re-opens TEAG-216 for exactly the
-            # messages it returns (Devin Review on this PR). Seeded from
-            # this chat's recent tail: `list_recent_messages`, not
-            # `list_messages`, for the same reason the live turn's fold
-            # uses it (see app/chat/manager.py) — past 500 messages the
-            # oldest-first slice would miss everything actually near
-            # `after_id`. Reversed to chronological order; the fold only
-            # cares about presence, not position.
-            for m in reversed(repo.list_recent_messages(chat_id)):
-                extend_tool_history(m, seed_tool_calls, seed_tool_results)
+            # messages it returns. Seeded from this chat's recent tail:
+            # `list_recent_messages`, not `list_messages`, for the same
+            # reason the live turn's fold uses it (see app/chat/manager.py)
+            # — past 500 messages the oldest-first slice would miss
+            # everything actually near `after_id`.
+            #
+            # Cut at `after_id` itself, not the whole recent-tail fetch
+            # (Devin Review, round 2): `list_recent_messages` has no idea
+            # where the cursor sits, so folding all of it in would hand an
+            # EARLIER returned message a LATER one's tool result — a row
+            # citing a document nobody had read yet showing as verified
+            # because a message minutes ahead of it happened to read it.
+            # `_message_rows` below already folds each returned row's own
+            # activity into the next one's context, in order; the seed's
+            # only job is everything AT OR BEFORE the cursor.
+            recent = repo.list_recent_messages(chat_id)  # newest first
+            cutoff = next((i for i, m in enumerate(recent) if m.id == after_id), None)
+            if cutoff is not None:
+                for m in reversed(recent[cutoff:]):
+                    extend_tool_history(m, seed_tool_calls, seed_tool_results)
+            # `cutoff is None`: `after_id` names a message older than this
+            # chat's most recent 500 — same residual gap as the cursor-paged
+            # branch below, on a chat long enough that this rarely fires.
         return _message_rows(repo.list_messages(chat_id, after_id=after_id), user, seed_tool_calls, seed_tool_results)
     try:
         # KEYSET, not offset (Devin Review on #2529, round 3): the cursor

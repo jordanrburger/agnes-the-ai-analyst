@@ -321,6 +321,50 @@ def test_an_after_id_delta_fetch_still_sees_earlier_tool_activity(api_client: Te
     )
 
 
+def test_an_after_id_seed_does_not_verify_against_a_later_returned_messages_reads(
+    api_client: TestClient, logged_in_user
+):
+    """Devin Review round 2: the seed above must stop AT the cursor, not
+    include the whole recent-tail fetch. A: the after_id cursor, no tool
+    activity of its own. B: cites Roadmap.pdf with no tool call — nothing
+    before it has ever read that file, so it must stay unverified. C: runs
+    the search and cites the same file — its OWN activity verifies it. A
+    request after A returns [B, C]; B must not borrow C's evidence just
+    because both landed in the same response."""
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    a = repo.append_message(session_id=c["id"], role="assistant", content="Anything.")
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Roadmap: on track.\n\n```sources\ndocument: Roadmap.pdf\n```\n",
+    )
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Found it.\n\n```sources\ndocument: Roadmap.pdf\n```\n",
+        tool_calls=[{"tool": "Bash", "args": {"command": "agnes facts search roadmap"}}],
+        parts=[
+            {
+                "type": "tool",
+                "tool_use_id": "c1",
+                "tool": "Bash",
+                "args": {"command": "agnes facts search roadmap"},
+                "state": "output-available",
+                "result": "1. Roadmap.pdf",
+                "is_error": False,
+            }
+        ],
+    )
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"after_id": a.id}).json()
+    assert len(rows) == 2
+    b_claims = {claim["ref"]: claim["verified"] for claim in rows[0]["sources"]["claims"]}
+    c_claims = {claim["ref"]: claim["verified"] for claim in rows[1]["sources"]["claims"]}
+    assert b_claims == {"Roadmap.pdf": False}, "B must not verify against evidence C only produces later"
+    assert c_claims == {"Roadmap.pdf": True}, "C verifies from its own tool activity, unaffected by the fix"
+
+
 def test_wire_timestamps_carry_a_utc_offset(api_client: TestClient, logged_in_user):
     """Sessions and messages must emit offset-bearing datetimes on the wire.
 
