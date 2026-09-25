@@ -214,12 +214,13 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-
 # ---------------------------------------------------------------------------
 # worker — extraction worker lane image (spec §7.5 / §16 step 7)
 # ---------------------------------------------------------------------------
-# Byte-for-byte the same image as `base`/`app` above. The extraction
-# pipeline is IN-REPO (owner decision 2026-08-31 — connectors/sharepoint/
-# crawler.py, one pipeline, no dual modes), so there is nothing left to bake
-# in: the former `EXTRACTION_PRODUCER_INSTALL` build-arg, which existed only
-# to install an operator's external producer command, was removed with the
-# external mode itself.
+# The same image as `base`, and the same as `app` bar the SPA bundle that
+# stage copies in from `web` below — a worker serves no HTML, so it has no
+# use for it. The extraction pipeline is IN-REPO (owner decision 2026-08-31
+# — connectors/sharepoint/crawler.py, one pipeline, no dual modes), so there
+# is nothing left to bake in: the former `EXTRACTION_PRODUCER_INSTALL`
+# build-arg, which existed only to install an operator's external producer
+# command, was removed with the external mode itself.
 #
 # The stage is kept because `docker-compose.yml`'s `extraction-worker`
 # service names it as its build target, and because the split is where an
@@ -259,7 +260,8 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-
 # `--target` builds whichever stage is last in this file, and both CI
 # (`docker build -t data-analyst:test .`) and the release workflow
 # (`docker/build-push-action@v7`, no `target:`) rely on that being this
-# stage, unchanged from before `worker` existed).
+# stage). It is `base` plus the SPA bundle: the one thing this stage adds
+# over `base` and `worker` is the `COPY --from=web` below.
 # ---------------------------------------------------------------------------
 FROM base AS app
 
