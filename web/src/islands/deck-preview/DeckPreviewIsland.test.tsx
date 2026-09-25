@@ -313,4 +313,17 @@ describe('DeckPreviewIsland', () => {
     await act(() => new Promise((r) => setTimeout(r, 20)))
     expect(calls).toHaveLength(2)
   })
+
+  it('starts another file on slide 1 even when its bytes match the open deck', async () => {
+    const user = userEvent.setup()
+    renderIsland()
+    open()
+    await screen.findByRole('img', { name: 'Slide 1 of 3' })
+    await user.click(screen.getByRole('button', { name: 'Next slide' }))
+    expect(screen.getByRole('img', { name: 'Slide 2 of 3' })).toBeInTheDocument()
+    // The mock serves the same key for every path: a byte-identical copy.
+    open({ chatId: 'c1', path: 'outputs/copy.pptx', name: 'copy.pptx' })
+    await waitFor(() => expect(calls.at(-1)).toContain('copy.pptx'))
+    expect(await screen.findByRole('img', { name: 'Slide 1 of 3' })).toBeInTheDocument()
+  })
 })

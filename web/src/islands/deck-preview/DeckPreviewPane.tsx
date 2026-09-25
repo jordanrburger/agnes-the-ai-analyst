@@ -36,14 +36,18 @@ export function DeckPreviewPane({ target, deck, error, onClose, onSlideMissing }
   // drops them, so only that case hides the slides.
   const gone = error instanceof DeckGoneError
   const slides = !gone && deck?.status === 'ready' ? deck.slides : []
-  // Back to slide 1 only for different content. A reload of the same deck
-  // passes through `undefined` while it fetches and must keep the place.
-  const shownKey = useRef<string | undefined>(undefined)
+  // Back to slide 1 for another file or different content. A reload of the
+  // same deck passes through `undefined` while it fetches and must keep the
+  // place. The key alone is not enough: it hashes the bytes, so two files
+  // with the same bytes share it.
+  const shown = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (!deck?.key || deck.key === shownKey.current) return
-    shownKey.current = deck.key
+    if (!deck?.key) return
+    const identity = JSON.stringify([target.chatId, target.path, deck.key])
+    if (identity === shown.current) return
+    shown.current = identity
     setCurrent(0)
-  }, [deck?.key])
+  }, [target.chatId, target.path, deck?.key])
   useEffect(() => {
     setExpanded(false)
   }, [target.path])
