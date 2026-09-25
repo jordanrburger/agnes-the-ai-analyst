@@ -40,6 +40,10 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
+
 from src.sql_masking import UnterminatedSqlLiteralError, mask_engine_sql
 
 logger = logging.getLogger(__name__)
@@ -146,8 +150,12 @@ TABLE_REF_PREFIX_RE = re.compile(
 )
 
 
-def _in_table_ref_position(text: str, pos: int) -> bool:
+def _in_table_ref_position(text: str, pos: int, *, comma: bool = True) -> bool:
     """``TABLE_REF_PREFIX_RE.search(text[:pos])`` without searching the prefix.
+
+    ``comma=False`` accepts only ``FROM`` / ``JOIN``: a comma also separates
+    select-list items (``SELECT id, CASE …``), so it is the one ambiguous
+    anchor.
 
     ``text`` must already have its comments blanked to spaces — the regex
     steps over comments, this walk only over whitespace. Each walk covers the
@@ -160,13 +168,75 @@ def _in_table_ref_position(text: str, pos: int) -> bool:
     if i < 0:
         return False
     if text[i] == ",":
-        return True
+        return comma
     start = i - 3
     return (
         start >= 0
         and text[start : i + 1].lower() in ("from", "join")
         and (start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_"))
     )
+
+
+@dataclass(frozen=True)
+class _ParsedReferences:
+    """Source offsets of the names sqlglot parsed as table references.
+
+    ``tables`` — unqualified ``exp.Table`` names (``FROM orders``).
+    ``qualifiers`` — the table half of an unqualified-table column reference
+    (``orders.id``); BigQuery resolves that qualifier against the rewritten
+    path only if it is rewritten along with the ``FROM``.
+    """
+
+    tables: frozenset[int]
+    qualifiers: frozenset[int]
+
+
+def _parsed_reference_offsets(sql: str, dialect: str) -> _ParsedReferences | None:
+    """Where sqlglot's parse of ``sql`` in ``dialect`` puts table references.
+
+    The syntactic-role oracle the lexical rewrite lacks: ``CASE`` after a
+    select-list comma, a column that shares a registered table's name, and the
+    tail of ``ds.orders`` are none of them a reference to the registered bare
+    name, and only a parser can tell.
+
+    ``None`` — keep the lexical rules — when the statement does not parse in
+    the engine dialect, carries an optimizer hint (sqlglot re-tokenizes a
+    hint's body, so offsets inside it are relative to the hint, not ``sql``),
+    or any collected offset does not point at its own name in ``sql``.
+    """
+    try:
+        statements = sqlglot.parse(sql, read=dialect)
+    except (SqlglotError, RecursionError, ValueError):
+        return None
+
+    tables: set[int] = set()
+    qualifiers: set[int] = set()
+
+    def _collect(ident: object, into: set[int]) -> bool:
+        if not isinstance(ident, exp.Identifier) or ident.quoted:
+            return True
+        start = ident.meta.get("start")
+        if start is None or sql[start : start + len(ident.name)].lower() != ident.name.lower():
+            return False
+        into.add(start)
+        return True
+
+    for statement in statements:
+        if statement is None:
+            continue
+        if statement.find(exp.Hint) is not None:
+            return None
+        for table in statement.find_all(exp.Table):
+            if table.args.get("db") or table.args.get("catalog"):
+                continue
+            if not _collect(table.this, tables):
+                return None
+        for column in statement.find_all(exp.Column):
+            if column.args.get("db") or column.args.get("catalog"):
+                continue
+            if not _collect(column.args.get("table"), qualifiers):
+                return None
+    return _ParsedReferences(frozenset(tables), frozenset(qualifiers))
 
 
 def rewrite_bare_names(sql: str, name_to_target: Dict[str, str], *, dialect: str | None = None) -> str:
@@ -189,8 +259,20 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str], *, dialect: str
       registered name that is a literal's VALUE (``SELECT 'unit_economics' AS
       tag``) or sits in a comment is data or noise, never a table reference —
       rewriting it silently changed the value.
-    - **Keyword-named tables anchor to a table-reference position.** A table
-      named ``order`` otherwise matches the keyword half of ``ORDER BY`` and
+    - **Only a parsed table reference is substituted** (when ``dialect`` is
+      given and sqlglot parses the statement in it): a match must start where
+      the parser put an unqualified ``exp.Table`` name, or — for a name that
+      is not a keyword — the table half of a ``name.column`` reference
+      (``_parsed_reference_offsets``). A table named ``case`` was otherwise
+      substituted for the ``CASE`` keyword after a select-list comma, which
+      the lexical anchor below reads as a comma join; a column sharing a
+      table's name and the tail of ``ds.orders`` were rewritten too. sqlglot
+      can also parse without error and still drop a table (``FROM select``),
+      so a parse that misses any match sitting right after ``FROM`` /
+      ``JOIN`` is not trusted and the lexical rules below decide instead.
+    - **Keyword-named tables anchor to a table-reference position** — the
+      lexical fallback when the statement does not parse. A table named
+      ``order`` otherwise matches the keyword half of ``ORDER BY`` and
       corrupts the statement (issue #1322). The anchor reads a copy with only
       COMMENTS blanked: with literals and backticked paths blanked as well,
       ``FROM `p.d.t` LEFT`` would read as ``FROM left``.
@@ -228,11 +310,24 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str], *, dialect: str
     sorted_names = sorted(name_to_target.keys(), key=len, reverse=True)
     pattern = r"\b(" + "|".join(re.escape(n) for n in sorted_names) + r")\b(?!\s+by\b)"
 
+    matches = list(re.finditer(pattern, masked, flags=re.IGNORECASE))
+    parsed = _parsed_reference_offsets(sql, dialect) if dialect is not None else None
+    if parsed is not None and any(
+        m.start(1) not in parsed.tables and _in_table_ref_position(anchor_text, m.start(1), comma=False)
+        for m in matches
+    ):
+        parsed = None
+
     pieces: List[str] = []
     cursor = 0
-    for m in re.finditer(pattern, masked, flags=re.IGNORECASE):
+    for m in matches:
         matched = m.group(1)
-        if matched.lower() in SQL_RESERVED_NAMES and not _in_table_ref_position(anchor_text, m.start(1)):
+        reserved = matched.lower() in SQL_RESERVED_NAMES
+        if parsed is not None:
+            start = m.start(1)
+            if start not in parsed.tables and (reserved or start not in parsed.qualifiers):
+                continue
+        elif reserved and not _in_table_ref_position(anchor_text, m.start(1)):
             continue
         pieces.append(sql[cursor : m.start(1)])
         pieces.append(name_to_target[matched.lower()])

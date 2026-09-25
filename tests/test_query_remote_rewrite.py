@@ -656,6 +656,88 @@ class TestKeywordAnchorSeesLiteralsAndBackticks:
 
 
 # ---------------------------------------------------------------------------
+# Only a parsed table reference is substituted. A registered table named after
+# a keyword (`case`) used to be rewritten wherever the keyword followed a
+# comma — `SELECT id, CASE WHEN …` read as an old-style comma join — which
+# handed BigQuery `` `p.general_salesforce.case` WHEN … `` and pushed every such
+# query onto the slow ATTACH-catalog fallback.
+# ---------------------------------------------------------------------------
+
+
+class TestOnlyParsedTableReferencesAreRewritten:
+    def test_case_keyword_after_comma_is_not_a_table_reference(self, seeded_registry, monkeypatch):
+        from app.api.query import _rewrite_user_sql_for_bigquery_query
+
+        _register_bq_remote(
+            seeded_registry,
+            table_id="bq.general_salesforce.case",
+            name="case",
+            bucket="general_salesforce",
+            source_table="case",
+        )
+        _register_bq_remote(
+            seeded_registry,
+            table_id="bq.general_salesforce.account",
+            name="account",
+            bucket="general_salesforce",
+            source_table="account",
+        )
+        _set_bq_project(monkeypatch, "test-prj")
+
+        rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
+            "SELECT id, CASE WHEN amount > 0 THEN 'pos' ELSE 'neg' END AS sign FROM account",
+            seeded_registry,
+        )
+
+        assert did_rewrite is True
+        assert "`test-prj.general_salesforce.case`" not in rewritten
+        assert "SELECT id, CASE WHEN amount > 0" in rewritten
+        assert "FROM `test-prj.general_salesforce.account`" in rewritten
+
+    def test_case_keyword_and_case_table_in_one_statement(self):
+        out = _bq_rewrite(
+            "SELECT a, CASE WHEN b THEN 1 END AS c FROM case, orders WHERE x IN (SELECT y FROM case)",
+            {"case": "`p.d.case`", "orders": "`p.d.orders`"},
+        )
+        assert out == (
+            "SELECT a, CASE WHEN b THEN 1 END AS c FROM `p.d.case`, `p.d.orders` WHERE x IN (SELECT y FROM `p.d.case`)"
+        )
+
+    def test_comma_join_to_keyword_named_table_still_rewrites(self):
+        out = _bq_rewrite("SELECT * FROM t, case", {"case": "`p.d.case`", "t": "`p.d.t`"})
+        assert out == "SELECT * FROM `p.d.t`, `p.d.case`"
+
+    def test_column_named_like_a_registered_table_is_not_rewritten(self):
+        out = _bq_rewrite(
+            "SELECT revenue, SUM(revenue) FROM revenue GROUP BY revenue",
+            {"revenue": "`p.d.revenue`"},
+        )
+        assert out == "SELECT revenue, SUM(revenue) FROM `p.d.revenue` GROUP BY revenue"
+
+    def test_qualified_reference_is_not_a_bare_name(self):
+        """``ds.orders`` names a table in dataset ``ds``, not the registered
+        bare ``orders``; substituting the tail produced ``ds.`p.d.orders```."""
+        out = _bq_rewrite("SELECT * FROM ds.orders JOIN orders ON TRUE", {"orders": "`p.d.orders`"})
+        assert out == "SELECT * FROM ds.orders JOIN `p.d.orders` ON TRUE"
+
+    def test_unparseable_sql_falls_back_to_the_lexical_rewrite(self):
+        """When sqlglot cannot parse the statement the old position rules
+        still apply, so a real reference is never left bare."""
+        out = _bq_rewrite("SELECT * FROM orders WHERE ((", {"orders": "`p.d.orders`"})
+        assert out == "SELECT * FROM `p.d.orders` WHERE (("
+
+    def test_databricks_rewriter_gets_the_same_guarantee(self):
+        from src.remote_engines import rewrite_bare_names
+
+        out = rewrite_bare_names(
+            "SELECT id, CASE WHEN x THEN 1 END FROM case",
+            {"case": "`c`.`s`.`case`"},
+            dialect="databricks",
+        )
+        assert out == "SELECT id, CASE WHEN x THEN 1 END FROM `c`.`s`.`case`"
+
+
+# ---------------------------------------------------------------------------
 # Regression pins that must keep passing after the masking change.
 # ---------------------------------------------------------------------------
 

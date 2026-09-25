@@ -4099,22 +4099,14 @@ def _rewrite_bq_table_refs_to_native(
     the consequence — over-estimation for dry-run, fall-through-to-ATTACH
     via BQ parse error for execution.
 
-    TODO(durable fix): the residual cases — CTE shadowing and a non-keyword
-    name that collides with a *column* name (`SELECT revenue FROM revenue`
-    rewrites all three occurrences) — come from the same root cause: this is
-    a regex over unparsed SQL, so it cannot tell an identifier's SYNTACTIC
-    ROLE apart (a lexer, which the literal/comment fix above added, can only
-    tell DATA from CODE — it says nothing about which parsed node a bare name
-    occupies). `_sql_referenced_names` already asks DuckDB's own parser
-    (`json_serialize_sql`) which names are `BASE_TABLE` references and is the
-    right oracle here too, but it hands back a *set of names*, not source
-    positions, so position-accurate rewriting needs more than a call swap:
-    either a placeholder substitution round-tripped through
-    `json_deserialize_sql` (which reformats the statement and drops
-    comments) or a real tokenizer. It also declines on backtick-quoted BQ
-    paths — first-class input on this path — so the regex must survive as
-    the fallback either way. Left as a design task rather than smuggled into
-    the keyword fix below.
+    Syntactic role: a match is substituted only where sqlglot, parsing the
+    statement in the engine dialect, puts an unqualified table name or the
+    table half of a ``name.column`` reference — so ``SELECT id, CASE WHEN``
+    with a registered table named ``case``, or ``SELECT revenue FROM
+    revenue``, keeps its keyword / column. sqlglot hands back source offsets,
+    which is what DuckDB's ``json_serialize_sql`` (a set of names only) could
+    not. When the statement does not parse in that dialect the regex's
+    position rules remain the fallback (see ``rewrite_bare_names``).
 
     TODO: Pass 2 (`bq."ds"."tbl"`) — and the Databricks `dbx.` path pass in
     `connectors/databricks/remote.py::rewrite_to_native` — still run on
