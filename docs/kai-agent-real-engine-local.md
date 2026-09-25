@@ -36,6 +36,10 @@ Start the tunnel **before** writing this file: the engine reads its env once at
 boot, and ngrok's free tier gives the tunnel a new hostname on every restart —
 a restarted tunnel means editing both broker URLs and restarting the engine.
 
+> **Before you run `ngrok`:** a `LOCAL_DEV_MODE=1` Agnes signs in every visitor
+> as admin, and the tunnel puts that server on the public internet for as long
+> as it runs — see *Pitfalls* below before you start it.
+
 Keep the engine env in a separate file, e.g. `apps/kai-agent/.env.agnes` — the engine's
 existing `.env` configures the Keboola host and should stay as it is. The
 non-secret lines:
@@ -97,12 +101,19 @@ Add these to the process environment of your usual `uvicorn` command (see
 needs editing:
 
 ```bash
+AGNES_CHAT_ENABLED=true \
 AGNES_CHAT_PROVIDER=kai-agent \
 AGNES_CHAT_KAI_AGENT_URL=http://127.0.0.1:3000 \
 KAI_HOST_JWT_SECRET="$(cat <path-to-jwt-secret>)" \
 KAI_BROKER_MCP_ENABLED=true \
   .venv/bin/uvicorn app.main:app --env-file .env --host 0.0.0.0 --port 8000
 ```
+
+`AGNES_CHAT_ENABLED` is required explicitly: `chat.enabled` defaults to
+`false` (`config/instance.yaml.example` has no `chat:` block at all), so
+without it the provider is selected but `ChatManager` never starts and `/chat`
+stays unavailable — the env override is what turns it on regardless of
+whatever `instance.yaml` says.
 
 Not needed on this route: `KAI_TENANT_ID` (its default is fine), a
 `SERVER_URL` override for `/api/kai/mcp`, the apps-runner sidecar (only the
