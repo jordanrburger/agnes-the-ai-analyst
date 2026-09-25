@@ -23771,7 +23771,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "0.101.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -84553,17 +84553,23 @@
         "operationId": "api_whats_new_api_whats_new_get",
         "parameters": [
           {
-            "description": "Number of versions to return.",
+            "description": "Number of versions to return. Omitted: every version newer than `since` when it is given (so a long upgrade gap is never cut short), otherwise the 5 newest.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 5,
-              "description": "Number of versions to return.",
-              "maximum": 20,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 20,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Number of versions to return. Omitted: every version newer than `since` when it is given (so a long upgrade gap is never cut short), otherwise the 5 newest.",
+              "title": "Limit"
             }
           },
           {

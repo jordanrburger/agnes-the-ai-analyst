@@ -38,7 +38,11 @@ DEFAULT_LIMIT = 5
 
 @changelog_app.callback(invoke_without_command=True)
 def changelog(
-    limit: int = typer.Option(DEFAULT_LIMIT, "--limit", help="Number of versions to show (server caps at 20)."),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        help=f"Number of versions to show (server caps at 20). Default: all newer than --since, else {DEFAULT_LIMIT}.",
+    ),
     since: str | None = typer.Option(
         None,
         "--since",
@@ -47,8 +51,10 @@ def changelog(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
 ) -> None:
     """Print recent entries from the server's product changelog."""
-    params: dict = {"limit": limit}
-    if since:
+    params: dict = {}
+    if limit is not None:
+        params["limit"] = limit
+    if since is not None:
         params["since"] = since
 
     # No try/except here: `api_get` raises `AgnesTransportError` on a

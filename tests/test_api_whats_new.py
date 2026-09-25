@@ -181,3 +181,22 @@ def test_whats_new_running_version_strips_build_stamp(seeded_app, auth_headers, 
     r = seeded_app["client"].get("/api/whats-new", headers=auth_headers)
     assert r.status_code == 200, r.text
     assert r.json()["running_version"] == "1.3.0"
+
+
+def test_whats_new_since_without_limit_returns_every_newer_version(seeded_app, auth_headers, monkeypatch):
+    """A long upgrade gap must not be cut at the 20-version cap."""
+    versions = [_version(f"1.{i}.0", None, []) for i in range(30, 0, -1)]
+    monkeypatch.setattr(whats_new, "load_versions", lambda: versions)
+    monkeypatch.setattr(whats_new, "load_build", lambda: None)
+
+    r = seeded_app["client"].get("/api/whats-new", params={"since": "1.1.0"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert len(r.json()["versions"]) == 29
+
+
+def test_whats_new_empty_since_is_a_client_error(seeded_app, auth_headers, monkeypatch):
+    monkeypatch.setattr(whats_new, "load_versions", list)
+    monkeypatch.setattr(whats_new, "load_build", lambda: None)
+
+    r = seeded_app["client"].get("/api/whats-new", params={"since": ""}, headers=auth_headers)
+    assert r.status_code == 422, r.text

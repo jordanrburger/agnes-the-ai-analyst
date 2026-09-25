@@ -74933,8 +74933,8 @@ export interface operations {
     api_whats_new_api_whats_new_get: {
         parameters: {
             query?: {
-                /** @description Number of versions to return. */
-                limit?: number;
+                /** @description Number of versions to return. Omitted: every version newer than `since` when it is given (so a long upgrade gap is never cut short), otherwise the 5 newest. */
+                limit?: number | null;
                 /** @description Only versions strictly newer than this one (e.g. the version you upgraded from). */
                 since?: string | null;
             };

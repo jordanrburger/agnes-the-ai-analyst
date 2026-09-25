@@ -114,7 +114,15 @@ def _serialize_version(version: whats_new.Version) -> WhatsNewVersionModel:
 
 @router.get("/whats-new", response_model=WhatsNewResponse)
 def api_whats_new(
-    limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT, description="Number of versions to return."),
+    limit: int | None = Query(
+        None,
+        ge=1,
+        le=MAX_LIMIT,
+        description=(
+            "Number of versions to return. Omitted: every version newer than `since` when it is given "
+            f"(so a long upgrade gap is never cut short), otherwise the {DEFAULT_LIMIT} newest."
+        ),
+    ),
     since: str | None = Query(
         None, description="Only versions strictly newer than this one (e.g. the version you upgraded from)."
     ),
@@ -145,11 +153,14 @@ def api_whats_new(
     if build is not None:
         versions = [build, *versions]
 
-    if since:
+    if since is not None:
         since_key = _parse_since(since)
         versions = [v for v in versions if _is_newer_than(v, since_key)]
 
-    versions = versions[:limit]
+    if limit is None and since is None:
+        limit = DEFAULT_LIMIT
+    if limit is not None:
+        versions = versions[:limit]
 
     running = os.environ.get("AGNES_VERSION", "dev")
     return WhatsNewResponse(

@@ -46,7 +46,7 @@ def test_changelog_json_output():
     assert json.loads(result.stdout) == _PAYLOAD
     mock_get.assert_called_once()
     assert mock_get.call_args.args[0] == "/api/whats-new"
-    assert mock_get.call_args.kwargs["params"] == {"limit": 5}
+    assert mock_get.call_args.kwargs["params"] == {}  # the server applies its default
 
 
 def test_changelog_human_output_marks_breaking():
