@@ -162,6 +162,32 @@ def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path):
     asyncio.run(_run())
 
 
+def test_uploads_dir_is_overlaid_on_top_of_the_workspace_mount(tmp_path: Path):
+    """The whole-workspace mount hands the container every upload the user
+    ever made, in every chat — WorkdirManager's per-chat-filtered `uploads/`
+    (TEAG-212's `_sync_visible_uploads`) must be mounted OVER it, read-only,
+    or a native Docker chat sees the unfiltered pool regardless (Devin Review
+    on this PR)."""
+
+    async def _run():
+        sdir = _session_dir(tmp_path)
+        ws = tmp_path / "users" / "a@b.com" / "workspace"
+        (sdir / "uploads").mkdir()
+        (sdir / "uploads" / "report.csv").symlink_to(ws / "uploads" / "report.csv")
+
+        client = _fake_client()
+        prov = _provider(client)
+        await prov.spawn(workdir=sdir, env=dict(ENV), argv=list(ARGV))
+        _, spec = client.up.await_args.args
+        assert spec["mounts"][-1] == {
+            "source": str(sdir / "uploads"),
+            "target": str(ws / "uploads"),
+            "mode": "ro",
+        }
+
+    asyncio.run(_run())
+
+
 def test_spawn_passes_env_through_without_adding_secrets(tmp_path: Path):
     """The env the manager hands over is secret-free by construction (broker
     tickets ride stdin); the provider must not add key material of its own."""
@@ -238,6 +264,37 @@ def test_profile_session_mounts_symlink_targets_not_the_workspace(tmp_path: Path
         assert by_source[str(ws / "snapshots")]["mode"] == "rw"
         assert by_source[str(ws / "scripts")]["mode"] == "ro"
         assert by_source[str(sdir)]["target"] == "/work"
+        await handle.kill(grace_sec=0.01)
+
+    asyncio.run(_run())
+
+
+def test_profile_session_mounts_the_sessions_own_filtered_uploads(tmp_path: Path):
+    """`uploads` in `_PROFILE_MOUNT_MODES` is not a symlink to verify like
+    the other allowlisted entries — WorkdirManager syncs it as a real
+    directory of per-file symlinks (TEAG-212). The profile session must get
+    its OWN filtered copy mounted at the workspace's uploads path, never the
+    workspace's unfiltered one (which this branch withholds for every other
+    entry already)."""
+
+    async def _run():
+        sdir = _session_dir(tmp_path)
+        ws = tmp_path / "users" / "a@b.com" / "workspace"
+        (sdir / ".claude").mkdir()
+        (sdir / "CLAUDE.md").write_text("persona")
+        (sdir / "uploads").mkdir()
+        (sdir / "uploads" / "report.csv").symlink_to(ws / "uploads" / "report.csv")
+
+        client = _fake_client(FakeStream(hold=True))
+        prov = _provider(client)
+        handle = await prov.spawn(workdir=sdir, env=dict(ENV), argv=list(ARGV))
+        _, spec = client.up.await_args.args
+        by_source = {m["source"]: m for m in spec["mounts"]}
+        assert by_source[str(sdir / "uploads")] == {
+            "source": str(sdir / "uploads"),
+            "target": str(ws / "uploads"),
+            "mode": "ro",
+        }
         await handle.kill(grace_sec=0.01)
 
     asyncio.run(_run())

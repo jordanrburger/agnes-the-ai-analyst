@@ -27,6 +27,16 @@ logger = logging.getLogger(__name__)
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
 
+#: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
+#: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
+#: this directory just now" apart from "the agent's own writable session dir
+#: happens to have something called uploads/" — a plain ``.is_dir()`` alone
+#: would treat an agent's ordinary scratch directory of that name the same
+#: as a server-synced one, exactly the mixup a co-drive session's ephemeral
+#: workdir (agent-writable, no personal-workspace link at all) must never be
+#: mistaken for.
+UPLOADS_SYNC_MARKER = ".agnes-uploads-synced"
+
 #: Workspace entries ``prepare_session_dir`` symlinks into a session dir
 #: (``CLAUDE.local.md`` only when ``include_personal_override``). "scaffolds"
 #: carries the data-apps starter templates the agnes-data-apps-extras skill
@@ -596,6 +606,15 @@ class WorkdirManager:
         for entry in entries:
             if entry in profile_owned:
                 continue
+            if entry == UPLOADS_DIRNAME:
+                # Never a whole-directory symlink here (see
+                # _sync_visible_uploads): that exposed every upload the user
+                # has ever made, in EVERY one of their sessions, regardless
+                # of which chat it was attached in — the exact leak TEAG-212
+                # closed for the other two delivery paths but missed for this
+                # one (Devin Review on this PR).
+                self._sync_visible_uploads(sdir, ws, user_email, chat_id)
+                continue
             link = sdir / entry
             target = ws / entry
             if not target.exists():
@@ -613,6 +632,56 @@ class WorkdirManager:
             self._materialize_profile(sdir, ws, profile)
         (sdir / "work").mkdir(exist_ok=True)
         return sdir
+
+    @staticmethod
+    def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:
+        """Docker sessions mount ``uploads/`` as a real directory of per-file
+        symlinks, filtered to what ``chat_id`` may see (TEAG-212) — never the
+        whole shared pool the old wholesale directory symlink exposed
+        (Devin Review on this PR: the engine-provider delivery paths were
+        scoped, this one was not, so a native Docker chat still saw every
+        upload the user ever made).
+
+        Re-synced on EVERY call (spawn, resume, reconnect) rather than once:
+        that is also what lets a file pasted mid-conversation into THIS SAME
+        chat show up without a restart, the guarantee the old symlink gave
+        for free by pointing at the live shared directory.
+
+        Fails closed the same way ``visible_upload_names`` already does: an
+        unresolvable visibility table (e.g. a DuckDB-backed instance, where
+        it is Postgres-only) means an empty directory, never the whole pool.
+        """
+        import shutil
+
+        from app.chat.sandbox_uploads import visible_upload_names
+
+        uploads_dir = sdir / UPLOADS_DIRNAME
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        src_dir = ws / UPLOADS_DIRNAME
+        visible = visible_upload_names(user_email, chat_id)
+        for existing in uploads_dir.iterdir():
+            if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
+                continue
+            # Any type, not just a symlink this method itself planted: this
+            # directory is inside the agent-writable session dir, and the
+            # docker provider mounts it verbatim on the NEXT spawn — a
+            # regular file the agent left behind under a name that lost
+            # visibility (or never had it) must not survive to be mounted
+            # again just because it wasn't a symlink.
+            if existing.is_dir() and not existing.is_symlink():
+                shutil.rmtree(existing, ignore_errors=True)
+            else:
+                existing.unlink(missing_ok=True)
+        for name in visible:
+            target = src_dir / name
+            link = uploads_dir / name
+            if not target.exists():
+                continue
+            if link.is_symlink() and not link.exists():
+                link.unlink()
+            if not link.exists():
+                link.symlink_to(target)
+        (uploads_dir / UPLOADS_SYNC_MARKER).touch(exist_ok=True)
 
     @staticmethod
     def _materialize_profile(sdir: Path, ws: Path, profile: ChatProfile) -> None:

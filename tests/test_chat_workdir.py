@@ -13,10 +13,9 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from src.db import _ensure_schema
-
 from app.chat.persistence import ChatRepository
-from app.chat.workdir import WorkdirManager
+from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
+from src.db import _ensure_schema
 
 
 @pytest.fixture
@@ -275,32 +274,67 @@ class TestUploadsReachTheSession:
     ("available in your next chat session") was true of no reachable file.
     """
 
-    def test_regular_session_symlinks_uploads(self, workdir_mgr: WorkdirManager):
+    def test_regular_session_symlinks_only_the_chats_own_visible_uploads(
+        self, workdir_mgr: WorkdirManager, monkeypatch
+    ):
+        """``uploads`` is a real directory of PER-FILE symlinks now, filtered
+        to what THIS chat may see (TEAG-212) — never a whole-directory link
+        to the shared pool, which handed every chat every upload the user
+        ever made (Devin Review on the PR that introduced this filtering)."""
         workdir_mgr.ensure_user_workdir("u@x")
         ws = workdir_mgr.user_workspace("u@x")
         (ws / "uploads").mkdir(exist_ok=True)
         (ws / "uploads" / "shot.png").write_bytes(b"\x89PNG")
+        (ws / "uploads" / "other_chats_file.png").write_bytes(b"not for chat_uploads")
+        monkeypatch.setattr(
+            "app.chat.sandbox_uploads.visible_upload_names",
+            lambda user_email, chat_id: frozenset({"shot.png"}),
+        )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_uploads")
 
-        link = sdir / "uploads"
-        assert link.is_symlink(), "uploads must be linked, not copied — a paste mid-session writes to the workspace"
-        assert (link / "shot.png").read_bytes() == b"\x89PNG"
+        uploads_dir = sdir / "uploads"
+        assert not uploads_dir.is_symlink(), "the directory itself is real now; only its entries are symlinks"
+        assert uploads_dir.is_dir()
+        assert (uploads_dir / "shot.png").is_symlink()
+        assert (uploads_dir / "shot.png").read_bytes() == b"\x89PNG"
+        assert not (uploads_dir / "other_chats_file.png").exists(), "not visible to this chat — must not be linked"
 
-    def test_the_link_exists_before_the_first_upload(self, workdir_mgr: WorkdirManager):
-        """The link loop skips a target that does not exist. A workspace that
-        had never received an upload therefore got no link — and a screenshot
-        pasted mid-conversation landed where that session could not see it."""
+    def test_the_directory_exists_before_the_first_upload(self, workdir_mgr: WorkdirManager, monkeypatch):
+        """A workspace that had never received an upload still gets an
+        (empty) ``uploads`` directory, so a file pasted mid-conversation and
+        recorded as visible has somewhere to land on the next sync."""
         workdir_mgr.ensure_user_workdir("u@x")
         ws = workdir_mgr.user_workspace("u@x")
         assert not (ws / "uploads").exists(), "premise: nothing uploaded yet"
+        monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_names", lambda user_email, chat_id: frozenset())
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_empty_uploads")
 
-        assert (sdir / "uploads").is_symlink()
-        # The live workspace directory, so a file written after the spawn is
-        # visible without a respawn.
+        assert (sdir / "uploads").is_dir()
+        assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
+
+    def test_a_file_pasted_mid_conversation_is_linked_on_the_next_sync(self, workdir_mgr: WorkdirManager, monkeypatch):
+        """Unlike the old whole-directory symlink (live by construction, no
+        resync needed), a per-file sync only notices a new upload the next
+        time ``prepare_session_dir`` runs (spawn/resume/reconnect) — the
+        tradeoff that closes the cross-chat leak: visibility can no longer
+        be "whatever is in the shared directory right now" for ANY chat."""
+        workdir_mgr.ensure_user_workdir("u@x")
+        ws = workdir_mgr.user_workspace("u@x")
+        visible: set[str] = set()
+        monkeypatch.setattr(
+            "app.chat.sandbox_uploads.visible_upload_names",
+            lambda user_email, chat_id: frozenset(visible),
+        )
+
+        sdir = workdir_mgr.prepare_session_dir("u@x", "chat_live")
+        assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
+
+        (ws / "uploads").mkdir(exist_ok=True)
         (ws / "uploads" / "later.png").write_bytes(b"later")
+        visible.add("later.png")
+        sdir = workdir_mgr.prepare_session_dir("u@x", "chat_live")
         assert (sdir / "uploads" / "later.png").read_bytes() == b"later"
 
 

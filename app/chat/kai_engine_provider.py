@@ -121,7 +121,7 @@ from app.chat import runner, sandbox_uploads
 # the same cross-provider imports docker_provider.py already makes, so all
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
-from app.chat.workdir import UPLOADS_DIRNAME, user_uploads_dir
+from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 
 logger = logging.getLogger(__name__)
 
@@ -1750,24 +1750,35 @@ class KaiEngineProvider:
     def _uploads_dir(workdir: Path, user_email: str) -> Path | None:
         """The caller's chat uploads, or ``None`` for a session that has none.
 
-        ``prepare_session_dir`` symlinks ``uploads`` at the LIVE workspace
-        directory (``WORKSPACE_LINK_ENTRIES``), which is what lets a file
-        pasted mid-session be seen at all; ``prepare_ephemeral_session_dir``
-        links nothing. So the LINK answers "does this session have uploads at
-        all" by construction, rather than by a second co-session test that
-        could drift from the native one — a symlink specifically, because the
-        session dir is agent-writable and a plain ``uploads/`` inside it is
-        the agent's own scratch, not the user's inbox.
+        ``prepare_session_dir`` populates ``uploads`` (a real directory of
+        PER-FILE symlinks, chat-filtered — TEAG-212's
+        ``WorkdirManager._sync_visible_uploads``, keyed off the same
+        ``WORKSPACE_LINK_ENTRIES`` this provider's docker sibling also mounts
+        from); ``prepare_ephemeral_session_dir`` creates nothing under that
+        name at all. Checked via ``UPLOADS_SYNC_MARKER``, a file only that
+        sync writes, rather than mere directory existence: the ephemeral
+        session dir is agent-writable, and a co-drive agent's own ordinary
+        scratch directory happening to be named ``uploads`` must not be
+        mistaken for a server-synced one — exactly the mixup a plain
+        ``is_dir()`` would make, and exactly the leak SR-6 forbids. Before
+        TEAG-212 scoped delivery per chat, ``uploads`` here was itself a
+        whole-directory symlink and this checked ``is_symlink()`` for the
+        same "does this session have uploads at all" reason; it is a real,
+        agent-writable directory now, so a marker only the server writes is
+        what is_symlink() used to be for free.
 
-        What is READ, though, is the workspace directory that link is made
-        from, not the link: ``prepare_session_dir`` writes a target relative
-        to the server's CWD (``DATA_DIR`` is commonly relative in
-        development), so resolving the link from the session dir lands
-        nowhere. The two always name the same directory by construction, and
-        only one of them is a path this process can open from anywhere.
+        What is READ, though, is the workspace directory those per-file
+        links are made FROM, not the session-dir copy: ``prepare_session_dir``
+        writes each link's target relative to the server's CWD (``DATA_DIR``
+        is commonly relative in development), so resolving a link from the
+        session dir lands nowhere. The two always name the same directory by
+        construction, and only one of them is a path this process can open
+        from anywhere. Delivery itself still filters by chat through
+        ``visible_upload_names`` — this only gates whether there is anything
+        to filter.
         """
         try:
-            if not (workdir / UPLOADS_DIRNAME).is_symlink():
+            if not (workdir / UPLOADS_DIRNAME / UPLOADS_SYNC_MARKER).is_file():
                 return None
         except OSError:
             return None

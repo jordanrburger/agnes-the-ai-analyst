@@ -28,7 +28,6 @@ import contextlib
 import hashlib
 import hmac
 import json
-import os
 import time
 import uuid
 from pathlib import Path
@@ -45,7 +44,7 @@ from app.chat.kai_engine_provider import KaiEngineProvider
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
-from app.chat.workdir import WorkdirManager
+from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
 from src.db import _ensure_schema
 
@@ -271,19 +270,23 @@ def _session_dir_with_uploads(tmp_path, monkeypatch):
     """A session dir shaped like ``prepare_session_dir``'s, under a DATA_DIR
     of its own. Returns (session_dir, workspace_uploads).
 
-    The ``uploads`` symlink is written RELATIVE to the server's CWD, which is
-    what ``prepare_session_dir`` does (``DATA_DIR`` is commonly a relative
-    path in development) — so it does not resolve from inside the session dir.
-    A delivery path that opens the link instead of the workspace directory it
-    was made from silently finds nothing, which is exactly how the first cut
-    of this fix passed its tests and delivered no file at all.
+    ``_uploads_dir`` reads the WORKSPACE directory, never the session dir's
+    own ``uploads/`` (that copy — a real directory of per-file symlinks
+    since TEAG-212's ``_sync_visible_uploads`` — only matters to the docker
+    provider's bind mounts; this provider delivers straight from Python, no
+    container filesystem involved). What gates it is
+    ``UPLOADS_SYNC_MARKER``, a file only that sync writes, so a session dir
+    built by hand here has to plant it too or every test through this helper
+    reads as "session has no uploads at all".
     """
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     workspace_uploads = tmp_path / "users" / "u@x" / "workspace" / "uploads"
     workspace_uploads.mkdir(parents=True)
     session_dir = tmp_path / "users" / "u@x" / "sessions" / "s1"
     session_dir.mkdir(parents=True)
-    os.symlink("users/u@x/workspace/uploads", session_dir / "uploads")
+    session_uploads = session_dir / "uploads"
+    session_uploads.mkdir()
+    (session_uploads / UPLOADS_SYNC_MARKER).touch()
     return session_dir, workspace_uploads
 
 
@@ -491,8 +494,8 @@ def test_a_file_the_tarball_carried_is_neither_re_sent_nor_called_undeliverable(
         small.write_bytes(b"ab")
         chat_id = str(uuid.uuid4())
         sandbox_uploads.record_archive_uploads(
-        chat_id, sandbox_uploads.list_uploads(uploads, visible_names=frozenset(p.name for p in uploads.iterdir()))
-    )
+            chat_id, sandbox_uploads.list_uploads(uploads, visible_names=frozenset(p.name for p in uploads.iterdir()))
+        )
 
         handle = await provider.spawn(
             workdir=session_dir,
