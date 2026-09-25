@@ -152,9 +152,10 @@ function startLive(render) {
 
 document.addEventListener("DOMContentLoaded", () => {
   if (!window.Agnes) {
-    // The helper is missing: a local preview, or it failed to load. Say so
-    // instead of leaving every panel on "Loading…".
-    document.querySelectorAll("[data-live]").forEach((el) => {
+    // The helper is missing: a local preview, a public-link reader, or it
+    // failed to load. Replace only the "Loading…" placeholders — never a
+    // panel that holds a static snapshot published for anonymous readers.
+    document.querySelectorAll("[data-live-loading]").forEach((el) => {
       el.textContent = "Live data is not available here.";
     });
     return;
@@ -163,8 +164,9 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 ```
 
-Mark each live panel with a `data-live` attribute so that message reaches
-it. `render` must cope with a failed read: wrap its `Agnes.data` call in
+Put `data-live-loading` on each "Loading…" placeholder (not on a panel
+that already holds a static, audience-safe snapshot) so that message
+reaches only what would otherwise never finish loading. `render` must cope with a failed read: wrap its `Agnes.data` call in
 `try/catch`, keep what the panel already shows, and show the error only if
 nothing was drawn yet.
 
