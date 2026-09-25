@@ -629,7 +629,7 @@ stderr nudge on non-quiet commands once the token is within
 `AGNES_TOKEN_RENEW_DAYS` (default 7 days; `0` disables) of expiring, at
 most once per UTC day. `agnes auth whoami` shows the same expiry
 year-round; `agnes update`'s convergence report carries a `token` stage
-(status `ok` / `renew-soon` / `skipped`) for the same info without ever
+(status `ok` / `renew-soon` / `expired` / `skipped`) for the same info without ever
 prompting from the unattended SessionStart hook. Renewal is just
 `agnes auth login` again — it overwrites the stored token in place.
 

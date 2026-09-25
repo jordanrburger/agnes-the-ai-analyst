@@ -1,5 +1,13 @@
 import Foundation
 
+/// `agnes chat sessions`'s listing scope (spec 5.3).
+public enum ChatSessionScope: String, Equatable, Sendable {
+  /// No `--archived`/`--all` flag: the server's default (non-archived) rows.
+  case active
+  case archived
+  case all
+}
+
 /// One row of `agnes chat sessions --json`.
 public struct ConversationRow: Identifiable, Equatable, Sendable {
   public let id: String
@@ -8,9 +16,12 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
   public var surface: String?
   public var lastMessageAt: String?
   /// `nil` when the listing row did not carry this field — never coerced to
-  /// `0`/`false`, which would read as a real, known value.
+  /// `0`/`false`, which would read as a real, known value (Task 6 Finding 10).
   public var messageCount: Int?
   public var pinned: Bool?
+  /// `nil` when the listing row did not carry this field — same convention
+  /// as `pinned`.
+  public var archived: Bool?
 
   public init(
     id: String,
@@ -19,7 +30,8 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
     surface: String? = nil,
     lastMessageAt: String? = nil,
     messageCount: Int? = nil,
-    pinned: Bool? = nil
+    pinned: Bool? = nil,
+    archived: Bool? = nil
   ) {
     self.id = id
     self.title = title
@@ -28,10 +40,33 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
     self.lastMessageAt = lastMessageAt
     self.messageCount = messageCount
     self.pinned = pinned
+    self.archived = archived
   }
 
   /// A web conversation without an agent cannot be resumed through `--jsonl`.
   public var isResumable: Bool { agentID != nil }
+
+  /// `chat sessions pin|unpin|rename|archive|unarchive --json` return only
+  /// the fields the real route actually changed (e.g. `{"id","pinned"}` —
+  /// verified read-only against `pd-desktop-web-ia-parity`'s
+  /// `app/api/chat.py`), never the whole row. Splicing that minimal answer
+  /// into `ChatModel.conversations` by wholesale REPLACING the existing
+  /// entry would blank every field the mutation's own route does not return
+  /// — a rename's `{id,title}` would silently drop `pinned`, unpinning a
+  /// row's visible rail placement as a side effect of renaming it. This
+  /// keeps every field `other` did not carry, applying only the ones it
+  /// did.
+  public func merging(_ other: ConversationRow) -> ConversationRow {
+    ConversationRow(
+      id: id,
+      title: other.title ?? title,
+      agentID: other.agentID ?? agentID,
+      surface: other.surface ?? surface,
+      lastMessageAt: other.lastMessageAt ?? lastMessageAt,
+      messageCount: other.messageCount ?? messageCount,
+      pinned: other.pinned ?? pinned,
+      archived: other.archived ?? archived)
+  }
 
   public var displayTitle: String {
     if let title, !title.isEmpty { return title }
@@ -75,18 +110,21 @@ public struct TranscriptItem: Identifiable, Equatable, Sendable {
   public var isUnconfirmed: Bool = false
   public var contentTruncated: Bool = false
   public var tags: [String] = []
-  /// The raw payload, stored as-received. Never pretty-printed here — a
-  /// view that wants to show it formats lazily, off the main actor, when the
-  /// item is actually expanded.
+  /// The raw payload, stored as-received. Never pretty-printed here — a view
+  /// that wants to show it formats lazily, off the main actor, when the item
+  /// is actually expanded.
   public var raw: JSONValue?
   /// Bumped on every text change; the Markdown cache keys on (id, revision).
   public var revision: Int = 0
   /// `text.utf8.count`, maintained wherever an open item's `text` changes
   /// (`ChatModel.flushDeltas`) rather than recomputed by a view on every body
-  /// evaluation. Only meaningful while `isOpen` — a closed
-  /// item is never render-policy-gated on size, so a stale value there is
-  /// harmless.
+  /// evaluation. Only meaningful while `isOpen` — a closed item is never
+  /// render-policy-gated on size, so a stale value there is harmless.
   public var byteCount: Int = 0
+  /// The server's own timestamp for a persisted history message (Task 7's
+  /// per-message actions row); `nil` for a live-appended item the protocol
+  /// carries no timestamp for.
+  public var createdAt: String? = nil
 }
 
 public enum TurnState: Equatable, Sendable {
