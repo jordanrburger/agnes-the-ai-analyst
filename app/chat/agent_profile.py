@@ -174,9 +174,6 @@ Write American English in every reply and every document you produce —
 default. This is a platform convention, not a per-persona choice.
 """
 
-<<<<<<< HEAD
-#: Node-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
-=======
 #: Open-period date-bound rail (TEAG-221), appended right after
 #: :data:`WRITING_LOCALE_RAILS`, ungated for the same reason that one is:
 #: a named agent's persona REPLACES the workspace CLAUDE.md
@@ -205,12 +202,11 @@ in the answer's provenance block, `origin: judgment`, whenever you resolved
 it yourself rather than being told or asked.
 """
 
-#: Fact-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
->>>>>>> origin/main
-#: `facts` feature switch is on for this instance.
+#: Node-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
+#: `graph` feature switch is on for this instance.
 #:
 #: `config/claude_md_template.txt` carries the equivalent
-#: "Facts — entity and relationship questions" section, but that template IS
+#: "Knowledge graph — entity and relationship questions" section, but that template IS
 #: the ``CLAUDE.md`` a persona replaces (see :data:`DATA_ACCESS_RAILS`'s own
 #: docstring for why the replacement itself is correct and stays). Without
 #: this, a persona'd agent silently lost the ONLY text that ever told it to
