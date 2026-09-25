@@ -21,6 +21,7 @@ import pytest
 
 from app.chat import agent_profile
 from app.chat.profiles import ChatProfile
+from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
 
 # ---------------------------------------------------------------------------
@@ -45,22 +46,22 @@ def _agent_row(**overrides) -> dict:
 
 
 def test_build_profile_none_on_empty_prompt():
-    assert agent_profile.build_profile(_agent_row(system_prompt="")) is None
+    assert agent_profile.build_profile(_agent_row(system_prompt=""), surface=Surface.WEB) is None
 
 
 def test_build_profile_none_on_whitespace_prompt():
-    assert agent_profile.build_profile(_agent_row(system_prompt="   \n\t  ")) is None
+    assert agent_profile.build_profile(_agent_row(system_prompt="   \n\t  "), surface=Surface.WEB) is None
 
 
 def test_build_profile_none_on_missing_prompt_key():
     row = _agent_row()
     del row["system_prompt"]
-    assert agent_profile.build_profile(row) is None
+    assert agent_profile.build_profile(row, surface=Surface.WEB) is None
 
 
 def test_build_profile_returns_chat_profile_with_matching_claude_md():
     row = _agent_row(system_prompt="You are a sales qualification assistant.\nAlways ask for budget.")
-    profile = agent_profile.build_profile(row)
+    profile = agent_profile.build_profile(row, surface=Surface.WEB)
     assert isinstance(profile, ChatProfile)
     # The persona leads — verbatim, and first, so nothing dilutes the
     # authored framing ("You are ...").
@@ -74,7 +75,7 @@ def test_build_profile_appends_data_access_rails():
     agent loses every pointer to `agnes catalog` and goes hunting for the
     org's data in whatever other MCP servers its scope exposes."""
     row = _agent_row(system_prompt="You write poems.")
-    profile = agent_profile.build_profile(row)
+    profile = agent_profile.build_profile(row, surface=Surface.WEB)
     md = profile.claude_md
     assert agent_profile.DATA_ACCESS_RAILS in md
     # The discovery chain an agent needs to answer any data question.
@@ -93,7 +94,7 @@ def test_build_profile_appends_writing_locale_rails(monkeypatch):
     document that leaves the building in the reader's own client's hands."""
     monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
-    md = agent_profile.build_profile(row).claude_md
+    md = agent_profile.build_profile(row, surface=Surface.WEB).claude_md
     assert agent_profile.WRITING_LOCALE_RAILS in md
     assert "## Spelling convention" in md
     assert "American English" in agent_profile.WRITING_LOCALE_RAILS
@@ -109,7 +110,7 @@ def test_writing_locale_rails_are_not_feature_gated(monkeypatch):
     product's is the honest answer."""
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.WRITING_LOCALE_RAILS in agent_profile.build_profile(row).claude_md
+    assert agent_profile.WRITING_LOCALE_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
 
 
 def test_build_profile_appends_period_bound_rails(monkeypatch):
@@ -151,7 +152,7 @@ def test_workspace_prompt_also_settles_the_spelling_convention():
 def test_build_profile_rails_are_not_added_without_a_persona():
     """No persona -> no materialized CLAUDE.md at all; the workspace rails
     stay symlinked in. The floor must not resurrect a profile here."""
-    assert agent_profile.build_profile(_agent_row(system_prompt="")) is None
+    assert agent_profile.build_profile(_agent_row(system_prompt=""), surface=Surface.WEB) is None
 
 
 def _seed_retail_model():
@@ -210,7 +211,7 @@ def test_build_profile_appends_a_readable_semantic_model_when_user_email_is_give
     _seed_retail_model()
 
     row = _agent_row(system_prompt="You are a sales assistant.")
-    profile = agent_profile.build_profile(row, user_email="reader@example.com")
+    profile = agent_profile.build_profile(row, surface=Surface.WEB, user_email="reader@example.com")
     md = profile.claude_md
     assert "## Semantic layer" in md
     assert "retail" in md
@@ -231,7 +232,7 @@ def test_build_profile_omits_semantic_model_the_user_cannot_read(tmp_path, monke
     _seed_retail_model()
 
     row = _agent_row(system_prompt="You are a sales assistant.")
-    profile = agent_profile.build_profile(row, user_email="outsider@example.com")
+    profile = agent_profile.build_profile(row, surface=Surface.WEB, user_email="outsider@example.com")
     md = profile.claude_md
     assert "## Semantic layer" not in md
     assert "retail" not in md
@@ -241,7 +242,7 @@ def test_build_profile_omits_semantic_layer_section_without_user_email():
     """Default behavior (no ``user_email``) must stay unchanged — no section,
     no lookup attempted."""
     row = _agent_row(system_prompt="You are a sales assistant.")
-    profile = agent_profile.build_profile(row)
+    profile = agent_profile.build_profile(row, surface=Surface.WEB)
     assert "## Semantic layer" not in profile.claude_md
 
 
@@ -256,7 +257,7 @@ def test_build_profile_appends_facts_rails_when_the_switch_is_on(monkeypatch):
     the same failure mode on the default (non-persona) path."""
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     row = _agent_row(system_prompt="You write poems.")
-    profile = agent_profile.build_profile(row)
+    profile = agent_profile.build_profile(row, surface=Surface.WEB)
     md = profile.claude_md
     assert "graph_search" in md
     assert "graph_neighbors" in md
@@ -282,7 +283,7 @@ def test_build_profile_appends_file_delivery_rails(monkeypatch):
     never see it."""
     monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
-    md = agent_profile.build_profile(row).claude_md
+    md = agent_profile.build_profile(row, surface=Surface.WEB).claude_md
     assert "outputs/" in md
     # The refusal the issue quotes is what this rule exists to stop.
     assert "Never disclaim the handover" in md
@@ -305,7 +306,7 @@ def test_build_profile_file_delivery_rails_are_not_feature_gated(monkeypatch):
     honest answer."""
     monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.FILE_DELIVERY_RAILS in agent_profile.build_profile(row).claude_md
+    assert agent_profile.FILE_DELIVERY_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
 
 
 def test_build_profile_file_delivery_rails_name_uploadable_document_types(monkeypatch):
@@ -322,7 +323,7 @@ def test_build_profile_file_delivery_rails_name_uploadable_document_types(monkey
     the endpoint cannot drift silently apart again."""
     monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
-    md = agent_profile.build_profile(row).claude_md
+    md = agent_profile.build_profile(row, surface=Surface.WEB).claude_md
     assert "uploads/" in md
     for ext in accepted_extensions("document"):
         assert ext in md, f"accepted document extension {ext!r} missing from the agent prompt"
@@ -341,7 +342,7 @@ def test_build_profile_appends_provenance_rails(monkeypatch):
 
     monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
-    md = agent_profile.build_profile(row).claude_md
+    md = agent_profile.build_profile(row, surface=Surface.WEB).claude_md
     assert agent_profile.PROVENANCE_RAILS in md
     assert "```sources" in md
     assert "table:" in md and "assumption:" in md
@@ -363,7 +364,7 @@ def test_build_profile_provenance_rails_are_not_feature_gated(monkeypatch):
     monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.PROVENANCE_RAILS in agent_profile.build_profile(row).claude_md
+    assert agent_profile.PROVENANCE_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
 
 
 def test_build_profile_omits_facts_rails_when_the_switch_is_off(monkeypatch):
@@ -371,7 +372,7 @@ def test_build_profile_omits_facts_rails_when_the_switch_is_off(monkeypatch):
     that would all 404 (`app.auth.access.require_graph_enabled`)."""
     monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
-    profile = agent_profile.build_profile(row)
+    profile = agent_profile.build_profile(row, surface=Surface.WEB)
     md = profile.claude_md
     assert "graph_search" not in md
     assert "Facts —" not in md
@@ -408,7 +409,7 @@ def test_semantic_section_teaches_batched_reading(monkeypatch):
 
 def test_build_profile_skill_body_is_valid_skill_md():
     row = _agent_row(system_prompt="Be helpful.")
-    profile = agent_profile.build_profile(row)
+    profile = agent_profile.build_profile(row, surface=Surface.WEB)
     assert profile.skill_body.startswith("---\n")
     assert "name: agnes-agent-context\n" in profile.skill_body
     assert "description:" in profile.skill_body
@@ -820,7 +821,7 @@ def test_spawn_live_survives_malformed_agent_row_at_build_profile_seam(spawn_env
         "memory_mode": "all",
     }
     with pytest.raises(AttributeError):
-        agent_profile.build_profile(malformed_row)
+        agent_profile.build_profile(malformed_row, surface=Surface.WEB)
     mgr._load_agent_row = MagicMock(return_value=malformed_row)
 
     async def _run():
@@ -860,7 +861,7 @@ def test_build_profile_appends_document_search_rails(monkeypatch):
     """
     monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
-    md = agent_profile.build_profile(row).claude_md
+    md = agent_profile.build_profile(row, surface=Surface.WEB).claude_md
     assert agent_profile.DOCUMENT_SEARCH_RAILS in md
     # The two behaviours the section exists for.
     assert "path_prefix" in md

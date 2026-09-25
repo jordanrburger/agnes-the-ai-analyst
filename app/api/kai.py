@@ -1331,6 +1331,10 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     agent_id = getattr(session, "agent_id", None)
     if not agent_id:
         return {}
+    # Read outside the best-effort block: a session with no surface is a
+    # caller bug, not a degraded overlay — the persona's greeting paragraph
+    # depends on it (`agent_profile.GREETING_SURFACES`).
+    surface = session.surface
     try:
         from app.chat import agent_profile
         from src.repositories import agents_repo
@@ -1341,7 +1345,10 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
 
         members: dict[str, bytes] = {}
         profile = agent_profile.build_profile(
-            agent, advertise_memory_write=False, user_email=getattr(session, "user_email", None)
+            agent,
+            surface=surface,
+            advertise_memory_write=False,
+            user_email=getattr(session, "user_email", None),
         )
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
