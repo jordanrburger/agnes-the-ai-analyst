@@ -103,7 +103,9 @@ class JobsPgRepository:
         run_after: Optional[datetime] = None,
         max_attempts: int = 3,
         idempotency_key: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        require_sql: Optional[str] = None,
+        require_params: Optional[dict] = None,
+    ) -> Optional[Dict[str, Any]]:
         """Insert a queued job and return its row.
 
         If ``idempotency_key`` matches an existing job whose status is
@@ -118,37 +120,59 @@ class JobsPgRepository:
         for a brand-new row. This is response metadata added on the way
         out, NOT a ``jobs`` table column — see ``JobsRepository.enqueue``
         for why callers should branch on it instead of a racy pre-check.
+
+        ``require_sql``, when given, is a boolean SQL expression (bound
+        against ``require_params``) that gates the insert: the row is only
+        created while the expression is true, evaluated in the SAME
+        statement as the INSERT so no window is left between checking it
+        and writing for a concurrent transaction to invalidate the check.
+        This is for a caller fencing this enqueue against another table's
+        state it does not own here (e.g. "is my claim on that row still the
+        current one") — a plain check-then-insert two round trips apart
+        would leave exactly that window open. Returns ``None`` when the
+        guard is false; the caller lost a race for whatever the guard
+        checks, not for the idempotency key, and must not treat this as an
+        enqueue failure.
         """
         now = datetime.now(timezone.utc)
+        guard_where = f"WHERE ({require_sql})" if require_sql else ""
 
         def _try_insert(conn: sa.engine.Connection) -> Optional[Any]:
+            params = {
+                "id": uuid.uuid4().hex,
+                "kind": kind,
+                "payload_json": json.dumps(payload or {}),
+                "priority": priority,
+                "run_after": run_after,
+                "max_attempts": max_attempts,
+                "idempotency_key": idempotency_key,
+                "created_at": now,
+                **(require_params or {}),
+            }
             return (
                 conn.execute(
                     sa.text(
-                        """INSERT INTO jobs
+                        f"""INSERT INTO jobs
                            (id, kind, payload_json, status, priority, run_after,
                             attempts, max_attempts, idempotency_key, created_at)
-                           VALUES (:id, :kind, :payload_json, 'queued', :priority, :run_after,
-                                   0, :max_attempts, :idempotency_key, :created_at)
+                           SELECT :id, :kind, :payload_json, 'queued', :priority, :run_after,
+                                  0, :max_attempts, :idempotency_key, :created_at
+                           {guard_where}
                            ON CONFLICT (idempotency_key)
                                WHERE idempotency_key IS NOT NULL AND status IN ('queued', 'running')
                            DO NOTHING
                            RETURNING *"""
                     ),
-                    {
-                        "id": uuid.uuid4().hex,
-                        "kind": kind,
-                        "payload_json": json.dumps(payload or {}),
-                        "priority": priority,
-                        "run_after": run_after,
-                        "max_attempts": max_attempts,
-                        "idempotency_key": idempotency_key,
-                        "created_at": now,
-                    },
+                    params,
                 )
                 .mappings()
                 .first()
             )
+
+        def _guard_holds(conn: sa.engine.Connection) -> bool:
+            if not require_sql:
+                return True
+            return conn.execute(sa.text(f"SELECT 1 WHERE ({require_sql})"), require_params or {}).first() is not None
 
         # Bounds the fallback-miss retry loop below (see comment inline for
         # why a retry — rather than the miss being a hard failure — is
@@ -159,6 +183,15 @@ class JobsPgRepository:
             deduped = False
             attempt = 0
             while row is None:
+                if not _guard_holds(conn):
+                    # The guard, not the idempotency key, is why nothing was
+                    # inserted — e.g. a caller's claim on some other row was
+                    # taken over while we were mid-flight. Not an enqueue
+                    # failure and not an idempotency race: tell the caller to
+                    # look at what the new claim holder produced instead,
+                    # never retry the insert (retrying would just re-lose to
+                    # the same false guard, or worse, race the new holder).
+                    return None
                 # Lost the INSERT race: another transaction holds a
                 # queued/running row for this key (NULL keys never
                 # conflict — the partial index excludes them — so this

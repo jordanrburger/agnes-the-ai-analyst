@@ -452,6 +452,37 @@ class AgentTriggersPgRepository:
             )
         return outcome
 
+    def claim_guard_sql(self, trigger_id: str, delivery_id: str, *, claimed_at: datetime) -> tuple[str, dict[str, Any]]:
+        """SQL fragment (for ``JobsPgRepository.enqueue``'s ``require_sql``)
+        plus its bind params, true iff THIS caller's ``dispatching`` claim --
+        the row written with ``received_at == claimed_at`` -- is still on
+        disk, unstolen.
+
+        A takeover by a later attempt (:meth:`claim_accepted_within_limit`
+        re-claiming a lease it found expired) overwrites ``received_at``
+        with ITS OWN timestamp. Passed as ``require_sql`` to ``enqueue``,
+        this is evaluated in the SAME statement as the job INSERT, so a
+        stale holder that stalls past its own lease (a GC pause, a starved
+        replica) and only now gets around to enqueueing cannot duplicate
+        work a takeover already finished: ``enqueue``'s own idempotency
+        guard only covers ``queued``/``running`` jobs, not one that has
+        already reached ``done``, so without this the stale holder's INSERT
+        would no longer conflict."""
+        sql = (
+            "EXISTS (SELECT 1 FROM agent_trigger_deliveries "
+            "WHERE trigger_id = :atd_trigger_id AND delivery_id = :atd_delivery_id "
+            "AND status = :atd_status AND received_at = :atd_claimed_at)"
+        )
+        return (
+            sql,
+            {
+                "atd_trigger_id": trigger_id,
+                "atd_delivery_id": delivery_id,
+                "atd_status": _DISPATCHING_STATUS,
+                "atd_claimed_at": claimed_at,
+            },
+        )
+
     def set_delivery_status(self, trigger_id: str, delivery_id: str, status: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
