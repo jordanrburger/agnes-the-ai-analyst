@@ -252,8 +252,7 @@
     {
       "path": "/admin/users",
       "maxDiffRatio": 0.001,
-      "masks": [],
-      "skip": "Renders 'Failed to load people: AgnesIdentity is not defined' nondeterministically: identity.js is loaded with `defer`, but the inline fetch handler in admin_users.html calls bare AgnesIdentity the moment GET /api/users resolves, which on a local server can beat the deferred script. A product defect, not a live element \u2014 unskip once it is fixed."
+      "masks": []
     },
     {
       "path": "/admin/workspace-prompt",
