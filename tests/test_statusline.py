@@ -758,7 +758,8 @@ def test_user_scope_session_start_survives_null_hooks(tmp_path, monkeypatch):
         ("compact", "compact", True),
         ("startup|resume", "resume", True),
         ("*", "clear", True),
-        ("[", "startup", False),  # unparseable pattern: assume it does not fire
+        ("start.*", "startup", False),  # a real regex is never compiled: assume it does not fire
+        ("(a+)+$", "startup", False),
     ],
 )
 def test_user_scope_session_start_honours_the_project_matcher(tmp_path, monkeypatch, matcher, source, covered):

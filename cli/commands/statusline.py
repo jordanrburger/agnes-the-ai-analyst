@@ -642,16 +642,16 @@ def _workspace_hook_covers(project_dir: Path, source: object) -> bool:
 def _matcher_selects(matcher: object, source: object) -> bool:
     """Whether a SessionStart entry's ``matcher`` fires for ``source``.
     No matcher, an empty one or ``*`` fires for every source (the workspace
-    installer writes none); anything else is a pattern over the source, and
-    an unknown source or an unparseable pattern counts as not firing."""
+    installer writes none). Otherwise the matcher is read as a ``|``-separated
+    list of literal source names (``startup|resume``) — never compiled as a
+    regex: the pattern comes from a repository's settings, and this runs
+    synchronously on every session start. Anything else counts as not firing,
+    which only risks the context being shown twice."""
     if matcher is None or matcher in ("", "*"):
         return True
     if not isinstance(matcher, str) or not isinstance(source, str):
         return False
-    try:
-        return re.fullmatch(matcher, source) is not None
-    except re.error:
-        return False
+    return source in (part.strip() for part in matcher.split("|"))
 
 
 def _session_dir(payload: dict) -> Path:
