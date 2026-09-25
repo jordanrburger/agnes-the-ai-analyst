@@ -13630,6 +13630,10 @@ export interface paths {
          *             it in-session.  Does NOT mutate the server admin table_registry.
          *         table_name: Optional name for the registered table.  Defaults to the
          *             filename stem (sanitized).
+         *         chat_id: The conversation this upload is destined for, when the
+         *             client already has one (TEAG-213). Never required — uploads
+         *             still land in the per-user workspace regardless — it only feeds
+         *             ``delivery_warning`` below.
          *
          *     Returns:
          *         workspace_path: Workspace-relative path of the uploaded file.
@@ -26592,6 +26596,8 @@ export interface components {
         };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
+            /** Chat Id */
+            chat_id?: string | null;
             /** File */
             file: string;
             kind: components["schemas"]["UploadKind"];
