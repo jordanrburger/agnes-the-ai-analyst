@@ -210,6 +210,19 @@
    *  and only one of them is "nothing happened" — saying that over a row whose
    *  own Last run column reads "Succeeded 4d ago" makes the page argue with
    *  itself, and the reader has no way to tell which half to believe. */
+  /** Column names over the run grid — the same device the table above uses,
+   *  so a reader scans the runs the way they scan the schedules: down a
+   *  column, not across a row of unlabeled numbers. */
+  function runHead() {
+    var head = document.createElement("div");
+    head.className = "act-run act-run--head";
+    head.setAttribute("aria-hidden", "true");
+    ["Outcome", "When", "Took", "Cost", "What happened", ""].forEach(function (label, i) {
+      head.appendChild(cell(i === 2 || i === 3 ? "act-run-num" : null, label));
+    });
+    return head;
+  }
+
   function render(body, runs, hadRun, older) {
     body.textContent = "";
     if (!runs.length && !(older && older.length)) {
@@ -218,6 +231,7 @@
         : "This schedule hasn’t run yet. Its first run is the next cadence tick."));
       return;
     }
+    var headed = false;
     // Unseen failures OLDER than the recent runs, first. Without this a run
     // that failed six successes ago was counted by the badge and reachable
     // from nowhere: the row said "Succeeded", the history showed five green
@@ -230,6 +244,8 @@
         ? "Still asking for you — older than the runs below"
         : older.length + " still asking for you — older than the runs below";
       body.appendChild(ocap);
+      body.appendChild(runHead());
+      headed = true;
       older.forEach(function (r) {
         body.appendChild(runRow(r));
       });
@@ -239,6 +255,7 @@
     cap.className = "act-runs-cap";
     cap.textContent = runs.length === 1 ? "Last run" : "Last " + runs.length + " runs";
     body.appendChild(cap);
+    if (!headed) body.appendChild(runHead());
     runs.forEach(function (r) {
       body.appendChild(runRow(r));
     });
@@ -651,6 +668,10 @@
         var open = btn.getAttribute("aria-expanded") === "true";
         btn.setAttribute("aria-expanded", open ? "false" : "true");
         panel.hidden = open;
+        // The row and its opened history are one group: the row's own divider
+        // goes while the history is open (the history carries the group's),
+        // so the eye reads row + runs as one thing, not a row with a box under it.
+        row.classList.toggle("act-row--open", !open);
         // Fetched once per row and kept. Re-opening a row is a re-read of
         // something the reader just looked at, not a request for fresher data
         // — and a reload is one keystroke away when they do want that.

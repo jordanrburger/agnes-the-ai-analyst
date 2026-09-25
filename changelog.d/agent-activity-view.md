@@ -57,4 +57,7 @@
   a warning yet.
 - The builder's schedule list uses the same words for a run's queue status as
   the Schedules tab (Queued, Still queued, Could not queue).
+- An opened schedule reads as one group with its runs: the row's divider goes
+  while it is open, and the runs sit in a labeled grid (Outcome, When, Took,
+  Cost, What happened) so they scan down a column like the table above.
 

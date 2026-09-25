@@ -122,7 +122,7 @@
    on hover, and the builder (one click away on the agent's name) is where it
    is read in full. */
 .act-prompt {
-    margin: 0 0 10px;
+    margin: 4px 0 12px;
     padding: 0 14px 0 0;
     font-size: 13px;
     line-height: 1.45;
@@ -132,13 +132,13 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
+/* A plain muted phrase, not a third tier of small caps: the panel already
+   has a section caption and a column header in caps, the same two the table
+   above uses, and a third made the top of the panel a stack of labels. */
 .act-prompt-k {
     color: var(--ds-text-muted);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    margin-right: 6px;
+    font-size: 13px;
+    margin-right: 4px;
 }
 
 .act-cadence {
@@ -191,13 +191,22 @@
    browser or a threaded comment uses. A tinted band did the same job worse:
    it read as a different surface, and it fought the row highlight. */
 .act-runs > td {
-    padding: 0 0 6px;
+    padding: 0 0 12px;
     border-bottom: 1px solid var(--ds-border);
+}
+/* The row and its opened history are ONE group. The row's own divider goes
+   while the history is open — the history's bottom edge is the group's — and
+   the history never takes the table's row hover: it is not a row. */
+.act-table tbody tr.act-row--open > td {
+    border-bottom-color: transparent;
+}
+.act-table tbody tr.act-runs:hover {
+    background: transparent;
 }
 .act-runs-inner {
     /* The cell's own padding + chevron + gap + mark + gap: the name's x. */
     margin-left: 68px;
-    padding: 8px 0 8px 16px;
+    padding: 2px 0 2px 16px;
     border-left: 2px solid var(--ds-border);
     font-size: 13px;
     color: var(--ds-text-secondary);
@@ -208,7 +217,7 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--ds-text-muted);
-    margin: 0 0 6px;
+    margin: 0 0 2px;
 }
 
 /* One run. A grid rather than a nested table: it is a detail list inside a
@@ -216,14 +225,38 @@
    to do with it. */
 .act-run {
     display: grid;
-    grid-template-columns: 108px 128px 68px 64px minmax(0, 1fr) auto;
-    gap: 0 16px;
-    align-items: baseline;
-    padding: 7px 14px 7px 0;
+    grid-template-columns: 96px 84px 60px 60px minmax(0, 1fr) auto;
+    gap: 0 14px;
+    align-items: center;
+    min-height: 36px;
+    padding: 5px 14px 5px 0;
     border-bottom: 1px solid var(--ds-border-light);
 }
 .act-run:last-child {
     border-bottom: none;
+}
+/* Column names over the runs — the same device the table above uses, at the
+   same weight, so the eye scans down a column rather than across a row of
+   unlabeled numbers. Not a row: nothing to align to a badge, so it sits low
+   and tight against the first run. */
+.act-run--head {
+    min-height: 0;
+    padding: 6px 14px 4px 0;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ds-text-muted);
+    border-bottom: 1px solid var(--ds-border);
+}
+.act-run--head .act-run-num {
+    font-size: 10.5px;
+    color: var(--ds-text-muted);
+}
+.act-run .act-when {
+    font-size: 12.5px;
+    color: var(--ds-text-secondary);
+    white-space: nowrap;
 }
 .act-run-num {
     text-align: right;
@@ -291,6 +324,9 @@
     .act-run {
         grid-template-columns: 1fr auto;
         row-gap: 4px;
+    }
+    .act-run--head {
+        display: none;
     }
     .act-run-num {
         text-align: left;
