@@ -106,10 +106,9 @@ A late cut is now a *documentation* delay and nothing more — analysts keep
 getting CLI updates either way.
 
 **Every workflow that publishes an image stamps, from one source of
-monotonicity.** `image-rich.yml` and `keboola-deploy.yml` also build and serve
-the CLI wheel, so leaving them unstamped would freeze their instances'
-analysts on an old CLI in exactly the way described above, just on another
-channel. All three workflows derive `N` from the same place — the Actions run id,
+monotonicity.** `image-rich.yml` also builds and serves the CLI wheel, so
+leaving it unstamped would freeze its instances' analysts on an old CLI in
+exactly the way described above, just on another channel. Both workflows derive `N` from the same place — the Actions run id,
 `$(date -u +%Y.%m).${GITHUB_RUN_ID}`.
 
 That uniformity is load-bearing, not tidiness. An analyst has one CLI install
@@ -868,27 +867,6 @@ instance follows (it equals `image_tag`, because a deployment's `.env` sets
 `sha-<commit>-<suffix>` for a rich image), and `channel` is the BUILD
 channel baked in at build time (`stable`/`dev`) — the same on both delivery
 channels.
-
-### `keboola-deploy.yml` — tag-triggered, explicit deploy only
-
-Runs **only** on git tags matching `keboola-deploy-*`. Publishes:
-- `:keboola-deploy-<git-tag-suffix>` — immutable, tied to the exact commit
-- `:keboola-deploy-latest` — floating alias the consumer pins to
-
-**Operator workflow:**
-```bash
-git checkout <commit-or-branch>
-git tag keboola-deploy-<descriptive-name>
-git push origin keboola-deploy-<descriptive-name>
-# → workflow builds + publishes both tags
-# → VM cron picks up :keboola-deploy-latest within ~5 min
-# → manual cron trigger (skip the wait): sudo /usr/local/bin/agnes-auto-upgrade.sh on the VM
-```
-
-Use this when the consumer (e.g. a customer dev VM) needs
-**deploy-when-I-decide** semantics — no surprise rollouts from upstream branch
-pushes by other contributors. The infra repo pins
-`image_tag = "keboola-deploy-latest"` on the relevant VM.
 
 ### `prune-dev-tags.yml` — weekly CalVer + GHCR housekeeping
 

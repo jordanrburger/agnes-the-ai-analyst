@@ -4,17 +4,35 @@ struct ChatInspectorView: View {
   @ObservedObject var model: ChatModel
   @State private var tab = Tab.turn
 
-  enum Tab: String, CaseIterable, Identifiable {
-    case turn = "Turn"
-    case session = "Session"
-    case raw = "Raw"
-    var id: String { rawValue }
+  enum Tab: CaseIterable, Identifiable {
+    case turn
+    case session
+    case raw
+
+    /// The three tab labels now come from the catalog (`desktop_only` —
+    /// this developer-only protocol inspector has no web equivalent)
+    /// instead of being the enum's own raw string values.
+    var label: String {
+      switch self {
+      case .turn: Vocabulary.desktopInspectorTabTurn
+      case .session: Vocabulary.desktopInspectorTabSession
+      case .raw: Vocabulary.desktopInspectorTabRaw
+      }
+    }
+
+    var id: String { label }
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Picker("", selection: $tab) {
-        ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+      // No string literal here (spec section 4's literal scan no longer
+      // exempts this file) — the label is hidden anyway, so the label-less
+      // initializer says that directly instead of passing an empty string
+      // for `.labelsHidden()` to hide.
+      Picker(selection: $tab) {
+        ForEach(Tab.allCases) { Text($0.label).tag($0) }
+      } label: {
+        EmptyView()
       }
       .pickerStyle(.segmented)
       .labelsHidden()
@@ -38,13 +56,17 @@ struct ChatInspectorView: View {
 
   private var turnSection: some View {
     VStack(alignment: .leading, spacing: 8) {
-      InspectorHeading(title: "Turn", subtitle: model.turn.opID ?? "idle")
-      InspectorMetric(label: "State", value: model.turn.isActive ? "running" : "idle")
-      InspectorMetric(label: "Pending cancel", value: model.pending.cancel?.opID ?? "—")
-      InspectorMetric(label: "Pending upload", value: model.pending.upload ?? "—")
-      InspectorMetric(label: "Pending history", value: model.pending.history ?? "—")
+      InspectorHeading(title: Tab.turn.label, subtitle: model.turn.opID ?? "idle")
       InspectorMetric(
-        label: "Execution may continue",
+        label: Vocabulary.desktopInspectorState, value: model.turn.isActive ? "running" : "idle")
+      InspectorMetric(
+        label: Vocabulary.desktopInspectorPendingCancel, value: model.pending.cancel?.opID ?? "—")
+      InspectorMetric(
+        label: Vocabulary.desktopInspectorPendingUpload, value: model.pending.upload ?? "—")
+      InspectorMetric(
+        label: Vocabulary.desktopInspectorPendingHistory, value: model.pending.history ?? "—")
+      InspectorMetric(
+        label: Vocabulary.desktopInspectorExecutionMayContinue,
         value: model.currentState.executionMayContinue ? "yes" : "no")
     }
   }
@@ -52,22 +74,28 @@ struct ChatInspectorView: View {
   private var sessionSection: some View {
     VStack(alignment: .leading, spacing: 8) {
       InspectorHeading(
-        title: "Session", subtitle: model.sessionInfo?.sessionID ?? "not connected")
-      InspectorMetric(label: "State", value: model.sessionInfo?.state ?? "—")
-      InspectorMetric(label: "Agent", value: model.agentForCurrentConversation?.slug ?? "—")
-      InspectorMetric(label: "Resumed", value: (model.sessionInfo?.resumed ?? false) ? "yes" : "no")
+        title: Tab.session.label, subtitle: model.sessionInfo?.sessionID ?? "not connected")
+      InspectorMetric(label: Vocabulary.desktopInspectorState, value: model.sessionInfo?.state ?? "—")
       InspectorMetric(
-        label: "Retained stdout", value: "\(model.currentState.retainedBytes.formatted()) bytes")
+        label: Vocabulary.desktopInspectorAgent,
+        value: model.agentForCurrentConversation?.slug ?? "—")
       InspectorMetric(
-        label: "History truncated", value: model.currentState.historyTruncated ? "yes" : "no")
+        label: Vocabulary.desktopInspectorResumed,
+        value: (model.sessionInfo?.resumed ?? false) ? "yes" : "no")
+      InspectorMetric(
+        label: Vocabulary.desktopInspectorRetainedStdout,
+        value: "\(model.currentState.retainedBytes.formatted()) bytes")
+      InspectorMetric(
+        label: Vocabulary.desktopInspectorHistoryTruncated,
+        value: model.currentState.historyTruncated ? "yes" : "no")
       if let fatal = model.currentState.lastFatal {
-        InspectorMetric(label: "Fatal", value: fatal)
+        InspectorMetric(label: Vocabulary.desktopInspectorFatal, value: fatal)
       }
       if let disconnection = model.currentState.lastDisconnection {
-        InspectorMetric(label: "Disconnected", value: disconnection)
+        InspectorMetric(label: Vocabulary.desktopInspectorDisconnected, value: disconnection)
       }
       if !model.currentState.stderrTail.isEmpty {
-        Text("stderr tail").font(.caption.weight(.semibold))
+        Text(Vocabulary.desktopInspectorStderrTail).font(.caption.weight(.semibold))
         CodeBlock(text: model.currentState.stderrTail).frame(height: 160)
       }
     }
@@ -79,8 +107,8 @@ struct ChatInspectorView: View {
       if inspectable.isEmpty {
         InspectorEmpty(
           icon: "curlybraces",
-          title: "No raw records yet",
-          message: "Tool calls, unknown events and refused commands appear here.")
+          title: Vocabulary.desktopInspectorNoRawTitle,
+          message: Vocabulary.desktopInspectorNoRawMessage)
       } else {
         ForEach(inspectable) { item in
           DisclosureGroup(item.text) {

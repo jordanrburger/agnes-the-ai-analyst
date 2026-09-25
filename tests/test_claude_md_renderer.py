@@ -309,7 +309,7 @@ def test_context_exposes_all_documented_keys(conn):
         "user",
         "now",
         "today",
-        "facts",
+        "graph",
     ):
         assert key in ctx, f"missing context key: {key}"
 
@@ -815,38 +815,38 @@ class TestSemanticLayerSection:
         assert "ttl_seconds" in out
 
 
-class TestFactsSection:
-    """`facts.enabled` — CLAUDE.md section steering entity/relationship/
+class TestGraphSection:
+    """`graph.enabled` — CLAUDE.md section steering entity/relationship/
     aggregation questions to the fact tools BEFORE SQL or document search
     (Run P ablation finding, docs/superpowers/runs/2026-08-28-run-p-planted.md:
     facts-on never fabricated but stalled on an aggregation question by
     reaching for SQL-table tools instead of the readable graph data)."""
 
     def test_absent_by_default(self, conn, monkeypatch):
-        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         ctx = build_claude_md_context(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert ctx["facts"]["enabled"] is False
+        assert ctx["graph"]["enabled"] is False
 
     def test_present_when_flag_on(self, conn, monkeypatch):
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         ctx = build_claude_md_context(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert ctx["facts"]["enabled"] is True
+        assert ctx["graph"]["enabled"] is True
 
     def test_rendered_section_present_when_flag_on(self, conn, monkeypatch):
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert "## Facts" in out
-        assert "fact_search" in out
-        assert "fact_neighbors" in out
-        assert "fact_claims" in out
-        assert "agnes facts search" in out
+        assert "## Knowledge graph" in out
+        assert "graph_search" in out
+        assert "graph_neighbors" in out
+        assert "graph_claims" in out
+        assert "agnes graph search" in out
         assert "agnes collections search" in out
 
     def test_rendered_section_absent_by_default(self, conn, monkeypatch):
-        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
         assert "## Facts" not in out
-        assert "fact_search" not in out
+        assert "graph_search" not in out
 
 
 # ---------------------------------------------------------------------------
@@ -1209,7 +1209,7 @@ class TestDocumentsCollectionsInventory:
         assert f"{PROMPT_COLLECTIONS_LIMIT} of {PROMPT_COLLECTIONS_LIMIT + 2}, `collections_list` names them all" in out
 
     def test_fact_graph_route_is_gated_on_the_switch(self, conn, monkeypatch):
-        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         off = _collapse_ws(
             _section(
                 compute_default_claude_md(conn, user=_user(), server_url="https://example.com"),
@@ -1217,7 +1217,7 @@ class TestDocumentsCollectionsInventory:
             )
         )
         assert "and through the fact graph" not in off
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
         on = _collapse_ws(
             _section(
                 compute_default_claude_md(conn, user=_user(), server_url="https://example.com"),

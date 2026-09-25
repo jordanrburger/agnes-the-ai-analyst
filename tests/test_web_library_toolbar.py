@@ -525,7 +525,9 @@ def test_long_category_gets_its_own_search_field(seeded_app):
     assert "function setupCatSearch(cat)" in js
     assert "if (opts.length <= CAT_SEARCH_MIN) return;" in js
     # It narrows the OPTIONS of one category, not the page's rows.
-    assert "e.el.hidden = !hit;" in js
+    # With its own mark, never `hidden` — that attribute is the page's (see
+    # tests/test_filter_toolbar_cat_search.py for the behaviour).
+    assert "e.el.classList.toggle('fbar-menu__opt--miss', !hit);" in js
     # The tally is a count, not part of a name — searching "1" must not match
     # every option on the page.
     assert "'.fbar-menu__opt-text'" in js

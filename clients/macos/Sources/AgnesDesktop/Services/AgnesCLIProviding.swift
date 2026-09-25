@@ -6,18 +6,6 @@ import Foundation
 /// only. The UI never reads the Agnes token or calls the server directly.
 public protocol AgnesCLIProviding: Sendable {
   func version(executable: URL) async throws -> String
-  func searchMarketplace(
-    executable: URL,
-    query: String?,
-    type: MarketplaceItemType?,
-    source: MarketplaceSource?,
-    sort: MarketplaceSort,
-    limit: Int
-  ) async throws -> MarketplaceSearchResult
-  func myStack(executable: URL) async throws -> MarketplaceStackResult
-  func marketplaceDetail(executable: URL, itemID: String) async throws -> MarketplaceDetail
-  func addMarketplaceItem(executable: URL, itemID: String) async throws -> String
-  func removeMarketplaceItem(executable: URL, itemID: String) async throws -> String
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage
   func runAgent(
     executable: URL,
@@ -27,14 +15,83 @@ public protocol AgnesCLIProviding: Sendable {
   ) async throws -> AgentRunResult
   func cancel(requestID: UUID)
   func cancelAll()
-  func listChatSessions(executable: URL, limit: Int?) async throws -> [ConversationRow]
+  /// `agnes chat sessions [--archived|--all] [--limit N] [--cursor C] --json`
+  /// (spec 5.3). `scope` picks at most one of `--archived`/`--all`; `.active`
+  /// sends neither.
+  func listChatSessions(
+    executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) async throws -> [ConversationRow]
+  /// Same call, but surfaces the server's `next_cursor` for a caller that
+  /// pages ("Load more" — `ChatsBrowseModel`). `listChatSessions` above
+  /// stays the simple form for callers that only ever want one page merged
+  /// locally (the rail, the dashboard).
+  func listChatSessionsPage(
+    executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) async throws -> ConversationPage
   func listAgents(executable: URL) async throws -> [AgentRow]
+
+  // Account and session (spec 5.5, 5.8)
+  func whoami(executable: URL) async throws -> AccountIdentity
+  func status(executable: URL) async throws -> CLIStatusReport
+  func authStatus(executable: URL) async throws -> AuthStatus
+  func authLogin(executable: URL) async throws
+  func authLogout(executable: URL) async throws -> AuthLogoutResult
+
+  // Library (spec 5.1, 5.2, 5.10)
+  func libraryList(executable: URL, query: LibraryQuery) async throws -> LibraryModel
+  func libraryShow(executable: URL, kind: String, id: String) async throws -> LibraryDetail
+  func libraryAdd(executable: URL, kind: String, id: String) async throws -> LibraryRow
+  func libraryRemove(executable: URL, kind: String, id: String) async throws -> LibraryRow
+  func libraryUpload(executable: URL, file: URL) async throws -> LibraryRow
+
+  // Chat surfaces (spec 5.3, 5.4)
+  func chatSuggestions(executable: URL) async throws -> [ChatSuggestion]
+  func conversationFiles(executable: URL, conversationID: String) async throws -> [ConversationFile]
+  /// Same call, also surfacing whether the listing was truncated
+  /// server-side (`SessionFilesResponse.truncated`) —
+  /// `conversationFiles` above stays the simple form for callers that
+  /// never needed the flag.
+  func conversationFilesPage(executable: URL, conversationID: String) async throws
+    -> ConversationFilesPage
+  func downloadConversationFile(
+    executable: URL, conversationID: String, fileID: String, to destination: URL
+  ) async throws
+  func chatTranscriptMarkdown(executable: URL, conversationID: String) async throws -> String
+  func chatTranscriptMessages(executable: URL, conversationID: String) async throws
+    -> [ChatTranscriptMessage]
+  func pinConversation(executable: URL, conversationID: String, pinned: Bool) async throws
+    -> ConversationRow
+  func renameConversation(executable: URL, conversationID: String, title: String) async throws
+    -> ConversationRow
+  func setConversationArchived(executable: URL, conversationID: String, archived: Bool) async throws
+    -> ConversationRow
+  func deleteConversation(executable: URL, conversationID: String, permanent: Bool) async throws
+
+  // Agents and search (spec 5.7, 5.9)
+  func agentCards(executable: URL) async throws -> [AgentCard]
+  func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse
+}
+
+extension AgnesCLIProviding {
+  /// The one place `version(executable:)`'s raw text crosses into
+  /// `AgnesCLIVersion`/`CLIRequirements`, so a change to the CLI's
+  /// `--version` banner is exercised by a test that runs the real string
+  /// through both parses, not just literals fed to
+  /// `AgnesCLIVersion.init?(_:)` directly. `nil` (an unparsable banner) is
+  /// the same "not satisfied" signal `CLIRequirements.isSatisfied` already
+  /// treats as too old.
+  public func cliVersion(executable: URL) async throws -> AgnesCLIVersion? {
+    AgnesCLIVersion(try await version(executable: executable))
+  }
 }
 
 public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
   case commandFailed(exitCode: Int32, standardError: String)
   case invalidJSON(String)
   case outputLimitExceeded(stream: String, limitBytes: Int)
+  /// A structured CLI failure: the command printed `{"error": "<code>",
+  /// "message": "..."}` on stderr (or stdout) and exited non-zero.
+  case typed(code: String, message: String)
 
   public var errorDescription: String? {
     switch self {
@@ -48,8 +105,29 @@ public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
     case .outputLimitExceeded(let stream, let limitBytes):
       return
         "Agnes CLI \(stream) exceeded the desktop safety limit of \(limitBytes.formatted()) bytes."
+    case .typed(_, let message):
+      return message
     }
   }
+
+  /// Spec 5.8: one signed-out state for both codes.
+  public var isAuthenticationFailure: Bool {
+    guard case .typed(let code, _) = self else { return false }
+    return code == AgnesCLIError.notSignedInCode || code == AgnesCLIError.credentialExpiredCode
+  }
+
+  /// Spec 8: a missing command renders the "Update the Agnes CLI" state for
+  /// that surface only.
+  public var isCommandUnavailable: Bool {
+    guard case .typed(let code, _) = self else { return false }
+    return code == AgnesCLIError.commandUnavailableCode
+  }
+
+  static let notSignedInCode = "not_signed_in"
+  static let credentialExpiredCode = "credential_expired"
+  /// Synthesised locally (the CLI has no such code): an argument parser that
+  /// rejects the subcommand means this CLI predates the command.
+  static let commandUnavailableCode = "command_unavailable"
 }
 
 /// Concrete CLI adapter. It invokes executable URLs with argument arrays, so
@@ -67,55 +145,6 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
 
   public func version(executable: URL) async throws -> String {
     let output = try await run(executable: executable, arguments: ["--version"])
-    return output.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  public func searchMarketplace(
-    executable: URL,
-    query: String? = nil,
-    type: MarketplaceItemType? = nil,
-    source: MarketplaceSource? = nil,
-    sort: MarketplaceSort = .recent,
-    limit: Int = 24
-  ) async throws -> MarketplaceSearchResult {
-    var arguments = ["marketplace", "search"]
-    if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      arguments.append(query)
-    }
-    if let type {
-      arguments.append(contentsOf: ["--type", type.rawValue])
-    }
-    if let source {
-      arguments.append(contentsOf: ["--source", source.rawValue])
-    }
-    arguments.append(contentsOf: ["--sort", sort.rawValue])
-    arguments.append(contentsOf: ["--limit", String(min(max(limit, 1), 100)), "--json"])
-
-    let output = try await run(executable: executable, arguments: arguments)
-    return try AgnesCLIOutputParser.parseMarketplaceSearch(output.standardOutput)
-  }
-
-  public func myStack(executable: URL) async throws -> MarketplaceStackResult {
-    let output = try await run(executable: executable, arguments: ["my-stack", "show", "--json"])
-    return try AgnesCLIOutputParser.parseMarketplaceStack(output.standardOutput)
-  }
-
-  public func marketplaceDetail(executable: URL, itemID: String) async throws -> MarketplaceDetail {
-    let output = try await run(
-      executable: executable,
-      arguments: ["marketplace", "detail", "--json", itemID]
-    )
-    return try AgnesCLIOutputParser.parseMarketplaceDetail(output.standardOutput)
-  }
-
-  public func addMarketplaceItem(executable: URL, itemID: String) async throws -> String {
-    let output = try await run(executable: executable, arguments: ["marketplace", "add", itemID])
-    return output.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  public func removeMarketplaceItem(executable: URL, itemID: String) async throws -> String {
-    let output = try await run(
-      executable: executable, arguments: ["marketplace", "remove", itemID])
     return output.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
@@ -186,9 +215,15 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     runner.cancelAll()
   }
 
-  public func listChatSessions(executable: URL, limit: Int? = nil) async throws -> [ConversationRow]
-  {
+  static func listChatSessionsArguments(
+    scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) -> [String] {
     var arguments = ["chat", "sessions"]
+    switch scope {
+    case .active: break
+    case .archived: arguments.append("--archived")
+    case .all: arguments.append("--all")
+    }
     if let limit {
       // A non-positive limit is a caller bug, not a
       // value to silently rewrite into something else the caller never
@@ -196,14 +231,245 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
       precondition(limit > 0, "listChatSessions(limit:) must be positive, got \(limit)")
       arguments.append(contentsOf: ["--limit", String(limit)])
     }
+    if let cursor {
+      arguments.append(contentsOf: ["--cursor", cursor])
+    }
     arguments.append("--json")
+    return arguments
+  }
+
+  public func listChatSessions(
+    executable: URL, scope: ChatSessionScope = .active, limit: Int? = nil, cursor: String? = nil
+  ) async throws -> [ConversationRow] {
+    let arguments = Self.listChatSessionsArguments(scope: scope, limit: limit, cursor: cursor)
     let output = try await run(executable: executable, arguments: arguments)
     return try AgnesCLIOutputParser.parseChatSessions(output.standardOutput)
+  }
+
+  /// Identical call, decoded with `next_cursor` preserved — see
+  /// the protocol doc comment.
+  public func listChatSessionsPage(
+    executable: URL, scope: ChatSessionScope = .active, limit: Int? = nil, cursor: String? = nil
+  ) async throws -> ConversationPage {
+    let arguments = Self.listChatSessionsArguments(scope: scope, limit: limit, cursor: cursor)
+    let output = try await run(executable: executable, arguments: arguments)
+    return try AgnesCLIOutputParser.parseChatSessionsPage(output.standardOutput)
   }
 
   public func listAgents(executable: URL) async throws -> [AgentRow] {
     let output = try await run(executable: executable, arguments: ["agent", "list", "--json"])
     return try AgnesCLIOutputParser.parseAgents(output.standardOutput)
+  }
+
+  public func whoami(executable: URL) async throws -> AccountIdentity {
+    let output = try await run(executable: executable, arguments: ["whoami", "--json"])
+    return try AgnesCLIOutputParser.parseWhoami(output.standardOutput)
+  }
+
+  public func status(executable: URL) async throws -> CLIStatusReport {
+    let output = try await run(executable: executable, arguments: ["status", "--json"])
+    return try AgnesCLIOutputParser.parseStatus(output.standardOutput)
+  }
+
+  public func authStatus(executable: URL) async throws -> AuthStatus {
+    let output = try await run(executable: executable, arguments: ["auth", "status", "--json"])
+    return try AgnesCLIOutputParser.parseAuthStatus(output.standardOutput)
+  }
+
+  /// Browser-based; the CLI owns the whole flow and the desktop never sees a
+  /// token. It returns when the CLI process exits.
+  public func authLogin(executable: URL) async throws {
+    _ = try await run(executable: executable, arguments: ["auth", "login"])
+  }
+
+  public func authLogout(executable: URL) async throws -> AuthLogoutResult {
+    let output = try await run(executable: executable, arguments: ["auth", "logout", "--json"])
+    return try AgnesCLIOutputParser.parseAuthLogout(output.standardOutput)
+  }
+
+  public func libraryList(executable: URL, query: LibraryQuery) async throws -> LibraryModel {
+    let output = try await run(
+      executable: executable, arguments: Self.libraryListArguments(query))
+    return try AgnesCLIOutputParser.parseLibraryList(output.standardOutput)
+  }
+
+  static func libraryListArguments(_ query: LibraryQuery) -> [String] {
+    var arguments = ["library", "list"]
+    if let tab = query.tab { arguments += ["--tab", tab] }
+    if let section = query.section { arguments += ["--section", section] }
+    if let term = query.query?.trimmingCharacters(in: .whitespacesAndNewlines), !term.isEmpty {
+      arguments += ["--query", term]
+    }
+    // `cli/commands/library.py`'s `--filter` is a repeatable `list[str]`
+    // option, forwarded verbatim as repeated query params — never
+    // comma-separated. A joined value like `"kind=plugin,not_added"` is
+    // read whole as the kind (`"plugin,not_added"`), which
+    // `_validate_filter_token` does not recognize, so ticking a kind AND
+    // "Not added yet" together turned a working list into a hard error.
+    // One `--filter <token>` pair per filter, sorted for a deterministic
+    // argument array.
+    for filter in query.filters.sorted(by: { $0.cliValue < $1.cliValue }) {
+      arguments += ["--filter", filter.cliValue]
+    }
+    if let sort = query.sort { arguments += ["--sort", sort.rawValue] }
+    if query.inStack { arguments.append("--in-stack") }
+    if let limit = query.limit {
+      precondition(limit > 0, "libraryList(limit:) must be positive, got \(limit)")
+      arguments += ["--limit", String(limit)]
+    }
+    if let cursor = query.cursor { arguments += ["--cursor", cursor] }
+    arguments.append("--json")
+    return arguments
+  }
+
+  public func libraryShow(executable: URL, kind: String, id: String) async throws -> LibraryDetail {
+    let output = try await run(
+      executable: executable, arguments: ["library", "show", kind, id, "--json"])
+    return try AgnesCLIOutputParser.parseLibraryDetail(output.standardOutput)
+  }
+
+  public func libraryAdd(executable: URL, kind: String, id: String) async throws -> LibraryRow {
+    let output = try await run(
+      executable: executable, arguments: ["library", "add", kind, id, "--json"])
+    return try AgnesCLIOutputParser.parseLibraryRow(output.standardOutput)
+  }
+
+  public func libraryRemove(executable: URL, kind: String, id: String) async throws -> LibraryRow {
+    let output = try await run(
+      executable: executable, arguments: ["library", "remove", kind, id, "--json"])
+    return try AgnesCLIOutputParser.parseLibraryRow(output.standardOutput)
+  }
+
+  public func libraryUpload(executable: URL, file: URL) async throws -> LibraryRow {
+    let output = try await run(
+      executable: executable, arguments: ["library", "upload", file.path, "--json"])
+    return try AgnesCLIOutputParser.parseLibraryRow(output.standardOutput)
+  }
+
+  public func chatSuggestions(executable: URL) async throws -> [ChatSuggestion] {
+    let output = try await run(
+      executable: executable, arguments: ["chat", "suggestions", "--json"])
+    return try AgnesCLIOutputParser.parseChatSuggestions(output.standardOutput)
+  }
+
+  public func conversationFiles(executable: URL, conversationID: String) async throws
+    -> [ConversationFile]
+  {
+    let output = try await run(
+      executable: executable, arguments: ["chat", "sessions", "files", conversationID, "--json"])
+    return try AgnesCLIOutputParser.parseConversationFiles(output.standardOutput)
+  }
+
+  public func conversationFilesPage(executable: URL, conversationID: String) async throws
+    -> ConversationFilesPage
+  {
+    let output = try await run(
+      executable: executable, arguments: ["chat", "sessions", "files", conversationID, "--json"])
+    return try AgnesCLIOutputParser.parseConversationFilesPage(output.standardOutput)
+  }
+
+  /// `cli/commands/chat.py::chat_sessions_files_download` refuses with the
+  /// typed error `file_exists` when `destination` already exists and
+  /// `--force` was not passed. Always sent here — the `NSSavePanel` the
+  /// desktop drives `destination` from has already asked the user to
+  /// confirm replacing an existing file (verified: a save panel does not
+  /// return `.OK` for an existing path without that confirmation), so this
+  /// call site's own consent step already happened; forwarding `--force`
+  /// unconditionally is what makes it actually take effect instead of
+  /// failing with CLI advice ("Use --force…") a GUI user has no way to act
+  /// on.
+  public func downloadConversationFile(
+    executable: URL, conversationID: String, fileID: String, to destination: URL
+  ) async throws {
+    _ = try await run(
+      executable: executable,
+      arguments: [
+        "chat", "sessions", "files", "download", conversationID, fileID, "--to", destination.path,
+        "--force",
+      ])
+  }
+
+  /// Deliberately not `--json`: spec 5.3 defines the human output as "the
+  /// markdown layout the web's Copy transcript produces", so the clipboard
+  /// takes that rendering verbatim and the layout keeps one owner. The
+  /// `--json` messages are available separately for structured use.
+  ///
+  /// Spec 5.3 also says the transcript is "never capped", but this call still
+  /// goes through the shared `run(executable:arguments:)` and its
+  /// `SystemAgnesCLIProcessRunner.defaultStandardOutputLimit` (8 MiB) stdout
+  /// guard like every other command. That is an intentional desktop-side
+  /// ceiling, not an oversight: a transcript exceeding it fails cleanly with
+  /// `AgnesCLIError.outputLimitExceeded` rather than truncating silently, and
+  /// 8 MiB of rendered markdown is not a realistic single conversation.
+  public func chatTranscriptMarkdown(executable: URL, conversationID: String) async throws -> String {
+    let output = try await run(
+      executable: executable, arguments: ["chat", "transcript", conversationID])
+    return output.standardOutput
+  }
+
+  public func chatTranscriptMessages(executable: URL, conversationID: String) async throws
+    -> [ChatTranscriptMessage]
+  {
+    let output = try await run(
+      executable: executable, arguments: ["chat", "transcript", conversationID, "--json"])
+    return try AgnesCLIOutputParser.parseTranscriptMessages(output.standardOutput)
+  }
+
+  public func pinConversation(executable: URL, conversationID: String, pinned: Bool) async throws
+    -> ConversationRow
+  {
+    let verb = pinned ? "pin" : "unpin"
+    let output = try await run(
+      executable: executable, arguments: ["chat", "sessions", verb, conversationID, "--json"])
+    return try AgnesCLIOutputParser.parseConversationRow(output.standardOutput)
+  }
+
+  public func renameConversation(executable: URL, conversationID: String, title: String) async throws
+    -> ConversationRow
+  {
+    // `--` ends option parsing: the title is free user text, and Click reads
+    // a title like "-draft" as an unknown option ("No such option: -d").
+    let output = try await run(
+      executable: executable,
+      arguments: ["chat", "sessions", "rename", "--json", "--", conversationID, title])
+    return try AgnesCLIOutputParser.parseConversationRow(output.standardOutput)
+  }
+
+  public func setConversationArchived(
+    executable: URL, conversationID: String, archived: Bool
+  ) async throws -> ConversationRow {
+    let verb = archived ? "archive" : "unarchive"
+    let output = try await run(
+      executable: executable, arguments: ["chat", "sessions", verb, conversationID, "--json"])
+    return try AgnesCLIOutputParser.parseConversationRow(output.standardOutput)
+  }
+
+  public func deleteConversation(executable: URL, conversationID: String, permanent: Bool)
+    async throws
+  {
+    var arguments = ["chat", "sessions", "delete", conversationID]
+    if permanent { arguments.append("--permanent") }
+    arguments.append("--json")
+    _ = try await run(executable: executable, arguments: arguments)
+  }
+
+  public func agentCards(executable: URL) async throws -> [AgentCard] {
+    let output = try await run(executable: executable, arguments: ["agent", "list", "--json"])
+    return try AgnesCLIOutputParser.parseAgentCards(output.standardOutput)
+  }
+
+  public func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse {
+    precondition(limit > 0, "search(limit:) must be positive, got \(limit)")
+    // Options first, then `--`, then the term. `agnes search` is a Typer
+    // callback group (`cli/commands/search.py`, `invoke_without_command`),
+    // and a Click group stops parsing at its first positional: the old
+    // `search <term> --limit N --json` left QUERY unset and failed with
+    // "Missing argument 'QUERY'" on the real CLI. `--` also keeps a term that
+    // starts with "-" from being read as an option.
+    let output = try await run(
+      executable: executable,
+      arguments: ["search", "--limit", String(limit), "--json", "--", term])
+    return try AgnesCLIOutputParser.parseSearch(output.standardOutput)
   }
 
   /// Cancelling the awaiting task cancels this exact child. The one-shot
@@ -241,12 +507,34 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
       )
     }
     guard output.exitCode == 0 else {
-      throw AgnesCLIError.commandFailed(
-        exitCode: output.exitCode,
-        standardError: output.standardError
-      )
+      throw Self.failure(
+        exitCode: output.exitCode, standardError: output.standardError,
+        standardOutput: output.standardOutput)
     }
     return output
+  }
+
+  /// Click's "No such command" / "no such option" exits are how an older CLI
+  /// reports a command this desktop build needs.
+  private static let unknownCommandMarkers = ["No such command", "no such option", "No such option"]
+
+  static func failure(exitCode: Int32, standardError: String, standardOutput: String)
+    -> AgnesCLIError
+  {
+    for stream in [standardError, standardOutput] {
+      let trimmed = stream.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard trimmed.hasPrefix("{"),
+        let value = try? JSONDecoder().decode(JSONValue.self, from: Data(trimmed.utf8)),
+        let code = value["error"]?.stringValue
+      else { continue }
+      return .typed(code: code, message: value["message"]?.stringValue ?? code)
+    }
+    if unknownCommandMarkers.contains(where: { standardError.contains($0) }) {
+      return .typed(
+        code: AgnesCLIError.commandUnavailableCode,
+        message: standardError.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    return .commandFailed(exitCode: exitCode, standardError: standardError)
   }
 }
 
@@ -284,28 +572,105 @@ protocol AgnesCLIProcessRunning: Sendable {
 }
 
 enum AgnesCLIOutputParser {
-  static func parseMarketplaceSearch(_ text: String) throws -> MarketplaceSearchResult {
+  /// One decoder configuration for every step-1 command: snake_case keys map
+  /// to lowerCamelCase properties, unknown keys are ignored by `Decodable`.
+  static let jsonDecoder: JSONDecoder = {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    return decoder
+  }()
+
+  static func decode<T: Decodable>(_ type: T.Type, from text: String) throws -> T {
     do {
-      return try JSONDecoder().decode(MarketplaceSearchResult.self, from: Data(text.utf8))
+      return try jsonDecoder.decode(type, from: Data(text.utf8))
     } catch {
       throw AgnesCLIError.invalidJSON(error.localizedDescription)
     }
   }
 
-  static func parseMarketplaceDetail(_ text: String) throws -> MarketplaceDetail {
-    do {
-      return try JSONDecoder().decode(MarketplaceDetail.self, from: Data(text.utf8))
-    } catch {
-      throw AgnesCLIError.invalidJSON(error.localizedDescription)
-    }
+  static func parseLibraryList(_ text: String) throws -> LibraryModel {
+    try decode(LibraryModel.self, from: text)
   }
 
-  static func parseMarketplaceStack(_ text: String) throws -> MarketplaceStackResult {
+  static func parseLibraryDetail(_ text: String) throws -> LibraryDetail {
+    try decode(LibraryDetail.self, from: text)
+  }
+
+  /// `library add|remove --json` prints `{"row": {...}}`
+  /// (`cli/commands/library.py:196-201`, `_membership`, verified read-only
+  /// on `pd-desktop-web-ia-parity`) — this also accepts a bare row so an
+  /// existing hand-authored test fixture that predates that finding keeps
+  /// decoding.
+  static func parseLibraryRow(_ text: String) throws -> LibraryRow {
+    if let wrapped = try? decode(LibraryRowEnvelope.self, from: text) {
+      return wrapped.row
+    }
+    return try decode(LibraryRow.self, from: text)
+  }
+
+  static func parseWhoami(_ text: String) throws -> AccountIdentity {
+    try decode(AccountIdentity.self, from: text)
+  }
+
+  static func parseStatus(_ text: String) throws -> CLIStatusReport {
+    try decode(CLIStatusReport.self, from: text)
+  }
+
+  static func parseAuthStatus(_ text: String) throws -> AuthStatus {
+    try decode(AuthStatus.self, from: text)
+  }
+
+  static func parseAuthLogout(_ text: String) throws -> AuthLogoutResult {
+    try decode(AuthLogoutResult.self, from: text)
+  }
+
+  static func parseAgentCards(_ text: String) throws -> [AgentCard] {
+    try decode(AgentCardEnvelope.self, from: text).data
+  }
+
+  static func parseChatSuggestions(_ text: String) throws -> [ChatSuggestion] {
+    try decode(ChatSuggestionEnvelope.self, from: text).items
+  }
+
+  static func parseSearch(_ text: String) throws -> SearchResponse {
+    try decode(SearchResponse.self, from: text)
+  }
+
+  static func parseConversationFiles(_ text: String) throws -> [ConversationFile] {
+    try decode(ConversationFileEnvelope.self, from: text).files
+  }
+
+  /// Same decode, also surfacing `truncated`.
+  static func parseConversationFilesPage(_ text: String) throws -> ConversationFilesPage {
+    let envelope = try decode(ConversationFileEnvelope.self, from: text)
+    return ConversationFilesPage(files: envelope.files, truncated: envelope.truncated)
+  }
+
+  static func parseTranscriptMessages(_ text: String) throws -> [ChatTranscriptMessage] {
+    try decode(ChatTranscriptEnvelope.self, from: text).messages
+  }
+
+  /// `agnes chat sessions pin|rename|… --json` returns the updated row.
+  static func parseConversationRow(_ text: String) throws -> ConversationRow {
+    let value: JSONValue
     do {
-      return try JSONDecoder().decode(MarketplaceStackResult.self, from: Data(text.utf8))
+      value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     } catch {
       throw AgnesCLIError.invalidJSON(error.localizedDescription)
     }
+    guard let id = value["id"]?.stringValue else {
+      throw AgnesCLIError.invalidJSON("conversation row has no id")
+    }
+    return ConversationRow(
+      id: id,
+      title: value["title"]?.stringValue,
+      agentID: value["agent_id"]?.stringValue,
+      surface: value["surface"]?.stringValue,
+      lastMessageAt: value["last_message_at"]?.stringValue,
+      messageCount: value["message_count"]?.intValue,
+      pinned: value["pinned"]?.boolValue,
+      archived: value["archived"]?.boolValue
+    )
   }
 
   static func parseAgentUsage(_ text: String) throws -> AgentUsage {
@@ -447,18 +812,40 @@ enum AgnesCLIOutputParser {
     return collapsed.count > 220 ? String(collapsed.prefix(217)) + "…" : collapsed
   }
 
-  /// `agnes chat sessions --json` prints the server rows verbatim as an array.
+  /// `agnes chat sessions --json` prints either the legacy bare array of
+  /// server rows, or (spec 5.3) the paged `{"sessions": [...], "next_cursor":
+  /// ...}` shape once `--limit`/`--cursor` is in play. `next_cursor` is not
+  /// yet surfaced to the caller — this method's return type stays
+  /// `[ConversationRow]` until a later task wires paging through to a caller
+  /// that needs it — but either wire shape parses without throwing.
   static func parseChatSessions(_ text: String) throws -> [ConversationRow] {
+    try parseChatSessionsPage(text).rows
+  }
+
+  /// Same wire tolerance as `parseChatSessions` (a bare array, or the
+  /// paged `{"sessions": [...], "next_cursor": ...}` shape), but also
+  /// surfaces `next_cursor` — `nil` for the bare-array shape, since that
+  /// CLI has nothing more to page through.
+  static func parseChatSessionsPage(_ text: String) throws -> ConversationPage {
     let value: JSONValue
     do {
       value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     } catch {
       throw AgnesCLIError.invalidJSON(error.localizedDescription)
     }
-    guard let rows = value.arrayValue else {
-      throw AgnesCLIError.invalidJSON("expected an array of conversation rows")
+    let rows: [JSONValue]
+    let nextCursor: String?
+    if let array = value.arrayValue {
+      rows = array
+      nextCursor = nil
+    } else if let paged = value["sessions"]?.arrayValue {
+      rows = paged
+      nextCursor = value["next_cursor"]?.stringValue
+    } else {
+      throw AgnesCLIError.invalidJSON(
+        "expected an array of conversation rows or a paged {sessions, next_cursor} object")
     }
-    return rows.compactMap { row in
+    let parsed = rows.compactMap { row -> ConversationRow? in
       guard let id = row["id"]?.stringValue else { return nil }
       return ConversationRow(
         id: id,
@@ -467,12 +854,19 @@ enum AgnesCLIOutputParser {
         surface: row["surface"]?.stringValue,
         lastMessageAt: row["last_message_at"]?.stringValue,
         messageCount: row["message_count"]?.intValue,
-        pinned: row["pinned"]?.boolValue
+        pinned: row["pinned"]?.boolValue,
+        archived: row["archived"]?.boolValue
       )
     }
+    return ConversationPage(rows: parsed, nextCursor: nextCursor)
   }
 
   /// `agnes agent list --json` prints the `data` array of `GET /api/v1/agents`.
+  /// `parseAgentCards` (below via `AgentCardEnvelope`) tolerates both the real
+  /// bare array and a `{"data": [...]}` envelope; this used to hard-require the
+  /// bare array for the exact same command (`agent list --json`) — one CLI
+  /// response, two different tolerances depending which caller reads it. Now
+  /// shares the same tolerance.
   static func parseAgents(_ text: String) throws -> [AgentRow] {
     let value: JSONValue
     do {
@@ -480,7 +874,7 @@ enum AgnesCLIOutputParser {
     } catch {
       throw AgnesCLIError.invalidJSON(error.localizedDescription)
     }
-    guard let rows = value.arrayValue else {
+    guard let rows = value.arrayValue ?? value["data"]?.arrayValue else {
       throw AgnesCLIError.invalidJSON("expected an array of agents")
     }
     return rows.compactMap { row in

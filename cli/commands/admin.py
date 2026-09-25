@@ -15,7 +15,7 @@ from cli.commands.admin_conversations import app as admin_conversations_app
 from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
-from cli.commands.admin_facts import admin_facts_app
+from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jobs import admin_jobs_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
@@ -99,7 +99,9 @@ admin_app.add_typer(
 admin_app.add_typer(admin_skills_app, name="skill", help="Contributed skills management")
 admin_app.add_typer(admin_jobs_app, name="jobs", help="Job queue admin (wave-2B worker runtime)")
 admin_app.add_typer(admin_analytics_app, name="analytics", help="DuckLake analytics-backend migration (wave-2G)")
-admin_app.add_typer(admin_facts_app, name="facts", help="Fact-graph maintenance (TCRD-296 synthesis E.21)")
+admin_app.add_typer(admin_graph_app, name="graph", help="Node-graph maintenance (TCRD-296 synthesis E.21)")
+# Retired `agnes admin facts …` verb — see cli/main.py for the rationale.
+admin_app.add_typer(admin_graph_app, name="facts", hidden=True)
 admin_app.add_typer(admin_issue_app, name="issue", help="Issue reports from users: the queue, replies, resolution")
 admin_app.add_typer(
     admin_conversations_app,

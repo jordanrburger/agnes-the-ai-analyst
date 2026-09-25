@@ -86,6 +86,9 @@ Deploying, configuring, and running an Agnes instance.
 - [`kai-agent-local-dev.md`](kai-agent-local-dev.md) — exercising
   `chat.provider: kai-agent` on a laptop against the scripted stub engine (the
   real engine lives outside this repo); scenarios, compose profile, limits.
+- [`kai-agent-real-engine-local.md`](kai-agent-real-engine-local.md) — running
+  the real kai-agent engine from source against a local Agnes: hosted E2B
+  sandboxes, an ngrok tunnel, engine and Agnes env, teardown.
 
 ## For developers
 

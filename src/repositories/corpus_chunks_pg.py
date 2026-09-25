@@ -25,7 +25,7 @@ _SELECT_NO_EMBED = "id, corpus_id, file_id, ordinal, text, section_path, page, b
 # also has ``id``/``corpus_id``/``created_at`` columns.
 _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 
-# Same 5s budget as src/repositories/facts_pg.py's ``_STATEMENT_TIMEOUT_MS``
+# Same 5s budget as src/repositories/graph_pg.py's ``_STATEMENT_TIMEOUT_MS``
 # (SET LOCAL statement_timeout idiom) — duplicated per-module like
 # ``_EMBED_DIM`` above rather than cross-imported from a sibling repo's
 # private constant.
@@ -286,7 +286,7 @@ class CorpusChunksPgRepository:
         Mirrors ``src/repositories/corpus_chunks.py``'s DuckDB sibling —
         see its docstring for the column-pruning / prefilter / limit
         contract. ``SET LOCAL statement_timeout`` guards the query the same
-        way ``src/repositories/facts_pg.py``'s ILIKE-driven candidate scans
+        way ``src/repositories/graph_pg.py``'s ILIKE-driven candidate scans
         are guarded (an unbounded prefilter scan must not stall a pooled
         connection). DuckDB has no equivalent per-statement wall-clock
         timeout primitive, so that guard is PG-only; the row cap (``limit``)

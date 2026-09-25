@@ -73,6 +73,9 @@ const requests = [];
 let _status = 415;
 let _warning = null;
 let _detail = "";
+// The sliced dialog code reads this module-level variable (TEAG-213) to
+// decide whether to send chat_id — null here is the "brand-new chat" case.
+let currentChatId = null;
 
 function _mkEl(tag, id) {
   const classes = new Set();

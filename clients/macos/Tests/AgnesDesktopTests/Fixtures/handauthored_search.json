@@ -1,0 +1,13 @@
+{"query": "crm", "retrieval": "hybrid",
+ "results": [
+   {"type": "table", "table_id": "crm", "name": "CRM", "description": "Customer accounts.",
+    "score": 0.91, "pivot_hint": "structured data — query with SQL via `agnes query`, table id: crm",
+    "open": {"path": "/catalog/t/crm"}},
+   {"type": "chunk", "file_id": "f9", "filename": "Q3 board deck.pdf", "ordinal": 0,
+    "text": "quarterly board deck content", "score": 0.5, "matched_on": "body",
+    "open": {"path": "/library"}},
+   {"type": "plugin", "id": "mkt_1/crm-helper", "marketplace_id": "mkt_1", "slug": "crm-helper",
+    "name": "crm-helper", "display_name": "CRM Helper", "description": "Adds CRM shortcuts.",
+    "score": 0.4,
+    "open": {"native": {"destination": "library", "key": "plugin:mkt_1/crm-helper"}}}
+ ]}

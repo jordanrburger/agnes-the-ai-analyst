@@ -191,6 +191,9 @@
                    longer exists. #}
                 data-type-label="{{ c.type_label }}"
                 data-origin="{{ c.origin }}"
+                {# Which registered marketplace a curated plugin came from (its
+                   id); empty on rows built inside Agnes. The Marketplace facet. #}
+                data-marketplace="{{ c.marketplace_key or '' }}"
                 data-requirement="{{ c.requirement }}"
                 {# One attribute, two consumers: the "In stack" segment keeps
                    rows whose value is `in_stack`, and the Filter menu's "Not
@@ -2443,8 +2446,19 @@
          menu is not built at all rather than built empty. It comes back on its
          own — these are page-load facts, and the next render with two of
          anything in it has a live control again. #}
-      {% set _cats = (library_entity_cats or []) + [
+      {# Marketplace: on the Marketplace page it comes FIRST — "which
+         marketplace (and so which team or domain) is this from" is the
+         question people browse by there. On the unnarrowed Library (switch
+         off), where plugins share one list with files, data and skills, it is
+         one refinement among the others and sits after Tags. In the menu
+         rather than at rest either way, because an organization can register
+         tens of marketplaces and a row of that many buttons is a wall. Offered
+         only when the caller reaches plugins from two or more. #}
+      {% set _mkt_cat = [('marketplace', 'Marketplace', library_marketplaces or [])] %}
+      {% set _mkt_first = destination and destination.key == 'marketplace' %}
+      {% set _cats = (_mkt_cat if _mkt_first else []) + (library_entity_cats or []) + [
          ('tag', 'Tags', library_tags),
+         ] + ([] if _mkt_first else _mkt_cat) + [
          ('age', 'Added', library_ages),
          ('ownership', 'Yours or shared', library_ownerships),
          ('owner', 'Owner', library_owners),
@@ -3855,6 +3869,12 @@
   //: values until the user touched something.
   const LIB_ROWS_SEL = '[data-lib-sec] tr[data-item-id]:not([data-parent-id])';
 
+  //: `?marketplace=` as the page was OPENED. Read here, before the engine's
+  //: first apply(): that pass runs `syncMarketplaceUrl` with nothing picked
+  //: yet and would strip the parameter before the restore below could read it.
+  const LIB_MKT_FROM_URL = (new URL(window.location.href).searchParams.get('marketplace') || '')
+    .split(',').filter(Boolean);
+
   const LIB_FACETS = [
     // "In stack only" — a binary condition worth seeing at rest, so it
     // rides the bar as the #lib-stack-toggle button (`control`) rather
@@ -3865,6 +3885,7 @@
     // in the menu (value="available"), a chip that states the condition.
     { key: 'availability', attr: 'data-stack', label: 'Not added yet', toggle: true },
     { key: 'requirement', attr: 'data-requirement', label: 'Access' },
+    { key: 'marketplace', attr: 'data-marketplace', label: 'Marketplace' },
     // Entity facets from the fact graph — `multi` because a collection is
     // about as many clients as its documents name. Emitted from the SAME
     // server list that renders the menu and the row attributes; an entry
@@ -3882,6 +3903,11 @@
     { key: 'origin', attr: 'data-origin', label: 'Source' },
   ];
 
+  // No rows, so the engine never starts and its first apply() never cleans
+  // the address: drop a stale `?marketplace=` here instead.
+  if (LIB_MKT_FROM_URL.length && !(document.querySelector('[data-lib-sec]') && window.FilterToolbar)) {
+    syncMarketplaceUrl();
+  }
   let toolbar = null;
   if (document.querySelector('[data-lib-sec]') && window.FilterToolbar) {
     toolbar = window.FilterToolbar.init({
@@ -3927,7 +3953,7 @@
         // (filter_toolbar.js).
         defaultView: '{{ destination.default_view if destination else "table" }}',
       },
-      onApply: () => { syncChildren(); markGroupEnd(); refreshItemCount(); refreshTabCounts(); refreshOptionCounts(); refreshStackCount(); syncEmptyState(); syncCrossTab(); syncTabUrl(); },
+      onApply: () => { syncChildren(); markGroupEnd(); refreshItemCount(); refreshTabCounts(); refreshOptionCounts(); refreshStackCount(); syncEmptyState(); syncCrossTab(); syncTabUrl(); syncMarketplaceUrl(); },
     });
 
     // The engine's segment value starts at the `all` wildcard, which is not a
@@ -3958,6 +3984,17 @@
 
     const activeTab = document.querySelector('#lib-tabs .fbar-seg__btn.is-active');
     if (activeTab) activeTab.click();
+
+    // A `?marketplace=` link opens with its marketplaces already picked. A
+    // value the menu does not offer (a marketplace since removed, or one this
+    // reader cannot reach) is dropped, never kept as an invisible filter
+    // emptying the page.
+    if (LIB_MKT_FROM_URL.length) {
+      const known = new Set(Array.prototype.map.call(
+        document.querySelectorAll('#lib-filter-menu input[data-facet="marketplace"]'), i => i.value));
+      LIB_MKT_FROM_URL.filter(v => known.has(v)).forEach(v => toolbar.setFacet('marketplace', v, true));
+      syncMarketplaceUrl();
+    }
 
 
     // The engine's first apply() has now run applyView(), so `hidden` is
@@ -4148,6 +4185,24 @@
       if (mine.indexOf(values[i]) !== -1) return true;
     }
     return false;
+  }
+
+  //: `?marketplace=a,b` names the picked marketplaces, so a link lands on the
+  //: same shelf. replaceState for the reason `syncTabUrl` gives.
+  //: A page whose menu offers no Marketplace category (fewer than two
+  //: marketplaces for this reader, or no rows at all) has nothing a value
+  //: could select, so any `?marketplace=` there is stale and is removed —
+  //: otherwise reloading or sharing the address carries a dead filter on.
+  function syncMarketplaceUrl() {
+    if (!window.history || !window.history.replaceState) return;
+    const picked = Array.prototype.map.call(
+      document.querySelectorAll('#lib-filter-menu input[data-facet="marketplace"]:checked'), i => i.value);
+    const url = new URL(window.location.href);
+    const want = picked.join(',');
+    if ((url.searchParams.get('marketplace') || '') === want) return;
+    if (want) url.searchParams.set('marketplace', want); else url.searchParams.delete('marketplace');
+    // A link people paste into a channel: keep the comma a comma.
+    history.replaceState(null, '', url.pathname + url.search.replace(/%2C/gi, ',') + url.hash);
   }
 
   function refreshOptionCounts() {

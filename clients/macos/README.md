@@ -1,37 +1,48 @@
 # Agnes for macOS
 
-Agnes for macOS is a native, CLI-backed cockpit whose default screen is Chat
-(see [Chat](#chat) below), alongside Marketplace browsing and a One-shot runs
-screen. It uses an already configured Agnes CLI on the same Mac; it does not
-manage accounts, tokens, or server configuration itself.
+Agnes for macOS is a native, CLI-backed client that mirrors the web app's
+information architecture. The rail carries four destinations — **Chat**,
+**Chats**, **Library**, and **Agents** — in the web's order and words, plus a
+user card, an onboarding card, and a search field. It uses an already
+configured Agnes CLI on the same Mac; it does not manage accounts, tokens, or
+server configuration itself, though the user menu can drive `agnes auth
+login` / `agnes auth logout` and show who the CLI is currently signed in as.
+
+Developer surfaces — the one-shot runner, the chat protocol inspector, and
+the raw command-surface list — are **off by default**. They live behind a
+"Show developer tools" switch in Desktop settings (`Cmd+,`) and are meant for
+debugging the CLI protocol, not for everyday use.
 
 ## What it demonstrates
 
-- Drives a real chat screen over one long-lived `agnes chat --jsonl` process
-  per conversation: a conversation list, an agent picker, a streamed
-  transcript with tool activity and follow-up suggestion chips, Stop, file
-  upload, and resume of any conversation that has an agent. See
-  [Chat](#chat) below.
+- **Chat** — one long-lived `agnes chat --jsonl` process per conversation: an
+  empty state with suggestions, a streamed transcript with tool activity and
+  follow-up chips, a Files drawer, Copy transcript, Copy, Ask again, Stop, file
+  upload, and resume of any conversation the CLI reports.
+- **Chats** — every conversation (not just the sidebar's Pinned/Recent slice),
+  with an archived filter and per-row actions (pin, rename, archive, delete).
+- **Library** — the web's tabs, sections, columns, and structured access
+  model, replacing the desktop's old Marketplace screen. Search, a filter
+  subset, sort, list/grid, and "+ Add" (including file upload) live in one
+  toolbar; a row opens a detail sheet fetched from `library show`.
+- **Agents** — the web's bands and cards: opening Chat with an agent, jumping
+  to the web agent builder to manage one, and refreshing the list when the
+  app regains focus.
+- Account controls: the user menu shows who the CLI is signed in as (`agnes
+  whoami`) and offers Sign out / Sign in, both run through the CLI. An
+  expired or missing credential shows one "Sign in to Agnes" state everywhere
+  instead of empty lists on every screen.
 - Finds `agnes`, shows its version, and gives a clear executable-path/health
-  state when the CLI or a request is unavailable.
-- Browses Marketplace results, searches by keyword/type/source, inspects an
-  item, and confirms add/remove actions. **My Stack** comes from the account's
-  authoritative CLI response rather than filtering the current search.
-- Runs a manually entered agent slug as an isolated one-shot task ("One-shot
-  runs") and retains a local, in-memory run record with answer, lifecycle,
-  tool activity, duration, raw AG-UI JSON, token usage, and budget.
+  state when the CLI or a request is unavailable. A CLI too old for a given
+  surface shows "Update the Agnes CLI" for that surface only, never a raw CLI
+  usage error (see [Minimum CLI version](#minimum-cli-version)).
 - Renders agent Markdown as native selectable macOS content: headings, inline
   emphasis/code/links, lists, quotes, fenced code blocks, dividers, and
   horizontally scrollable tables.
-- Keeps Marketplace and agent execution in separate process lanes. Stop sends
-  SIGINT only to the selected run's subprocess, not to an unrelated CLI read.
-- Shows the exact, read-only CLI runtime contract in the UI so the current
-  limitations remain inspectable.
 
-The app is intentionally not a general administration client. Approval and
-question cards, multiple live conversations at once, history paging,
-rename/pin/delete, dark mode, and signing/notarization remain out of scope.
 The longer product direction is captured in the
+[desktop/web IA parity spec](../../docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md)
+and the earlier
 [Agent Cockpit PRD](../../docs/superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md).
 
 ## Prerequisites
@@ -42,46 +53,12 @@ The longer product direction is captured in the
 
   ```bash
   agnes --version
-  agnes marketplace search --limit 1 --json
-  agnes my-stack show --json
+  agnes whoami --json
+  agnes library list --limit 1 --json
   ```
 
 The app reuses that CLI configuration. Do not pass a token to the app or put a
 token in a command line.
-
-### CLI contract notes
-
-`agnes agent list --json` now works with the CLI's own PAT (since 0.86.0) and
-is the agent picker's discovery source; it no longer requires an interactive
-web session.
-
-`agnes chat --agent <slug> --once <prompt> --json` still emits a complete
-AG-UI event array only after the child process exits, with no reconnectable
-session handle — each one-shot desktop prompt is an honest isolated run, and
-local run records do not imply shared model context. A real multi-turn
-lifecycle now exists as `agnes chat <slug> --jsonl`: one long-lived process,
-JSON commands on stdin, JSON records (including live AG-UI events) on
-stdout. See [`docs/cli-chat-jsonl.md`](../../docs/cli-chat-jsonl.md) for the
-full protocol reference. A client driving it must: stream-parse stdout
-continuously with no lifetime byte cap (the 8 MiB cap below is for the
-one-shot `--once`/`--json` runner only and must not be reused here); discard
-an unterminated final line rather than parse it; drain stderr continuously
-with bounded retention too (it carries the malformed-SSE warning and crash
-tracebacks; an undrained 64 KiB pipe can wedge the child the same way an
-undrained stdout can); on window close with a running turn, send `cancel`
-for that turn's `op_id`, wait for its `TURN_END`, then `exit` — never just
-kill the process; and start a fresh session rather than keep using one the
-server reports as `uncertain` (see "Cannot prove no running execution" in
-that doc). `--session <id>` must be the **leading** option when combined
-with `--jsonl` (`agnes chat --session <id> --jsonl`, not `agnes chat
---jsonl --session <id>`) — see that doc's "Command surface" section. The
-desktop app now implements every one of these client obligations; see
-[Chat](#chat) below.
-
-When opened from Finder, the MVP uses the CLI's default on-disk configuration
-under `~/.config/agnes`. Shell-only overrides such as `AGNES_CONFIG_DIR`,
-`AGNES_SERVER`, and `AGNES_TOKEN` are inherited only when the app is launched
-from that shell; the desktop app never stores them.
 
 ## CLI contract
 
@@ -89,38 +66,84 @@ The client invokes existing commands directly with argument arrays and no
 shell. Read operations use JSON so the native UI can render their data:
 
 ```text
-agnes marketplace search [<query>] [--type skill|agent|plugin] \
-  [--source curated|flea] [--sort recent|most_used|trending] \
-  [--limit <1..100>] --json
-agnes marketplace detail --json <item-id>
-agnes my-stack show --json
-agnes agent usage <agent-slug> --json
+agnes --version
+agnes whoami --json
+agnes status --json
+agnes auth status --json | agnes auth login | agnes auth logout --json
+agnes library list [--tab …] [--section …] [--query …] [--filter …] [--sort …] [--in-stack] [--limit N] [--cursor C] --json
+agnes library show <kind> <id> --json
+agnes library add|remove <kind> <id> --json
+agnes library upload <path> --json
+agnes search <term> --limit N --json
 agnes agent list --json
-agnes chat --agent <agent-slug> --once <prompt> --json
-agnes chat <agent-slug> --jsonl
+agnes chat suggestions --json
+agnes chat sessions [--limit N] --json
+agnes chat sessions pin|unpin|rename|archive|unarchive|delete <id> --json
+agnes chat sessions files <id> --json
+agnes chat sessions files download <id> <file-id> --to <path>
+agnes chat transcript <id> [--json]
+agnes chat --agent <slug> --jsonl
 agnes chat --session <session-id> --jsonl
-agnes chat sessions --json
+agnes chat --agent <slug> --once <prompt> --json    (developer mode only)
 ```
-
-The item's `id` from search is passed unchanged to the state-changing command:
-
-```text
-agnes marketplace add <item-id>
-agnes marketplace remove <item-id>
-```
-
-Add and Remove always show a native confirmation naming the item and action.
-After a successful add, the detail sheet can copy `/update-agnes-plugins`, the
-existing Claude Code activation step; stack membership is not presented as
-immediate project installation.
 
 CLI output is treated as data, never as instructions. The process adapter keeps
 draining both pipes but retains at most 8 MiB stdout and 1 MiB stderr per
 command; an overflow is surfaced as an incomplete/error state instead of
-growing desktop memory without a bound. The app never uses
-`sh -c`, does not interpolate a shell command, and does not log secrets. Raw
-run JSON is displayed only for inspection and remains in memory for the life
-of the app process.
+growing desktop memory without a bound. The app never uses `sh -c`, does not
+interpolate a shell command, and does not log secrets. Raw run JSON (in
+Developer mode) is displayed only for inspection and remains in memory for
+the life of the app process.
+
+### Minimum CLI version
+
+Every command above requires a minimum CLI release, tracked one row per
+command in [`CLIRequirements.swift`](Sources/AgnesDesktop/Services/CLIRequirements.swift)
+(`CLICommandRequirement` → `AgnesCLIVersion`). A CLI whose reported
+`--version` (or an unreadable one) does not satisfy a command's requirement
+never shows that surface's data as empty — it shows "Update the Agnes CLI"
+scoped to that one surface, so e.g. an older CLI without `chat sessions
+files` hides only the Files drawer while the rest of Chat still works.
+
+### Browser and deferred surfaces
+
+Some rows deliberately open the web instead of rendering natively, and some
+web surfaces have no desktop equivalent yet. This is spec 3.7's surface
+matrix, browser and deferred rows only (every other row there is native);
+every "browser" row below opens through `WebLinkOpener`, never a raw
+`NSWorkspace` call elsewhere (`LinkOpeningGuardTests` enforces that in the
+test suite).
+
+**Opens in your browser:**
+
+- Library file and collection pages, peek, matching files (`/library/{slug}…`)
+  — a Library row's `detail_path` (`Views/LibraryView.swift`,
+  `Views/LibraryDetailSheet.swift`).
+- Semantic-layer browser (`/semantic-layer`) — reached the same way, when a
+  row's `detail_path` points there.
+- Build a skill / plugin / agent template (`/skills?type=…`) — Library's
+  "+ Add" menu (`Views/LibraryView.swift`'s `buildSkill` / `buildPlugin` /
+  `buildAgentTemplate` paths).
+- Agent builder, New agent, Delete, schedules, webhooks, memory (the server
+  refuses PATs for these) — an Agents card's Manage / New agent / Delete
+  actions (`Views/AgentsView.swift`).
+- Onboarding card: native as a card, but its individual steps open the
+  browser (5.5 `journey`) — the rail's onboarding card and Chat's empty-state
+  doors (`Views/RailView.swift`, `Views/ChatEmptyStateView.swift`,
+  `Vocabulary.Path.howItWorks` / `.howItWorksConnect`).
+- Profile, My connections, My activity, News, How Agnes works (plain web
+  routes) — the user menu (`Views/UserMenuView.swift`).
+- Change password, only when password auth is enabled (5.5) — also the user
+  menu.
+
+**Deferred** (present on the web, absent here):
+
+- The `/` skills menu (`GET /api/chat/skills`).
+- Library filters beyond kind / not-added / yours-or-shared
+  (`GET /library/facets/*`) — the toolbar's Filter menu stays the v1 subset;
+  the web's remaining facets are not offered at all, not even as a
+  "more filters on the web" link.
+- Start over onboarding (`PUT /api/chat/journey`).
 
 ## Chat
 
@@ -137,7 +160,7 @@ What the app guarantees, per `docs/cli-chat-jsonl.md`'s client obligations:
 - an unterminated final line is discarded, never parsed — an in-flight turn is
   then resolved locally as `cancelled_locally / unknown`;
 - stderr is drained continuously into a bounded 64 KiB tail, shown in the
-  inspector;
+  Developer-mode inspector;
 - closing the window or quitting cancels an in-flight turn, waits for its
   `TURN_END`, sends `exit`, and waits for the process to exit, escalating to
   SIGTERM and SIGKILL only on a bounded timer. One gate run's real worst case
@@ -151,8 +174,8 @@ What the app guarantees, per `docs/cli-chat-jsonl.md`'s client obligations:
   coordinator's deadline is therefore `2 * worstCase + startupTimeout` plus a
   2s scheduling margin — **~41s** (`TerminationCoordinator.defaultDeadline`,
   every term a named constant, no separately-chosen literal on either side).
-  One-shot runs (the Runs screen) get their own, much smaller escalation —
-  SIGINT, then bounded SIGTERM/SIGKILL, ~6s worst case
+  One-shot runs (Developer mode's One-shot window) get their own, much
+  smaller escalation — SIGINT, then bounded SIGTERM/SIGKILL, ~6s worst case
   (`AgentRunShutdownEnvelope.worstCase`) — folded into the same coordinator
   deadline rather than awaited separately and unboundedly. Whichever finishes
   last, `applicationShouldTerminate` always replies exactly once, worst case
@@ -160,10 +183,11 @@ What the app guarantees, per `docs/cli-chat-jsonl.md`'s client obligations:
 - an uncertain session offers "start a new conversation" as the safe recovery,
   and sending stays disabled until the marker is explicitly resolved.
 
-Interactive approvals are **off** in this build: `send` is issued without
-`interactive`, so a turn can never park waiting for an answer this client
-cannot give. Approval and question cards ship with the change that implements
-them.
+Approval and question cards, and generated-artifact downloads in the Files
+drawer, are gated on the signed-in account's reported capabilities: an older
+CLI/server shows the notice named in the surface matrix above ("Update the
+Agnes CLI to see generated files") instead of a half-working card, while an
+uploaded file always appears regardless of CLI age.
 
 The conversation list and agent picker refresh together, keyed by a directory
 epoch; a refresh crossed by a conversation switch is re-issued once rather
@@ -180,43 +204,55 @@ rather than silently switching processes underneath it. Uploads offer a kind
 picker (data, image, or document, inferred by default) and an optional table
 name in the composer; only one upload runs at a time, with no automatic retry.
 
-Known limits: only one live conversation runs at a time; a web-originated
-conversation without an agent attached is resumable only once the server-side
-change proposed in PR #2487 lands, and until then such rows show as
-read-only. Text deltas are throttled to the spec's ≤30 Hz, but activity rows
-(tool calls/results, unknown events, refusals) and item-list changes are not
-— a tool-call-heavy turn can republish the transcript snapshot faster than
-30 Hz, a deviation from the spec's "snapshots are published at ≤30 Hz"
-wording that batching every kind of update would close but is not done here.
+## Sync behaviour
 
-### Manual acceptance checklist
+`RefreshCoordinator` (spec 3.9) is the one place that decides what refreshes,
+when, and what a workspace (account) change invalidates first — no screen
+runs its own timer. A refresh fires for one of four reasons:
 
-Run against a real instance with `agnes auth login` already done.
+- **foreground** — the app regains focus (including a return from the
+  browser, e.g. after "Manage agent");
+- **timer** — every `RefreshCoordinator.visibleRefreshInterval` (60s) while a
+  screen is on screen;
+- **mutation** — right after a local action that changes server state (add,
+  remove, pin, rename, archive, upload, sign in/out);
+- **workspaceChanged** — the signed-in account or instance changes, which
+  invalidates every browse model's cache before anything re-fetches.
+  `WorkspaceKey` (`Models/AccountModels.swift`) is `(accountId, instanceId)`
+  only — re-authenticating as the *same* account on the *same* instance
+  keeps the same key and is therefore NOT an invalidation on its own,
+  despite `AccountIdentity.credential` sitting right next to the
+  `workspaceKey` computed property in that file.
 
-1. **Discovery** — open Chat. The conversation list populates and the agent
-   picker lists your agents. A row with no agent shows "read-only" and refuses
-   to resume.
-2. **New conversation** — pick an agent, send a message. Text streams in,
-   tool calls appear as activity rows, and follow-up chips appear when the turn
-   ends. Clicking a chip sends it.
-3. **Stop** — send a long request and press Stop. The button disables until the
-   cancel result arrives; the transcript reports honestly whether the cancel
-   applied.
-4. **Resume** — switch to another conversation and back. History reappears;
-   your unsent draft is still in the composer.
-5. **Upload** — attach a CSV. The chip says either "registered as <table>" or
-   "not registered: <hint>"; a reference line is inserted into the draft.
-6. **Uncertainty** — stop the Agnes server mid-turn. The turn ends
-   `transport_error`, the banner appears, sending is disabled, and "New
-   conversation" recovers.
-7. **Disconnection** — `kill -9` the `agnes chat --jsonl` child. The transcript
-   survives, the in-flight message is tagged "interrupted (no CLI_EXIT)", and
-   the stderr tail is still readable in the inspector.
-8. **Quit with a turn running** — press ⌘Q mid-turn. The app waits (worst case
-   ~41s, see the client obligations above), then quits; `ps` shows no
-   orphaned `agnes` process.
-9. **Bad executable path** — put a non-executable path in Settings. Chat shows
-   a clear error and does **not** silently fall back to another `agnes`.
+The currently open Chat conversation is reconciled against every refresh
+regardless of which destination is on screen, so a rename or delete made on
+the web shows up in the desktop within one cycle (60s, sooner on
+foreground), and starting a turn on the web for a conversation the desktop
+has open surfaces as "Agnes is answering this conversation elsewhere; wait
+for it to finish" the next time the desktop tries to send.
+
+## Vocabulary generation
+
+Every user-facing string the desktop and the web share lives in
+[`clients/shared/vocabulary.json`](../shared/vocabulary.json), one entry per
+chrome string with the web location it is used at. `Generated/Vocabulary.swift`
+is generated from that file by
+[`scripts/gen-vocabulary.sh`](scripts/gen-vocabulary.sh) — do not hand-edit
+the generated file. Run it after any change to the JSON:
+
+```bash
+clients/macos/scripts/gen-vocabulary.sh
+```
+
+It validates the catalog before writing anything (no duplicate key, no empty
+`text`, every `{placeholder}` in `text` matches a declared `vars` entry) and
+exits non-zero with the offending key on stderr on any violation, writing
+nothing. `VocabularyTests` fails the suite on any user-facing string literal
+found directly in a `View`, so a new piece of UI copy is added to the JSON
+and regenerated rather than typed inline; `Models/VocabularyAliases.swift`
+holds the small set of desktop-specific aliases (e.g. `desktopUpdateCLI` for
+the generator's `desktopUpdateCli`) that keep call sites readable without
+changing the JSON key.
 
 ## Run locally
 
@@ -234,11 +270,13 @@ you enter an absolute executable path.
 Two environment variables gate slower or environment-dependent tests:
 
 - `AGNES_DESKTOP_INTEGRATION=1` runs `ChatIntegrationTests`, which drives a
-  real `agnes chat --jsonl` child against `tests/chat_jsonl_fake_server.py`
+  real `agnes chat --jsonl` child, and separately `agnes whoami` / `agnes
+  library list` / `agnes search`, against `tests/chat_jsonl_fake_server.py`
   end to end. Prerequisites: a Python virtualenv with the repo's dependencies
   installed and an `agnes` executable on `PATH` (or discoverable the same way
-  the app itself finds one). Skipped by default because a plain `swift test`
-  cannot assume either exists.
+  the app itself finds one) new enough to satisfy
+  [Minimum CLI version](#minimum-cli-version) above. Skipped by default
+  because a plain `swift test` cannot assume either exists.
 
   ```bash
   AGNES_DESKTOP_INTEGRATION=1 swift test --package-path clients/macos \
@@ -248,6 +286,47 @@ Two environment variables gate slower or environment-dependent tests:
 - `AGNES_SKIP_SLOW_TESTS=1` skips `StrictConcurrencyTests`' from-scratch
   build (~35-75s) during local inner-loop iteration; CI always runs it
   unset.
+
+## Manual acceptance checklist
+
+Run side by side against a live instance: the web app open in a browser next
+to the desktop app, both signed in as the same account. One numbered item per
+release gate.
+
+1. Sign in, then sign out from the user menu; confirm the copy names the
+   scope, and that every screen then shows "Sign in to Agnes" rather than an
+   empty list.
+2. Rail order, labels and the collapsed strip match the web for the same
+   account; Agents is absent for an account without `can_agent_profiles`.
+3. Library tabs, sections, columns, sort and the Access cell match the web
+   row for row for the same account, including a locked row's reason label.
+4. Add and remove a Library row; the web shows the same membership after a
+   reload, and the chat suggestions refresh.
+5. Upload a file from Library "+ Add"; it appears under Artifacts in both
+   clients.
+6. Agents bands and cards match the web; Chat opens a conversation with that
+   agent; Manage agent opens the web builder and the list refreshes when
+   focus returns.
+7. A web-created agent-less conversation is resumed and continued in the
+   desktop (#2487).
+8. An approval and a question are answered from the desktop (#2489); with an
+   older CLI the same conversation instead shows #2488's behaviour and no
+   half-working card.
+9. A generated artifact is downloaded from the Files drawer; with an older
+   CLI the drawer shows only uploaded files plus "Update the Agnes CLI to
+   see generated files".
+10. Cancel and uncertainty flows from #2488 still behave as their README
+    section describes.
+11. Rename and delete a conversation on the web; the desktop reflects both
+    within one refresh (60s or sooner on foreground).
+12. Start a turn on the web for the conversation the desktop has open;
+    sending from the desktop shows "Agnes is answering this conversation
+    elsewhere; wait for it to finish."
+13. Copy transcript copies the whole thread, not the capped in-memory
+    history.
+14. Turn Developer mode on: the Developer menu, the One-shot run window and
+    the chat inspector appear. Start a run, turn the switch off: the window
+    and its Stop survive until the run ends, the menu does not.
 
 ## Build a local app bundle
 
