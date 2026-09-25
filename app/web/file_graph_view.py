@@ -14,12 +14,16 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
 #: Attribute keys an ontology commonly uses for an entity's own name. When
 #: THIS file states one, it beats the de-slugged id as the row's title.
 _NAME_KEYS = ("name", "full_name", "title", "display_name")
+
+#: Rows a type group shows before the rest fold behind "Show N more".
+GROUP_VISIBLE_ROWS = 5
 
 #: The SharePoint facts ledger's per-document statuses
 #: (``connectors/sharepoint/facts_extraction.py``), said in plain words.
@@ -64,13 +68,15 @@ def plural_label(type_name: str, n: int) -> str:
     return f"{head} {last}" if head else last
 
 
-def humanize_slug(node_id: Any, node_type: str | None) -> str:
+def humanize_slug(node_id: Any, node_type: str | None = None) -> str:
     """``client:northwind-trading`` → ``Northwind Trading``. Title case, since
     what a slug names is almost always a proper noun (a client, a person, an
     engagement). An opaque id with no ``<type>:`` prefix (a node whose alias
     the caller may not read) is returned unchanged rather than dressed up as
     a name."""
     value = str(node_id or "")
+    if node_type is None and ":" in value:
+        node_type = value.split(":", 1)[0]
     prefix = f"{node_type}:" if node_type else None
     if prefix and value.startswith(prefix):
         words = value[len(prefix) :].replace("_", " ").replace("-", " ").split()
@@ -90,15 +96,26 @@ def format_value(value: Any) -> str:
     return str(value)
 
 
+def _slug_title(ref: dict[str, Any]) -> str:
+    """The de-slugged name, or ``Unnamed <type>`` when the caller may not read
+    any alias and only the opaque node id came back — an id like
+    ``f_8c1e2a`` means nothing to a reader."""
+    raw = ref.get("display_name") or ref.get("id")
+    title = humanize_slug(raw, ref.get("type"))
+    if title == str(raw or "") and ":" not in title:
+        return f"Unnamed {plural_label(ref.get('type') or 'item', 1)}"
+    return title
+
+
 def _node_title(node: dict[str, Any]) -> str:
     for attr in node.get("attrs") or []:
         if attr.get("key") in _NAME_KEYS and isinstance(attr.get("value"), str) and attr["value"].strip():
             return attr["value"].strip()
-    return humanize_slug(node.get("display_name") or node.get("id"), node.get("type"))
+    return _slug_title(node)
 
 
 def _ref_title(ref: dict[str, Any], titles: dict[str, str]) -> str:
-    return titles.get(str(ref.get("id"))) or humanize_slug(ref.get("display_name") or ref.get("id"), ref.get("type"))
+    return titles.get(str(ref.get("id"))) or _slug_title(ref)
 
 
 def build_view(summary: dict[str, Any], *, status: dict[str, Any]) -> dict[str, Any]:
@@ -114,6 +131,25 @@ def build_view(summary: dict[str, Any], *, status: dict[str, Any]) -> dict[str, 
                 "label": humanize_key(a["key"]),
                 "value": format_value(a["value"]),
                 "differs_elsewhere": bool(a.get("differs_elsewhere")),
+                "elsewhere": [
+                    {
+                        "value": format_value(other.get("value")),
+                        "documents": [
+                            {
+                                "name": d.get("name"),
+                                "date": d.get("date"),
+                                "url": (
+                                    f"/library/{quote(str(d['collection_slug']), safe='')}"
+                                    f"/f/{quote(str(d['file_id']), safe='')}"
+                                )
+                                if d.get("collection_slug") and d.get("file_id")
+                                else None,
+                            }
+                            for d in other.get("documents") or []
+                        ],
+                    }
+                    for other in a.get("elsewhere") or []
+                ],
             }
             for a in node.get("attrs") or []
             if a.get("key") not in _NAME_KEYS
@@ -145,7 +181,14 @@ def build_view(summary: dict[str, Any], *, status: dict[str, Any]) -> dict[str, 
         "total_edges": int(summary.get("total_edges") or 0),
         "type_counts": [{"type": t, "label": plural_label(t, n), "n": n} for t, n in type_counts.items()],
         "groups": [
-            {"type": t, "label": humanize_key(plural_label(t, len(rows))), "rows": rows} for t, rows in groups.items()
+            {
+                "type": t,
+                "label": humanize_key(plural_label(t, len(rows))),
+                "rows": rows[:GROUP_VISIBLE_ROWS],
+                "more": rows[GROUP_VISIBLE_ROWS:],
+                "more_label": plural_label(t, len(rows) - GROUP_VISIBLE_ROWS),
+            }
+            for t, rows in groups.items()
         ],
         "edges": edges,
         "limit_applied": bool(summary.get("limit_applied")),

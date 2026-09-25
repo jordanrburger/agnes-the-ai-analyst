@@ -121,9 +121,12 @@ def test_collection_reader_sees_the_file_facts_and_the_disagreement(tmp_path, mo
     assert resp.status_code == 200, resp.text
     assert "What the knowledge graph learned" in resp.text
     assert "Project Atlas" in resp.text
-    assert "active" in resp.text and "on hold" not in resp.text  # this file's value only
+    assert "active" in resp.text
+    # The disagreement names the other document and links to it.
     assert "differs elsewhere" in resp.text
-    assert "extracted 2026-09-03" in resp.text
+    assert "on hold" in resp.text
+    assert f'href="/library/{COL}/f/cf_2"' in resp.text
+    assert "Read from this file on 2026-09-03." in resp.text
 
 
 def test_file_share_viewer_sees_this_file_without_the_collection(tmp_path, monkeypatch, pg_engine):

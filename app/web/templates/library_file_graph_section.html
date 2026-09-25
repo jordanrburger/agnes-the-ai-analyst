@@ -18,23 +18,17 @@
 {{ detail.section_open('What the knowledge graph learned', icon='sitemap', id='facts-section') }}
 
   {% if g.status.state == 'extracted' %}
-  <p class="facts-file-lede">
-    {{ g.total_nodes }} thing{{ 's' if g.total_nodes != 1 else '' }}
-    {%- if g.total_edges %} and {{ g.total_edges }} relationship{{ 's' if g.total_edges != 1 else '' }}{% endif %}
-    from this file{% if g.status.at %}, extracted {{ g.status.at }}{% endif %}.
-  </p>
-  {% if g.type_counts %}
+  {% if g.status.at %}<p class="facts-file-lede">Read from this file on {{ g.status.at }}.</p>{% endif %}
   <p class="facts-type-counts">
     {% for t in g.type_counts %}
     <span class="facts-type-chip">{{ t.n }} {{ t.label }}</span>
     {% endfor %}
+    {% if g.total_edges %}
+    <span class="facts-type-chip">{{ g.total_edges }} relationship{{ 's' if g.total_edges != 1 else '' }}</span>
+    {% endif %}
   </p>
-  {% endif %}
 
-  {% for group in g.groups %}
-  <h3 class="facts-file-group">{{ group.label }}</h3>
-  <div class="facts-list">
-    {% for n in group.rows %}
+  {% macro node_row(n) %}
     <div class="fact-row">
       <div class="fact-row__head">
         <span class="fact-row__name">{{ n.title }}</span>
@@ -48,7 +42,18 @@
           <dd>
             {{ a.value }}
             {% if a.differs_elsewhere %}
-            <span class="fact-differs" title="Another document you can open gives a different value for this.">{{ ico.icon('warning', 12) }} differs elsewhere</span>
+            <span class="fact-differs">{{ ico.icon('warning', 12) }} differs elsewhere</span>
+            <ul class="fact-elsewhere">
+              {% for other in a.elsewhere %}
+              {% for d in other.documents %}
+              <li>
+                <strong>{{ other.value }}</strong> in
+                {% if d.url %}<a href="{{ d.url }}">{{ d.name }}</a>{% else %}{{ d.name }}{% endif %}
+                {%- if d.date %} ({{ d.date }}){% endif %}
+              </li>
+              {% endfor %}
+              {% endfor %}
+            </ul>
             {% endif %}
           </dd>
         </div>
@@ -64,7 +69,20 @@
       </details>
       {% endif %}
     </div>
-    {% endfor %}
+  {% endmacro %}
+
+  {% for group in g.groups %}
+  <h3 class="facts-file-group">{{ group.label }}</h3>
+  <div class="facts-list">
+    {% for n in group.rows %}{{ node_row(n) }}{% endfor %}
+    {% if group.more %}
+    <details class="facts-more">
+      <summary>Show {{ group.more|length }} more {{ group.more_label }}</summary>
+      <div class="facts-list">
+        {% for n in group.more %}{{ node_row(n) }}{% endfor %}
+      </div>
+    </details>
+    {% endif %}
   </div>
   {% endfor %}
 

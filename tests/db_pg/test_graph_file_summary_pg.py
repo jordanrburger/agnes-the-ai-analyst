@@ -173,7 +173,10 @@ def test_file_grant_viewer_sees_this_file_and_nothing_else_in_its_collection(pg_
     by_id = {n["id"]: n for n in s["nodes"]}
     assert set(by_id) == {client, engagement}
     assert _attrs(by_id[engagement]) == {"status": ("active", False)}
-    assert by_id[engagement]["display_name"] == "engagement:project-atlas"
+    # The alias is collection-level provenance, so it is not theirs to read
+    # (see the test below); the view names the row from this file's own
+    # `name` attribute when there is one.
+    assert by_id[engagement]["display_name"] == engagement
     assert len(s["edges"]) == 1
 
     # The same flag on a sibling file changes nothing for cf_a1's summary
@@ -276,3 +279,42 @@ def test_all_evidence_mode_hides_a_node_with_evidence_the_caller_cannot_read(pg_
     s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
     assert [n["id"] for n in s["nodes"]] == [client]
     assert s["edges"] == []
+
+
+def test_file_grant_viewer_never_gets_a_name_only_a_sibling_file_established(pg_env, repo):
+    """Alias provenance is per collection, not per file. `cf_a1` links the
+    client to a partner it never names; only `cf_a2` names that partner. A
+    viewer holding just `cf_a1` must see the link but not `cf_a2`'s name
+    for it — a collection reader, who may open `cf_a2`, does."""
+    client, _, _, _ = _seed_two_files(repo)
+    partner = repo.create_node(type="client")
+    repo.add_alias(fact_id=partner, type="client", natural_key="client:contoso-holdings", corpus_id=CORPUS_A)
+    repo.add_claim(
+        fact_id=partner, corpus_file_id="cf_a2", corpus_id=CORPUS_A, file_sha256="sha1", quote="Contoso Holdings."
+    )
+    link = repo.create_edge(src=client, type="partner_of", dst=partner)
+    repo.add_claim(edge_id=link, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="Their partner.")
+
+    sharer = _reader_of("nia", "col_never_granted")
+    s = repo.file_graph_summary(sharer, "cf_a1", corpus_id=CORPUS_A, via_file_grant=True)
+    edge = next(e for e in s["edges"] if e["id"] == link)
+    assert edge["dst"]["display_name"] == partner  # opaque id, never "client:contoso-holdings"
+    assert "contoso" not in repr(s).lower()
+
+    reader = _reader_of("omar", CORPUS_A)
+    s = repo.file_graph_summary(reader, "cf_a1", corpus_id=CORPUS_A)
+    edge = next(e for e in s["edges"] if e["id"] == link)
+    assert edge["dst"]["display_name"] == "client:contoso-holdings"
+
+
+def test_elsewhere_names_the_disagreeing_document(pg_env, repo):
+    _seed_two_files(repo)
+    caller = _reader_of("pia", CORPUS_A)
+
+    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
+    node = next(n for n in s["nodes"] if n["type"] == "engagement")
+    (status,) = node["attrs"]
+    (other,) = status["elsewhere"]  # cf_b1 ("on hold") is in col_b, unreadable
+    assert other["value"] == "closed"
+    assert [d["file_id"] for d in other["documents"]] == ["cf_a2"]
+    assert other["documents"][0]["collection_slug"] == CORPUS_A

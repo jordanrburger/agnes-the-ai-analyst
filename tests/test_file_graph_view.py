@@ -66,7 +66,61 @@ def test_build_view_prefers_the_files_own_name_and_keeps_it_out_of_the_attribute
     assert group["label"] == "Person"
     (row,) = group["rows"]
     assert row["title"] == "Ada Novák"
-    assert row["attrs"] == [{"label": "Role", "value": "CTO", "differs_elsewhere": True}]
+    assert row["attrs"] == [{"label": "Role", "value": "CTO", "differs_elsewhere": True, "elsewhere": []}]
     (edge,) = view["edges"]
     assert (edge["src"], edge["label"], edge["dst"]) == ("Ada Novák", "works at", "Northwind")
     assert view["type_counts"] == [{"type": "person", "label": "person", "n": 1}]
+
+
+def test_an_opaque_id_becomes_unnamed_and_a_disagreement_links_to_its_document():
+    summary = {
+        "nodes": [
+            {
+                "id": "f_8c1e2a",
+                "type": "engagement",
+                "display_name": "f_8c1e2a",
+                "attrs": [
+                    {
+                        "key": "status",
+                        "value": "active",
+                        "differs_elsewhere": True,
+                        "elsewhere": [
+                            {
+                                "value": "on hold",
+                                "documents": [
+                                    {
+                                        "name": "May update.md",
+                                        "date": "2026-05-12",
+                                        "file_id": "cf 2",
+                                        "collection_slug": "eng",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+                "quotes": [],
+            }
+        ],
+        "edges": [],
+    }
+    view = build_view(summary, status={"state": "extracted"})
+    (row,) = view["groups"][0]["rows"]
+    assert row["title"] == "Unnamed engagement"
+    (other,) = row["attrs"][0]["elsewhere"]
+    assert other["value"] == "on hold"
+    assert other["documents"][0]["url"] == "/library/eng/f/cf%202"
+
+
+def test_a_long_group_folds_behind_show_more():
+    nodes = [
+        {"id": f"n{i}", "type": "person", "display_name": f"person:p-{i}", "attrs": [], "quotes": []} for i in range(8)
+    ]
+    (group,) = build_view({"nodes": nodes, "edges": []}, status={"state": "extracted"})["groups"]
+    assert len(group["rows"]) == 5 and len(group["more"]) == 3
+    assert group["more_label"] == "people"
+    assert group["label"] == "People"
+
+
+def test_humanize_slug_strips_a_type_prefix_it_was_not_told_about():
+    assert humanize_slug("client:contoso-holdings", None) == "Contoso Holdings"

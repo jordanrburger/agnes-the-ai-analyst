@@ -109,6 +109,8 @@ _CLAIMS_FETCH_CAP = 5_000
 FILE_SUMMARY_NODE_LIMIT = 100
 FILE_SUMMARY_EDGE_LIMIT = 100
 FILE_SUMMARY_QUOTES_PER_SUBJECT = 3
+# How many disagreeing values (and documents per value) an attribute names.
+FILE_SUMMARY_OTHER_DOCUMENTS = 3
 # P2 review finding: a 1-char `q` drives a full-scan ILIKE over every
 # node_aliases row with no useful selectivity. Enforced here (repo layer),
 # not only in the REST Pydantic model, so an MCP/CLI caller reaching
@@ -4452,7 +4454,9 @@ class GraphPgRepository:
         file said it. The one cross-document signal is
         ``differs_elsewhere`` on an attribute: true when a claim from
         another file the caller can read, under their ORDINARY grants, gives
-        the same node a different value for the same key.
+        the same node a different value for the same key. ``elsewhere``
+        names those values and, newest first, the documents stating them,
+        so the reader can open the one that disagrees.
 
         Visibility is the shared gate, unchanged: the node set comes from
         :meth:`_visible_nodes_for_corpus_cte` in its ``file_scoped`` mode,
@@ -4467,8 +4471,9 @@ class GraphPgRepository:
         only the file's collection is added to the caller's readable set —
         every claim is still filtered to ``corpus_file_id = :file_id``, so
         the widening reaches this file's evidence and nothing else in the
-        collection. ``differs_elsewhere`` deliberately uses the UNWIDENED
-        set, so another document in that collection never leaks in.
+        collection. ``differs_elsewhere`` and display names deliberately use
+        the UNWIDENED set, so another document in that collection never leaks
+        in — not its values, and not a name only it established.
         """
         readable = _readable_ids(caller)
         is_admin = readable is None
@@ -4602,8 +4607,12 @@ class GraphPgRepository:
             edge_list = sorted(edges_by_id.values(), key=lambda e: (e["type"] or "", e["id"]))[:edge_limit]
 
             # Display names: the same alias rule every other read applies,
-            # under the same (possibly file-widened) readable set the claims
-            # above were read with.
+            # under the caller's UNWIDENED grants. An alias's provenance is a
+            # whole collection (`node_alias_sources.corpus_id`), not a file,
+            # so reading it under the file-widened set could surface a name
+            # only a sibling document established. A file-share viewer
+            # therefore gets the names this file states as attributes (the
+            # view prefers those) and an opaque id otherwise.
             named_ids = {n["id"] for n in node_list} | {e["src"] for e in edge_list} | {e["dst"] for e in edge_list}
             revealed_ids = [n["id"] for n in node_list if n["revealed"]]
             display_name: Dict[str, str] = {}
@@ -4614,7 +4623,7 @@ class GraphPgRepository:
                 )
                 alias_params: Dict[str, Any] = {"ids": list(named_ids), "revealed_ids": revealed_ids}
                 if not is_admin:
-                    alias_params["readable"] = list(scoped_readable or ())
+                    alias_params["readable"] = list(readable or ())
                 budget.arm(conn)
                 for a in conn.execute(
                     sa.text(
@@ -4637,7 +4646,8 @@ class GraphPgRepository:
 
             # `differs_elsewhere`: other files' readable claims on the listed
             # nodes, under the caller's UNWIDENED grants (see docstring).
-            other_values: Dict[str, Dict[str, set]] = {}
+            # node id -> attr key -> value's json key -> {"value", "documents"}
+            other_values: Dict[str, Dict[str, Dict[str, Dict[str, Any]]]] = {}
             listed_ids = [n["id"] for n in node_list if n["_attrs"]]
             if listed_ids:
                 vis_o = self._visibility_predicate("c.corpus_id", is_admin)
@@ -4648,22 +4658,41 @@ class GraphPgRepository:
                     other_params["tiered_hidden"] = o_hidden
                     other_params["audience_pairs"] = o_pairs
                 budget.arm(conn)
-                for o in conn.execute(
-                    sa.text(
-                        f"""
-                        SELECT c.fact_id, c.attrs
-                        FROM claims c
-                        WHERE c.fact_id = ANY(:ids) AND c.corpus_file_id <> :file_id
-                          AND c.attrs IS NOT NULL AND ({vis_o})
-                        LIMIT :fetch_cap
-                        """
-                    ),
-                    {**other_params, "fetch_cap": _CLAIMS_FETCH_CAP},
-                ).mappings():
+                other_rows = [
+                    dict(o)
+                    for o in conn.execute(
+                        sa.text(
+                            f"""
+                            SELECT c.fact_id, NULL::text AS edge_id, c.corpus_id, c.corpus_file_id, c.audience,
+                                   c.attrs, c.document_date, cf.filename, fc.slug AS collection_slug
+                            FROM claims c
+                            JOIN corpus_files cf ON cf.id = c.corpus_file_id
+                            JOIN file_corpora fc ON fc.id = c.corpus_id
+                            WHERE c.fact_id = ANY(:ids) AND c.corpus_file_id <> :file_id
+                              AND c.attrs IS NOT NULL AND ({vis_o})
+                            ORDER BY c.document_date DESC NULLS LAST, c.id
+                            LIMIT :fetch_cap
+                            """
+                        ),
+                        {**other_params, "fetch_cap": _CLAIMS_FETCH_CAP},
+                    ).mappings()
+                ]
+                if not is_admin:
+                    other_rows = _pick_most_privileged(other_rows, _class_rank_map())
+                for o in other_rows:
+                    document = {
+                        "name": o["filename"],
+                        "date": o["document_date"].isoformat() if o["document_date"] else None,
+                        "file_id": o["corpus_file_id"],
+                        "collection_slug": o["collection_slug"],
+                    }
                     for key, value in (_decode_jsonb(o["attrs"]) or {}).items():
-                        other_values.setdefault(o["fact_id"], {}).setdefault(key, set()).add(
-                            json.dumps(value, sort_keys=True)
-                        )
+                        bucket = other_values.setdefault(o["fact_id"], {}).setdefault(key, {})
+                        entry = bucket.setdefault(json.dumps(value, sort_keys=True), {"value": value, "documents": []})
+                        if len(entry["documents"]) < FILE_SUMMARY_OTHER_DOCUMENTS and all(
+                            d["file_id"] != document["file_id"] for d in entry["documents"]
+                        ):
+                            entry["documents"].append(document)
 
         def _ref(node_id: str) -> Dict[str, Any]:
             return {"id": node_id, "type": node_type.get(node_id), "display_name": display_name.get(node_id, node_id)}
@@ -4673,9 +4702,15 @@ class GraphPgRepository:
             attrs_out = []
             for key in sorted(n["_attrs"]):
                 own = n["_attrs"][key]
-                elsewhere = other_values.get(n["id"], {}).get(key, set())
+                differing = [
+                    entry
+                    for value_key, entry in (other_values.get(n["id"], {}).get(key) or {}).items()
+                    if value_key not in own
+                ][:FILE_SUMMARY_OTHER_DOCUMENTS]
                 for value in own.values():
-                    attrs_out.append({"key": key, "value": value, "differs_elsewhere": bool(elsewhere - set(own))})
+                    attrs_out.append(
+                        {"key": key, "value": value, "differs_elsewhere": bool(differing), "elsewhere": differing}
+                    )
             nodes_out.append(
                 {
                     "id": n["id"],

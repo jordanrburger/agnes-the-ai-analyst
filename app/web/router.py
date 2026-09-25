@@ -249,6 +249,17 @@ def _humanbytes(value, precision: int = 2) -> str:
 
 templates.env.filters["humanbytes"] = _humanbytes
 
+# Knowledge-graph names and type labels, said the same way on the collection
+# page's Facts section and a file's graph card (TEAG-237): `client:northwind`
+# reads "Northwind", a `person` type counted twice reads "2 people".
+from app.web.file_graph_view import humanize_key as _graph_key_label  # noqa: E402
+from app.web.file_graph_view import humanize_slug as _graph_name  # noqa: E402
+from app.web.file_graph_view import plural_label as _graph_type_label  # noqa: E402
+
+templates.env.filters["graph_name"] = _graph_name
+templates.env.filters["graph_type_label"] = _graph_type_label
+templates.env.filters["graph_key_label"] = _graph_key_label
+
 
 def _store_display_name(name: str | None) -> str:
     """Strip the archive-rename suffix from a store entity's display
