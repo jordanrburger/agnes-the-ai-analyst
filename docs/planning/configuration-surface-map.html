@@ -853,7 +853,7 @@ footer{
 <!-- ============ 09 ============ -->
 <section id="findings">
   <h2><span class="num">09</span>Findings</h2>
-  <p class="sub">Thirty numbered findings from this map, one of them (S5) withdrawn after review — F for configuration, S for secrets, L for the fleet. Ordered by impact; none of this was in scope, so treat it as an inventory, not a task list.</p>
+  <p class="sub">Thirty-three numbered findings from this map, one of them (S5) withdrawn after review — F for configuration, S for secrets, L for the fleet. Ordered by impact; none of this was in scope, so treat it as an inventory, not a task list.</p>
 
   <div class="finding hi">
     <div class="top"><span class="chip hi">high</span><b>F1 · DATA_DIR has three different silent defaults</b></div>
@@ -886,8 +886,8 @@ footer{
 
   <div class="finding md">
     <div class="top"><span class="chip md">medium</span><b>F6 · A duplicate endpoint lock silently unlocks the field</b></div>
-    <p>Two identical entries in <code>AGNES_CONFIG_ENDPOINT_LOCKS</code> are fine; two <em>different</em> ones drop the pin entirely. A duplicated Terraform variable therefore causes not an error but a silent unlock. On top of that, the lock overrides the leaf only at read time, and the stored YAML value stays underneath — after a restore from backup the UI shows a value that the pin overrides.</p>
-    <p class="src">src/orchestrator_security.py · app/instance_config.py</p>
+    <p>Two identical entries in <code>AGNES_CONFIG_ENDPOINT_LOCKS</code> are fine; two <em>different</em> ones drop the pin entirely. A duplicated Terraform variable therefore causes not an error but a silent unlock. The values are compared as raw text, so <code>https://connection.keboola.com</code> and the same URL with a trailing slash also count as different. On top of that, the lock overrides the leaf only at read time, and the stored YAML value stays underneath — after a restore from backup the UI shows a value that the pin overrides.</p>
+    <p class="src">src/orchestrator_security.py · app/instance_config.py · infra/modules/customer-instance/main.tf</p>
   </div>
 
   <div class="finding md">
@@ -947,6 +947,24 @@ footer{
     <div class="top"><span class="chip hi">high</span><b>F17 · An unparseable overlay at first load fails open</b></div>
     <p>An <em>unreadable</em> overlay makes the process refuse to start. An <em>unparseable</em> one only degrades: with no last-good config yet, the process continues on the static base — built-in defaults on a Terraform VM — and stores that as its last-good config. The defaults leave <code>auth.allowed_domain</code> empty. The Google provider then skips its domain check, so <strong>any Google account can sign in and self-provision</strong>; the Microsoft provider admits the tenant's B2B guests the same way.</p>
     <p class="src">app/instance_config.py (load_instance_config) · app/auth/providers/google.py · app/auth/providers/microsoft.py — tracked in TEAG-134</p>
+  </div>
+
+  <div class="finding md">
+    <div class="top"><span class="chip md">medium</span><b>F18 · Only 10 leaves are locked; every other env-pinned value is silently shadowed</b></div>
+    <p>Four lock mechanisms — the endpoint pin, the <code>extraction</code> and <code>support</code> env-lock tables, and the artifacts-summaries check — mark 10 leaves read-only and refuse a save with 409. The 40 editable switches declare their env var in the registry, but none of that applies to them: with <code>AGNES_NEWS_ENABLED=0</code> a save of <code>features.news_enabled: true</code> answers 200 and changes nothing. The four mechanisms also disagree on whether a blank variable counts as set.</p>
+    <p class="src">app/api/admin.py (_known_fields_resolved) · app/api/artifacts_admin.py</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>F19 · Overlay writes are serialized per process only</b></div>
+    <p><code>_overlay_write_lock</code> is a <code>threading.Lock</code>; the backend state machine writes the same file under <code>MigrationLock</code>; all writers share the temp path <code>instance.yaml.tmp</code>. With several API workers, or a migration during a settings save, one write can drop the other.</p>
+    <p class="src">app/api/admin.py · src/db_state_machine.py</p>
+  </div>
+
+  <div class="finding lo">
+    <div class="top"><span class="chip lo">low</span><b>F20 · Code comments misdescribe where the endpoint pin is enforced</b></div>
+    <p>Two comments place it in the connection resolver or the row decoder; it is enforced in the credential clients' constructors and on write in <code>connection_specs.py</code>. Two more lock comments are stale as well.</p>
+    <p class="src">src/connection_resolver.py · src/orchestrator_security.py · app/api/admin.py · app/api/artifacts_admin.py</p>
   </div>
 
   <h3>Secrets</h3>
