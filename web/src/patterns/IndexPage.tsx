@@ -3,8 +3,6 @@ import { IndexBody, type IndexBodyProps } from './IndexBody'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import type { ViewState } from './StateView'
 
-export const ARCHETYPES = ['IndexPage', 'DetailPage', 'FormPage'] as const
-
 export interface QueryLike<T> {
   data?: T
   isPending: boolean
