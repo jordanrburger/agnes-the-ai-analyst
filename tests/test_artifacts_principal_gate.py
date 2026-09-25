@@ -124,6 +124,16 @@ def test_a_co_session_never_owns_by_creation(no_human_grants):
     assert access.effective_level(_co_session(), _pub(created_by_agent_id="agent-1")) is None
 
 
+@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+def test_restricted_principal_ignores_direct_grant(make, no_human_grants, monkeypatch):
+    """The owner behind the principal has a direct ``manage`` grant on the
+    artifact — the principal must get only what ``_principal_level`` gives
+    today, never the human's own direct grant."""
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: "manage")
+    assert access.effective_level(make(), _pub()) is None
+    assert access.effective_level(make({"artifact": frozenset({"art-private"})}), _pub()) == "read"
+
+
 # ---------------------------------------------------------------------------
 # the routes (real routers, fake storage)
 # ---------------------------------------------------------------------------

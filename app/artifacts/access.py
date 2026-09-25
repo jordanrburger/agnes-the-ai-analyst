@@ -117,6 +117,12 @@ def _level_for_groups(artifact_id: str, group_ids: list[str]) -> str | None:
     return artifacts_repo().level_for_groups(artifact_id, group_ids)
 
 
+def _level_for_user(artifact_id: str, user_id: str) -> str | None:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo().user_level(artifact_id, user_id)
+
+
 def restricted_principal_scope(user: Any) -> tuple[list[str], str | None] | None:
     """For a restricted principal, ``(artifact ids in its intersection,
     its agent id or None)``; ``None`` for a person.
@@ -166,13 +172,14 @@ def effective_level(user: Any, artifact: dict) -> str | None:
         return "owner"
     groups = _group_ids(uid)
     granted = _level_for_groups(artifact["id"], groups)
-    if granted:
-        return granted
-    if _read_grant_matches(artifact["id"], groups):
-        return "read"
-    if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
-        return "read"
-    return None
+    if not granted and _read_grant_matches(artifact["id"], groups):
+        granted = "read"
+    if not granted and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
+        granted = "read"
+    user_granted = _level_for_user(artifact["id"], uid)
+    if _rank(user_granted) > _rank(granted):
+        return user_granted
+    return granted
 
 
 def may_comment(level: str | None, artifact: dict) -> bool:
