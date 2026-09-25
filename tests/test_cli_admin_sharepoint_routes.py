@@ -30,6 +30,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import pytest
+from fastapi import FastAPI
 from starlette.routing import Match, Route
 from typer.testing import CliRunner
 
@@ -45,7 +46,8 @@ runner = CliRunner()
 def _cli_env(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
     (tmp_path / "config").mkdir()
-    # The whole `/api/admin/sharepoint` router answers 409 `feature_disabled` without it.
+    # `admin_sharepoint`'s router, home of the acl-site-group-map PATCH, answers 409 `feature_disabled` without
+    # it. `admin_extraction`'s, which serves facts-config and crawl-config, is deliberately ungated.
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
 
 
@@ -87,7 +89,7 @@ def _make_connection(client, name: str) -> str:
 
 def _make_group(client, name: str) -> str:
     resp = client.post("/api/admin/groups", json={"name": name})
-    assert resp.status_code in (200, 201), resp.text
+    assert resp.status_code == 201, resp.text
     return resp.json()["id"]
 
 
@@ -111,19 +113,21 @@ class TestPreReadsAgainstTheRealApp:
         assert second.exit_code == 0, second.output
         assert _stored_config(conn)["acl_site_group_map"] == {"Owners": [owners], "Members": [members]}
 
-    def test_facts_config_cache_only_call_keeps_the_retry_override(self, admin_cli):
-        """``retry_mode`` means "omitted == cleared" on the endpoint, so a call that
-        only touches ``cache_user_turn`` must re-send the stored value it just read."""
+    def test_facts_config_lever_only_calls_keep_the_retry_override(self, admin_cli):
+        """``retry_mode`` means "omitted == cleared" on the endpoint, so a call that only sets
+        or clears ``cache_user_turn`` must re-send the stored value it just read."""
         conn = _make_connection(admin_cli.client, "facts-cache")
         set_retry = admin_cli.run("facts-config", conn, "--retry-mode", "always")
 
-        cache_only = admin_cli.run("facts-config", conn, "--cache-user-turn")
+        set_cache = admin_cli.run("facts-config", conn, "--cache-user-turn")
+        after_set = _stored_config(conn)["extraction"]["facts"]
+        clear_cache = admin_cli.run("facts-config", conn, "--clear-cache-user-turn")
 
         assert set_retry.exit_code == 0, set_retry.output
-        assert cache_only.exit_code == 0, cache_only.output
-        facts = _stored_config(conn)["extraction"]["facts"]
-        assert facts["retry_mode"] == "always"
-        assert facts["cache_user_turn"] is True
+        assert set_cache.exit_code == 0, set_cache.output
+        assert after_set == {"retry_mode": "always", "cache_user_turn": True}
+        assert clear_cache.exit_code == 0, clear_cache.output
+        assert _stored_config(conn)["extraction"]["facts"] == {"retry_mode": "always"}
 
     def test_crawl_config_schedule_only_call_keeps_the_min_modified_filter(self, admin_cli):
         """Same contract for ``min_modified``: a ``--schedule``-only call re-sends the stored filter."""
@@ -266,14 +270,19 @@ def _api_calls(source: str) -> tuple[list[_Call], list[str]]:
 def _serves(app, method: str, path: str) -> bool:
     """True iff a real route FULLY matches ``method`` + ``path`` (query string ignored).
 
-    Only leaf routes count. A ``Mount`` matches by prefix, so it would accept any
-    typo beneath it, and the web router's ``GET /{full_path:path}`` catch-all
-    FULLY matches every GET path, which is exactly what let a dead GET answer
-    "Page not found" instead of failing to resolve.
+    Only exact leaf routes count. A ``Mount`` matches by prefix and a ``{x:path}``
+    route matches any tail, so either would accept a typo beneath its prefix; and the
+    web router's ``GET /{full_path:path}`` catch-all FULLY matches every GET path,
+    which is exactly what let a dead GET answer "Page not found" instead of failing to
+    resolve. A call that genuinely targets a ``:path`` route is therefore reported, not
+    waved through: a loud false alarm beats a guard that quietly stops checking.
     """
     scope = {"type": "http", "method": method, "path": urlsplit(path).path, "root_path": "", "headers": []}
     return any(
-        isinstance(route, Route) and not route.path.startswith("/{") and route.matches(scope)[0] is Match.FULL
+        isinstance(route, Route)
+        and not route.path.startswith("/{")
+        and ":path}" not in route.path
+        and route.matches(scope)[0] is Match.FULL
         for route in app.routes
     )
 
@@ -293,6 +302,29 @@ def _suggest(app, method: str, written: str) -> str:
     return f" (did you mean {', '.join(f'{method} {p}' for p in near)}?)" if near else ""
 
 
+#: Modules that send a request without going through a ``cli.client.api_*`` helper.
+_DIRECT_HTTP = ("httpx", "requests", "urllib3", "aiohttp", "urllib.request", "http.client", "socket")
+
+
+def _imports(source: str) -> tuple[set[str], set[str]]:
+    """``(every dotted module or name imported, the names imported from cli.client)``."""
+    imported: set[str] = set()
+    from_client: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+            imported.update(f"{node.module}.{alias.name}" for alias in node.names)  # `from urllib import request`
+            if node.module == "cli.client":
+                from_client.update(alias.name for alias in node.names)
+    return imported, from_client
+
+
+def _direct_http(imported: set[str]) -> list[str]:
+    return sorted(name for name in imported if any(name == mod or name.startswith(mod + ".") for mod in _DIRECT_HTTP))
+
+
 class TestEveryCliPathIsServed:
     def test_every_path_admin_sharepoint_sends_is_a_route_the_app_serves(self, shared_app):
         calls, problems = _api_calls(CLI_FILE.read_text())
@@ -308,30 +340,37 @@ class TestEveryCliPathIsServed:
             if not _serves(shared_app, call.method, call.path)
         ]
         assert not dead, (
-            "`agnes admin sharepoint` sends requests no route serves. Each one answers 404 (the web "
-            'catch-all\'s "Page not found" for a GET), so the command fails for every user:\n  ' + "\n  ".join(dead)
+            "`agnes admin sharepoint` sends requests no route serves, so the command behind each one always "
+            'fails (a GET falls through to the web catch-all\'s "Page not found"):\n  ' + "\n  ".join(dead)
         )
 
     def test_the_module_reaches_the_server_only_through_api_helpers(self):
         """The guard reads ``api_*`` calls. A request made any other way is invisible to it."""
-        from_client: set[str] = set()
-        modules: set[str] = set()
-        for node in ast.walk(ast.parse(CLI_FILE.read_text())):
-            if isinstance(node, ast.Import):
-                modules.update(alias.name.split(".")[0] for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                modules.add(node.module.split(".")[0])
-                if node.module == "cli.client":
-                    from_client.update(alias.name for alias in node.names)
+        imported, from_client = _imports(CLI_FILE.read_text())
 
         assert from_client, "the module imports nothing from cli.client: the route guard is reading the wrong calls"
         assert from_client <= set(_VERBS), (
             f"{sorted(from_client - set(_VERBS))} from cli.client is not an api_* helper: a request made through it "
             "is invisible to the route guard. Route it through api_get/api_post/api_patch or teach the guard."
         )
-        assert not modules & {"httpx", "requests", "urllib3", "aiohttp"}, (
-            "the module talks HTTP directly, which the route guard cannot see"
+        assert not _direct_http(imported), (
+            f"the module imports {_direct_http(imported)}, a way to send requests the route guard cannot see"
         )
+
+    def test_direct_http_imports_are_recognised_however_they_are_spelled(self):
+        """Controls for ``_direct_http``. This is a tripwire for the common ways to bypass the ``api_*``
+        helpers, not a proof that nothing does."""
+        for source in (
+            "import httpx",
+            "import requests.adapters",
+            "import socket",
+            "import urllib.request",
+            "from urllib import request",
+            "from urllib.request import urlopen",
+            "from http.client import HTTPSConnection",
+        ):
+            assert _direct_http(_imports(source)[0]), source
+        assert not _direct_http(_imports("import json\nimport typer\nfrom urllib.parse import quote")[0])
 
     def test_matcher_tells_a_served_route_from_a_missing_one(self, shared_app):
         """Controls for ``_serves``: a guard that can never say no guards nothing."""
@@ -344,6 +383,21 @@ class TestEveryCliPathIsServed:
         assert not _serves(shared_app, "GET", "/api/admin/no-such-route")
         # A served path with the wrong verb is not a hit either.
         assert not _serves(shared_app, "GET", "/api/admin/sharepoint/connections/placeholder/acl-site-group-map")
+
+    def test_a_path_converter_route_does_not_count_as_serving(self):
+        """A ``{x:path}`` route answers any tail, so counting it would pass every typo under its prefix."""
+        app = FastAPI()
+
+        @app.get("/greedy/{rest:path}")
+        def greedy(rest: str):
+            return rest
+
+        @app.get("/exact/{name}")
+        def exact(name: str):
+            return name
+
+        assert not _serves(app, "GET", "/greedy/typo/here")
+        assert _serves(app, "GET", "/exact/anything")
 
     def test_suggestion_points_at_the_real_read(self, shared_app):
         hint = _suggest(shared_app, "GET", "/api/admin/sharepoint/connections/{connection_id}")
