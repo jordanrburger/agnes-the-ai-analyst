@@ -239,8 +239,8 @@ def extract_quoted_table_qualifiers(expression: str) -> set[str]:
     doubled-quote escapes unescaped. Empty set when no such qualifier exists
     — the ordinary, unqualified bare-expression case.
 
-    Single-quoted SQL string literals are blanked first (Devin Review on
-    this PR): a literal that happens to CONTAIN the same quoted-and-dotted
+    Single-quoted SQL string literals are blanked first: a literal that
+    happens to CONTAIN the same quoted-and-dotted
     text as data — e.g. `code = '"FCT_REVENUE"."AMOUNT"'` — is not a table
     qualifier, and counting it as one is what let `rewrite_self_table_
     qualifiers` corrupt a filter's literal value instead of a real column
@@ -294,8 +294,8 @@ def _rewrite_quoted_qualifiers(expression: str, alias_by_name: dict[str, str]) -
     is left untouched.
 
     Single-quoted SQL string literals are split off and passed through
-    VERBATIM, never handed to the qualifier regex (Devin Review on this PR):
-    the naive version rewrote quoted-looking text INSIDE a literal too
+    VERBATIM, never handed to the qualifier regex: an earlier, naive version
+    rewrote quoted-looking text INSIDE a literal too
     (`code = '"FCT_REVENUE"."AMOUNT"'`), silently changing a metric's filter
     value instead of leaving it alone. Mirrors `_sub_outside_quotes`'s
     split-and-rebuild technique, but only splits on string literals (not
@@ -325,12 +325,12 @@ def _join_quoted_alias_map(
 
     A bare name shared by BOTH sides — two Keboola buckets can register a
     same-named table under different tableIds, e.g. `in.c-a.orders` and
-    `in.c-b.orders` — is deliberately excluded from the map (Devin Review on
-    this PR): the quoted qualifier alone carries no bucket, so mapping it to
-    either alias would be a guess, and the naive version let the later
-    `.update()` silently overwrite the primary's mapping with the joined
-    one, pointing the qualifier at the wrong table's data. An excluded name
-    is left unrewritten, same as any other unresolvable quoted qualifier.
+    `in.c-b.orders` — is deliberately excluded from the map: the quoted
+    qualifier alone carries no bucket, so mapping it to either alias would
+    be a guess, and an earlier version let the later `.update()` silently
+    overwrite the primary's mapping with the joined one, pointing the
+    qualifier at the wrong table's data. An excluded name is left
+    unrewritten, same as any other unresolvable quoted qualifier.
     """
     primary_names = _self_table_names(primary_table_id, primary_table) if primary_table_id is not None else set()
     joined_names = _self_table_names(joined_table_id, joined_table) if joined_table_id is not None else set()
@@ -354,11 +354,11 @@ def resolve_join_quoted_table_qualifiers(
 
     A qualifier naming neither table, or a bare name shared by both (see
     `_join_quoted_alias_map`), means the caller must skip the metric
-    entirely rather than store still-unrunnable SQL (Devin Review on this
-    PR — the join path composed and persisted SQL even when a quoted
-    qualifier for a THIRD table, or an ambiguous shared name, was left
-    unrewritten). Mirrors `resolve_quoted_table_qualifiers`'s single-table
-    contract; per this module's "skip rather than guess" rule throughout.
+    entirely rather than store still-unrunnable SQL — an earlier version of
+    the join path composed and persisted SQL even when a quoted qualifier
+    for a THIRD table, or an ambiguous shared name, was left unrewritten.
+    Mirrors `resolve_quoted_table_qualifiers`'s single-table contract; per
+    this module's "skip rather than guess" rule throughout.
     """
     quoted = extract_quoted_table_qualifiers(expression)
     if not quoted:
@@ -431,7 +431,7 @@ def try_join_composition(
         # A quoted table-name qualifier naming a THIRD table (or a bare name
         # shared ambiguously by both sides — see _join_quoted_alias_map) —
         # compose_join_sql would leave it unrewritten and persist still-
-        # unrunnable SQL. Skip rather than guess (Devin Review on this PR).
+        # unrunnable SQL. Skip rather than guess.
         return None, "foreign_alias_reference"
 
     sql = compose_join_sql(

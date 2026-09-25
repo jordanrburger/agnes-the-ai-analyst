@@ -630,7 +630,7 @@ class TestMetricsFailToExecute:
         assert health["metrics_fail_to_execute"] == []
 
     def test_a_join_metric_with_one_remote_table_is_never_checked(self, pg_state):
-        """Devin Review on this PR: the query_mode gate used to run only
+        """An earlier version's query_mode gate ran only
         against `table_name`, so a JOIN metric's `tables` list (one local,
         one remote) still reached `get_analytics_db_readonly()` — which
         unconditionally re-attaches every registered remote source's

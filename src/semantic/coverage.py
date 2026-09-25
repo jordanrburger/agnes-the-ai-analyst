@@ -779,9 +779,9 @@ def _metrics_fail_to_execute(metrics: list[dict[str, Any]]) -> list[dict[str, An
     Every table the metric's own ``tables`` list names (a JOIN metric — see
     ``try_join_composition``) is checked, not just ``table_name``: a metric
     joining one local and one remote table is skipped entirely, same as one
-    bound to remote alone (Devin Review on this PR — the query_mode gate
-    used to run only against ``table_name``, so a mixed-mode join still
-    reached the analytics connection). That resolution happens BEFORE
+    bound to remote alone (an earlier version's query_mode gate ran only
+    against ``table_name``, so a mixed-mode join still reached the analytics
+    connection). That resolution happens BEFORE
     ``get_analytics_db_readonly()`` is ever called, and the call is skipped
     outright when nothing survives it: that function unconditionally
     re-attaches every registered remote source's credentials

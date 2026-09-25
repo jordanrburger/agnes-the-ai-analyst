@@ -217,7 +217,7 @@ class TestResolveQuotedTableQualifiers:
         )
 
     def test_a_qualifier_shaped_string_literal_is_not_a_qualifier(self):
-        # Devin Review on this PR: a filter comparing against a literal that
+        # A filter comparing against a literal that
         # HAPPENS to look like a quoted qualifier is data, not a table
         # reference — must not make an otherwise-safe metric look unsafe
         # (or, worse, look like a self-reference and get corrupted; see
@@ -243,7 +243,7 @@ class TestRewriteSelfTableQualifiers:
         assert compose_sql(rewritten, "fct_revenue") == 'SELECT SUM(t."AMOUNT") FROM "fct_revenue" AS t'
 
     def test_a_qualifier_shaped_string_literal_is_left_untouched(self):
-        # Devin Review on this PR: the naive version rewrote quoted-and-
+        # An earlier version rewrote quoted-and-
         # dotted text INSIDE a string literal too — a filter comparing
         # against the literal `"FCT_REVENUE"."AMOUNT"` (data, not a table
         # reference) got silently corrupted into comparing against `t."AMOUNT"`.
@@ -508,7 +508,7 @@ class TestComposeJoinSql:
         assert 'j."status"' in sql
 
     def test_rewrites_a_quoted_self_reference_to_its_own_side(self):
-        # Devin Review on this PR: a relationship metric can ALSO quote its
+        # A relationship metric can ALSO quote its
         # own or the joined table's original name instead of aliasing it —
         # the same TEAG-218 shape as a single-table metric. Given the raw
         # tableIds, both sides are rewritten to their canonical alias.
@@ -555,8 +555,8 @@ class TestComposeJoinSql:
         assert '"o.legacy_amount"' in sql
 
     def test_a_bare_name_shared_by_both_sides_is_never_rewritten(self):
-        # Devin Review on this PR: two Keboola buckets can register a
-        # same-named table under different tableIds. The naive map let the
+        # Two Keboola buckets can register a
+        # same-named table under different tableIds. An earlier map let the
         # joined side's entry silently overwrite the primary side's for a
         # shared bare name, pointing a primary-table qualifier at `j.`
         # instead of `t.` — a wrong aggregate, not a loud failure.
