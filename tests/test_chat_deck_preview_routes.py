@@ -147,6 +147,7 @@ def test_a_resaved_harvested_file_is_listed_once_as_its_newest_copy(monkeypatch)
     ]
     monkeypatch.setattr(mod, "_harvested_rows", lambda _chat_id: rows)
     entries = mod._harvested_entries("c1")
-    assert [e["path"] for e in entries] == ["outputs/deck.pptx", "outputs/notes.md"]
-    assert entries[0]["size_bytes"] == 20
+    # The re-saved deck is listed where its newest copy was saved: last.
+    assert [e["path"] for e in entries] == ["outputs/notes.md", "outputs/deck.pptx"]
+    assert entries[1]["size_bytes"] == 20
     assert mod._harvested_row_for_path("c1", "outputs/deck.pptx")["id"] == 3

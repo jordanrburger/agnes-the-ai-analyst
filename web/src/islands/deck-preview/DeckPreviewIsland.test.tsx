@@ -29,6 +29,8 @@ const rendering = {
   retry_after_ms: 10,
 }
 
+const GONE = Symbol('404')
+
 // Same idiom as the pilot's KnowledgeDigestsPage.test.tsx: a queue of bodies,
 // and every request's path + query recorded.
 let responses: unknown[]
@@ -43,8 +45,9 @@ beforeEach(() => {
     const url = new URL(new Request(input, init).url)
     calls.push(url.pathname + url.search)
     const body = responses.length > 1 ? responses.shift() : responses[0]
-    return new Response(JSON.stringify(body), {
-      status: 200,
+    const status = body === GONE ? 404 : 200
+    return new Response(JSON.stringify(body === GONE ? { detail: 'gone' } : body), {
+      status,
       headers: { 'Content-Type': 'application/json' },
     })
   })
@@ -196,6 +199,21 @@ describe('DeckPreviewIsland', () => {
       expect(calls).toHaveLength(1)
       await act(() => vi.advanceTimersByTimeAsync(READY_REFRESH_MS))
       await waitFor(() => expect(calls).toHaveLength(2))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('drops the slides when a refetch finds the deck gone', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      responses = [ready, GONE]
+      renderIsland()
+      open()
+      await screen.findByRole('img', { name: 'Slide 1 of 3' })
+      await act(() => vi.advanceTimersByTimeAsync(READY_REFRESH_MS))
+      await screen.findByText('This file is no longer in the session.')
+      expect(screen.queryByRole('img', { name: /Slide/ })).toBeNull()
     } finally {
       vi.useRealTimers()
     }

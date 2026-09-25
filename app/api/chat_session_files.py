@@ -789,9 +789,13 @@ def _harvested_entries(chat_id: str) -> list[dict]:
     for row in _harvested_rows(chat_id):
         name = sanitize_filename(str(row.get("filename") or ""))
         created = row.get("created_at")
-        # Rows arrive oldest first, so a later row replaces an earlier one.
-        by_path[f"{_OUTPUTS_PREFIX}{name}"] = {
-            "path": f"{_OUTPUTS_PREFIX}{name}",
+        path = f"{_OUTPUTS_PREFIX}{name}"
+        # Rows arrive oldest first: a later row replaces an earlier one AND
+        # moves to the end, so the listing stays in save order — the turn-end
+        # deck pick takes the last listed deck as the newest.
+        by_path.pop(path, None)
+        by_path[path] = {
+            "path": path,
             "name": name,
             "size_bytes": int(row.get("size_bytes") or 0),
             "modified_at": created.isoformat() if hasattr(created, "isoformat") else created,

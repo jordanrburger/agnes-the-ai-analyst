@@ -18,7 +18,9 @@ declare global {
 export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
   const [current, setCurrent] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
-  const slides = deck?.status === 'ready' ? deck.slides : []
+  // A failed refetch keeps the last good `deck` (React Query's behaviour), but
+  // its slide URLs may be dead — a deleted deck drops them — so show none.
+  const slides = !error && deck?.status === 'ready' ? deck.slides : []
   useEffect(() => {
     setCurrent(0)
   }, [deck?.key])
