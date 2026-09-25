@@ -460,6 +460,26 @@ final class AgnesCLIClientTests: XCTestCase {
     XCTAssertEqual(cancelCount, 1)
   }
 
+  /// Chat discovery listings are awaited by `ChatModel`, not addressed by a
+  /// caller-owned request id: cancelling the awaiting task must cancel that
+  /// exact child, or quitting leaves `agnes chat sessions` running.
+  func testCancellingTheAwaitingTaskCancelsTheListingChild() async throws {
+    let runner = BlockingRunner()
+    let client = AgnesCLIClient(runner: runner)
+    let listing = Task { try await client.listChatSessions(executable: self.executable, limit: nil) }
+    await runner.waitUntilStarted()
+
+    listing.cancel()
+
+    let deadline = Date().addingTimeInterval(2)
+    while runner.capturedCancelCount() == 0, Date() < deadline {
+      try await Task.sleep(nanoseconds: 2_000_000)
+    }
+    XCTAssertEqual(runner.capturedCancelCount(), 1, "task cancellation never reached the child")
+    runner.cancelAll()  // unblocks the listing if the assertion above failed
+    await assertThrowsErrorAsync(try await listing.value) { _ in }
+  }
+
   func testAgentUsageUsesStableJSONCommandAndDecodesBudget() async throws {
     let body = """
       {

@@ -77,8 +77,12 @@ final class TerminationCoordinator {
       // makes the whole quit bounded rather than only the chat side of it.
       let outcome = await Self.raceWithDeadline(seconds: self.deadline) {
         async let runCancellation: Void = self.runs.cancelForTermination()
+        // Chat's discovery listings run on their own CLI client, so the
+        // runs-side `cancelAll()` above never reaches them.
+        async let listingCancellation: Void = self.chat.cancelDirectoryListingsForTermination()
         let outcome = await self.chat.disconnect(cancelRunningTurn: cancelRunningTurn)
         await runCancellation
+        await listingCancellation
         return outcome
       }
       self.lastOutcome = outcome

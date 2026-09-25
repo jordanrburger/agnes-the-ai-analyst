@@ -115,6 +115,9 @@ public final class ChatModel: ObservableObject {
   /// until the `.processExited` that follows so that record's disconnection
   /// notice names the real cause instead of just an exit status.
   private var transportFailureSummary: String?
+  /// In-flight Chat discovery listings (`agnes chat sessions`, `agnes agent
+  /// list`), so termination can cancel them and wait for their children.
+  var directoryListings: [UUID: Task<Void, Never>] = [:]
   private var sendTexts: [String: String] = [:]
 
   private enum Transition: Equatable {
@@ -654,6 +657,12 @@ public final class ChatModel: ObservableObject {
   }
 
   // MARK: - Record application
+
+  /// Test seam: moves the directory epoch the way a transition does, without
+  /// launching anything.
+  func bumpDirectoryEpochForTesting() {
+    directoryEpoch += 1
+  }
 
   /// Test seam for a deliberately stale generation.
   func applyForTesting(generation: Int, record: ChatRecord) {

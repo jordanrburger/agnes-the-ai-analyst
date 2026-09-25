@@ -14,13 +14,56 @@ extension ChatModel {
   /// `adopt()` (or the `FATAL`/`CLI_EXIT` paths) inserted locally survives a
   /// server listing that has not caught up to it yet.
   public func refreshConversations() async {
-    // Final review, finding 3: a listing refused mid-shutdown must never
-    // spawn `agnes chat sessions` — that child can outlive
-    // `TerminationCoordinator`'s `reply(true)`.
+    await trackDirectoryListing { await self.listConversations() }
+  }
+
+  /// Same epoch/merge rationale as `refreshConversations()`.
+  public func refreshAgents() async {
+    await trackDirectoryListing { await self.listAgentRows() }
+  }
+
+  /// Called by `TerminationCoordinator` after `beginTerminating()`: cancels
+  /// every in-flight listing (the CLI client turns that into a signal to the
+  /// child) and waits for each to return. `isTerminating` is already latched,
+  /// so nothing can register a new listing or retry an old one meanwhile.
+  /// Bounded by the child's own SIGINT-to-SIGKILL escalation
+  /// (`AgentRunShutdownEnvelope`) and, above that, by the coordinator's
+  /// deadline.
+  func cancelDirectoryListingsForTermination() async {
+    let listings = Array(directoryListings.values)
+    for listing in listings { listing.cancel() }
+    for listing in listings { await listing.value }
+  }
+
+  /// Runs one listing as a tracked task. Final review, finding 3: a listing
+  /// refused mid-shutdown must never spawn a child that can outlive
+  /// `TerminationCoordinator`'s `reply(true)`. The caller's own cancellation
+  /// (a view going away) is forwarded to the tracked task.
+  private func trackDirectoryListing(_ body: @escaping @MainActor () async -> Void) async {
     guard !isTerminating else { return }
+    let id = UUID()
+    let listing = Task { await body() }
+    directoryListings[id] = listing
+    await withTaskCancellationHandler {
+      await listing.value
+    } onCancel: {
+      listing.cancel()
+    }
+    directoryListings[id] = nil
+  }
+
+  /// True when a listing must stop: termination began or its task was
+  /// cancelled. Checked before every attempt, so the epoch retry can never
+  /// spawn a second child on the way out.
+  private var directoryListingMustStop: Bool {
+    isTerminating || Task.isCancelled
+  }
+
+  private func listConversations() async {
     guard case .success(let executable) = executableLocator() else { return }
     var attempt = 0
     while attempt < 2 {
+      guard !directoryListingMustStop else { return }
       let epoch = directoryEpoch
       do {
         let rows = try await cli.listChatSessions(executable: executable, limit: nil)
@@ -32,6 +75,8 @@ extension ChatModel {
         conversationsError = nil
         return
       } catch {
+        // A listing cancelled on the way out is not an error to show.
+        guard !directoryListingMustStop else { return }
         if epoch != directoryEpoch, attempt == 0 {
           attempt += 1
           continue
@@ -43,13 +88,11 @@ extension ChatModel {
     }
   }
 
-  /// Same epoch/merge rationale as `refreshConversations()`.
-  public func refreshAgents() async {
-    // Same guard as `refreshConversations()` above, same reason.
-    guard !isTerminating else { return }
+  private func listAgentRows() async {
     guard case .success(let executable) = executableLocator() else { return }
     var attempt = 0
     while attempt < 2 {
+      guard !directoryListingMustStop else { return }
       let epoch = directoryEpoch
       do {
         let rows = try await cli.listAgents(executable: executable)
@@ -61,6 +104,7 @@ extension ChatModel {
         agentsError = nil
         return
       } catch {
+        guard !directoryListingMustStop else { return }
         if epoch != directoryEpoch, attempt == 0 {
           attempt += 1
           continue

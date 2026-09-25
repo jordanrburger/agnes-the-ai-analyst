@@ -199,6 +199,32 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
   var listChatSessionsCallCount: Int { lock.withLock { _listChatSessionsCallCount } }
 
+  private var _hangListingsUntilCancelled = false
+  private var _listingsInFlight = 0
+  private var _listingsCancelled = 0
+
+  /// Makes every `listChatSessions`/`listAgents` call hang until its task is
+  /// cancelled — the stand-in for an `agnes chat sessions` / `agnes agent
+  /// list` child that never finishes on its own.
+  var hangListingsUntilCancelled: Bool {
+    get { lock.withLock { _hangListingsUntilCancelled } }
+    set { lock.withLock { _hangListingsUntilCancelled = newValue } }
+  }
+  var listingsInFlight: Int { lock.withLock { _listingsInFlight } }
+  var listingsCancelled: Int { lock.withLock { _listingsCancelled } }
+
+  private func hangIfArmed() async throws {
+    guard hangListingsUntilCancelled else { return }
+    lock.withLock { _listingsInFlight += 1 }
+    defer { lock.withLock { _listingsInFlight -= 1 } }
+    do {
+      try await Task.sleep(nanoseconds: 60_000_000_000)
+    } catch {
+      lock.withLock { _listingsCancelled += 1 }
+      throw error
+    }
+  }
+
   /// Arms the *next* `listChatSessions` call to suspend, after it has
   /// already snapshotted `sessions`/`sessionsError`, until
   /// `resumeListChatSessions()` releases it — lets a test cross an in-flight
@@ -238,11 +264,13 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
         lock.withLock { _sessionsContinuation = continuation }
       }
     }
+    try await hangIfArmed()
     if let error { throw error }
     return snapshot
   }
 
   func listAgents(executable: URL) async throws -> [AgentRow] {
+    try await hangIfArmed()
     if let agentsError { throw agentsError }
     return agents
   }
