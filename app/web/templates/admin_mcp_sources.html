@@ -21,6 +21,13 @@
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/icon_btn.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/catalog_card.css') }}">
+<!-- The catalog's category filter is the same .fbar toolbar /library and
+     /chats use (search, a Filter button opening a popover of checkboxes,
+     removable chips) — not a bespoke left rail. A page-local rail would have
+     been a THIRD vertical rail next to the admin nav and its own Content
+     sub-nav, and it would have made this page's filtering behave differently
+     from every other page that filters a list (design review). -->
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <style>
   .mcp-toolbar {
     display: flex; justify-content: flex-end; align-items: center;
@@ -146,31 +153,24 @@
   .mcp-empty .big { font-size: 15px; color: var(--ds-text-primary); margin-bottom: 6px; font-weight: 500; }
 
   /* ── Catalog ──────────────────────────────────────────────────────── */
-  /* A horizontal pill row of categories doesn't scale: with 11 categories it
-     already wraps to two ragged lines on a wide desktop, has no counts (a
-     click is a guess, not a preview), and sorts alphabetically instead of by
-     what's actually useful. A left-hand rail scales to any number of
-     categories without wrapping, shows a count per category, and reuses the
-     same visual language as a faceted-search sidebar users already know
-     (UX audit — replaces the old `.mcp-cat-chips` pill row). */
-  .mcp-result-line { font-size: 12px; color: var(--ds-text-muted); margin: 10px 0 14px; }
+  /* Search + a "Filter" button opening a popover of category checkboxes +
+     removable chips — the shared `.fbar` toolbar (filter_toolbar.css/js)
+     /library and /chats already use, driven here by FilterToolbar.init()
+     below. Replaces both the original pill row (wrapped to two lines with
+     11 categories, no counts, alphabetical) and a left-hand rail tried next
+     (admin pages already have two vertical rails — the admin nav and its
+     Content sub-nav — and a page-local third one filtered differently from
+     every other list page besides). */
+  /* `.fbar--ranked` zeroes the bar's own margin on purpose — on /library and
+     /chats the surrounding page wrapper supplies the gap instead. This page
+     has no such wrapper, so the toolbar row and whatever follows it (the
+     chips row, or the result count when no chips are showing) rendered
+     flush against each other with no visible gap at all. Scoped to this
+     page rather than touching the shared rule, which is correct as-is for
+     the pages that already rely on it. */
+  .mcp-sources-page .fbar--ranked { margin-bottom: 14px; }
 
-  .mcp-catalog-layout { display: flex; gap: 22px; align-items: flex-start; }
-  .mcp-cat-rail {
-    width: 208px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2px;
-    position: sticky; top: 12px;
-  }
-  .mcp-cat-btn {
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    border: none; background: transparent; text-align: left; width: 100%;
-    padding: 8px 10px; border-radius: 7px; font-size: 13px;
-    color: var(--ds-text-secondary); cursor: pointer;
-  }
-  .mcp-cat-btn:hover { background: var(--ds-surface-dim); }
-  .mcp-cat-btn.is-active { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); font-weight: 700; }
-  .mcp-cat-btn .n { font-size: 11px; color: var(--ds-text-muted); font-weight: 600; }
-  .mcp-cat-btn.is-active .n { color: inherit; }
-  .mcp-catalog-main { flex: 1; min-width: 0; }
+  .mcp-result-line { font-size: 12px; color: var(--ds-text-muted); margin: 10px 0 14px; }
 
   .mcp-catalog-grid {
     display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -304,18 +304,36 @@
     </div>
   </div>
 
-  <input id="mcp-catalog-search" type="search" class="mcp-search" style="width:100%; max-width:480px;" placeholder="Search the catalog…" aria-label="Search the catalog" autocomplete="off">
-  <p id="mcp-result-line" class="mcp-result-line"></p>
-
-  <div class="mcp-catalog-layout">
-    <nav id="mcp-cat-rail" class="mcp-cat-rail" aria-label="Filter by category"></nav>
-    <div class="mcp-catalog-main">
-      <div id="mcp-catalog-grid" class="mcp-catalog-grid"></div>
-      <div id="mcp-catalog-loading" class="mcp-loading">Loading catalog…</div>
-      <div id="mcp-catalog-empty" class="mcp-empty" style="display:none;">
-        <div class="big">No catalog entries match "<span id="mcp-catalog-empty-term"></span>"</div>
+  <div class="fbar fbar--ranked" role="group" aria-label="Search and filter the MCP catalog">
+    <div class="fbar__search" role="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg>
+      <input type="search" id="mcp-catalog-search" placeholder="Search the catalog…" autocomplete="off" aria-label="Search the catalog">
+    </div>
+    <div class="fbar-filter">
+      <button type="button" class="fbar-filter__btn" id="mcp-filter-btn" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
+        Filter
+        <span class="fbar-filter__n" hidden>0</span>
+      </button>
+      <div class="fbar-menu fbar-menu--cats" id="mcp-filter-menu" role="menu" aria-label="Filter by category" hidden>
+        <p class="fbar-menu__title">Category</p>
+        <div id="mcp-filter-options"></div>
+        <div class="fbar-menu__foot">
+          <button type="button" data-fbar-clear>Clear</button>
+          <button type="button" data-fbar-done>Done</button>
+        </div>
       </div>
     </div>
+  </div>
+  <div class="fbar-chips" id="mcp-chips" hidden></div>
+  <p id="mcp-result-line" class="mcp-result-line"></p>
+
+  <div id="mcp-catalog-grid" class="mcp-catalog-grid"></div>
+  <div id="mcp-catalog-loading" class="mcp-loading">Loading catalog…</div>
+  <div id="mcp-catalog-empty" class="mcp-empty" hidden>
+    <div class="big">Nothing matches these filters</div>
+    <div>Try a shorter search term, or take a filter off above.</div>
+    <button type="button" class="cc-btn" data-fbar-reset style="margin-top:10px;">Clear search and filters</button>
   </div>
 </div>
 
@@ -349,6 +367,7 @@
 <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+<script src="{{ static_url('js/filter_toolbar.js') }}"></script>
 <script>
 const SOURCES_API = "/api/admin/mcp-sources";
 const CATALOG_API = "/api/admin/mcp-catalog";
@@ -653,72 +672,43 @@ async function loadSources() {
 
 /* ── Catalog ──────────────────────────────────────────────────────────── */
 let allCatalog = [];
-let catalogSearch = "";
-let catalogCategory = "All";
+// FilterToolbar (filter_toolbar.css/js) is the same search+Filter-menu+chips
+// engine /library and /chats already run — reused rather than reinvented, so
+// this page filters the way every other list page does (design review,
+// following the earlier UX audit of this page). It owns matching, the count
+// text, the chips row and the no-results panel; this page only has to keep
+// each card's `data-search`/`data-category` attributes current and tell the
+// engine to re-scan after a reload.
+let catalogToolbar = null;
+let catalogMenuBuilt = false;
 
 const AUTH_LABEL = { none: "No auth needed", bearer: "API token", oauth: "OAuth" };
 
-function renderCategoryRail() {
-  // Counted and ranked by popularity, not alphabetically — a count tells an
-  // admin what a category is worth clicking before they click it, and the
-  // most useful categories surface first instead of "CRM & Sales" winning by
-  // spelling (UX audit — replaces the old pill-row chips).
+// Built once — the category SET is stable across reloads (only each entry's
+// connected state changes), so rebuilding it on every loadCatalog() would
+// just re-wire the same checkboxes for no reason.
+function buildCategoryMenu() {
   const counts = {};
   allCatalog.forEach(e => { counts[e.category] = (counts[e.category] || 0) + 1; });
   const catNames = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
-  const cats = [{ name: "All", count: allCatalog.length }, ...catNames.map(name => ({ name, count: counts[name] }))];
-
-  const host = document.getElementById("mcp-cat-rail");
-  host.innerHTML = cats.map(c => `
-    <button type="button" class="mcp-cat-btn ${c.name === catalogCategory ? "is-active" : ""}" data-cat="${esc(c.name)}">
-      <span>${esc(c.name)}</span><span class="n">${c.count}</span>
-    </button>`).join("");
-  host.querySelectorAll("[data-cat]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      catalogCategory = btn.dataset.cat;
-      renderCategoryRail();
-      renderCatalog();
-    });
-  });
+  document.getElementById("mcp-filter-options").innerHTML = catNames.map(name => `
+    <label class="fbar-menu__opt">
+      <input type="checkbox" data-facet="category" value="${esc(name)}">
+      <span class="fbar-menu__opt-text">${esc(name)}</span>
+      <span class="fbar-menu__opt-n">${counts[name]}</span>
+    </label>`).join("");
 }
 
-function renderCatalog() {
-  document.getElementById("mcp-catalog-loading").style.display = "none";
+function renderCatalogGrid() {
   const grid = document.getElementById("mcp-catalog-grid");
-  const empty = document.getElementById("mcp-catalog-empty");
-  const resultLine = document.getElementById("mcp-result-line");
-  const term = catalogSearch.trim().toLowerCase();
-
-  const filtered = allCatalog.filter(e => {
-    if (catalogCategory !== "All" && e.category !== catalogCategory) return false;
-    if (!term) return true;
-    return (e.name || "").toLowerCase().includes(term)
-        || (e.description || "").toLowerCase().includes(term)
-        || (e.category || "").toLowerCase().includes(term);
-  });
-
-  // Makes an active filter visible — without it, a narrowed view and "this
-  // is everything" render identically (UX audit).
-  resultLine.textContent = allCatalog.length
-    ? `Showing ${filtered.length} of ${allCatalog.length}${catalogCategory === "All" ? "" : ` in ${catalogCategory}`}`
-    : "";
-
-  if (!filtered.length) {
-    grid.innerHTML = "";
-    document.getElementById("mcp-catalog-empty-term").textContent = catalogSearch || catalogCategory;
-    empty.style.display = "block";
-    return;
-  }
-  empty.style.display = "none";
-
-  grid.innerHTML = filtered.map(e => {
+  grid.innerHTML = allCatalog.map(e => {
     const action = e.connected
       ? `<a class="cc-btn cc-btn--instack" href="/admin/mcp-sources/${encodeURIComponent(e.connected_source_id)}">
            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> Connected
          </a>`
       : `<button type="button" class="cc-btn cc-btn--primary" data-connect-slug="${esc(e.slug)}">Connect</button>`;
     return `
-      <article class="cc-card" data-search="${esc((e.name + " " + e.description).toLowerCase())}">
+      <article class="cc-card" data-search="${esc((e.name + " " + e.description).toLowerCase())}" data-category="${esc(e.category)}">
         <div class="cc-head">
           ${iconSlotHtml("mcp-icon-slot--card", e.slug, e.name)}
           <div class="cc-titlewrap">
@@ -740,11 +730,6 @@ function renderCatalog() {
   hydrateIconSlots(grid);
 }
 
-document.getElementById("mcp-catalog-search").addEventListener("input", (e) => {
-  catalogSearch = e.target.value;
-  renderCatalog();
-});
-
 document.getElementById("mcp-catalog-grid").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-connect-slug]");
   if (!btn) return;
@@ -753,7 +738,8 @@ document.getElementById("mcp-catalog-grid").addEventListener("click", (e) => {
 });
 
 async function loadCatalog() {
-  document.getElementById("mcp-catalog-loading").style.display = "block";
+  const loading = document.getElementById("mcp-catalog-loading");
+  loading.style.display = "block";
   try {
     const r = await fetch(CATALOG_API, { credentials: "include" });
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -762,10 +748,26 @@ async function loadCatalog() {
     document.getElementById("mcp-catalog-search").placeholder = allCatalog.length
       ? `Search ${allCatalog.length} MCP servers…`
       : "Search the catalog…";
-    renderCategoryRail();
-    renderCatalog();
+
+    renderCatalogGrid();
+    loading.style.display = "none";
+
+    if (!catalogMenuBuilt) {
+      buildCategoryMenu();
+      catalogMenuBuilt = true;
+      catalogToolbar = FilterToolbar.init({
+        rows: "#mcp-catalog-grid .cc-card",
+        search: { el: "#mcp-catalog-search", attr: "data-search" },
+        facets: [{ key: "category", attr: "data-category", label: "Category" }],
+        filterBtn: "#mcp-filter-btn", menu: "#mcp-filter-menu", chips: "#mcp-chips",
+        count: { el: "#mcp-result-line", noun: "server" },
+        noResults: "#mcp-catalog-empty",
+      });
+    } else {
+      catalogToolbar.refresh();
+    }
   } catch (e) {
-    document.getElementById("mcp-catalog-loading").textContent = "Failed to load catalog: " + e.message;
+    loading.textContent = "Failed to load catalog: " + e.message;
     toast("Failed to load the catalog: " + e.message, "error");
   }
 }
@@ -959,7 +961,27 @@ async function runConnect() {
     }
 
     if (connectEntry.auth_type === "oauth") {
-      await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/oauth/register`, {});
+      // A distinct try/catch from the outer one: by this point the SOURCE
+      // itself already exists (the create step above succeeded), so a
+      // failure here is not "nothing happened, try again" — the row is
+      // already in Connected sources with a Needs-auth status, whether or
+      // not this modal is ever reopened. Saying so, instead of showing the
+      // raw backend error under the same Cancel/Connect pair as an
+      // unstarted attempt, is what the previous copy got wrong (design
+      // review: a Cancel here silently left an unexplained row behind).
+      try {
+        await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/oauth/register`, {});
+      } catch (e) {
+        showConnectError(
+          `${connectEntry.name} is already registered on the instance (see Connected sources), but its OAuth client could not be created: ${e.message}. ` +
+          `Press Connect to retry, or close this and finish from ${connectEntry.name}'s Detail page — it has the same Register OAuth client action, plus a manual-entry fallback.`
+        );
+        setActions(`
+          <button type="button" class="btn btn-secondary" data-close-modal="connect-modal">Close</button>
+          <button type="button" class="btn btn-primary" data-connect-action="submit">Connect</button>
+        `);
+        return;
+      }
       renderOauthDonePhase();
       return;
     }
