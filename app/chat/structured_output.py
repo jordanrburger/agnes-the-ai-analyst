@@ -9,11 +9,14 @@ post-validation, NOT constrained decoding. There is no
 :func:`schema_directive` is appended to the plain-text prompt as an
 instruction, and the model is free to ignore it. :func:`validate` is the
 only enforcement: it runs AFTER the turn completes, parses the collected
-`answer` as JSON (tolerating a fenced ```json block, since agents commonly
-wrap structured output that way even when told not to), and checks it
-against the JSON Schema. A future version with real constrained decoding
-(grammar-based sampling at the provider/runtime level) would let
-:func:`validate` degrade to a pure sanity check instead of the sole gate.
+`answer` as JSON, and checks it against the JSON Schema. It tolerates a fenced
+```json block (agents commonly wrap structured output that way even when told
+not to) and prose before the JSON: the answer of a tool-using turn is ALL the
+text the turn produced, so the sentence a model writes before its first tool
+call arrives glued to the JSON it ends with. A future version with real
+constrained decoding (grammar-based sampling at the provider/runtime level)
+would let :func:`validate` degrade to a pure sanity check instead of the sole
+gate.
 
 Callers (`app/api/agent_runtime.py`'s `/responses`, `app/worker/kinds.py`'s
 `_run_agent_response`) are responsible for: appending
@@ -23,6 +26,7 @@ Callers (`app/api/agent_runtime.py`'s `/responses`, `app/worker/kinds.py`'s
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import re
@@ -32,23 +36,35 @@ import jsonschema
 
 from app.chat.sources import strip_block, strip_next_actions_block
 
-#: Matches a fenced code block anywhere in the text (```json ... ``` or
-#: plain ``` ... ```) — greedy-minimal so the FIRST fenced block wins, which
-#: is what a single-JSON-value answer wrapped once in a fence looks like.
-_FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)```", re.DOTALL | re.IGNORECASE)
+#: The marker that opens and closes a fenced code block.
+_FENCE = "```"
 
 
-def _strip_fence(text: str) -> str:
-    """Best-effort extraction of the JSON payload from ``text``: if a fenced
-    code block is present anywhere, use its contents; otherwise use the
-    whole (stripped) text as-is. Agents commonly wrap JSON answers in a
-    ```json fence even when instructed to emit raw JSON only — this keeps
-    that common case parseable instead of always failing validation on it.
+def _fenced_bodies(text: str) -> list[str]:
+    """The body of every complete fenced code block in ``text``, in order, with
+    the ``json`` info string and the surrounding whitespace removed. An
+    unterminated fence is not a block.
+
+    Agents commonly wrap a JSON answer in a ```json fence even when instructed
+    to emit raw JSON only; this keeps that common case parseable. Scans with
+    ``str.find`` rather than a non-greedy regex — the repo's rule for scans over
+    model output (``app/chat/sources.py``): a lazy ``(.*?)`` rescans to the end
+    of the string for every opening fence that never closes.
     """
-    match = _FENCE_RE.search(text or "")
-    if match:
-        return match.group(1).strip()
-    return (text or "").strip()
+    bodies: list[str] = []
+    position = 0
+    while True:
+        start = text.find(_FENCE, position)
+        if start == -1:
+            return bodies
+        end = text.find(_FENCE, start + len(_FENCE))
+        if end == -1:
+            return bodies
+        body = text[start + len(_FENCE) : end]
+        if body[:4].lower() == "json":
+            body = body[4:]
+        bodies.append(body.strip())
+        position = end + len(_FENCE)
 
 
 #: An answer nested deeper than this is refused. Real structured answers are a
@@ -77,25 +93,97 @@ def _too_deep(value: Any) -> bool:
     return False
 
 
+def _refuse(constant: str) -> Any:
+    raise ValueError(f"the constant {constant} is not valid JSON")
+
+
+def _finite(number: str) -> float:
+    # `1e999` is spelled like a number but overflows to infinity — the same
+    # unstorable value by another route.
+    value = float(number)
+    if not math.isfinite(value):
+        raise ValueError(f"the number {number} does not fit a JSON number")
+    return value
+
+
 def _loads(text: str) -> Any:
     """``json.loads`` that refuses ``NaN`` / ``Infinity`` / ``-Infinity`` and numbers
     that overflow to them (``1e999``). Python
     accepts them, but they are not JSON: a parsed value carrying one cannot be
     stored in a JSON column (Postgres rejects it), so an answer that contains one
     is not valid JSON as far as anything downstream is concerned."""
-
-    def _refuse(constant: str) -> Any:
-        raise ValueError(f"the constant {constant} is not valid JSON")
-
-    def _finite(number: str) -> float:
-        # `1e999` is spelled like a number but overflows to infinity — the same
-        # unstorable value by another route.
-        value = float(number)
-        if not math.isfinite(value):
-            raise ValueError(f"the number {number} does not fit a JSON number")
-        return value
-
     return json.loads(text, parse_constant=_refuse, parse_float=_finite)
+
+
+#: A line that opens a JSON object or array (indented or not): where
+#: :func:`_trailing_json` starts looking for a value that runs to the answer's end.
+_JSON_LINE_START_RE = re.compile(r"^[ \t]*[\[{]", re.MULTILINE)
+
+#: How many such lines :func:`_trailing_json` tries. A failed attempt costs a parse
+#: of at most the value it opened, so this bounds the work an answer full of
+#: brace-led lines can cause; the JSON a turn was asked for opens near the end of
+#: its prose, not after dozens of decoys.
+_MAX_TRAILING_JSON_STARTS = 64
+
+
+def _trailing_json(text: str) -> Any:
+    """The JSON value that ends ``text``, however much prose comes before it.
+
+    The answer of a tool-using turn is ALL the text the turn produced, not only its
+    last message: the sentence a model writes before its first tool call ("I'll start
+    by checking...") is part of it, glued to the JSON the turn ends with. The whole
+    then is not JSON and a strict parse rejects a correct, paid-for answer for it.
+
+    So look where a person would put the value: opening a line, and running to the end
+    of the answer — or to the fence it sat in. The leftmost such value wins, which is the
+    outermost, so a nested object that happens to open its own line is never mistaken
+    for the answer. Prose AFTER the value is not tolerated here (a fenced value is, see
+    :func:`_parse_answer`); nor is a value that starts mid-line ("The result is {...}").
+
+    Raises ``ValueError`` when there is none.
+    """
+    decoder = json.JSONDecoder(parse_constant=_refuse, parse_float=_finite)
+    for opener in itertools.islice(_JSON_LINE_START_RE.finditer(text), _MAX_TRAILING_JSON_STARTS):
+        try:
+            value, end = decoder.raw_decode(text, opener.end() - 1)
+        except (ValueError, RecursionError):
+            continue
+        if text[end:].strip() in ("", _FENCE):
+            return value
+    raise ValueError("no JSON value ends the answer")
+
+
+def _parse_answer(answer: str) -> Any:
+    """The JSON value ``answer`` carries. Raises ``ValueError`` (or ``RecursionError``)
+    when it carries none. The first of these that parses wins:
+
+    1. The whole answer. A valid, unfenced JSON answer whose own string content holds
+       an embedded ``` snippet (a schema field holding example code, say) must parse
+       as-is, not be mangled into the text between the embedded fences.
+    2. The JSON value that ends the answer (:func:`_trailing_json`) — the normal shape
+       of a tool-using turn, prose then JSON.
+    3. A fenced block, the LAST one that parses: a fenced value with prose after it, or
+       on one line, or after an earlier fenced example the prose quoted.
+
+    The error raised is the whole-answer parse's, or — when the answer holds fenced
+    blocks — the first block's, so a caller sees what was wrong with the JSON it most
+    plausibly meant.
+    """
+    text = answer.strip()
+    try:
+        return _loads(text)
+    except (ValueError, RecursionError) as exc:
+        error: Exception = exc
+    try:
+        return _trailing_json(text)
+    except ValueError:
+        pass
+    for body in reversed(_fenced_bodies(text)):
+        try:
+            return _loads(body)
+        except (ValueError, RecursionError) as exc:
+            error = exc
+    raise error
 
 
 def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, Optional[str]]:
@@ -106,26 +194,19 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     there is nothing to enforce, so the caller's normal (unvalidated) answer
     handling applies unchanged.
 
-    For ``{"type": "json_schema", ...}``: parses ``answer`` as JSON
-    (tolerating a fenced ```json block, see :func:`_strip_fence`) and
-    validates the result against ``response_format["schema"]`` via
-    ``jsonschema``. Returns ``(True, parsed_object, None)`` on success,
-    ``(False, None, error_message)`` on either a JSON parse failure or a
-    schema violation.
+    For ``{"type": "json_schema", ...}``: finds the JSON ``answer`` carries — the
+    whole answer, or the value that ends it after any prose, or a fenced block; see
+    :func:`_parse_answer` — and validates the result against
+    ``response_format["schema"]`` via ``jsonschema``. Returns
+    ``(True, parsed_object, None)`` on success, ``(False, None, error_message)`` on
+    either a JSON parse failure or a schema violation.
 
-    The raw (un-stripped) answer is tried first, and ``_strip_fence`` is only
-    used as a fallback when that fails. Otherwise a valid, unfenced JSON
-    answer whose string content happens to contain an embedded ``` fenced
-    snippet (e.g. a schema field holding example code) would have
-    ``_strip_fence`` mangle it into the substring between the embedded
-    fences instead of parsing the whole answer as-is.
-
-    The two wire-format trailers come off FIRST, before either attempt. The
+    The two wire-format trailers come off FIRST, before any attempt. The
     sandbox system prompt asks every reply to end with a ``next_actions``
     fence (and the workspace prompt asks for ``sources``); those exist for
     the chat UI, and a caller who asked for JSON did not ask for them. Left
     on, they are worse than noise here: the raw parse fails on the trailing
-    fence, and ``_strip_fence`` then returns the TRAILER's body rather than
+    fence, and the fence fallback then returns the TRAILER's body rather than
     the JSON, so a perfectly good structured answer is reported as "not
     valid JSON". The prompt also tells the model to skip the trailer for a
     machine-readable reply — this is the half that does not depend on the
@@ -138,13 +219,9 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     answer = strip_next_actions_block(strip_block(answer or ""))
 
     try:
-        parsed = _loads((answer or "").strip())
-    except (ValueError, RecursionError):
-        candidate = _strip_fence(answer)
-        try:
-            parsed = _loads(candidate)
-        except (ValueError, RecursionError) as exc:
-            return False, None, f"answer is not valid JSON: {exc}"
+        parsed = _parse_answer(answer)
+    except (ValueError, RecursionError) as exc:
+        return False, None, f"answer is not valid JSON: {exc}"
 
     if _too_deep(parsed):
         return False, None, f"answer is not valid JSON: nested deeper than {_MAX_ANSWER_DEPTH} levels"
@@ -288,14 +365,30 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
     return None
 
 
-def schema_directive(response_format: dict) -> str:
+def schema_directive(response_format: dict, *, keep_prose: bool = False) -> str:
     """Build the prompt-steering directive appended to the caller's input
     when ``response_format`` is a ``json_schema`` request — see the module
-    docstring's V2 note for why this is steering, not enforcement."""
-    schema = response_format.get("schema") or {}
+    docstring's V2 note for why this is steering, not enforcement.
+
+    By default the JSON is the whole response: a caller that asked for structured
+    output is a program. ``keep_prose`` is for a run whose conversation a person reads
+    afterwards (an unattended, scheduled one): the answer stays what the agent would
+    have written anyway, and the JSON — the machine-readable outcome — closes it in a
+    fenced block. :func:`validate` accepts either shape."""
+    schema = json.dumps(response_format.get("schema") or {}, indent=2)
+    if keep_prose:
+        return (
+            "Write your answer as you normally would; a person reads it. Then end it with "
+            "ONE JSON value that matches the JSON Schema below, in a ```json fenced block, "
+            "as the very last thing you write — no other code fence and no text after it. "
+            "That block alone is recorded as this run's machine-readable outcome, so it must "
+            "be valid, schema-conforming JSON on its own and must not depend on the text "
+            "above it. The block is required, whatever the instructions above say about "
+            "formatting.\n\nJSON Schema:\n" + schema
+        )
     return (
         "Respond ONLY with a single JSON value that matches the JSON Schema below. "
         "Do not include any explanation, markdown code fences, or any text before or "
         "after the JSON — the entire response must be valid, schema-conforming JSON "
-        "on its own.\n\nJSON Schema:\n" + json.dumps(schema, indent=2)
+        "on its own.\n\nJSON Schema:\n" + schema
     )

@@ -415,10 +415,15 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
         # is transport, not authorship. Inside the `try` so a malformed stored
         # schema is recorded as `failed_enqueue` like any other dispatch error
         # rather than escaping after the tick has already been claimed.
+        # `keep_prose`, unlike the direct path: nobody consumes this answer as a
+        # program does -- a person reads the conversation later, and asked for
+        # JSON alone it reads as a wall of markdown escaped inside a JSON string.
+        # The answer stays an answer; the JSON outcome closes it (`validate` takes
+        # the value that ends the answer, whatever the turn wrote before it).
         response_format = row.get("response_format")
         prompt = row["prompt"]
         if response_format is not None:
-            prompt = f"{prompt}\n\n{schema_directive(response_format)}"
+            prompt = f"{prompt}\n\n{schema_directive(response_format, keep_prose=True)}"
         job = jobs_repo().enqueue(
             _JOB_KIND,
             {

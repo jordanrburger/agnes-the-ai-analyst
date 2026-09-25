@@ -101,6 +101,178 @@ def test_schema_directive_mentions_json_and_embeds_schema():
     assert "age" in directive
 
 
+def test_schema_directive_defaults_to_the_json_being_the_whole_response():
+    directive = schema_directive(_RESPONSE_FORMAT)
+    assert "Respond ONLY" in directive
+    assert "```json" not in directive
+
+
+def test_schema_directive_keep_prose_asks_for_the_json_last_in_a_fence():
+    """A scheduled run's conversation is read by a person afterwards: the answer
+    stays an answer and the JSON closes it. Asked for JSON alone, the same chat
+    reads as a wall of markdown escaped inside a JSON string."""
+    directive = schema_directive(_RESPONSE_FORMAT, keep_prose=True)
+    assert "Respond ONLY" not in directive
+    assert "```json" in directive
+    assert "very last thing" in directive
+    assert '"age"' in directive  # the schema rides along
+
+
+# ---------------------------------------------------------------------------
+# prose before the JSON
+#
+# The answer of a tool-using turn is ALL the text the turn produced, so the
+# sentence a model writes before its first tool call arrives glued to the JSON it
+# ends with. A strict parse rejected two paid runs of a scheduled briefing on the
+# first day it was set up, for one such sentence each.
+# ---------------------------------------------------------------------------
+
+_PERSON = {"name": "Ada", "age": 30}
+
+
+def test_validate_takes_the_json_that_ends_an_answer_written_after_prose():
+    answer = 'I\'ll start by checking the previous run state.\n\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True and err is None
+    assert parsed == _PERSON
+
+
+def test_validate_takes_the_outermost_value_when_nested_objects_open_their_own_lines():
+    """Models write a long value with one item per line, so nested objects open
+    lines of their own. Only the outermost runs to the end of the answer from a
+    line start with nothing left over."""
+    schema = {"type": "object", "required": ["items"], "properties": {"items": {"type": "array"}}}
+    answer = 'Working on it.\n\n{"items": [\n{"id": 1},\n{"id": 2}\n]}'
+    ok, parsed, err = validate(answer, {"type": "json_schema", "schema": schema})
+    assert ok is True, err
+    assert parsed == {"items": [{"id": 1}, {"id": 2}]}
+
+
+def test_validate_takes_an_indented_value_after_prose():
+    ok, parsed, err = validate('Working.\n\n    {"name": "Ada", "age": 30}\n', _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_takes_the_last_json_value_when_the_answer_holds_two():
+    answer = 'Draft:\n{"name": "Draft", "age": 1}\nOn reflection:\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_takes_a_fenced_value_that_closes_an_answer():
+    answer = 'The briefing is above.\n\n```json\n{"name": "Ada", "age": 30}\n```'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_takes_a_fenced_value_with_prose_after_it():
+    answer = 'Here it is:\n```json\n{"name": "Ada", "age": 30}\n```\nHope this helps!'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_takes_the_last_fenced_value_not_an_earlier_example_the_prose_quoted():
+    answer = (
+        "Run this first:\n```bash\nls -la\n```\n"
+        'The config says:\n```json\n{"unrelated": true}\n```\n'
+        'Outcome:\n```json\n{"name": "Ada", "age": 30}\n```'
+    )
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_takes_a_fenced_value_whose_own_strings_hold_a_fence():
+    """The fence markers inside the value are string content, not the end of the
+    block. Parsing the value from where it opens gets that right; pairing up the
+    ``` markers would not."""
+    answer = 'Notes.\n```json\n{"name": "Ada", "age": 30, "code": "```py\\npass\\n```"}\n```'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == {**_PERSON, "code": "```py\npass\n```"}
+
+
+def test_validate_takes_a_fenced_value_on_one_line_after_prose():
+    answer = 'Done. ```json {"name": "Ada", "age": 30} ``` Bye.'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_survives_prose_json_and_the_trailers():
+    answer = (
+        'Checking.\n\n{"name": "Ada", "age": 30}\n\n```next_actions\n- Chart it\n```\n\n```sources\ntable: orders\n```'
+    )
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_survives_prose_a_fenced_value_and_the_trailer():
+    answer = 'A readable answer.\n\n```json\n{"name": "Ada", "age": 30}\n```\n\n```next_actions\n- Go on\n```'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_still_refuses_prose_after_an_unfenced_value():
+    """What the scan accepts is a value that ENDS the answer. Text after a bare
+    value means it was not the answer's last word."""
+    ok, parsed, err = validate('{"name": "Ada", "age": 30}\n\nHope this helps!', _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_still_refuses_a_value_that_starts_in_the_middle_of_a_sentence():
+    ok, parsed, err = validate('The result is {"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_still_checks_the_schema_of_a_value_found_after_prose():
+    ok, parsed, err = validate('Working.\n\n{"name": "Ada"}', _RESPONSE_FORMAT)  # missing "age"
+    assert ok is False and parsed is None
+    assert "does not match schema" in err
+
+
+@pytest.mark.parametrize("tail", ['{"n": NaN}', "[1, Infinity]", '{"n": 1e999}'])
+def test_validate_refuses_the_non_json_numbers_after_prose_too(tail):
+    ok, parsed, err = validate(f"Working.\n\n{tail}", {"type": "json_schema", "schema": {}})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+@pytest.mark.parametrize("depth", [101, 5000, 100_000])
+def test_validate_refuses_a_too_deeply_nested_value_after_prose(depth):
+    """The same limit as for a bare answer, and the scan for a value must not
+    crash on hostile nesting: the recursion error a deep value raises is a verdict."""
+    ok, parsed, err = validate("Working.\n\n" + "[" * depth + "]" * depth, {"type": "json_schema", "schema": {}})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_looks_at_a_bounded_number_of_brace_led_lines():
+    """Each line that opens a JSON value is parsed to see whether it runs to the
+    end. An answer with hundreds of them is not searched to the bottom: the bound
+    is what keeps hostile text from costing a parse per line."""
+    from app.chat.structured_output import _MAX_TRAILING_JSON_STARTS
+
+    person = '{"name": "Ada", "age": 30}'
+    within = "[1]\n" * (_MAX_TRAILING_JSON_STARTS - 1) + person
+    ok, parsed, err = validate(within, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+    beyond = "[1]\n" * _MAX_TRAILING_JSON_STARTS + person
+    ok, parsed, err = validate(beyond, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
 # ---------------------------------------------------------------------------
 # API wiring: POST /api/v1/agents/{slug}/responses
 # ---------------------------------------------------------------------------
@@ -514,6 +686,59 @@ def test_background_job_timed_out_answer_skips_schema_validation(env, monkeypatc
     assert finished["result"]["timed_out"] is True
     assert finished["result"]["answer"] == ""
     assert "parsed" not in finished["result"]
+
+
+def test_background_job_accepts_a_structured_answer_written_after_prose(env, monkeypatch):
+    """The failure a scheduled briefing hit on prod: the turn's answer is all of
+    its text, the model wrote a sentence before its first tool call, and the job
+    failed `schema_validation_failed` on a run whose JSON was correct. The answer
+    is served as written; `parsed` is the JSON that ends it."""
+    import asyncio
+
+    import app.chat.headless as headless
+
+    answer = 'I\'ll start by checking the previous run state.\n\n{"name": "Ada", "age": 30}'
+
+    async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
+        return {"chat_id": "chat-bg-prose", "answer": answer, "timed_out": False}
+
+    monkeypatch.setattr(headless, "run_one_shot", _fake_run_one_shot)
+
+    from app.worker.kinds import _run_agent_response
+
+    async def _drive():
+        from app.chat.manager import set_current_chat_manager
+        from src.repositories import jobs_repo
+
+        set_current_chat_manager(object())
+        try:
+            job = jobs_repo().enqueue(
+                "agent_response",
+                {
+                    "mode": "fresh",
+                    "owner_user_id": "owner1",
+                    "owner_email": "owner@test.com",
+                    "agent_id": env["agent_id"],
+                    "prompt": "give me a person",
+                    "response_format": _RESPONSE_FORMAT,
+                },
+            )
+            claimed = jobs_repo().claim_next(kinds=["agent_response"], worker_id="w1")
+            assert claimed["id"] == job["id"]
+            result = await asyncio.to_thread(_run_agent_response, claimed["payload_json"])
+            jobs_repo().complete(job["id"], "w1", claimed["lease_token"], result=result)
+            return job["id"]
+        finally:
+            set_current_chat_manager(None)
+
+    job_id = asyncio.run(_drive())
+
+    r = env["client"].get(f"/api/v1/jobs/{job_id}", headers=_auth(env["owner_token"]))
+    assert r.status_code == 200
+    finished = r.json()
+    assert finished["status"] == "completed"
+    assert finished["result"]["answer"] == answer
+    assert finished["result"]["parsed"] == {"name": "Ada", "age": 30}
 
 
 # ---------------------------------------------------------------------------
