@@ -1,0 +1,108 @@
+"""Per-chat upload visibility — repository, on Postgres (TEAG-212).
+
+PG-only table (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend
+discipline"), so this follows the PG-only shape (``test_semantic_health_
+mutes_pg.py``) rather than the cross-engine contract shape.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def repo(pg_engine):
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+    from src.repositories.chat_uploads_pg import ChatUploadsPgRepository
+
+    return ChatUploadsPgRepository(pg_engine)
+
+
+class TestScoping:
+    def test_upload_is_visible_only_in_its_owning_chat(self, repo):
+        repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="secret.pdf")
+
+        assert repo.visible_filenames("a@x.com", "chat-1") == {"secret.pdf"}
+        assert repo.visible_filenames("a@x.com", "chat-2") == set()
+
+    def test_another_users_upload_never_leaks(self, repo):
+        repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
+        repo.record_upload(owner_email="b@x.com", chat_id="chat-1", filename="f.csv")
+
+        # Same chat id, different owners — each user's own filter only ever
+        # sees their own row.
+        assert repo.visible_filenames("a@x.com", "chat-1") == {"f.csv"}
+        assert repo.visible_filenames("b@x.com", "chat-1") == {"f.csv"}
+
+    def test_reupload_resets_visibility_to_the_new_chat(self, repo):
+        row = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
+        repo.attach(owner_email="a@x.com", upload_id=row["id"], chat_id="chat-2")
+        assert repo.visible_filenames("a@x.com", "chat-2") == {"f.csv"}
+
+        repo.record_upload(owner_email="a@x.com", chat_id="chat-3", filename="f.csv")
+        assert repo.visible_filenames("a@x.com", "chat-2") == set()
+        assert repo.visible_filenames("a@x.com", "chat-3") == {"f.csv"}
+
+
+class TestAttach:
+    def test_attach_adds_visibility_without_a_new_row(self, repo):
+        row = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
+        updated = repo.attach(owner_email="a@x.com", upload_id=row["id"], chat_id="chat-2")
+
+        assert updated is not None
+        assert set(updated["visible_chat_ids"]) == {"chat-1", "chat-2"}
+        assert repo.visible_filenames("a@x.com", "chat-1") == {"f.csv"}
+        assert repo.visible_filenames("a@x.com", "chat-2") == {"f.csv"}
+        # Still exactly one row for this filename — no physical/file-row copy.
+        assert len(repo.list_for_user("a@x.com")) == 1
+
+    def test_attach_is_idempotent(self, repo):
+        row = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
+        repo.attach(owner_email="a@x.com", upload_id=row["id"], chat_id="chat-2")
+        again = repo.attach(owner_email="a@x.com", upload_id=row["id"], chat_id="chat-2")
+        assert set(again["visible_chat_ids"]) == {"chat-1", "chat-2"}
+
+    def test_attach_refuses_another_users_upload(self, repo):
+        row = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
+        result = repo.attach(owner_email="b@x.com", upload_id=row["id"], chat_id="chat-9")
+        assert result is None
+        # Nothing widened.
+        assert repo.visible_filenames("a@x.com", "chat-9") == set()
+
+    def test_attach_unknown_upload_id_returns_none(self, repo):
+        assert repo.attach(owner_email="a@x.com", upload_id="cup_doesnotexist", chat_id="chat-1") is None
+
+
+class TestListForUser:
+    def test_lists_only_the_caller_own_uploads(self, repo):
+        repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="one.csv")
+        repo.record_upload(owner_email="a@x.com", chat_id="chat-2", filename="two.csv")
+        repo.record_upload(owner_email="b@x.com", chat_id="chat-1", filename="other.csv")
+
+        names = {r["filename"] for r in repo.list_for_user("a@x.com")}
+        assert names == {"one.csv", "two.csv"}
+
+
+class TestBackfill:
+    def test_backfill_records_reconstructed_visibility(self, repo):
+        row = repo.backfill_visibility(owner_email="a@x.com", filename="legacy.csv", chat_ids=["chat-1", "chat-2"])
+        assert set(row["visible_chat_ids"]) == {"chat-1", "chat-2"}
+        assert repo.visible_filenames("a@x.com", "chat-1") == {"legacy.csv"}
+        assert repo.visible_filenames("a@x.com", "chat-2") == {"legacy.csv"}
+
+    def test_backfill_with_no_references_is_visible_nowhere_but_not_dropped(self, repo):
+        row = repo.backfill_visibility(owner_email="a@x.com", filename="orphan.csv", chat_ids=[])
+        assert row["visible_chat_ids"] == []
+        assert repo.visible_filenames("a@x.com", "chat-1") == set()
+        assert repo.get_by_filename("a@x.com", "orphan.csv") is not None
