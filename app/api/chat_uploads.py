@@ -679,10 +679,16 @@ def _require_own_chat_or_404(request: Request, user: dict, chat_id: str) -> None
     another user's chat, admin short-circuit aside. 404 rather than 403: this
     must not tell an unauthorized caller whether ``chat_id`` even exists,
     mirroring every other chat-ownership check in ``app/api/chat.py``.
+
+    Also refuses an archived chat (#2869, round 2): scoping a file to a chat
+    the sidebar no longer shows and no sandbox will spawn for is a file
+    stuck until the owner restores that chat first — not a leak, since it is
+    still only their own chat, but pointless to accept silently when saying
+    so costs nothing extra.
     """
     repo = request.app.state.chat_repo
     session = repo.get_session(chat_id)
-    if session is None or session.user_email != user["email"]:
+    if session is None or session.user_email != user["email"] or session.archived:
         raise HTTPException(status_code=404, detail="chat not found")
 
 

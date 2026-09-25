@@ -33,7 +33,7 @@ class _AnyChatOwnedByTestUser:
     upload mechanics, not that boundary."""
 
     def get_session(self, chat_id):
-        return SimpleNamespace(user_email=TEST_USER["email"])
+        return SimpleNamespace(user_email=TEST_USER["email"], archived=False)
 
 
 def _make_app(*, data_dir: Path) -> FastAPI:
@@ -319,7 +319,7 @@ def test_chat_id_must_be_the_callers_own_chat(data_dir: Path, monkeypatch) -> No
         def get_session(self, chat_id):
             from types import SimpleNamespace
 
-            return SimpleNamespace(user_email="someone-else@test.com")
+            return SimpleNamespace(user_email="someone-else@test.com", archived=False)
 
     app = FastAPI()
     app.include_router(chat_uploads_router)
@@ -330,6 +330,34 @@ def test_chat_id_must_be_the_callers_own_chat(data_dir: Path, monkeypatch) -> No
     resp = client.post(
         "/api/chat/uploads",
         data={"kind": "data", "chat_id": "not-mine"},
+        files={"file": ("data.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+    assert resp.status_code == 404, resp.text
+
+
+def test_chat_id_must_not_be_an_archived_chat(data_dir: Path) -> None:
+    """Scoping a file to an archived chat is not a leak (still the caller's
+    own chat) but is pointless — no sandbox spawns for it and the sidebar no
+    longer shows it — until the owner restores it first (#2869, round 2)."""
+    os.environ["DATA_DIR"] = str(data_dir)
+    from app.api.chat_uploads import require_chat_access
+    from app.api.chat_uploads import router as chat_uploads_router
+
+    class _ArchivedChat:
+        def get_session(self, chat_id):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(user_email=TEST_USER["email"], archived=True)
+
+    app = FastAPI()
+    app.include_router(chat_uploads_router)
+    app.state.chat_repo = _ArchivedChat()
+    app.dependency_overrides[require_chat_access] = lambda: TEST_USER
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "archived-chat"},
         files={"file": ("data.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
     )
     assert resp.status_code == 404, resp.text

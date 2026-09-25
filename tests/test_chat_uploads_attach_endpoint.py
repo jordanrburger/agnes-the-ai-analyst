@@ -80,7 +80,7 @@ class _FakeChatRepo:
         owner = self._sessions.get(chat_id)
         if owner is None:
             return None
-        return SimpleNamespace(user_email=owner)
+        return SimpleNamespace(user_email=owner, archived=False)
 
 
 def _make_app(*, data_dir: Path, repo: _FakeChatUploadsRepo, sessions: dict[str, str], user=None):
