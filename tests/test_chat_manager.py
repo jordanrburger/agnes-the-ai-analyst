@@ -1572,9 +1572,9 @@ def test_assistant_message_after_notice_skips_persist_but_still_drains_usage(man
     from the provider-level suppression in 8f816c80b) — this frame must not
     add a second persisted row next to the ``human_input_timeout`` notice,
     but its usage draining/recording must still run exactly as it would for
-    any other ``assistant_message`` (Devin review: suppressing the frame at
-    the provider silently dropped the turn's real spend, and left it to be
-    misattributed to whatever the user's next turn drains)."""
+    any other ``assistant_message`` — suppressing the frame at the provider
+    silently dropped the turn's real spend, and left it to be misattributed
+    to whatever the user's next turn drains."""
 
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
@@ -1626,6 +1626,59 @@ def test_assistant_message_after_notice_skips_persist_but_still_drains_usage(man
     asyncio.run(_run())
 
 
+def test_a_completed_answer_after_a_failed_stop_still_persists(manager: ChatManager):
+    """`resumable: False` means the stop request itself failed — the engine
+    may keep working and still produce a real answer (`TURN_STOP_FAILED_
+    NO_ANSWER`'s own wording says so: "it may keep going ... reply and it
+    will be picked up"). The dedup flag must NOT be set for that case, or
+    the turn's later, genuine `assistant_message` gets silently dropped
+    behind the stop-failed notice — the reader loses the actual answer and
+    sees only "could not stop this turn" on reload."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        try:
+            live.handle.emit(
+                {
+                    "type": "error",
+                    "kind": "human_input_timeout",
+                    "message": "the stop failed",
+                    "resumable": False,
+                }
+            )
+            await _wait_until(lambda: manager._repo.list_messages(s.id))
+            assert not live.turn_interrupted_notice_persisted, (
+                "a failed stop must not set the dedup flag — the turn may still finish for real"
+            )
+
+            live.handle.emit({"type": "assistant_message", "content": "The answer is 42."})
+            live.handle.emit({"type": "done"})
+            await _wait_until(lambda: not live.turn_in_flight)
+        finally:
+            pump_task.cancel()
+            try:
+                await pump_task
+            except asyncio.CancelledError:
+                pass
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        assert len(assistant_rows) == 2, (
+            f"expected the stop-failed notice AND the real completed answer, got {assistant_rows}"
+        )
+        assert any(m.content == "The answer is 42." for m in assistant_rows), (
+            "the real answer must survive, not be swallowed by the dedup flag"
+        )
+
+    asyncio.run(_run())
+
+
 def test_failed_notice_persist_does_not_set_the_dedup_flag(manager: ChatManager):
     """`_persist_interrupted_message` is best-effort — it swallows its own
     write failure — so the `human_input_timeout` `error`-frame handler must
@@ -1633,8 +1686,7 @@ def test_failed_notice_persist_does_not_set_the_dedup_flag(manager: ChatManager)
     actually landed. Setting it unconditionally (the pre-fix behavior) told
     a `kill()` racing in right after that a durable row already exists, so
     `_partial_save` trusted the flag and skipped its own persist — leaving
-    the turn with NO row at all (Devin review, #2834 / TEAG-215
-    follow-up)."""
+    the turn with NO row at all."""
 
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)

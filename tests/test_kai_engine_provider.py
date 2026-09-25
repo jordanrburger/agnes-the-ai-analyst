@@ -2357,9 +2357,9 @@ def test_a_no_answer_stop_still_emits_finish_turns_assistant_message():
     runs. Its tail fires an `assistant_message` frame with EMPTY content
     because the question's own tool call left `state.tool_names` non-empty
     — that frame is NOT suppressed here any more (#2834 / TEAG-215
-    follow-up, then Devin review: suppressing it at the provider silently
-    dropped this turn's broker-observed usage, since ChatManager only
-    drains it on an `assistant_message` frame). Deduplicating the second,
+    follow-up: suppressing it at the provider silently dropped this turn's
+    broker-observed usage, since ChatManager only drains it on an
+    `assistant_message` frame). Deduplicating the second,
     near-empty assistant ROW against the `human_input_timeout` notice
     already on the wire is now `ChatManager`'s job
     (`live.turn_interrupted_notice_persisted`, see test_chat_manager.py) —
@@ -2589,7 +2589,7 @@ def test_a_stop_resolving_after_its_turn_already_finished_posts_no_notice():
     Emitting the `human_input_timeout` error frame once it resolves would
     tell the reader (and make ChatManager persist an interrupted notice for)
     a turn that actually completed normally, or attach it to whatever turn
-    is live by then (Devin review, #2834 / TEAG-215 follow-up)."""
+    is live by then."""
 
     async def _run():
         engine = FakeEngine()

@@ -783,8 +783,8 @@ class KaiEngineHandle:
             # running as the next turn. Emitting the `human_input_timeout`
             # error now would persist an "interrupted" notice for a turn that
             # actually completed, or worse, attach it to whatever turn is
-            # live by the time control returns (Devin review, #2834 / TEAG-215
-            # follow-up). Nothing to post either way: a stop that landed here
+            # live by the time control returns. Nothing to post either way:
+            # a stop that landed here
             # stopped a turn nobody is listening for any more, and a stop
             # that didn't land has nothing to report.
             logger.info(

@@ -4449,12 +4449,20 @@ class ChatManager:
                     # as best-effort) must not tell a `kill()` racing in right
                     # after that this turn already has a durable row — that
                     # would make `_partial_save` skip its own persist and
-                    # leave the turn with none at all (Devin review, #2834 /
-                    # TEAG-215 follow-up).
+                    # leave the turn with none at all.
+                    #
+                    # AND only when the stop actually landed (`resumable`
+                    # true): a failed stop means the engine may keep working
+                    # and still produce a real answer, whose later
+                    # ``assistant_message`` must persist normally rather than
+                    # being deduplicated against a turn that never actually
+                    # ended — that answer disappearing behind the stop-failed
+                    # notice would be a worse bug than the duplicate row this
+                    # flag exists to prevent.
                     persisted = self._persist_interrupted_message(
                         live, reason="human_input_timeout", content=live.turn_error_message
                     )
-                    if persisted:
+                    if persisted and frame.get("resumable"):
                         live.turn_interrupted_notice_persisted = True
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
@@ -4513,8 +4521,7 @@ class ChatManager:
                 # broker's per-turn counters are drained, and its own
                 # docstring calls the drain "ALWAYS (destructively)" —
                 # leaving it undrained for this turn would silently hand its
-                # real spend to whatever the user's NEXT turn hydrates
-                # (Devin review of #2834 / TEAG-215 follow-up).
+                # real spend to whatever the user's NEXT turn hydrates.
                 self._hydrate_frame_usage(live, frame)
                 if live.turn_interrupted_notice_persisted:
                     # The `human_input_timeout` handler above already wrote
@@ -7139,8 +7146,7 @@ class ChatManager:
         a ``True`` return — a swallowed failure that still set the flag
         would tell a racing ``kill()`` this turn already has a durable row
         when it does not, and ``_partial_save`` would then skip its own
-        persist and leave the turn with none at all (Devin review, #2834 /
-        TEAG-215 follow-up).
+        persist and leave the turn with none at all.
         """
         parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
         tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
