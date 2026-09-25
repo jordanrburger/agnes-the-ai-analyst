@@ -48,10 +48,12 @@ logger = logging.getLogger(__name__)
 #: How long ONE schema may take to be evaluated against ONE value, in seconds. A real schema takes
 #: milliseconds; what costs is the child's start (0.06 s on an idle laptop, 0.25 s in a small
 #: Linux container) and the value, at 0.2 to 0.3 s per megabyte of JSON. So this allows a value of
-#: roughly 15 MB on an idle host and about half of that while every CPU is busy (measured, Linux,
-#: 2 CPUs); a bigger one is refused, and a big one under ``uniqueItems`` is quadratic (3,000 objects
-#: took 4 s). A backstop against a schema written to run forever, not a tuning knob, and not a
-#: promise about how big a legitimate value may be.
+#: roughly 15 MB on an idle host (measured, Linux, 2 CPUs: 16 MB just fits, 21 MB does not) but only
+#: a few MB while every CPU is busy, because the bound is wall-clock and the child then shares the
+#: CPUs (2.6 MB took 1.3 to 4.1 s beside one normal-priority spinner per CPU, 5.2 MB was refused). A
+#: big value under ``uniqueItems`` is quadratic (3,000 objects took 4 s). A backstop against a schema
+#: written to run forever, not a tuning knob, and not a promise about how big a legitimate value may
+#: be. A bound on the child's CPU time, with this as the wall-clock backstop, would not move with load.
 EVALUATION_TIMEOUT_S = 5
 
 _EVALUATOR_MODULE = "src._schema_eval_worker"
