@@ -701,6 +701,35 @@ final class RefreshCoordinatorTests: XCTestCase {
       "signing back in must resume the 60s cadence on its own, with no focus change")
   }
 
+  /// An in-app sign-in loads the rail's conversations at once, not on the
+  /// timer's next tick a minute later.
+  func testSignInRunsASweepImmediately() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    cli.versionResult = "agnes, version 0.102.0"
+    cli.sessions = [ConversationRow(id: "s1")]
+    let scheduler = TestRefreshScheduler()
+    let account = AccountModel(cli: cli)
+    let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
+    let coordinator = RefreshCoordinator(
+      account: account, library: LibraryBrowseModel(cli: cli), agents: AgentsBrowseModel(cli: cli),
+      chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli),
+      chat: chat, scheduler: scheduler)
+    coordinator.attach()
+    var sweeps: [RefreshCoordinator.Reason] = []
+    coordinator.onSweepForTesting = { sweeps.append($0) }
+    await account.refresh(executable: executable)
+    coordinator.startTimer(executableProvider: { self.executable })
+
+    cli.whoamiResult = .success(try signedInIdentity())
+    await account.refresh(executable: executable)
+
+    await waitUntil({ chat.conversations.map(\.id) == ["s1"] }, "the rail must load right after sign-in")
+    XCTAssertEqual(sweeps.first, .foreground)
+    XCTAssertEqual(scheduler.sleepCallCount, 1, "no timer tick was needed")
+  }
+
   /// `onSignedIn` calling `startTimer` used to rely entirely on the call
   /// site never firing while the app is backgrounded — but sign-in can
   /// complete from a background state (e.g. a magic-link callback finishing

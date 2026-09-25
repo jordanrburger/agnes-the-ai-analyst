@@ -157,10 +157,16 @@ public final class RefreshCoordinator: ObservableObject {
     // — `ContentView`'s launch `.task` calls `startTimer` unconditionally),
     // falling back to `lastExecutable` for the vanishingly unlikely case
     // `startTimer` was never called at all.
+    //
+    // A sign-in also runs one sweep at once, coalesced through `refreshAll`:
+    // the workspace change it announces has just emptied the rail, and
+    // without this the conversations would only appear on the timer's next
+    // tick, up to a minute later.
     account.onSignedIn = { [weak self] in
       guard let self else { return }
-      self.startTimer(
-        executableProvider: self.lastExecutableProvider ?? { [weak self] in self?.lastExecutable })
+      let provider = self.lastExecutableProvider ?? { [weak self] in self?.lastExecutable }
+      self.startTimer(executableProvider: provider)
+      Task { await self.refreshAll(reason: .foreground, executable: provider()) }
     }
     library.onMembershipChanged = { [weak self] in
       guard let self else { return }
