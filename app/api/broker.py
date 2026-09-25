@@ -372,7 +372,13 @@ class _UpstreamTransport(httpx.AsyncHTTPTransport):
 
     Direct connections only: a proxy configured through the environment is
     mounted by the client as its own, more specific transport (built with the
-    client's ``http2``/``limits``) and does not reach this one. ``http1`` and
+    client's ``http2``/``limits``) and does not reach this one. That path does
+    not need the fix: httpcore gives every call through an HTTP(S) proxy its
+    own tunnel and never queues a call on a tunnel still being dialled, so a
+    burst whose proxy connect fails already fails together
+    (``test_calls_through_an_unresponsive_proxy_fail_together``). A SOCKS proxy
+    needs ``socksio``, which is not installed, so the client cannot be built
+    with one at all -- exactly as before HTTP/2. ``http1`` and
     ``network_backend`` exist for the tests (h2c prior knowledge, a scripted
     network)."""
 
