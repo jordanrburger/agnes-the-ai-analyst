@@ -281,6 +281,29 @@ final class ChatSessionRunnerTests: XCTestCase {
     }
   }
 
+  /// `stdin_line_bytes` measures the payload without its `\n` terminator,
+  /// as the CLI does: a payload of exactly the limit is accepted, one byte
+  /// more is refused and reported by its payload length.
+  func testTheLineLimitCountsThePayloadWithoutItsTerminator() async throws {
+    let command = ChatCommand.send(opID: "o1", input: String(repeating: "x", count: 64))
+    let line = try command.jsonLine()
+    XCTAssertEqual(line.last, UInt8(ascii: "\n"))
+    let payload = line.count - 1
+
+    let atLimit = ChatCommandWriter(
+      handle: FileHandle(forWritingAtPath: "/dev/null")!, stdinLineBytes: payload)
+    try await atLimit.send(command)
+
+    let overLimit = ChatCommandWriter(
+      handle: FileHandle(forWritingAtPath: "/dev/null")!, stdinLineBytes: payload - 1)
+    do {
+      try await overLimit.send(command)
+      XCTFail("a payload one byte over the limit must be refused")
+    } catch let error as ChatCommandError {
+      XCTAssertEqual(error, .lineTooLong(bytes: payload, limit: payload - 1))
+    }
+  }
+
   func testStdinLineLimitCanBeArmedAfterConstructionThroughTheProtocol() async throws {
     let writer: any ChatCommandWriting = ChatCommandWriter(
       handle: FileHandle(forWritingAtPath: "/dev/null")!,
