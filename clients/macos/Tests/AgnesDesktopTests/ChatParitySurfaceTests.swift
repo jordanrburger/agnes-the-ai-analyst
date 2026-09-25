@@ -284,6 +284,55 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(sends, ["Show revenue"])
   }
 
+  /// External review C2: New chat lands on the empty state with no
+  /// connection; typing a first message and pressing Send must open the
+  /// default agent and send that text as the conversation's first message,
+  /// exactly like a suggestion chip.
+  func testNewChatThenTypedFirstMessageOpensTheDefaultAgentAndSendsIt() async throws {
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(id: "a1", slug: "bot", name: "Bot", ownershipKind: "default")))
+    await model.refreshAgentCards()
+    await model.beginNewConversation()
+    XCTAssertNil(model.selectedConversationID)
+
+    model.setDraft("How did revenue do?")
+    XCTAssertTrue(model.canSend, model.sendBlockedReason ?? "")
+    XCTAssertNil(model.sendBlockedReason)
+
+    async let sent: Void = model.send()
+    // Bounded, unlike `waitUntilStarted()`: a Send that never launches must
+    // fail this test, not hang it.
+    await runner.waitUntilStartCount(atLeast: 1)
+    guard runner.startCount == 1 else {
+      await sent
+      return XCTFail("Send must open the default agent")
+    }
+    await runner.waitUntilStarted()
+    runner.emitLine(hello(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"]))
+    runner.emitLine(session)
+    await sent
+
+    XCTAssertEqual(model.selectedConversationID, "s1")
+    let sends = runner.sentCommands().compactMap { command -> String? in
+      if case .send(_, let input) = command { return input } else { return nil }
+    }
+    XCTAssertEqual(sends, ["How did revenue do?"])
+    XCTAssertEqual(model.currentState.draft, "")
+  }
+
+  /// Without a default agent the typed first message cannot be sent, and
+  /// Send says why rather than being a dead control.
+  func testATypedFirstMessageWaitsForADefaultAgent() async {
+    await model.beginNewConversation()
+    model.setDraft("hello")
+    XCTAssertFalse(model.canSend)
+    XCTAssertEqual(model.sendBlockedReason, ChatGateReason.noDefaultAgent)
+    await model.send()
+    XCTAssertEqual(runner.startCount, 0)
+    XCTAssertEqual(model.currentState.draft, "hello", "the typed text is kept")
+  }
+
   /// Fix round 1, Critical 1: with no default agent known yet the chip is a
   /// named, disabled no-op — it must never write a draft or start a child.
   func testSuggestionChipIsBlockedUntilADefaultAgentIsKnown() async {

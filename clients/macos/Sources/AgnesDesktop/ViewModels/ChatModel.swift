@@ -230,6 +230,7 @@ public final class ChatModel: ObservableObject {
   /// Evaluated inside `send()` after the turn is reserved, so a keyboard
   /// shortcut, a suggestion chip and a direct call cannot each pass it.
   public var canSend: Bool {
+    if isEmptyChatState { return firstMessageBlockedReason == nil }
     guard canIssueCommand else { return false }
     let state = currentState
     guard !state.isReadOnly, !state.executionMayContinue else { return false }
@@ -242,6 +243,7 @@ public final class ChatModel: ObservableObject {
   /// can show *why* Send is disabled instead of a dead control (round 1,
   /// Important 5).
   public var sendBlockedReason: String? {
+    if isEmptyChatState { return firstMessageBlockedReason }
     guard controller != nil, isConnected, !isShuttingDown else { return SendBlockedReason.notConnected }
     guard let session = sessionInfo, session.isSendable else { return SendBlockedReason.sessionNotReady }
     let state = currentState
@@ -252,6 +254,24 @@ public final class ChatModel: ObservableObject {
     if pending.cancel != nil { return SendBlockedReason.cancelPending }
     if pending.upload != nil { return SendBlockedReason.uploadPending }
     if state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return SendBlockedReason.emptyDraft
+    }
+    return nil
+  }
+
+  /// External review C2: the chat's empty state — after New chat, or before
+  /// any conversation was opened — has no connection at all, yet it shows
+  /// the composer. Send there starts the conversation (`send()` below).
+  var isEmptyChatState: Bool {
+    selectedConversationID == nil && controller == nil && !isTerminating
+  }
+
+  /// Why a typed first message cannot be sent from the empty state yet;
+  /// `nil` when Send may open the default agent with it.
+  private var firstMessageBlockedReason: String? {
+    if isTransitioning { return ChatGateReason.startingConversation }
+    if defaultAgentSlug == nil { return ChatGateReason.noDefaultAgent }
+    if currentState.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return SendBlockedReason.emptyDraft
     }
     return nil
@@ -591,6 +611,25 @@ public final class ChatModel: ObservableObject {
     // there is nothing more to surface here.
     guard canIssueCommand else { return }
     setDraft(text)
+    await send()
+  }
+
+  /// External review C2: the empty state's typed first message goes the
+  /// suggestion chip's way — open the default agent, then send the text as
+  /// the new conversation's first message. The draft moves with it into
+  /// whatever conversation the launch produced, so a failed launch keeps
+  /// the text visible in that conversation's composer instead of stranding
+  /// it under the empty state's key.
+  private func sendFirstMessageFromEmptyState() async {
+    guard firstMessageBlockedReason == nil, let slug = defaultAgentSlug else { return }
+    let emptyKey = conversationKey
+    let text = currentState.draft
+    await openNew(agentSlug: slug)
+    guard conversationKey != emptyKey else { return }
+    mutate(emptyKey) { $0.draft = "" }
+    pruneIfEmpty(emptyKey)
+    setDraft(text)
+    guard canIssueCommand else { return }
     await send()
   }
 
@@ -982,6 +1021,10 @@ public final class ChatModel: ObservableObject {
   // MARK: - Commands
 
   public func send() async {
+    if isEmptyChatState {
+      await sendFirstMessageFromEmptyState()
+      return
+    }
     // Reserve before the first suspension: `canSend` alone cannot serialize
     // two callers that both read it before either wrote.
     guard canSend, let controller else { return }

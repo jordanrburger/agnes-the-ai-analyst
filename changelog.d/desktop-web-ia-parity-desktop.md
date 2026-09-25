@@ -61,6 +61,9 @@
   remove or upload still running when the workspace changes no longer edits
   or reports errors into the next workspace's Library, and clicking two
   Library items quickly always shows the one clicked last.
+- **Typing a first message after "New chat" works.** Send was disabled on
+  the new-chat screen because no conversation was open yet; it now opens
+  your default agent and sends the message, as a suggestion does.
 - **"Load more" no longer gets stuck.** A refresh landing while Library or
   Chats was loading the next page left "Load more" disabled for the rest of
   the session.
