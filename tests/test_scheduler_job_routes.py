@@ -220,17 +220,10 @@ class TestUsagePruneJobExecutes:
 
         assert ok is True, f"{response.status_code} {response.text}"
         from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
-        from src.db import get_system_db
-        from src.repositories import users_repo
+        from src.repositories import audit_repo, users_repo
 
-        conn = get_system_db()
-        try:
-            actors = [
-                r[0] for r in conn.execute("SELECT user_id FROM audit_log WHERE action = 'usage.prune'").fetchall()
-            ]
-        finally:
-            conn.close()
-        assert actors == [users_repo().get_by_email(SCHEDULER_USER_EMAIL)["id"]]
+        rows, _ = audit_repo().query(action="usage.prune")
+        assert [row["user_id"] for row in rows] == [users_repo().get_by_email(SCHEDULER_USER_EMAIL)["id"]]
 
     @pytest.mark.parametrize("window", [None, "", "0"], ids=["unset", "empty", "zero"])
     def test_short_circuits_when_no_window_is_configured(self, fire, monkeypatch, window):

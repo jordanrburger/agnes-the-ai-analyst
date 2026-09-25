@@ -8,8 +8,10 @@
   retention window, the first scheduled run after this ships deletes every
   `usage_events` row older than that window, which is what the job was always
   meant to do. Instances with the window unset or `0` are unaffected: the handler
-  short-circuits. To choose when that first, possibly large, delete happens, run
-  `agnes admin telemetry prune` yourself beforehand; it is the same handler.
+  short-circuits. On a very large backlog that first delete is slow (tens of
+  seconds per million rows on the DuckDB app-state backend) and can outlast the
+  scheduler's 60 s request timeout, which is then logged while the server finishes
+  the work. To spread it out, lower `retention.usage_events_days` in steps.
 
 ### Internal
 - New `tests/test_scheduler_job_routes.py` fails when a scheduler job row targets a
