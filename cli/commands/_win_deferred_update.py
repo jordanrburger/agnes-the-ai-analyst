@@ -336,9 +336,14 @@ def _write_status(config_dir: str, *, success: bool, reason: str | None = None) 
         # again. `cli.upgrade_status.record_outcome` doesn't carry this key
         # forward on success either; this mirrors that.
         entry.pop("warned_at_failures", None)
+    # Atomic replace, no lock: this helper runs while the venv is being
+    # swapped, when the deferred-update sentinel keeps statusline and other
+    # `agnes` invocations from touching this file.
+    tmp = p + ".tmp"
     try:
-        with open(p, "w", encoding="utf-8") as fh:
+        with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(entry, fh)
+        os.replace(tmp, p)
     except OSError:
         pass
 

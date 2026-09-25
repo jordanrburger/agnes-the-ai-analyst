@@ -321,4 +321,7 @@ def _changelog_hint_safe() -> None:
         # `agnes update`'s convergence summary (`format_changelog_hint`,
         # unbounded).
         typer.echo(format_changelog_hint_compact(*hint))
-        mark_changelog_hint_shown(*hint)
+        try:
+            mark_changelog_hint_shown(*hint)
+        except Exception:
+            pass  # an unwritable config dir must not fail the status bar

@@ -315,3 +315,25 @@ def test_format_changelog_hint_compact_shrinks_prefix_for_long_versions():
     line = us.format_changelog_hint_compact("12.345.6789-rc1", "12.345.6790-rc1", max_len=80)
     assert len(line) <= 80
     assert line == "run `agnes changelog --since 12.345.6789-rc1`"
+
+
+def test_locked_write_survives_an_unusable_lock_file(tmp_path, monkeypatch):
+    """An unwritable config dir makes FileLock raise OSError; the cycle must
+    stay best-effort (no exception) instead of breaking the caller."""
+    import cli.upgrade_status as us
+
+    monkeypatch.setattr(us, "_config_dir", lambda: tmp_path)
+
+    class _BrokenLock:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            raise PermissionError("read-only")
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(us, "FileLock", _BrokenLock)
+    us._locked_read_modify_write(lambda prior: {**prior, "k": 1})
+    assert us.read_status() == {"k": 1}

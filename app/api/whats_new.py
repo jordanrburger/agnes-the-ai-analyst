@@ -113,7 +113,7 @@ def _serialize_version(version: whats_new.Version) -> WhatsNewVersionModel:
 
 
 @router.get("/whats-new", response_model=WhatsNewResponse)
-async def api_whats_new(
+def api_whats_new(
     limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT, description="Number of versions to return."),
     since: str | None = Query(
         None, description="Only versions strictly newer than this one (e.g. the version you upgraded from)."
@@ -136,6 +136,9 @@ async def api_whats_new(
     This is the PRODUCT changelog only — unlike the `/whats-new` web page,
     which pins the admin-authored news item on top when that feature is on,
     this endpoint never mixes the two. There is no news-parity claim here.
+
+    A plain ``def`` on purpose: a cache miss parses a multi-megabyte file,
+    so FastAPI runs it in the threadpool instead of on the event loop.
     """
     versions = whats_new.load_versions()
     build = whats_new.load_build()

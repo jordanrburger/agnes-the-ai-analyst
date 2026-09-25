@@ -28,6 +28,7 @@ working `agnes` command — that is the whole point of the feature.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 
@@ -80,9 +81,12 @@ def read_status() -> dict:
 
 def _write_status(entry: dict) -> None:
     p = _status_path()
+    tmp = p.with_name(p.name + ".tmp")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(entry), encoding="utf-8")
+        # Atomic replace: a concurrent reader never sees a half-written file.
+        tmp.write_text(json.dumps(entry), encoding="utf-8")
+        os.replace(tmp, p)
     except OSError:
         pass  # best-effort — a status-write failure must not break the flow
 
@@ -110,13 +114,23 @@ def _locked_read_modify_write(mutate) -> None:
     The residual unlocked-race risk is covered by `mutate` itself carrying
     its own compare-and-set logic where it matters.
     """
-    try:
-        with FileLock(str(_lock_path()), timeout=_LOCK_TIMEOUT_S):
-            entry = mutate(read_status())
-    except Timeout:
+    def _cycle() -> None:
         entry = mutate(read_status())
-    if entry is not None:
-        _write_status(entry)
+        if entry is not None:
+            _write_status(entry)
+
+    # The write happens INSIDE the lock: releasing before it would let a
+    # second process read the old state and overwrite this change.
+    try:
+        lock = FileLock(str(_lock_path()), timeout=_LOCK_TIMEOUT_S)
+        with lock:
+            _cycle()
+        return
+    except Timeout:
+        pass
+    except OSError:
+        pass  # unwritable config dir: no lock file possible — stay best-effort
+    _cycle()
 
 
 #: Fields carrying the pending "what's new" hint (see ``pending_changelog_
@@ -353,12 +367,15 @@ def should_warn() -> bool:
 def mark_warned() -> None:
     """Record that we surfaced the warning at the current failure count, so
     subsequent non-quiet commands at the same level stay silent."""
-    s = read_status()
-    n = s.get("consecutive_failures", 0)
-    if not (isinstance(n, int) and n >= 0):
-        return
-    s["warned_at_failures"] = n
-    _write_status(s)
+
+    def _mutate(s: dict) -> dict | None:
+        n = s.get("consecutive_failures", 0)
+        if not (isinstance(n, int) and n >= 0):
+            return None
+        s["warned_at_failures"] = n
+        return s
+
+    _locked_read_modify_write(_mutate)
 
 
 def format_failure_notice() -> str:
