@@ -165,4 +165,17 @@ describe('DeckPreviewIsland', () => {
     })
     await waitFor(() => expect(mount.hidden).toBe(true))
   })
+
+  it('re-reads the file when the same deck is opened again', async () => {
+    renderIsland()
+    open()
+    await screen.findByRole('img', { name: 'Slide 1 of 3' })
+    act(() => {
+      document.dispatchEvent(new CustomEvent('agnes:deck-preview-close'))
+    })
+    await waitFor(() => expect(mount.hidden).toBe(true))
+    open()
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1]).toBe('/api/chat/sessions/c1/files/deck?path=outputs%2Fq3.pptx')
+  })
 })

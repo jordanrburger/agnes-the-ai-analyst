@@ -78,6 +78,64 @@ def test_missing_libreoffice_is_not_cached() -> None:
     assert deck_preview.load_render(result.key) is None
 
 
+@pytest.mark.parametrize("error_class", ["timeout", "memory_kill", "worker_crash"])
+def test_a_host_failure_is_not_cached(error_class: str) -> None:
+    def overloaded(src: Path, filename: str) -> Path:
+        raise ConversionError(filename, "libreoffice gave up", error_class=error_class)
+
+    result = deck_preview.render_deck(b"fine", "fine.pptx", to_pdf=overloaded)
+    assert result.status == "failed" and result.error_class == error_class
+    assert deck_preview.load_render(result.key) is None
+
+
+def test_rasterising_is_serialised_across_threads(monkeypatch) -> None:
+    import threading
+    import time as _time
+
+    real = deck_preview._rasterise
+    active = 0
+    peak = 0
+    guard = threading.Lock()
+
+    def slow(*args):
+        nonlocal active, peak
+        with guard:
+            active += 1
+            peak = max(peak, active)
+        _time.sleep(0.05)
+        try:
+            return real(*args)
+        finally:
+            with guard:
+                active -= 1
+
+    monkeypatch.setattr(deck_preview, "_rasterise", slow)
+    threads = [
+        threading.Thread(
+            target=deck_preview.render_deck, args=(bytes([i]) * 8, "d.pptx"), kwargs={"to_pdf": _fake_to_pdf(1)}
+        )
+        for i in range(3)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert peak == 1
+
+
+def test_an_idle_ref_expires(monkeypatch) -> None:
+    deck_preview.write_ref("a@example.com", "chat_1", "d.pptx", "a" * 64)
+    monkeypatch.setattr(deck_preview, "REF_TTL_SECONDS", -1)
+    assert deck_preview.read_ref("a@example.com", "chat_1", "d.pptx") is None
+
+
+def test_drop_ref_unbinds_the_path() -> None:
+    deck_preview.write_ref("a@example.com", "chat_1", "d.pptx", "a" * 64)
+    deck_preview.drop_ref("a@example.com", "chat_1", "d.pptx")
+    deck_preview.drop_ref("a@example.com", "chat_1", "d.pptx")  # idempotent
+    assert deck_preview.read_ref("a@example.com", "chat_1", "d.pptx") is None
+
+
 def test_slide_path_rejects_a_key_that_is_not_a_hash() -> None:
     assert deck_preview.slide_path("../../etc", 1) is None
     assert deck_preview.load_render("../../etc") is None

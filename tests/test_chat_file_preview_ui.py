@@ -406,3 +406,14 @@ def test_chat_js_only_hands_decks_to_a_ready_island() -> None:
     assert '[data-agnes-island="deck-preview"][data-ready]' in js
     assert '"agnes:deck-preview-open"' in js
     assert '"agnes:deck-preview-close"' in js
+
+
+def test_deleting_the_open_chat_closes_the_deck_pane() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    body = js[js.index("async function deleteSession(") : js.index("function markActiveSidebar(")]
+    assert 'new CustomEvent("agnes:deck-preview-close")' in body
+
+
+def test_opening_a_deck_keeps_the_shared_grid_track() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    assert "_teardownPreviewPane({ keepGrid: true })" in js

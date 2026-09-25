@@ -26,7 +26,7 @@ def _sync_render(monkeypatch, data_dir: Path):
     monkeypatch.setattr(deck_preview, "convert_office_to_pdf", _fake_to_pdf(2))
 
     def schedule(key: str, data: bytes, name: str) -> None:
-        m._DECK_RECENT[key] = deck_preview.render_deck(data, name)
+        m._remember_deck_result(key, deck_preview.render_deck(data, name))
 
     monkeypatch.setattr(m, "_schedule_deck_render", schedule)
 
@@ -111,3 +111,25 @@ def test_foreign_session_404(data_dir: Path, session_dir: Path) -> None:
         ).status_code
         == 404
     )
+
+
+def test_a_deleted_deck_stops_serving_its_slides(client: TestClient, session_dir: Path) -> None:
+    (session_dir / "outputs").mkdir()
+    target = session_dir / "outputs" / "q3.pptx"
+    target.write_bytes(_pptx_bytes(("Q3", [])))
+    first = _deck(client, "outputs/q3.pptx").json()
+    url = _deck(client, "outputs/q3.pptx", key=first["key"]).json()["slides"][0]["image_url"]
+    assert client.get(url).status_code == 200
+
+    target.unlink()
+    assert _deck(client, "outputs/q3.pptx", key=first["key"]).status_code == 404
+    assert client.get(url).status_code == 404
+
+
+def test_an_unpublished_failure_expires(client: TestClient, session_dir: Path, monkeypatch) -> None:
+    key = "c" * 64
+    m._remember_deck_result(key, deck_preview.DeckRender(key=key, status="failed", error_class="missing_dependency"))
+    assert m._recent_deck_result(key) is not None
+    monkeypatch.setattr(m, "_DECK_RECENT_TTL_S", -1.0)
+    assert m._recent_deck_result(key) is None
+    assert key not in m._DECK_RECENT

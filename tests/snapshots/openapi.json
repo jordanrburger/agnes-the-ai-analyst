@@ -59229,7 +59229,7 @@
     },
     "/api/chat/sessions/{chat_id}/files/deck": {
       "get": {
-        "description": "Render a deck's slides to images, or report the render's progress.\n\nThe first call reads the file, hashes it, and starts a background render;\npolls that pass the returned ``key`` are answered from the cache.",
+        "description": "Render a deck's slides to images, or report the render's progress.\n\nThe first call reads the file, hashes it, and starts a background render;\npolls that pass the returned ``key`` skip the read while it is rendering.",
         "operationId": "deck_preview_manifest_api_chat_sessions__chat_id__files_deck_get",
         "parameters": [
           {
@@ -59253,7 +59253,7 @@
             }
           },
           {
-            "description": "The key a previous call returned; lets a poll skip re-reading the file.",
+            "description": "The key a previous call returned; lets a poll skip re-reading the file while it renders.",
             "in": "query",
             "name": "key",
             "required": false,
@@ -59267,7 +59267,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The key a previous call returned; lets a poll skip re-reading the file.",
+              "description": "The key a previous call returned; lets a poll skip re-reading the file while it renders.",
               "title": "Key"
             }
           },

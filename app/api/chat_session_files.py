@@ -66,6 +66,7 @@ import asyncio
 import logging
 import mimetypes
 import os
+import time
 from collections import OrderedDict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -293,10 +294,16 @@ _DECK_POLL_MS = 1500
 # key -> the render task, while it runs. Holding the task also keeps it
 # from being garbage-collected mid-render.
 _DECK_INFLIGHT: dict[str, asyncio.Task] = {}
-# key -> the last result that was NOT published to the cache (missing
-# LibreOffice), so a poll can report it instead of re-rendering forever.
-_DECK_RECENT: dict[str, deck_preview.DeckRender] = {}
+# Renders queued or running at once. LibreOffice and PDFium are serialised
+# anyway; this bounds the deck buffers held while they wait. Past it the
+# answer is "rendering" and the client's next poll tries to schedule again.
+_DECK_INFLIGHT_MAX = 4
+# key -> (when, result) for a failure that was NOT published to the cache (the
+# host, not the deck, failed), so a poll can report it instead of re-rendering
+# forever. It expires, so the deck is retried once the host recovers.
+_DECK_RECENT: dict[str, tuple[float, deck_preview.DeckRender]] = {}
 _DECK_RECENT_MAX = 256
+_DECK_RECENT_TTL_S = 60.0
 _DECK_REASONS = {
     "timeout": "The deck took too long to render.",
     "missing_dependency": "Slide rendering is not available on this server.",
@@ -304,8 +311,24 @@ _DECK_REASONS = {
 }
 
 
+def _remember_deck_result(key: str, result: deck_preview.DeckRender) -> None:
+    if len(_DECK_RECENT) >= _DECK_RECENT_MAX:
+        _DECK_RECENT.pop(next(iter(_DECK_RECENT)))
+    _DECK_RECENT[key] = (time.monotonic(), result)
+
+
+def _recent_deck_result(key: str) -> deck_preview.DeckRender | None:
+    entry = _DECK_RECENT.get(key)
+    if entry is None:
+        return None
+    if time.monotonic() - entry[0] > _DECK_RECENT_TTL_S:
+        _DECK_RECENT.pop(key, None)
+        return None
+    return entry[1]
+
+
 def _schedule_deck_render(key: str, data: bytes, name: str) -> None:
-    if key in _DECK_INFLIGHT:
+    if key in _DECK_INFLIGHT or len(_DECK_INFLIGHT) >= _DECK_INFLIGHT_MAX:
         return
     task = asyncio.get_running_loop().create_task(asyncio.to_thread(deck_preview.render_deck, data, name))
     _DECK_INFLIGHT[key] = task
@@ -318,11 +341,8 @@ def _schedule_deck_render(key: str, data: bytes, name: str) -> None:
         if exc is not None:
             logger.warning("deck preview render crashed for %s", name, exc_info=exc)
             return
-        result = t.result()
         if deck_preview.load_render(key) is None:
-            if len(_DECK_RECENT) >= _DECK_RECENT_MAX:
-                _DECK_RECENT.pop(next(iter(_DECK_RECENT)))
-            _DECK_RECENT[key] = result
+            _remember_deck_result(key, t.result())
 
     task.add_done_callback(_done)
 
@@ -363,7 +383,7 @@ def _deck_state(chat_id: str, rel: str, name: str, key: str) -> DeckPreviewRespo
         return _deck_response(chat_id, rel, name, cached)
     if key in _DECK_INFLIGHT:
         return DeckPreviewResponse(status="rendering", path=rel, name=name, key=key, retry_after_ms=_DECK_POLL_MS)
-    recent = _DECK_RECENT.get(key)
+    recent = _recent_deck_result(key)
     if recent is not None:
         return _deck_response(chat_id, rel, name, recent)
     return None
@@ -1383,14 +1403,14 @@ async def deck_preview_manifest(
     key: str | None = Query(
         None,
         pattern=r"^[0-9a-f]{64}$",
-        description="The key a previous call returned; lets a poll skip re-reading the file.",
+        description="The key a previous call returned; lets a poll skip re-reading the file while it renders.",
     ),
     user: dict = Depends(require_chat_access),
 ) -> DeckPreviewResponse:
     """Render a deck's slides to images, or report the render's progress.
 
     The first call reads the file, hashes it, and starts a background render;
-    polls that pass the returned ``key`` are answered from the cache.
+    polls that pass the returned ``key`` skip the read while it is rendering.
     """
     user = _owned_session_or_404(request, chat_id, user)
     rel = _validate_rel_path(path)
@@ -1399,9 +1419,11 @@ async def deck_preview_manifest(
         raise HTTPException(status_code=415, detail=f"'{name}' is not a deck this preview can render")
     email = str(user.get("email") or "")
 
+    # Only an in-progress poll skips the read: a finished answer re-reads the
+    # file, so a deck deleted since the render stops serving its slides.
     if key is not None and deck_preview.read_ref(email, chat_id, rel) == key:
         known = _deck_state(chat_id, rel, name, key)
-        if known is not None:
+        if known is not None and known.status == "rendering":
             return known
 
     try:
@@ -1413,7 +1435,12 @@ async def deck_preview_manifest(
             name=name,
             reason="The deck is larger than the preview limit.",
         )
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            await asyncio.to_thread(deck_preview.drop_ref, email, chat_id, rel)
+        raise
     if data is None:
+        await asyncio.to_thread(deck_preview.drop_ref, email, chat_id, rel)
         raise HTTPException(status_code=404, detail="file not found")
 
     new_key = deck_preview.deck_key(data)

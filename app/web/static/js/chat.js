@@ -2857,6 +2857,9 @@ async function deleteSession(chatId) {
     // conversation that no longer exists. (Devin Review.)
     closeCitationPanel(false);
     setCitationReturn(null);
+    // Same for the deck pane: its slides and Download link belong to the
+    // deleted conversation.
+    document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
     _syncSessionUrl(null);
     markActiveSidebar(null);
     if (ws) { ws.close(); ws = null; }
@@ -9095,7 +9098,7 @@ function _ensurePreviewPane() {
   return pane;
 }
 
-function _teardownPreviewPane() {
+function _teardownPreviewPane({ keepGrid = false } = {}) {
   if (previewIframeEl) {
     // Drop the iframe's document so the app's JS stops running once the
     // pane is gone rather than lingering as a detached background tab.
@@ -9103,14 +9106,16 @@ function _teardownPreviewPane() {
   }
   if (previewPaneEl) previewPaneEl.remove();
   const shell = document.querySelector(".cloud-chat-shell");
-  if (shell) shell.classList.remove("has-preview-pane");
+  if (shell && !keepGrid) shell.classList.remove("has-preview-pane");
   previewPaneEl = null;
   previewIframeEl = null;
   previewSlug = null;
 }
 
 document.addEventListener("chat:side-panel-open", (e) => {
-  if (e.detail === "deck-preview" && previewPaneEl) _teardownPreviewPane();
+  // The deck pane takes the same grid track: keep it, or the track collapses
+  // for a frame until the island re-adds the class.
+  if (e.detail === "deck-preview" && previewPaneEl) _teardownPreviewPane({ keepGrid: true });
 });
 
 /** Install the preview cookie on the (same-site) app origin by hitting the

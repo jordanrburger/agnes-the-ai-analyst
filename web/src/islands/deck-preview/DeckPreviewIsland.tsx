@@ -29,6 +29,9 @@ export function DeckPreviewIsland({ mount, api }: { mount: HTMLElement; api: Dec
       returnFocus.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null
       setTarget(next)
+      // An explicit open is a fresh query: the file may have changed since the
+      // pane last showed it, and a new query key fetches without the old key.
+      setRevision((r) => r + 1)
       document.dispatchEvent(new CustomEvent(SIDE_PANEL_OPEN, { detail: TENANT }))
     }
     const onClose = () => setTarget(null)

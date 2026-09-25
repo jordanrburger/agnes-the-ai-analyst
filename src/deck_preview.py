@@ -42,8 +42,15 @@ MAX_SLIDES = 60
 MAX_EDGE_PX = 1600
 MAX_RENDER_SCALE = 2.0
 MAX_CACHED_DECKS = 200
-REF_TTL_SECONDS = 30 * 24 * 3600
+# Every fresh open rewrites the ref, so only an idle binding ages out.
+REF_TTL_SECONDS = 24 * 3600
 KEY_RE = re.compile(r"^[0-9a-f]{64}$")
+# Failures of the host, not of the deck: published nowhere, so the next
+# request after the host recovers renders the deck again.
+TRANSIENT_ERROR_CLASSES = frozenset({"missing_dependency", "timeout", "memory_kill", "worker_crash"})
+# PDFium is not thread-safe (see ``src/ingest/scan_ocr.py``): one rasteriser
+# per process at a time, whichever render thread holds it.
+_PDFIUM_LOCK = threading.Lock()
 
 RenderStatus = Literal["ready", "failed"]
 
@@ -104,8 +111,13 @@ def slide_path(key: str, n: int) -> Path | None:
 
 
 def _pdf_to_pngs(pdf_path: Path, out_dir: Path) -> tuple[list[RenderedSlide], int]:
-    import pypdfium2 as pdfium  # the `extraction` extra; not thread-safe, so one thread per render
+    import pypdfium2 as pdfium  # the `extraction` extra
 
+    with _PDFIUM_LOCK:
+        return _rasterise(pdfium, pdf_path, out_dir)
+
+
+def _rasterise(pdfium, pdf_path: Path, out_dir: Path) -> tuple[list[RenderedSlide], int]:
     pdf = pdfium.PdfDocument(str(pdf_path))
     try:
         total = len(pdf)
@@ -184,6 +196,8 @@ def render_deck(data: bytes, filename: str, *, to_pdf: Callable[[Path, str], Pat
             return DeckRender(key=key, status="failed", error_class="missing_dependency")
         except ConversionError as exc:
             result = DeckRender(key=key, status="failed", error_class=exc.error_class or "conversion_failed")
+            if result.error_class in TRANSIENT_ERROR_CLASSES:
+                return result
         except Exception:  # pypdfium2 raises its own PdfiumError; a bad PDF is a property of the deck
             log.warning("deck preview: rasterising %s failed", filename, exc_info=True)
             result = DeckRender(key=key, status="failed", error_class="render_failed")
@@ -210,8 +224,16 @@ def write_ref(email: str, chat_id: str, path: str, key: str) -> None:
 
 
 def read_ref(email: str, chat_id: str, path: str) -> str | None:
+    ref = _ref_path(email, chat_id, path)
     try:
-        key = _ref_path(email, chat_id, path).read_text().strip()
+        if ref.stat().st_mtime < time.time() - REF_TTL_SECONDS:
+            return None
+        key = ref.read_text().strip()
     except OSError:
         return None
     return key if KEY_RE.fullmatch(key) else None
+
+
+def drop_ref(email: str, chat_id: str, path: str) -> None:
+    """Unbind a path whose file is gone, so its old slides stop resolving."""
+    _ref_path(email, chat_id, path).unlink(missing_ok=True)
