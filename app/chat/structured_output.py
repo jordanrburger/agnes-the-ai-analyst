@@ -146,6 +146,10 @@ _OPEN_STRUCTURES_KEPT = 64
 _STRUCTURE_OPENERS = 8
 
 
+#: What is wrong with a fenced outcome block that holds anything besides its one value.
+_NOT_ONE_VALUE = "the fenced block does not hold exactly one JSON value"
+
+
 class _NoFencedJson(ValueError):
     """The answer has no fenced block to take a value from."""
 
@@ -163,9 +167,21 @@ class _Block(NamedTuple):
     tag: str  # the info string's first word, lowercased; "" when there is none
     body_start: int  # the end of the opening fence's line
     body_end: int  # where the closing fence's line starts; the end of the text if it never closes
-    # A fence line tagged json inside the body: a stray, never-closed fence swallowed a real block.
-    nested_json: bool = False
+    # Where the LAST fence line tagged json inside the body ends, -1 when there is none: such a
+    # line means a stray, never-closed fence swallowed a real block, whose body starts there.
+    inner_json_end: int = -1
     closed: bool = True  # False for a block that never closes
+
+    @property
+    def nested_json(self) -> bool:
+        """Whether a stray, never-closed fence swallowed a json block."""
+        return self.inner_json_end >= 0
+
+    @property
+    def outcome_start(self) -> int:
+        """Where the body of the block that holds the outcome starts: after the block's own
+        opening fence, or, when it swallowed a json block, after that block's."""
+        return self.body_start if self.inner_json_end < 0 else self.inner_json_end
 
 
 def _fence_blocks(text: str) -> list[_Block]:
@@ -175,18 +191,18 @@ def _fence_blocks(text: str) -> list[_Block]:
     to the end of the text."""
     blocks: list[_Block] = []
     opener = None
-    nested_json = False
+    inner_json_end = -1
     for fence in _FENCE_LINE_RE.finditer(text):
         if opener is None:
             opener = fence
-            nested_json = False
+            inner_json_end = -1
         elif not fence.group(1).strip():
-            blocks.append(_Block(_fence_tag(opener), opener.end(), fence.start(), nested_json))
+            blocks.append(_Block(_fence_tag(opener), opener.end(), fence.start(), inner_json_end))
             opener = None
         elif _fence_tag(fence).startswith("json"):
-            nested_json = True
+            inner_json_end = fence.end()
     if opener is not None:
-        blocks.append(_Block(_fence_tag(opener), opener.end(), len(text), nested_json, closed=False))
+        blocks.append(_Block(_fence_tag(opener), opener.end(), len(text), inner_json_end, closed=False))
     return blocks
 
 
@@ -324,7 +340,10 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
     would find in prose, but it can BE the last line, so that one line is tried too.
     Prose AFTER the value is not tolerated here (a fenced value is, see
     :func:`_fenced_json`); nor is a value that starts mid-line ("The result is {...}").
-    A value that ends the answer wins over a fenced block before it.
+    A value that ends the answer wins over a fenced block before it. Inside a fenced block
+    the value has to be the block's ONLY content, as it is for :func:`_fenced_json`: anything
+    before it (a first value, a comment, half a draft) makes the answer invalid. (For a block
+    that swallowed a json block, "before it" starts where the swallowed block does.)
 
     A candidate must not be:
 
@@ -387,8 +406,8 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
             continue
         covered_until = max(covered_until, end)
         if text[end:].strip() in ("", _FENCE):
-            if block is not None and _is_outcome_tag(block.tag) and _follows_a_value_of(text, block, start):
-                raise _EndsUnfinished("the fenced block holds more than one JSON value")
+            if block is not None and text[block.outcome_start : start].strip():
+                raise _EndsUnfinished(_NOT_ONE_VALUE)
             return value
         last_success_end = end
     if last_broken is not None and last_broken[0] >= last_success_end:
@@ -401,23 +420,11 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
     raise ValueError("no JSON value ends the answer")
 
 
-def _follows_a_value_of(text: str, block: _Block, position: int) -> bool:
-    """Whether ``block`` starts with a complete JSON value that ends before ``position``: a
-    fenced block that holds two values is not one outcome, and the second is not its value.
-    (What precedes the value in a block that is not one — prose a stray fence swallowed —
-    is not a value, and this is False.)"""
-    try:
-        _, end = _decode_at(text, block.body_start)
-    except (ValueError, RecursionError):
-        return False
-    return end <= position
-
-
 def _block_value(text: str, body_start: int, body_end: int) -> Any:
     """The one JSON value a fenced block holds: its body is that value and nothing else."""
     value, end = _decode_at(text, body_start)
     if text[end:body_end].strip():
-        raise ValueError("the fenced block holds more than one JSON value")
+        raise ValueError(_NOT_ONE_VALUE)
     return value
 
 

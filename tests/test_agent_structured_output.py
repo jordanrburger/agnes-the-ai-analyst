@@ -742,7 +742,7 @@ def test_validate_refuses_a_fenced_block_that_holds_two_values(tag):
     answer = f'Briefing.\n```{tag}\n{{"name": "Draft", "age": 1}}\n{{"name": "Ada", "age": 30}}\n```'
     ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
     assert ok is False and parsed is None
-    assert "more than one JSON value" in err
+    assert "exactly one JSON value" in err
 
 
 @pytest.mark.parametrize(
@@ -822,6 +822,50 @@ def test_validate_refuses_an_outcome_block_that_was_started_after_a_complete_out
     ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
     assert ok is False and parsed is None
     assert "not valid JSON" in err
+
+
+@pytest.mark.parametrize("tag", ["json", ""])
+@pytest.mark.parametrize("junk", ["{malformed", "// the draft", "[1", "prose that opens the block", "]"])
+def test_validate_refuses_a_fenced_block_with_anything_before_its_value(tag, junk):
+    """The value closes the answer, but the block is not one JSON value: what is written
+    before it in there is not JSON, and the block is the outcome or it is nothing."""
+    answer = f'Briefing.\n```{tag}\n{junk}\n{{"name": "Ada", "age": 30}}\n```'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "exactly one JSON value" in err
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # the block never closes
+        'Briefing.\n```json\n{malformed\n{"name": "Ada", "age": 30}',
+        # ...after a quoted example that would fit the schema
+        'Old:\n```json\n{"name": "Old", "age": 1}\n```\nNew:\n```json\n{malformed\n{"name": "Ada", "age": 30}\n```',
+        # a stray fence swallowed the json block: the block it swallowed is still one
+        'Run:\n```bash\nls\nReport.\n```json\n{malformed\n{"name": "Ada", "age": 30}\n```',
+        'Run:\n```\nReport.\n```json\n{"name": "Draft", "age": 1}\n{"name": "Ada", "age": 30}\n```',
+    ],
+)
+def test_validate_refuses_a_value_that_follows_junk_in_its_block_wherever_the_block_sits(answer):
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "exactly one JSON value" in err
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        'Briefing.\n```json\n\n   {"name": "Ada", "age": 30}\n\n```',
+        'Briefing.\n```\n\n{"name": "Ada", "age": 30}\n```',
+        # the prose a stray fence swallowed comes BEFORE the block's own fence, not inside it
+        'Run:\n```\nReport.\nMore.\n```json\n\n{"name": "Ada", "age": 30}\n```',
+    ],
+)
+def test_validate_takes_a_fenced_value_with_only_blank_space_before_it(answer):
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
 
 
 # ---------------------------------------------------------------------------

@@ -2,18 +2,20 @@
 
 The unit tests in `test_agent_structured_output.py` pin the shapes somebody thought of. This
 file pins what has to hold for shapes nobody did: the code that finds the JSON in an agent's
-answer (prose, fences, quoted examples, decoys, a turn cut off mid-value) was reviewed five
-times, and each round found a shape the unit tests missed. Generation is seeded, so a failure
-is reproducible: the message prints the answer.
+answer (prose, fences, quoted examples, decoys, a turn cut off mid-value) was reviewed round
+after round, and each round found a shape the unit tests missed. Generation is seeded, so a
+failure is reproducible: the message prints the answer.
 
 * A well-formed answer of every shape yields exactly its outcome.
 * An answer cut off anywhere inside the outcome is never accepted — not as a fragment of it,
   and not as a quoted example that came before it.
 * A quoted example followed by a BROKEN outcome is never taken for the outcome.
+* A fenced block is the outcome exactly when its body is one JSON value.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import random
 
@@ -166,3 +168,58 @@ def test_every_prefix_of_the_outcome_is_refused(shape):
             answer = head + rendered[:cut]
             ok, parsed, _ = validate(answer, _ANY)
             assert not ok, f"{shape}: accepted {parsed!r} at {cut}/{len(rendered)}\n{answer!r}"
+
+
+# What a fenced block might hold, a piece at a time: a value, part of one, and what is not JSON.
+_BODY_PIECES = ["", '{"a": 1}', "[2]", '"s"', "7", "{bad", "junk", "// note", "[", "]", ",", '{"a":']
+
+# Where a fenced block can sit, and whether a body that is a scalar is found there. (A block that
+# a stray fence swallowed is only searched for a value that opens a line — an object or an array.)
+_FENCED = {
+    "json": (lambda body: f"Report.\n```json\n{body}\n```", True),
+    "bare": (lambda body: f"Report.\n```\n{body}\n```", True),
+    "jsonc": (lambda body: f"Report.\n```jsonc\n{body}\n```", True),
+    "json_unclosed": (lambda body: f"Report.\n```json\n{body}", True),
+    "bare_unclosed": (lambda body: f"Report.\n```\n{body}", True),
+    "json_then_prose": (lambda body: f"Report.\n```json\n{body}\n```\nThanks.", True),
+    "after_an_example": (lambda body: f"Old:\n{_EXAMPLE_FENCE}\nReport.\n```json\n{body}\n```", True),
+    "after_a_stray_bash_fence": (lambda body: f"Run:\n```bash\nls\nReport.\n```json\n{body}\n```", False),
+    "after_a_stray_bare_fence": (lambda body: f"Run:\n```\nReport.\n```json\n{body}\n```", False),
+}
+
+_NOT_A_VALUE = object()
+
+
+def _bodies():
+    """Every sequence of up to three pieces, on separate lines and on one line, and longer ones at random."""
+    for count in range(4):
+        for pieces in itertools.product(_BODY_PIECES, repeat=count):
+            yield "\n".join(pieces)
+            yield " ".join(pieces)
+    rnd = random.Random("fenced-bodies")
+    for _ in range(600):
+        yield rnd.choice(["\n", " "]).join(rnd.choice(_BODY_PIECES) for _ in range(rnd.randint(4, 6)))
+
+
+def _the_value_of(body: str):
+    try:
+        return json.loads(body)
+    except ValueError:
+        return _NOT_A_VALUE
+
+
+@pytest.mark.parametrize("where", sorted(_FENCED))
+def test_a_fenced_block_is_the_outcome_exactly_when_it_holds_one_json_value(where):
+    """Junk before the value, a second value, prose inside the block, a value cut off, an
+    empty block: none of them is one JSON value, so none is an outcome — however it is placed
+    (closed or not, after a quoted example, swallowed by a stray fence) and whether or not a
+    complete value follows the junk."""
+    build, finds_scalars = _FENCED[where]
+    for body in _bodies():
+        answer = build(body)
+        ok, parsed, _ = validate(answer, _ANY)
+        wanted = _the_value_of(body)
+        if wanted is _NOT_A_VALUE:
+            assert not ok, f"{where}: took {parsed!r} from a block that is not one JSON value\n{answer!r}"
+        elif finds_scalars or isinstance(wanted, (list, dict)):
+            assert ok and parsed == wanted, f"{where}: ok={ok} parsed={parsed!r}, wanted {wanted!r}\n{answer!r}"
