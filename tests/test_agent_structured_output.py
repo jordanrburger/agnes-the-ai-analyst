@@ -1433,6 +1433,47 @@ def test_validate_async_frees_its_slot_when_the_awaiting_request_is_cancelled(mo
     assert structured_output._evaluations_held == 0
 
 
+def test_validate_async_drops_a_request_cancelled_before_its_evaluation_started(monkeypatch):
+    """A request cancelled while it is still QUEUED behind the running evaluations never starts a
+    child, and its slot is freed at once rather than leaking for the life of the process."""
+    import asyncio
+    import threading
+
+    release = threading.Event()
+    started: list[int] = []
+
+    def _child(*args, **kwargs):
+        started.append(1)
+        release.wait(10)
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _child)
+    answer = '{"name": "Ada", "age": 30}'
+
+    async def _drive():
+        running = [
+            asyncio.ensure_future(structured_output.validate_async(answer, _RESPONSE_FORMAT))
+            for _ in range(structured_output._EVALUATION_WORKERS)
+        ]
+        await asyncio.sleep(0.2)
+        queued = asyncio.ensure_future(structured_output.validate_async(answer, _RESPONSE_FORMAT))
+        await asyncio.sleep(0.1)
+        held_before = structured_output._evaluations_held
+        queued.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await queued
+        held_after = structured_output._evaluations_held
+        release.set()
+        await asyncio.gather(*running)
+        return held_before, held_after
+
+    held_before, held_after = asyncio.run(_drive())
+    assert held_before == structured_output._EVALUATION_WORKERS + 1
+    assert held_after == structured_output._EVALUATION_WORKERS  # the queued one gave its slot back at once
+    assert len(started) == structured_output._EVALUATION_WORKERS  # and never started a child
+    assert structured_output._evaluations_held == 0
+
+
 def test_responses_an_evaluator_that_fails_is_a_503_that_keeps_the_paid_answer(env, monkeypatch, no_retry_pause):
     """An evaluator outage says nothing about the caller's schema. It must not be a 422 that is
     cached under the Idempotency-Key for a day: it is a retryable 503 that keeps the paid answer,

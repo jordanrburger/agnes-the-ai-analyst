@@ -88,6 +88,11 @@ memory cap (`app/chat/structured_output.py` -> `src/_schema_eval_worker.py`, thr
 space, on a small pool of its own), and never let jsonschema fetch a `$ref` from a URL. Do not
 answer with a hand-rolled "safe regex" check: `^(a+)+$` and its relatives are not the only
 way a schema costs unbounded time (a `$ref` chain over `anyOf` needs no regex at all).
+Keep the two failure classes apart: what the child says about the input (it does not match,
+it ran too long, it ran out of memory) is a verdict on that input, but the child failing
+itself (it cannot start, it crashes) is a retryable service error, never a verdict. A
+verdict about input that was never checked is false, and replayed under an `Idempotency-Key`
+it is permanent (`EvaluatorUnavailable`, `503 evaluator_unavailable`).
 
 Text the model wrote is untrusted too, because whoever writes the prompt steers it: a
 `(.*?)` after an opening delimiter that may never close is quadratic. `_strip_fence` was
