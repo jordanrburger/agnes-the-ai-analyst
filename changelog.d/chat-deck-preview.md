@@ -1,0 +1,9 @@
+### Added
+- Chat: a PowerPoint deck the agent writes now opens in a side pane showing the rendered slides — page through them with the arrows or thumbnails, download the deck, or fall back to the slide text. Deck chips on an answer gain a **Preview** action. Rendering uses the server's LibreOffice and is cached per file content.
+
+### Fixed
+- Chat file previews and downloads that fall back to the saved copy of a deliverable now use the newest copy, not the first one saved under that name.
+
+### Internal
+- Web frontend: widget islands (ADR-FE-7) — a React widget can mount into a page that is still Jinja as a second input of the one Vite build (`spa_island_tags`, registry `app/web/spa.py::ISLAND_ENTRIES`).
+- Server image: metric-compatible Office fonts (Carlito, Caladea, DejaVu) so LibreOffice renders keep their layout.
