@@ -357,6 +357,7 @@
                 "Succeeded 4d ago" is a failure to READ the history, not
                 evidence the schedule never ran. -#}
             {% if s.last_run %}data-has-run="1" data-last-run-id="{{ s.last_run.id }}"{% endif %}
+            data-run-count="{{ s.run_count or 0 }}"
             data-agent-id="{{ s.agent_id }}">
           <td>
             <div class="act-sched">

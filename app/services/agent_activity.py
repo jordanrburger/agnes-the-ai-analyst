@@ -160,6 +160,9 @@ def owner_schedules(
     # run LIST below is capped and only supplies the ids a client can dismiss
     # or fetch; it never decides whether a row is marked.
     counts: dict[str, int] = {}
+    # How many runs each schedule has recorded at all — so an opened row can
+    # say how many lie behind the few it shows.
+    totals: dict[str, int] = {}
     runs_available = True
     try:
         repo = agent_runs_repo()
@@ -175,6 +178,7 @@ def owner_schedules(
         known = {row["id"] for row in rows}
         asking = {ref: runs for ref, runs in asking.items() if ref in known}
         counts = {ref: n for ref, n in repo.count_attention_by_schedule(owner_user_id).items() if ref in known}
+        totals = {ref: n for ref, n in repo.count_runs_by_schedule(owner_user_id).items() if ref in known}
     except RequiresPostgresBackend:
         runs_available = False
     except Exception:
@@ -194,6 +198,7 @@ def owner_schedules(
                     issues_by_agent.get(r["agent_id"], ()),
                     now=now,
                     attention_count=counts.get(r["id"], 0),
+                    run_count=totals.get(r["id"], 0),
                 )
                 for r in rows
             ),
@@ -387,6 +392,7 @@ def _row(
     *,
     now: datetime,
     attention_count: int | None = None,
+    run_count: int = 0,
 ) -> dict[str, Any]:
     last_run_at = row.get("last_run_at")
     enabled = bool(row.get("enabled"))
@@ -444,6 +450,9 @@ def _row(
         # page fetched — still a marked row, still one problem.
         "attention_count": attention_count if attention_count is not None else len(asking),
         "attention_run_ids": [r["id"] for r in asking],
+        # Every run recorded for this schedule, so a client showing the newest
+        # few can say how many more there are.
+        "run_count": run_count,
         # The owner's connections this schedule's agent reaches that no longer
         # work — said BEFORE the run, with the fix. See `_connection_issues`.
         "connection_issues": list(connection_issues),

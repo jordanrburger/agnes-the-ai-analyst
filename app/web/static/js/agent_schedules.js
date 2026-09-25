@@ -266,14 +266,25 @@
     // Tens of runs: the page shows the newest few and the list continues on
     // request, a page at a time, in place — the reader who wants last month's
     // run scrolls into it here rather than being sent to another page.
-    if (page && page.has_more && page.next_cursor) body.appendChild(moreRuns(list, page));
+    if (page && page.has_more && page.next_cursor) body.appendChild(moreRuns(list, page, runs.length + (older ? older.length : 0)));
   }
 
-  function moreRuns(list, page) {
+  /** "Show 6 older runs": the number still behind the rows on screen, from
+   *  the row's total (`data-run-count`) less what is shown. A page flag can
+   *  only say "more"; a reader deciding whether to look wants to know how far
+   *  back the list goes. Falls back to the plain phrase when the total is
+   *  unknown or has moved since the page was drawn. */
+  function olderLabel(total, shown) {
+    var n = total - shown;
+    if (!(total > 0) || n <= 0) return "Show older runs";
+    return "Show " + n + " older run" + (n === 1 ? "" : "s");
+  }
+
+  function moreRuns(list, page, shown) {
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "act-run-more";
-    btn.textContent = "Show older runs";
+    btn.textContent = olderLabel(page.total, shown);
     btn.addEventListener("click", function () {
       btn.disabled = true;
       btn.textContent = "Loading…";
@@ -285,11 +296,12 @@
         .then(function (d) {
           ((d && d.data) || []).forEach(function (r) {
             list.appendChild(runRow(r));
+            shown++;
           });
           if (d && d.has_more && d.next_cursor) {
             page.next_cursor = d.next_cursor;
             btn.disabled = false;
-            btn.textContent = "Show older runs";
+            btn.textContent = olderLabel(page.total, shown);
           } else {
             btn.remove();
           }
@@ -352,7 +364,12 @@
       .then(function (d) {
         var recent = (d && d.data) || [];
         return loadOlderAsking(row, recent).then(function (older) {
-          render(body, recent, hadRun, older, { url: url, has_more: !!(d && d.has_more), next_cursor: d && d.next_cursor });
+          render(body, recent, hadRun, older, {
+            url: url,
+            has_more: !!(d && d.has_more),
+            next_cursor: d && d.next_cursor,
+            total: parseInt(row.dataset.runCount, 10) || 0,
+          });
         });
       })
       .catch(function () {

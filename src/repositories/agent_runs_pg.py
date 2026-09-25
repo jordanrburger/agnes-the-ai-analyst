@@ -459,6 +459,22 @@ class AgentRunsPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
+    def count_runs_by_schedule(self, owner_user_id: str) -> dict[str, int]:
+        """``{schedule_id: runs recorded}`` for this owner, one query.
+
+        The Schedules page opens a row on its newest few runs and continues
+        on request; this is how it says how many are still behind that
+        ("Show 6 older runs"), which a `has_more` flag cannot."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT trigger_ref, COUNT(*) AS n FROM agent_runs "
+                    "WHERE owner_user_id = :o AND trigger_kind = 'schedule' GROUP BY trigger_ref"
+                ),
+                {"o": owner_user_id},
+            ).all()
+        return {str(r[0]): int(r[1]) for r in rows if r[0]}
+
     def count_attention_by_schedule(self, owner_user_id: str) -> dict[str, int]:
         """``{schedule_id: runs still asking}`` for this owner — the badge's
         predicate, grouped, with no limit.

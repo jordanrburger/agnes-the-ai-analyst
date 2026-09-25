@@ -272,6 +272,19 @@ class TestAttention:
 
         assert repo.count_attention_for_owner("u_owner") == 0
 
+    def test_runs_are_counted_per_schedule_whatever_their_outcome(self, repo, pg_engine):
+        """`run_count` is every run recorded for the schedule — the number an
+        opened row uses to say how many lie behind the few it shows — so it
+        counts successes and acknowledged failures alike, unlike attention."""
+        sid = _live_schedule(pg_engine)
+        for i, status in enumerate(["succeeded", "failed", "succeeded"]):
+            _open(repo, f"run_{i}", trigger_ref=sid, started=_T0 + timedelta(hours=i))
+            repo.close_run(f"run_{i}", status, error_code="boom" if status == "failed" else None)
+        _open(repo, "run_manual", kind="manual", started=_T0 + timedelta(hours=9))
+
+        assert repo.count_runs_by_schedule("u_owner") == {sid: 3}
+        assert repo.count_attention_by_schedule("u_owner") == {sid: 1}
+
     def test_deleting_the_agent_stops_its_schedules_asking_even_if_a_row_survives(self, repo, pg_engine):
         """The Schedules page lists a schedule only while its agent is live.
         If the agent is soft-deleted but its schedule row outlives the cascade

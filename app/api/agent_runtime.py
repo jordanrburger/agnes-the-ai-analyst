@@ -1100,6 +1100,7 @@ class ScheduleRowOut(BaseModel):
     last_run: ScheduleRunOut | None = None
     attention_count: int
     attention_run_ids: list[str]
+    run_count: int = 0
     connection_issues: list[ConnectionIssueOut]
 
 

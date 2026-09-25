@@ -11187,6 +11187,11 @@
             ],
             "title": "Prompt"
           },
+          "run_count": {
+            "default": 0,
+            "title": "Run Count",
+            "type": "integer"
+          },
           "schedule": {
             "title": "Schedule",
             "type": "string"

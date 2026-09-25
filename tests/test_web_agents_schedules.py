@@ -509,6 +509,9 @@ class TestTheBadgeCountsSchedules:
             def count_attention_by_schedule(self, owner):
                 return {"s_noisy": 500, "s_quiet": 1}
 
+            def count_runs_by_schedule(self, owner):
+                return {"s_noisy": 900, "s_quiet": 40}
+
         monkeypatch.setattr(svc, "agent_runs_repo", lambda: FakeRuns())
         monkeypatch.setattr(agent_runs_pg, "MAX_LIMIT", 200, raising=False)
 
@@ -518,6 +521,7 @@ class TestTheBadgeCountsSchedules:
         assert result.attention_total == 2, "two schedules asking — what the rail badge says"
         assert by_id["s_quiet"]["attention_count"] == 1, "the quiet schedule's row is still marked"
         assert by_id["s_noisy"]["attention_count"] == 500
+        assert by_id["s_noisy"]["run_count"] == 900, "the opened row can say how many runs are behind the few it shows"
         assert len(by_id["s_noisy"]["attention_run_ids"]) == 200, "the ids a client can dismiss are the capped list's"
         assert [r["id"] for r in result.rows][:2] == ["s_noisy", "s_quiet"] or [r["id"] for r in result.rows][:2] == [
             "s_quiet",
@@ -533,6 +537,9 @@ class TestTheBadgeCountsSchedules:
                 for r in self.list_attention_for_owner(owner, limit=10**6):
                     out[r["trigger_ref"]] = out.get(r["trigger_ref"], 0) + 1
                 return out
+
+            def count_runs_by_schedule(self, owner):
+                return self.count_attention_by_schedule(owner)
 
             def latest_for_trigger(self, kind, ref):
                 return None
@@ -1374,6 +1381,9 @@ class TestEveryUnseenFailureIsFindable:
                 for r in self.list_attention_for_owner(owner, limit=10**6):
                     out[r["trigger_ref"]] = out.get(r["trigger_ref"], 0) + 1
                 return out
+
+            def count_runs_by_schedule(self, owner):
+                return self.count_attention_by_schedule(owner)
 
             def latest_for_trigger(self, kind, ref):
                 return dict(TestEveryUnseenFailureIsFindable.LATEST_SUCCESS)

@@ -123,18 +123,23 @@
 .act-prompt {
     display: flex;
     align-items: baseline;
-    gap: 6px;
+    gap: 8px;
+    /* A reading measure, not the table's width: a line that runs the whole
+       page is hard to take in, and "More" at its far end was a mile from the
+       words it unfolds. Short prompts end where they end; long ones cut at
+       the measure with More right after, and unfold within it. */
+    max-width: 72ch;
     margin: 6px 14px 8px 0;
     font-size: 13px;
     line-height: 1.45;
-    color: var(--ds-text-secondary);
 }
 .act-prompt-t {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    color: var(--ds-text-primary);
 }
 .act-prompt--full .act-prompt-t {
     white-space: pre-line;
@@ -168,10 +173,11 @@
     cursor: default;
     text-decoration: none;
 }
+/* The label is a quiet lead-in; the prompt's own words carry the weight. */
 .act-prompt-k {
     flex: 0 0 auto;
     color: var(--ds-text-muted);
-    font-size: 13px;
+    font-size: 12px;
 }
 
 .act-cadence {
