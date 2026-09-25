@@ -79,7 +79,7 @@ final class TerminationCoordinatorTests: XCTestCase {
     XCTAssertEqual(runner.shutdownCalls(), [.graceful(cancelRunningTurn: nil)])
   }
 
-  /// Devin review on #2488: between the synchronous latch and the
+  /// Between the synchronous latch and the
   /// coordinator's `disconnect`, a Send must already be refused — otherwise
   /// it starts a turn the quit then exits under without cancelling.
   func testASendIssuedAfterTerminationBeginsIsRefusedBeforeDisconnectRuns() async {
