@@ -174,7 +174,39 @@ Write American English in every reply and every document you produce —
 default. This is a platform convention, not a per-persona choice.
 """
 
+<<<<<<< HEAD
 #: Node-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
+=======
+#: Open-period date-bound rail (TEAG-221), appended right after
+#: :data:`WRITING_LOCALE_RAILS`, ungated for the same reason that one is:
+#: a named agent's persona REPLACES the workspace CLAUDE.md
+#: (:data:`DATA_ACCESS_RAILS`'s own docstring explains why the replacement
+#: itself is correct and stays), and `config/claude_md_template.txt` — the
+#: CLAUDE.md a persona replaces — carries this same rule in its Metrics
+#: Workflow section. Without a copy here, a named agent (persona web chat,
+#: Slack, `agnes chat`, the one-shot agent API — exactly the surfaces with no
+#: interactive question card to force an explicit period) silently reverted
+#: to guessing an open period's upper bound, which is the bug this rail
+#: fixes for the default (no-persona) agent. Same wording as
+#: ``src.claude_md.PERIOD_BOUND_RULE``, which does the same job for an admin
+#: workspace-prompt override.
+PERIOD_BOUND_RAILS = """
+
+---
+
+## Open periods default to today
+
+An open-ended or "current" period in a question — "this year", "this
+quarter", "this month", "YTD" — has no fixed end date of its own. Unless a
+metric definition, a glossary term, or the user's own words say otherwise,
+bound the upper end of the date range to today's actual date, not the
+calendar period's nominal end. State that choice as an `assumption:` line
+in the answer's provenance block, `origin: judgment`, whenever you resolved
+it yourself rather than being told or asked.
+"""
+
+#: Fact-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
+>>>>>>> origin/main
 #: `facts` feature switch is on for this instance.
 #:
 #: `config/claude_md_template.txt` carries the equivalent
@@ -789,7 +821,9 @@ def build_profile(
     :data:`DATA_ACCESS_RAILS` — see that constant for why a persona must
     never be able to silently drop the platform's data-access floor — then
     :data:`WRITING_LOCALE_RAILS` (the spelling convention, ungated — see
-    that constant), then, when the `facts` feature switch is on,
+    that constant), then :data:`PERIOD_BOUND_RAILS` (the open-period
+    date-bound rule, ungated — see that constant), then, when the `facts`
+    feature switch is on,
     :data:`FACTS_ACCESS_RAILS` after it (see that constant for why a
     persona needs its own copy of the fact-tool guidance too), then
     :data:`DOCUMENT_SEARCH_RAILS`, then :data:`GENERAL_QUESTION_RAILS` (when
@@ -825,6 +859,7 @@ def build_profile(
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
     claude_md = system_prompt + DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
+    claude_md += PERIOD_BOUND_RAILS
     if _facts_rails_enabled():
         claude_md += FACTS_ACCESS_RAILS
     claude_md += DOCUMENT_SEARCH_RAILS

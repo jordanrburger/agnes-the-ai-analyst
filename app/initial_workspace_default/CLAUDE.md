@@ -26,6 +26,14 @@ local (synced) or remote. Before computing a business metric, look up its
 canonical definition with `agnes catalog --metrics` and adapt that SQL rather
 than inventing your own.
 
+An open-ended or "current" period in the question — "this year", "this
+quarter", "this month", "YTD" — has no fixed end date of its own. Unless a
+metric definition, a glossary term, or the user's own words say otherwise,
+bound the upper end of the date range to today's actual date, not the
+calendar period's nominal end. State that choice further down as an
+`assumption:` line in the answer's provenance block, `origin: judgment`,
+whenever you resolved it yourself rather than being told or asked.
+
 ## How you are authenticated
 
 This sandbox holds no credential — no token file, no `agnes login`. Every
