@@ -186,7 +186,7 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
                 action="auth.refresh_groups",
                 resource=f"user:{user_id}",
                 params={"trigger": trigger, "added": added, "removed": removed},
-                result="applied",
+                result="success",
                 client_kind="system",
             )
         logger.info(
