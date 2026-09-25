@@ -1088,6 +1088,52 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(sweepReasons.first, .foreground)
   }
 
+  /// A Library mutation arriving while a full sweep is already queued
+  /// behind a running one must not narrow that queued sweep to the
+  /// mutation's Library-only refresh: the broader pending reason wins.
+  func testAPendingFullSweepAbsorbsALaterMutation() async {
+    let cli = ChatTestCLI()
+    let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
+    let coordinator = coordinator(cli: cli, chat: chat)
+    var sweepReasons: [RefreshCoordinator.Reason] = []
+    coordinator.onSweepForTesting = { sweepReasons.append($0) }
+    cli.blockNextListChatSessions()
+
+    async let running: Void = coordinator.refreshAll(reason: .timer, executable: executable)
+    await cli.waitUntilListChatSessionsIsBlocked()
+    async let queuedFull: Void = coordinator.refreshAll(reason: .foreground, executable: executable)
+    await waitUntil { coordinator.pendingSweepReasonForTesting == .foreground }
+    async let mutation: Void = coordinator.refreshAll(reason: .mutation, executable: executable)
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(coordinator.pendingSweepReasonForTesting, .foreground)
+
+    cli.resumeListChatSessions()
+    _ = await (running, queuedFull, mutation)
+    XCTAssertEqual(sweepReasons, [.timer, .foreground])
+  }
+
+  /// The reverse keeps working: a full request arriving after a pending
+  /// mutation widens it.
+  func testALaterFullRequestWidensAPendingMutation() async {
+    let cli = ChatTestCLI()
+    let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
+    let coordinator = coordinator(cli: cli, chat: chat)
+    var sweepReasons: [RefreshCoordinator.Reason] = []
+    coordinator.onSweepForTesting = { sweepReasons.append($0) }
+    cli.blockNextListChatSessions()
+
+    async let running: Void = coordinator.refreshAll(reason: .timer, executable: executable)
+    await cli.waitUntilListChatSessionsIsBlocked()
+    async let mutation: Void = coordinator.refreshAll(reason: .mutation, executable: executable)
+    await waitUntil { coordinator.pendingSweepReasonForTesting == .mutation }
+    async let full: Void = coordinator.refreshAll(reason: .foreground, executable: executable)
+    for _ in 0..<20 { await Task.yield() }
+
+    cli.resumeListChatSessions()
+    _ = await (running, mutation, full)
+    XCTAssertEqual(sweepReasons, [.timer, .foreground])
+  }
+
   // MARK: - Suggestion chip while a transition is in flight
 
   /// A suggestion chip is

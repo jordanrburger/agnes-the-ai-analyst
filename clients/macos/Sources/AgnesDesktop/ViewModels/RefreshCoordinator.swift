@@ -60,7 +60,7 @@ public final class RefreshCoordinator: ObservableObject {
 
   /// `refreshAll` no longer runs unboundedly concurrently with itself.
   /// One sweep in flight, at most one more reason recorded as pending
-  /// (the latest coalesces over any earlier one) — the same shape
+  /// (merged with any earlier one by breadth) — the same shape
   /// `ChatModel.transition(_:)` already uses with
   /// `pendingTransition`/`transitionTask`.
   private var sweepTask: Task<Void, Never>?
@@ -251,24 +251,23 @@ public final class RefreshCoordinator: ObservableObject {
   }
 
   /// Spec 3.9's one refresh path. Coalesces: a call while a sweep is
-  /// already running records its `reason`/`executable` as pending (the
-  /// latest overwrites any earlier one) and returns once that pending
+  /// already running records its `reason`/`executable` as pending (merged
+  /// with any earlier one by breadth, below) and returns once that pending
   /// sweep — not just the one already in flight — has actually run, so
   /// `await coordinator.refreshAll(...)` never returns before ITS OWN
   /// request has been honoured.
   ///
-  /// Deferred, documented rather than fixed: a later `.mutation`
-  /// overwriting a pending `.timer`/`.foreground` means `runSweep`'s
-  /// `.mutation` branch — library + dashboard only — can run in place of
-  /// what would have been a full sweep. Not incorrect (the full sweep's
-  /// own reason self-corrects on the next 60 s tick), but a caller
-  /// relying on THAT PARTICULAR pending sweep actually being full would
-  /// be surprised. A reason-merge rule (rank reasons, keep the broadest
-  /// pending one) would close this; not implemented because nothing on
-  /// this branch depends on the distinction today.
+  /// Pending requests merge by breadth, not recency: a later `.mutation`
+  /// (Library and suggestions only) never narrows a full sweep already
+  /// queued, while a later full request widens a queued mutation. The
+  /// newest executable is always kept.
   public func refreshAll(reason: Reason, executable: URL?) async {
     guard !processes.isTerminating else { return }
-    pendingSweep = (reason, executable)
+    if let pending = pendingSweep, Self.breadth(pending.reason) > Self.breadth(reason) {
+      pendingSweep = (pending.reason, executable ?? pending.executable)
+    } else {
+      pendingSweep = (reason, executable)
+    }
     if let running = sweepTask {
       await running.value
       return
@@ -282,6 +281,16 @@ public final class RefreshCoordinator: ObservableObject {
     }
     sweepTask = task
     await task.value
+  }
+
+  /// How much a sweep refreshes: a workspace change also drops every cache
+  /// first, a mutation refreshes Library and suggestions only.
+  private static func breadth(_ reason: Reason) -> Int {
+    switch reason {
+    case .mutation: 0
+    case .foreground, .timer: 1
+    case .workspaceChanged: 2
+    }
   }
 
   private func runSweep(reason: Reason, executable: URL?) async {
