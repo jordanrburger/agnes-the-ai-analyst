@@ -1,3 +1,15 @@
+/**
+ * Pixel comparison, in two roles:
+ *
+ * - The **selftest** (render one page twice, compare exact) still blocks: two renders of one
+ *   page must be byte-identical, or a live element needs a `masks` entry.
+ * - The **legacy** comparison (a `spa:true` page against its `/_legacy` Jinja mirror) is
+ *   advisory only, since the structural parity gate (`structure.spec.ts`) plus the a11y twin
+ *   audit (`a11y.spec.ts`) are what blocks a flip now — a pixel diff is expected on a
+ *   deliberate visual rewrite and was never the right signal to fail a build on. A diff over
+ *   `maxDiffRatio` is recorded as a Playwright annotation and a line in
+ *   `output/gates/pixel-report.md` for the reviewer to look at, not a failed assertion.
+ */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { test, expect } from '@playwright/test'
@@ -10,6 +22,27 @@ const manifest = loadManifest()
 const DIFFS = resolve(OUTPUT_DIR, 'diffs')
 mkdirSync(DIFFS, { recursive: true })
 
+const PIXEL_REPORT = resolve(OUTPUT_DIR, 'pixel-report.md')
+/** Written lazily, on the first over-budget diff a worker in THIS process observes, rather than
+ *  at import time — importing the file must not truncate a report another shard's workers are
+ *  still appending to. Advisory only: a race between parallel workers here costs the review aid
+ *  a line, never a red build, so this stays a plain module-level flag rather than a lock. */
+let pixelReportStarted = false
+function appendPixelReport(line: string): void {
+  if (!pixelReportStarted) {
+    pixelReportStarted = true
+    writeFileSync(
+      PIXEL_REPORT,
+      '# Pixel diff report (advisory)\n\n' +
+        'No longer a blocking gate — see the structural parity gate (`structure.spec.ts`) and the ' +
+        'a11y twin audit (`a11y.spec.ts`) for what blocks a flip. Each line below is one page whose ' +
+        'React render differs from its Jinja mirror by more than `maxDiffRatio`: worth a look before ' +
+        'the flip ships, not something to chase to zero.\n\n',
+    )
+  }
+  writeFileSync(PIXEL_REPORT, `- ${line}\n`, { flag: 'a' })
+}
+
 function saveTriplet(slug: string, a: Buffer, b: Buffer, diff: Buffer): string {
   writeFileSync(resolve(DIFFS, `${slug}.a.png`), a)
   writeFileSync(resolve(DIFFS, `${slug}.b.png`), b)
@@ -21,7 +54,8 @@ test.describe('parity: compare pipeline', () => {
   test('a deliberately altered render is reported as different', async ({ page }) => {
     const entry = manifest.pages.find((p) => !p.skip)
     test.skip(!entry, 'no un-skipped page in pages.json')
-    const a = await renderOnce(page, entry!.path, entry!, manifest)
+    const path = await runSeed(page, entry!, manifest)
+    const a = await renderOnce(page, path, entry!, manifest)
     // z-index is load-bearing, not decoration: the marker sits at the viewport's
     // top-left corner, which on every page of the rail chrome is already covered
     // by the fixed nav rail. Without it the box paints UNDER the rail, the two
@@ -77,9 +111,9 @@ test.describe('parity: selftest (each page against itself)', () => {
       // timeout rather than a diff. `test.slow()` triples the budget for the
       // tests that render twice; nothing about the comparison gets more tolerant.
       test.slow()
-      await runSeed(page, entry, manifest)
-      const first = await renderOnce(page, entry.path, entry, manifest)
-      const second = await renderOnce(page, entry.path, entry, manifest)
+      const path = await runSeed(page, entry, manifest)
+      const first = await renderOnce(page, path, entry, manifest)
+      const second = await renderOnce(page, path, entry, manifest)
       const result = comparePng(first, second, 'exact')
       const slug = `selftest-${slugForPath(entry.path)}`
       if (result.diffRatio > SELFTEST_MAX_DIFF_RATIO || result.sizeMismatch) {
@@ -105,27 +139,28 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
   )
   for (const route of pairs) {
     const entry = manifest.pages.find((p) => p.path === route.path)
-    test(`${route.path} matches /_legacy${route.path}`, async ({ page }) => {
+    test(`${route.path} pixel diff against /_legacy${route.path} (advisory)`, async ({
+      page,
+    }, testInfo) => {
       expect(
         entry,
         `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`,
       ).toBeDefined()
       test.skip(Boolean(entry!.skip ?? entry!.skipParity), entry!.skip ?? entry!.skipParity)
       test.slow() // renders twice, same budget as the selftest above
-      await runSeed(page, entry!, manifest)
-      const react = await renderOnce(page, route.path, entry!, manifest)
-      const legacy = await renderOnce(page, `/_legacy${route.path}`, entry!, manifest)
+      const path = await runSeed(page, entry!, manifest)
+      const react = await renderOnce(page, path, entry!, manifest)
+      const legacy = await renderOnce(page, `/_legacy${path}`, entry!, manifest)
       const result = comparePng(react, legacy)
       const slug = `legacy-${slugForPath(route.path)}`
       const where = saveTriplet(slug, react, legacy, result.diff)
-      expect(
-        result.sizeMismatch,
-        `${route.path}: React and Jinja pages differ in size — see ${where}`,
-      ).toBe(false)
-      expect(
-        result.diffRatio,
-        `${route.path}: React render differs from the Jinja page (ratio ${result.diffRatio.toFixed(5)} > ${entry!.maxDiffRatio}) — see ${where}`,
-      ).toBeLessThanOrEqual(entry!.maxDiffRatio)
+      const overBudget = result.sizeMismatch || result.diffRatio > entry!.maxDiffRatio
+      if (!overBudget) return
+      const description = result.sizeMismatch
+        ? `${route.path}: React and Jinja pages differ in size — see ${where}`
+        : `${route.path}: React render differs from the Jinja page (ratio ${result.diffRatio.toFixed(5)} > ${entry!.maxDiffRatio}) — see ${where}`
+      testInfo.annotations.push({ type: 'pixel-diff', description })
+      appendPixelReport(description)
     })
   }
 })

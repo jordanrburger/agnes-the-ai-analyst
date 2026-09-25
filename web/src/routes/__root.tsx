@@ -1,6 +1,7 @@
 import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
+import { matchesTemplate } from '../routePattern'
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   component: ServerGate,
@@ -20,7 +21,8 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 function ServerGate() {
   const { bootstrap } = Route.useRouteContext()
   const { pathname } = useLocation()
-  if (!bootstrap.routes.some((r) => r.spa && r.path === pathname)) return <LegacyHandoff />
+  if (!bootstrap.routes.some((r) => r.spa && matchesTemplate(r.path, pathname)))
+    return <LegacyHandoff />
   return <Outlet />
 }
 
@@ -41,7 +43,7 @@ export function legacyHandoffUrl(pathname: string, search: string, hash: string)
 function LegacyHandoff() {
   const { bootstrap } = Route.useRouteContext()
   const { pathname } = useLocation()
-  const isServerSpaRoute = bootstrap.routes.some((r) => r.spa && r.path === pathname)
+  const isServerSpaRoute = bootstrap.routes.some((r) => r.spa && matchesTemplate(r.path, pathname))
   useEffect(() => {
     if (!isServerSpaRoute) {
       handoff.go(legacyHandoffUrl(pathname, window.location.search, window.location.hash))

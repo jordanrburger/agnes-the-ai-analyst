@@ -48,10 +48,23 @@ entry is still `spa: false` and React ships unflipped.
 5. **Add the `/_legacy` mirror** to `app/web/router.py` (stack
    `@router.get("/_legacy<path>")` above the existing decorator) and declare
    `GET /_legacy<path>` in `src/audit_posture.py`.
-6. **Flip** `"spa": true` — the flip is what makes the parity and a11y gates
-   run on this page, so land it only with the `frontend-gates` workflow green
+6. **Flip** `"spa": true` — the flip is what makes the parity, a11y and
+   **structural parity** gates run on this page (`pnpm --dir web gates:structure`,
+   `web/gates/structure.spec.ts`), plus the Python role-parity check
+   (`tests/test_spa_role_parity.py`, every legacy role × anonymous against the
+   `/_legacy` twin), so land it only with the `frontend-gates` workflow green
    on the flipped entry. Re-point the server-rendered assertions in the page
-   test to `/_legacy<path>` and add a shell test in the same change.
+   test to `/_legacy<path>` and add a shell test in the same change. The pixel
+   diff (`gates:parity`'s "legacy" mode) is advisory only now — a review aid
+   attached to the PR, not a gate — because a deliberate visual rewrite is
+   expected to diff in pixels; structural parity plus the a11y twin audit are
+   what block the flip.
+
+   **A parameterized route** (a path with one `{name}` segment) additionally
+   needs: an `"entity"` key on the route's `web/spa-routes.json` entry naming
+   an `ENTITIES` lookup in `app/web/spa.py` (existence check + the 404 detail
+   the Jinja twin already gives); and a `seed` plus a template `path` entry in
+   `web/gates/pages.json` so the gates have a concrete id to render against.
 
 ## Dev loop
 
