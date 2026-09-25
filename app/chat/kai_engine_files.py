@@ -121,7 +121,7 @@ _CHUNK_BYTES = 64 * 1024
 #: comment in ``app/api/chat_session_files.py``: it is one shared per-user
 #: directory with no chat id recorded, so listing it here would surface an
 #: upload from one conversation inside every other one until TEAG-212 scopes
-#: uploads per chat (TEAG-211, caught by Devin Review before merge).
+#: uploads per chat (TEAG-211).
 _TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 

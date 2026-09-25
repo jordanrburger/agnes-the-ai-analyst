@@ -202,8 +202,8 @@ _SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "ve
 #: every one of the user's sessions links to; ``POST /api/chat/uploads``
 #: writes there with no chat id recorded (TEAG-212 is the fix for that).
 #: TEAG-211 tried excluding only the template entries and keeping ``uploads``
-#: listed, and Devin Review caught the consequence: a file uploaded in chat A
-#: immediately showed up in chat B's Files drawer too, offering preview and
+#: listed; a file uploaded in chat A immediately showed up in chat B's Files
+#: drawer too, offering preview and
 #: download of another conversation's — potentially another client's —
 #: document. That is a worse failure than the original "No files here yet"
 #: bug, so ``uploads`` stays excluded from this listing until TEAG-212 scopes
