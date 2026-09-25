@@ -263,6 +263,77 @@ def test_validate_is_not_thrown_by_json_looking_prose_after_the_closing_fence():
 
 
 @pytest.mark.parametrize(
+    "answer",
+    [
+        # The answer was cut off inside an outer value; the last complete child sits at
+        # the end and matches the schema, but recording it would report a success the
+        # run never had.
+        'Working.\n```json\n{\n"pending": [\n{"name": "Ada", "age": 30}',
+        'Working.\n{\n"pending": [\n{"name": "Ada", "age": 30}',
+        'Working.\n{\n"pending": [\n{"name": "Ada", "age": 30},\n{"name": "Bob", "age": 4',
+    ],
+)
+def test_validate_does_not_record_the_last_complete_child_of_a_truncated_value(answer):
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_does_not_record_the_last_line_of_a_truncated_value_as_a_scalar():
+    ok, parsed, err = validate('Working.\n{\n"a": [\n1,\n2', {"type": "json_schema", "schema": {"type": "integer"}})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_is_not_blocked_by_decoy_lines_that_fail_at_once():
+    """A prose line that merely begins with a brace fails where it stands; it says
+    nothing about what comes after it."""
+    answer = 'Working.\n{TODO}\n[see below\n\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_takes_a_bare_final_block_over_an_earlier_json_example():
+    answer = (
+        'Example:\n```json\n{"name": "Draft", "age": 1}\n```\nOutcome:\n```\n{"name": "Ada", "age": 30}\n```\nThanks'
+    )
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_takes_a_json_final_block_over_an_earlier_bare_example():
+    answer = (
+        'Example:\n```\n{"name": "Draft", "age": 1}\n```\nOutcome:\n```json\n{"name": "Ada", "age": 30}\n```\nThanks'
+    )
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_does_not_fall_back_past_a_malformed_bare_final_block():
+    answer = 'Example:\n```json\n{"name": "Draft", "age": 1}\n```\nOutcome:\n```\n{"name": "Ada",\n```\nThanks'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_skips_a_snippet_in_another_language_after_the_outcome():
+    answer = 'Outcome:\n```json\n{"name": "Ada", "age": 30}\n```\nTo reproduce:\n```bash\nls -la\n```'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_takes_a_fenced_value_from_an_answer_with_windows_line_endings():
+    answer = 'Working.\r\n```json\r\n{"name": "Ada", "age": 30}\r\n```\r\nBye.'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+@pytest.mark.parametrize(
     ("schema", "tail", "expected"),
     [
         ({"type": "integer"}, "42", 42),
