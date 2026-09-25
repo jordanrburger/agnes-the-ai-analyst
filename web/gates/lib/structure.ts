@@ -13,6 +13,11 @@ export interface Action {
   role: 'link' | 'button' | 'field'
   name: string
   href?: string
+  /** A field's control kind: the input's `type` (`search`, `checkbox`, …), `select` or `textarea`.
+   *  Without it a search box swapped for a checkbox of the same name would pass as the same field. */
+  kind?: string
+  /** Disabled natively or via `aria-disabled="true"`: present but unusable is not parity. */
+  disabled?: boolean
 }
 
 export interface Structure {
@@ -123,6 +128,13 @@ export async function extractStructure(
         const role = el.tagName === 'A' ? 'link' : isField(el) ? 'field' : 'button'
         const action: Action = { role, name: nameOf(el) }
         if (role === 'link') action.href = hrefOf(el)
+        if (role === 'field') {
+          // `.type` normalises a missing or unknown type to `text`, as the browser does.
+          action.kind = el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase()
+        }
+        if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') {
+          action.disabled = true
+        }
         actions.push(action)
       })
 
@@ -133,7 +145,13 @@ export async function extractStructure(
 }
 
 function actionKey(a: Action): string {
-  return `${a.role}\u0000${a.name}\u0000${a.href ?? ''}`
+  return [a.role, a.kind ?? '', a.name, a.href ?? '', a.disabled ? 'disabled' : ''].join('\u0000')
+}
+
+function describeAction(a: Action): string {
+  const kind = a.kind ? `[${a.kind}]` : ''
+  const href = a.href ? ` → ${a.href}` : ''
+  return `${a.role}${kind} "${a.name}"${href}${a.disabled ? ' (disabled)' : ''}`
 }
 
 function multisetDiff<T>(a: T[], b: T[], keyOf: (v: T) => string): T[] {
@@ -165,14 +183,10 @@ export function diffStructure(react: Structure, legacy: Structure): string[] {
   }
 
   for (const action of multisetDiff(legacy.actions, react.actions, actionKey)) {
-    findings.push(
-      `action missing in React: ${action.role} "${action.name}"${action.href ? ` → ${action.href}` : ''}`,
-    )
+    findings.push(`action missing in React: ${describeAction(action)}`)
   }
   for (const action of multisetDiff(react.actions, legacy.actions, actionKey)) {
-    findings.push(
-      `action extra in React: ${action.role} "${action.name}"${action.href ? ` → ${action.href}` : ''}`,
-    )
+    findings.push(`action extra in React: ${describeAction(action)}`)
   }
 
   return findings
