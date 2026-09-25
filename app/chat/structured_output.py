@@ -39,13 +39,20 @@ from app.chat.sources import strip_block, strip_next_actions_block
 #: The marker that opens and closes a fenced code block.
 _FENCE = "```"
 
-#: A fence opens a line (indentation allowed) — CommonMark's rule, and the reason a
-#: ``` inside a string of a JSON value is never one: a JSON string cannot hold a raw
-#: newline, so nothing inside it starts a line. Only three backticks are read as a
-#: fence: ``~~~`` and longer fences are not recognised. Group 1 is the info string's
-#: first word (``json`` for ```json), possibly empty; group 2 matches only when
-#: nothing but whitespace follows it on the line, which is all a CLOSING fence may carry.
-_FENCE_LINE_RE = re.compile(r"^[ \t]*```([A-Za-z0-9_+-]*)([ \t\r]*$)?", re.MULTILINE)
+#: A fence opens a line (indentation allowed), and what follows its three backticks on
+#: that line — the info string — holds no backtick: CommonMark's rule. That is why a ```
+#: inside a string of a JSON value is never a fence (a JSON string cannot hold a raw
+#: newline, so nothing inside it starts a line), and why ```json {...} ``` written on one
+#: line is not one either: it is a paragraph with inline code. Only three backticks are
+#: read as a fence: ``~~~`` and longer fences are not recognised. A CLOSING fence carries
+#: no info string.
+_FENCE_LINE_RE = re.compile(r"^[ \t]*```([^`\n]*)$", re.MULTILINE)
+
+
+def _fence_tag(fence: "re.Match[str]") -> str:
+    """The first word of a fence's info string, lowercased; empty when there is none."""
+    words = fence.group(1).split()
+    return words[0].lower() if words else ""
 
 
 def _is_outcome_tag(tag: str) -> bool:
@@ -119,13 +126,15 @@ _MAX_TRAILING_JSON_ATTEMPTS = 2_000
 
 _WHITESPACE_RE = re.compile(r"\s*")
 
-#: A closing fence at the end of its line — what may follow a value that was written
-#: on the fence's own line (```json {...} ```), and nothing else may.
-_CLOSING_FENCE_RE = re.compile(r"```[ \t]*(?:\r?\n|$)")
+#: What :func:`_inside_open_structure` counts: a bracket, or a whole JSON string (which is
+#: on one line, so a stray quote in prose cannot swallow the rest of the text) so that a
+#: bracket inside one is not a bracket.
+_BRACKET_OR_STRING_RE = re.compile(r'"(?:[^"\\\n]|\\.)*"|[\[\]{}]')
 
-#: How far back :func:`_continues_structure` looks for the last character before a value.
-#: A paragraph break longer than this is a break.
-_CONTINUATION_WINDOW = 256
+#: How far back :func:`_inside_open_structure` looks, and how many of the unclosed brackets
+#: in that window (the innermost) it tries. Both bound the work per candidate.
+_STRUCTURE_WINDOW = 1024
+_STRUCTURE_OPENERS = 8
 
 
 class _NoFencedJson(ValueError):
@@ -134,33 +143,34 @@ class _NoFencedJson(ValueError):
 
 class _EndsUnfinished(ValueError):
     """The answer ends inside a JSON value that was never finished, or with one that is
-    not JSON. Whatever precedes it — a quoted example, a fenced block — is not the
-    outcome, and nothing is tried in its place."""
+    not JSON, or its last JSON-looking value is malformed. Whatever precedes it — a
+    quoted example, a fenced block — is not the outcome, and nothing is tried in its
+    place."""
 
 
 class _Block(NamedTuple):
     """One fenced code block."""
 
     tag: str  # the info string's first word, lowercased; "" when there is none
-    body_start: int  # just after the opening fence's info word
+    body_start: int  # the end of the opening fence's line
     body_end: int  # where the closing fence's line starts; the end of the text if it never closes
 
 
 def _fence_blocks(text: str) -> list[_Block]:
     """The fenced blocks of ``text``, in order, read the way markdown reads them: a fence
-    opens a line, only a BARE fence (nothing else on its line) closes a block, and
-    anything else that looks like a fence inside a block is content. A block that is
-    never closed runs to the end of the text."""
+    opens a line, only a BARE fence (no info string) closes a block, and anything else
+    that looks like a fence inside a block is content. A block that is never closed runs
+    to the end of the text."""
     blocks: list[_Block] = []
     opener = None
     for fence in _FENCE_LINE_RE.finditer(text):
         if opener is None:
             opener = fence
-        elif not fence.group(1) and fence.group(2) is not None:
-            blocks.append(_Block(opener.group(1).lower(), opener.end(), fence.start()))
+        elif not fence.group(1).strip():
+            blocks.append(_Block(_fence_tag(opener), opener.end(), fence.start()))
             opener = None
     if opener is not None:
-        blocks.append(_Block(opener.group(1).lower(), opener.end(), len(text)))
+        blocks.append(_Block(_fence_tag(opener), opener.end(), len(text)))
     return blocks
 
 
@@ -184,13 +194,32 @@ def _extent(text: str, position: int) -> int:
         return len(text)
 
 
-def _continues_structure(text: str, position: int) -> bool:
-    """Whether the value at ``position`` continues the line before it. A line that ends in
-    a comma or an opening bracket is inside a structure, and so is what follows it: an
-    outcome opens a paragraph, it does not continue an enclosing value — one that was cut
-    off after a complete child, and opened somewhere this scan does not look (mid-line:
-    ``Result: {``)."""
-    return text[max(0, position - _CONTINUATION_WINDOW) : position].rstrip().endswith((",", "[", "{"))
+def _inside_open_structure(text: str, position: int) -> bool:
+    """Whether the value at ``position`` sits inside a structure that has not ended: a
+    bracket opened in the text just before it is still open there, and the text from it to
+    ``position`` is a valid PREFIX of a JSON value (so a stray bracket in prose does not
+    count). An outcome is not inside anything: this is how a cut-off value that opened
+    MID-LINE (``Result: {``), where the scan does not look for openers, is told from an
+    outcome. The innermost few unclosed brackets are tried, because an outer one may be
+    garbage the inner one is not. Only the last kilobyte or so is read, a bracket inside a
+    string does not count, and a closer with nothing to close is ignored."""
+    opened: list[int] = []
+    for token in _BRACKET_OR_STRING_RE.finditer(text, max(0, position - _STRUCTURE_WINDOW), position):
+        char = token.group()
+        if char in "[{":
+            opened.append(token.start())
+        elif char in "]}" and opened:
+            opened.pop()
+    for opener in reversed(opened[-_STRUCTURE_OPENERS:]):
+        prefix = text[opener:position]
+        try:
+            json.JSONDecoder(parse_constant=_refuse, parse_float=_finite).raw_decode(prefix)
+        except json.JSONDecodeError as exc:
+            if exc.pos >= len(prefix) or exc.msg.startswith("Unterminated string"):
+                return True
+        except (ValueError, RecursionError):
+            return True
+    return False
 
 
 def _in_other_language(blocks: list[_Block], body_starts: list[int], position: int) -> bool:
@@ -227,20 +256,24 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
       is inside what it read and is skipped (for a value refused only for its content, such
       as ``NaN``, where its syntax ends). That keeps the parsing work linear, and it keeps
       a quoted example from hiding the outcome after it;
-    * a continuation of the line before it (:func:`_continues_structure`), which is how a
+    * inside a structure that has not ended (:func:`_inside_open_structure`), which is how a
       cut-off value that opened MID-LINE, where this scan does not look for openers, is told
       from an outcome.
 
-    An answer that ENDS inside a value that was never finished, or with a value that is not
-    JSON, raises :class:`_EndsUnfinished` wherever that value opened — even inside a block
-    that a stray, never-closed fence line turned into "another language": it was cut off (or
-    is broken) where the outcome was, and an earlier block is not the outcome. Otherwise
-    ``ValueError`` when there is no value.
+    An answer is invalid, and nothing else is tried, when it ENDS inside a value that was
+    never finished or with a value that is not JSON (wherever that value opened — even inside
+    a block that a stray, never-closed fence line turned into "another language"), or when
+    the LAST JSON-looking value in it is malformed (it got past its opening character, or
+    hit a quote, and no complete value follows it): it was cut off or broken where the
+    outcome was, and an earlier block — a quoted example — is not the outcome. That is
+    :class:`_EndsUnfinished`. Otherwise ``ValueError`` when there is no value.
     """
     starts = [m.end() - 1 for m in _JSON_LINE_START_RE.finditer(text)]
     starts.append(text.rstrip().rfind("\n") + 1)
     body_starts = [block.body_start for block in blocks]
     covered_until = 0
+    last_success_end = 0
+    last_broken: Optional[Tuple[int, Optional[Exception]]] = None
     attempts = 0
     for start in starts:
         if start < covered_until:
@@ -248,7 +281,8 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
         attempts += 1
         if attempts > _MAX_TRAILING_JSON_ATTEMPTS:
             break
-        if _continues_structure(text, start):
+        if _inside_open_structure(text, start):
+            last_broken = (start, None)
             continue
         in_other_language = _in_other_language(blocks, body_starts, start)
         try:
@@ -257,26 +291,33 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
             if exc.pos >= len(text) or exc.msg.startswith("Unterminated string"):
                 raise _EndsUnfinished(f"the answer ends inside a JSON value that was never finished ({exc})") from None
             covered_until = max(covered_until, exc.pos)
+            if not in_other_language and (exc.pos > start + 1 or text[exc.pos : exc.pos + 1] in ("'", '"')):
+                last_broken = (start, exc)
             continue
         except (ValueError, RecursionError) as exc:
             extent = _extent(text, start)
             if extent >= len(text):
                 raise _EndsUnfinished(f"the answer ends with a value that is not valid JSON ({exc})") from None
             covered_until = max(covered_until, extent)
+            if not in_other_language:
+                last_broken = (start, exc)
             continue
         covered_until = max(covered_until, end)
-        if not in_other_language and text[end:].strip() in ("", _FENCE):
+        if in_other_language:
+            continue
+        if text[end:].strip() in ("", _FENCE):
             return value
+        last_success_end = end
+    if last_broken is not None and last_broken[0] >= last_success_end:
+        why = f"malformed ({last_broken[1]})" if last_broken[1] is not None else "inside a structure that never ended"
+        raise _EndsUnfinished(f"the last JSON value in the answer is {why}")
     raise ValueError("no JSON value ends the answer")
 
 
 def _block_value(text: str, body_start: int, body_end: int) -> Any:
-    """The one JSON value a fenced block holds. Its body starts at ``body_start``; what
-    follows the value has to be the end of the block — or, for a fence written on one
-    line, its closing marker at the end of the line."""
+    """The one JSON value a fenced block holds: its body is that value and nothing else."""
     value, end = _decode_at(text, body_start)
-    rest = text[end:body_end].lstrip()
-    if rest and not _CLOSING_FENCE_RE.match(rest):
+    if text[end:body_end].strip():
         raise ValueError("the fenced block holds more than one JSON value")
     return value
 
@@ -313,8 +354,8 @@ def _parse_answer(answer: str) -> Any:
        as-is, not be mangled into the text between the embedded fences.
     2. The JSON value that ends the answer (:func:`_trailing_json`) — the normal shape
        of a tool-using turn, prose then JSON, fenced or not. If the answer ends inside a
-       value that was never finished, or with one that is not JSON, it is invalid here:
-       no fenced block before it is tried.
+       value that was never finished, or with one that is not JSON, or its last JSON-looking
+       value is malformed, it is invalid here: no fenced block before it is tried.
     3. The value in the last fenced block (:func:`_fenced_json`): a fenced value with
        prose after it. That block is authoritative — no fallback to an earlier one.
 

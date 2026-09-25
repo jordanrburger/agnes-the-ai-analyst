@@ -196,11 +196,14 @@ def test_validate_takes_a_fenced_value_whose_own_strings_hold_a_fence():
     assert parsed == {**_PERSON, "code": "```py\npass\n```"}
 
 
-def test_validate_takes_a_fenced_value_written_on_the_fence_line():
-    answer = 'Done.\n```json {"name": "Ada", "age": 30} ```\nBye.'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is True, err
-    assert parsed == _PERSON
+def test_validate_does_not_read_a_value_written_on_the_fence_line_as_fenced():
+    """```json {...} ``` on one line is a paragraph with inline code (in CommonMark a
+    fence's info string holds no backtick), not a fenced block. Reading it as one needs a
+    special case for a closing marker in the middle of a line, and that special case let
+    whatever came after the marker, inside the block, become part of the outcome."""
+    ok, parsed, err = validate('Done.\n```json {"name": "Ada", "age": 30} ```\nBye.', _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
 
 
 def test_validate_does_not_treat_a_fence_in_the_middle_of_a_line_as_a_fence():
@@ -343,7 +346,10 @@ def test_validate_does_not_record_a_child_of_a_cut_off_value_that_opened_mid_lin
     assert "not valid JSON" in err
 
 
-@pytest.mark.parametrize("lead_in", ["Here it is.", "Outcome:", "Done", "(see above)", ""])
+@pytest.mark.parametrize(
+    "lead_in",
+    ["Here it is.", "Outcome:", "Done", "(see above)", "", "Checking the previous state,", "First,", "Working, then,"],
+)
 def test_validate_takes_a_value_that_follows_a_line_that_does_not_continue_a_structure(lead_in):
     ok, parsed, err = validate(f'Working.\n{lead_in}\n{{"name": "Ada", "age": 30}}', _RESPONSE_FORMAT)
     assert ok is True, err
@@ -615,6 +621,75 @@ def test_validate_ignores_a_stray_fence_line_after_the_outcome(stray):
     ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
     assert ok is True, err
     assert parsed == _PERSON
+
+
+@pytest.mark.parametrize(
+    "final",
+    ['{"name": "New",}', "{'name': 'New'}", '{"name": "New" "age": 1}', "[1, 2,]"],
+)
+def test_validate_does_not_fall_back_to_a_quoted_example_when_the_final_value_is_malformed(final):
+    """The example matches the schema; the outcome after it does not parse. Recording the
+    example would report a success the run never had."""
+    answer = f'Example:\n```json\n{{"name": "Old", "age": 1}}\n```\nOutcome:\n{final}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "malformed" in err
+
+
+def test_validate_does_not_fall_back_to_a_quoted_example_when_the_final_value_holds_a_non_json_constant():
+    answer = 'Example:\n```json\n{"name": "Old", "age": 1}\n```\nOutcome:\n{"name": "New", "age": NaN}\nBye.'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "malformed" in err
+
+
+def test_validate_takes_the_outcome_that_follows_a_malformed_example():
+    """Last wins: what breaks is the example, and a complete value after it is the outcome."""
+    answer = 'For instance:\n{"a": 1,}\n\nOutcome:\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_does_not_let_more_block_content_follow_a_marker_on_the_value_line():
+    """The marker after the first value is not a closing fence (it is not on a line of its
+    own), so the block goes on, and what it holds is more than one value."""
+    answer = 'Here:\n```json\n{"name": "Old", "age": 1} ```\n{"name": "New", "age": 2}\n```\nThanks'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_takes_a_fenced_value_whose_info_string_has_more_words():
+    answer = 'Outcome:\n```json title=out\n{"name": "Ada", "age": 30}\n```\nBye.'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_does_not_mistake_a_line_of_inline_code_for_a_fence():
+    answer = 'I ran ```foo``` earlier.\n```json\n{"name": "Ada", "age": 30}\n```\nBye.'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_is_not_thrown_by_a_stray_bracket_in_the_prose_before_the_outcome():
+    """An opening bracket that never closes is only a structure if what follows it reads
+    as JSON up to the value; here it reads as prose."""
+    answer = 'I checked the notes [see the second one, and the log {TODO\n\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_refuses_a_value_inside_a_structure_that_never_ended_even_after_a_quoted_example():
+    """A structure opened mid-line, where the scan looks for no openers, and cut off after a
+    complete child: the child is not the outcome, and neither is the example before it."""
+    answer = 'Example:\n```json\n{"name": "Old", "age": 1}\n```\nResult: {"pending": [\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
 
 
 # ---------------------------------------------------------------------------
