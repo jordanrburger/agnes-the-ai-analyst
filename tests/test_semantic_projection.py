@@ -747,6 +747,89 @@ class TestMetricSynonyms:
         row = next(m for m in metric_repo().list() if (m.get("source") or "") == "git" and m["name"] == "unbound")
         assert set(row["synonyms"] or []) == {"shared"}
 
+    def test_a_snowflake_style_table_binding_still_scopes_synonyms(self, system_db):
+        """The Snowflake semantic-view adapter binds a metric to its dataset
+        through a `table` custom-extension key, not `dataset`, AND always
+        declares a SNOWFLAKE-only expression — so it takes the warehouse-only
+        branch, never `_bind_metric`
+        (`connectors/snowflake/semantic_ossie.py::_compose_metric`,
+        `_DIALECT`). A metric taking that branch must still get its dataset's
+        synonyms, not fall back to model-only (review finding on the first
+        cut of TEAG-219)."""
+        doc = {
+            "semantic_model": [
+                {
+                    "name": "retail",
+                    "ai_context": {"synonyms": ["shared"]},
+                    "datasets": [
+                        {
+                            "name": "orders",
+                            "source": "ESHOP_DEMO.RAW.ORDERS",
+                            "fields": [],
+                            "ai_context": {"synonyms": ["sales"]},
+                        },
+                    ],
+                    "metrics": [
+                        {
+                            "name": "revenue",
+                            "expression": {"dialects": [{"dialect": "SNOWFLAKE", "expression": "SUM(amount)"}]},
+                            "custom_extensions": [_ext({"table": "ESHOP_DEMO.RAW.ORDERS"})],
+                        },
+                    ],
+                }
+            ]
+        }
+        project_document(doc, source="ossie_git", source_ref="repo-sf")
+
+        from src.repositories import metric_repo
+
+        row = next(m for m in metric_repo().list() if (m.get("source") or "") == "ossie_git")
+        assert row["table_name"] is None, "sanity check: this is the warehouse-only, unbound branch"
+        assert set(row["synonyms"] or []) == {"shared", "sales"}
+
+    def test_a_metric_naming_the_dataset_differently_than_its_own_source_still_scopes_synonyms(self, system_db):
+        """A dataset's `source` and a metric's own binding may spell the same
+        registered table two different ways and both still resolve — e.g. a
+        3-segment `ESHOP_DEMO.RAW.ORDERS` dataset source and a 2-segment
+        `RAW.ORDERS` metric binding, both matched by `_bind_metric`'s generic
+        multi-segment resolver against the same registered row (see
+        `TestWarehouseShapedBindings`). The synonym lookup — keyed on the
+        dataset's raw `source` text alone before this fix — must recognize
+        that they name the SAME dataset via its resolved registry id, not
+        require the two spellings to match literally (review finding on the
+        first cut of TEAG-219)."""
+        _register_table("snowflake", "RAW", "ORDERS", "warehouse_orders")
+        doc = {
+            "semantic_model": [
+                {
+                    "name": "retail",
+                    "ai_context": {"synonyms": ["shared"]},
+                    "datasets": [
+                        {
+                            "name": "orders",
+                            "source": "ESHOP_DEMO.RAW.ORDERS",
+                            "fields": [],
+                            "ai_context": {"synonyms": ["sales"]},
+                        },
+                    ],
+                    "metrics": [
+                        {
+                            "name": "revenue",
+                            "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(amount)"}]},
+                            "custom_extensions": [_ext({"dataset": "RAW.ORDERS"})],
+                        },
+                    ],
+                }
+            ]
+        }
+        project_document(doc, source="ossie_git", source_ref="conn-resolved")
+
+        from src.repositories import metric_repo
+
+        row = next(m for m in metric_repo().list() if (m.get("source_ref") or "") == "conn-resolved")
+        assert row["table_name"] == "warehouse_orders", "sanity check: the metric must actually bind"
+        assert set(row["synonyms"] or []) == {"shared", "sales"}
+
 
 class TestMetricDisplayName:
     """TEAG-219: Ossie's `Metric` has no display-name field of its own — only
@@ -779,6 +862,16 @@ class TestMetricDisplayName:
         doc["semantic_model"][0]["metrics"][0]["name"] = "Monthly Recurring Revenue"
         project_document(doc, source="keboola_metastore", source_ref="conn-1")
         assert _only_metric()["display_name"] == "Monthly Recurring Revenue"
+
+    def test_an_uppercase_identifier_is_humanized_too(self, system_db):
+        """Snowflake emits UPPERCASE snake-case metric names verbatim
+        (`TOTAL_REVENUE`) — the id-detection regex must not require lowercase
+        (review finding on the first cut of TEAG-219)."""
+        _register_keboola_table("in.c-shop", "orders", "shop_orders")
+        doc = _doc(metric_ext={"dataset": "in.c-shop.orders"})
+        doc["semantic_model"][0]["metrics"][0]["name"] = "TOTAL_REVENUE"
+        project_document(doc, source="keboola_metastore", source_ref="conn-1")
+        assert _only_metric()["display_name"] == "Total Revenue"
 
 
 class TestColumnBinding:

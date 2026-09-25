@@ -626,13 +626,13 @@ def _dataset_synonyms(model_synonyms: list[str], dataset: dict) -> list[str] | N
     return combined or None
 
 
-_IDENTIFIER_NAME = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
+_IDENTIFIER_NAME = re.compile(r"^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*$")
 
 
 def _looks_like_identifier(name: str) -> bool:
-    """True for a raw column/metric-style id (`actual_hours`), false for
-    anything a human already wrote as a name (spaces, mixed case, punctuation
-    other than `_`).
+    """True for a raw column/metric-style id (`actual_hours`, or the
+    UPPERCASE `TOTAL_REVENUE` shape Snowflake emits), false for anything a
+    human already wrote as a name (spaces, punctuation other than `_`).
 
     Ossie's `Metric` has no display-name field of its own — `name` IS the
     id — so this is what tells "someone already wrote a title" apart from
@@ -650,12 +650,18 @@ def _humanize_metric_name(name: str) -> str:
     return " ".join(w.capitalize() for w in words) or name
 
 
-def _metric_display_name(metric: dict, metric_name: str) -> str:
+def _metric_display_name(metric_payload: dict, metric_name: str) -> str:
     """A model author may declare an explicit `display_name` through the
     AGNES `custom_extensions` escape hatch (docs/semantic-layer.md) — that
     always wins. Otherwise an id-like `name` is humanized; a name already
-    written as a title is left as-is (TEAG-219)."""
-    declared = _agnes_payload(metric).get("display_name")
+    written as a title is left as-is (TEAG-219).
+
+    Takes the metric's already-merged AGNES payload (`_agnes_payload(metric)`)
+    rather than the raw metric, since the caller needs that same payload for
+    its `dataset`/`table` binding too — no reason to re-parse the
+    `custom_extensions` JSON a second time per metric.
+    """
+    declared = metric_payload.get("display_name")
     if isinstance(declared, str) and declared.strip():
         return declared.strip()
     if _looks_like_identifier(metric_name):
@@ -783,16 +789,32 @@ def project_document(
         # A dataset's grain describes the DATASET. It rides along as a note on
         # the metrics bound to it, never as `metric_definitions.grain`, which
         # would restate it as a fact about the metric's own time dimension.
-        grain_by_table = {
-            (d.get("source") or d.get("name") or ""): _agnes_payload(d).get("grain")
-            for d in model.get("datasets") or []
-        }
-        # A metric's synonyms are scoped to the ONE dataset it is bound to
-        # (see `_dataset_synonyms`) — keyed the same way as `grain_by_table`.
-        synonyms_by_table = {
-            (d.get("source") or d.get("name") or ""): _dataset_synonyms(model_synonyms, d)
-            for d in model.get("datasets") or []
-        }
+        #
+        # Keyed by every identifier a metric's own binding might spell for
+        # THIS dataset: its raw `source`/`name` (the literal match a metric
+        # declaring the same string finds), AND the Agnes `table_registry`
+        # id it resolves to when different (a hand-authored metric may bind
+        # by the registered id rather than the dataset's raw source/name —
+        # `_bind_metric`'s own registry-backed binder already accepts either
+        # form; these lookups now do too, review finding on TEAG-219). Same
+        # per-dataset registry lookup `_column_table_id` below already pays
+        # for every dataset in this model — a second one here is the same
+        # cost class, not a new one.
+        grain_by_table: dict[str, str | None] = {}
+        synonyms_by_table: dict[str, list[str] | None] = {}
+        for d in model.get("datasets") or []:
+            raw_key = d.get("source") or d.get("name") or ""
+            keys = {raw_key} if raw_key else set()
+            resolved_key = resolve_dataset_table(d, source)
+            if resolved_key:
+                keys.add(resolved_key)
+            if not keys:
+                continue
+            grain = _agnes_payload(d).get("grain")
+            syn = _dataset_synonyms(model_synonyms, d)
+            for k in keys:
+                grain_by_table[k] = grain
+                synonyms_by_table[k] = syn
 
         for metric in model.get("metrics") or []:
             metric_name = metric.get("name")
@@ -810,12 +832,15 @@ def project_document(
             # `metric_definitions.expression`; kept here so the "Expression"
             # block on the model list's All-metrics tab still has something to render.
             fragment = sql
-            table_id = _agnes_payload(metric).get("dataset") or ""
-            # A metric with no declared binding (`table_id` empty, or one
-            # that names no dataset in this model) cannot be scoped to a
-            # single dataset — it falls back to the model's own synonyms,
-            # never the union of every dataset's (TEAG-219).
-            synonyms = synonyms_by_table.get(table_id, model_synonyms or None)
+            metric_payload = _agnes_payload(metric)
+            # `dataset` is the documented binding key (docs/semantic-layer.md).
+            # `table` is an alias: the Snowflake semantic-view adapter emits
+            # it instead (`connectors/snowflake/semantic_ossie.py::
+            # _compose_metric`) — same concept, different key, so a Snowflake
+            # metric's binding, grain and synonyms all resolve too (TEAG-219
+            # review), not just the generic/Keboola documents this used to be
+            # exercised against.
+            table_id = metric_payload.get("dataset") or metric_payload.get("table") or ""
             if locally_runnable:
                 bound = _bind_metric(sql, table_id, binder, kb_lookups, rel_lookup)
                 if bound is None:
@@ -825,8 +850,17 @@ def project_document(
                     report.skipped.append({"kind": "metric", "name": metric_name, "reason": "unresolved_binding"})
                     continue
                 sql, table_name, tables = bound
-                grain = grain_by_table.get(table_id)
+                # A metric's declared `table_id` and the bound dataset's own
+                # raw `source` can spell the same registered table two
+                # different ways (e.g. a 3-segment dataset source vs. a
+                # 2-segment metric binding, both resolved independently by
+                # `_bind_metric`'s generic matcher) — `table_name` is what
+                # they both actually resolved TO, so it is tried as a second
+                # key (TEAG-219 review) before falling back to the model's
+                # own grain/synonyms.
+                grain = grain_by_table.get(table_id, grain_by_table.get(table_name))
                 notes = [f"dataset grain: {grain}"] if grain else None
+                synonyms = synonyms_by_table.get(table_id, synonyms_by_table.get(table_name, model_synonyms or None))
             else:
                 # Only a warehouse-specific dialect was declared (SNOWFLAKE,
                 # DATABRICKS, ...). Dropping the metric would make it vanish
@@ -844,6 +878,14 @@ def project_document(
                     "(remote query or a materialized row) on the source warehouse."
                 ]
                 report.warehouse_only.append({"kind": "metric", "name": metric_name, "dialect": dialect_name})
+                # No local bind happens on this branch, so there is no bound
+                # `table_name` to try as a second key — just the declared
+                # `table_id` (TEAG-219: this is the branch a real
+                # Snowflake-sourced metric actually takes, since the adapter
+                # emits a SNOWFLAKE-only expression). `notes` above already
+                # carries the dialect marker, not a grain note, for this
+                # branch.
+                synonyms = synonyms_by_table.get(table_id, model_synonyms or None)
             # Through the public helper, not `_scoped_id` inline: the readers
             # that map a flat row back to its document object call the same
             # function, so the two cannot drift.
@@ -853,7 +895,7 @@ def project_document(
             metric_repo().create(
                 id=metric_id,
                 name=metric_name,
-                display_name=_metric_display_name(metric, metric_name),
+                display_name=_metric_display_name(metric_payload, metric_name),
                 category=model_name or "semantic_model",
                 sql=sql,
                 expression=fragment,
