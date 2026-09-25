@@ -117,11 +117,35 @@ mean "this version drops its predecessor's queries."
 The reader host injects `/_static/agnes-artifact.js` and a short-lived,
 artifact-bound data token into every document response — the artifact does
 not authenticate itself; the page already carries what it needs. One global,
-`Agnes`, is available to the document's own inline script:
+`Agnes`, is available to the document's own inline script.
+
+### `Agnes` does not exist yet while your script runs — wait for the page
+
+The helper is appended **after** the document's own bytes, so an inline
+script that touches `Agnes` at the top level runs before the helper is
+loaded and fails with `ReferenceError: Agnes is not defined` — the page
+stays on its loading state forever and nothing tells the reader why. Start
+every use of `Agnes` from `DOMContentLoaded` (by then the appended helper
+has run):
 
 ```js
-// One query's current result — resolves immediately from the stored
-// (or per-viewer cached) snapshot; never re-queries on its own.
+document.addEventListener("DOMContentLoaded", () => {
+  if (!window.Agnes) return; // no live data on this page (e.g. a local preview)
+  Agnes.onData(render);
+  render();
+});
+```
+
+The same holds for `<script src>` files of your own and for `defer`/`type=
+"module"` scripts placed before the helper: never read `Agnes` before
+`DOMContentLoaded`. Every example below assumes it runs inside that handler.
+
+```js
+// One query's current result — resolves from the stored (or per-viewer
+// cached) snapshot. In `viewer` mode a reader opening the page for the first
+// time has no result yet; `Agnes.data` then runs the queries for them once
+// (the server answers `409 refresh_required`, the helper refreshes and
+// re-reads), so the first load may take as long as the query does.
 const { columns, rows, refreshed_at, stale_seconds } = await Agnes.data("revenue_by_region");
 
 // Re-run every query for this artifact (respects the author's cadence —
@@ -154,8 +178,10 @@ Agnes.live(300); // check every 5 minutes
        : "No data yet";
      document.querySelector("#refresh-btn").disabled = !can_refresh;
    }
-   Agnes.onData(renderFreshness);
-   renderFreshness();
+   document.addEventListener("DOMContentLoaded", () => {
+     Agnes.onData(renderFreshness);
+     renderFreshness();
+   });
    ```
 
 2. **A Refresh control**, wired to `Agnes.refresh()`, disabled (or showing
@@ -172,9 +198,13 @@ that only reads data once on load will show a stale "Data as of" line next to
 numbers that quietly never update.
 
 ```js
-Agnes.onData(async () => {
+async function renderCharts() {
   const rev = await Agnes.data("revenue_by_region");
   drawBarChart("#chart", rev.columns, rev.rows);
+}
+document.addEventListener("DOMContentLoaded", () => {
+  Agnes.onData(renderCharts);
+  renderCharts(); // the first draw; onData covers every later refresh
 });
 ```
 
@@ -197,7 +227,9 @@ let `Agnes.onData` re-render when a real one arrives.
 3. Write `queries.json` with tight `max_rows` and only the columns the
    document renders.
 4. Author the document to call `Agnes.data`/`Agnes.freshness`/`Agnes.onData`
-   as shown above — never bake in the first result as if it were static.
+   as shown above — never bake in the first result as if it were static —
+   and start every one of those calls from `DOMContentLoaded`, never at the
+   top level of an inline script (the helper loads after your code).
 5. Publish with `queries` set (`artifact_create`/`artifact_update`, or
    `--queries FILE.json`), then set the data settings
    (`artifact_data_settings` / `agnes artifact data-settings`) — mode,
