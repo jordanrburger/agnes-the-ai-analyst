@@ -779,9 +779,11 @@ class KaiEngineHandle:
             {
                 "type": "error",
                 "kind": "human_input_timeout",
-                "message": runner.TURN_STOPPED_NO_ANSWER if stopped else runner.TURN_STOP_FAILED_NO_ANSWER,
+                "message": (
+                    runner.turn_stopped_no_answer_message() if stopped else runner.turn_stop_failed_no_answer_message()
+                ),
                 # Whether "pick up from here" is a safe offer — see the flag's
-                # note beside the two constants in app/chat/runner.py.
+                # note beside the two functions in app/chat/runner.py.
                 "resumable": stopped,
             }
         )

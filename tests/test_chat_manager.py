@@ -19,7 +19,7 @@ import pytest
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
-from app.chat.runner import TURN_STOPPED_NO_ANSWER
+from app.chat.runner import turn_stopped_no_answer_message
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
@@ -1443,7 +1443,7 @@ def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
             {
                 "type": "error",
                 "kind": "human_input_timeout",
-                "message": TURN_STOPPED_NO_ANSWER,
+                "message": turn_stopped_no_answer_message(),
                 "resumable": True,
             }
         )
@@ -1460,7 +1460,7 @@ def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
         assistant_rows = [m for m in msgs if m.role == "assistant"]
         assert assistant_rows, "expected a persisted notice for the graceful timeout"
         notice = assistant_rows[-1]
-        assert notice.content == TURN_STOPPED_NO_ANSWER, f"expected the durable copy, got {notice.content!r}"
+        assert notice.content == turn_stopped_no_answer_message(), f"expected the durable copy, got {notice.content!r}"
         assert notice.tool_calls is not None, "expected tool_calls metadata"
         interrupted = [tc for tc in notice.tool_calls if isinstance(tc, dict) and tc.get("interrupted") is True]
         assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
@@ -1490,7 +1490,7 @@ def test_kill_midturn_with_pending_question_persists_timeout_notice(manager: Cha
         assistant_rows = [m for m in msgs if m.role == "assistant"]
         assert assistant_rows, "expected a persisted notice after kill mid-question"
         notice = assistant_rows[-1]
-        assert notice.content == TURN_STOPPED_NO_ANSWER, f"expected the durable copy, got {notice.content!r}"
+        assert notice.content == turn_stopped_no_answer_message(), f"expected the durable copy, got {notice.content!r}"
         interrupted = [tc for tc in (notice.tool_calls or []) if isinstance(tc, dict) and tc.get("interrupted") is True]
         assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
         assert interrupted[0].get("reason") == "human_input_timeout", (
@@ -1519,7 +1519,7 @@ def test_kill_midturn_with_pending_approval_persists_timeout_notice(manager: Cha
         assistant_rows = [m for m in msgs if m.role == "assistant"]
         assert assistant_rows, "expected a persisted notice after kill mid-approval"
         notice = assistant_rows[-1]
-        assert notice.content == TURN_STOPPED_NO_ANSWER, f"expected the durable copy, got {notice.content!r}"
+        assert notice.content == turn_stopped_no_answer_message(), f"expected the durable copy, got {notice.content!r}"
         interrupted = [tc for tc in (notice.tool_calls or []) if isinstance(tc, dict) and tc.get("interrupted") is True]
         assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
         assert interrupted[0].get("reason") == "human_input_timeout", (

@@ -7132,7 +7132,7 @@ class ChatManager:
         ``live.pending_questions`` / ``live.pending_approvals`` still being
         non-empty — accurate at this exact point because it is read BEFORE
         ``live.handle.kill()`` runs — and routed through the SAME marker +
-        copy (``runner.TURN_STOPPED_NO_ANSWER``) rather than the raw kill
+        copy (``runner.turn_stopped_no_answer_message()``) rather than the raw kill
         ``reason`` string ("idle_ttl", "ws_disconnect", ...), so the reload
         path renders the ONE explanation instead of the generic "this answer
         was interrupted" note, which names no next step.
@@ -7141,7 +7141,9 @@ class ChatManager:
             return
         pending_human_timeout = bool(live.pending_questions) or bool(live.pending_approvals)
         if pending_human_timeout:
-            self._persist_interrupted_message(live, reason="human_input_timeout", content=runner.TURN_STOPPED_NO_ANSWER)
+            self._persist_interrupted_message(
+                live, reason="human_input_timeout", content=runner.turn_stopped_no_answer_message()
+            )
         else:
             partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
             self._persist_interrupted_message(live, reason=reason, content=partial)
