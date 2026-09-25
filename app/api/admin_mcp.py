@@ -152,6 +152,28 @@ def _validate_auth_method(v: str | None) -> str | None:
 _validate_oauth_scope_coupling = validate_oauth_scope_coupling
 
 
+class MCPCatalogEntryResponse(BaseModel):
+    """One catalog entry (``src/mcp_catalog_data.json``) merged with live
+    connection state — the shape ``GET /mcp-catalog`` returns per entry."""
+
+    slug: str
+    name: str
+    description: str
+    category: str
+    endpoint: str
+    transport: str
+    auth_type: str
+    docs_url: str
+    verified_note: str | None = None
+    connected: bool
+    connected_source_id: str | None = None
+    connected_enabled: bool | None = None
+
+
+class MCPCatalogResponse(BaseModel):
+    entries: list[MCPCatalogEntryResponse]
+
+
 class CreateMCPSourceRequest(BaseModel):
     name: str
     transport: str
@@ -881,7 +903,7 @@ async def create_mcp_source(
     return {"id": source_id}
 
 
-@router.get("/mcp-catalog")
+@router.get("/mcp-catalog", response_model=MCPCatalogResponse)
 async def list_mcp_catalog(
     user: dict = Depends(require_admin),
 ):

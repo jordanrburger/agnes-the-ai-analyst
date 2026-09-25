@@ -268,10 +268,7 @@
     <p class="sub" id="connect-desc"></p>
     <div id="connect-body"></div>
     <div id="connect-error" class="mcp-connect-error" style="display:none;"></div>
-    <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary', attrs='data-close-modal="connect-modal"') }}
-      {{ ds.button('Connect', variant='primary', id='connect-submit-btn') }}
-    </div>
+    <div class="modal-actions" id="connect-actions"></div>
   </div>
 </div>
 
@@ -294,6 +291,8 @@
 <script>
 const SOURCES_API = "/api/admin/mcp-sources";
 const CATALOG_API = "/api/admin/mcp-catalog";
+const TOOLS_API = "/api/admin/mcp-tools";
+const GROUPS_API = "/api/admin/groups";
 
 /* Escapes both quote forms, not only `&`, `<`, `>`. The `textContent` ->
    `innerHTML` round-trip this replaced covers what a TEXT node needs, and
@@ -668,9 +667,32 @@ async function loadCatalog() {
   }
 }
 
-/* ── Connect flow ─────────────────────────────────────────────────────── */
+/* ── Connect flow ─────────────────────────────────────────────────────────
+   Three phases in one modal:
+     "form"       — the auth-specific question (nothing / a token / an OAuth
+                    explainer), ending in a registered + tested source.
+     "grant"      — bearer/none only: tools were just discovered and
+                    registered (passthrough, read-only unless the server says
+                    otherwise), and here the admin explicitly picks which
+                    group(s) get to use them. Mirrors the existing guided
+                    builder's own pattern (register, THEN curate/grant as a
+                    deliberate step) rather than auto-granting "Everyone" —
+                    an admin origin/main already requires an explicit group
+                    pick for exactly this reason (#2828 follow-up).
+     "oauth-done" — oauth only: the SOURCE and its OAuth client are
+                    registered (org-wide, one-time), but an OAuth token is
+                    inherently personal — nobody has one yet, so there is
+                    nothing to introspect. Connecting your OWN account here
+                    is offered, never forced: it is the fastest way to
+                    bootstrap tool discovery (introspecting needs SOME
+                    working token), not a requirement to "finish" on behalf
+                    of anyone else. Whoever connects — via My Connections or
+                    from here — still curates + grants from Detail
+                    afterward, same as the existing builder's edit mode.
+   ─────────────────────────────────────────────────────────────────────── */
 let connectEntry = null;
 let connectNameOverride = null;
+let connectSourceId = null;
 let connectBusy = false;
 
 function showConnectError(msg) {
@@ -681,17 +703,28 @@ function showConnectError(msg) {
 function hideConnectError() {
   document.getElementById("connect-error").style.display = "none";
 }
-function setConnectBusy(busy) {
-  connectBusy = busy;
-  document.getElementById("connect-submit-btn").disabled = busy;
-  document.getElementById("connect-submit-btn").textContent = busy ? "Connecting…" : "Connect";
+function setActions(html) {
+  document.getElementById("connect-actions").innerHTML = html;
+}
+function setBusyOn(selector, busy, busyLabel, idleLabel) {
+  const btn = document.querySelector(selector);
+  if (!btn) return;
+  btn.disabled = busy;
+  btn.textContent = busy ? busyLabel : idleLabel;
+}
+
+function renderFormActions() {
+  setActions(`
+    <button type="button" class="btn btn-secondary" data-close-modal="connect-modal">Cancel</button>
+    <button type="button" class="btn btn-primary" data-connect-action="submit">Connect</button>
+  `);
 }
 
 function openConnectModal(entry) {
   connectEntry = entry;
   connectNameOverride = null;
+  connectSourceId = null;
   hideConnectError();
-  setConnectBusy(false);
 
   document.getElementById("connect-title").textContent = `Connect ${entry.name}`;
   document.getElementById("connect-desc").textContent = entry.description;
@@ -712,15 +745,42 @@ function openConnectModal(entry) {
       <input type="password" id="connect-token" placeholder="Paste your ${esc(entry.name)} token" autocomplete="off">
       <p class="help">Stored encrypted in ${esc(instanceBrand)}'s credential vault, shared by everyone using this connection — see the <a href="${esc(entry.docs_url)}" target="_blank" rel="noopener noreferrer">${esc(entry.name)} docs</a> for where to generate one.</p>`;
   } else if (entry.auth_type === "oauth") {
-    body.innerHTML = `<p class="mcp-connect-note">You'll sign in with ${esc(entry.name)} to authorize ${esc(instanceBrand)}. That finishes on your <a href="/me/connections">Connections</a> page — come back to MCP sources afterward to see it here.</p>`;
+    body.innerHTML = `<p class="mcp-connect-note">This registers ${esc(entry.name)} on the instance. An OAuth token belongs to a person, so nobody is connected yet — each analyst (including you, if you use it yourself) connects their own account afterward.</p>`;
   } else {
     body.innerHTML = "";
   }
+  renderFormActions();
   openModal("connect-modal");
 }
 
 function suggestAltName(name) {
   return `${name} (2)`;
+}
+
+function toolIsMutating(tool) {
+  // The server's own readOnlyHint, mirrored from the existing builder's
+  // registerTool(): unannotated counts as mutating — "the server said
+  // nothing" is not "this is safe".
+  return tool.read_only !== true;
+}
+
+async function registerDiscoveredTools(sourceId, tools) {
+  for (const t of tools) {
+    await api(`${TOOLS_API}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tool_id: `${sourceId}__${t.name}`,
+        source_id: sourceId,
+        original_name: t.name,
+        exposed_name: t.name,
+        mode: "passthrough",
+        description: t.description || null,
+        input_schema: t.input_schema || null,
+        mutating: toolIsMutating(t),
+        enabled: true,
+      }),
+    }).catch((e) => { if (e.status === 409) return null; throw e; }); // already registered — fine, same tool
+  }
 }
 
 async function runConnect() {
@@ -733,7 +793,8 @@ async function runConnect() {
     if (!token) { showConnectError("Enter a token to continue."); return; }
   }
 
-  setConnectBusy(true);
+  connectBusy = true;
+  setBusyOn('[data-connect-action="submit"]', true, "Connecting…", "Connect");
   const name = connectNameOverride || connectEntry.name;
   try {
     const createBody = {
@@ -753,51 +814,147 @@ async function runConnect() {
       if (e.status === 409) {
         connectNameOverride = suggestAltName(name);
         showConnectError(`A source named "${name}" already exists. Retrying as "${connectNameOverride}" — press Connect again, or open Detail on the existing one to check whether it's the same connection.`);
-        setConnectBusy(false);
         return;
       }
       throw e;
     }
-    const sourceId = created.id;
+    connectSourceId = created.id;
 
     if (connectEntry.auth_type === "bearer") {
-      await api(`${SOURCES_API}/${encodeURIComponent(sourceId)}/secret`, {
+      await api(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/secret`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: token }),
       });
     }
 
     if (connectEntry.auth_type === "oauth") {
-      await postJson(`${SOURCES_API}/${encodeURIComponent(sourceId)}/oauth/register`, {});
-      // Full browser navigation — this is a real OAuth authorization-code
-      // redirect chain, not a fetch. It lands back on /me/connections when
-      // the vendor's sign-in completes (see the note in the modal above).
-      window.location.href = `/api/mcp/sources/${encodeURIComponent(sourceId)}/oauth/authorize`;
+      await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/oauth/register`, {});
+      renderOauthDonePhase();
       return;
     }
 
-    let testResult = null;
+    // bearer / none: a working credential exists right now — discover and
+    // register its tools (existing /introspect + /mcp-tools primitives, the
+    // same two calls the guided builder makes, just automatic instead of
+    // admin-curated: which tools EXIST isn't the safety-relevant choice here,
+    // who gets to call them still is — see the grant phase below).
+    let tools = [];
     try {
-      testResult = await postJson(`${SOURCES_API}/${encodeURIComponent(sourceId)}/test`, {});
+      const introspected = await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/introspect`, {});
+      tools = introspected.tools || [];
     } catch (e) {
-      testResult = { ok: false, error: e.message };
+      closeModal("connect-modal");
+      toast(`Registered ${connectEntry.name}, but the connection test failed: ${e.message}. Open Detail to fix it.`, "error");
+      await Promise.all([loadSources(), loadCatalog()]);
+      return;
     }
-    closeModal("connect-modal");
-    if (testResult && testResult.ok) {
-      const n = testResult.tool_count || 0;
-      toast(`Connected to ${connectEntry.name} — ${n} tool${n === 1 ? "" : "s"} found.`, "success");
-    } else {
-      toast(`Registered ${connectEntry.name}, but the connection test failed${testResult && testResult.error ? ": " + testResult.error : "."} Open Detail to fix it.`, "error");
+
+    if (!tools.length) {
+      closeModal("connect-modal");
+      toast(`Connected to ${connectEntry.name}, but it didn't report any tools.`, "success");
+      await Promise.all([loadSources(), loadCatalog()]);
+      return;
     }
-    await Promise.all([loadSources(), loadCatalog()]);
+
+    await registerDiscoveredTools(connectSourceId, tools);
+    renderGrantPhase(tools.length);
   } catch (e) {
     showConnectError(e.message || "Something went wrong.");
   } finally {
-    setConnectBusy(false);
+    connectBusy = false;
+    setBusyOn('[data-connect-action="submit"]', false, "Connecting…", "Connect");
   }
 }
 
-document.getElementById("connect-submit-btn").addEventListener("click", runConnect);
+/* ── Grant phase (bearer/none) ───────────────────────────────────────── */
+function renderGrantPhase(toolCount) {
+  document.getElementById("connect-title").textContent = `${connectEntry.name} connected`;
+  document.getElementById("connect-desc").textContent =
+    `${toolCount} tool${toolCount === 1 ? "" : "s"} discovered and registered. Who can use ${connectEntry.name}?`;
+  document.getElementById("connect-body").innerHTML = `<div id="connect-groups-list" class="mcp-connect-note">Loading groups…</div>`;
+  hideConnectError();
+  setActions(`
+    <button type="button" class="btn btn-secondary" data-connect-action="skip-grant">Skip for now</button>
+    <button type="button" class="btn btn-primary" data-connect-action="grant">Grant access</button>
+  `);
+  api(GROUPS_API).then((body) => {
+    const groups = Array.isArray(body) ? body : (body.groups || []);
+    const list = document.getElementById("connect-groups-list");
+    if (!groups.length) {
+      list.innerHTML = `<p class="mcp-connect-note">No groups exist yet — create one on <a href="/admin/access" target="_blank" rel="noopener noreferrer">Access</a>, then grant it from this source's Detail page.</p>`;
+      return;
+    }
+    list.innerHTML = groups.map((g) => `
+      <label style="display:flex; align-items:center; gap:8px; padding:6px 0; font-size:13px; font-weight:400; color:var(--ds-text-primary);">
+        <input type="checkbox" class="connect-group-check" value="${esc(g.id)}"> ${esc(g.name)}
+      </label>`).join("");
+  }).catch(() => {
+    document.getElementById("connect-groups-list").innerHTML =
+      `<p class="mcp-connect-note">Couldn't load groups — you can grant access from this source's Detail page instead.</p>`;
+  });
+}
+
+async function runGrant() {
+  const checked = Array.from(document.querySelectorAll(".connect-group-check:checked")).map((el) => el.value);
+  if (!checked.length) { showConnectError("Pick at least one group, or Skip for now."); return; }
+  hideConnectError();
+  setBusyOn('[data-connect-action="grant"]', true, "Granting…", "Grant access");
+  try {
+    for (const groupId of checked) {
+      await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/grants`, { group_id: groupId });
+    }
+    closeModal("connect-modal");
+    toast(`${connectEntry.name} connected and granted to ${checked.length} group${checked.length === 1 ? "" : "s"}.`, "success");
+    await Promise.all([loadSources(), loadCatalog()]);
+  } catch (e) {
+    showConnectError(e.message || "Could not grant access.");
+  } finally {
+    setBusyOn('[data-connect-action="grant"]', false, "Granting…", "Grant access");
+  }
+}
+
+/* ── OAuth completion phase ──────────────────────────────────────────── */
+function renderOauthDonePhase() {
+  document.getElementById("connect-title").textContent = `${connectEntry.name} registered`;
+  document.getElementById("connect-desc").textContent = "";
+  document.getElementById("connect-body").innerHTML = `
+    <p class="mcp-connect-note">${esc(connectEntry.name)} is now available on this instance. Tool discovery needs a working
+    connection, so the fastest way to finish setup — curate which tools are exposed and grant a group — is to connect your
+    own account now. You can also leave that for later: analysts can connect their own account any time from
+    <a href="/me/connections">My Connections</a>, and setup finishes from this source's Detail page once someone has.</p>`;
+  hideConnectError();
+  setActions(`
+    <button type="button" class="btn btn-secondary" data-connect-action="done">Done for now</button>
+    <button type="button" class="btn btn-primary" data-connect-action="connect-own-account">Connect your account</button>
+  `);
+}
+
+document.getElementById("connect-actions").addEventListener("click", (e) => {
+  const closeBtn = e.target.closest("[data-close-modal]");
+  if (closeBtn) { closeModal(closeBtn.dataset.closeModal); return; }
+  const act = e.target.closest("[data-connect-action]");
+  if (!act) return;
+  const action = act.dataset.connectAction;
+  if (action === "submit") { runConnect(); return; }
+  if (action === "grant") { runGrant(); return; }
+  if (action === "skip-grant") {
+    closeModal("connect-modal");
+    toast(`${connectEntry.name} connected — grant a group access from Detail when you're ready.`, "success");
+    Promise.all([loadSources(), loadCatalog()]);
+    return;
+  }
+  if (action === "connect-own-account") {
+    // Full browser navigation — a real OAuth authorization-code redirect
+    // chain, not a fetch. It lands back on /me/connections when the
+    // vendor's sign-in completes (see the note in the modal above).
+    window.location.href = `/api/mcp/sources/${encodeURIComponent(connectSourceId)}/oauth/authorize`;
+    return;
+  }
+  if (action === "done") {
+    closeModal("connect-modal");
+    Promise.all([loadSources(), loadCatalog()]);
+  }
+});
 
 const instanceBrand = {{ (instance_brand or "Agnes") | tojson }};
 
