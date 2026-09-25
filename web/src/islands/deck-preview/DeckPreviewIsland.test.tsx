@@ -117,6 +117,52 @@ describe('DeckPreviewIsland', () => {
     expect(screen.getByRole('button', { name: 'Next slide' })).toBeDisabled()
   })
 
+  it('enlarges to cover the viewport, keeps paging, and steps back on Esc', async () => {
+    const user = userEvent.setup()
+    renderIsland()
+    open()
+    await screen.findByRole('img', { name: 'Slide 1 of 3' })
+    await user.click(screen.getByRole('button', { name: 'Enlarge deck preview' }))
+    const dialog = screen.getByRole('dialog', { name: 'Deck preview' })
+    expect(dialog).toHaveClass('deck-pane--expanded')
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('img', { name: 'Slide 2 of 3' })).toBeInTheDocument()
+    // The first Esc only shrinks the pane; the second one closes it.
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mount.hidden).toBe(false)
+    expect(screen.getByRole('button', { name: 'Enlarge deck preview' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(mount.hidden).toBe(true)
+  })
+
+  it('keeps focus inside the enlarged pane and toggles on a double click', async () => {
+    const user = userEvent.setup()
+    renderIsland()
+    open()
+    await user.dblClick(await screen.findByRole('img', { name: 'Slide 1 of 3' }))
+    const dialog = screen.getByRole('dialog', { name: 'Deck preview' })
+    const focusable = [...dialog.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)')]
+    const first = focusable[0]!
+    const last = focusable[focusable.length - 1]!
+    last.focus()
+    await user.tab()
+    expect(first).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(last).toHaveFocus()
+    await user.dblClick(screen.getByRole('img', { name: 'Slide 1 of 3' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('offers no enlarging while there are no slides to show', async () => {
+    responses = [rendering]
+    renderIsland()
+    open()
+    await screen.findByText('Rendering slides…')
+    expect(screen.queryByRole('button', { name: 'Enlarge deck preview' })).not.toBeInTheDocument()
+  })
+
   it('offers the text preview when the render failed', async () => {
     responses = [
       { ...ready, status: 'failed', slides: [], reason: 'The deck took too long to render.' },

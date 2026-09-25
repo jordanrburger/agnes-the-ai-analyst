@@ -172,3 +172,49 @@
   color: var(--ds-text-muted);
   font-size: 0.8125rem;
 }
+
+/* Enlarged: the pane leaves its column and covers the browser viewport (and,
+ * through the Fullscreen API, the screen). The slide then fills whatever height
+ * the head and the thumbnail strip leave, instead of the column's 16:9 box.
+ * `position: fixed` escapes the mount's `overflow: hidden`; the z-index sits
+ * above the page chrome and the mobile sheet (chat.css, z-index 1000). */
+[data-agnes-island='deck-preview'] .deck-pane--expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  border-left: 0;
+}
+[data-agnes-island='deck-preview'] .deck-pane:fullscreen {
+  border-left: 0;
+}
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__body {
+  overflow: hidden;
+}
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+/* Absolutely placed with `margin: auto`, a replaced element keeps its aspect
+ * ratio under both max constraints and centres in the stage, so the shadow
+ * hugs the slide rather than a letterboxed box. */
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__slide {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: auto;
+  height: auto;
+}
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__strip {
+  justify-content: safe center;
+}
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__thumb {
+  width: 7.5rem;
+}
+[data-agnes-island='deck-preview'] .deck-pane__stage:not(.deck-pane__stage--loading) {
+  cursor: zoom-in;
+}
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__stage {
+  cursor: zoom-out;
+}

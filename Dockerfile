@@ -6,6 +6,21 @@
 # built only when explicitly requested via `--target worker` (see the
 # `extraction-worker` service in docker-compose.yml). Never built by
 # default, so it costs nothing to every existing deployment.
+# --- SPA bundle -------------------------------------------------------------
+# Built from source in the image so the runtime never depends on a committed
+# bundle (app/web/static/spa/ is gitignored and dockerignored). It carries the
+# React widget islands the Jinja pages mount (app/web/spa.py::ISLAND_ENTRIES)
+# and, once a route flips, the SPA shell. Pinned to the same pnpm the repo's
+# packageManager field and CI use.
+FROM node:22-alpine AS web
+WORKDIR /src/web
+RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN mkdir -p /src/app/web/static && pnpm build \
+ && test -f /src/app/web/static/spa/.vite/manifest.json
+
 FROM python:3.13-slim AS base
 
 # libreoffice-{core,writer,calc,impress} (headless, --no-install-recommends
@@ -249,3 +264,6 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-
 # stage, unchanged from before `worker` existed).
 # ---------------------------------------------------------------------------
 FROM base AS app
+
+# The web bundle only reaches the app: the worker serves no pages.
+COPY --from=web /src/app/web/static/spa /app/app/web/static/spa

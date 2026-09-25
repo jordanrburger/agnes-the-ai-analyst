@@ -17,7 +17,14 @@ declare global {
 
 export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
   const [current, setCurrent] = useState(0)
+  // Expanded = the pane covers the whole browser viewport, so a slide is read
+  // at the size of the screen instead of the side column's. Full screen (the
+  // Fullscreen API) is offered on top of it where the browser allows it.
+  const [expanded, setExpanded] = useState(false)
+  const [fullscreen, setFullscreen] = useState(false)
+  const pane = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const expandButton = useRef<HTMLButtonElement>(null)
   // A failed refetch keeps the last good `deck` (React Query's behaviour).
   // Its slide URLs stay valid through a transient failure, but a deleted deck
   // drops them, so only that case hides the slides.
@@ -27,8 +34,29 @@ export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
     setCurrent(0)
   }, [deck?.key])
   useEffect(() => {
+    setExpanded(false)
     heading.current?.focus()
   }, [target.path])
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement === pane.current)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
+  // Nothing to enlarge without slides (still rendering, failed, or gone).
+  const canExpand = slides.length > 0
+  const isExpanded = expanded && canExpand
+
+  const collapse = () => {
+    if (document.fullscreenElement === pane.current) void document.exitFullscreen()
+    setExpanded(false)
+    // Same button, collapsed label: focus lands where the reader can undo it.
+    expandButton.current?.focus()
+  }
+  const toggleExpanded = () => (isExpanded ? collapse() : setExpanded(true))
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement === pane.current) void document.exitFullscreen()
+    else void pane.current?.requestFullscreen()
+  }
 
   const go = (to: number) => setCurrent(Math.max(0, Math.min(slides.length - 1, to)))
   const onKeyDown = (e: KeyboardEvent) => {
@@ -40,7 +68,24 @@ export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
       go(current - 1)
     } else if (e.key === 'Escape') {
       e.preventDefault()
-      onClose()
+      // Esc steps back one level: an expanded pane shrinks before it closes.
+      if (isExpanded) collapse()
+      else onClose()
+    } else if (e.key === 'Tab' && isExpanded) {
+      // The expanded pane covers the page, so focus must not wander behind it.
+      const focusable = pane.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), [tabindex="0"]',
+      )
+      const first = focusable?.[0]
+      const last = focusable?.[focusable.length - 1]
+      if (!first || !last) return
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
     }
   }
   const showText = () =>
@@ -53,7 +98,14 @@ export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
 
   const slide = slides[current]
   return (
-    <aside className="deck-pane" aria-label="Deck preview" onKeyDown={onKeyDown}>
+    <aside
+      ref={pane}
+      className={isExpanded ? 'deck-pane deck-pane--expanded' : 'deck-pane'}
+      aria-label="Deck preview"
+      role={isExpanded ? 'dialog' : undefined}
+      aria-modal={isExpanded ? true : undefined}
+      onKeyDown={onKeyDown}
+    >
       <header className="deck-pane__head">
         <h2 className="deck-pane__title" ref={heading} tabIndex={-1} title={target.path}>
           {target.name}
@@ -63,9 +115,27 @@ export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
             {current + 1} / {slides.length}
           </span>
         )}
+        {isExpanded && typeof document.documentElement.requestFullscreen === 'function' && (
+          <button type="button" className="deck-pane__action" onClick={toggleFullscreen}>
+            {fullscreen ? 'Exit full screen' : 'Full screen'}
+          </button>
+        )}
         <a className="deck-pane__action" href={filesUrl(target, 'download')} download={target.name}>
           Download
         </a>
+        {canExpand && (
+          <button
+            type="button"
+            ref={expandButton}
+            className="deck-pane__icon"
+            aria-label={isExpanded ? 'Shrink deck preview' : 'Enlarge deck preview'}
+            aria-pressed={isExpanded}
+            title={isExpanded ? 'Shrink (Esc)' : 'Enlarge'}
+            onClick={toggleExpanded}
+          >
+            <span aria-hidden="true">{isExpanded ? '⤡' : '⤢'}</span>
+          </button>
+        )}
         <button
           type="button"
           className="deck-pane__icon"
@@ -98,7 +168,7 @@ export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
         )}
         {slide && (
           <>
-            <figure className="deck-pane__stage">
+            <figure className="deck-pane__stage" onDoubleClick={toggleExpanded}>
               <img
                 className="deck-pane__slide"
                 src={slide.image_url}
