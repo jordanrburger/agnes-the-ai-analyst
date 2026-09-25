@@ -534,13 +534,14 @@ _AUTHN_ONLY = textwrap.dedent(
 # ---------------------------------------------------------------------------
 
 
-def _snapshot(*, version: str = "0.1", schema: str = "string") -> str:
+def _snapshot(*, version: str = "0.1", schema: str = "string", **extra: object) -> str:
     return json.dumps(
         {
             "openapi": "3.1.0",
             "info": {"title": "Agnes", "version": version},
             "paths": {"/api/thing": {"get": {"responses": {}}}},
             "components": {"schemas": {"Thing": {"type": schema}}},
+            **extra,
         }
     )
 
@@ -590,12 +591,28 @@ def test_openapi_metadata_only_refresh_needs_no_regeneration():
     )
 
 
+@pytest.mark.parametrize("section", ["webhooks", "$defs"])
+def test_openapi_section_outside_paths_and_components_still_blocks(section: str):
+    """`openapi-typescript` emits a declaration for these too, so a snapshot that
+    grows one has regenerated types to commit even though `paths` never moved."""
+    findings = check_openapi_spa_types(
+        ["tests/snapshots/openapi.json"],
+        _snapshot(),
+        _snapshot(**{section: {"thingHappened": {"post": {"responses": {}}}}}),
+    )
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKING
+
+
+@pytest.mark.parametrize("section", ["servers", "tags", "externalDocs", "security"])
+def test_openapi_sections_the_generator_ignores_need_no_regeneration(section: str):
+    assert check_openapi_spa_types(["tests/snapshots/openapi.json"], _snapshot(), _snapshot(**{section: []})) == []
+
+
 @pytest.mark.parametrize("before", ["", "{ truncated", "[]"])
 def test_openapi_unreadable_previous_snapshot_still_blocks(before: str):
     """Fail closed: unable to prove the refresh was metadata-only is not proof it was."""
-    findings = check_openapi_spa_types(
-        ["tests/snapshots/openapi.json"], before, _snapshot(schema="integer")
-    )
+    findings = check_openapi_spa_types(["tests/snapshots/openapi.json"], before, _snapshot(schema="integer"))
     assert len(findings) == 1
     assert findings[0].severity == BLOCKING
 

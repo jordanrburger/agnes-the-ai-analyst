@@ -176,15 +176,18 @@ def parse_added_lines(diff_text: str) -> dict[str, list[tuple[int, str]]]:
 # ---------------------------------------------------------------------------
 
 
-# `openapi-typescript` reads the schema out of these two keys and nothing else,
-# so a refresh that leaves both untouched — a version bump, a description, a
-# tag reordering — cannot produce a diff in the generated types. Demanding one
-# anyway would be a BLOCKING finding no command can clear.
-TYPE_BEARING_SNAPSHOT_KEYS = ("paths", "components")
+# `openapi-typescript` turns the whole document into declarations — today
+# `paths`, `components`, `webhooks`, `$defs` and the `operations` derived from
+# them, and whatever a later version of the spec adds. Only this handful of
+# top-level keys provably yields no output, so they are the exception list and
+# everything else counts as schema: a key nobody has considered yet then errs
+# towards asking for a regeneration, which costs one command that may turn out
+# empty, rather than waving through drift that lands on `main`.
+NON_TYPE_BEARING_SNAPSHOT_KEYS = frozenset({"info", "servers", "tags", "externalDocs", "security"})
 
 
 def _type_bearing(snapshot: str) -> object | None:
-    """The part of an OpenAPI snapshot the type generator actually reads.
+    """The part of an OpenAPI snapshot the type generator turns into output.
 
     `None` means "could not tell" — unparseable, or not an object — which the
     caller treats as a reason to demand regeneration rather than to excuse it.
@@ -195,12 +198,10 @@ def _type_bearing(snapshot: str) -> object | None:
         return None
     if not isinstance(document, dict):
         return None
-    return {key: document.get(key) for key in TYPE_BEARING_SNAPSHOT_KEYS}
+    return {key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS}
 
 
-def check_openapi_spa_types(
-    changed_paths: list[str], snapshot_before: str, snapshot_after: str
-) -> list[Finding]:
+def check_openapi_spa_types(changed_paths: list[str], snapshot_before: str, snapshot_after: str) -> list[Finding]:
     """Refreshing the OpenAPI snapshot must regenerate the SPA's API types.
 
     Diff-scoped by necessity: the two files can only be compared exactly by
@@ -209,8 +210,8 @@ def check_openapi_spa_types(
     and it is the half that fails in practice — the drift has always come from
     a snapshot refreshed on its own, never from types regenerated against
     nothing. The one exception is read out of the snapshot itself: when the
-    refresh touched no schema, regeneration has nothing to write and the pair
-    is not required to move together.
+    refresh moved only keys the generator emits nothing for, regeneration has
+    nothing to write and the pair is not required to move together.
     """
     if OPENAPI_SNAPSHOT_PATH not in changed_paths:
         return []
