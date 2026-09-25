@@ -20,6 +20,18 @@ final class AppModelTests: XCTestCase {
     super.tearDown()
   }
 
+  /// The navigation wiring itself had no test — a future
+  /// edit could silently drop `.chat` as the first case or change the
+  /// default destination without any suite catching it.
+  func testChatIsTheFirstDestinationAndTheDefaultSelection() {
+    let model = AppModel(cli: ChatTestCLI())
+
+    XCTAssertEqual(model.selectedDestination, .chat)
+    XCTAssertEqual(
+      AppModel.Destination.allCases, [.chat, .marketplace, .runs, .settings])
+    XCTAssertEqual(AppModel.Destination.runs.title, "One-shot runs")
+  }
+
   func testBootstrapLoadsBrowseAndAuthoritativeStackWithoutAgentList() async throws {
     let executable = try makeExecutable()
     defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
@@ -284,6 +296,84 @@ final class AppModelTests: XCTestCase {
     XCTAssertNotNil(model.marketplaceDetail)
   }
 
+  /// The same latch pattern `ChatModel.
+  /// beginTerminating()` uses, applied to `AppModel` — a one-shot run
+  /// requested after termination has begun must never spawn.
+  func testSubmitRunIsRefusedAfterTerminationBegins() async throws {
+    let executable = try makeExecutable()
+    defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
+    let cli = ModelTestCLI()
+    let model = AppModel(cli: cli)
+    model.preferredExecutablePath = executable.path
+    await model.bootstrap()
+    model.agentSlug = "manual-analyst"
+    model.prompt = "Keep working"
+    XCTAssertTrue(model.canRun)
+
+    model.beginTerminating()
+    model.submitRun()
+
+    XCTAssertFalse(model.isRunningAgent)
+    XCTAssertNil(cli.capturedRunInvocation(), "a run requested after termination began must never spawn")
+  }
+
+  /// Paired with the latch above: cancelling a one-shot
+  /// run for termination must await the run task's own completion rather
+  /// than firing the cancel and returning immediately.
+  func testCancelForTerminationAwaitsTheRunTaskRatherThanFiringAndForgetting() async throws {
+    let executable = try makeExecutable()
+    defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
+    let cli = ModelTestCLI(blockRun: true)
+    let model = AppModel(cli: cli)
+    model.preferredExecutablePath = executable.path
+    await model.bootstrap()
+    model.agentSlug = "manual-analyst"
+    model.prompt = "Keep working"
+    model.submitRun()
+    await cli.waitUntilRunStarted()
+
+    await model.cancelForTermination()
+
+    // If this merely fired the cancel and returned, this would be racy —
+    // awaiting it must guarantee the run task has already finished by the
+    // time control returns here.
+    XCTAssertFalse(model.isRunningAgent)
+    XCTAssertEqual(model.runs.first?.state, .stopped)
+  }
+
+  /// `submitRun()`'s own `runTask` tail
+  /// unconditionally calls `refreshAgentUsage(for:executable:)` once a run
+  /// finishes — including a run that finishes *normally* (not cancelled)
+  /// after termination has already begun. That call must be refused by the
+  /// same latch `submitRun()` itself checks, or a fresh `agnes agent usage`
+  /// child is spawned inside the shutdown window.
+  func testARunFinishingAfterTerminationBeginsSpawnsNoFollowUpCLICall() async throws {
+    let executable = try makeExecutable()
+    defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
+    let cli = ModelTestCLI(blockRun: true)
+    let model = AppModel(cli: cli)
+    model.preferredExecutablePath = executable.path
+    await model.bootstrap()
+    model.agentSlug = "manual-analyst"
+    model.prompt = "Keep working"
+    model.submitRun()
+    await cli.waitUntilRunStarted()
+
+    model.beginTerminating()
+    // The run finishes on its own (success), not via cancellation —
+    // `runTask`'s tail still runs and still tries to refresh agent usage.
+    cli.completeBlockedRun()
+    await waitForAgentRunToFinish(in: model)
+    // Give the (wrongly, if the guard is missing) scheduled usage refresh
+    // every remaining scheduling opportunity to run before asserting it
+    // never did.
+    for _ in 0..<50 { await Task.yield() }
+
+    XCTAssertEqual(
+      cli.capturedAgentUsageCallCount(), 0,
+      "a run finishing after termination began must never spawn agnes agent usage")
+  }
+
   private func waitForAgentRunToFinish(in model: AppModel) async {
     for _ in 0..<50 where model.isRunningAgent {
       await Task.yield()
@@ -347,6 +437,7 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var usageContinuation: CheckedContinuation<AgentUsage, Never>?
   private var usageStarted = false
   private var usageStartWaiters: [CheckedContinuation<Void, Never>] = []
+  private var agentUsageCallCount = 0
 
   init(
     initiallyInstalled: Bool = false,
@@ -419,6 +510,7 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
 
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {
+    lock.withLock { agentUsageCallCount += 1 }
     guard blockUsage else { return makeUsage(agentSlug: agentSlug) }
     return await withCheckedContinuation { continuation in
       let waiters = lock.withLock {
@@ -490,6 +582,25 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
       cancel(requestID: requestID)
     }
   }
+
+  /// Test-only completion path distinct from `cancel`: resumes a blocked
+  /// `runAgent` with a normal, successful result rather than throwing —
+  /// exercises the "the run finishes on its own after termination began"
+  /// case, as opposed to "the run was cancelled".
+  func completeBlockedRun() {
+    let continuation: CheckedContinuation<AgentRunResult, Error>? = lock.withLock {
+      let continuation = runContinuation
+      runContinuation = nil
+      return continuation
+    }
+    continuation?.resume(returning: completedRunResult())
+  }
+
+  func capturedAgentUsageCallCount() -> Int { lock.withLock { agentUsageCallCount } }
+
+  // The one-shot screen never calls either of these.
+  func listChatSessions(executable: URL, limit: Int?) async throws -> [ConversationRow] { [] }
+  func listAgents(executable: URL) async throws -> [AgentRow] { [] }
 
   func failNextMarketplaceSearch(with error: Error) {
     lock.withLock { nextSearchError = error }

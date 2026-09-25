@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
   @ObservedObject var model: AppModel
+  @ObservedObject var chat: ChatModel
 
   var body: some View {
     ScrollView {
@@ -25,6 +26,13 @@ struct SettingsView: View {
       .frame(maxWidth: .infinity, alignment: .topLeading)
     }
     .background(AgnesTheme.canvas)
+    // A path change while Chat is connected
+    // must not leave the live child silently running the old executable —
+    // disconnect it and let the Chat screen's own reconnect banner explain
+    // why.
+    .onChange(of: model.preferredExecutablePath) { _, _ in
+      Task { await chat.handleExecutablePathChanged() }
+    }
   }
 
   private var cliCard: some View {
@@ -109,7 +117,8 @@ struct SettingsView: View {
         Image(systemName: "person.crop.circle.badge.exclamationmark")
           .foregroundStyle(AgnesTheme.action)
         Text(
-          "Agent-profile management is intentionally web-only for PAT sessions. Agent Runs therefore uses a manual slug and never calls agnes agent list. A PAT-safe runtime inventory is tracked in CLI issue #1344."
+          "Agent discovery works with the CLI's own PAT since 0.86.0: the Chat screen's picker "
+            + "uses agnes agent list --json. The One-shot runs screen keeps its manual slug field."
         )
         .font(.caption)
         .foregroundStyle(AgnesTheme.textSecondary)
@@ -134,9 +143,22 @@ struct SettingsView: View {
         command("agnes my-stack show --json")
         command("agnes marketplace add <item-id>")
         command("agnes marketplace remove <item-id>")
+        command("agnes agent list --json")
         command("agnes agent usage <slug> --json")
         command("agnes chat --agent <slug> --once <prompt> --json")
+        command("agnes chat sessions --json")
+        command("agnes chat --agent <slug> --jsonl")
+        command("agnes chat --session <session-id> --jsonl")
       }
+
+      Text(
+        "The two --jsonl invocations drive the Chat screen: one long-lived process per "
+          + "conversation, JSON commands on stdin, JSON records on stdout. The protocol "
+          + "reference is docs/cli-chat-jsonl.md in the Agnes repository."
+      )
+      .font(.caption)
+      .foregroundStyle(AgnesTheme.textMuted)
+      .fixedSize(horizontal: false, vertical: true)
     }
     .agnesCard(padding: 20)
   }
