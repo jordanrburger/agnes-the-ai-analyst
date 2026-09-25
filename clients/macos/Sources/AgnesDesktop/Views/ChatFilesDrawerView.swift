@@ -54,7 +54,9 @@ struct ChatFilesDrawerView: View {
     }
     .padding(16)
     .frame(width: 320)
-    .task(id: executable) {
+    // Re-listed whenever the open conversation changes, not only the CLI
+    // path (review C5): the drawer stays open across a conversation switch.
+    .task(id: FilesListingKey(executable: executable, conversationID: chat.sessionInfo?.sessionID)) {
       guard let executable else { return }
       await chat.refreshFiles(executable: executable)
     }
@@ -108,4 +110,10 @@ struct ChatFilesDrawerView: View {
     guard panel.runModal() == .OK, let destination = panel.url else { return }
     Task { await chat.download(file: file, to: destination, executable: executable) }
   }
+}
+
+/// What the Files drawer's listing depends on.
+private struct FilesListingKey: Hashable {
+  let executable: URL?
+  let conversationID: String?
 }

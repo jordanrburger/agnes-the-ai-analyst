@@ -68,6 +68,10 @@ public final class ChatModel: ObservableObject {
 
   @Published public private(set) var capabilities: Set<String> = []
   @Published public internal(set) var sessionFiles: [ConversationFile] = []
+  /// External review C5: the conversation `sessionFiles` was listed for. A
+  /// download targets this id — never whatever session is live when the
+  /// click lands — and is refused if it is no longer the open one.
+  @Published public internal(set) var sessionFilesConversationID: String?
   /// Final review, M5: `SessionFilesResponse.truncated` — the CLI's own
   /// human renderer prints "listing truncated — not every file is shown"
   /// for this; the Files drawer says the same rather than reading a
@@ -813,6 +817,7 @@ public final class ChatModel: ObservableObject {
     // unlocked/populated after the process that reported it is gone.
     capabilities = []
     sessionFiles = []
+    sessionFilesConversationID = nil
     sessionFilesTruncated = false
     filesError = nil
   }

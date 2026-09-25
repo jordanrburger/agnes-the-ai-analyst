@@ -150,6 +150,10 @@ final class ChatParitySurfaceTests: XCTestCase {
     let destination = URL(fileURLWithPath: "/tmp/orders.csv")
     let conversationFile = try AgnesCLIOutputParser.decode(
       ConversationFile.self, from: #"{"path": "workspace/orders.csv", "name": "orders.csv"}"#)
+    // Review C5: a download is only ever of a row the drawer listed for the
+    // open conversation.
+    cli.filesResult = .success([conversationFile])
+    await model.refreshFiles(executable: executable)
 
     await model.download(file: conversationFile, to: destination, executable: executable)
 
@@ -167,6 +171,8 @@ final class ChatParitySurfaceTests: XCTestCase {
       exitCode: 1, standardError: "disk full")
     let conversationFile = try AgnesCLIOutputParser.decode(
       ConversationFile.self, from: #"{"path": "workspace/orders.csv", "name": "orders.csv"}"#)
+    cli.filesResult = .success([conversationFile])
+    await model.refreshFiles(executable: executable)
 
     await model.download(
       file: conversationFile, to: URL(fileURLWithPath: "/tmp/orders.csv"), executable: executable)

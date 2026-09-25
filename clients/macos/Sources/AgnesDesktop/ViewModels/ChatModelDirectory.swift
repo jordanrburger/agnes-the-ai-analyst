@@ -378,26 +378,46 @@ extension ChatModel {
 
   /// The Files drawer (spec 3.3/5.3). One-shot commands on the pool lane —
   /// the `--jsonl` protocol is unchanged.
+  ///
+  /// External review C5: bound to the conversation AND the connection it
+  /// was started for — a listing that lands after a switch (or a reconnect)
+  /// is dropped rather than shown as the new conversation's files. The
+  /// drawer re-runs this whenever the open conversation changes.
   public func refreshFiles(executable: URL) async {
     guard !isTerminating, let id = sessionInfo?.sessionID else { return }
+    let generation = connectionGeneration
+    func isCurrent() -> Bool {
+      generation == connectionGeneration && sessionInfo?.sessionID == id
+    }
     do {
       let page = try await cli.conversationFilesPage(executable: executable, conversationID: id)
+      guard isCurrent() else { return }
       sessionFiles = page.files
+      sessionFilesConversationID = id
       sessionFilesTruncated = page.truncated
       filesError = nil
     } catch {
+      guard isCurrent() else { return }
       filesError = (error as? AgnesCLIError)?.isCommandUnavailable == true
         ? Vocabulary.desktopUpdateCLI : error.localizedDescription
     }
   }
 
+  /// Downloads `file` from the conversation it was listed for, and only
+  /// while that conversation is still the open one (review C5): a row from a
+  /// stale listing must never be fetched as a file of another conversation.
   public func download(file: ConversationFile, to destination: URL, executable: URL) async {
-    guard !isTerminating, let id = sessionInfo?.sessionID else { return }
+    guard !isTerminating, let id = sessionFilesConversationID, id == sessionInfo?.sessionID,
+      sessionFiles.contains(where: { $0.id == file.id })
+    else { return }
+    let generation = connectionGeneration
     do {
       try await cli.downloadConversationFile(
         executable: executable, conversationID: id, fileID: file.id, to: destination)
+      guard generation == connectionGeneration else { return }
       filesError = nil
     } catch {
+      guard generation == connectionGeneration else { return }
       filesError = error.localizedDescription
     }
   }

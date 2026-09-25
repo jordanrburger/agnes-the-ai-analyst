@@ -67,6 +67,11 @@
 - **The chat's agent selector refills after a workspace change.** It stayed
   empty (and suggestions had no default agent) until the chat screen was
   reopened; every refresh now reloads it.
+- **The Files drawer always shows the open conversation's files.** A slow
+  listing could land after switching conversations and show the previous
+  one's files, and a download could then fetch from the wrong conversation;
+  the drawer now re-lists on every switch and downloads only from the
+  conversation a file was listed for.
 - **"Load more" no longer gets stuck.** A refresh landing while Library or
   Chats was loading the next page left "Load more" disabled for the rest of
   the session.

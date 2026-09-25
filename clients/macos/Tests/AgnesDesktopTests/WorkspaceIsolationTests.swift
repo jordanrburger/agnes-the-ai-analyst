@@ -202,4 +202,71 @@ final class WorkspaceIsolationTests: XCTestCase {
     await fetched
     XCTAssertTrue(chat.agentCards.isEmpty, "workspace A's roster must not land in B")
   }
+
+  // MARK: - C5: the Files drawer follows its conversation
+
+  private func files(_ name: String) throws -> [ConversationFile] {
+    try AgnesCLIOutputParser.parseConversationFiles(
+      #"{"files": [{"path": "workspace/\#(name)", "name": "\#(name)", "size_bytes": 1}], "truncated": false}"#)
+  }
+
+  /// A listing for conversation A that is still running when the user
+  /// switches to B, and lands after B's own listing, must not replace B's
+  /// files; a download then targets B.
+  func testAFileListingForThePreviousConversationNeverLandsInTheNextOne() async throws {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    cli.setFiles(try files("a.csv"), forConversation: "A")
+    cli.setFiles(try files("b.csv"), forConversation: "B")
+    await connect(chat, runner: runner, sessionID: "A")
+
+    cli.blockNext("conversationFilesPage")
+    async let listingA: Void = chat.refreshFiles(executable: executable)
+    await cli.waitUntilBlocked("conversationFilesPage")
+
+    async let switched: Void = chat.select(conversationID: "B")
+    await runner.waitUntilStartCount(atLeast: 2)
+    await runner.waitUntilStarted()
+    runner.emitLine(Self.hello)
+    runner.emitLine(Self.session("B"))
+    await switched
+    XCTAssertEqual(chat.sessionInfo?.sessionID, "B")
+
+    await chat.refreshFiles(executable: executable)
+    XCTAssertEqual(chat.sessionFiles.map(\.name), ["b.csv"])
+
+    cli.resume("conversationFilesPage")
+    await listingA
+    XCTAssertEqual(chat.sessionFiles.map(\.name), ["b.csv"], "A's late listing must be dropped")
+
+    let file = try XCTUnwrap(chat.sessionFiles.first)
+    await chat.download(
+      file: file, to: URL(fileURLWithPath: "/tmp/b.csv"), executable: executable)
+    XCTAssertEqual(cli.downloadCalls.map(\.conversationID), ["B"])
+  }
+
+  /// A file row listed for A must never be downloaded as a file of B.
+  func testADownloadOfAFileListedForAnotherConversationIsRefused() async throws {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    cli.setFiles(try files("a.csv"), forConversation: "A")
+    await connect(chat, runner: runner, sessionID: "A")
+    await chat.refreshFiles(executable: executable)
+    let fileOfA = try XCTUnwrap(chat.sessionFiles.first)
+
+    async let switched: Void = chat.select(conversationID: "B")
+    await runner.waitUntilStartCount(atLeast: 2)
+    await runner.waitUntilStarted()
+    runner.emitLine(Self.hello)
+    runner.emitLine(Self.session("B"))
+    await switched
+
+    await chat.download(
+      file: fileOfA, to: URL(fileURLWithPath: "/tmp/a.csv"), executable: executable)
+    XCTAssertTrue(cli.downloadCalls.isEmpty, "\(cli.downloadCalls.map(\.conversationID))")
+  }
 }
