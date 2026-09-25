@@ -977,11 +977,12 @@ Two details worth knowing before an agent calls them:
   arbitrary credential: see "What a git source is allowed to reach" above. The
   guardrail is in the transport, so it holds for the REST and CLI paths too.
 
-### Renamed in this release
+### Renamed
 
-Five groups that all read as "the semantic layer" became the two above. Every
-old spelling still runs for one release as a hidden alias that prints its new
-path on stderr, then delegates:
+Five groups that all read as "the semantic layer" became the two above. The
+old spellings ran as hidden aliases for one release and have been removed, so a
+script or note that still uses one fails with "No such command"; the new path
+is in the right-hand column:
 
 | Old | New |
 |---|---|

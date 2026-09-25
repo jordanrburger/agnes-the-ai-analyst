@@ -20,7 +20,8 @@ instance:
                                      # product name + running build — it never
                                      # invents an attribution.
   # privacy_policy_url: "https://example.com/legal/privacy"
-                                     # Your organization's own privacy policy. When set, /privacy
+                                     # Your organization's own privacy policy (an http(s) URL or a
+                                     # relative path). When set, /privacy
                                      # redirects there instead of rendering the built-in page.
                                      # Agnes is self-hosted, so YOU are the data controller — the
                                      # built-in page can only describe what the software does.
@@ -50,7 +51,17 @@ instance:
                                      # not reopened by this knob) — a typo or any other
                                      # unrecognised value falls back to "rail". Env
                                      # override: AGNES_NAV_STYLE.
-  # workspace_dir: "FoundryAI"       # Filesystem-safe folder name for the analyst's local
+  # brand_file: "brands/acme.json"    # Optional brand file (JSON, schema:
+                                     # app/brand_assets/brand.schema.json). Relative
+                                     # paths resolve against CONFIG_DIR. Recolors the
+                                     # chrome and sets the default nav_style from its
+                                     # `shell`; explicit `theme:` keys and `nav_style`
+                                     # above still win. Env override: AGNES_BRAND_FILE.
+                                     # Unset → the bundled look, byte-for-byte as today.
+                                     # See docs/branding.md.
+  # workspace_dir: "FoundryAI"       # Filesystem-safe folder name (ASCII letters, digits, . _ - only: the
+                                     # install guide prints it unquoted in shell commands, and a space
+                                     # or parenthesis is not safe there) for the analyst's local
                                      # workspace (~/<workspace_dir>). When unset, derived from
                                      # `brand` by stripping non-alphanumerics ("Foundry AI" ->
                                      # "FoundryAI"). Set explicitly only if you want a folder
@@ -540,8 +551,8 @@ auth:
 #                                      # USAGE_EVENTS_RETENTION_DAYS env var wins
 #                                      # over this key when both are set
 #                                      # (back-compat). Pruned by its own
-#                                      # standalone POST /api/admin/usage/prune
-#                                      # job (agnes admin usage prune), not the
+#                                      # standalone POST /api/admin/telemetry/prune
+#                                      # job (agnes admin telemetry prune), not the
 #                                      # retention-prune sweep below. Daily
 #                                      # rollup tables are never touched.
 
@@ -652,7 +663,8 @@ theme:
   # background: "#F5F7FA"           # Page background
   # surface: "#FFFFFF"              # Card/panel background
   # border: "#E5E7EB"              # Borders and dividers
-  # font_primary: "'Inter', system-ui, sans-serif"
+  # font_primary: "Inter, system-ui, sans-serif"   # No quotes: the value is written into a <style> block,
+                                  # where an escaped quote (&#39;) would end the declaration.
   # radius: "6px"                   # Border radius (cards, buttons, inputs)
   # success: "#10B77F"
   # warning: "#F59F0A"
@@ -704,11 +716,6 @@ data_source:
     #                               # AGNES_REMOTE_ATTACH_TOKEN_ENVS) — any other name is refused
     #                               # on save and never read. Falls back to KEBOOLA_STORAGE_TOKEN
     #                               # and then the datasource-credentials vault.
-    # skip_unchanged: true          # Scheduled sync asks Storage (lastImportDate / lastChangeDate)
-    #                               # before downloading a due local table and skips it when nothing
-    #                               # is newer than the parquet on disk. Makes `every 5m` cheap.
-    #                               # Env: AGNES_KEBOOLA_SKIP_UNCHANGED. Explicit triggers always
-    #                               # extract. See docs/feature-flags.md.
   bigquery:
     project: "${BIGQUERY_PROJECT}"       # GCP project hosting the data (used in FROM clause)
     location: "${BIGQUERY_LOCATION}"     # BigQuery location (e.g., "us-central1", "US")
@@ -855,22 +862,28 @@ issues:
 # absent — no outbound job is registered and POST /api/support/changes
 # answers 503. Requires the Postgres app-state backend.
 #
-# THE TWO SECRETS ARE ENVIRONMENT-ONLY and are deliberately not read from
-# this file, because this overlay is admin-writable at runtime through
-# /admin/server-config. Set them in .env:
+# The keys below are editable in /admin/server-config (section "Support
+# mirror") and read on every send, so a save needs no restart.
+#
+# THE TWO SECRETS ARE NEVER READ FROM THIS FILE. Each resolves from the
+# environment first, then from the encrypted server vault, which an admin
+# sets write-only (no endpoint ever returns the value) in the "Support mirror
+# secrets" card of /admin/server-config, with
+# `agnes admin support-secret set <NAME>`, or via
+# PUT /api/admin/support-secrets/{name}. The vault survives a host that
+# rewrites its env file on boot; an environment value always wins over it.
 #
 #   AGNES_SUPPORT_INTAKE_SECRET   authenticates THIS instance TO the tracker
 #                                 (outbound; sent as a bearer token)
 #   AGNES_SUPPORT_PUSH_SECRET     authenticates the TRACKER to this instance
 #                                 (inbound; checked by /api/support/changes)
 #
-# They are different credentials in opposite directions — never reuse one for
-# both. Writing ${AGNES_SUPPORT_PUSH_SECRET} as a value below also works, but
-# only because config/loader.py resolves it from the environment first.
+# They are different credentials in opposite directions - never reuse one for
+# both. A secret key written under `support:` here is ignored.
 #
 # BOTH MUST BE AT LEAST 32 CHARACTERS. A shorter one is treated as unset —
 # the feature stays off and the endpoint answers 503 — with a warning naming
-# the variable. The inbound receiver can rewrite the status and the whole
+# the variable. The vault write refuses a shorter value outright. The inbound receiver can rewrite the status and the whole
 # comment thread of every report on the instance and is not rate-limited, so
 # a hand-typed secret is a brute-forceable path into every reporter's
 # conversation. Generate them with:
@@ -891,6 +904,8 @@ issues:
 #   retry_interval: 900            # Seconds between retry-worker runs. Delivery is
 #                                  # immediate (a background task on the write), so
 #                                  # this only picks up what failed. Default 900.
+#                                  # Whole minutes: a multiple of 60 (the
+#                                  # scheduler rounds anything else up).
 #                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
 
 # --- Jira integration (optional) ---
@@ -1322,6 +1337,12 @@ chat:
   # enforces CHAT_SANDBOX_IMAGE_PREFIX, so a tag outside that prefix is
   # refused at create time.
   # docker_image: "agnes-chat-sandbox:latest"
+  # Per-template images for agent execution profiles (`sandbox_template`,
+  # see `agents.execution` below). A session whose agent picked a mapped
+  # template runs that image; everything else runs docker_image. Same
+  # CHAT_SANDBOX_IMAGE_PREFIX check applies to each entry.
+  # docker_images:
+  #   python-heavy: "agnes-chat-sandbox:heavy"
   # Docker network the sandbox joins. Must be one the Agnes app is also on,
   # or AGNES_SERVER won't resolve from inside the container.
   # docker_network: "agnes-apps"
@@ -2338,6 +2359,24 @@ studio:
   enabled: false
 
 
+# Agent execution profiles — the operator's bounds on what an agent's owner
+# may set per agent (GET|PUT /api/v1/agents/{agent_id}/execution-profile,
+# `agnes agent profile set`): sandbox template, extra egress hosts (kai
+# engine, E2B backend only), turn cap, per-tool timeout, per-run USD budget.
+# A value above a ceiling is refused (422); lowering a ceiling clamps saved
+# profiles at their next run. Postgres app-state only. Each template name
+# must map to an image in chat.docker_images (docker provider) and/or
+# KAI_SANDBOX_IMAGES (kai sandbox gateway) or be an E2B template the engine
+# allowlists. See docs/cloud-chat.md -> "Agent execution profiles".
+# agents:
+#   execution:
+#     allowed_templates: []          # e.g. ["python-heavy"]; empty = no template may be picked
+#     allowed_egress_hosts: []       # glob patterns, e.g. ["github.com", "*.github.com"]
+#     max_turns_ceiling: 200
+#     tool_timeout_s_ceiling: 3600
+#     run_budget_usd_ceiling: 50
+
+
 # --- SharePoint ACL mirroring (optional, gated by sharepoint.enabled above) ---
 # Mirrors source-system (SharePoint) permissions into Agnes — groups,
 # memberships, collection grants, broken-inheritance exclusions and
@@ -2486,6 +2525,80 @@ studio:
 #   # _ACCESS_KEY_ENV, _SECRET_KEY_ENV
 
 
+# --- Artifacts (optional, off by default) ---------------------------------
+#
+# Self-contained HTML/Markdown documents published at a stable link on a
+# DEDICATED host (`artifacts.host`), with versions, comments (Reader /
+# Commenter / Editor roles), passwords and design systems. Blobs live in
+# an S3-compatible bucket (GCS through its S3-interop endpoint works);
+# metadata in Postgres (PG-only feature). Both `host` and
+# `object_store.bucket` are REQUIRED when `enabled: true` — the server
+# refuses to start otherwise. Full reference: docs/artifacts.md.
+#
+# artifacts:
+#   enabled: false                    # env AGNES_ARTIFACTS_ENABLED
+#   host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST; a name under your wildcard DNS + TLS
+#   external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes)
+#   default_visibility: instance      # instance | public
+#   reader_menu_default: true
+#   upload_grace_seconds: 900
+#   summaries:
+#     # Ask the server-side LLM (`ai:` block) for a summary + keywords when a
+#     # version is published without an author summary. Sends the document's
+#     # text (capped ~20 KB) to that provider; never overwrites an author
+#     # summary. Off by default.
+#     llm_enabled: false              # env AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED (also /admin/server-config)
+#     # "Generate with AI" in the summary editor (on demand, works whenever a
+#     # server-side model is configured, independent of llm_enabled):
+#     suggest_per_minute: 10          # per-user calls per minute
+#     suggest_timeout_seconds: 60     # whole-call model budget
+#   code_review:
+#     # "Each reader sees their own" (viewer) live data hands the reader's rows
+#     # to the author's script, so each version is security-checked first: a
+#     # deterministic scan plus the server-side LLM (`ai:` block; only the
+#     # document's HTML/code is sent, never data rows). Until a version is
+#     # approved its viewer data is held. Off, or with no model configured,
+#     # an admin approves each version by hand. Shared mode is unaffected.
+#     enabled: true                   # env AGNES_ARTIFACTS_CODE_REVIEW_ENABLED
+#     # model: claude-sonnet-4-5      # overrides the `ai:` block's model for this job only
+#     timeout_seconds: 120            # whole-review budget, all chunks
+#     max_input_chars: 200000         # larger code is not auto-reviewed (held for an admin)
+#     chunk_chars: 60000              # one model call per chunk
+#     rerun_limit: 3                  # an Editor's re-runs of a failed check, per version per window
+#     rerun_window_seconds: 86400
+#     error_cooldown_seconds: 600     # no Editor re-run this soon after a failed check
+#   object_store:
+#     bucket: my-agnes-artifacts
+#     prefix: agnes/artifacts
+#     endpoint_url: https://storage.googleapis.com   # GCS S3-interop; unset for AWS S3
+#     region: auto
+#     access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
+#     secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+#   limits:
+#     max_html_bytes: 31457280
+#     max_versions_per_day: 200
+#     max_comments_per_hour: 100
+#     max_live_versions: 50
+#     max_concurrent_streams: 32
+#     max_exports_per_hour: 20
+#     diff_max_bytes: 2097152
+#   design_systems:
+#     max_bundle_bytes: 2097152
+#     max_per_owner: 20
+#     max_versions: 50
+#     max_versions_per_day: 20
+#     max_tokens: 5000
+#     max_token_depth: 16
+#     max_alias_depth: 32
+#     max_components: 100
+#     max_component_bytes: 65536
+#     max_guidance_bytes: 262144
+#     max_palette: 12
+#     max_description_chars: 500
+#     max_font_links: 4
+#     font_hosts: [fonts.googleapis.com]
+
+
 # --- SharePoint Graph change-notification SUBSCRIPTIONS ---------------------
 # (Lifecycle for the webhook receiver described earlier in this file. Both
 # receiver and lifecycle ride the single `sharepoint.enabled` switch — there
@@ -2535,3 +2648,28 @@ studio:
 #       since a renewal sweep that never runs costs the subscriptions
 #       themselves. An unparseable value falls back to the default rather
 #       than disabling the sweep.
+
+# ---------------------------------------------------------------------------
+# Agents — inbound webhook triggers
+# ---------------------------------------------------------------------------
+# An agent owner can create a TRIGGER (`agnes agent trigger create`, or
+# POST /api/v1/agents/{slug}/triggers) that lets an external system — a code
+# host, a ticket tracker, a script — start one unattended run of the agent by
+# POSTing a signed webhook to /api/v1/triggers/{trigger_id}/fire. The run
+# executes as the agent's OWNER.
+#
+# The fire endpoint answers WITHOUT a session credential: its only admission
+# control is the HMAC signature under the trigger's own secret (verifiers:
+# agnes, github, linear), plus a per-trigger hourly rate limit and delivery
+# dedupe. That is why it is off by default and needs an explicit opt-in here
+# (or AGNES_AGENT_INBOUND_TRIGGERS_ENABLED=1). While off, every fire URL
+# answers 404; owners can still create and manage triggers.
+#
+# Requirements when on: the Postgres app-state backend (the tables are
+# Postgres-only), AGNES_VAULT_KEY (the signing secrets are stored encrypted),
+# and AGNES_BASE_URL naming the public origin so the returned fire_url is
+# reachable by the sender. Setup guide: docs/agents.md -> "Inbound triggers".
+#
+# agents:
+#   inbound_triggers:
+#     enabled: false

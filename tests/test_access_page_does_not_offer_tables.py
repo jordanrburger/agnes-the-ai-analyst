@@ -37,13 +37,21 @@ def test_table_is_not_offered_in_the_access_picker():
         "the picker is offering `table` again — ticking one grants no analyst "
         "access, so the row it writes is never read"
     )
-    # Everything else still is. A blanket filter that quietly dropped a second
-    # type would pass the assertion above and break the page.
+    # Everything else still is. A blanket filter that quietly dropped an
+    # unaccounted-for third type would pass the assertions above and break
+    # the page.
     assert ResourceType.DATA_PACKAGE in offered, (
         "data packages ARE how an analyst reaches a table; they must stay offered"
     )
-    assert len(offered) == len(enabled_resource_types()) - 1, (
-        "exactly one type should be withheld from the picker"
+    # `design_system` joined `table` as withheld (2026-09-15 Artifacts):
+    # its own type (`artifact`) is grantable directly, but the design
+    # tokens an artifact is authored against are an implementation detail
+    # underneath it, not something an admin hands a group on its own.
+    assert ResourceType.DESIGN_SYSTEM not in offered, (
+        "design systems are an implementation detail of artifacts, not independently grantable"
+    )
+    assert len(offered) == len(enabled_resource_types()) - 2, (
+        "exactly two types (table, design_system) should be withheld from the picker"
     )
 
 
@@ -64,8 +72,7 @@ def test_table_stays_a_registered_enforceable_type():
     spec = RESOURCE_TYPES[ResourceType.TABLE]
     assert spec.offered_on_access is False
     assert callable(spec.list_blocks), (
-        "the projection delegate stays, so any surface that wants to list tables "
-        "on purpose still can"
+        "the projection delegate stays, so any surface that wants to list tables on purpose still can"
     )
 
 
@@ -125,22 +132,20 @@ def test_the_overview_projection_omits_tables_but_keeps_table_grants(monkeypatch
     # Neutralise every projection: this test is about which TYPES appear, not
     # about what any of them can read from an empty database. The spec is a
     # frozen dataclass, so swap in copies rather than assigning to a field.
-    quiet = [dataclasses.replace(s, list_blocks=lambda: []) for s in enabled_resource_types()]
+    quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
     monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
-    monkeypatch.setattr(
-        "app.resource_types.enabled_resource_types", lambda: quiet, raising=False
-    )
+    monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
     import asyncio
 
-    payload = asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
-        access_mod.access_overview(user={"id": "admin1", "email": "admin@x"})
+    payload = (
+        asyncio.get_event_loop_policy()
+        .new_event_loop()
+        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
     )
 
     type_keys = {r["type_key"] for r in payload["resources"]}
-    assert ResourceType.TABLE.value not in type_keys, (
-        "the picker payload still offers tables"
-    )
+    assert ResourceType.TABLE.value not in type_keys, "the picker payload still offers tables"
     assert ResourceType.DATA_PACKAGE.value in type_keys
 
     grant_types = {g["resource_type"] for g in payload["grants"]}
@@ -237,14 +242,27 @@ def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
 
     rows = [
         {
-            "id": "g-own", "group_id": "grp-1", "resource_type": "chat",
-            "resource_id": "chat", "requirement": "available", "assigned_at": None,
-            "assigned_by": "admin@x", "source": None, "scope": None, "group_name": "D",
+            "id": "g-own",
+            "group_id": "grp-1",
+            "resource_type": "chat",
+            "resource_id": "chat",
+            "requirement": "available",
+            "assigned_at": None,
+            "assigned_by": "admin@x",
+            "source": None,
+            "scope": None,
+            "group_name": "D",
         },
         {
-            "id": "g-sync", "group_id": "grp-1", "resource_type": "marketplace_plugin",
-            "resource_id": "acme/p", "requirement": "available", "assigned_at": None,
-            "assigned_by": "system", "source": "marketplace_sync", "scope": None,
+            "id": "g-sync",
+            "group_id": "grp-1",
+            "resource_type": "marketplace_plugin",
+            "resource_id": "acme/p",
+            "requirement": "available",
+            "assigned_at": None,
+            "assigned_by": "system",
+            "source": "marketplace_sync",
+            "scope": None,
             "group_name": "D",
         },
     ]
@@ -278,12 +296,14 @@ def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
 
     from app.resource_types import enabled_resource_types
 
-    quiet = [dataclasses.replace(s, list_blocks=lambda: []) for s in enabled_resource_types()]
+    quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
     monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-    payload = asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
-        access_mod.access_overview(user={"id": "admin1", "email": "admin@x"})
+    payload = (
+        asyncio.get_event_loop_policy()
+        .new_event_loop()
+        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
     )
     by_id = {g["id"]: g for g in payload["grants"]}
     assert by_id["g-own"]["section"] == "change_here"
@@ -334,20 +354,29 @@ def _overview(monkeypatch, rows, groups, carrier_id=None):
 
     from app.resource_types import enabled_resource_types
 
-    quiet = [dataclasses.replace(s, list_blocks=lambda: []) for s in enabled_resource_types()]
+    quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
     monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-    return asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
-        access_mod.access_overview(user={"id": "admin1", "email": "admin@x"})
+    return (
+        asyncio.get_event_loop_policy()
+        .new_event_loop()
+        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
     )
 
 
 def _row(gid, rid, scope=None, rtype="marketplace_plugin"):
     return {
-        "id": f"g-{rid}", "group_id": gid, "resource_type": rtype, "resource_id": rid,
-        "requirement": "available", "assigned_at": None, "assigned_by": "admin@x",
-        "source": None, "scope": scope, "group_name": "x",
+        "id": f"g-{rid}",
+        "group_id": gid,
+        "resource_type": rtype,
+        "resource_id": rid,
+        "requirement": "available",
+        "assigned_at": None,
+        "assigned_by": "admin@x",
+        "source": None,
+        "scope": scope,
+        "group_name": "x",
     }
 
 
@@ -362,10 +391,22 @@ def test_everyone_is_an_audience_with_its_own_grant_count(monkeypatch):
     """
     carrier = "grp-everyone"
     groups = [
-        {"id": carrier, "name": "Everyone", "is_system": True, "created_by": "system:seed",
-         "created_at": None, "description": None},
-        {"id": "grp-d", "name": "Delivery", "is_system": False, "created_by": "admin",
-         "created_at": None, "description": None},
+        {
+            "id": carrier,
+            "name": "Everyone",
+            "is_system": True,
+            "created_by": "system:seed",
+            "created_at": None,
+            "description": None,
+        },
+        {
+            "id": "grp-d",
+            "name": "Delivery",
+            "is_system": False,
+            "created_by": "admin",
+            "created_at": None,
+            "description": None,
+        },
     ]
     rows = [
         _row(carrier, "acme/for-everyone", scope="everyone"),
@@ -379,14 +420,12 @@ def test_everyone_is_an_audience_with_its_own_grant_count(monkeypatch):
     assert ev["kind"] == "scope", "Everyone must not be presented as a group"
     assert ev["reaches_all"] is True
     assert "member_count" not in ev, (
-        "a member count on Everyone invites an admin to manage a roster that "
-        "decides nothing"
+        "a member count on Everyone invites an admin to manage a roster that decides nothing"
     )
     assert ev["grant_count"] == 1
 
     assert carrier not in by_id, (
-        "the carrier group is listed as an audience of its own, so the same reach "
-        "is offered twice under two names"
+        "the carrier group is listed as an audience of its own, so the same reach is offered twice under two names"
     )
     assert by_id["grp-d"]["kind"] == "group"
 
@@ -403,8 +442,14 @@ def test_the_everyone_audience_works_without_a_scope_column(monkeypatch):
     """
     carrier = "grp-everyone"
     groups = [
-        {"id": carrier, "name": "Everyone", "is_system": True, "created_by": "system:seed",
-         "created_at": None, "description": None},
+        {
+            "id": carrier,
+            "name": "Everyone",
+            "is_system": True,
+            "created_by": "system:seed",
+            "created_at": None,
+            "description": None,
+        },
     ]
     # No `scope` key at all — exactly what the DuckDB repo returns.
     row = _row(carrier, "acme/for-everyone")
@@ -413,8 +458,7 @@ def test_the_everyone_audience_works_without_a_scope_column(monkeypatch):
 
     ev = next(a for a in payload["audiences"] if a["id"] == "everyone")
     assert ev["grant_count"] == 1, (
-        "a DuckDB instance shows no Everyone grants, so an admin cannot see or "
-        "manage what everyone gets"
+        "a DuckDB instance shows no Everyone grants, so an admin cannot see or manage what everyone gets"
     )
     assert payload["grants"][0]["audience"] == "everyone"
 
@@ -424,8 +468,14 @@ def test_a_missing_carrier_does_not_break_the_page(monkeypatch):
     audience is then empty rather than absent — the admin sees that nothing
     reaches everyone, which is true, instead of a 500."""
     groups = [
-        {"id": "grp-d", "name": "Delivery", "is_system": False, "created_by": "admin",
-         "created_at": None, "description": None},
+        {
+            "id": "grp-d",
+            "name": "Delivery",
+            "is_system": False,
+            "created_by": "admin",
+            "created_at": None,
+            "description": None,
+        },
     ]
     payload = _overview(monkeypatch, [_row("grp-d", "acme/p")], groups, carrier_id=None)
     ev = next(a for a in payload["audiences"] if a["id"] == "everyone")

@@ -587,6 +587,48 @@ function showCapabilities() {
   if (panel) panel.hidden = false;
 }
 
+// --- history-loading skeleton (TEAG-158) ---------------------------
+// Painted by loadAndRenderHistory while switching onto a different
+// conversation's history is in flight — see that function's ``switching``
+// doc comment for why this is gated the way it is.
+
+function _paintHistoryLoading() {
+  const host = $("chat-messages");
+  if (!host) return;
+  const wrap = document.createElement("div");
+  wrap.className = "cloud-chat-history-loading";
+  // Deliberately its own markup rather than reused .msg/.msg-bubble nodes:
+  // the rail layout restyles those per-role (avatars dropped, assistant
+  // bubbles go transparent/full-width, user bubbles get a forced solid
+  // fill — chat.css ~4316), all at higher specificity than a shimmer
+  // override could win cleanly. Shaped to match what rail actually draws
+  // instead: assistant turns as plain text lines, one user pill on the
+  // right — see chat.css's ``.cloud-chat-history-loading`` rules.
+  //
+  // #chat-messages is `aria-live="polite"` (chat.html), which is what a
+  // sighted reader gets for free from the shimmer and what a screen-reader
+  // user got NONE of before this: the whole wrap used to be aria-hidden, so
+  // the only accessible content during a switch was silence (Devin Review
+  // on #2814) — the exact complaint this ticket is about, just for a
+  // population who never saw the bug report because they can't see a
+  // spinner either way. The bars stay aria-hidden (decorative); the status
+  // line is the one thing meant to be announced.
+  wrap.innerHTML = [
+    '<span class="chl-status">Loading conversation…</span>',
+    '<div class="chl-line" aria-hidden="true" style="width:70%"></div>',
+    '<div class="chl-line" aria-hidden="true" style="width:46%"></div>',
+    '<div class="chl-bubble" aria-hidden="true" style="width:34%"></div>',
+    '<div class="chl-line" aria-hidden="true" style="width:60%"></div>',
+    '<div class="chl-line" aria-hidden="true" style="width:38%"></div>',
+  ].join("");
+  host.appendChild(wrap);
+}
+
+function _clearHistoryLoading() {
+  const host = $("chat-messages");
+  if (host) host.innerHTML = "";
+}
+
 /** Set the chat-status banner with a visual tone.
  *  ``kind`` is one of "info" | "ok" | "warn" | "error". CSS maps each
  *  to a colored variant so a "Disconnected." line stands out from a
@@ -4198,8 +4240,17 @@ async function reconcileHistory(chatId) {
  * ``prefetched`` is a `/messages` payload the caller already holds —
  * `reconcileHistory` passes the one its own fetch returned — and is drawn in
  * place of a new request. Everything else (the wipe, the resets, the empty vs
- * started branches) is identical either way. */
-async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
+ * started branches) is identical either way.
+ *
+ * ``switching`` marks a reader-visible move onto a DIFFERENT conversation —
+ * `openSession` passes its own `_switchingSession` — as opposed to a resync
+ * of the one already on screen (`full_refresh`, `reconcileHistory`, a
+ * same-session reconnect). Only `switching` paints the loading skeleton
+ * (TEAG-158): those other callers already redraw an established transcript
+ * from a payload in hand or a fast local fetch, and flashing a skeleton over
+ * a conversation the reader is actively looking at would be a regression,
+ * not a fix. */
+async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {
   // Whichever open (or `full_refresh`) we belong to. If another one starts
   // while our fetch is in flight, the transcript below is no longer ours to
   // draw — see `_openGeneration`.
@@ -4207,6 +4258,19 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
   $("chat-messages").innerHTML = "";
   _endToolGroup();
   clearThinkingPlaceholder();
+  // The reader just clicked a different conversation and nothing has told
+  // them yet — #chat-messages collapses to `display:none` the instant it's
+  // empty (it's `:empty`), so whatever was on screen before (the "Ask
+  // anything" hero, or a previous transcript) would otherwise just sit there
+  // unchanged for however long the fetch below takes. On a slow connection
+  // that reads as "nothing happened" and is exactly what TEAG-158 reports.
+  // Harmless to call every time: for the `prefetched` path below there is no
+  // `await` between this paint and the clear further down, so the browser
+  // never gets a frame in which to show it.
+  if (switching) {
+    hideCapabilities();
+    _paintHistoryLoading();
+  }
   // Nothing trustworthy is on screen from here until the fetch below lands —
   // `reconcileHistory` must not take a failed or half-done load for a render.
   _renderedHistory = { chatId: null, fingerprint: null };
@@ -4241,6 +4305,18 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
     _renderedHistory = { chatId, fingerprint: _historyFingerprint(history) };
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+    // The skeleton promised a transcript was on its way; a failed fetch has
+    // to take that back. Clearing it alone left the reader on a blank panel
+    // behind the warning below — nothing rendered there before this skeleton
+    // existed either, but the skeleton is what makes the emptiness read as
+    // a dead end instead of "nothing happened yet" (Devin Review on #2814).
+    // showCapabilities() is the same fallback `_clearInaccessibleRestore`
+    // uses for the restoring case: not a claim that this conversation is
+    // new, just something other than a blank rectangle under the warning.
+    if (switching) {
+      _clearHistoryLoading();
+      showCapabilities();
+    }
     // Same split as every other entry path: a signed-out reader gets the
     // login, not a warning about history they cannot reach either way.
     const authHandled = handleExpiredSession(err);
@@ -4274,7 +4350,18 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
     // has typed anything, and the whole point of an authored greeting is that
     // the words already exist. Re-rendered on every open of a still-empty
     // session, so a reload before the first message keeps it.
+    //
+    // The skeleton stays up through this await rather than being cleared
+    // before it (Devin Review on #2814): `_agentsLoaded` is normally
+    // already resolved, but when it isn't, clearing first exposed a blank
+    // panel for however long it took — the exact gap this skeleton exists
+    // to close, just moved a few lines later.
     await _agentsLoaded;
+    // A newer open (or full_refresh) may have taken over while we waited —
+    // its own render owns the screen now, and this one drawing over it
+    // would be the same clobber `_openGeneration` guards everywhere else.
+    if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+    if (switching) _clearHistoryLoading();
     const agent = _agentById(_currentAgentId);
     if (agent && agent.greeting) {
       hideCapabilities();
@@ -4283,6 +4370,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
       showCapabilities();
     }
   } else {
+    if (switching) _clearHistoryLoading();
     hideCapabilities();
     _markConversationStarted();
     lastAssistantArticle = null;
@@ -4614,7 +4702,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // session has no messages yet — otherwise the chat-main area is a
   // blank rectangle and the user has no visual guidance about what
   // they can ask.
-  const hydrated = await loadAndRenderHistory(chatId);
+  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });
   if (openGen !== _openGeneration) return;   // superseded while fetching
   // A restore whose history fetch failed has nothing to show and no honest
   // fallback: the id may be gone, archived, or someone else's. Say that,
@@ -7290,6 +7378,25 @@ function _toolLabel(tool, args) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** The approval still waiting on a human for the tool call keyed
+ *  `toolKey`, or null. Keyed the way tool rows are: the native runner puts
+ *  the call's id on the card as `tool_use_id`, the engine provider's
+ *  `request_id` IS the call id.
+ *
+ *  Exists because a card and its call arrive in EITHER order. When the
+ *  call's row is on screen first, `renderApprovalRequest` marks it; when the
+ *  card comes first — the native gate raises it while the SDK is still
+ *  handing the call out — the row does not exist yet, so the row has to ask
+ *  on its way in or it says "running…" for the whole wait (Devin review on
+ *  #2726). */
+function _pendingApprovalForTool(toolKey) {
+  if (!toolKey) return null;
+  for (const pending of pendingApprovalFrames.values()) {
+    if ((pending.tool_use_id || pending.request_id) === toolKey) return pending;
+  }
+  return null;
+}
+
 function renderApprovalRequest(frame) {
   if (!frame.request_id) return;
   // Answered stays answered — check BEFORE arming the pending map, or a
@@ -7370,7 +7477,13 @@ function renderApprovalRequest(frame) {
   // card for this call is already on screen it claims "running…" while the
   // tool is actually parked on this decision — say so. (Native-runner ids
   // are unrelated to tool ids; the lookup just misses there.)
-  const inflightCard = inFlightToolCalls.get(frame.request_id);
+  // Same key derivation as resolveApprovalCard: the engine provider's
+  // request_id IS the tool id, the native runner sends the tool id
+  // separately, and tool rows are keyed by the tool id. Looking this up by
+  // request_id alone left every native approval's row saying "running…" for
+  // the whole wait (Devin review on #2726).
+  const requestToolKey = frame.tool_use_id || frame.request_id;
+  const inflightCard = requestToolKey ? inFlightToolCalls.get(requestToolKey) : null;
   if (inflightCard) {
     const meta = inflightCard.querySelector(".cloud-chat-tool-meta");
     if (meta) meta.textContent = "waiting for approval";
@@ -7430,7 +7543,10 @@ function resolveApprovalCard(frame) {
   // Undo renderApprovalRequest's "waiting for approval" on the matching
   // tool card: the call either resumes (allow) or is about to land its
   // error result, which overwrites the meta anyway.
-  const inflightCard = frame.request_id ? inFlightToolCalls.get(frame.request_id) : null;
+  // The engine provider's request_id IS the tool id; the native runner
+  // sends the tool id separately (its `appr-…` ids name nothing on screen).
+  const toolKey = frame.tool_use_id || frame.request_id;
+  const inflightCard = toolKey ? inFlightToolCalls.get(toolKey) : null;
   if (inflightCard) {
     const meta = inflightCard.querySelector(".cloud-chat-tool-meta");
     if (meta) meta.textContent = "running…";
@@ -8104,6 +8220,12 @@ function renderToolCallStart(frame) {
   wrap.dataset.startedAt = String(performance.now());
   _appendToolCard(wrap);
   inFlightToolCalls.set(_toolCallId(frame), wrap);
+  // Its approval card may already be up (card-first order): say so now,
+  // since that card's own lookup ran before this row existed.
+  if (_pendingApprovalForTool(_toolCallId(frame))) {
+    const meta = wrap.querySelector(".cloud-chat-tool-meta");
+    if (meta) meta.textContent = "waiting for approval";
+  }
   _currentTurnToolCards.push(wrap);
   maybeScrollToBottom();
   // A running tool proves a running turn — belt and braces for a reattach
@@ -11800,10 +11922,117 @@ if (_recoveredDraftAttachments.length) {
   // header "Files" button opens an overlay listing the session's files
   // (GET .../files), each row with a preview action (GET .../files/preview,
   // rendered by the shared modal in static/js/file_preview.js), a download
-  // link (GET .../files/download — served attachment+nosniff) and a
-  // save-to-Library action (POST .../files/save-artefact). Rows are built
-  // with createElement + textContent — file names/paths are agent-chosen
+  // link (GET .../files/download — served attachment+nosniff), a
+  // save-to-Library action (POST .../files/save-artefact) and — for
+  // .html/.htm/.md/.markdown files — a Publish action (POST
+  // .../files/publish, plan Task 11 / spec §19). Rows are built with
+  // createElement + textContent — file names/paths are agent-chosen
   // strings, never innerHTML.
+
+  const PUBLISHABLE_FILE_EXTS = ["html", "htm", "md", "markdown"];
+  function _fileExt(name) {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  }
+
+  /** A small, dynamically-built form (title / visibility / design system) —
+   *  the "Publish" action's own dialog, built the same way modal.js builds
+   *  confirm/alert/prompt (same `.modal-backdrop`/`.modal-card`/
+   *  `.modal-actions` global classes) since this repo's design-system
+   *  contract keeps page CSS out of chat.js and there is no chat template
+   *  this task owns to carry static dialog markup instead.
+   *  Resolves `{title, visibility, design_system}` or `null` on cancel. */
+  function openPublishDialog(defaultTitle) {
+    return new Promise((resolve) => {
+      const backdrop = document.createElement("div");
+      backdrop.className = "modal-backdrop is-open";
+      backdrop.setAttribute("role", "dialog");
+      backdrop.setAttribute("aria-modal", "true");
+      backdrop.dataset.noEscClose = "1"; // this dialog owns its own Escape handling below
+
+      const card = document.createElement("div");
+      card.className = "modal-card";
+      card.innerHTML =
+        '<h3>Publish</h3>' +
+        '<p class="sub">Creates an Artifact at a stable link.</p>' +
+        '<label for="pub-dlg-title">Title</label>' +
+        '<input type="text" id="pub-dlg-title" placeholder="Derived from the content when left blank">' +
+        '<label for="pub-dlg-visibility">Visibility</label>' +
+        '<select id="pub-dlg-visibility">' +
+        '<option value="">Instance default</option>' +
+        '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
+        '<option value="public">Public — anyone with the link</option>' +
+        '</select>' +
+        '<label for="pub-dlg-design-system">Design system</label>' +
+        '<select id="pub-dlg-design-system"><option value="">None</option></select>';
+      backdrop.appendChild(card);
+
+      const titleInput = card.querySelector("#pub-dlg-title");
+      const visSelect = card.querySelector("#pub-dlg-visibility");
+      const dsSelect = card.querySelector("#pub-dlg-design-system");
+      titleInput.value = defaultTitle || "";
+
+      // Best-effort: an unreachable/disabled catalogue just leaves "None".
+      fetch("/api/design-systems", { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : { data: [] }))
+        .then((body) => {
+          (body.data || []).forEach((d) => {
+            // `design_system` is provenance and must pin a VERSION:
+            // `ArtifactsService._require_design_system` only accepts
+            // `<ref>@<number>`, so a bare slug 422s. A system with no
+            // version yet has nothing to render against, so it is not
+            // offered at all.
+            if (!d.head_version) return;
+            const opt = document.createElement("option");
+            opt.value = `${d.id}@${d.head_version}`;
+            opt.textContent = `${d.name} (${d.slug}) \u00b7 v${d.head_version}`;
+            dsSelect.appendChild(opt);
+          });
+        })
+        .catch(() => {});
+
+      const actions = document.createElement("div");
+      actions.className = "modal-actions";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-secondary";
+      cancelBtn.textContent = "Cancel";
+      const okBtn = document.createElement("button");
+      okBtn.type = "button";
+      okBtn.className = "btn btn-primary";
+      okBtn.textContent = "Publish";
+      actions.appendChild(cancelBtn);
+      actions.appendChild(okBtn);
+      card.appendChild(actions);
+
+      let done = false;
+      function settle(value) {
+        if (done) return;
+        done = true;
+        document.removeEventListener("keydown", onKey, true);
+        backdrop.remove();
+        resolve(value);
+      }
+      function onKey(e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); settle(null); }
+        else if (e.key === "Enter" && e.target !== dsSelect && e.target !== visSelect) {
+          e.preventDefault();
+          settle({ title: titleInput.value.trim() || null, visibility: visSelect.value || null, design_system: dsSelect.value || null });
+        }
+      }
+      backdrop.addEventListener("click", (e) => { if (e.target === backdrop) settle(null); });
+      cancelBtn.addEventListener("click", () => settle(null));
+      okBtn.addEventListener("click", () => settle({
+        title: titleInput.value.trim() || null,
+        visibility: visSelect.value || null,
+        design_system: dsSelect.value || null,
+      }));
+      document.addEventListener("keydown", onKey, true);
+
+      document.body.appendChild(backdrop);
+      titleInput.focus();
+    });
+  }
 
   const filesListEl = $("chat-files-list");
   const filesStatusEl = $("chat-files-status");
@@ -11978,6 +12207,64 @@ if (_recoveredDraftAttachments.length) {
     actions.appendChild(preview);
     actions.appendChild(dl);
     actions.appendChild(save);
+
+    // Publish — only for the extensions an Artifact accepts (spec §9,
+    // §19). A stable button (never replaced on success, unlike Save above):
+    // publishing again creates a NEW Artifact rather than updating one,
+    // so there is no single "open it" state to collapse into.
+    if (PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name))) {
+      const ICON_PUBLISH =
+        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M8 1.5v8.5"/><path d="M4.5 5 8 1.5 11.5 5"/>' +
+        '<path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>';
+      const publish = document.createElement("button");
+      publish.type = "button";
+      publish.className = "cloud-chat-files-btn";
+      publish.innerHTML = ICON_PUBLISH;
+      publish.setAttribute("data-tip", "Publish — a stable link anyone with access can open");
+      publish.setAttribute("aria-label", "Publish " + f.name);
+      publish.addEventListener("click", async () => {
+        const opts = await openPublishDialog(f.name.replace(/\.[^.]+$/, ""));
+        if (!opts) return;
+        publish.disabled = true;
+        clearDialogError(filesErrorEl);
+        try {
+          const res = await fetch(
+            "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/publish",
+            {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ path: f.path, ...opts }),
+            }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const link = data.url || "";
+            showToast(link ? "Published — " + link : "Published to your Artifacts", "ok", { durationMs: 8000 });
+            if (link && navigator.clipboard) {
+              try { await navigator.clipboard.writeText(link); } catch (_) { /* clipboard denied — toast still has it */ }
+            }
+          } else {
+            let msg = "Could not publish.";
+            try {
+              const j = await res.json();
+              const d = j && j.detail;
+              if (d && typeof d === "object") msg = d.message || d.error || msg;
+              else if (typeof d === "string" && d) msg = d;
+            } catch (_) {}
+            showDialogError(filesErrorEl, msg);
+          }
+        } catch (err) {
+          showDialogError(filesErrorEl, "Could not publish: " + String(err));
+        } finally {
+          publish.disabled = false;
+        }
+      });
+      actions.appendChild(publish);
+    }
+
     li.appendChild(icon);
     li.appendChild(meta);
     li.appendChild(actions);

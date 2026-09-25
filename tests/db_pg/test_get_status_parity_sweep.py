@@ -105,8 +105,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "gate dependency before any other check runs, a PG-only table (F4.2)"
     ),
     "GET /api/v1/agent-runs/attention": (
-        "the attention feed reads `agent_runs`, a PG-only table "
-        "(0121_agent_runs, agent-operations-surface wave 1)"
+        "the attention feed reads `agent_runs`, a PG-only table (0121_agent_runs, agent-operations-surface wave 1)"
     ),
     "GET /api/facts/corrections": (
         "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
@@ -216,6 +215,34 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/conversations/corpus": (
         "llm_calls_repo() / chat_message_feedback_repo() are PG-only (A3 ratchet) "
         "-- DuckDB has no implementation to resolve; see src/repositories/llm_calls_pg.py"
+    ),
+    # Artifacts (spec 2026-09-15, plan Task 6) -- every route resolves
+    # `_service()`, which builds `artifacts_repo()` (PG-only) FIRST --
+    # DuckDB -> typed 501 before anything else runs.
+    "GET /api/artifacts": "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py",
+    "GET /api/artifacts/tags": (
+        "artifact_user_tags_repo() and artifacts_repo() are PG-only (0156_artifact_user_tags, A3 "
+        "ratchet); the route resolves `_service()` first, so DuckDB answers the typed 501 before the "
+        "tags repo is touched -- see src/repositories/artifact_user_tags_pg.py"
+    ),
+    "GET /api/admin/artifacts/usage": (
+        "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
+    # Readers' watches (0128) -- `artifact_watches_repo()` is PG-only; DuckDB
+    # answers the typed 501, Postgres the feature-off 503 of a sweep app
+    # without `artifacts.enabled`.
+    "GET /api/me/artifact-watch-channels": (
+        "artifact_watches_repo() is PG-only (0159_artifact_watches, A3 ratchet); "
+        "see src/repositories/artifact_watches_pg.py"
+    ),
+    "GET /api/me/artifact-watches": (
+        "artifact_watches_repo() is PG-only (0159_artifact_watches, A3 ratchet); "
+        "see src/repositories/artifact_watches_pg.py"
+    ),
+    # Design systems (spec §12) -- `_repo` resolves `design_systems_repo()`
+    # (PG-only) before the handler body runs.
+    "GET /api/design-systems": (
+        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
     ),
 }
 

@@ -156,6 +156,10 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/catalog/profile/{table_name}/refresh",
         # BQ metadata cache refresh — on-demand operator trigger for a single registry row
         "/api/v2/metadata-cache/refresh",
+        # Artifact live-data refresh — enqueues one deduplicated worker job
+        # that re-runs the artifact's queries; same trigger shape as the
+        # profile/metadata-cache refreshes above (the reader host mirrors it).
+        "/api/artifacts/{artifact_id}/data/refresh",
         # Cache warmup — manual trigger (idempotent fire-and-forget)
         "/api/admin/cache-warmup/run",
         # Registry rebuild — fire-and-forget; rebuilds the extract + master
@@ -380,6 +384,11 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (app/api/sharepoint_webhooks.py). Mirrors app/main.py's
         # own _PUBLIC_API_PATHS.
         "/api/webhooks/sharepoint/{connection_id}",
+        # Inbound agent-trigger receiver — an external system is the caller,
+        # admitted by the trigger's HMAC signature, gated by
+        # agents.inbound_triggers.enabled (app/api/agent_triggers.py).
+        # Mirrors app/main.py's own _PUBLIC_API_PATHS.
+        "/api/v1/triggers/{trigger_id}/fire",
     }
 )
 

@@ -1,0 +1,6 @@
+# The recipe's §1 "sandbox image with your tools": FROM the stock chat
+# sandbox, plus what the coding agent needs. git is already in the stock
+# image; the demo repository's tests use only the stdlib (unittest).
+FROM agnes-chat-sandbox:latest
+LABEL agnes.demo.template="coding"
+RUN git --version && python3 --version

@@ -36,6 +36,16 @@
       "port": 9000
     },
     {
+      "name": "agnes-web-dev",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "web",
+        "dev"
+      ],
+      "port": 5173
+    },
+    {
       "name": "agnes-dev-kai",
       "runtimeExecutable": "env",
       "runtimeArgs": [

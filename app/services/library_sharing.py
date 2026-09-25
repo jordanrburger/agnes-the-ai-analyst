@@ -138,11 +138,27 @@ def _data_app_owner(resource_id: str) -> str | None:
     return row.get("owner_user_id") if row else None
 
 
+def _artifact_owner(resource_id: str) -> str | None:
+    from src.repositories import artifacts_repo
+
+    row = artifacts_repo().get(resource_id)
+    return row.get("owner_user_id") if row else None
+
+
+def _design_system_owner(resource_id: str) -> str | None:
+    from src.repositories import design_systems_repo
+
+    row = design_systems_repo().get(resource_id)
+    return row.get("owner_user_id") if row else None
+
+
 _OWNER_RESOLVERS[ResourceType.COLLECTION.value] = _collection_owner
 _OWNER_RESOLVERS[ResourceType.AGENT.value] = _agent_owner
 _OWNER_RESOLVERS[ResourceType.CORPUS_FILE.value] = _corpus_file_owner
 _OWNER_RESOLVERS[ResourceType.DATA_APP.value] = _data_app_owner
 _OWNER_RESOLVERS[ResourceType.STORE_ENTITY.value] = _store_entity_owner
+_OWNER_RESOLVERS[ResourceType.ARTIFACT.value] = _artifact_owner
+_OWNER_RESOLVERS[ResourceType.DESIGN_SYSTEM.value] = _design_system_owner
 
 #: Human labels for the shareable types, used in error messages.
 SHAREABLE_TYPES: dict[str, str] = {
@@ -151,6 +167,8 @@ SHAREABLE_TYPES: dict[str, str] = {
     ResourceType.CORPUS_FILE.value: "file",
     ResourceType.DATA_APP.value: "app",
     ResourceType.STORE_ENTITY.value: "item",
+    ResourceType.ARTIFACT.value: "artifact",
+    ResourceType.DESIGN_SYSTEM.value: "design system",
 }
 
 
@@ -234,6 +252,30 @@ def shareable_group_ids(user_id: str, *, is_admin: bool = False) -> set[str]:
     return {t.id for t in share_targets(user_id, is_admin=is_admin)}
 
 
+def share_group_ids_by_resource(resource_type: str) -> dict[str, set[str]]:
+    """Every granted resource of *resource_type*, mapped to its audience ids.
+
+    The BATCHED sibling of :func:`current_share_group_ids`, which is what a
+    list page wants: the underlying read lists every grant of the type
+    anyway, so asking it once per row turned a page of 100 artifacts into
+    100 identical full reads. Same sentinel collapse, same failure posture
+    (an unreadable grants table means "nothing is shared", never a 500).
+    """
+    from src.grant_scopes import carrier_group_id, reaches_everyone
+    from src.repositories import resource_grants_repo
+
+    try:
+        carrier = carrier_group_id()
+        out: dict[str, set[str]] = {}
+        for g in resource_grants_repo().list_all(resource_type=resource_type):
+            out.setdefault(g["resource_id"], set()).add(
+                EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]
+            )
+        return out
+    except Exception:
+        return {}
+
+
 def current_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     """Audience ids currently granted this resource (any writer).
 
@@ -243,19 +285,19 @@ def current_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     never shows up in the dialog as a group that happens to grant
     everything.
     """
-    from src.grant_scopes import carrier_group_id, reaches_everyone
-    from src.repositories import resource_grants_repo
+    return share_group_ids_by_resource(resource_type).get(resource_id, set())
 
-    try:
-        carrier = carrier_group_id()
-        out: set[str] = set()
-        for g in resource_grants_repo().list_all(resource_type=resource_type):
-            if g["resource_id"] != resource_id:
-                continue
-            out.add(EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"])
-        return out
-    except Exception:
-        return set()
+
+def visibility_from_group_ids(granted: "set[str] | frozenset[str]") -> str:
+    """``private`` | ``shared`` | ``workspace`` from an already-read audience
+    set — so a caller that batched the read through
+    :func:`share_group_ids_by_resource` does not have to re-derive the rule.
+    """
+    if not granted:
+        return "private"
+    if EVERYONE_TARGET_ID in granted:
+        return "workspace"
+    return "shared"
 
 
 def visibility_for(resource_type: str, resource_id: str) -> str:
@@ -267,12 +309,7 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     test now, because :func:`current_share_group_ids` has already collapsed
     the two spellings of "everyone" into the sentinel.
     """
-    granted = current_share_group_ids(resource_type, resource_id)
-    if not granted:
-        return "private"
-    if EVERYONE_TARGET_ID in granted:
-        return "workspace"
-    return "shared"
+    return visibility_from_group_ids(current_share_group_ids(resource_type, resource_id))
 
 
 #: Resource types whose sharing widens through an admin approval queue

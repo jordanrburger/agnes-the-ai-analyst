@@ -290,7 +290,7 @@ def test_connectors_section_removed_from_home(fresh_db):
     # on the page itself, which is what this test cares about.
     assert "Asana" in body2
     assert "Google Workspace" in body2
-    assert "agnes connectors show" not in body2
+    assert "agnes tools show" not in body2
 
 
 def test_minimize_toggle_no_longer_rendered(fresh_db):

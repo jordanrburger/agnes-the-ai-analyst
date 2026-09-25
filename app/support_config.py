@@ -6,18 +6,27 @@ configures none of it never registers the outbound job and never accepts an
 inbound change, and the feature is simply absent.
 
 Non-secret values live in ``instance.yaml`` under ``support:`` with the usual
-``AGNES_SUPPORT_*`` env override, exactly like ``issues.webhook_url``.
+``AGNES_SUPPORT_*`` env override, exactly like ``issues.webhook_url``, and are
+editable from ``/admin/server-config``. They are read on every call, so a save
+there takes effect without a restart.
 
-**The two secrets are environment-only, and that is a decision rather than an
-omission.** ``instance.yaml`` is an admin-writable overlay at runtime
-(``/admin/server-config``), so honoring a secret key there — even as a
-fallback — would let an admin set the credential that authenticates the
-external tracker to this instance by typing it into a form, and read it back
-out of the same form. The env-only posture matches ``JIRA_WEBHOOK_SECRET``
-(``connectors/jira/service.py``). An operator who wants the value to live in
-the file can still write ``${AGNES_SUPPORT_PUSH_SECRET}`` there, because
-``config/loader.py`` resolves ``${VAR}`` references before this module sees
-anything — which keeps the secret in the environment either way.
+**The two secrets resolve environment, then vault, and never
+``instance.yaml``.** The environment stays authoritative, so a deployment that
+sets a variable keeps control of it. The fallback is the Fernet-encrypted
+``system_secrets`` vault, set through ``/api/admin/support-secrets`` (and
+``agnes admin support-secret``), the same env > vault shape the Slack bot
+tokens (``services/slack_bot/secrets.py``) and the datasource credentials
+(``app/datasource_secrets.py``) already use. The vault exists here because an
+environment is not always somewhere a value can live: on a host that rewrites
+its env file on every boot, a hand-set secret silently disappeared at the next
+boot and switched the mirror off with it.
+
+``instance.yaml`` stays excluded because it is readable back out of the same
+form that writes it; a secret key there is still ignored outright. The vault
+has no such hole: it is write-only, and no endpoint ever returns a value, only
+whether one is present and where it came from. That an instance admin can set
+the credential is acceptable: the admin already controls the instance, and
+each credential authenticates only this one instance, in one direction.
 
 The two secrets are different credentials in opposite directions:
 
@@ -42,6 +51,11 @@ logger = logging.getLogger(__name__)
 #: load for no reduction in the time a reporter actually waits.
 DEFAULT_RETRY_INTERVAL_SECONDS = 900
 
+#: The scheduler's resolution: ``services/scheduler/__main__.py::
+#: _seconds_to_schedule`` rounds a retry interval UP to whole minutes, so only
+#: a multiple of this is honored as set. Also the editor's floor and step.
+RETRY_INTERVAL_STEP_SECONDS = 60
+
 #: Shortest secret this module will accept; anything shorter is treated as
 #: unset. Matches the floor ``APPS_RUNNER_TOKEN`` applies to the other
 #: machine-to-machine shared secret in this codebase. 32 characters is
@@ -54,6 +68,29 @@ _ENV_INTAKE_SECRET = "AGNES_SUPPORT_INTAKE_SECRET"
 _ENV_PUSH_SECRET = "AGNES_SUPPORT_PUSH_SECRET"
 _ENV_CUTOVER_AT = "AGNES_SUPPORT_CUTOVER_AT"
 _ENV_RETRY_INTERVAL = "AGNES_SUPPORT_RETRY_INTERVAL"
+
+#: Secret name -> the ``system_secrets`` row that holds it. A secret keeps its
+#: variable name as its identity on every surface (API path, CLI argument,
+#: bundle key), but the vault row follows the ``<feature>/<name>`` naming
+#: CLAUDE.md prescribes for new vault secrets.
+VAULT_KEYS = {
+    _ENV_INTAKE_SECRET: "support/intake_secret",
+    _ENV_PUSH_SECRET: "support/push_secret",
+}
+
+#: The only names the vault fallback will resolve. The allow-list keeps the
+#: ``system_secrets`` namespace from becoming a way to read arbitrary names,
+#: the same guard ``services/slack_bot/secrets.py`` applies to its three.
+SECRET_NAMES = tuple(VAULT_KEYS)
+
+#: ``support.<key>`` -> the variable that overrides it, for the non-secret
+#: settings. Public so ``/admin/server-config`` locks exactly the leaves
+#: :func:`_setting` lets the environment win on.
+SETTING_ENV_NAMES = {
+    "intake_url": _ENV_INTAKE_URL,
+    "cutover_at": _ENV_CUTOVER_AT,
+    "retry_interval": _ENV_RETRY_INTERVAL,
+}
 
 #: Logged at most once per process per key — a misconfigured value should say
 #: so at boot, not on every inbound request.
@@ -81,43 +118,129 @@ def _warn_once(key: str, message: str, *args: Any) -> None:
     logger.warning(message, *args)
 
 
+def env_override(env_name: str) -> str | None:
+    """The stripped value of ``env_name`` when it overrides the file, else ``None``.
+
+    Blank counts as unset, so an exported-but-empty variable does not win.
+    """
+    value = (os.environ.get(env_name) or "").strip()
+    return value or None
+
+
 def _setting(env_name: str, key: str) -> str:
     """Env override, else ``support.<key>`` in ``instance.yaml``, stripped."""
-    env = os.environ.get(env_name)
-    if env is not None and env.strip():
-        return env.strip()
+    env = env_override(env_name)
+    if env is not None:
+        return env
     return str(_get_value("support", key, default="") or "").strip()
 
 
+def _vault_secret(name: str) -> str:
+    """The vault value for ``name``, stripped, or ``""``.
+
+    Seam for the tests, and a guard: a lookup that fails (no vault key, the
+    database unreachable) is logged and treated as unset, so the receiver
+    answers 503 and the sender stays off rather than a request path raising.
+    Read on every call, with no cache, so a vault write takes effect at once.
+    """
+    if name not in SECRET_NAMES:
+        raise ValueError(f"{name!r} is not a support secret name")
+    try:
+        from src.repositories import system_secrets_repo
+
+        return (system_secrets_repo().get(VAULT_KEYS[name]) or "").strip()
+    except Exception:  # noqa: BLE001 - an unreadable vault == unset, fail closed
+        # Once per process: the inbound receiver resolves this before it
+        # authenticates anything, so a per-call line would let any caller
+        # decide how much this instance logs while its vault is unreadable.
+        _warn_once(f"vault_lookup_failed:{name}", "vault lookup for %s failed; treating it as unset", name)
+        return ""
+
+
+def _resolve_secret(env_name: str) -> tuple[str, str]:
+    """``(value, source)`` for a secret, BEFORE the length floor.
+
+    ``source`` is ``"env"``, ``"vault"`` or ``"unset"``. A non-blank
+    environment value wins even when the floor will then refuse it: a
+    deployment that sets the variable owns it, and quietly falling back to a
+    vault value would make the environment look authoritative while it is
+    not. A blank or whitespace-only environment value is no value at all, so
+    it falls through to the vault.
+    """
+    env = env_override(env_name)
+    if env is not None:
+        return env, "env"
+    vault = _vault_secret(env_name)
+    if vault:
+        return vault, "vault"
+    return "", "unset"
+
+
+def vault_has_row(name: str) -> bool:
+    """Whether the vault holds a row for ``name``, readable or not. Never raises."""
+    key = VAULT_KEYS.get(name)
+    if key is None:
+        return False
+    try:
+        from src.repositories import system_secrets_repo
+
+        return bool(system_secrets_repo().has(key))
+    except Exception:  # noqa: BLE001 - an unreadable vault reports no row
+        return False
+
+
+def secret_status(env_name: str) -> tuple[str, bool]:
+    """``(source, usable)`` for a support secret, from one resolution.
+
+    ``source`` is ``env``, ``vault`` or ``unset``; ``usable`` is whether the
+    value clears :data:`MIN_SECRET_LENGTH`. Never the value. For the admin
+    status endpoint and the support bundle, which report where a credential
+    comes from without handling it.
+
+    A vault row that exists but will not decrypt (a rotated or mistyped
+    ``AGNES_VAULT_KEY``) resolves as unset; it reports ``("vault", False)``,
+    the unusable row it is, so no surface calls a broken credential missing.
+    """
+    if env_name not in SECRET_NAMES:
+        raise ValueError(f"{env_name!r} is not a support secret name")
+    value, source = _resolve_secret(env_name)
+    if source == "unset" and vault_has_row(env_name):
+        return "vault", False
+    return source, len(value) >= MIN_SECRET_LENGTH
+
+
 def _secret(env_name: str) -> str:
-    """A secret, from the environment ONLY.
+    """A secret, from the environment, else the vault (:func:`_resolve_secret`).
 
     No ``instance.yaml`` fallback: see the module docstring. A blank or
     whitespace-only value is treated as absent, so an operator who exported
     the variable empty has configured nothing rather than configured the
-    empty string — a receiver that accepted ``""`` would authenticate any
+    empty string: a receiver that accepted ``""`` would authenticate any
     caller sending an empty bearer token.
 
     **A value shorter than :data:`MIN_SECRET_LENGTH` is treated as absent
-    too**, the same rule ``APPS_RUNNER_TOKEN`` already applies to the other
-    machine-to-machine shared secret here (``app/api/data_apps.py::
-    record_runner_event``). The inbound receiver can rewrite the status and
-    the entire comment thread of every report on the instance, it is not
-    rate-limited, and the secret is the only thing in front of that — so a
-    secret short enough for an operator to have typed by hand is a
-    brute-forceable path into every reporter's conversation. Refusing fails
-    CLOSED: the feature reads as unconfigured, the endpoint answers 503, and
-    a warning names the variable. Loud, and impossible to mistake for
-    working.
+    too**, whichever source it came from, the same rule ``APPS_RUNNER_TOKEN``
+    already applies to the other machine-to-machine shared secret here
+    (``app/api/data_apps.py::record_runner_event``). The inbound receiver can
+    rewrite the status and the entire comment thread of every report on the
+    instance, it is not rate-limited, and the secret is the only thing in
+    front of that, so a secret short enough for an operator to have typed by
+    hand is a brute-forceable path into every reporter's conversation.
+    Refusing fails CLOSED: the feature reads as unconfigured, the endpoint
+    answers 503, and a warning names the variable. Loud, and impossible to
+    mistake for working. The admin write path refuses a short value up front
+    (``app/api/admin_support_secrets.py``), so in practice only an
+    environment value can reach this branch.
     """
-    value = (os.environ.get(env_name) or "").strip()
+    value, source = _resolve_secret(env_name)
     if value and len(value) < MIN_SECRET_LENGTH:
         _warn_once(
-            f"short_secret:{env_name}",
-            "%s is set but is shorter than %d characters — treating it as UNSET, so the "
-            "feature stays off. Generate one with: "
+            f"short_secret:{env_name}:{source}",
+            "%s is set (in the %s) but is shorter than %d characters, so it is treated as UNSET "
+            "and the feature stays off. Generate one with: "
             "python -c 'import secrets; print(secrets.token_urlsafe(32))'",
             env_name,
+            "environment" if source == "env" else "vault",
             MIN_SECRET_LENGTH,
         )
         return ""
@@ -215,7 +338,7 @@ def cutover_at() -> datetime | None:
     if not raw:
         return None
     try:
-        parsed = datetime.fromisoformat(raw)
+        return parse_cutover(raw)
     except ValueError:
         _warn_once(
             "cutover_at",
@@ -223,6 +346,15 @@ def cutover_at() -> datetime | None:
             raw,
         )
         return None
+
+
+def parse_cutover(raw: str) -> datetime:
+    """An ISO-8601 date or timestamp, timezone-aware (naive = UTC). Raises ``ValueError``.
+
+    The one parser :func:`cutover_at` reads with and ``/admin/server-config``
+    validates with, so a save cannot accept what the resolver would drop.
+    """
+    parsed = datetime.fromisoformat(raw.strip())
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
@@ -286,6 +418,18 @@ def retry_interval_seconds() -> int:
             DEFAULT_RETRY_INTERVAL_SECONDS,
         )
         return DEFAULT_RETRY_INTERVAL_SECONDS
+    if value % RETRY_INTERVAL_STEP_SECONDS:
+        # The editor refuses one, but an env value or a hand edit can still
+        # carry it. The scheduler runs on whole minutes, so return the
+        # cadence that actually runs rather than one nothing honors.
+        rounded = -(-value // RETRY_INTERVAL_STEP_SECONDS) * RETRY_INTERVAL_STEP_SECONDS
+        _warn_once(
+            "retry_interval_minutes",
+            "support.retry_interval %d is not a whole number of minutes; using %d",
+            value,
+            rounded,
+        )
+        return rounded
     return value
 
 
@@ -300,9 +444,9 @@ def outbound_gap() -> list[tuple[str, str]]:
 
     Empty means the mirror can run. Otherwise the ``AGNES_SUPPORT_*``
     variables an operator has to set, in the order they would set them, each
-    with the line that says what it is for. The names alone are the useful
-    part: "no tracker configured" sends somebody to a shell on the box, and a
-    variable name sends them to the file.
+    with the line that says what it is for and where else it can be set. The
+    names alone are the useful part: "no tracker configured" sends somebody
+    to a shell on the box, and a variable name sends them to the setting.
 
     All three, not just the pair ``_post`` gates on. ``cutover_at`` is the
     third thing that makes mirroring a complete no-op — an instance with a
@@ -324,7 +468,12 @@ def outbound_gap() -> list[tuple[str, str]]:
     gap: list[tuple[str, str]] = []
     url = intake_url()
     if not url:
-        gap.append((_ENV_INTAKE_URL, "the https endpoint this instance POSTs reports to"))
+        gap.append(
+            (
+                _ENV_INTAKE_URL,
+                "the https endpoint this instance POSTs reports to (or support.intake_url in /admin/server-config)",
+            )
+        )
     elif not intake_url_is_usable(url):
         # Set, and refused on every send (`support_sender._refuse_cleartext`)
         # because the bearer secret would go out in cleartext. Reporting it as
@@ -344,8 +493,9 @@ def outbound_gap() -> list[tuple[str, str]]:
             (
                 _ENV_INTAKE_SECRET,
                 (
-                    "the shared secret that authenticates this instance to it; a value shorter "
-                    f"than {MIN_SECRET_LENGTH} characters is treated as UNSET"
+                    "the shared secret that authenticates this instance to it, from the environment "
+                    "or the vault (`agnes admin support-secret set`); a value shorter than "
+                    f"{MIN_SECRET_LENGTH} characters is treated as UNSET"
                 ),
             )
         )
@@ -354,8 +504,9 @@ def outbound_gap() -> list[tuple[str, str]]:
             (
                 _ENV_CUTOVER_AT,
                 (
-                    "the ISO-8601 instant before which reports are never mirrored; anything that "
-                    "will not parse is treated as UNSET, and mirrors nothing"
+                    "the ISO-8601 instant before which reports are never mirrored (or "
+                    "support.cutover_at in /admin/server-config); anything that will not parse is "
+                    "treated as UNSET, and mirrors nothing"
                 ),
             )
         )
@@ -372,11 +523,12 @@ def warn_outbound_unconfigured() -> None:
     reported on it is not confusing, and gets no line.
 
     **Keyed on WHAT is missing rather than on the fact that something is.**
-    ``support`` is NOT one of ``/admin/server-config``'s editable sections,
-    but ``instance.yaml`` is still re-read whenever the file changes on disk
+    ``support`` is an editable ``/admin/server-config`` section,
+    ``instance.yaml`` is re-read whenever the file changes on disk
     (``app/instance_config.py`` rebuilds on a changed overlay fingerprint,
-    including a write from another process), so ``intake_url`` and
-    ``cutover_at`` can both start resolving mid-process. A key that only
+    including a write from another process), and the secrets are read from
+    the vault on every call, so any of the three can start resolving
+    mid-process. A key that only
     recorded "something was missing" would then go silent about the rest for
     the life of the process — the same failure one step further in. Still
     bounded at one line per distinct configuration, never one per report,
@@ -407,15 +559,20 @@ def outbound_is_untouched() -> bool:
     precisely the state that must NOT read as untouched.
 
     Reads the raw values rather than the accessors for that reason — a
-    short secret or an unparseable cutover is a touched setting.
+    short secret or an unparseable cutover is a touched setting. The raw
+    secret is resolved from the environment AND the vault: an instance whose
+    intake secret lives only in the vault has been configured, and reading
+    the environment alone would grade it as deliberately mirroring nowhere.
+    A vault row that no longer decrypts (``AGNES_VAULT_KEY`` changed) is a
+    touched setting too: it is the "set but unusable" state, not a choice.
     """
     return not any(
         (
             _setting(_ENV_INTAKE_URL, "intake_url"),
-            (os.environ.get(_ENV_INTAKE_SECRET) or "").strip(),
+            _resolve_secret(_ENV_INTAKE_SECRET)[0],
             _setting(_ENV_CUTOVER_AT, "cutover_at"),
         )
-    )
+    ) and not vault_has_row(_ENV_INTAKE_SECRET)
 
 
 def outbound_can_reach_tracker() -> bool:
@@ -451,7 +608,7 @@ def outbound_can_reach_tracker() -> bool:
     return bool(intake_url_is_usable(intake_url()) and intake_secret())
 
 
-def outbound_status() -> str:
+def outbound_status(gap: list[tuple[str, str]] | None = None) -> str:
     """One verdict for the outbound mirror, in the ``agnes diagnose`` vocabulary.
 
     * ``ok`` — every setting in place.
@@ -470,7 +627,11 @@ def outbound_status() -> str:
     is why the bundle carries the verdict rather than the raw facts for the
     renderer to re-grade — the same shape ``retrieval`` already uses. Each
     surface still writes its own wording; only the verdict is shared.
+
+    ``gap`` lets a caller that also reports :func:`outbound_gap` pass the one
+    it already resolved, so one verdict and its explanation describe the
+    same reading of the vault.
     """
-    if not outbound_gap():
+    if not (outbound_gap() if gap is None else gap):
         return "ok"
     return "info" if outbound_is_untouched() else "warning"

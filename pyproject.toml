@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "1.2.0"
+version = "1.3.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -263,6 +263,17 @@ server = [
     # path shouldn't rely on another package's transitive pin — declared
     # directly here.
     "cryptography>=42.0.0",
+    # Artifacts (spec 2026-09-15): Markdown rendering for publish-from-
+    # markdown documents, ported from the KBC Artifact Hub. mdit-py-plugins
+    # adds front-matter/anchors/task-list rules on top of the core
+    # markdown-it-py renderer (already core, see [project].dependencies);
+    # linkify-it-py enables markdown-it's optional bare-URL auto-linking
+    # (degrades gracefully to no-op when absent, but Artifacts wants it
+    # on); markdownify (BeautifulSoup-based) powers the HTML→Markdown export
+    # fallback (src/artifacts/export_markdown.py).
+    "mdit-py-plugins>=0.4.0",
+    "linkify-it-py>=2.0.0",
+    "markdownify>=1.2.0",
 ]
 embeddings = [
     # Self-hosted semantic embeddings for Collections retrieval (bge-small).
@@ -516,4 +527,4 @@ dev-dependencies = [
 override-dependencies = ["urllib3>=2.7.0"]
 
 [tool.agnes]
-released_changelog_sha256 = "e63fae849607827aab485f72c068e91b3e3608d3fa9233dc10fa6264ccbc2d93"
+released_changelog_sha256 = "8c9b75d539899e2bb120cc8c1af83814869f42524eba85394abe48a81ef6710f"

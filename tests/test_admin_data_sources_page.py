@@ -584,7 +584,8 @@ class TestAddDataConnectorPicker:
         """`csv` is an alias with no connector (docs/DATA_SOURCES.md); the
         card must send people to Library Collections, not fake a form."""
         body = self._page(seeded_app)
-        assert "collections-vs-data-packages" in body
+        assert 'href="/library"' in body
+        assert "who updates it here?" in " ".join(body.split())
 
     def test_existing_connection_shortcut_is_offered(self, seeded_app):
         """The wizard is also how MORE tables are added from a project that

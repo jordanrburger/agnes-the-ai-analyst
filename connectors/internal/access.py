@@ -921,8 +921,15 @@ def execute_internal_query(
     is_admin: bool,
     sql: str,
     limit: int = 1000,
+    timeout_s: float | None = None,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
+
+    ``timeout_s`` arms the same wall-clock deadline the analytics path uses
+    (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
+    cursor: past it the statement raises ``duckdb.InterruptException``.
+    Interrupting the cursor, not the connection, matters on the admin path,
+    where the connection is the shared system-DuckDB singleton.
 
     Approach: wrap the user SQL in a CTE prefix that defines one
     ``agnes_*`` alias per referenced internal table, each scoped to the
@@ -1042,12 +1049,17 @@ def execute_internal_query(
             if _close is not None:
                 _close()
 
+    from src.query_deadline import arm_query_deadline
+
+    deadline = arm_query_deadline(cursor, timeout_s)
     try:
         rows = cursor.execute(wrapped).fetchmany(limit + 1)
         cols = [d[0] for d in cursor.description] if cursor.description else []
         truncated = len(rows) > limit
         return cols, rows[:limit], truncated
     finally:
+        if deadline is not None:
+            deadline.cancel()
         try:
             _cleanup()
         except Exception:

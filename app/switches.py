@@ -211,9 +211,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The unattended ANALYST onboarding layer: all four guided coach-mark "
-            "tours (the welcome walkthrough on /chat, the /agents and Connect cards, "
-            "the skill-builder mark) and the analyst checklist card in the rail foot, "
+            "The unattended ANALYST onboarding layer: the three guided coach-mark "
+            "tours (the welcome walkthrough on /chat, the /agents and Connect cards) "
+            "and the analyst checklist card in the rail foot, "
             "with its popover, its replay control and the profile menu's 'Start over "
             "onboarding' entry. The ADMIN setup chain is a different card and is not "
             "affected — an operator silencing the walkthrough keeps their own "
@@ -404,6 +404,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifacts",
+        config_keys=("artifacts", "enabled"),
+        env_var="AGNES_ARTIFACTS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
+            "under the instance's wildcard) and an object-store bucket "
+            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
+            "startup. Configure both in instance.yaml and restart."
+        ),
+        description=(
+            "Artifacts: self-contained HTML/Markdown documents published at a stable "
+            "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
+            "and design systems. Off by default."
+        ),
+    ),
+    Switch(
         name="library_show_unverified_trust",
         config_keys=("library", "show_unverified_trust"),
         env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",
@@ -451,6 +472,23 @@ SWITCHES: tuple[Switch, ...] = (
             "/library?scope=available, ?section=data_package and ?section=memory_domain, and "
             "the Library row itself highlights for all three while their own rows are hidden. "
             "Turn on for an instance whose analysts don't already know those query strings."
+        ),
+    ),
+    Switch(
+        name="named_browse_destinations",
+        config_keys=("instance", "named_browse_destinations"),
+        env_var="AGNES_NAMED_BROWSE_DESTINATIONS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Named browse destinations instead of a single Library: the rail draws Marketplace, "
+            "Data Packages and Memory as their own pages (not Library bands), Library narrows to "
+            "files and apps, and Activity center joins the rail. Off by default: the rail and "
+            "/library render exactly as they do today. Takes precedence over `rail_library_bands` "
+            "when both are on, since the three band rows would otherwise duplicate the named pages."
         ),
     ),
     Switch(
@@ -634,28 +672,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="keboola_skip_unchanged",
-        config_keys=("data_source", "keboola", "skip_unchanged"),
-        env_var="AGNES_KEBOOLA_SKIP_UNCHANGED",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="operations",
-        editable=True,
-        description=(
-            "On the scheduled sync, ask Keboola Storage whether a due local table has changed "
-            "since its parquet was extracted (lastImportDate / lastChangeDate vs the extract's "
-            "own extracted_at) and skip the download when nothing upstream is newer — one "
-            "bucket listing per tick instead of one export per table, so a short schedule "
-            "(every 5m) is cheap and a table is fresh within one interval of the flow that "
-            "loads it. On by default as a documented exception to default-off: it adds no "
-            "surface, the same tables end up with the same data, and every doubt (no "
-            "extract yet, alias table, listing failed, last sync errored) resolves to "
-            "extracting. Explicit triggers (POST /api/sync/trigger with tables=[...]) always "
-            "extract. Turn off to re-download every due table on every tick as before."
-        ),
-    ),
-    Switch(
         name="microsoft_group_sync",
         config_keys=("auth", "microsoft", "group_sync_enabled"),
         env_var="AGNES_MICROSOFT_GROUP_SYNC_ENABLED",
@@ -741,6 +757,28 @@ SWITCHES: tuple[Switch, ...] = (
             "Agent profiles surface — /agents builder, /api/v1/agents* management + "
             "runtime API, `agnes agent`/`agnes chat` CLI. Grandfathered on by default; "
             "an instance opts out via AGNES_AGENT_PROFILES_ENABLED=0."
+        ),
+    ),
+    Switch(
+        name="agent_inbound_triggers",
+        config_keys=("agents", "inbound_triggers", "enabled"),
+        env_var="AGNES_AGENT_INBOUND_TRIGGERS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Deliberate security lock: this switch opens an endpoint that starts agent runs "
+            "without a session credential (admission is only each trigger's HMAC signature). "
+            "Turn it on in instance.yaml (agents.inbound_triggers.enabled) or via "
+            "AGNES_AGENT_INBOUND_TRIGGERS_ENABLED, not from the admin UI."
+        ),
+        description=(
+            "Inbound agent triggers — the public POST /api/v1/triggers/{trigger_id}/fire "
+            "endpoint that starts an unattended agent run from a signed webhook (agnes, "
+            "github or linear verifier). Off: every fire URL answers 404; owners can still "
+            "create and manage triggers. Needs the Postgres app-state backend."
         ),
     ),
     Switch(
@@ -912,6 +950,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
             "Read by the scheduler sidecar at startup."
+        ),
+    ),
+    Switch(
+        name="activity_leaderboard",
+        config_keys=("instance", "activity_leaderboard"),
+        env_var="AGNES_ACTIVITY_LEADERBOARD",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add a top-10 leaderboard and per-team participation panel to the bottom "
+            "of /me/activity, ranked by active days in the selected period. Off by "
+            "default: it names colleagues and their teams, which is a deliberate "
+            "opt-in for an instance culture that wants gamified engagement, not a "
+            "default every workspace should get. The caller's own numbers (active "
+            "days, sessions, prompt counts) keep showing in the 'Your activity' "
+            "strip regardless of this switch — only the cross-user ranking and team "
+            "roll-up are gated."
         ),
     ),
     Switch(

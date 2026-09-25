@@ -1,0 +1,3 @@
+### Fixed
+
+- **An admin-owned agent no longer inherits its owner's admin authority on passthrough MCP tools.** A call made for a named agent — through the embedded engine's `/api/kai/mcp` bridge, or through `/api/mcp/passthrough` under a passthrough agent's owner token — was gated on the owner's bare identity, so an admin's agent skipped tool grants, source visibility and the mutating gate. Once an agent is resolved for a call, listing and calling now both gate it as that agent: the owner's group grants, no admin short-circuit, plus the agent's connection scope. The owner's own interactive calls, including web chat on their default agent, are unchanged.

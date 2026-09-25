@@ -127,3 +127,29 @@ def validate_deployment() -> None:
             + "\n  - ".join(problems)
             + "\nSee docs/DEPLOYMENT.md#multi-process."
         )
+
+
+def validate_artifacts() -> None:
+    """Refuse to boot with `artifacts.enabled` but no host, no bucket, no
+    boto3 or a DuckDB app-state backend — the feature is PG-only and has no
+    same-origin or local-disk fallback by design (spec §17)."""
+    from app.instance_config import artifacts_config, artifacts_object_store_config
+
+    cfg = artifacts_config()
+    if not cfg["enabled"]:
+        return
+    problems: list[str] = []
+    if not cfg["host"]:
+        problems.append("artifacts.host must be set (a DNS name under the instance wildcard)")
+    if artifacts_object_store_config() is None:
+        problems.append("artifacts.object_store.bucket must be set")
+    from src.object_store import boto3
+
+    if boto3 is None:
+        problems.append("boto3 is not installed (pip install 'agnes[distribution]')")
+    if not _use_pg():
+        problems.append("app-state backend must be Postgres (artifacts is a PG-only feature)")
+    if problems:
+        raise DeploymentConfigError(
+            "artifacts_misconfigured:\n  - " + "\n  - ".join(problems) + "\nSee docs/artifacts.md."
+        )

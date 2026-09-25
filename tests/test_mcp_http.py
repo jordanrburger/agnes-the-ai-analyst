@@ -9,8 +9,8 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -464,7 +464,7 @@ class TestToolRegistration:
             # `tools/list` unconditionally (see RETIRED_TOOL_ALIASES and
             # test_retired_graph_tool_aliases_are_never_advertised), so they
             # are part of the REGISTERED set without being advertised.
-            # Removed with the 0149 compatibility-view drop.
+            # Removed with the 0166 compatibility-view drop.
             "fact_search",
             "fact_neighbors",
             "fact_edges",
@@ -491,18 +491,18 @@ class TestToolRegistration:
             # Source-agnostic zero-coverage check — which registered tables
             # have NO valid semantic model at all, across every source.
             # Triple-surface with GET /api/admin/semantic-coverage +
-            # `agnes semantic-model coverage tables`.
+            # `agnes admin semantic coverage tables`.
             "admin_semantic_coverage",
             # What each connected source still lacks across all six domains
             # (F4.1), and the tags the report cannot derive. Triple-surface
-            # with /api/admin/semantic-model/coverage* + `agnes semantic-model
+            # with /api/admin/semantic-model/coverage* + `agnes admin semantic
             # coverage[ tag| untag]`.
             "semantic_model_coverage",
             "semantic_model_coverage_tag",
             "semantic_model_coverage_untag",
             # Muting a semantic-layer health check (F4.3) — "I know, it is
             # deliberate". Triple-surface with /api/admin/semantic-layer/mutes*
-            # + `agnes semantic-model mute|unmute|mutes`.
+            # + `agnes admin semantic mute|unmute|mutes`.
             "semantic_mutes_list",
             "mute_semantic_check",
             "unmute_semantic_check",
@@ -645,6 +645,11 @@ class TestToolRegistration:
             "agent_runs",
             "agent_run_get",
             "agent_attention",
+            # External outcomes (autonomous-coding-agents design §G) — the
+            # retrospective loop's write. Triple-surface with POST
+            # /api/v1/agents/{slug}/runs/{run_id}/outcome and
+            # `agnes agent run outcome`.
+            "agent_run_report_outcome",
             # Hosted data apps (data-apps platform plan, Task 11) — list/get
             # for any authenticated user with view access, deploy/logs for
             # app owner or Admin. Triple-surface with /api/data-apps* +
@@ -658,7 +663,7 @@ class TestToolRegistration:
             "data_app_deploy",
             "data_app_logs",
             # "Add artifacts to My Stack" — triple-surface with
-            # /api/stack/artefacts* + `agnes stack artefacts list/add/remove`.
+            # /api/stack/artefacts* + `agnes stack collections list/add/remove`.
             "stack_artefacts_candidates",
             "stack_artefact_add",
             "stack_artefact_remove",
@@ -706,6 +711,68 @@ class TestToolRegistration:
             "agnes_data_app_refresh",
             "agnes_data_app_close",
             "agnes_data_app_credentials",
+            # Artifacts (spec 2026-09-15, plan Task 10) — self-contained
+            # HTML/Markdown documents at a stable reader-host link.
+            # Triple-surface with /api/artifacts* + /api/design-systems* +
+            # `agnes artifact …` / `agnes design-system …` (Task 9).
+            "artifact_create",
+            "artifact_update",
+            "artifact_get",
+            "artifact_list",
+            "artifact_tag",
+            "artifact_set_summary",
+            "artifact_suggest_summary",
+            "artifact_versions",
+            "artifact_diff",
+            "artifact_comments",
+            "artifact_comment",
+            "artifact_share",
+            "artifact_data",
+            "artifact_refresh",
+            "artifact_data_settings",
+            "artifact_reads",
+            "artifact_webhook_add",
+            "artifact_webhook_test",
+            "design_system_list",
+            "design_system_get",
+            "admin_artifacts_gc",
+            "admin_artifacts_audience",
+            "artifact_code_review",
+            "admin_artifacts_code_review",
+            # Wave 3 item 3: every Artifacts web-UI action on MCP too.
+            "artifact_settings",
+            "artifact_share_get",
+            "artifact_unshare",
+            "artifact_password",
+            "artifact_rotate_link",
+            "artifact_trash",
+            "artifact_restore",
+            "artifact_purge",
+            "artifact_version_delete",
+            "artifact_pin_head",
+            "artifact_comment_reply",
+            "artifact_comment_get",
+            "artifact_comment_status",
+            "artifact_comment_delete",
+            "artifact_webhook_list",
+            "artifact_webhook_remove",
+            "artifact_tag_list",
+            "design_system_create",
+            "design_system_version_add",
+            "design_system_fork",
+            "design_system_delete",
+            "design_system_import_examples",
+            "admin_artifacts_usage",
+            "admin_artifacts_transfer",
+            "artifact_webhook_test_url",
+            "artifact_watch_channel_add",
+            "artifact_watch_channel_list",
+            "artifact_watch_channel_update",
+            "artifact_watch_channel_remove",
+            "artifact_watch_channel_test",
+            "artifact_watch_add",
+            "artifact_watch_list",
+            "artifact_watch_remove",
         }
 
     def test_no_client_only_tools(self):

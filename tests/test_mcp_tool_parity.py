@@ -510,6 +510,8 @@ _TITLE_VERBS = {
     # was simply missing these two, same reasoning as detach/reattach above.
     "declare",
     "append",
+    # External outcomes (autonomous-coding-agents §G) — `agent_run_report_outcome`.
+    "report",
 }
 
 

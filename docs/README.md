@@ -48,9 +48,12 @@ Deploying, configuring, and running an Agnes instance.
 - [`leak-matrix.md`](leak-matrix.md) — persona × resource leak sweep against a live instance (`scripts/leak_matrix.py`)
 - [`runbooks/892-spurious-rollback.md`](runbooks/892-spurious-rollback.md) — incident runbook: a post-merge smoke test that failed for reasons other than the image
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
+- [`runbooks/desktop-web-chat-gap.md`](runbooks/desktop-web-chat-gap.md) — runbook: measure from `llm_calls` whether the desktop client's better answers are an agent-profile difference
+- [`branding.md`](branding.md) — rebranding an instance with a brand file (`AGNES_BRAND_FILE` / `instance.brand_file`): colours, shell, logos, the contrast warnings
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
 - [`table-access-policies.md`](table-access-policies.md) — per-table SQL policies: row filtering + column masking by caller identity
+- [`artifacts.md`](artifacts.md) — publish self-contained HTML/Markdown documents to a stable link: enabling (host, DNS, bucket), sharing, versions/proposals/review, design systems, agent surfaces, security model, GC
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — operator walkthrough: SharePoint from zero to the first crawl (enable, connect, preview redaction, run, scale, optional LLM stages)
 - [`anonymization.md`](anonymization.md) — file-source anonymize-in-front pipeline: what the connect wizard's checkbox does, the per-instance key, and "requested" vs. "declared" badge semantics
 - [`unstructured-data-permissions.md`](unstructured-data-permissions.md) — permissions on documents: Collections as the permission unit, per-file grants, audience classes, SharePoint ACL mirroring, Entra/Agnes groups, and the limits to state up front
@@ -61,7 +64,11 @@ Deploying, configuring, and running an Agnes instance.
 - [`auth-groups.md`](auth-groups.md) — Google Workspace group sync
 - [`admin/query-modes.md`](admin/query-modes.md) — table registration query modes, and `server_only` for queryable-but-never-distributed tables
 - [`admin/collections-vs-data-packages.md`](admin/collections-vs-data-packages.md) — uploading files vs. registering a live source
+- [`agents.md`](agents.md) — running agents unattended: inbound webhook triggers (GitHub, Linear, signed scripts)
 - [`agent-recipes/announcement-drafting-agent.md`](agent-recipes/announcement-drafting-agent.md) — recipe: a Slack-routed, CMS-drafting autonomous agent from Agnes primitives
+- [`agent-recipes/autonomous-coding-agent.md`](agent-recipes/autonomous-coding-agent.md) — recipe: a ticket-to-pull-request coding agent with its own credentials, signed tracker triggers, unattended approvals and an execution profile
+- [`agent-recipes/retrospective-loop.md`](agent-recipes/retrospective-loop.md) — recipe: report what became of an autonomous agent's pull requests, score its sessions on it, and have it propose (human-approved) memories
+- [`agent-credentials.md`](agent-credentials.md) — credentials an agent holds in its own right: binding kinds, who may manage them, and what changes at the MCP forward
 - [`agent-setup-prompt.md`](agent-setup-prompt.md) — customize the `/setup` page banner
 - [`agent-workspace-prompt.md`](agent-workspace-prompt.md) — customize the generated analyst `CLAUDE.md`
 - [`initial-workspace-override.md`](initial-workspace-override.md) — per-instance analyst-workspace skeleton override
@@ -90,6 +97,7 @@ Working on the Agnes codebase.
 - [`../CLAUDE.md`](../CLAUDE.md) — project instructions for AI agents working in this repo
 - [`development.md`](development.md) — logging, request correlation, debug toolbar
 - [`feature-flags.md`](feature-flags.md) — canonical feature-flag convention (`feature_enabled`, the `FEATURE_FLAGS` registry, admin inventory)
+- [`superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`](superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md) — the web frontend direction: language-agnostic contracts (brand schema, UI vocabulary, typed OpenAPI) under a React + TypeScript SPA replacing Jinja pages route by route
 - [`local-development.md`](local-development.md) — `LOCAL_DEV_MODE` setup (what's mocked vs. real)
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes

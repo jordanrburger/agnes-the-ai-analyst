@@ -272,8 +272,8 @@ class TestTheCli:
     Filing is `agnes semantic-model feedback submit` (any signed-in caller);
     the queue is `agnes admin semantic feedback list|resolve` (#1707 Block 6 —
     placement follows authority, and both call `require_admin` endpoints). The
-    old spellings still run as hidden aliases; that delegation is covered in
-    `tests/test_cli_semantic_consolidation.py`, not duplicated here."""
+    old spellings were hidden aliases for one release and are gone (pinned in
+    `tests/test_cli_semantic_consolidation.py`)."""
 
     def test_submit_then_list_round_trips(self, state_backend, cli_client_both):
         if state_backend != "pg":

@@ -61,6 +61,9 @@ class _PgChatFacade:
     def has_turn(self, session_id, turn_id):
         return self._messages.has_turn(session_id, turn_id)
 
+    def latest_turn_id(self, session_id, **kwargs):
+        return self._messages.latest_turn_id(session_id, **kwargs)
+
     def list_messages(self, session_id, *, after_id=None, limit=500):
         return self._messages.list_messages(session_id, after_id=after_id, limit=limit)
 
@@ -134,6 +137,53 @@ def test_has_turn_vouches_only_for_the_sessions_own_turns(repo, request):
     assert repo.has_turn("", "t-mine") is False
     on_postgres = request.node.callspec.params["repo"] == "pg"
     assert repo.has_turn(mine.id, "t-mine") is on_postgres
+
+
+def test_latest_turn_id_is_the_newest_turn_inside_the_window(repo, request):
+    """``latest_turn_id`` is the external-outcome endpoint's lookup: the
+    newest turn of the session written inside ``[since, until]``, optionally
+    restricted to ``among``. Answered by one indexed query rather than by
+    paging the session's tail — a run whose turns sit behind more than a
+    page of later messages must still resolve. The frozen DuckDB backend has
+    no ``turn_id`` column and answers ``None`` (fail closed, like
+    ``has_turn``)."""
+    from datetime import UTC, datetime, timedelta
+
+    base = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    s = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
+    other = repo.create_session(user_email="b@test.com", surface=Surface.WEB)
+    ids = {}
+    for i, turn in enumerate(["t1", "t2", "t3"]):
+        ids[turn] = repo.append_message(session_id=s.id, role="user", content=turn, turn_id=turn).id
+    repo.append_message(session_id=other.id, role="user", content="x", turn_id="t-other")
+    for i, turn in enumerate(["t1", "t2", "t3"]):
+        _force_tied_created_at(repo, [ids[turn]], base + timedelta(minutes=10 * i))
+
+    on_postgres = request.node.callspec.params["repo"] == "pg"
+    if not on_postgres:
+        assert repo.latest_turn_id(s.id) is None
+        return
+    assert repo.latest_turn_id(s.id) == "t3"
+    assert repo.latest_turn_id(s.id, until=base + timedelta(minutes=15)) == "t2"
+    assert repo.latest_turn_id(s.id, since=base + timedelta(minutes=5), until=base + timedelta(minutes=15)) == "t2"
+    assert repo.latest_turn_id(s.id, since=base + timedelta(minutes=25)) is None
+    assert repo.latest_turn_id(s.id, among=["t1", "t-other"]) == "t1"
+    assert repo.latest_turn_id(s.id, among=[]) is None
+    assert repo.latest_turn_id("") is None
+
+    # More than a page (500) of later messages must not hide the run's turn.
+    import sqlalchemy as sa
+
+    with repo._messages._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_messages (id, session_id, role, content, turn_id, created_at) "
+                "SELECT 'bulk-' || g, :s, 'assistant', 'later', 't-later-' || g, "
+                ":base + (g || ' seconds')::interval FROM generate_series(1, 600) g"
+            ),
+            {"s": s.id, "base": base + timedelta(hours=1)},
+        )
+    assert repo.latest_turn_id(s.id, until=base + timedelta(minutes=30)) == "t3"
 
 
 def _force_tied_created_at(repo, message_ids, tied_at):

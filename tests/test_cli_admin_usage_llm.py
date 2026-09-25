@@ -1,4 +1,4 @@
-"""CLI: `agnes admin usage llm-cost|llm-calls|feedback` — mirrors `chat-cost`.
+"""CLI: `agnes admin telemetry llm-cost|llm-calls|feedback` — mirrors `chat-cost`.
 
 A purely mocked ``get_client()`` asserts the request shape (path + params)
 each command builds and how it renders a table / `--json`; the typed-501

@@ -3,6 +3,8 @@
 **Status:** current state, measured against `main` at `e58050e15` on 2026-09-21.
 **Drawing:** [`configuration-surface-map.html`](configuration-surface-map.html).
 **What to do about it:** [single-source configuration proposal](../superpowers/specs/2026-09-21-single-source-config-design.md).
+**Until that lands:** every new value or secret follows the interim rule in
+[`CLAUDE.md` → "New configuration values and secrets"](../../CLAUDE.md#new-configuration-values-and-secrets--runtime-resolved-no-restart).
 
 [`docs/CONFIGURATION.md`](../CONFIGURATION.md) is the per-knob operator
 reference. This document is the map around it: which configuration layers
@@ -192,7 +194,10 @@ Booleans are permissive: only `0/false/no/off/""` are false, so a typo is true.
 
 **Validated only on the write path** (`POST /api/admin/server-config`):
 unknown section → 400; `auth`/`server` without `confirm_danger` → 400;
-unresolvable `${VAR}` → refused; pinned field → 409; SSRF check on URL fields;
+a changed non-empty `instance.logo_svg`/`logo_mark_svg`/`support`/`overview`/`custom_scripts`
+without `confirm_danger` → 400; a changed `instance.privacy_policy_url` that is not http(s) or
+relative, `instance.workspace_dir` that is not a plain folder name, or `theme.*` value that can
+end its CSS declaration → 422; unresolvable `${VAR}` → refused; pinned field → 409; SSRF check on URL fields;
 range checks; auth-provider lockout check; `*_env` names against allowlists. A
 hand-edited file skips all of it.
 

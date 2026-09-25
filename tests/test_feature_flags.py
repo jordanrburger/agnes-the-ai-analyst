@@ -101,6 +101,7 @@ class TestFeatureFlagsRegistry:
             "session_analysis",
             "session_analysis_clustering",
             "data_apps_allow_same_origin",
+            "artifacts",
             "library_show_unverified_trust",
             "library_auto_share_admin_uploads",
             "stack_auto_membership",
@@ -110,6 +111,7 @@ class TestFeatureFlagsRegistry:
             "mcp_connector_ui",
             "mcp_source_url_runtime_enforce",
             "agent_profiles",
+            "agent_inbound_triggers",
             "access_policies",
             "access_policy_auto_snapshot_max_bytes",
             "keboola_token_header",
@@ -125,8 +127,9 @@ class TestFeatureFlagsRegistry:
             "acl_sweep_interval_days",
             "nav_style",
             "acl_sync_interval_hours",
-            "keboola_skip_unchanged",
             "rail_library_bands",
+            "named_browse_destinations",
+            "activity_leaderboard",
         }
 
     def test_every_entry_resolves(self, monkeypatch):
@@ -326,6 +329,7 @@ class TestServerConfigFeatureFlagsInventory:
             "session_analysis",
             "session_analysis_clustering",
             "data_apps_allow_same_origin",
+            "artifacts",
             "library_show_unverified_trust",
             "library_auto_share_admin_uploads",
             "stack_auto_membership",
@@ -335,6 +339,7 @@ class TestServerConfigFeatureFlagsInventory:
             "mcp_connector_ui",
             "mcp_source_url_runtime_enforce",
             "agent_profiles",
+            "agent_inbound_triggers",
             "access_policies",
             "access_policy_auto_snapshot_max_bytes",
             "keboola_token_header",
@@ -350,8 +355,9 @@ class TestServerConfigFeatureFlagsInventory:
             "acl_sweep_interval_days",
             "nav_style",
             "acl_sync_interval_hours",
-            "keboola_skip_unchanged",
             "rail_library_bands",
+            "named_browse_destinations",
+            "activity_leaderboard",
         }
         # The retired `instance.experience` preset no longer leads the
         # inventory as an informational row — it is not an operator switch

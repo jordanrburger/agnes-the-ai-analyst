@@ -1909,12 +1909,18 @@ docker pull "${kai_sandbox_image}" \
     || echo "WARN: could not pre-pull the kai sandbox image ${kai_sandbox_image}; the gateway pulls it on the first chat instead" >&2
 %{ endif ~}
 
+# HOST_BROKER_GIT_URL is the engine's `git` egress upstream (git broker for
+# agents, §D of the 2026-09-23 autonomous-coding-agents design). Unconditional:
+# the engine enables its insteadOf rewrite only for a session whose
+# `sandbox_profile` claim carries `git: true`, and Agnes sets that flag, and
+# mints the matching `git` ticket, only for an agent holding a git credential.
 cat > "$KAI_DIR/.env" <<KAIENVEOF
 HOST_MODULE=jwt
 HOST_JWT_SECRET=$KAI_HOST_JWT_SECRET
 HOST_JWT_ISSUER=agnes
 HOST_JWT_AUDIENCE=kai-agent
 HOST_BROKER_LLM_URL=$SERVER_URL/api/broker/anthropic
+HOST_BROKER_GIT_URL=$SERVER_URL/api/broker/git
 HOST_BROKER_TICKET_URL=http://app:8000/api/kai/tickets
 HOST_WORKSPACE_URL=http://app:8000/api/kai/workspace
 %{ if kai_agent_broker_mcp_enabled ~}
@@ -2073,6 +2079,25 @@ ${env_name}="$${${env_name}_QUOTED}"
 %{ for secret_name, env_name in runtime_secret_env_multiline ~}
 ${env_name}=$${${env_name}}
 %{ endfor ~}
+%{ if artifacts_host != "" ~}
+# Artifacts (docs/artifacts.md). Rendered only on a VM the module resolved a
+# reader host for (artifacts_enabled + that VM's artifacts_host), so the
+# feature is fully configured by Terraform — no instance.yaml edit. The host
+# has two readers: the app, and Caddy's reader-host site block (via the caddy
+# service's AGNES_ARTIFACTS_HOST in docker-compose.yml). The object-store
+# keys point at the module's bucket; the HMAC pair itself arrives through the
+# runtime_secret_env lines above, named by the two *_KEY_ENV indirections.
+# The prefix carries the VM name so two instances of one module call never
+# share object keys in the one bucket.
+AGNES_ARTIFACTS_ENABLED=true
+AGNES_ARTIFACTS_HOST=${artifacts_host}
+AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=${artifacts_bucket}
+AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=${artifacts_prefix}
+AGNES_ARTIFACTS_OBJECT_STORE_ENDPOINT_URL=https://storage.googleapis.com
+AGNES_ARTIFACTS_OBJECT_STORE_REGION=auto
+AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
+AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+%{ endif ~}
 POSTGRES_PASSWORD=$POSTGRES_PASSWORD
 DATABASE_URL=postgresql+psycopg://agnes:$POSTGRES_PASSWORD@postgres:5432/agnes
 # Postgres side-car tuning (TCRD-296), derived from this VM's own RAM/vCPU —

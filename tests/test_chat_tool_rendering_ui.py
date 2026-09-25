@@ -2147,3 +2147,45 @@ def test_a_follow_up_label_can_shrink_inside_a_narrow_bubble():
     assert "min-width: 0" in wrapper and "overflow: hidden" in wrapper, (
         "the wrapper is only load-bearing while it carries the shrink rules"
     )
+
+
+# ── approval card vs its tool row: either may arrive first ───────────────────
+
+
+def test_a_tool_row_finds_an_approval_that_arrived_before_it():
+    """The native gate raises its card while the SDK is still handing the
+    call out, so the card can land before the row it gates. The row asks on
+    its way in; runs the SHIPPED helper under node, for both key styles
+    (native `tool_use_id`, engine `request_id` = call id) and a miss."""
+    js = _read(CHAT_JS)
+    fn = js[js.index("function _pendingApprovalForTool") : js.index("function renderApprovalRequest")]
+    script = (
+        "const pendingApprovalFrames = new Map([\n"
+        "  ['appr-1-x', {request_id: 'appr-1-x', tool_use_id: 'toolu_1'}],\n"
+        "  ['call-9',   {request_id: 'call-9'}],\n"
+        "]);\n" + fn + "\nprocess.stdout.write(JSON.stringify(["
+        "  !!_pendingApprovalForTool('toolu_1'),"
+        "  !!_pendingApprovalForTool('call-9'),"
+        "  !!_pendingApprovalForTool('appr-1-x'),"
+        "  !!_pendingApprovalForTool('toolu_other'),"
+        "  !!_pendingApprovalForTool(undefined),"
+        "]));\n"
+    )
+    res = json.loads(_node_run(script))
+    assert res == [True, True, False, False, False], (
+        "native card matched by tool id, engine card by request id; a native "
+        "request id is not a tool id, and no key means no match"
+    )
+
+
+def test_both_arrival_orders_mark_the_row_as_waiting():
+    """Call-first: the card marks the row it finds. Card-first: the row
+    consults the pending cards when it is created. Losing either leaves the
+    row saying "running…" for the whole wait in that order."""
+    js = _read(CHAT_JS)
+    card = js[js.index("function renderApprovalRequest") : js.index("function resolveApprovalCard")]
+    assert "inFlightToolCalls.get(requestToolKey)" in card, "call-first order: the card marks an existing row"
+    start = js.index("inFlightToolCalls.set(_toolCallId(frame), wrap);")
+    assert "_pendingApprovalForTool(_toolCallId(frame))" in js[start : start + 400], (
+        "card-first order: a new row must pick up an approval already pending for it"
+    )

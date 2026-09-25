@@ -674,6 +674,6 @@ def kpis(
     if data.get("cache_accounting") == "unknown":
         # A transcript that never recorded cache tokens is stored as zero, so
         # every figure above is a floor — say it rather than let the number
-        # read as a bill. `agnes admin usage chat-cost` answers per-turn cache
+        # read as a bill. `agnes admin telemetry chat-cost` answers per-turn cache
         # accounting for chat sessions.
         typer.echo("                    (cache tokens unrecorded on some sessions — costs are a floor)")

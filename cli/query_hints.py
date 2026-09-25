@@ -27,6 +27,7 @@ __all__ = [
     "graph_not_found_hint",
     "library_not_found_hint",
     "missing_table",
+    "artifact_not_found_hint",
     "policied_auto_snapshot_skip_hint",
     "policied_table_snapshot_hint",
     "remote_table_hint",
@@ -112,6 +113,22 @@ def issue_not_found_hint() -> str:
     `_owned_or_admin`) — so a hint can never be used to probe for an id's
     existence."""
     return "Not found. List your reports: agnes issue list   ·   admins: agnes admin issue list"
+
+
+def artifact_not_found_hint(ref: str) -> str:
+    """Hint for a `404 not_found` from `agnes artifact ...` (Task 9 CLI).
+
+    `require_artifact_level` answers `404`, never `403`, for a
+    artifact the caller cannot see at all (existence non-leak, same rule
+    as `app/api/sharing.py`) — so this hint deliberately never claims the id
+    itself is wrong; it names both plausible causes in one sentence, same
+    pattern as `facts_not_found_hint` above.
+    """
+    return (
+        f"No artifact {ref} that you can read. List yours with `agnes artifact list`; "
+        "an artifact id, its share id or the reader link all work — if it came from a "
+        "link, ask the owner to share it with you."
+    )
 
 
 def library_not_found_hint() -> str:

@@ -750,6 +750,17 @@ class LibraryQuery:
 
     tab: str | None = None
     section: str | None = None
+    #: A NAMED-BROWSE-DESTINATION narrowing (`app/web/browse_destinations.py`)
+    #: — the set of section keys this page is allowed to hold at all, applied
+    #: to `library_sections`/`library_tabs` (what the web route renders), not
+    #: only to the API's per-request `tabs[].sections[]`. Empty means no
+    #: narrowing — every section the caller is authorized to see, exactly
+    #: today's behavior. Distinct from `section` (singular): that one selects
+    #: ONE section within an unnarrowed page (a detail page's "back" link,
+    #: `?section=` on `/library`); this one changes what the PAGE ITSELF is
+    #: (a destination's own URL holds only its own kinds). Validated against
+    #: `_SECTION_ORDER`, same as `section`.
+    sections: tuple[str, ...] = ()
     query: str = ""
     filters: tuple[str, ...] = ()
     sort: str | None = None
@@ -1027,6 +1038,52 @@ def _granted_store_entity_ids(auth: AuthContext) -> frozenset[str]:
     return granted_store_entity_ids(auth.account_id)
 
 
+def usage_text(active: int, calls: int, installed: int) -> str:
+    """The one-line usage summary a Marketplace card and its table cell print —
+    the same three numbers, in the same order, as the detail page's telemetry
+    chip ("N active · N calls · N installed", last 30 days)."""
+    if not (active or calls or installed):
+        return "No usage yet"
+    return f"{active} active · {calls} call{'s' if calls != 1 else ''} · {installed} installed"
+
+
+def _attach_marketplace_usage(items: list[dict]) -> None:
+    """Give every skill/plugin/agent-template row its 30-day usage.
+
+    Two bulk reads per source at most — the same `invocation_stats` rollup and
+    curated stack counts `GET /api/marketplace/items` already renders its cards
+    from — so the cost is fixed per page, never per row. A source with no row
+    on the page is not read at all. A failed read leaves the rows without a
+    usage line rather than printing zeros that would claim "nobody uses this".
+    """
+    keyed = [row for row in items if row.get("_usage_key")]
+    sources = {row["_usage_key"][0] for row in keyed}
+    stats: dict[str, dict] = {}
+    curated_counts: dict = {}
+    try:
+        from src.repositories import reports_repo
+
+        for source in sources:
+            stats[source] = reports_repo().invocation_stats(source)
+        if "curated" in sources:
+            from app.api.marketplace import _load_curated_stack_counts
+
+            curated_counts = _load_curated_stack_counts()
+    except Exception as e:
+        logger.warning("/library: could not load marketplace usage: %s", e)
+        for row in keyed:
+            row.pop("_usage_key", None)
+        return
+    for row in keyed:
+        source, name, extra = row.pop("_usage_key")
+        stat = stats.get(source, {}).get(name, {}) if name else {}
+        installed = extra if source == "flea" else int(curated_counts.get(extra, 0))
+        active = int(stat.get("distinct_users_30d") or 0)
+        calls = int(stat.get("invocations_30d") or 0)
+        row["usage"] = {"active_30d": active, "calls_30d": calls, "installed": installed}
+        row["usage_text"] = usage_text(active, calls, installed)
+
+
 def _all_store_entities(entity_type: str, uid: str, granted_ids: frozenset[str] = frozenset()) -> list[dict]:
     """EVERY store entity of `entity_type` this caller may see.
 
@@ -1126,6 +1183,8 @@ def _validate_query(query: LibraryQuery) -> None:
     it."""
     _validate_tab(query.tab)
     _validate_section(query.section)
+    for section in query.sections:
+        _validate_section(section)
     for token in query.filters:
         _validate_filter_token(token)
     _validate_sort(query.sort)
@@ -1874,6 +1933,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 items[-1]["trust_level"] = "verified"
             else:
                 items[-1]["trust_level"] = "unverified"
+            # Usage is keyed by the invocation name the telemetry rollup
+            # records; the install counter lives on the entity itself.
+            items[-1]["_usage_key"] = ("flea", s.get("synthetic_name") or "", int(s.get("install_count") or 0))
             # Stack membership: the install row, addable and removable by the
             # caller either way — including on their own entity.
             _inst = installed_store.get(s["id"])
@@ -2126,6 +2188,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from app.instance_config import get_stack_auto_membership
 
     _auto_membership = get_stack_auto_membership()
+    # Under `named_browse_destinations` memory rows render on /memory, not in
+    # the Library — so a `?source=library` drill-down would send the reader
+    # "Back to library", a page that no longer lists memory. Tag them with
+    # the destination they are drawn on instead.
+    from app.instance_config import get_named_browse_destinations_enabled
+
+    _memory_source = "memory" if get_named_browse_destinations_enabled() else "library"
     for rt, type_key, type_label, glyph in (
         (ResourceType.DATA_PACKAGE, "data_package", "Data package", "data"),
         (ResourceType.MEMORY_DOMAIN, "memory_domain", "Memory", "memory"),
@@ -2141,7 +2210,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     # ?source=library so the drill-down's back link returns
                     # HERE instead of to the memory listing the caller never
                     # visited (also feeds the memory_domain.view event).
-                    href = f"/memory/d/{slug}?source=library" if slug else f"/corporate-memory#{e.id}"
+                    href = f"/memory/d/{slug}?source={_memory_source}" if slug else f"/corporate-memory#{e.id}"
                     if dom_counts is None:
                         # Counts unknown — render the row WITHOUT them rather
                         # than treating the failure as emptiness and hiding
@@ -2272,6 +2341,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             row["publisher_kind"] = "organization"
             row["verified"] = False
             row["trust_level"] = "org"
+            row["_usage_key"] = ("curated", pname or "", (mid, pname))
             # Same endpoint both ways: POST subscribes, DELETE unsubscribes
             # (`curated_install` / `curated_uninstall`). The Library's toggle
             # is kind-agnostic — it POSTs/DELETEs whatever the row names.
@@ -2357,6 +2427,12 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             items[-1]["stack_removable"] = True
             items[-1]["stack_endpoint"] = f"/api/store/entities/{inst['id']}/install"
             items[-1]["stack_title"] = _AGENT_HAS_TOOLTIP
+            # Same usage as a swept template: an installed one is still used.
+            items[-1]["_usage_key"] = (
+                "flea",
+                inst.get("synthetic_name") or "",
+                int(inst.get("install_count") or 0),
+            )
     except Exception as e:
         _lost("agent templates", e)
 
@@ -2370,6 +2446,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # the rail chrome they are the ONLY way to the apps inventory (/apps 302s
     # to that section — see data_apps_list_page), so removing them strands
     # the surface.
+    _attach_marketplace_usage(items)
+
     if _data_apps_nav_enabled() and _sweep_needed("data_app"):
         from app.api.data_apps import _serialize as _da_serialize
         from src.repositories import data_apps_repo
@@ -2706,7 +2784,18 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # is what makes tab switching share one code path with search, the
         # facets and the empty-section hiding instead of growing a second one.
         c["tab"] = _SECTION_TAB.get(c["type_key"], _TAB_KNOWLEDGE)
-        grouped.setdefault(c["type_key"], []).append(c)
+        # `query.sections` is the NAMED-BROWSE-DESTINATION narrowing — which
+        # sections this PAGE holds at all (empty = every section, today's
+        # behavior). Applied here, at the one place a row joins `grouped`
+        # (the source `library_sections`/`library_tabs`/
+        # `library_grantable_exists` are all built from), so a destination
+        # page's bands, tab counts and "is there anything grantable" aggregate
+        # all agree on the same narrowed set without a second filter anywhere
+        # downstream. Distinct from `query.section` (singular), which narrows
+        # the API's per-request `tabs[].sections[]` instead (see `_by_section`
+        # below) and never touches this dict.
+        if not query.sections or c["type_key"] in query.sections:
+            grouped.setdefault(c["type_key"], []).append(c)
         # ── Structured blocks (additive; spec 5.1) ──────────────────────
         # The template keeps reading the flat keys above unchanged; these are
         # NEW keys alongside them so an API/CLI caller gets one honest shape
@@ -2868,10 +2957,20 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _tab_counts[_sec["tab"]] = _tab_counts.get(_sec["tab"], 0) + _sec["count"]
     library_tabs = [{"key": k, "label": lbl, "count": _tab_counts.get(k, 0)} for k, lbl in _TAB_LABELS]
 
+    #: A destination's narrowing also scopes THIS aggregate — without it, a
+    #: caller on `/memory` with no memory domains granted would read "nothing
+    #: has been shared with you yet" off an unrelated data package or plugin
+    #: existing elsewhere in the (unnarrowed) Library, which is not a true
+    #: statement about the page they are looking at.
+    def _sec_in_scope(key: str) -> bool:
+        return not query.sections or key in query.sections
+
     library_grantable_exists = False
     if not library_sections:
-        library_grantable_exists = bool(pkg_slugs) or bool(dom_counts)
-        if not library_grantable_exists:
+        library_grantable_exists = (_sec_in_scope("data_package") and bool(pkg_slugs)) or (
+            _sec_in_scope("memory_domain") and bool(dom_counts)
+        )
+        if not library_grantable_exists and _sec_in_scope("plugin"):
             try:
                 from src.repositories import marketplace_plugins_repo
 

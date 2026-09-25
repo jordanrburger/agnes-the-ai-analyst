@@ -17,10 +17,10 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # real_llm marker (Task E.3)
@@ -71,6 +71,21 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 # ---------------------------------------------------------------------------
 
 _COMPOSE_FILE = Path(__file__).parent / "docker-compose.e2e.yml"
+# Postgres app-state + mock MCP overlay (tests/e2e/test_autonomous_agent_flow.py).
+# Layered on the base file when AGNES_E2E_PG=1; the PG-only features that
+# suite exercises cannot run on the default DuckDB stack.
+_PG_COMPOSE_FILE = Path(__file__).parent / "docker-compose.e2e.pg.yml"
+
+
+def compose_file_args() -> list[str]:
+    """``-f`` arguments for the stack this session runs: the base file, plus
+    the Postgres overlay under ``AGNES_E2E_PG=1``."""
+    args = ["-f", str(_COMPOSE_FILE)]
+    if os.environ.get("AGNES_E2E_PG"):
+        args += ["-f", str(_PG_COMPOSE_FILE)]
+    return args
+
+
 # Host port is overridable (AGNES_E2E_PORT) so the suite can run when the
 # default 8000 is already taken by another local container. The compose file
 # maps ${AGNES_E2E_PORT:-8000}:8000; the in-container app + healthcheck always
@@ -97,6 +112,25 @@ def _docker_available() -> bool:
     return result.returncode == 0
 
 
+def _remove_stack_sandboxes() -> None:
+    """Force-remove the chat-sandbox containers this stack's sidecar spawned
+    (they sit on the stack's own ``agnes-e2e-internal`` network, so sandboxes
+    of any other stack on the host are left alone). Best-effort."""
+    try:
+        listed = subprocess.run(
+            ["docker", "ps", "-aq", "--filter", "network=agnes-e2e-internal"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        ids = listed.stdout.split()
+        if ids:
+            subprocess.run(["docker", "rm", "-f", *ids], check=False, capture_output=True, timeout=120)
+    except (subprocess.SubprocessError, OSError):
+        pass
+
+
 def _wait_for_health(base_url: str, timeout: float) -> None:
     deadline = time.monotonic() + timeout
     last_err: Exception | None = None
@@ -112,7 +146,7 @@ def _wait_for_health(base_url: str, timeout: float) -> None:
 
 
 @pytest.fixture(scope="session")
-def e2e_agnes() -> str:
+def e2e_agnes() -> Iterator[str]:
     """Bring up docker-compose.e2e.yml, yield the base URL, tear down.
 
     Skips unless `AGNES_E2E=1`. Requires docker compose v2 + an
@@ -133,7 +167,7 @@ def e2e_agnes() -> str:
             "(use AGNES_E2E_FAKE_AGENT=1 to flip the runner into echo mode)"
         )
 
-    compose_args = ["docker", "compose", "-f", str(_COMPOSE_FILE)]
+    compose_args = ["docker", "compose", *compose_file_args()]
 
     # `up -d --build`: detached so we can poll healthz; --build forces a
     # rebuild when source changes between runs (the image layer caches
@@ -144,11 +178,17 @@ def e2e_agnes() -> str:
         yield _BASE_URL
     finally:
         # `down -v` clears the `agnes_data` named volume so the next
-        # session starts from a clean DuckDB.
-        subprocess.run(
-            [*compose_args, "down", "-v"],
-            check=False,
-        )
+        # session starts from a clean DuckDB. AGNES_E2E_KEEP_STACK=1 leaves
+        # the stack up for post-mortem (`docker compose … logs agnes`).
+        if not os.environ.get("AGNES_E2E_KEEP_STACK"):
+            # Sandboxes are spawned by the sidecar, not compose, so `down`
+            # leaves them (paused) on the sandbox network and then cannot
+            # remove it.
+            _remove_stack_sandboxes()
+            subprocess.run(
+                [*compose_args, "down", "-v"],
+                check=False,
+            )
 
 
 # Back-compat alias — F.* tests reference docker_e2e_agnes; keep the

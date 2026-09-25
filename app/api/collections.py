@@ -55,6 +55,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from app.api.artifacts_models import ArtifactOut
 from app.auth.access import (
     accessible_collection_ids,
     can_access_collection,
@@ -2921,6 +2922,94 @@ async def raw_file(
             "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
         },
     )
+
+
+_PUBLISHABLE_EXTS = ("html", "htm", "md", "markdown")
+
+
+class PublishFileBody(BaseModel):
+    title: str | None = None
+    visibility: str | None = None
+    design_system: str | None = None
+
+
+@router.post(
+    "/{collection_id}/files/{file_id}/publish",
+    status_code=201,
+    response_model=ArtifactOut,
+    response_model_exclude_unset=True,
+)
+def publish_collection_file(
+    collection_id: str,
+    file_id: str,
+    body: PublishFileBody,
+    user=Depends(get_current_user),
+) -> dict:
+    """Publish a Library file as an Artifact -- the file detail page's
+    "Publish" action (spec section 13, 19) for ``.html``/``.md`` files.
+
+    Reuses the SAME read gate and blob resolution as ``preview_file`` /
+    ``raw_file`` above: this is a third consumer of a collection file's
+    bytes, not a new access path.
+
+    A plain ``def``: it awaits nothing, and the artifact publish does
+    blocking database and object-store I/O, so FastAPI must run it in the
+    thread pool, never on the event loop (review #9 / round 2, R6).
+    """
+    from app.api.artifacts import _service, _translate
+    from app.artifacts.access import human_id
+    from app.instance_config import artifacts_config, artifacts_limits
+    from src.artifacts.errors import ArtifactError
+
+    row = _readable_file_or_404(collection_id, file_id, user)
+    if not _document_text_visible(user, collection_id):
+        # Same 404 shape a non-readable file gets elsewhere in this module.
+        raise HTTPException(status_code=404, detail="file_not_found")
+    ext = (row.get("file_type") or "").lower()
+    if ext not in _PUBLISHABLE_EXTS:
+        raise HTTPException(
+            status_code=415,
+            detail=f"'.{ext or 'unknown'}' cannot be published -- only .html/.htm/.md/.markdown.",
+        )
+    path = _blob_path_or_404(row)
+    max_bytes = artifacts_limits()["max_html_bytes"]
+    if path.stat().st_size > max_bytes:
+        raise HTTPException(
+            status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+        )
+    text = path.read_bytes().decode("utf-8", errors="replace")
+    content = {"html": text} if ext in ("html", "htm") else {"markdown": text}
+
+    if not (isinstance(user, dict) and user.get("id")):
+        raise HTTPException(status_code=403, detail="Publishing requires a personal user account.")
+
+    cfg = artifacts_config()
+    svc = _service()
+    try:
+        pub = svc.create(
+            actor={"id": user["id"]},
+            title=body.title or row.get("filename"),
+            content=content,
+            visibility=body.visibility or cfg["default_visibility"],
+            instance_audience="shared",
+            reader_menu=cfg["reader_menu_default"],
+            password=None,
+            design_system_ref=body.design_system,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id({"id": user["id"]}),
+        action="artifact.create",
+        resource=pub["id"],
+        params={
+            "source": "collection_file",
+            "collection_id": collection_id,
+            "file_id": file_id,
+            "visibility": pub["visibility"],
+        },
+    )
+    return pub
 
 
 def _safe_download_name(row: dict) -> str:
