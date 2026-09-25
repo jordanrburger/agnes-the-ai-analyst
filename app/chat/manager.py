@@ -28,7 +28,12 @@ from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
-from app.chat.message_parts import build_message_parts, parts_to_tool_calls, parts_to_tool_results
+from app.chat.message_parts import (
+    build_message_parts,
+    extend_tool_history,
+    parts_to_tool_calls,
+    parts_to_tool_results,
+)
 from app.chat.persistence import ChatRepository
 from app.chat.profiles import get_profile
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
@@ -4361,10 +4366,30 @@ class ChatManager:
                 # citation judged on `tool_calls` alone could never verify.
                 # They ride the verdict, not the row — `parts` already
                 # persists them once.
+                #
+                # Nor is this turn's own activity the whole record: a
+                # follow-up answered from context the model already holds,
+                # with no new tool call, must still see what an EARLIER turn
+                # in this same chat ran — otherwise a document read and
+                # verified two messages ago reads as unverified the moment
+                # the model stops re-fetching it (TEAG-216). None of it is
+                # THIS message — `append_message` below has not run yet.
+                #
+                # `list_recent_messages`, NOT `list_messages`: past 500
+                # messages the latter's oldest-first `LIMIT` returns the
+                # OLDEST 500, nowhere near this turn, so a long chat would
+                # fold in ancient history and miss every turn that actually
+                # precedes this one (Devin Review on this PR). Reversed back
+                # to chronological order for the fold, which only cares
+                # about presence, not position.
+                prior_tool_calls: list[Any] = []
+                prior_tool_results: list[Any] = []
+                for earlier_message in reversed(self._repo.list_recent_messages(live.chat_id)):
+                    extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
                 frame["sources"] = sources_verdict(
                     frame.get("content", "") or "",
-                    frame.get("tool_calls"),
-                    parts_to_tool_results(frame.get("parts")),
+                    prior_tool_calls + (frame.get("tool_calls") or []),
+                    prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
                 ).to_dict()
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real
