@@ -998,7 +998,7 @@ public final class ChatModel: ObservableObject {
     // The spec calls a non-standard history role "rendered as inspectable
     // entries" — carrying the original message payload onto the item is what
     // makes that literally true, now that `TranscriptItem.raw` is a
-    // `JSONValue?` a view can format lazily (finding 4) instead of a
+    // `JSONValue?` a view can format lazily instead of a
     // pre-formatted string this method would have had to build eagerly.
     var raw: JSONValue?
     switch message.role {
