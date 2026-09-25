@@ -7999,9 +7999,10 @@ def register_table(
         # the underlying config (typically a missing
         # `data_source.bigquery.project` in the overlay or auth that lacks
         # bigquery.metadata.get on the dataset). The row stays in the
-        # registry; a re-run after fixing the config picks up the existing
-        # row and creates the view on the next register/update or
-        # scheduler tick.
+        # registry; after fixing the config, `POST /api/admin/registry/rebuild`
+        # (or the next register, an update that changes an extract field —
+        # `_BQ_EXTRACT_FIELDS` — or a scheduler tick) picks up the existing
+        # row and creates the view. A metadata-only re-save does not.
         return JSONResponse(
             status_code=500,
             content={
