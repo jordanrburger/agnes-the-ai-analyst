@@ -306,6 +306,10 @@ public enum ChatRecord: Equatable, Sendable {
   case malformedLine(String)
   /// Local, not on the wire: the OS reported the child's exit status.
   case processExited(Int32)
+  /// Local, not on the wire: the runner refused the child's stdout
+  /// (`ChatStdoutLimits`) and is shutting the child down. Nothing the child
+  /// wrote after this point is delivered; `processExited` still follows.
+  case transportFailed(ChatTransportError)
 }
 
 // MARK: - Decoder

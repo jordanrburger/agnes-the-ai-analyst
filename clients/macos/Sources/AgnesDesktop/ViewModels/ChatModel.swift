@@ -111,6 +111,10 @@ public final class ChatModel: ObservableObject {
   /// request — see `transition(_:)`.
   private var transitionTask: Task<Void, Never>?
   private var watchdog: Task<Void, Never>?
+  /// Why the runner failed the current connection (`.transportFailed`), kept
+  /// until the `.processExited` that follows so that record's disconnection
+  /// notice names the real cause instead of just an exit status.
+  private var transportFailureSummary: String?
   private var sendTexts: [String: String] = [:]
 
   private enum Transition: Equatable {
@@ -386,6 +390,7 @@ public final class ChatModel: ObservableObject {
     // fresh request from getting this far.
     guard !isShuttingDown, !isTerminating else { return }
     connectionGeneration += 1
+    transportFailureSummary = nil
     directoryEpoch += 1
     let generation = connectionGeneration
     connectionError = nil
@@ -709,14 +714,26 @@ public final class ChatModel: ObservableObject {
       appendActivity("Malformed record discarded", raw: .string(text), key: key)
       armMalformedWatchdog(key: key)
 
+    case .transportFailed(let error):
+      // The runner is already shutting the child down; `.processExited`
+      // follows. Reconcile now so a running turn is marked uncertain at
+      // once rather than after the (bounded) shutdown escalation.
+      appendActivity("Connection failed: \(error.message)", raw: nil, key: key)
+      transportFailureSummary = error.message
+      reconcileDisconnection(summary: error.message, sawCLIExit: false, key: key)
+
     case .processExited(let status):
       // `apply` is synchronous, so the capture has to be a spawned `Task` —
       // but the controller reference must be hoisted out *before* `apply`
       // returns and `controller` is set to `nil`, or there is nothing left
       // for that `Task` to read from.
       let priorController = controller
+      let summary =
+        transportFailureSummary.map { "\($0) The CLI process exited with status \(status)." }
+        ?? "The CLI process exited with status \(status)."
+      transportFailureSummary = nil
       reconcileDisconnection(
-        summary: "The CLI process exited with status \(status).",
+        summary: summary,
         sawCLIExit: false,
         key: key)
       controller = nil

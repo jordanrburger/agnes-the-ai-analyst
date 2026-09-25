@@ -79,6 +79,30 @@ public enum ChatCommandError: Error, Equatable, Sendable {
   case writeFailed(String)
 }
 
+/// Why the runner gave up on a live connection's stdout. Raised locally, never
+/// on the wire; bounds are `ChatStdoutLimits`.
+public enum ChatTransportError: Error, Equatable, Sendable {
+  /// One stdout line (terminated or not) grew past `maxFrameBytes`.
+  case frameTooLarge(bytes: Int, limit: Int)
+  /// Stdout read but not yet consumed grew past `maxBacklogBytes`.
+  case backlogExceeded(bytes: Int, limit: Int)
+
+  public var message: String {
+    switch self {
+    case .frameTooLarge(let bytes, let limit):
+      "The Agnes CLI sent a record larger than this app accepts "
+        + "(\(Self.format(bytes)) or more, limit \(Self.format(limit))). The connection was closed."
+    case .backlogExceeded(let bytes, let limit):
+      "The Agnes CLI sent output faster than this app could process it "
+        + "(\(Self.format(bytes)) queued, limit \(Self.format(limit))). The connection was closed."
+    }
+  }
+
+  private static func format(_ bytes: Int) -> String {
+    ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .binary)
+  }
+}
+
 public enum ChatStartupError: Error, Equatable, Sendable {
   case launchFailed(String)
 }
