@@ -692,6 +692,52 @@ def test_validate_refuses_a_value_inside_a_structure_that_never_ended_even_after
     assert "not valid JSON" in err
 
 
+@pytest.mark.parametrize(
+    "tail",
+    ["[nul", "[tru", "[fals", "[-", "[1.", "[1e", "[1e+", '{"a": nul', '{"a": "abc\\u12', '["a\\'],
+)
+def test_validate_refuses_an_answer_cut_off_inside_a_token_even_after_a_quoted_example(tail):
+    """The scanner reports a value cut off inside a literal, a number or an escape where
+    the token starts, not at the end of the text, so the end of the text is not enough to
+    tell it was cut off."""
+    answer = 'Example:\n```json\n{"name": "Old", "age": 1}\n```\nReport.\n\n' + tail
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "never finished" in err
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # Devin's example: the opener is far behind the child, with nothing but whitespace between
+        'Result: {"items": [\n' + " " * 1100 + '\n{"name": "Ada", "age": 30}',
+        # ...and with a lot of valid filler between
+        "Result: [\n" + "1,\n" * 800 + '{"name": "Ada", "age": 30}',
+        # the structure is malformed before it reaches the child
+        'Result: {"items": [ x,\n{"name": "Ada", "age": 30}',
+        'Result: {"items": [ "a" "b",\n{"name": "Ada", "age": 30}',
+    ],
+)
+def test_validate_refuses_a_child_of_a_structure_that_opened_mid_line_however_far_back(answer):
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_is_not_thrown_by_a_stray_bracket_far_above_the_outcome():
+    answer = "[see the notes\n" + "a line of prose\n" * 200 + '\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_takes_the_outcome_after_a_complete_value_that_opened_mid_line():
+    answer = 'Result: {"a": 1}\n\nOutcome:\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
 # ---------------------------------------------------------------------------
 # API wiring: POST /api/v1/agents/{slug}/responses
 # ---------------------------------------------------------------------------

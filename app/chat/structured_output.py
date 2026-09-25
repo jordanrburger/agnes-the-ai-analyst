@@ -126,14 +126,23 @@ _MAX_TRAILING_JSON_ATTEMPTS = 2_000
 
 _WHITESPACE_RE = re.compile(r"\s*")
 
+#: What can be left of a JSON token when the text stops in the middle of it: a literal
+#: (``nul``), the sign of a number, the ``.`` or ``e`` after its digits. The scanner reports
+#: the failure where the token starts, not at the end of the text, so a value cut off inside
+#: one is recognised by what follows the failure being only this.
+_CUT_OFF_TOKEN_RE = re.compile(r"n(?:ul?)?|t(?:r(?:ue?)?)?|f(?:a(?:l(?:se?)?)?)?|-|\.|[eE][+-]?")
+
+#: The same for a ``\u`` escape, which the scanner reports at the ``u`` with a message of its own.
+_CUT_OFF_ESCAPE_RE = re.compile(r"u[0-9a-fA-F]{0,3}")
+
 #: What :func:`_inside_open_structure` counts: a bracket, or a whole JSON string (which is
 #: on one line, so a stray quote in prose cannot swallow the rest of the text) so that a
 #: bracket inside one is not a bracket.
 _BRACKET_OR_STRING_RE = re.compile(r'"(?:[^"\\\n]|\\.)*"|[\[\]{}]')
 
-#: How far back :func:`_inside_open_structure` looks, and how many of the unclosed brackets
-#: in that window (the innermost) it tries. Both bound the work per candidate.
-_STRUCTURE_WINDOW = 1024
+#: How many unclosed brackets :class:`_OpenStructures` remembers (the innermost), and how many
+#: of those it judges per candidate. Both bound the work per candidate.
+_OPEN_STRUCTURES_KEPT = 64
 _STRUCTURE_OPENERS = 8
 
 
@@ -181,6 +190,19 @@ def _decode_at(text: str, position: int) -> Tuple[Any, int]:
     return decoder.raw_decode(text, _WHITESPACE_RE.match(text, position).end())
 
 
+def _runs_out(text: str, exc: json.JSONDecodeError) -> bool:
+    """Whether the parse failed because ``text`` ended, not because of what it says: at the
+    end of the text, inside a string, or inside a token or escape that is a prefix of a valid
+    one."""
+    rest = text[exc.pos :]
+    return (
+        exc.pos >= len(text)
+        or exc.msg.startswith("Unterminated string")
+        or _CUT_OFF_TOKEN_RE.fullmatch(rest) is not None
+        or (exc.msg.startswith("Invalid \\uXXXX escape") and _CUT_OFF_ESCAPE_RE.fullmatch(rest) is not None)
+    )
+
+
 def _extent(text: str, position: int) -> int:
     """How far the value that starts at ``position`` reaches, for one :func:`_decode_at`
     refused: a constant or number that is not JSON is still a value as far as the syntax
@@ -194,32 +216,66 @@ def _extent(text: str, position: int) -> int:
         return len(text)
 
 
-def _inside_open_structure(text: str, position: int) -> bool:
-    """Whether the value at ``position`` sits inside a structure that has not ended: a
-    bracket opened in the text just before it is still open there, and the text from it to
-    ``position`` is a valid PREFIX of a JSON value (so a stray bracket in prose does not
-    count). An outcome is not inside anything: this is how a cut-off value that opened
-    MID-LINE (``Result: {``), where the scan does not look for openers, is told from an
-    outcome. The innermost few unclosed brackets are tried, because an outer one may be
-    garbage the inner one is not. Only the last kilobyte or so is read, a bracket inside a
-    string does not count, and a closer with nothing to close is ignored."""
-    opened: list[int] = []
-    for token in _BRACKET_OR_STRING_RE.finditer(text, max(0, position - _STRUCTURE_WINDOW), position):
-        char = token.group()
-        if char in "[{":
-            opened.append(token.start())
-        elif char in "]}" and opened:
-            opened.pop()
-    for opener in reversed(opened[-_STRUCTURE_OPENERS:]):
-        prefix = text[opener:position]
-        try:
-            json.JSONDecoder(parse_constant=_refuse, parse_float=_finite).raw_decode(prefix)
-        except json.JSONDecodeError as exc:
-            if exc.pos >= len(prefix) or exc.msg.startswith("Unterminated string"):
+class _OpenStructures:
+    """The brackets still open at each position of a text, read once, front to back — so a
+    question about a candidate does not look back a fixed distance and miss an opener far
+    behind it (a long value opened mid-line and cut off after a lot of filler).
+
+    :meth:`holds` says whether the value at a position sits inside a structure that has not
+    ended. Each unclosed bracket is judged by ONE forward parse from it, cached: if it
+    completes past the position, the position is inside it; if it runs out of text, the
+    answer was cut off there (:class:`_EndsUnfinished`); if it fails, the position is inside
+    the part that was read, or after a failure that came once the parse was past its first
+    token (a malformed structure; a stray bracket in prose fails at once and does not count).
+    An outcome is not inside anything: this is how a cut-off value that opened MID-LINE
+    (``Result: {``), where the scan looks for no openers, is told from an outcome. A bracket
+    inside a string does not count, and a closer with nothing to close is ignored.
+    """
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._tokens = _BRACKET_OR_STRING_RE.finditer(text)
+        self._next = next(self._tokens, None)
+        self._open: list[int] = []
+        self._verdicts: dict[int, tuple[str, int]] = {}
+        self._budget = 6 * len(text) + 65536  # characters the forward parses may read in all
+
+    def holds(self, position: int) -> bool:
+        while self._next is not None and self._next.start() < position:
+            token = self._next.group()
+            if token in ("[", "{"):
+                self._open.append(self._next.start())
+                del self._open[:-_OPEN_STRUCTURES_KEPT]
+            elif token in ("]", "}") and self._open:
+                self._open.pop()
+            self._next = next(self._tokens, None)
+        for opener in reversed(self._open[-_STRUCTURE_OPENERS:]):
+            kind, where = self._verdict(opener)
+            if kind == "cut_off":
+                raise _EndsUnfinished("the answer ends inside a JSON value that was never finished")
+            if kind == "refused" or (kind == "complete" and where > position):
                 return True
+            if kind == "error" and (where > position or where > opener + 1):
+                return True
+        return False
+
+    def _verdict(self, opener: int) -> tuple[str, int]:
+        if opener in self._verdicts:
+            return self._verdicts[opener]
+        if self._budget <= 0:
+            raise _EndsUnfinished("the answer holds more unfinished structures than can be read")
+        try:
+            _, end = _decode_at(self._text, opener)
+            verdict = ("complete", end)
+            self._budget -= end - opener
+        except json.JSONDecodeError as exc:
+            verdict = ("cut_off" if _runs_out(self._text, exc) else "error", exc.pos)
+            self._budget -= max(exc.pos - opener, 1)
         except (ValueError, RecursionError):
-            return True
-    return False
+            verdict = ("refused", opener)
+            self._budget -= 1
+        self._verdicts[opener] = verdict
+        return verdict
 
 
 def _in_other_language(blocks: list[_Block], body_starts: list[int], position: int) -> bool:
@@ -256,7 +312,7 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
       is inside what it read and is skipped (for a value refused only for its content, such
       as ``NaN``, where its syntax ends). That keeps the parsing work linear, and it keeps
       a quoted example from hiding the outcome after it;
-    * inside a structure that has not ended (:func:`_inside_open_structure`), which is how a
+    * inside a structure that has not ended (:class:`_OpenStructures`), which is how a
       cut-off value that opened MID-LINE, where this scan does not look for openers, is told
       from an outcome.
 
@@ -271,6 +327,7 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
     starts = [m.end() - 1 for m in _JSON_LINE_START_RE.finditer(text)]
     starts.append(text.rstrip().rfind("\n") + 1)
     body_starts = [block.body_start for block in blocks]
+    structures = _OpenStructures(text)
     covered_until = 0
     last_success_end = 0
     last_broken: Optional[Tuple[int, Optional[Exception]]] = None
@@ -281,14 +338,14 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
         attempts += 1
         if attempts > _MAX_TRAILING_JSON_ATTEMPTS:
             break
-        if _inside_open_structure(text, start):
+        if structures.holds(start):
             last_broken = (start, None)
             continue
         in_other_language = _in_other_language(blocks, body_starts, start)
         try:
             value, end = _decode_at(text, start)
         except json.JSONDecodeError as exc:
-            if exc.pos >= len(text) or exc.msg.startswith("Unterminated string"):
+            if _runs_out(text, exc):
                 raise _EndsUnfinished(f"the answer ends inside a JSON value that was never finished ({exc})") from None
             covered_until = max(covered_until, exc.pos)
             if not in_other_language and (exc.pos > start + 1 or text[exc.pos : exc.pos + 1] in ("'", '"')):
@@ -309,7 +366,11 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
             return value
         last_success_end = end
     if last_broken is not None and last_broken[0] >= last_success_end:
-        why = f"malformed ({last_broken[1]})" if last_broken[1] is not None else "inside a structure that never ended"
+        why = (
+            f"malformed ({last_broken[1]})"
+            if last_broken[1] is not None
+            else "inside a structure that is not well formed"
+        )
         raise _EndsUnfinished(f"the last JSON value in the answer is {why}")
     raise ValueError("no JSON value ends the answer")
 
