@@ -133,6 +133,15 @@ class JobsPgRepository:
         guard is false; the caller lost a race for whatever the guard
         checks, not for the idempotency key, and must not treat this as an
         enqueue failure.
+
+        ``require_sql`` MUST be a fixed, server-authored SQL fragment — a
+        constant string the caller wrote in code, never request/user-
+        supplied text — interpolated directly into the statement text.
+        Only the VALUES in ``require_params`` are safe to take from
+        untrusted input; they are always passed as bind parameters, never
+        interpolated. Same convention (``:name`` placeholders) as the
+        DuckDB sibling's ``require_sql``, so one fragment written against
+        it works unchanged against either backend.
         """
         now = datetime.now(timezone.utc)
         guard_where = f"WHERE ({require_sql})" if require_sql else ""

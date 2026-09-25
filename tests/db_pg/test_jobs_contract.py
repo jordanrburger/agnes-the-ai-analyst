@@ -207,6 +207,39 @@ def test_distinct_idempotency_keys_do_not_collide(repo):
     assert a["id"] != b["id"]
 
 
+def test_enqueue_require_sql_guard_gates_insert_on_both_backends(repo):
+    """``require_sql``/``require_params`` (the fence a stale claim holder
+    uses to check, atomically with its own INSERT, that it still owns
+    whatever it is fencing against — see the agent-trigger dispatch fix)
+    is a ``JobsRepository``/``JobsPgRepository`` contract, not just a PG
+    feature: a guard that is true inserts normally, one that is false
+    inserts nothing and reports ``None``, on EITHER backend. The fragment
+    uses the shared ``:name`` placeholder convention both backends accept
+    (DuckDB's implementation rewrites it to its own positional ``?``
+    style internally) so one fragment works unchanged against both."""
+    inserted = repo.enqueue(
+        "send_email",
+        {},
+        idempotency_key="guard-true-key",
+        require_sql=":flag",
+        require_params={"flag": True},
+    )
+    assert inserted is not None
+    assert inserted["deduped"] is False
+    assert len(repo.list_by_idempotency_prefix("guard-true-key")) == 1
+
+    refused = repo.enqueue(
+        "send_email",
+        {},
+        idempotency_key="guard-false-key",
+        require_sql=":flag",
+        require_params={"flag": False},
+    )
+    assert refused is None
+    # Nothing was inserted for the refused call's idempotency key.
+    assert repo.list_by_idempotency_prefix("guard-false-key") == []
+
+
 def test_list_filters_by_status(repo):
     repo.enqueue("a", {})
     repo.enqueue("b", {})
