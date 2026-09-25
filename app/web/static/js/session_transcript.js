@@ -515,7 +515,7 @@
       chip(fmtTokens(turn.usage.input) + ' in / ' + fmtTokens(turn.usage.output) + ' out', null,
         'cache read ' + fmtTokens(turn.usage.cache_read) + ' · cache write ' + fmtTokens(turn.usage.cache_creation));
     }
-    var cost = costByKey[turn.key];
+    var cost = costByKey.get(turn.key);
     if (cost != null) chip(M.fmtUsd(cost), 'cost', 'Priced server-side from the model price table');
     if (turn.wallMs > 0) chip(M.fmtMs(turn.wallMs), null, 'Wall time from first to last event');
     if (turn.toolCount) chip(turn.toolCount + (turn.toolCount === 1 ? ' tool' : ' tools'));
@@ -660,8 +660,10 @@
       }
       var events = d.events || [];
       var turns = M.buildTurns(M.buildCards(events));
-      var costByKey = {};
-      (d.turn_costs || []).forEach(function (c) { costByKey[c.turn_key] = c.cost_usd; });
+      // A Map, not a plain object: turn keys are file-derived uuids, and a
+      // uuid like `constructor` would resolve to an inherited property.
+      var costByKey = new Map();
+      (d.turn_costs || []).forEach(function (c) { costByKey.set(c.turn_key, c.cost_usd); });
       turns.forEach(function (t) { eventsRoot.appendChild(renderTurn(t, costByKey)); });
       renderTimeline(turns);
       if (turns.length) controls.hidden = false;

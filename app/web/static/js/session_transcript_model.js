@@ -210,7 +210,11 @@
       prevEnd = Math.max(prevEnd, start + dur);
       return { key: cardKey(c), kind: r.kind, label: r.label, error: isError(c), startMs: start, durMs: dur };
     });
-    return { mode: 'timed', totalMs: wall, rows: rows };
+    // A measured `duration_ms` can outrun the call->result timestamp gap;
+    // grow the axis to the furthest bar so no bar overflows the chart.
+    var total = wall;
+    rows.forEach(function (r) { if (r.startMs + r.durMs > total) total = r.startMs + r.durMs; });
+    return { mode: 'timed', totalMs: total, rows: rows };
   }
 
   function axisTicks(totalMs) {

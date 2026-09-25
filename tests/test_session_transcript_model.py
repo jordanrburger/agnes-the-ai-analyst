@@ -215,3 +215,17 @@ class TestReviewFixesModel:
             n=n,
         )
         assert out == [n - 1, n - 1]
+
+
+class TestWaterfallAxisCoversEveryBar:
+    def test_duration_ms_longer_than_timestamp_gap_extends_the_axis(self):
+        """A tool's measured duration can exceed its call->result timestamp
+        gap; the axis must grow to fit the bar rather than let it overflow."""
+        events = [
+            ev_text("user", "q", "u1", T0),
+            ev_use("t1", T1),
+            ev_res("t1", "2026-09-22T10:00:02.000Z", duration_ms=3000),
+        ]
+        wf = run_model("M.computeWaterfall(M.buildCards(events))", events=events)
+        assert wf["totalMs"] == 4000
+        assert all(r["startMs"] + r["durMs"] <= wf["totalMs"] for r in wf["rows"])

@@ -355,3 +355,19 @@ class TestRenderFailureIsVisible:
         js = Path("app/web/static/js/session_transcript.js").read_text(encoding="utf-8")
         tail = js[js.index(".catch(function (e) {") :]
         assert "eventsRoot.appendChild" in tail.split("});")[0]
+
+
+class TestDevinReviewFindings:
+    def test_markdown_container_keeps_soft_line_breaks(self):
+        """AgnesIssueMarkdown leaves soft breaks as newline characters and
+        relies on its container's pre-wrap, as the issue thread's does."""
+        t = Path("app/web/templates/admin_session_detail.html").read_text(encoding="utf-8")
+        rule = t[t.index(".td-md {") :].split("}")[0]
+        assert "white-space: pre-wrap" in rule
+
+    def test_turn_cost_lookup_is_not_a_plain_object(self):
+        """Turn keys are file-derived uuids; a uuid like `constructor` must not
+        resolve to an inherited property of a plain-object lookup."""
+        js = Path("app/web/static/js/session_transcript.js").read_text(encoding="utf-8")
+        assert "costByKey[" not in js
+        assert "new Map()" in js and "costByKey.get(" in js
