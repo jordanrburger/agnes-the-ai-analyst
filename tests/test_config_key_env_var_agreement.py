@@ -189,11 +189,39 @@ class TestNotFoundHintsStayMirrored:
                 "cannot be set"
             )
 
-    def test_both_name_the_same_tool_and_flag(self):
+    @staticmethod
+    def _named(hint: str) -> set[str]:
+        """Every backtick-quoted token — the tools and flags a hint names.
+
+        Comparing these rather than the prose is what lets the surfaces keep
+        their legitimate phrasing differences ("the `graph_search` tool" vs
+        "`graph_search`") while still catching a hint that starts naming
+        something the other does not.
+        """
+        import re
+
+        return set(re.findall(r"`([^`]+)`", hint))
+
+    def test_both_name_exactly_the_same_tools_and_flags(self):
+        """Set EQUALITY, not token presence.
+
+        The first cut of this test asserted each hint merely *contained*
+        `graph_search` and `graph`, which passes even when the two give
+        conflicting guidance — one hint could gain a second tool, or point at
+        a different flag, and both would still contain the required tokens
+        (review finding on this test itself). What the "change both" comment
+        beside these copies actually promises is that they name the same
+        things, so that is what is asserted.
+        """
         cli_hint, mcp_hint = self._hints()
-        for token in ("graph_search", "graph"):
-            assert token in cli_hint, f"cli hint lost {token!r}"
-            assert token in mcp_hint, f"mcp hint lost {token!r}"
+        cli_named, mcp_named = self._named(cli_hint), self._named(mcp_hint)
+        assert cli_named == mcp_named, (
+            "the two not-found hints name different things — "
+            f"only in cli: {sorted(cli_named - mcp_named)}, "
+            f"only in mcp: {sorted(mcp_named - cli_named)}. They are deliberate "
+            "copies; change both or neither."
+        )
+        assert cli_named, "neither hint names a tool or flag at all — the guard would be vacuous"
 
     def test_both_describe_the_same_subject_vocabulary(self):
         cli_hint, mcp_hint = self._hints()
