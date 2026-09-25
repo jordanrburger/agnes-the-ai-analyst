@@ -257,3 +257,36 @@ def test_several_id_less_facts_from_one_model_stay_distinct():
     assert names == ["Acme Corp", "Beta Industries"]
     # And neither may claim corroboration it never received.
     assert all(n["_agreement"] == ["haiku"] for n in got["nodes"])
+
+
+def test_an_attribute_only_one_model_proposed_is_not_lost():
+    """Devin review: keeping only the first proposer's `attrs` dropped any
+    attribute a LATER model alone supplied -- absent from `attrs` (first
+    wins) and absent from `_attr_conflicts` (nothing to disagree with), so
+    it reached neither the reviewer nor gold. Distinct from a CONTESTED
+    attribute, which stays first-wins and is surfaced as a conflict."""
+    thin = _node("client:acme")
+    thin["attrs"] = {"name": "Acme"}
+    rich = _node("client:acme")
+    rich["attrs"] = {"name": "Acme", "industry": "Manufacturing"}
+
+    # 'gliner25' sorts before 'haiku', so the thin proposal supplies attrs.
+    got = bootstrap({"gliner25": [thin], "haiku": [rich]}, docs=_DOCS)
+
+    acme = next(n for n in got["nodes"] if n["id"] == "client:acme")
+    assert acme["attrs"]["industry"] == "Manufacturing"
+    assert "_attr_conflicts" not in acme, "complementary attrs are not a disagreement"
+
+
+def test_a_contested_attribute_is_still_not_silently_unioned():
+    """The guard on the fix above: where two models give the SAME attribute
+    different values, neither may quietly win -- that is the alphabetical
+    accident the conflict machinery exists to remove."""
+    a = _node("client:acme")
+    a["attrs"] = {"industry": "logistics"}
+    b = _node("client:acme")
+    b["attrs"] = {"industry": "manufacturing"}
+
+    got = bootstrap({"gliner25": [a], "haiku": [b]}, docs=_DOCS)
+    acme = got["nodes"][0]
+    assert acme["_attr_conflicts"]["industry"] == {"gliner25": "logistics", "haiku": "manufacturing"}

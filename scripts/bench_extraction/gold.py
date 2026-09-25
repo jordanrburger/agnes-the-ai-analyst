@@ -161,9 +161,26 @@ def _merge_candidates(per_model: dict[str, list[dict]], key_of: Callable[[dict],
             attrs_by_model.setdefault(k, {})[model_key] = fact.get("attrs") or {}
 
     for k, entry in merged.items():
-        conflicts = _attr_conflicts(attrs_by_model.get(k) or {})
+        per_model_attrs = attrs_by_model.get(k) or {}
+        conflicts = _attr_conflicts(per_model_attrs)
         if conflicts:
             entry["_attr_conflicts"] = conflicts
+        # UNION the attribute NAMES across proposers. Keeping only the first
+        # proposer's `attrs` silently dropped any attribute that just one
+        # model supplied: it is absent from `attrs` (first-wins) and absent
+        # from `_attr_conflicts` (no disagreement -- only one model offered
+        # it), so it reached neither the reviewer nor gold.
+        #
+        # This is NOT the union the docstring above declines. That one is
+        # about a CONTESTED attribute, where two models give the same name
+        # different values and picking either is the alphabetical accident
+        # this code exists to remove -- those stay first-wins and are
+        # surfaced through `_attr_conflicts` for a human to settle. A name
+        # only one model proposed is not contested; there is nothing to
+        # settle and nothing to lose by carrying it.
+        for model_attrs in per_model_attrs.values():
+            for name, value in model_attrs.items():
+                entry.setdefault("attrs", {}).setdefault(name, value)
 
     return sorted(merged.values(), key=lambda f: (review_priority(f), str(f.get("id") or f.get("src"))))
 
