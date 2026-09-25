@@ -41,6 +41,31 @@
   ];
 
   var mount = null, draft = null, groups = null, groupsErr = false;
+  /* Where "← Back" actually goes. This page is reached from three different
+     places (the MCP sources list's "+ Add custom MCP", its own empty state,
+     the source Detail page's "Edit in builder", and Library's "+ Add" menu)
+     and used to hardcode /library regardless — landing an admin editing an
+     existing source back on Library instead of the Detail page they came
+     from. `document.referrer` is the standard signal for "the page that
+     linked here"; computed once at module load since it never changes for
+     the life of this page. Falls back to /library — unknown (no referrer:
+     a bookmark, a typed URL) and cross-origin referrers get the same
+     treatment, and an off-origin referrer is deliberately not eligible as a
+     redirect target regardless. */
+  var backTarget = (function () {
+    var fallback = { href: '/library', label: 'Library' };
+    var ref = document.referrer;
+    if (!ref) return fallback;
+    try {
+      var url = new URL(ref);
+      if (url.origin !== window.location.origin) return fallback;
+      if (url.pathname === window.location.pathname) return fallback;
+      if (url.pathname === '/library') return fallback;
+      return { href: url.pathname + url.search, label: 'Back' };
+    } catch (e) {
+      return fallback;
+    }
+  })();
   var conv = [], convBusy = false, convErr = null, convDraft = '';
   /* STARTERS. This builder used to show the model's follow-up suggestions
      instead — "It needs a bearer token", against a source already half
@@ -1176,7 +1201,7 @@
     window.BuilderShell.keepCfgScroll('mcp-steps', function () {
     mount.innerHTML =
       window.BuilderShell.head({
-        backLabel: 'Library',
+        backLabel: backTarget.label,
         title: editing ? (draft.name || 'MCP source') : (draft.name || 'New MCP source'),
         titleHtml: editing
           ? '<h2 id="mcp-title">' + esc(draft.name || 'MCP source') +
@@ -1265,7 +1290,7 @@
         /* Pre-fills, never sends — same as every other builder. */
         convDraft = BuilderShell.prefillComposer(mount, 'create', t.getAttribute('data-ag-chip'));
       }
-      else if (t.hasAttribute('data-ag-back')) { window.location.href = '/library'; }
+      else if (t.hasAttribute('data-ag-back')) { window.location.href = backTarget.href; }
       else if (panel().handle(t)) { /* the apps panel owns its own targets */ }
       else if (t.id === 'mcp-save') { save(); }
       else if (t.id === 'mcp-done') { done(); }
