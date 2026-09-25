@@ -615,7 +615,7 @@ def test_validate_does_not_skip_a_malformed_json_variant_block_for_an_earlier_ex
     assert "not valid JSON" in err
 
 
-@pytest.mark.parametrize("stray", ["```", "```json", "```   ", "```\n```"])
+@pytest.mark.parametrize("stray", ["```", "```   "])
 def test_validate_ignores_a_stray_fence_line_after_the_outcome(stray):
     answer = f'Outcome:\n```json\n{{"name": "Ada", "age": 30}}\n```\n{stray}'
     ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
@@ -800,6 +800,28 @@ def test_validate_refuses_a_cut_off_outcome_inside_a_block_that_a_stray_fence_sw
     ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
     assert ok is False and parsed is None
     assert "never finished" in err
+
+
+@pytest.mark.parametrize(
+    "last_block",
+    ["```json\n```", "```json\n   \n```", "```json", "```json\n\n", "```\n```", "```jsonc\n```"],
+)
+def test_validate_refuses_an_empty_final_outcome_block_even_after_a_quoted_example(last_block):
+    """An outcome block that was started and holds nothing is still the outcome block: it
+    holds no JSON value, and the example before it is not what the run produced. (Only a
+    stray bare fence line — one that opens a block that never closes — is not a block.)"""
+    answer = 'Previous:\n```json\n{"name": "Old", "age": 1}\n```\nOutcome:\n' + last_block
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_refuses_an_outcome_block_that_was_started_after_a_complete_outcome():
+    """The answer stops where a second json block starts: it was cut off there."""
+    answer = 'Outcome:\n```json\n{"name": "Ada", "age": 30}\n```\n```json'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
 
 
 # ---------------------------------------------------------------------------

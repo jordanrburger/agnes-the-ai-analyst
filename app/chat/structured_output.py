@@ -165,6 +165,7 @@ class _Block(NamedTuple):
     body_end: int  # where the closing fence's line starts; the end of the text if it never closes
     # A fence line tagged json inside the body: a stray, never-closed fence swallowed a real block.
     nested_json: bool = False
+    closed: bool = True  # False for a block that never closes
 
 
 def _fence_blocks(text: str) -> list[_Block]:
@@ -185,7 +186,7 @@ def _fence_blocks(text: str) -> list[_Block]:
         elif _fence_tag(fence).startswith("json"):
             nested_json = True
     if opener is not None:
-        blocks.append(_Block(_fence_tag(opener), opener.end(), len(text), nested_json))
+        blocks.append(_Block(_fence_tag(opener), opener.end(), len(text), nested_json, closed=False))
     return blocks
 
 
@@ -424,10 +425,11 @@ def _fenced_json(text: str, blocks: list[_Block]) -> Any:
     """The JSON value in a fenced block — for the answers :func:`_trailing_json` cannot
     take, chiefly a fenced value with prose after it.
 
-    The LAST block that may hold the outcome (:func:`_is_outcome_tag`) and is not blank
-    is the outcome — a shell snippet the prose quoted is skipped, and so is a stray fence
-    line — and if its body is not exactly one JSON value the answer is invalid: no earlier
-    block is used in its place. (An answer whose only JSON is a quoted block, with nothing
+    The LAST block that may hold the outcome (:func:`_is_outcome_tag`) is the outcome — a
+    shell snippet the prose quoted is skipped, and so is a stray fence line (a bare fence
+    that opens a block that never closes and holds nothing) — and if its body is not exactly
+    one JSON value, an empty one included, the answer is invalid: no earlier block is used in
+    its place. (An answer whose only JSON is a quoted block, with nothing
     after it, does have that block taken; nothing can tell it from an outcome.) Whatever
     follows the closing fence is ignored. For how fences are read, and why a ``` inside a
     string of the value cannot end it, see :func:`_fence_blocks`.
@@ -436,7 +438,10 @@ def _fenced_json(text: str, blocks: list[_Block]) -> Any:
     ``RecursionError``) when there is one and it does not hold a JSON value.
     """
     outcomes = [
-        block for block in blocks if _is_outcome_tag(block.tag) and text[block.body_start : block.body_end].strip()
+        block
+        for block in blocks
+        if _is_outcome_tag(block.tag)
+        and not (not block.tag and not block.closed and not text[block.body_start : block.body_end].strip())
     ]
     if not outcomes:
         raise _NoFencedJson("no fenced block")
