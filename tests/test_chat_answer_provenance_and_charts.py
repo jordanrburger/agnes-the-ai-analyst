@@ -346,7 +346,7 @@ def test_the_section_now_teaches_a_documents_only_worked_example_too():
         r"however you reached it",
         checked,
     ), "the section must say plainly that a file the prose names is a document: claim regardless of how it was found"
-    assert "fact_search" not in section, (
+    assert "graph_search" not in section, (
         "facts is off by default (app/instance_config.py) — naming the specific tool here would "
         "steer every default instance at a tool call that does not exist for it"
     )

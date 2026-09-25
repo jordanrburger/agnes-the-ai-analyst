@@ -262,7 +262,7 @@ class TestNothingIsPersisted:
 
         def snapshot() -> dict:
             return {
-                "collections": client.get("/api/facts/collections", headers=_auth(token)).text,
+                "collections": client.get("/api/graph/collections", headers=_auth(token)).text,
                 "connections": client.get("/api/admin/source-connections", headers=_auth(token)).text,
             }
 

@@ -65,7 +65,7 @@ class CorpusFileSourcesPgRepository:
         Read-only display helper for the source card's "Last run" drawer
         (TCRD-240/241 live-use feedback: a bare sha16 "told nobody
         anything") — mirrors the arbitrary ``LIMIT 1`` semantics the ingest
-        write path itself already resolves through (``facts_pg.py``'s
+        write path itself already resolves through (``graph_pg.py``'s
         ``_resolve_doc``): a ``source_doc_id`` is not schema-guaranteed
         unique across collections, only ``(corpus_id, source_stable_id)``
         is, so a doc_id that somehow landed in two collections resolves to
@@ -126,7 +126,7 @@ class CorpusFileSourcesPgRepository:
         """Every ``corpus_file_id`` anchored to ``(corpus_id, source_doc_id)``
         — more than one row can legally match (TCRD-241: a byte-identical
         copy shares its sha-derived doc_id with every other copy). Mirrors
-        the scope of ``FactsPgRepository.ingest_batch``'s own internal
+        the scope of ``GraphPgRepository.ingest_batch``'s own internal
         ``_copies_for`` (that closure resolves the ingest-time WRITE
         winner; this is the public, read-only "who are the copies"
         equivalent for a caller outside the ingest path — e.g. the facts

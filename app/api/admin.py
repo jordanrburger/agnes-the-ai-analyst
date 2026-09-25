@@ -1848,7 +1848,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "features": "live",  # matches its switch
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
-    "facts": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
+    "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
@@ -1959,6 +1959,52 @@ def _flag_default_path(config_keys: tuple[str, ...], fallback: bool) -> bool:
         if s.config_keys == config_keys:
             return bool(s.default)
     return fallback
+
+
+def _renamed_knob_default(config_keys: tuple[str, ...], fallback: Any) -> Any:
+    """The value a RENAMED knob currently resolves to, for the editor's
+    "unset" display.
+
+    The panel renders the writable overlay where a value exists and this
+    declared default where it does not, and SAVING a section materializes
+    what it rendered. For a knob whose config key was renamed, those two
+    facts combine badly: an instance upgraded with `facts.enabled: true` in
+    `instance.yaml` and no `graph.enabled` runs with the graph ON (the
+    runtime falls back through `get_value_with_legacy`), while the editor
+    shows the registry default — off. Saving the section for any unrelated
+    reason then writes `graph.enabled: false` into the overlay, which now
+    OUTRANKS the legacy key, and the graph silently goes dark. The same
+    shape on `visibility_mode` would silently widen visibility from
+    `all_evidence` to `any_evidence`, which is worse: a vocabulary rename
+    must not be able to change who sees what.
+
+    So for these knobs the displayed default is the value the runtime would
+    resolve right now — env var and YAML, each under both the current and the
+    retired spelling — so saving re-materializes what was already in effect
+    instead of overwriting it. Falls back to the registry default when
+    nothing is set anywhere.
+
+    Retire this with `LEGACY_CONFIG_KEYS` itself.
+    """
+    from app.instance_config import LEGACY_CONFIG_KEYS
+    from app.switches import SWITCHES, switch_value
+
+    if tuple(config_keys) in LEGACY_CONFIG_KEYS:
+        # Resolve through `switch_value`, NOT `get_value_with_legacy`. The
+        # latter reads YAML only, while the runtime checks the env var first
+        # — under both spellings — so an instance enabled solely by
+        # `AGNES_FACTS_ENABLED=1` rendered "off" here and a routine section
+        # save wrote `graph.enabled: false` into the overlay. The env var
+        # masks that until someone removes it, at which point the graph goes
+        # dark with no operator having chosen to turn it off (review
+        # finding). `switch_value` is the one place the whole precedence
+        # lives — env (current, then retired), YAML (current, then retired),
+        # then the registry default — so deferring to it cannot drift from
+        # what the runtime does.
+        switch = next((sw for sw in SWITCHES if tuple(sw.config_keys) == tuple(config_keys)), None)
+        if switch is not None:
+            return switch_value(switch.name)
+    return _switch_default_path(config_keys, fallback)
 
 
 def _session_analysis_default(key: str) -> int:
@@ -2338,18 +2384,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
-    "facts": {
+    "graph": {
         "enabled": {
             "kind": "bool",
-            "default": _flag_default("facts", "enabled", False),
+            "default": bool(_renamed_knob_default(("graph", "enabled"), False)),
             "hint": (
-                "Fact graph over Collections — typed subjects (facts/edges) extracted "
+                "Node graph over Collections — typed subjects (facts/edges) extracted "
                 "from Collections documents, each claim carrying its evidencing "
-                "document, verbatim quote and date. Gates the whole /api/facts* router "
+                "document, verbatim quote and date. Gates the whole /api/graph* router "
                 "(404 when off). Postgres-only (A3 ratchet) — a DuckDB-backed instance "
                 "answers a typed 501 regardless of this flag. Covers both the read "
                 "surface (search/neighbors/claims — any authenticated caller, over "
-                "REST, `agnes facts` and the MCP foundation tools) and the write "
+                "REST, `agnes graph` and the MCP foundation tools) and the write "
                 "surface (ingest + corrections, scheduler-token-or-admin, REST only "
                 "by design). New feature — off by default."
             ),
@@ -2357,9 +2403,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "visibility_mode": {
             "kind": "select",
             "options": ["any_evidence", "all_evidence"],
-            "default": _switch_default_path(("facts", "visibility_mode"), "any_evidence"),
+            "default": _renamed_knob_default(("graph", "visibility_mode"), "any_evidence"),
             "hint": (
-                "Fact-graph subject existence rule. any_evidence (default): a subject "
+                "Node-graph subject existence rule. any_evidence (default): a subject "
                 "is visible if at least one of its claims is in a readable collection. "
                 "all_evidence: visible only if ALL of its claims are readable — hides "
                 "strictly more within one grant snapshot. Facts and edges use the same "
@@ -2548,7 +2594,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "that spends model tokens per document — a live 187-document pass "
                         "measured $0.0542/document on the default Haiku-class model, roughly "
                         "3x on Sonnet; re-measure rather than trust either figure blindly. Needs "
-                        "facts.enabled too: with the fact-graph surface off the pass is skipped "
+                        "graph.enabled too: with the fact-graph surface off the pass is skipped "
                         "rather than writing claims no endpoint would serve. Spreadsheets and "
                         "CSVs are never sent to the model, and a re-run re-extracts only "
                         "documents whose content, model, or effective prompt changed."
@@ -4600,6 +4646,20 @@ def _known_fields_resolved() -> dict:
     # chat-section save would silently lower the cap. Same failure mode as the
     # preset-coupled leaves above, so the same fix — render what is in force.
     fields["chat"]["concurrency_per_user"]["default"] = _chat_concurrency_in_force()
+    # The two knobs the 2026-09-22 vocabulary alignment renamed resolve
+    # LIVE through the legacy fallback (`graph.*`, then the retired
+    # `facts.*`), but `_KNOWN_FIELDS` is built once at import — so the
+    # registry froze whatever the legacy key held at boot. An operator who
+    # changed `facts.enabled` or `facts.visibility_mode` afterwards reached
+    # the runtime but not this panel, and `collectSection` posts every
+    # rendered leaf, so a routine graph-section save persisted the stale
+    # boot-time value under the preferred key and outranked the live one.
+    # Exactly the failure mode the preset-coupled leaves above describe, so
+    # the same fix: resolve at request time. Retire with LEGACY_CONFIG_KEYS.
+    fields["graph"]["enabled"]["default"] = bool(_renamed_knob_default(("graph", "enabled"), False))
+    fields["graph"]["visibility_mode"]["default"] = _renamed_knob_default(
+        ("graph", "visibility_mode"), "any_evidence"
+    )
     # Same rule for the navigation chrome, which now has a layer BELOW the
     # overlay: an operator brand's `shell`. Under a `topnav` brand and no
     # explicit choice the runtime serves topbar while the registry's static
@@ -4666,11 +4726,36 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
     """
     from app.instance_config import (
         FEATURE_FLAGS,
+        LEGACY_CONFIG_KEYS,
+        LEGACY_ENV_VARS,
         PRESET_COUPLED_FLAGS,
-        feature_enabled,
+        feature_enabled_with_legacy,
         get_value,
         preset_flag_default,
     )
+
+    def _flag_source(flag: Any) -> str:
+        """Where a flag's effective value actually came from.
+
+        Legacy-aware on BOTH halves, because the runtime is: a knob renamed by
+        the 2026-09-22 vocabulary alignment is still honoured under its retired
+        spelling for one release, and a probe that checks only the current one
+        reports "default" for an instance that has the flag explicitly set.
+        That makes this panel say the opposite of what the instance is doing —
+        the one thing an operator consults it to rule out. The retired spelling
+        is still `env`/`config`; it is the same operator decision, written
+        differently.
+        """
+        if os.environ.get(flag.env_var) is not None:
+            return "env"
+        if flag.env_var in LEGACY_ENV_VARS and os.environ.get(LEGACY_ENV_VARS[flag.env_var]) is not None:
+            return "env"
+        if get_value(*flag.config_keys, default=_UNSET) is not _UNSET:
+            return "config"
+        legacy_keys = LEGACY_CONFIG_KEYS.get(tuple(flag.config_keys))
+        if legacy_keys and get_value(*legacy_keys, default=_UNSET) is not _UNSET:
+            return "config"
+        return ""
 
     out: list[dict[str, Any]] = []
     for flag in FEATURE_FLAGS:
@@ -4697,11 +4782,7 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                 from app.switches import switch_value
 
                 value = str(switch_value(flag.name))
-                if os.environ.get(flag.env_var) is not None:
-                    source = "env"
-                else:
-                    probe = get_value(*flag.config_keys, default=_UNSET)
-                    source = "default" if probe is _UNSET else "config"
+                source = _flag_source(flag) or "default"
             out.append(
                 {
                     "name": flag.name,
@@ -4725,14 +4806,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
             # reports "off/default" while the running instance has the flag
             # on via ``experience: redesign``.
             default_val = preset_flag_default(flag.name) if flag.name in PRESET_COUPLED_FLAGS else flag.default
-            effective = feature_enabled(*flag.config_keys, env_var=flag.env_var, default=default_val)
-            if os.environ.get(flag.env_var) is not None:
-                source = "env"
-            else:
-                probe = get_value(*flag.config_keys, default=_UNSET)
-                if probe is not _UNSET:
-                    source = "config"
-                elif flag.name in PRESET_COUPLED_FLAGS and default_val != flag.default:
+            effective = feature_enabled_with_legacy(*flag.config_keys, env_var=flag.env_var, default=default_val)
+            source = _flag_source(flag)
+            if not source:
+                if flag.name in PRESET_COUPLED_FLAGS and default_val != flag.default:
                     source = "preset"
                 else:
                     source = "default"

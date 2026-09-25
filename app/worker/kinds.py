@@ -196,7 +196,7 @@ distribution mirror, and the api-role write conversions) map onto:
   ``connectors.sharepoint.facts_extraction.run_standalone_facts_extraction``
   — same posture as every other kind here: this handler owns only the
   ``sharepoint.enabled`` gate, the two facts-specific switches
-  (``extraction.facts.enabled`` / ``facts.enabled``) are that function's own
+  (``extraction.facts.enabled`` / ``graph.enabled``) are that function's own
   job. Registered UNCONDITIONALLY, same no-op posture as
   ``sharepoint-acl-sync`` above.
 
@@ -1896,7 +1896,7 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
     per-document state all live in
     ``connectors.sharepoint.facts_extraction.run_standalone_facts_extraction``
     — which ALSO enforces the stage's own two cost/surface gates
-    (``extraction.facts.enabled`` / ``facts.enabled``), loudly, via
+    (``extraction.facts.enabled`` / ``graph.enabled``), loudly, via
     ``FactsExtractionDisabled``, rather than this handler duplicating that
     check. This handler owns exactly one thing that function does not: the
     ``sharepoint.enabled`` gate, same posture as ``corpus-extraction``.

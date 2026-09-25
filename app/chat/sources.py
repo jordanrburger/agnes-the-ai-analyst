@@ -477,7 +477,7 @@ def _document_needles(ref: str) -> list[str]:
     """Every spelling of ``ref`` we accept as naming the same document.
 
     A document is cited by whatever the agent saw it called, and the tools do
-    not agree with each other on that: `fact_claims` names the file, a
+    not agree with each other on that: `graph_claims` names the file, a
     collections listing carries a path in front of it, a distillate may drop
     the extension, and the model may append a description of its own. So a
     directory prefix, a trailing extension and a description tail are peeled
@@ -520,7 +520,7 @@ def verify(
     name off the back of one listing call.
 
     A `document:` names an OUTPUT. No document tool takes a filename argument
-    (`fact_search` takes a query, `fact_claims` a subject id, a collections
+    (`graph_search` takes a query, `graph_claims` a subject id, a collections
     listing nothing at all), so the file is named for the first time in the
     tool's own result. Checked against arguments alone — which is what
     shipped — a document cited by filename could not verify on any turn, at

@@ -1,7 +1,7 @@
 """`esc()` in admin_extraction.js must be safe in ATTRIBUTE position, not just text.
 
 Node-executed against the SHIPPED function (no copy), the pattern
-tests/test_chat_facts_rendering_ui.py established — which is why `esc()` is
+tests/test_chat_graph_rendering_ui.py established — which is why `esc()` is
 written as a pure regex rather than the `textContent` -> `innerHTML` round-trip
 it used to be: that form needs a DOM this repo has no jsdom for, and it escapes
 `&`, `<` and `>` only.

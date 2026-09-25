@@ -1590,14 +1590,19 @@ collections:
   search_max_chunks: 25000
 
 
-# --- Fact graph over Collections (optional) ---
-# `facts.enabled` / `facts.visibility_mode` are switches — set them via the
-# settings panel or AGNES_FACTS_ENABLED / AGNES_FACTS_VISIBILITY_MODE (see
+# --- Node graph over Collections (optional) ---
+# `graph.enabled` / `graph.visibility_mode` are switches — set them via the
+# settings panel or AGNES_GRAPH_ENABLED / AGNES_GRAPH_VISIBILITY_MODE (see
 # docs/feature-flags.md), not here. `single_valued_edges` below is plain
 # instance data (a list, not a bool/select toggle), read directly via
-# get_value — see docs/api-reference.md's `/api/facts` section.
-facts:
-  # Edge types where a src fact should carry exactly ONE live dst (spec
+# get_value — see docs/api-reference.md's `/api/graph` section.
+#
+# The retired `facts:` spelling of this whole section is still read for one
+# release (app/instance_config.py::LEGACY_CONFIG_KEYS) so an upgrade does not
+# need a config edit on the same day — but write new config here, under
+# `graph:`.
+graph:
+  # Edge types where a src node should carry exactly ONE live dst (spec
   # §7.3 of docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md).
   # A second distinct dst becomes a `single_valued_conflict` review item on
   # the collection detail page instead of silently picking one.
@@ -1641,7 +1646,7 @@ sharepoint:
 
 # --- Document extraction worker lane (optional, gated by sharepoint.enabled above) ---
 # Runs document extraction (crawl -> convert -> anonymize -> extract ->
-# ingest against POST /api/facts/ingest) as its OWN worker lane, driven by
+# ingest against POST /api/graph/ingest) as its OWN worker lane, driven by
 # the `corpus-extraction` job kind (app/worker/kinds.py) — its own process
 # when run via the `extraction-worker` compose service / the Dockerfile's
 # `worker` build target, so a corpus re-extraction never competes with, or
@@ -1883,7 +1888,7 @@ extraction:
     # converted markdown tables carry facts too) — see `max_doc_chars` /
     # `max_prompt_tokens` below for how a dense/tabular or oversized one is
     # bounded.
-    # Needs `facts.enabled` (the fact-graph surface) as well — with that
+    # Needs `graph.enabled` (the fact-graph surface) as well — with that
     # off, the pass is skipped rather than writing claims nothing can read.
     # AGNES_EXTRACTION_FACTS_ENABLED overrides this at the environment level.
     enabled: false
