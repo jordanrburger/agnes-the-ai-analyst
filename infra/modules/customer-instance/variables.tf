@@ -887,6 +887,12 @@ variable "config_endpoint_locks" {
     `auth.keboola.oauth_host`, `data_source.keboola.stack_url`,
     `data_source.databricks.host`, `support.intake_url`. Anything else is
     dropped by the app with a warning naming the path.
+
+    A lock that cannot be applied FAILS OPEN: an entry that is malformed,
+    names a path outside that list, or gives one path two different values
+    is dropped with only a warning in the app log, and that field stays
+    admin-editable in /admin/server-config, so the credential sent to it is
+    not pinned. Check the log after changing this value.
   EOT
   type        = string
   default     = ""
