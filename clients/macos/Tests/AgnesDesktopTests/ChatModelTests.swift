@@ -846,6 +846,27 @@ final class ChatModelTests: XCTestCase {
     XCTAssertEqual(model.state(for: "s1").draft, "from s1", "the unsent text returns to its own composer")
   }
 
+  /// Devin review on #2488 (round 2): a fatal is a property of the
+  /// connection that raised it; a fresh child that reaches SESSION on the
+  /// same conversation must not inherit it and keep Send refused forever.
+  func testAConversationRecoveredOnAFreshChildAfterAFatalCanSendAgain() async {
+    await connect()
+    runner.emitLine(#"{"type":"FATAL","op_id":null,"code":"version_floor","message":"nope"}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertNotNil(model.state(for: "s1").lastFatal)
+
+    let startsBefore = runner.startCount
+    async let restarted: Void = model.restartOnFreshChild(conversationID: "s1")
+    await runner.waitUntilStartCount(atLeast: startsBefore + 1)
+    runner.emitLine(hello)
+    runner.emitLine(sessionLine(id: "s1", agent: nil, resumed: true))
+    await restarted
+
+    model.setDraft("again")
+    XCTAssertNil(model.currentState.lastFatal)
+    XCTAssertTrue(model.canSend, "the recovered conversation accepts a send")
+  }
+
   func testASecondSelectDuringAnInFlightTransitionReturnsOnlyAfterItsOwnTargetIsSelected() async {
     model.conversations = [
       ConversationRow(id: "A", agentID: "a1"),
@@ -925,6 +946,27 @@ final class ChatModelTests: XCTestCase {
 
     XCTAssertEqual(runner.shutdownCalls(), [.graceful(cancelRunningTurn: nil)])
     _ = turnOpID
+  }
+
+  /// Devin review on #2488 (round 2): a path change while a launch is
+  /// still waiting for SESSION must not let that child, started from the
+  /// old executable, come up connected afterwards.
+  func testHandleExecutablePathChangedDuringAStartingLaunchTearsThatChildDown() async throws {
+    async let opened: Void = model.openNew(agentSlug: "bot")
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+
+    let changed = Task { await model.handleExecutablePathChanged() }
+    for _ in 0..<50 { await Task.yield() }
+    runner.emitLine(sessionLine())
+    await opened
+    await changed.value
+
+    XCTAssertFalse(model.isConnected, "the child launched from the old path must not stay connected")
+    XCTAssertNil(model.controller)
+    XCTAssertEqual(runner.shutdownCalls(), [.graceful(cancelRunningTurn: nil)], "that child is reaped")
+    let notice = try XCTUnwrap(model.currentState.lastDisconnection)
+    XCTAssertTrue(notice.localizedCaseInsensitiveContains("reconnect"))
   }
 
   func testHandleExecutablePathChangedIsANoOpWhenNotConnected() async {

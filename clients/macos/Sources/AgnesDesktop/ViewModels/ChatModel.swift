@@ -989,8 +989,11 @@ public final class ChatModel: ObservableObject {
       states[info.sessionID] = carried
       selectedConversationID = info.sessionID
     }
+    // A fatal belongs to the connection that raised it: a child that has
+    // just reached SESSION on this conversation is proof it is usable again.
     mutate(info.sessionID) {
       $0.isReadOnly = info.isArchived
+      $0.lastFatal = nil
     }
     if !conversations.contains(where: { $0.id == info.sessionID }) {
       conversations.insert(
@@ -1150,8 +1153,18 @@ public final class ChatModel: ObservableObject {
   /// disconnects it (never cancelling a running turn; only termination does
   /// that) and leaves the conversation's existing `lastDisconnection` banner
   /// as an explicit reconnect notice. A no-op while nothing is connected.
+  ///
+  /// A launch still waiting for SESSION (`isConnected` false, but a
+  /// controller or transition in flight) counts too, or its child — started
+  /// from the old executable — comes up connected afterwards. It goes through
+  /// `disconnect` rather than a generation bump plus a direct shutdown:
+  /// `ChatSessionController.shutdown` is a no-op until the runner has
+  /// returned a connection, so shutting down a controller that early would
+  /// orphan the child. `disconnect` sets `isShuttingDown` (no command can be
+  /// issued, a queued launch refuses to start), waits for the in-flight
+  /// transition, then reaps whatever child it produced.
   public func handleExecutablePathChanged() async {
-    guard isConnected else { return }
+    guard isConnected || controller != nil || transitionTask != nil else { return }
     _ = await disconnect(cancelRunningTurn: false)
     mutate(conversationKey) {
       $0.lastDisconnection =
