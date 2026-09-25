@@ -213,3 +213,35 @@ class TestBackfill:
 
         repo = ChatUploadsPgRepository(engine)
         assert repo.get_by_filename("a@x.com", "old.csv") is None
+
+    def test_an_unsent_upload_still_gets_a_row_even_when_another_user_sent_the_same_name(
+        self, engine, tmp_path, monkeypatch
+    ):
+        """The "already referenced" check must be scoped per-owner: user B
+        sending "f.csv" must not make user A's own, never-sent "f.csv" look
+        referenced and get skipped (#2869, round 4)."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from scripts.backfill_chat_upload_visibility import backfill
+        from src.repositories.chat_uploads_pg import ChatUploadsPgRepository
+
+        with engine.begin() as conn:
+            for email in ("a@x.com", "b@x.com"):
+                conn.execute(
+                    sa.text("INSERT INTO users (id, email, name) VALUES (:id, :email, :name)"),
+                    {"id": str(uuid.uuid4()), "email": email, "name": email},
+                )
+
+        _insert_session(engine, "chat-b", "b@x.com")
+        _insert_message(engine, "chat-b", "[Attached file: uploads/f.csv — see attached.]")
+
+        _write_upload(monkeypatch, tmp_path, "b@x.com", "f.csv")
+        _write_upload(monkeypatch, tmp_path, "a@x.com", "f.csv")
+
+        written = backfill(engine)
+        assert written == 2
+
+        repo = ChatUploadsPgRepository(engine)
+        b_row = repo.get_by_filename("b@x.com", "f.csv")
+        a_row = repo.get_by_filename("a@x.com", "f.csv")
+        assert b_row is not None and b_row["visible_chat_ids"] == ["chat-b"]
+        assert a_row is not None and a_row["visible_chat_ids"] == []

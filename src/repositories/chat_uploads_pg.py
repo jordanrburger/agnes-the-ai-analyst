@@ -63,6 +63,7 @@ class ChatUploadsPgRepository:
                     VALUES
                       (:id, :owner_email, :owner_chat_id, :filename, :visible_chat_ids, current_timestamp)
                     ON CONFLICT (owner_email, filename) DO UPDATE SET
+                      id = EXCLUDED.id,
                       owner_chat_id = EXCLUDED.owner_chat_id,
                       visible_chat_ids = EXCLUDED.visible_chat_ids,
                       created_at = current_timestamp

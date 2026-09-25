@@ -1018,6 +1018,26 @@ def test_the_first_ever_chat_id_assignment_keeps_the_strip():
     assert out["after"] == 1
 
 
+def test_clearing_the_chat_drops_the_strip_too():
+    """A delete or a failed chat creation calls `setChatId(null)` — the next
+    chat then goes from `null` to a real id, which the first-ever-assignment
+    exemption would otherwise treat as exempt and let the old chip survive
+    into a conversation it was never scoped to (Devin Review round 4 on
+    #2869)."""
+    out = _run("""
+      ChatAttachments.setChatId("chat-a");
+      drag("drop", [png]);
+      const before = ChatAttachments.count();
+      ChatAttachments.setChatId(null);
+      const afterClear = ChatAttachments.count();
+      ChatAttachments.setChatId("chat-b");
+      console.log(JSON.stringify({ before, afterClear, after: ChatAttachments.count() }));
+    """)
+    assert out["before"] == 1
+    assert out["afterClear"] == 0
+    assert out["after"] == 0
+
+
 def test_reconnecting_to_the_same_chat_keeps_the_strip():
     """`openSession` re-enters on every socket reconnect for the CURRENT
     chat, not only on an actual switch — `setChatId` called again with the

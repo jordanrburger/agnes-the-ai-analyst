@@ -115,14 +115,13 @@ def _unreferenced_uploads(engine: Engine, refs: dict[tuple[str, str], set[str]])
     with engine.connect() as conn:
         emails = [row[0] for row in conn.execute(sa.text("SELECT email FROM users")).all()]
 
-    referenced_names = {filename for (_owner, filename) in refs}
     found: dict[tuple[str, str], set[str]] = {}
     for email in emails:
         uploads_dir = user_uploads_dir(email)
         if not uploads_dir.is_dir():
             continue
         for path in uploads_dir.iterdir():
-            if not path.is_file() or path.name in referenced_names:
+            if not path.is_file() or (email, path.name) in refs:
                 continue
             found[(email, path.name)] = set()
     return found

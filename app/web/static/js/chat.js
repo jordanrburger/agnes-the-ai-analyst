@@ -11277,7 +11277,13 @@ const ChatAttachments = (() => {
    */
   function setChatId(id) {
     const next = id || null;
-    if (_chatId && next && next !== _chatId && _items.length) {
+    // Leaving a real chat — for another one, or for none at all (a delete,
+    // a failed creation) — must drop the strip either way: the composer is
+    // shared, and a later chat starting from `null` must not inherit chips
+    // scoped to the conversation just left (#2869, round 4). Only the very
+    // first assignment (`_chatId` still null, e.g. an upload that creates
+    // its own session) is exempt, so that upload's own chips survive it.
+    if (_chatId && next !== _chatId && _items.length) {
       _items = [];
       _render();
       showToast("Attachments from the previous conversation were left behind.", "warn");

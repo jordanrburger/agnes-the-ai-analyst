@@ -54,6 +54,16 @@ class TestScoping:
         assert repo.visible_filenames("a@x.com", "chat-2") == set()
         assert repo.visible_filenames("a@x.com", "chat-3") == {"f.csv"}
 
+    def test_reupload_rotates_the_id_so_a_stale_picker_cannot_attach_the_new_file(self, repo):
+        first = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
+        second = repo.record_upload(owner_email="a@x.com", chat_id="chat-3", filename="f.csv")
+
+        assert second["id"] != first["id"]
+        # The old id no longer identifies anything — a picker loaded before
+        # the replacement cannot use it to attach the new bytes elsewhere.
+        assert repo.attach(owner_email="a@x.com", upload_id=first["id"], chat_id="chat-9") is None
+        assert repo.get(second["id"]) is not None
+
 
 class TestAttach:
     def test_attach_adds_visibility_without_a_new_row(self, repo):
