@@ -293,3 +293,35 @@ def statusline() -> None:
     line = _update_summary_line_safe(workspace)
     if line:
         typer.echo(line)
+        return
+
+    # No fresh `agnes update` convergence to report — this is the surface a
+    # QUIET SessionStart self-upgrade (which prints nothing) most reliably
+    # reaches next: a render happens on every interactive Claude Code
+    # session, unlike a manual `agnes update` rerun. Shares the same
+    # persisted "shown" flag as `agnes update`'s own summary
+    # (`cli/upgrade_status.py`), so whichever renders first shows it once.
+    _changelog_hint_safe()
+
+
+def _changelog_hint_safe() -> None:
+    """Best-effort "what's new" pointer after a self-upgrade — never raises."""
+    try:
+        from cli.upgrade_status import (
+            format_changelog_hint_compact,
+            mark_changelog_hint_shown,
+            pending_changelog_hint,
+        )
+
+        hint = pending_changelog_hint()
+    except Exception:
+        return  # never poison the status bar
+    if hint:
+        # Width-capped form -- this is a single status-bar line, unlike
+        # `agnes update`'s convergence summary (`format_changelog_hint`,
+        # unbounded).
+        typer.echo(format_changelog_hint_compact(*hint))
+        try:
+            mark_changelog_hint_shown(*hint)
+        except Exception:
+            pass  # an unwritable config dir must not fail the status bar

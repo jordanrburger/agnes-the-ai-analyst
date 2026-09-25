@@ -3707,6 +3707,9 @@ KNOWN_UNTESTED = {
     # Changelog reader over the bundled CHANGELOG.md — no app-state read, so
     # nothing backend-specific. Rendering covered by tests/test_whats_new.py.
     "GET /whats-new",
+    # Same changelog parse as JSON (app/api/whats_new.py) — no app-state
+    # read either. Covered by tests/test_api_whats_new.py.
+    "GET /api/whats-new",
     # Logout (#1675): GET renders the CSRF confirm form, POST validates the
     # double-submit token, revokes server-side and clears the cookie. Both
     # verbs are covered behaviourally in tests/test_web_logout.py, and the
@@ -5655,7 +5658,6 @@ class TestSessionAnalysisSmoke:
         r = env["client"].get("/admin/session-analysis", headers=self._headers(env))
         assert r.status_code == 200, r.text
         assert "Session analysis" in r.text
-
 
     def test_status_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both

@@ -951,3 +951,18 @@ def update(
         typer.echo(f"Report: {log_path}")
     if any(s["stage"] == "cli" and s["status"] == "updated" for s in report):
         typer.echo("CLI was updated — run `agnes update` once more to finish converging on the new version.")
+
+    # One-line "what's new" pointer (#478 companion): covers both the CLI
+    # step just above (same invocation — `agnes update` never re-execs, so
+    # this process is still the pre-upgrade binary printing its own summary)
+    # AND a quiet SessionStart self-upgrade from an earlier, unattended run
+    # that never printed anything — `pending_changelog_hint` reads the
+    # persisted record either way. Shown once: `mark_changelog_hint_shown`
+    # is the same shared flag `agnes statusline` checks, so whichever of the
+    # two surfaces renders first wins and the other stays silent.
+    from cli.upgrade_status import format_changelog_hint, mark_changelog_hint_shown, pending_changelog_hint
+
+    hint = pending_changelog_hint()
+    if hint:
+        typer.echo(format_changelog_hint(*hint))
+        mark_changelog_hint_shown(*hint)

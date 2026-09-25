@@ -30,6 +30,7 @@ from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
+from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
 from cli.commands.collections import collections_app
 from cli.commands.config import config_app
@@ -335,6 +336,7 @@ from cli.commands.auth import whoami as _whoami
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
 # Hidden verb alias: `agnes self-update` resolves to the SAME callback as
 # `agnes self-upgrade` (issue #617 asked for `self-update`; `self-upgrade`

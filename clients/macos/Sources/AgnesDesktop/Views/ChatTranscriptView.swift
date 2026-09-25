@@ -1,0 +1,191 @@
+import SwiftUI
+
+struct ChatTranscriptView: View {
+  @ObservedObject var model: ChatModel
+  let cache: ChatMarkdownCache
+
+  @State private var isPinnedToBottom = true
+
+  private static let bottomAnchor = "transcript-bottom"
+
+  var body: some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 12) {
+          if model.currentState.historyTruncated {
+            banner(
+              "Only the most recent messages are shown — this conversation is longer than the "
+                + "protocol's history cap.",
+              icon: "clock.arrow.circlepath",
+              tint: AgnesTheme.textMuted)
+          }
+          ForEach(model.currentState.items) { item in
+            row(item).id(item.id)
+          }
+          // A zero-height sentinel: visible exactly when the reader is at the
+          // bottom, which is the only time auto-scroll should follow.
+          Color.clear
+            .frame(height: 1)
+            .id(Self.bottomAnchor)
+            .onAppear { isPinnedToBottom = true }
+            .onDisappear { isPinnedToBottom = false }
+        }
+        .padding(18)
+      }
+      .onChange(of: model.currentState.items.count) { _, _ in
+        guard isPinnedToBottom else { return }
+        withAnimation(.easeOut(duration: 0.15)) {
+          proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        }
+      }
+      // The cache also evicts by visibility,
+      // not only by its entry cap — a conversation switch (or a teardown
+      // that settles items into a different key) drops every cached parse
+      // that does not belong to what is now on screen.
+      .onChange(of: model.selectedConversationID) { _, _ in
+        let visible = Set(model.currentState.items.map(\.id))
+        Task { await cache.retainOnly(visible) }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func row(_ item: TranscriptItem) -> some View {
+    switch item.kind {
+    case .user:
+      bubble(item, alignment: .trailing, background: AgnesTheme.actionTint)
+    case .agent:
+      agentBubble(item)
+    case .activity:
+      activityRow(item)
+    case .note:
+      noteRow(item)
+    }
+  }
+
+  /// A non-standard history role (e.g. `tool`, `system`): rendered as a
+  /// plain bubble plus the same raw-payload disclosure `.activity` rows get,
+  /// so it is genuinely "inspectable" rather than a bubble with no way to
+  /// see the message it came from.
+  private func noteRow(_ item: TranscriptItem) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      bubble(item, alignment: .leading, background: AgnesTheme.surfaceMuted)
+      if let raw = item.raw {
+        DisclosureGroup("Inspect \(item.role)") {
+          LazyRawJSONView(raw: raw).frame(minHeight: 120)
+        }
+        .font(.caption)
+      }
+    }
+  }
+
+  private func bubble(_ item: TranscriptItem, alignment: HorizontalAlignment, background: Color)
+    -> some View
+  {
+    VStack(alignment: alignment, spacing: 4) {
+      Text(item.text)
+        .textSelection(.enabled)
+        .padding(11)
+        .background(background, in: RoundedRectangle(cornerRadius: 11))
+      tagRow(item)
+    }
+    .frame(maxWidth: .infinity, alignment: alignment == .trailing ? .trailing : .leading)
+  }
+
+  private func agentBubble(_ item: TranscriptItem) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if ChatRenderPolicy.rendersAsPlainText(isStreaming: item.isOpen, byteCount: item.byteCount) {
+        Text(item.text)
+          .font(.system(size: 13))
+          .textSelection(.enabled)
+      } else {
+        CachedMarkdown(cache: cache, id: item.id, revision: item.revision, text: item.text)
+      }
+      if item.contentTruncated {
+        Text("This stored message was cut at the protocol's per-message size cap.")
+          .font(.caption2)
+          .foregroundStyle(.orange)
+      }
+      if !item.actions.isEmpty {
+        HStack(spacing: 8) {
+          ForEach(item.actions, id: \.self) { action in
+            Button(action) { Task { await model.sendSuggestion(action) } }
+              .buttonStyle(AgnesSecondaryButtonStyle())
+              .disabled(!model.canSendSuggestions)
+          }
+        }
+      }
+      tagRow(item)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .agnesCard(padding: 14)
+  }
+
+  private func activityRow(_ item: TranscriptItem) -> some View {
+    DisclosureGroup {
+      if let raw = item.raw { LazyRawJSONView(raw: raw).frame(minHeight: 120) }
+    } label: {
+      Label(item.text, systemImage: "gearshape.2")
+        .font(.caption)
+        .foregroundStyle(AgnesTheme.textMuted)
+    }
+  }
+
+  @ViewBuilder
+  private func tagRow(_ item: TranscriptItem) -> some View {
+    if !item.tags.isEmpty {
+      HStack(spacing: 6) {
+        ForEach(item.tags, id: \.self) { tag in
+          Text(TranscriptTag.displayName(for: tag))
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(AgnesTheme.surfaceMuted, in: Capsule())
+            .foregroundStyle(.orange)
+        }
+      }
+    }
+  }
+
+  private func banner(_ text: String, icon: String, tint: Color) -> some View {
+    Label(text, systemImage: icon)
+      .font(.caption)
+      .foregroundStyle(tint)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+/// Parses off the main actor and drops a stale result: at most one outstanding
+/// parse per message.
+private struct CachedMarkdown: View {
+  let cache: ChatMarkdownCache
+  let id: String
+  let revision: Int
+  let text: String
+
+  @State private var blocks: [AgentMarkdownBlock] = []
+  @State private var renderedRevision = -1
+
+  var body: some View {
+    Group {
+      // `AgentMarkdownView(blocks: [])` on first mount
+      // rendered nothing at all — every agent bubble flashed empty for one
+      // frame, even when the cache already held the parse (e.g. scrolling a
+      // long, already-loaded transcript). Plain, unstyled text is present
+      // from the first frame and upgrades in place once the parse lands.
+      if renderedRevision < 0 {
+        Text(text)
+          .font(.system(size: 13))
+          .textSelection(.enabled)
+      } else {
+        AgentMarkdownView(blocks: blocks)
+      }
+    }
+    .task(id: revision) {
+      let parsed = await cache.blocks(id: id, revision: revision, text: text)
+      guard revision > renderedRevision else { return }
+      renderedRevision = revision
+      blocks = parsed
+    }
+  }
+}

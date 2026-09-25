@@ -288,3 +288,104 @@ def test_statusline_private_marker_takes_precedence_over_summary(tmp_path, monke
     assert result.exit_code == 0
     assert "agnes-private" in result.output
     assert "Agnes:" not in result.output
+
+
+def test_statusline_surfaces_pending_changelog_hint(tmp_path, monkeypatch):
+    """No `agnes update` convergence to report, but a self-upgrade (e.g. a
+    quiet SessionStart hook that prints nothing) left a pending "what's
+    new" hint — statusline is the next render, so it shows it."""
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+
+    from cli import upgrade_status as us
+
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+
+    result = runner.invoke(statusline_app, [], input=json.dumps({"session_id": "abc-123"}))
+    assert result.exit_code == 0
+    line = result.output.strip()
+    assert "Agnes CLI updated 1.2.0 -> 1.3.0" in line
+    assert "agnes changelog --since 1.2.0" in line
+    assert "\n" not in line
+    assert len(line) <= 80
+    assert us.pending_changelog_hint() is None  # shown once
+
+
+def test_statusline_changelog_hint_strips_build_stamp(tmp_path, monkeypatch):
+    """The statusline hint uses base versions -- the PEP 440 local build
+    segment (`+2026.09.123`) is noise for a status-bar line."""
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+
+    from cli import upgrade_status as us
+
+    us.record_outcome(success=True, from_version="1.2.0+2026.09.100", to_version="1.3.0+2026.09.123")
+
+    result = runner.invoke(statusline_app, [], input=json.dumps({"session_id": "abc-123"}))
+    assert result.exit_code == 0
+    line = result.output.strip()
+    assert "+2026.09" not in line
+    assert "1.2.0 -> 1.3.0" in line
+    assert "agnes changelog --since 1.2.0" in line
+
+
+def test_statusline_changelog_hint_never_exceeds_80_chars_with_long_versions(tmp_path, monkeypatch):
+    """Long version strings must shrink the prefix, never the
+    `agnes changelog` command itself."""
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+
+    from cli import upgrade_status as us
+
+    us.record_outcome(success=True, from_version="12.345.6789-rc1", to_version="12.345.6790-rc1")
+
+    result = runner.invoke(statusline_app, [], input=json.dumps({"session_id": "abc-123"}))
+    assert result.exit_code == 0
+    line = result.output.strip()
+    assert len(line) <= 80
+    assert "run `agnes changelog --since 12.345.6789-rc1`" in line
+
+
+def test_statusline_no_hint_when_nothing_pending(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    result = runner.invoke(statusline_app, [], input=json.dumps({"session_id": "abc-123"}))
+    assert result.exit_code == 0
+    assert result.output.strip() == ""
+
+
+def test_statusline_update_summary_takes_precedence_over_changelog_hint(tmp_path, monkeypatch):
+    """Both a fresh `agnes update` summary and a pending changelog hint
+    exist — only one single-line status segment is ever printed."""
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(steps=[{"stage": "workspace", "status": "refreshed", "detail": "CLAUDE.md updated"}]),
+    )
+
+    from cli import upgrade_status as us
+
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+
+    result = runner.invoke(statusline_app, [], input=json.dumps({"session_id": "abc-123"}))
+    assert result.exit_code == 0
+    assert "Agnes:" in result.output
+    assert "agnes changelog" not in result.output
+    # Not shown yet — the update-summary line won this render, not the hint.
+    assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+
+
+def test_statusline_private_marker_takes_precedence_over_changelog_hint(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    add_private(tmp_path, "abc-123")
+
+    from cli import upgrade_status as us
+
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+
+    result = runner.invoke(statusline_app, [], input=json.dumps({"session_id": "abc-123"}))
+    assert result.exit_code == 0
+    assert "agnes-private" in result.output
+    assert "agnes changelog" not in result.output

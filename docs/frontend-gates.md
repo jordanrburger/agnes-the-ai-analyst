@@ -316,6 +316,19 @@ From then on:
 - an entry for a page that **no longer exists, or is now skipped**, fails
   the gate — delete it.
 
+The file grows in exactly one case, the inverse of that last bullet: a page
+**entering the audit** — a route that is new, or one whose skip has been
+lifted — has no baseline yet, so its first recording *is* its baseline. It
+is measured the way every other page's was and is bound by the three rules
+above from the next run on. `/admin/users` is the worked example: its skip
+named a product defect, and fixing that defect brought the page back into
+both gates; its one real finding (a nameless per-row toggle) was fixed at
+source and the paper theme's token findings became its baseline. What the
+case does not license is widening the baseline of a page already in it — a
+new finding there fails the gate and the fix is the template, as above.
+Record the baseline in the commit that adds or unskips the page, with real
+reasons, so it arrives with the page instead of accumulating unexplained.
+
 To re-record after fixing a batch of findings: `pnpm --dir web
 gates:record-a11y` against a running server, then read the diff of the
 allowlist before committing. A recording pass writes exactly the pages the
@@ -366,7 +379,9 @@ commit.
 3. Run the gates. A selftest failure means the page is non-deterministic: mask
    the live element. A redirect failure means its switch is off — add it to
    `serve.sh` or `skip` the page with a reason. An accessibility failure
-   means fix the template — the allowlist does not grow.
+   means fix the template — the allowlist does not grow for a page that
+   already has a baseline. A page arriving for the first time has none;
+   record one, as above.
 
 ## Flipping a page to React (the SPA plan)
 

@@ -16,12 +16,26 @@ let package = Package(
         .process("Resources")
       ],
       swiftSettings: [
+        .swiftLanguageMode(.v5),
+        // The language mode stays v5 so existing files are not
+        // churned, but the diagnostic is on so the new transport/model files
+        // can be held to complete concurrency checking. See
+        // StrictConcurrencyTests.
+        .enableExperimentalFeature("StrictConcurrency"),
+      ]
+    ),
+    .executableTarget(
+      name: "ChatFakeChild",
+      swiftSettings: [
         .swiftLanguageMode(.v5)
       ]
     ),
     .testTarget(
       name: "AgnesDesktopTests",
-      dependencies: ["AgnesDesktop"],
+      dependencies: ["AgnesDesktop", "ChatFakeChild"],
+      resources: [
+        .copy("Fixtures")
+      ],
       swiftSettings: [
         .swiftLanguageMode(.v5)
       ]

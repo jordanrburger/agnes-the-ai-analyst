@@ -22,10 +22,18 @@ function unrouted(routes: { path: string; spa: boolean }[], bundled: Iterable<st
   return routes.filter((r) => r.spa && !known.has(r.path)).map((r) => r.path)
 }
 
-/** Bundle screens no `spa: true` entry sends the shell for. */
+/**
+ * Bundle screens the manifest does not mention at all.
+ *
+ * A `spa: false` entry is not drift: it is a screen that ships in the bundle
+ * while the server keeps rendering Jinja (a pilot waiting for its parity
+ * gate). `__root.tsx` hands every path without `spa: true` back to the server,
+ * so a client-side navigation to it never renders React either — pinned by
+ * server-gate.test.tsx. Only a screen with no entry is one nobody decided on.
+ */
 function unserved(routes: { path: string; spa: boolean }[], bundled: Iterable<string>): string[] {
-  const shelled = new Set(routes.filter((r) => r.spa).map((r) => r.path))
-  return [...bundled].filter((p) => !shelled.has(p))
+  const declared = new Set(routes.map((r) => r.path))
+  return [...bundled].filter((p) => !declared.has(p))
 }
 
 describe('web/spa-routes.json', () => {
@@ -48,7 +56,7 @@ describe('web/spa-routes.json', () => {
     ])
   })
 
-  it('every file route in the bundle has a spa: true path', () => {
+  it('every file route in the bundle has a manifest entry', () => {
     // The other direction of the same disagreement, and the one that hides
     // longer: a screen the server does not shell renders from React on a
     // client-side navigation and from Jinja — or not at all — on a direct load
@@ -56,7 +64,11 @@ describe('web/spa-routes.json', () => {
     expect(unserved(manifest.routes, bundledPaths())).toEqual([])
   })
 
-  it('names a bundled screen no spa: true path shells', () => {
+  it('names a bundled screen the manifest does not mention', () => {
     expect(unserved(manifest.routes, ['/admin/orphan'])).toEqual(['/admin/orphan'])
+  })
+
+  it('accepts a bundled screen declared spa: false', () => {
+    expect(unserved([{ path: '/admin/pilot', spa: false }], ['/admin/pilot'])).toEqual([])
   })
 })
