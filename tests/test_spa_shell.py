@@ -458,11 +458,15 @@ def test_real_app_keeps_every_literal_sibling_ahead_of_its_param_route(seeded_ap
         path = getattr(route, "path", None)
         if not (name.startswith("spa:") and path and "{" in path):
             continue
+        # A LITERAL sibling the template would swallow (`/x/new` under `/x/{id}`).
+        # The Jinja twin shares the template itself, so it is not literal and sits
+        # after the SPA route by design: that is what the flip is.
         for later in routes[i + 1 :]:
-            later_name = getattr(later, "name", "") or ""
             later_path = getattr(later, "path", None)
-            assert not (later_path == path and not later_name.startswith("spa:")), (
-                f"literal route for {path!r} comes after its spa: route"
+            if not later_path or "{" in later_path or "GET" not in (getattr(later, "methods", None) or ()):
+                continue
+            assert not route.path_regex.fullmatch(later_path), (
+                f"literal route {later_path!r} comes after the spa: route {path!r} that would swallow it"
             )
 
 
