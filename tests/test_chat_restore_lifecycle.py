@@ -1085,5 +1085,7 @@ class TestInterruptedRowsAreLegible:
         render = _slice(js, "function renderMessage(m) {", "// ---------- Result table enhancement")
         assert "_isInterruptedRow(m)" in render
         assert "interrupted before it finished" in render
-        # The case that used to persist nothing at all gets its own wording.
-        assert "interrupted before Agnes wrote anything" in render
+        # The case that used to persist nothing at all gets its own wording,
+        # naming the instance's own brand (`_brandName()`) rather than a
+        # hardcoded "Agnes" — see TEAG-217.
+        assert "interrupted before ${_brandName()} wrote anything" in render
