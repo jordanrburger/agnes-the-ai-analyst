@@ -184,11 +184,12 @@ def build_view(summary: dict[str, Any], *, status: dict[str, Any]) -> dict[str, 
             {
                 "type": t,
                 "label": humanize_key(plural_label(t, len(rows))),
+                "count": len(rows),
                 "rows": rows[:GROUP_VISIBLE_ROWS],
                 "more": rows[GROUP_VISIBLE_ROWS:],
                 "more_label": plural_label(t, len(rows) - GROUP_VISIBLE_ROWS),
             }
-            for t, rows in groups.items()
+            for t, rows in ((t, sorted(rows, key=lambda r: r["title"].casefold())) for t, rows in groups.items())
         ],
         "edges": edges,
         "limit_applied": bool(summary.get("limit_applied")),

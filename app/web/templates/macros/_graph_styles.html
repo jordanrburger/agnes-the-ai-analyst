@@ -48,34 +48,69 @@
   .facts-review__title { font-size: 0.82rem; font-weight: var(--font-semibold); color: var(--ds-text-secondary); margin: 0 0 var(--space-2); }
   .fact-review-row { font-size: 0.85rem; color: var(--ds-text-primary); padding: 4px 0; }
 
-  /* The file page's graph card (TEAG-237): the same rows, plus what one
-     file states about each — its attribute values and its quotes. */
-  .facts-file-lede { margin: 0 0 var(--space-2); color: var(--ds-text-primary); }
+  /* The file page's graph card (TEAG-237). Built for scanning: group
+     label (small, muted) > item name (14px, semibold) > attributes (13px,
+     key muted, value secondary), one line per item where it fits, hairlines
+     between rows instead of a card per row. */
+  .kg-meta { margin: -8px 0 var(--space-3); font-size: 13px; color: var(--ds-text-muted); }
+  .kg-meta__inline { color: var(--ds-text-muted); font-size: 13px; }
+  .kg-group + .kg-group { margin-top: var(--space-4); }
   /* Qualified by the section so it outranks the detail card's own `h3`. */
-  .detail-section h3.facts-file-group {
-    font-size: 0.78rem; font-weight: var(--font-semibold); text-transform: uppercase; letter-spacing: 0.04em;
-    color: var(--ds-text-secondary); margin: var(--space-5) 0 var(--space-2);
+  .detail-section h3.kg-group__label {
+    display: flex; align-items: baseline; gap: 6px; margin: 0 0 2px;
+    font-size: 11px; font-weight: var(--font-semibold); text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--ds-text-muted);
   }
-  .fact-attrs { margin: var(--space-2) 0 0; display: grid; gap: 2px; }
-  .fact-attrs__row { display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: 0.85rem; }
-  .fact-attrs__row dt { color: var(--ds-text-muted); min-width: 8rem; }
-  .fact-attrs__row dd { margin: 0; color: var(--ds-text-primary); }
-  .fact-differs {
-    display: inline-flex; align-items: center; gap: 3px; margin-left: var(--space-1);
-    font-size: 0.72rem; color: var(--ds-warn-ink); background: var(--ds-warn-bg);
-    border-radius: var(--radius-full); padding: 0 8px;
+  .kg-group__count { font-weight: var(--font-medium); color: var(--ds-text-muted); opacity: 0.8; }
+  .kg-list { list-style: none; margin: 0; padding: 0; }
+  .kg-item { border-top: 1px solid var(--ds-border-light, var(--ds-border)); }
+  .kg-item:first-child { border-top: 0; }
+  /* Two columns: the item (name + attributes, wrapping on its own) and the
+     quote toggle pinned to its first line, so a narrow screen never spends
+     a whole row on the toggle. */
+  .kg-row__line {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--space-3);
+    padding: 7px 0; line-height: 1.45;
   }
-  .fact-elsewhere { margin: 2px 0 0; padding-left: 1.1em; font-size: 0.8rem; color: var(--ds-text-secondary); }
-  .facts-more > summary { cursor: pointer; font-size: 0.85rem; color: var(--ds-text-secondary); padding: var(--space-1) 0; }
-  .facts-more > .facts-list { margin-top: var(--space-2); }
-  .fact-edge__label { font-size: 0.82rem; color: var(--ds-text-muted); }
-  .fact-quotes { margin-top: var(--space-2); font-size: 0.82rem; }
-  .fact-quotes summary { cursor: pointer; color: var(--ds-text-secondary); }
-  .fact-quote {
-    margin: var(--space-2) 0 0; padding: var(--space-1) var(--space-3);
-    border-left: 3px solid color-mix(in srgb, var(--kind) 40%, var(--ds-border));
-    color: var(--ds-text-primary); white-space: pre-wrap;
+  .kg-row__content { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); row-gap: 2px; min-width: 0; }
+  summary.kg-row__line { cursor: pointer; list-style: none; border-radius: var(--radius-sm); }
+  summary.kg-row__line::-webkit-details-marker { display: none; }
+  summary.kg-row__line:hover .kg-row__toggle { color: var(--ds-text-secondary); }
+  summary.kg-row__line:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
+  .kg-name { font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .kg-edge { font-size: 13px; color: var(--ds-text-muted); }
+  .kg-attrs { display: contents; }
+  .kg-attr { font-size: 13px; color: var(--ds-text-secondary); }
+  .kg-attr__k { white-space: nowrap; }
+  .kg-attr .ui-ico { color: var(--ds-warn-ink); vertical-align: -1px; }
+  .kg-attr__k { color: var(--ds-text-muted); }
+  .kg-row__toggle {
+    display: inline-flex; align-items: center; gap: 3px;
+    font-size: 12px; color: var(--ds-text-muted); white-space: nowrap;
   }
-  .facts-file-state { margin: 0; }
-  .facts-file-state--failed { color: var(--ds-warn-ink); }
+  .kg-row__toggle .ui-ico { transition: transform .14s ease; }
+  details[open] > summary .kg-row__toggle .ui-ico { transform: rotate(180deg); }
+  .kg-quote {
+    margin: 0 0 var(--space-2); padding: 2px 0 2px var(--space-3);
+    border-left: 2px solid color-mix(in srgb, var(--kind) 45%, var(--ds-border));
+    font-size: 13px; line-height: 1.55; color: var(--ds-text-secondary); white-space: pre-wrap;
+  }
+  .kg-elsewhere {
+    display: flex; gap: 6px; align-items: baseline; margin: -3px 0 7px;
+    font-size: 12px; line-height: 1.5; color: var(--ds-text-secondary);
+  }
+  .kg-elsewhere > .ui-ico { flex: none; color: var(--ds-warn-ink); position: relative; top: 1px; }
+  .kg-elsewhere strong { font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .kg-elsewhere a {
+    color: var(--ds-text-link, var(--ds-primary)); text-decoration: underline; text-underline-offset: 2px;
+    text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  }
+  .kg-elsewhere a:hover { text-decoration-color: currentColor; }
+  .kg-more > summary {
+    cursor: pointer; padding: 6px 0; font-size: 13px; color: var(--ds-text-link, var(--ds-primary));
+    border-top: 1px solid var(--ds-border-light, var(--ds-border));
+  }
+  .kg-more[open] > summary { color: var(--ds-text-muted); }
+  .kg-state { margin: 0; }
+  .kg-meta--after { margin: var(--space-1) 0 0; }
 </style>

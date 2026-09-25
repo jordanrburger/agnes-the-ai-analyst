@@ -6,8 +6,13 @@
    Rendered by `library_file_graph_section` in app/web/router.py from the
    view model in app/web/file_graph_view.py. Everything here is what THIS
    file states: an attribute another document gives is never shown as if
-   this file said it; the one cross-document signal is the "differs
-   elsewhere" marker, raised only by a document the reader can open.
+   this file said it; the one cross-document signal is "differs elsewhere",
+   raised only by a document the reader can open.
+
+   Built to be scanned, not read: one line per item where it fits (the name,
+   then its attributes as inline key–value pairs), hairlines between rows
+   rather than a card per row, and the evidence folded into the row itself —
+   the whole row expands to its quote.
 
    The route returns an EMPTY body (no card at all) when the graph is off,
    the backend is DuckDB, the read fails, or the file is one the graph never
@@ -18,109 +23,99 @@
 {{ detail.section_open('What the knowledge graph learned', icon='sitemap', id='facts-section') }}
 
   {% if g.status.state == 'extracted' %}
-  {% if g.status.at %}<p class="facts-file-lede">Read from this file on {{ g.status.at }}.</p>{% endif %}
-  <p class="facts-type-counts">
-    {% for t in g.type_counts %}
-    <span class="facts-type-chip">{{ t.n }} {{ t.label }}</span>
-    {% endfor %}
-    {% if g.total_edges %}
-    <span class="facts-type-chip">{{ g.total_edges }} relationship{{ 's' if g.total_edges != 1 else '' }}</span>
-    {% endif %}
-  </p>
+  {% if g.status.at %}<p class="kg-meta">Read from this file on {{ g.status.at }}</p>{% endif %}
 
-  {% macro node_row(n) %}
-    <div class="fact-row">
-      <div class="fact-row__head">
-        <span class="fact-row__name">{{ n.title }}</span>
-        {% if n.revealed %}<span class="fact-row__meta">corrected by an admin</span>{% endif %}
-      </div>
-      {% if n.attrs %}
-      <dl class="fact-attrs">
-        {% for a in n.attrs %}
-        <div class="fact-attrs__row">
-          <dt>{{ a.label }}</dt>
-          <dd>
-            {{ a.value }}
-            {% if a.differs_elsewhere %}
-            <span class="fact-differs">{{ ico.icon('warning', 12) }} differs elsewhere</span>
-            <ul class="fact-elsewhere">
-              {% for other in a.elsewhere %}
-              {% for d in other.documents %}
-              <li>
-                <strong>{{ other.value }}</strong> in
-                {% if d.url %}<a href="{{ d.url }}">{{ d.name }}</a>{% else %}{{ d.name }}{% endif %}
-                {%- if d.date %} ({{ d.date }}){% endif %}
-              </li>
-              {% endfor %}
-              {% endfor %}
-            </ul>
-            {% endif %}
-          </dd>
-        </div>
-        {% endfor %}
-      </dl>
-      {% endif %}
-      {% if n.quotes %}
-      <details class="fact-quotes">
-        <summary>{{ 'Show quote' if n.quotes|length == 1 else 'Show ' ~ n.quotes|length ~ ' quotes' }}</summary>
-        {% for q in n.quotes %}
-        <blockquote class="fact-quote">{{ q.quote }}</blockquote>
-        {% endfor %}
-      </details>
-      {% endif %}
-    </div>
+  {# One row: the item's line (name + attributes, or src → edge → dst) and,
+     when it has quotes, the row itself is the disclosure for them. #}
+  {% macro row(line, quotes) %}
+    {% if quotes %}
+    <details class="kg-row">
+      <summary class="kg-row__line">
+        <span class="kg-row__content">{{ line }}</span>
+        <span class="kg-row__toggle">{{ 'Quote' if quotes|length == 1 else quotes|length ~ ' quotes' }}{{ ico.icon('chevron', 12) }}</span>
+      </summary>
+      {% for q in quotes %}
+      <blockquote class="kg-quote">{{ q.quote }}</blockquote>
+      {% endfor %}
+    </details>
+    {% else %}
+    <div class="kg-row"><div class="kg-row__line"><span class="kg-row__content">{{ line }}</span></div></div>
+    {% endif %}
+  {% endmacro %}
+
+  {% macro node_line(n) -%}
+    <span class="kg-name">{{ n.title }}</span>
+    {%- if n.attrs or n.revealed %}
+    <span class="kg-attrs">
+      {% for a in n.attrs %}
+      <span class="kg-attr{{ ' kg-attr--differs' if a.differs_elsewhere }}"><span class="kg-attr__k">{{ a.label }}</span> {{ a.value }}{% if a.differs_elsewhere %} {{ ico.icon('warning', 12) }}{% endif %}</span>
+      {% endfor %}
+      {% if n.revealed %}<span class="kg-attr kg-attr__k">corrected by an admin</span>{% endif %}
+    </span>
+    {%- endif %}
+  {%- endmacro %}
+
+  {# The disagreement stays visible whether or not the row is expanded, and
+     outside the <summary> so its link is a plain link, not a toggle. #}
+  {% macro elsewhere(n) %}
+    {% for a in n.attrs if a.differs_elsewhere %}
+    <p class="kg-elsewhere">
+      {{ ico.icon('warning', 12) }}
+      <span><span class="kg-attr__k">{{ a.label }}</span> differs elsewhere:
+      {% for other in a.elsewhere %}{% for d in other.documents %}
+        <strong>{{ other.value }}</strong> in
+        {% if d.url %}<a href="{{ d.url }}">{{ d.name }}</a>{% else %}{{ d.name }}{% endif %}
+        {%- if d.date %} ({{ d.date }}){% endif %}{{ ';' if not loop.last }}
+      {% endfor %}{{ ';' if not loop.last }}{% endfor %}</span>
+    </p>
+    {% endfor %}
+  {% endmacro %}
+
+  {% macro node_item(n) %}
+    <li class="kg-item">{{ row(node_line(n), n.quotes) }}{{ elsewhere(n) }}</li>
   {% endmacro %}
 
   {% for group in g.groups %}
-  <h3 class="facts-file-group">{{ group.label }}</h3>
-  <div class="facts-list">
-    {% for n in group.rows %}{{ node_row(n) }}{% endfor %}
+  <section class="kg-group" aria-label="{{ group.label }}">
+    <h3 class="kg-group__label">{{ group.label }} <span class="kg-group__count">{{ group.count }}</span></h3>
+    <ul class="kg-list">
+      {% for n in group.rows %}{{ node_item(n) }}{% endfor %}
+    </ul>
     {% if group.more %}
-    <details class="facts-more">
+    <details class="kg-more">
       <summary>Show {{ group.more|length }} more {{ group.more_label }}</summary>
-      <div class="facts-list">
-        {% for n in group.more %}{{ node_row(n) }}{% endfor %}
-      </div>
+      <ul class="kg-list">
+        {% for n in group.more %}{{ node_item(n) }}{% endfor %}
+      </ul>
     </details>
     {% endif %}
-  </div>
+  </section>
   {% endfor %}
 
   {% if g.edges %}
-  <h3 class="facts-file-group">Relationships</h3>
-  <div class="facts-list">
-    {% for e in g.edges %}
-    <div class="fact-row">
-      <div class="fact-row__head">
-        <span class="fact-row__name">{{ e.src }}</span>
-        <span class="fact-edge__label">{{ e.label }}</span>
-        <span class="fact-row__name">{{ e.dst }}</span>
-      </div>
-      {% if e.quotes %}
-      <details class="fact-quotes">
-        <summary>{{ 'Show quote' if e.quotes|length == 1 else 'Show ' ~ e.quotes|length ~ ' quotes' }}</summary>
-        {% for q in e.quotes %}
-        <blockquote class="fact-quote">{{ q.quote }}</blockquote>
-        {% endfor %}
-      </details>
-      {% endif %}
-    </div>
-    {% endfor %}
-  </div>
+  <section class="kg-group" aria-label="Relationships">
+    <h3 class="kg-group__label">Relationships <span class="kg-group__count">{{ g.total_edges }}</span></h3>
+    <ul class="kg-list">
+      {% for e in g.edges %}
+      {% set line %}<span class="kg-name">{{ e.src }}</span> <span class="kg-edge">{{ e.label }}</span> <span class="kg-name">{{ e.dst }}</span>{% endset %}
+      <li class="kg-item">{{ row(line, e.quotes) }}</li>
+      {% endfor %}
+    </ul>
+  </section>
   {% endif %}
 
   {% if g.limit_applied %}
-  <p class="facts-loading">
-    Showing {{ g.shown_nodes }} of {{ g.total_nodes }} things{% if g.total_edges %} and {{ g.shown_edges }} of {{ g.total_edges }} relationships{% endif %}.
+  <p class="kg-meta">
+    Showing the first {{ g.shown_nodes }} of {{ g.total_nodes }} items{% if g.total_edges > g.shown_edges %} and {{ g.shown_edges }} of {{ g.total_edges }} relationships{% endif %}.
   </p>
   {% endif %}
 
   {% else %}
-  <p class="detail-prose facts-file-state facts-file-state--{{ g.status.state }}">
-    {{ g.status.message }}{% if g.status.at %} ({{ g.status.at }}){% endif %}
+  <p class="detail-prose kg-state kg-state--{{ g.status.state }}">
+    {{ g.status.message }}{% if g.status.at %} <span class="kg-meta__inline">{{ g.status.at }}</span>{% endif %}
   </p>
   {% if g.status.detail %}
-  <p class="facts-loading">Reason recorded: {{ g.status.detail }}</p>
+  <p class="kg-meta kg-meta--after">Reason recorded: {{ g.status.detail }}</p>
   {% endif %}
   {% endif %}
 
