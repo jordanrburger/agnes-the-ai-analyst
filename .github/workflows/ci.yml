@@ -295,7 +295,11 @@ jobs:
       - name: Regenerate API types and run the full check
         run: pnpm gen:api && pnpm check
       - name: Generated files are committed and current
-        run: git diff --exit-code -- src/api/schema.d.ts src/routeTree.gen.ts
+        run: |
+          if ! git diff --exit-code -- src/api/schema.d.ts src/routeTree.gen.ts; then
+            echo "::error::A generated file is stale. src/api/schema.d.ts comes from tests/snapshots/openapi.json, so an API change refreshing that snapshot must regenerate it too — 'make update-openapi-snapshot' does both. src/routeTree.gen.ts comes from web/src/routes/. Run 'pnpm --dir web gen:api' and commit the result."
+            exit 1
+          fi
 
   test:
     needs: [decide, docs-tests, test-shard, test-pg, lock-check, web]

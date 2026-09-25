@@ -63,4 +63,13 @@ update-openapi-snapshot:
 	@# reports the whole API as removed instead of the real problem.
 	TESTING=1 $(PYTHON) scripts/generate_openapi.py > tests/snapshots/openapi.json.tmp
 	mv tests/snapshots/openapi.json.tmp tests/snapshots/openapi.json
-	@echo "Snapshot updated. Review diff and commit."
+	@# The SPA's API types are generated FROM that snapshot and CI's web job
+	@# asserts the committed copy is current, so refreshing one without the
+	@# other lands on `main` already drifted — and the red then appears on the
+	@# next unrelated PR, in the merge queue. Regenerate both in one command.
+	@if command -v pnpm >/dev/null 2>&1; then \
+		pnpm --dir web install --frozen-lockfile --silent && pnpm --dir web gen:api; \
+	else \
+		echo "pnpm not found — run 'pnpm --dir web gen:api' before committing, or CI's web job will fail."; \
+	fi
+	@echo "Snapshot and SPA API types updated. Review diff and commit BOTH."

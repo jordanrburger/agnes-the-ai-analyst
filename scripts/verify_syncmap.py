@@ -26,6 +26,7 @@ belongs in the edit loop instead:
 * ``ResourceType`` member without a ``ResourceTypeSpec`` in ``RESOURCE_TYPES``
 * user-visible change without a ``changelog.d/`` CHANGELOG fragment
 * a NEW boolean scope flag in a CLI command (command-UX standard)
+* the OpenAPI snapshot refreshed without regenerating the SPA's API types
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 
@@ -60,6 +61,15 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RESOURCE_TYPES_PATH = "app/resource_types.py"
 CHANGELOG_PATH = "CHANGELOG.md"
 FRAGMENTS_DIR = "changelog.d"
+
+# The SPA's API types are GENERATED from the OpenAPI snapshot by
+# `pnpm --dir web gen:api`, and CI's web job asserts the committed copy is
+# current. Nothing else pairs them, so a backend PR that refreshes the
+# snapshot alone lands on `main` already drifted — and the failure then
+# surfaces on the next unrelated PR, in the merge queue, where the merged
+# tree is built for the first time (#2863 → #2789).
+OPENAPI_SNAPSHOT_PATH = "tests/snapshots/openapi.json"
+SPA_API_TYPES_PATH = "web/src/api/schema.d.ts"
 
 # Trees whose change is user-visible for CHANGELOG purposes. `tests/`, `docs/`,
 # `scripts/`, `.claude/` and any Markdown are deliberately outside.
@@ -159,6 +169,41 @@ def parse_added_lines(diff_text: str) -> dict[str, list[tuple[int, str]]]:
             lineno += 1
 
     return added
+
+
+# ---------------------------------------------------------------------------
+# check: OpenAPI snapshot ↔ generated SPA API types
+# ---------------------------------------------------------------------------
+
+
+def check_openapi_spa_types(changed_paths: list[str]) -> list[Finding]:
+    """Refreshing the OpenAPI snapshot must regenerate the SPA's API types.
+
+    Diff-scoped by necessity: the two files can only be compared by running
+    the generator, which needs node, and this verifier is stdlib-only and runs
+    before the venv. Pairing them in the diff is the decidable half, and it is
+    the half that fails in practice — the drift has always come from a snapshot
+    refreshed on its own, never from types regenerated against nothing.
+    """
+    if OPENAPI_SNAPSHOT_PATH not in changed_paths:
+        return []
+    if SPA_API_TYPES_PATH in changed_paths:
+        return []
+    return [
+        Finding(
+            file=OPENAPI_SNAPSHOT_PATH,
+            line=1,
+            severity=BLOCKING,
+            rule="OpenAPI snapshot refreshed → regenerate the SPA's API types",
+            message=(
+                f"{OPENAPI_SNAPSHOT_PATH} changed but {SPA_API_TYPES_PATH}, which is generated "
+                f"from it, did not. Run `make update-openapi-snapshot` (it regenerates both) or "
+                f"`pnpm --dir web gen:api`, and commit the result. Left undone, CI's web job fails "
+                f"on the merge-queue build of some later PR rather than on this one."
+            ),
+            mirror=SPA_API_TYPES_PATH,
+        )
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -705,6 +750,7 @@ def collect_findings(base: str) -> list[Finding]:
             added_fragments=added_fragments,
             version_bumped=_version_bumped(base),
         )
+    findings += check_openapi_spa_types(changed_paths)
     findings += check_scope_flags(added, sources)
     findings += check_remote_attach(added)
     findings += check_entity_scoped_authz(added, sources)

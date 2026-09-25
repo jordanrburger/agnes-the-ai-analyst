@@ -24,6 +24,7 @@ from scripts.verify_syncmap import (
     _is_changelog_fragment,
     check_changelog,
     check_entity_scoped_authz,
+    check_openapi_spa_types,
     check_remote_attach,
     check_resource_type_registry,
     check_scope_flags,
@@ -525,6 +526,37 @@ _AUTHN_ONLY = textwrap.dedent(
         return {"slug": slug}
     """
 )
+
+
+# ---------------------------------------------------------------------------
+# check: OpenAPI snapshot ↔ generated SPA API types
+# ---------------------------------------------------------------------------
+
+
+def test_openapi_snapshot_without_regenerated_spa_types_is_blocking():
+    findings = check_openapi_spa_types(["app/api/chat.py", "tests/snapshots/openapi.json"])
+    assert len(findings) == 1
+    assert findings[0].severity == BLOCKING
+    assert findings[0].mirror == "web/src/api/schema.d.ts"
+    assert "gen:api" in findings[0].message
+
+
+def test_openapi_snapshot_with_regenerated_spa_types_is_clean():
+    assert (
+        check_openapi_spa_types(
+            ["app/api/chat.py", "tests/snapshots/openapi.json", "web/src/api/schema.d.ts"]
+        )
+        == []
+    )
+
+
+def test_spa_types_regenerated_alone_is_clean():
+    """A regeneration catching up with an earlier snapshot change is the fix, not a finding."""
+    assert check_openapi_spa_types(["web/src/api/schema.d.ts"]) == []
+
+
+def test_openapi_check_ignores_a_diff_touching_neither():
+    assert check_openapi_spa_types(["app/api/chat.py"]) == []
 
 
 def test_entity_scoped_authz_warns_on_authn_only_parameterised_route():
