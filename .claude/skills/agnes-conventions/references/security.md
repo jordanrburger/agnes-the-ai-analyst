@@ -92,7 +92,8 @@ way a schema costs unbounded time (a `$ref` chain over `anyOf` needs no regex at
 Text the model wrote is untrusted too, because whoever writes the prompt steers it: a
 `(.*?)` after an opening delimiter that may never close is quadratic. `_strip_fence` was
 (40,000 spaces after an unclosed fence: 3.6 s, in the API process); it is two `str.find`
-calls now, like `app/chat/sources.py::_first_block_span`.
+calls now (`app/chat/sources.py::_first_block_span` is the same idea: an anchored search for the
+opener and a `str.find` for the closer).
 
 ## 6. Filesystem paths from untrusted names — validate + contain (F6, F15)
 

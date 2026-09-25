@@ -1261,3 +1261,48 @@ def test_response_format_error_refuses_draft_3_where_the_walk_cannot_see_into_it
 def test_response_format_error_still_accepts_the_other_drafts(draft):
     schema = {"$schema": draft, "type": "object", "properties": {"n": {"type": "integer"}}}
     assert response_format_error({"type": "json_schema", "schema": schema}) is None
+
+
+def _draft_3_positions():
+    """The draft-3 node under every keyword `_schema_problem` descends through, read from the
+    walk's own tables, so a keyword added to them is covered without touching this test.
+    `patternProperties` is left out: it is refused as a regex before the walk looks inside."""
+    poison = {"$schema": _DRAFT_3, "extends": {"type": "string", "pattern": "^(a+)+$"}}
+    for keyword in sorted(structured_output._SUBSCHEMA_KEYWORDS):
+        yield pytest.param({keyword: dict(poison)}, id=keyword)
+    for keyword in sorted(structured_output._SUBSCHEMA_LIST_KEYWORDS):
+        yield pytest.param({keyword: [dict(poison)]}, id=f"{keyword}[0]")
+    for keyword in sorted(structured_output._SUBSCHEMA_MAP_KEYWORDS - {"patternProperties"}):
+        yield pytest.param({keyword: {"k": dict(poison)}}, id=f"{keyword}.k")
+
+
+@pytest.mark.parametrize("schema", list(_draft_3_positions()))
+def test_response_format_error_finds_a_draft_3_node_under_every_keyword_it_descends_through(schema):
+    """jsonschema re-selects the dialect for every subschema from its own `$schema`, so a draft-3
+    node (whose `extends` a `pattern` can hide in) is evaluated as draft 3 wherever it sits, under
+    a root that is not draft 3 at all. Looking at the root's `$schema` alone misses it."""
+    message = response_format_error({"type": "json_schema", "schema": schema})
+    assert message and "draft 3" in message
+
+
+def test_a_nested_draft_3_node_really_is_evaluated_as_draft_3():
+    """The premise of the check above, pinned: under a 2020-12 root, `extends` is an unknown
+    keyword and would be ignored. If jsonschema ever stops switching dialects mid-schema, this
+    fails and the check can be reconsidered."""
+    schema = {"type": "object", "properties": {"x": {"$schema": _DRAFT_3, "extends": {"type": "string"}}}}
+    ok, _, err = validate('{"x": 1}', {"type": "json_schema", "schema": schema})
+    assert not ok and "does not match schema" in err
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "http://json-schema.org/draft-04/schema#",
+        "http://json-schema.org/draft-07/schema#",
+        "https://json-schema.org/draft/2019-09/schema",
+        "https://json-schema.org/draft/2020-12/schema",
+    ],
+)
+def test_response_format_error_still_accepts_a_nested_dialect_that_is_not_draft_3(draft):
+    schema = {"type": "object", "properties": {"x": {"$schema": draft, "type": "string"}}}
+    assert response_format_error({"type": "json_schema", "schema": schema}) is None

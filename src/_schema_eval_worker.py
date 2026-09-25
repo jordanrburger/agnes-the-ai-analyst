@@ -15,10 +15,11 @@ failed branch's error alive, and grows by tens to hundreds of megabytes a second
 process therefore caps its own address space (``RLIMIT_AS``, Linux; see
 :func:`_cap_memory`), and running out is a verdict like any other.
 
-It also stops itself after :data:`_CPU_LIMIT_SECONDS` of CPU time and runs at the lowest
-priority: the parent kills it at its wall-clock bound long before, but a parent that dies
-first leaves it running at full speed, and a runaway must not slow the API it shares a
-container with.
+It also stops itself after :data:`_CPU_LIMIT_SECONDS` of CPU time: the parent kills it at its
+wall-clock bound long before, but a parent that dies first leaves it running at full speed.
+It deliberately does NOT lower its own priority: a niced child starves when the container's
+CPUs are busy, and a valid answer then times out (measured: 8 s at nice 19 against 0.5 s at
+nice 0 for a 650 KB array, with two other processes spinning).
 
 The evaluation must not reach beyond the two values it was given, either.
 jsonschema's default registry answers a ``$ref`` that points at a URL with a
@@ -43,7 +44,6 @@ stdout, ``{"verdict": "ok" | "mismatch" | "schema" | "unevaluable", "message": s
 from __future__ import annotations
 
 import json
-import os
 import sys
 from typing import Any
 
@@ -95,15 +95,6 @@ def _cap_cpu(seconds: int = _CPU_LIMIT_SECONDS) -> None:
         pass
 
 
-def _lower_priority() -> None:
-    """Give the CPU to the API process first: a runaway evaluation must not slow the requests
-    it shares a container with."""
-    try:
-        os.nice(19)
-    except OSError:
-        pass
-
-
 def evaluate(instance: Any, schema: Any) -> dict[str, str]:
     """Never called in the API process: see the module docstring."""
     try:
@@ -120,7 +111,6 @@ def evaluate(instance: Any, schema: Any) -> dict[str, str]:
 
 
 def main() -> None:
-    _lower_priority()
     _cap_cpu()
     _cap_memory()
     args = json.load(sys.stdin)
