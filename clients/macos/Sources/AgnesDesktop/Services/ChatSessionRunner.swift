@@ -691,7 +691,7 @@ private actor ChatShutdownGate {
     if state.hasActivity() || state.hasExited() { return }
     _ = await withTaskGroup(of: Bool.self) { group in
       group.addTask { [state] in
-        await Self.cancellable(whenCancelled: false) { resume in
+        await ResumeOnceBox.cancellable(whenCancelled: false) { resume in
           state.awaitActivity { resume(true) }
         }
       }
@@ -711,7 +711,7 @@ private actor ChatShutdownGate {
     if state.hasExited() { return true }
     return await withTaskGroup(of: Bool.self) { group in
       group.addTask { [state] in
-        await Self.cancellable(whenCancelled: false) { resume in
+        await ResumeOnceBox.cancellable(whenCancelled: false) { resume in
           state.awaitExit { _ in resume(true) }
         }
       }
@@ -729,7 +729,7 @@ private actor ChatShutdownGate {
     if let end = state.turnEnd(for: opID) { return end }
     return await withTaskGroup(of: ChatTurnEnd?.self) { group in
       group.addTask { [state] in
-        await Self.cancellable(whenCancelled: ChatTurnEnd?.none) { resume in
+        await ResumeOnceBox.cancellable(whenCancelled: ChatTurnEnd?.none) { resume in
           state.awaitTurnEnd(opID) { resume($0) }
         }
       }
@@ -740,6 +740,51 @@ private actor ChatShutdownGate {
       let first = await group.next() ?? nil
       group.cancelAll()
       return first
+    }
+  }
+}
+
+/// Resumes a `CheckedContinuation` at most once, whichever of two racing
+/// callers (the real event, or a cancellation handler) gets there first.
+///
+/// `internal`, not `private` (re-review round 2, Minor 3): `TerminationCoordinator`
+/// wants the exact same "resume once from two racers" primitive for its own
+/// deadline race and used to keep a verbatim duplicate rather than reusing
+/// this one.
+///
+/// A result may arrive before the continuation is armed: when the awaiting
+/// task is already cancelled, `withTaskCancellationHandler` runs `onCancel`
+/// synchronously *before* `operation` gets to `arm`. The box therefore
+/// remembers the first result under its lock and `arm` resumes with it at
+/// once; dropping it (the earlier behaviour) left the later-armed
+/// continuation suspended forever and could hang shutdown.
+final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<T, Never>?
+  private var early: T?
+  private var resolved = false
+
+  func arm(_ continuation: CheckedContinuation<T, Never>) {
+    lock.withLock {
+      if let early {
+        self.early = nil
+        continuation.resume(returning: early)
+      } else {
+        self.continuation = continuation
+      }
+    }
+  }
+
+  func resume(_ value: T) {
+    lock.withLock {
+      guard !resolved else { return }
+      resolved = true
+      if let continuation {
+        self.continuation = nil
+        continuation.resume(returning: value)
+      } else {
+        early = value
+      }
     }
   }
 
@@ -757,8 +802,9 @@ private actor ChatShutdownGate {
   /// `withTaskCancellationHandler` resumes with `whenCancelled` the instant
   /// cancellation lands, so the group returns promptly; the callback is left
   /// registered and, if it fires later, lands on a box that has already
-  /// discarded its continuation and silently does nothing.
-  private static func cancellable<T: Sendable>(
+  /// resolved and silently does nothing. Cancellation that lands before
+  /// `arm` is kept by the box, not lost (see the type's doc comment).
+  static func cancellable(
     whenCancelled: T,
     register: @escaping (@escaping @Sendable (T) -> Void) -> Void
   ) async -> T {
@@ -772,29 +818,5 @@ private actor ChatShutdownGate {
       },
       onCancel: { box.resume(whenCancelled) }
     )
-  }
-}
-
-/// Resumes a `CheckedContinuation` at most once, whichever of two racing
-/// callers (the real event, or a cancellation handler) gets there first.
-///
-/// `internal`, not `private` (re-review round 2, Minor 3): `TerminationCoordinator`
-/// wants the exact same "resume once from two racers" primitive for its own
-/// deadline race and used to keep a verbatim duplicate rather than reusing
-/// this one.
-final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var continuation: CheckedContinuation<T, Never>?
-
-  func arm(_ continuation: CheckedContinuation<T, Never>) {
-    lock.withLock { self.continuation = continuation }
-  }
-
-  func resume(_ value: T) {
-    lock.withLock {
-      guard let continuation else { return }
-      self.continuation = nil
-      continuation.resume(returning: value)
-    }
   }
 }
