@@ -19,6 +19,7 @@ from connectors.keboola.semantic_layer import (
     relationship_lookup_by_dataset,
     require_master_token,
     resolve_join_aliases,
+    resolve_join_quoted_table_qualifiers,
     resolve_quoted_table_qualifiers,
     resolve_relationship,
     resolve_table_name,
@@ -504,6 +505,7 @@ class TestComposeJoinSql:
             "o",
         )
         assert "'o.pending'" in sql
+        assert 'j."status"' in sql
 
     def test_rewrites_a_quoted_self_reference_to_its_own_side(self):
         # Devin Review on this PR: a relationship metric can ALSO quote its
@@ -551,6 +553,70 @@ class TestComposeJoinSql:
             "o",
         )
         assert '"o.legacy_amount"' in sql
+
+    def test_a_bare_name_shared_by_both_sides_is_never_rewritten(self):
+        # Devin Review on this PR: two Keboola buckets can register a
+        # same-named table under different tableIds. The naive map let the
+        # joined side's entry silently overwrite the primary side's for a
+        # shared bare name, pointing a primary-table qualifier at `j.`
+        # instead of `t.` — a wrong aggregate, not a loud failure.
+        expr = 'SUM("ORDERS"."AMOUNT")'
+        sql = compose_join_sql(
+            expr,
+            "crm_activities",
+            "crm_opportunities",
+            'o."opportunity_id" = a."id"',
+            "a",
+            "o",
+            primary_table_id="in.c-a.ORDERS",
+            joined_table_id="in.c-b.ORDERS",
+        )
+        # Left exactly as authored — ambiguous, so not rewritten to either alias.
+        assert 'SUM("ORDERS"."AMOUNT")' in sql
+        assert 't."AMOUNT"' not in sql
+        assert 'j."AMOUNT"' not in sql
+
+
+class TestResolveJoinQuotedTableQualifiers:
+    def test_no_qualifier_is_always_safe(self):
+        assert (
+            resolve_join_quoted_table_qualifiers(
+                'SUM("amount")', "in.c-a.activities", "crm_activities", "in.c-a.opportunities", "crm_opportunities"
+            )
+            is True
+        )
+
+    def test_qualifier_matching_either_side_is_safe(self):
+        assert (
+            resolve_join_quoted_table_qualifiers(
+                'SUM("FCT_ACTIVITIES"."AMOUNT")',
+                "in.c-crm.FCT_ACTIVITIES",
+                "crm_activities",
+                "in.c-crm.opportunities",
+                "crm_opportunities",
+            )
+            is True
+        )
+
+    def test_qualifier_naming_a_third_table_is_not_safe(self):
+        assert (
+            resolve_join_quoted_table_qualifiers(
+                'SUM("OTHER_TABLE"."AMOUNT")',
+                "in.c-crm.FCT_ACTIVITIES",
+                "crm_activities",
+                "in.c-crm.opportunities",
+                "crm_opportunities",
+            )
+            is False
+        )
+
+    def test_a_bare_name_shared_by_both_sides_is_not_safe(self):
+        assert (
+            resolve_join_quoted_table_qualifiers(
+                'SUM("ORDERS"."AMOUNT")', "in.c-a.ORDERS", "crm_activities", "in.c-b.ORDERS", "crm_opportunities"
+            )
+            is False
+        )
 
 
 class TestTryJoinComposition:

@@ -314,6 +314,59 @@ def _rewrite_quoted_qualifiers(expression: str, alias_by_name: dict[str, str]) -
     return "".join(parts)
 
 
+def _join_quoted_alias_map(
+    primary_table_id: str | None,
+    primary_table: str,
+    joined_table_id: str | None,
+    joined_table: str,
+) -> dict[str, str]:
+    """Quoted-qualifier name -> canonical join alias (`t`/`j`) for the two
+    sides of a JOIN.
+
+    A bare name shared by BOTH sides — two Keboola buckets can register a
+    same-named table under different tableIds, e.g. `in.c-a.orders` and
+    `in.c-b.orders` — is deliberately excluded from the map (Devin Review on
+    this PR): the quoted qualifier alone carries no bucket, so mapping it to
+    either alias would be a guess, and the naive version let the later
+    `.update()` silently overwrite the primary's mapping with the joined
+    one, pointing the qualifier at the wrong table's data. An excluded name
+    is left unrewritten, same as any other unresolvable quoted qualifier.
+    """
+    primary_names = _self_table_names(primary_table_id, primary_table) if primary_table_id is not None else set()
+    joined_names = _self_table_names(joined_table_id, joined_table) if joined_table_id is not None else set()
+    ambiguous = primary_names & joined_names
+    alias_by_name = {name: "t" for name in primary_names - ambiguous}
+    alias_by_name.update({name: "j" for name in joined_names - ambiguous})
+    return alias_by_name
+
+
+def resolve_join_quoted_table_qualifiers(
+    expression: str,
+    primary_table_id: str,
+    primary_table: str,
+    joined_table_id: str,
+    joined_table: str,
+) -> bool:
+    """True if every quoted-identifier table qualifier in `expression` (see
+    `extract_quoted_table_qualifiers`) resolves unambiguously to one side of
+    this JOIN — i.e. safe for `compose_join_sql` to rewrite. True too when
+    there is no such qualifier at all.
+
+    A qualifier naming neither table, or a bare name shared by both (see
+    `_join_quoted_alias_map`), means the caller must skip the metric
+    entirely rather than store still-unrunnable SQL (Devin Review on this
+    PR — the join path composed and persisted SQL even when a quoted
+    qualifier for a THIRD table, or an ambiguous shared name, was left
+    unrewritten). Mirrors `resolve_quoted_table_qualifiers`'s single-table
+    contract; per this module's "skip rather than guess" rule throughout.
+    """
+    quoted = extract_quoted_table_qualifiers(expression)
+    if not quoted:
+        return True
+    resolvable = _join_quoted_alias_map(primary_table_id, primary_table, joined_table_id, joined_table)
+    return all(name.lower() in resolvable for name in quoted)
+
+
 def rewrite_self_table_qualifiers(expression: str, table_id: str, table_name: str) -> str:
     """Rewrite every quoted-identifier table qualifier in `expression` that
     self-references this metric's own table to the canonical `t.` alias.
@@ -371,6 +424,15 @@ def try_join_composition(
     if alias_sides is None:
         return None, "foreign_alias_reference"
     to_alias, from_alias = alias_sides
+
+    if not resolve_join_quoted_table_qualifiers(
+        expression, dataset_table_id, table_name, relationship["from"], joined_table_name
+    ):
+        # A quoted table-name qualifier naming a THIRD table (or a bare name
+        # shared ambiguously by both sides — see _join_quoted_alias_map) —
+        # compose_join_sql would leave it unrewritten and persist still-
+        # unrunnable SQL. Skip rather than guess (Devin Review on this PR).
+        return None, "foreign_alias_reference"
 
     sql = compose_join_sql(
         expression,
@@ -1754,11 +1816,7 @@ def compose_join_sql(
         # quoted identifier (e.g. `'o.pending'`) is never corrupted.
         rewritten_expression = _sub_outside_quotes(rf"\b{re.escape(alias)}\s*\.", "j.", rewritten_expression)
 
-    quoted_alias_by_name: dict[str, str] = {}
-    if primary_table_id is not None:
-        quoted_alias_by_name.update(dict.fromkeys(_self_table_names(primary_table_id, primary_table), "t"))
-    if joined_table_id is not None:
-        quoted_alias_by_name.update(dict.fromkeys(_self_table_names(joined_table_id, joined_table), "j"))
+    quoted_alias_by_name = _join_quoted_alias_map(primary_table_id, primary_table, joined_table_id, joined_table)
     if quoted_alias_by_name:
         rewritten_expression = _rewrite_quoted_qualifiers(rewritten_expression, quoted_alias_by_name)
 
