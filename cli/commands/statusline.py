@@ -292,8 +292,18 @@ def _stage_phrase(step: dict) -> Optional[str]:
             return "session upload error"
         # Every stage's failure is worth a word; an unnamed one must not
         # vanish just because nobody gave it a phrase here.
-        return f"{stage} error" if isinstance(stage, str) and stage else "update error"
+        return f"{_safe_stage(stage)} error"
     return None
+
+
+_STAGE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
+_REPORT_TS_RE = re.compile(r"^\d{8}T\d{6}Z$")
+
+
+def _safe_stage(stage: object) -> str:
+    """A stage name as printed: the update's own identifiers pass, anything
+    else in that field (a hand-edited or foreign log) becomes "update"."""
+    return stage if isinstance(stage, str) and _STAGE_NAME_RE.match(stage) else "update"
 
 
 def _is_problem(step: dict, phrase: str) -> bool:
@@ -337,14 +347,23 @@ def _auth_failure_line(steps: list[dict]) -> Optional[str]:
                 independent.append(phrase)
     head = "token expired" if expired else "sign-in rejected"
     tail = f", {failing} step{'s' if failing != 1 else ''} failing" if failing else ""
-    line = f"Agnes: {head}{tail} — run agnes auth login"
-    if not independent:
-        return line
-    named = " · ".join([line, *independent])
-    if len(named) <= _MAX_SUMMARY_LEN:
-        return named
-    n = len(independent)
-    return f"{line} · +{n} other error{'s' if n != 1 else ''}"
+    return _fit([f"{head}{tail} — run agnes auth login", *independent])
+
+
+def _fit(parts: list[str]) -> str:
+    """Join ``parts`` into one ``Agnes: …`` line of at most 80 characters.
+
+    Parts are in priority order. When they do not fit, trailing parts are
+    replaced by a count ("+2 more") rather than cut mid-word, so what is
+    shown is whole and nothing disappears without a trace. The first part is
+    always kept; only it can still be truncated."""
+    for keep in range(len(parts), 0, -1):
+        dropped = len(parts) - keep
+        shown = parts[:keep] + ([f"+{dropped} more"] if dropped else [])
+        line = "Agnes: " + " · ".join(shown)
+        if len(line) <= _MAX_SUMMARY_LEN:
+            return line
+    return _truncate("Agnes: " + parts[0], _MAX_SUMMARY_LEN)
 
 
 def _truncate(line: str, max_len: int) -> str:
@@ -368,25 +387,27 @@ def _update_summary_line(workspace: Path, session_id: str) -> Optional[str]:
     if not changed:
         return None  # nothing actually changed — render nothing
 
-    auth_line = _auth_failure_line(changed)
+    problems = _outstanding_problems(entry)
+    auth_line = _auth_failure_line(problems)
     if auth_line:
-        return _truncate(auth_line, _MAX_SUMMARY_LEN)  # sticky: never marked shown
+        return auth_line  # sticky: never marked shown
 
-    problems: list[str] = []
     news: list[str] = []
     for step in changed:
         phrase = _stage_phrase(step)
-        if phrase:
-            (problems if _is_problem(step, phrase) else news).append(phrase)
+        if phrase and not _is_problem(step, phrase):
+            news.append(phrase)
 
     if problems:
-        # Sticky until a later `agnes update` report no longer carries them;
-        # problems lead so truncation only ever cuts the good news.
-        return _truncate("Agnes: " + " · ".join(problems + news), _MAX_SUMMARY_LEN)
+        # Sticky until a later `agnes update` report no longer carries them
+        # (or the stored token shows they are resolved); problems lead so
+        # fitting the line only ever drops the good news first.
+        phrases = [p for p in (_stage_phrase(s) for s in problems) if p]
+        return _fit(phrases + news)
     if not news or _seen_in_earlier_session(workspace, ts, session_id):
         return None
     _mark_shown(workspace, ts, session_id)
-    return _truncate("Agnes: " + " · ".join(news), _MAX_SUMMARY_LEN)
+    return _fit(news)
 
 
 def _update_summary_line_safe(workspace: Path, session_id: str) -> Optional[str]:
@@ -416,8 +437,6 @@ def _update_summary_line_safe(workspace: Path, session_id: str) -> Optional[str]
 # again right after they did would train them to ignore the message.
 # --------------------------------------------------------------------------- #
 
-_CONTEXT_DETAIL_MAX = 160
-
 
 def _token_renewed_since(report_ts: object) -> bool:
     """True iff the stored token was rewritten AFTER the report and is valid.
@@ -437,7 +456,10 @@ def _token_renewed_since(report_ts: object) -> bool:
             return False
         reported_at = datetime.strptime(report_ts, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC).timestamp()
         token_file = _config_dir() / "token.json"
-        if token_file.stat().st_mtime <= reported_at:
+        # `ts` has one-second resolution and is stamped after the steps ran,
+        # so a token written earlier in that same second would look newer
+        # than the report. Only a write in a LATER second counts.
+        if token_file.stat().st_mtime < reported_at + 1:
             return False
         token = get_token()
         if not token:
@@ -448,42 +470,16 @@ def _token_renewed_since(report_ts: object) -> bool:
         return False
 
 
-# Credential-shaped substrings an error detail can carry (an echoed header, a
-# URL with userinfo, a `key=value` pair). Agnes PATs are JWTs and are covered
-# by the transcript scrub; these catch the rest before it reaches the model.
-_SECRET_PATTERNS = (
-    # A credential carries a digit; prose after "basic"/"token" does not.
-    re.compile(r"(?i)\b(bearer|basic|token)\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}"),
-    re.compile(r"(?i)\b([a-z_]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key)[a-z_]*)\s*[=:]\s*[^\s,;&]+"),
-    re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"),
-    # A URL's whole query string: signed URLs and tokens ride there under
-    # names no list keeps up with (`sig`, `key`, `X-Amz-Signature`, `code`).
-    re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^\s?#]*)\?[^\s#]*"),
-)
+def _outstanding_problems(entry: dict) -> list[dict]:
+    """The report's problem steps, reconciled with the stored token NOW.
 
-
-def _redact(text: str) -> str:
-    from cli.lib.transcript_redact import redact_text
-
-    text = redact_text(text)
-    text = _SECRET_PATTERNS[0].sub(lambda m: f"{m.group(1)} [REDACTED]", text)
-    text = _SECRET_PATTERNS[1].sub(lambda m: f"{m.group(1)}=[REDACTED]", text)
-    text = _SECRET_PATTERNS[2].sub(lambda m: f"{m.group(1)}[REDACTED]@", text)
-    return _SECRET_PATTERNS[3].sub(lambda m: f"{m.group(1)}?[REDACTED]", text)
-
-
-def _one_line(text: object) -> str:
-    flat = " ".join(_redact(str(text)).split())
-    return _truncate(flat, _CONTEXT_DETAIL_MAX)
-
-
-def _session_start_context(workspace: Path) -> Optional[str]:
-    entry = _read_last_update_entry(workspace)
-    if entry is None:
-        return None
+    Shared by the status bar and the SessionStart context so they never
+    disagree. The report can be hours or days old: a sign-in since then
+    resolves its auth findings, and a token that was "renew-soon" then may
+    be dead now."""
     steps = entry.get("steps")
     if not isinstance(steps, list):
-        return None
+        return []
     problems = []
     for step in steps:
         if not isinstance(step, dict) or step.get("status") in _NOISE_STATUSES:
@@ -491,7 +487,9 @@ def _session_start_context(workspace: Path) -> Optional[str]:
         phrase = _stage_phrase(step)
         if phrase and _is_problem(step, phrase):
             problems.append(step)
-    if problems and _token_renewed_since(entry.get("ts")):
+    if not problems:
+        return []
+    if _token_renewed_since(entry.get("ts")):
         report_had_auth_trouble = any(_token_expired(s) or _is_auth_failure(s) for s in problems)
         # A bad credential fails every step that uses it, and most of them
         # record only an exit code (`check exit=1`, `exit_code=1`). Once the
@@ -503,8 +501,15 @@ def _session_start_context(workspace: Path) -> Optional[str]:
             and not _is_auth_failure(s)
             and not (report_had_auth_trouble and s.get("stage") in _CREDENTIAL_STAGES)
         ]
-    else:
-        problems = _with_live_token_state(problems)
+        return problems
+    return _with_live_token_state(problems)
+
+
+def _session_start_context(workspace: Path) -> Optional[str]:
+    entry = _read_last_update_entry(workspace)
+    if entry is None:
+        return None
+    problems = _outstanding_problems(entry)
     if not problems:
         return None
 
@@ -520,21 +525,26 @@ def _session_start_context(workspace: Path) -> Optional[str]:
         # A token inside its renewal window: nothing is broken yet, and
         # saying so would be a false alarm.
         ask = "that their Agnes token expires soon (below) — sync still works — and how to renew it"
+    ts = entry.get("ts")
+    when = ts if isinstance(ts, str) and _REPORT_TS_RE.match(ts) else "unknown time"
+    # Only text this module writes goes to the model — a stage identifier and
+    # a fixed phrase, never a step's `detail`. Details are exception text and
+    # server responses: they can carry credentials in shapes no redactor
+    # enumerates, and text shaped as instructions. The user sees them in
+    # `agnes update`'s own output.
     lines = [
         f"IMPORTANT — start your first reply by telling the user, in one or two sentences, {ask}; "
         "then answer what they asked. Do not attempt the fix unless they ask.",
         "Why they don't know: `agnes update` runs detached at every session start with its output "
-        f"discarded. Last run ({_one_line(entry.get('ts', 'unknown time'))}) reported:",
+        f"discarded. Last run ({when}) reported:",
     ]
     for step in problems:
-        lines.append(
-            f"- {_one_line(step.get('stage', '?'))}: {_one_line(step.get('status', '?'))} "
-            f"— {_one_line(step.get('detail', ''))}"
-        )
+        rejected = " (the server rejected the sign-in)" if _is_auth_failure(step) else ""
+        lines.append(f"- {_safe_stage(step.get('stage'))}: {_stage_phrase(step) or 'error'}{rejected}")
     if auth:
         lines.append(f"Fix: the user runs {login}, then `agnes update`.")
     elif failing:
-        lines.append("To retry and see the full output: `agnes update` (without --quiet).")
+        lines.append("To retry and see the full error output: `agnes update` (without --quiet).")
         if expiring is not None:
             lines.append(f"Separately, renew the expiring token with {login}.")
     else:
