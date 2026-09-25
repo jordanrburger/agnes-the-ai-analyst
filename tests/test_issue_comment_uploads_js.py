@@ -692,6 +692,7 @@ def _run_submit(text: str, drafts: int) -> dict:
         + "document.getElementById = function (id) { return id === 'iss-comment-submit' ? BUTTON : {}; };\n"
         + f"function commentValue() {{ return {json.dumps(text)}; }}\n"
         + "function focusCommentBox() { FOCUSED += 1; }\n"
+        + "function renderChips() {}\n"
         + "function postJson(url, payload) { SENT.push({ url: url, payload: payload }); return new Promise(function () {}); }\n"
         + "var pendingUploads = [];\n"
         + "var uploadsReportId = 'iss_1';\n"
@@ -901,3 +902,21 @@ def test_a_drawer_shows_only_its_own_reports_files():
     assert len(retries) == 1, "the failed file's Retry is back on its own report"
     assert "failed.png" in text_of(out["onA"])
     assert out["draftsOnA"] == 0, "a file mid-post or owned by a comment is nobody's draft"
+
+
+def test_a_file_cannot_be_removed_while_its_comment_is_being_posted():
+    """The comment has announced the file and is on its way. Removing the
+    file then left a reply naming a file that never came, and for a reply
+    with no text, an empty one."""
+    out = _run_chips(f"return tree(chipNode({_entry('answer.pdf', 'application/pdf', posting=True)}));")
+    assert [b["attrs"]["class"] for b in elements(out, "button")] == []
+    assert "sending…" in text_of(out)
+
+
+def test_the_remove_control_comes_back_when_the_post_is_refused():
+    """A refused post makes the files drafts again, and a draft can be
+    removed."""
+    out = _run_submit_answered(text="", drafts=1, moved_on=False, status=422)
+    assert out["kept"] == [{"name": "f0", "reportId": "iss_1", "commentId": None, "posting": False}]
+    chip = _run_chips(f"return tree(chipNode({_entry('f0', 'application/pdf')}));")
+    assert [b["attrs"]["class"] for b in elements(chip, "button")] == ["iss-chip-drop"]

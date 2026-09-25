@@ -1459,6 +1459,15 @@
         bar.appendChild(retry);
       }
     }
+    // No × while the comment that will carry the file is being posted. The
+    // comment is already on its way and has announced the file, so removing
+    // it then left a reply naming a file that never came, which for a reply
+    // with no text is an empty one. If the post is refused the × comes back;
+    // once it succeeds the file is the comment's, and is removed from there.
+    if (entry.posting) {
+      bar.appendChild(el("span", { text: "sending…" }));
+      return chip;
+    }
     var drop = el("button", {
       className: "iss-chip-drop",
       text: "×",
@@ -1605,10 +1614,12 @@
       drafts.forEach(function (entry) {
         entry.posting = false;
       });
+      renderChips();
     }
     drafts.forEach(function (entry) {
       entry.posting = true;
     });
+    renderChips();
     // `attachment_count` is what stops the sender mirroring this comment
     // before its files exist. The server holds the send for it (bounded), so
     // a number that over-promises costs support a short delay and a number
