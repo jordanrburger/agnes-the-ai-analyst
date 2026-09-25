@@ -298,35 +298,24 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertTrue(cli.pinCalls.isEmpty)
   }
 
-  /// Archiving a row the server did NOT already unpin (its returned row
-  /// still says `pinned: true`) triggers an explicit follow-up unpin
-  /// call, mirroring `chats_page.js:131`.
-  func testArchivingAPinnedRowUnpinsItWhenTheServerDidNotAlready() async throws {
+  /// The server clears the pin as part of archiving (`archive_session`'s
+  /// `SET archived = TRUE, pinned_at = NULL`), and its answer is only
+  /// `{"id", "archived"}`. Archiving a pinned row therefore sends no pin
+  /// call of its own, and the row the rail receives is unpinned.
+  func testArchivingAPinnedRowSendsNoPinCallAndLeavesItUnpinned() async throws {
     let (model, cli) = await loaded()
-    // s1 starts pinned; the archive verb's answer still says pinned: true —
-    // the server did not clear it on its own.
-    cli.conversationRowResultsQueue = [
-      .success(ConversationRow(id: "s1", pinned: true, archived: true)),
-      .success(ConversationRow(id: "s1", pinned: false, archived: true)),
-    ]
+    cli.conversationRowResult = .success(ConversationRow(id: "s1", archived: true))
+    var announced: [ConversationRow] = []
+    model.onConversationPinnedOrArchived = { announced.append($0) }
     let row = try XCTUnwrap(model.rows.first { $0.id == "s1" })
+    XCTAssertEqual(row.pinned, true)
 
     await model.setArchived(row, on: true, executable: executable)
 
     XCTAssertEqual(cli.archiveCalls.map(\.id), ["s1"])
-    XCTAssertEqual(cli.pinCalls.map { ($0.id, $0.pinned) }.map(Pair.init), [Pair("s1", false)])
-  }
-
-  /// No extra call needed: a server that already clears
-  /// `pinned` on archive gets no follow-up unpin call.
-  func testArchivingAPinnedRowMakesNoExtraCallWhenTheServerAlreadyUnpinned() async throws {
-    let (model, cli) = await loaded()
-    cli.conversationRowResult = .success(ConversationRow(id: "s1", pinned: false, archived: true))
-    let row = try XCTUnwrap(model.rows.first { $0.id == "s1" })
-
-    await model.setArchived(row, on: true, executable: executable)
-
     XCTAssertTrue(cli.pinCalls.isEmpty)
+    XCTAssertEqual(announced.map(\.pinned), [false])
+    XCTAssertEqual(announced.map(\.archived), [true])
   }
 
   /// An unchanged title is a no-op, mirroring `chats_page.js:205`'s
@@ -457,33 +446,4 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertEqual(model.rows.first { $0.id == "s1" }?.title, "First")
     XCTAssertEqual(model.rows.first { $0.id == "s2" }?.title, "Second")
   }
-
-  /// The archive route answers only the fields it changed
-  /// (`{"id", "archived"}`), so whether the row was pinned comes from the
-  /// row itself: archiving a pinned conversation still unpins it.
-  func testArchivingAPinnedRowUnpinsItWhenTheAnswerOmitsPinned() async {
-    let cli = ChatTestCLI()
-    cli.setSessions([ConversationRow(id: "s1", title: "T", pinned: true)], forScope: .active)
-    let chats = ChatsBrowseModel(cli: cli)
-    await chats.refresh(executable: URL(fileURLWithPath: "/tmp/agnes"))
-    cli.conversationRowResultsQueue = [
-      .success(ConversationRow(id: "s1", archived: true)),
-      .success(ConversationRow(id: "s1", pinned: false)),
-    ]
-
-    await chats.setArchived(chats.rows[0], on: true, executable: URL(fileURLWithPath: "/tmp/agnes"))
-
-    XCTAssertEqual(cli.pinCalls.map(\.id), ["s1"])
-    XCTAssertEqual(cli.pinCalls.map(\.pinned), [false])
-  }
-}
-
-/// A tiny `Equatable` tuple stand-in — Swift tuples cannot conform to
-/// `Equatable` themselves, and this is used only to compare `(id, pinned)`
-/// pairs collected from `ChatTestCLI.pinCalls` in one assertion.
-private struct Pair: Equatable {
-  let id: String
-  let pinned: Bool
-  init(_ id: String, _ pinned: Bool) { self.id = id; self.pinned = pinned }
-  init(_ tuple: (id: String, pinned: Bool)) { self.init(tuple.id, tuple.pinned) }
 }

@@ -67,8 +67,8 @@ final class ChatsWorkspaceIsolationTests: XCTestCase {
     XCTAssertEqual(fired, 0)
   }
 
-  /// The archive answer says the row is still pinned, which normally
-  /// triggers an unpin follow-up and removes the row from the active list.
+  /// A successful archive normally unpins the row locally and removes it
+  /// from the active list; neither may happen to workspace B's rows.
   func testAnArchiveCompletingAfterAWorkspaceChangeIssuesNoFollowUp() async {
     let (chats, cli, row) = await world()
     var fired = 0

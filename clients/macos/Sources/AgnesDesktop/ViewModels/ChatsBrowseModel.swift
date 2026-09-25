@@ -188,31 +188,29 @@ public final class ChatsBrowseModel: ObservableObject {
 
   public func setArchived(_ row: ConversationRow, on archived: Bool, executable: URL) async {
     // `mutate`'s return tells us whether the archive call actually
-    // succeeded — a failed call must never fall through to the unpin
-    // follow-up or the local-removal line below.
+    // succeeded (and still belongs to this workspace) — a failed call must
+    // never fall through to the local unpin or the local-removal line below.
     guard
-      let updated = await mutate({
+      let answer = await mutate({
         try await self.cli.setConversationArchived(
           executable: executable, conversationID: row.id, archived: archived)
       })
     else { return }
-    onConversationPinnedOrArchived?(updated)
-    // Mirrors `chats_page.js:131` — archiving a pinned row unpins it. The
-    // archive route answers only the fields it changed (`{"id",
-    // "archived"}`), so whether the row is still pinned is read from the
-    // row merged with that answer: a server that already cleared `pinned`
-    // says so and needs no follow-up; an answer that is silent on it leaves
-    // the row's own pin, which is then removed explicitly.
-    let epoch = workspaceEpoch
-    if archived, row.merging(updated).pinned == true,
-      let unpinned = await mutate({
-        try await self.cli.pinConversation(
-          executable: executable, conversationID: row.id, pinned: false)
-      })
-    {
-      onConversationPinnedOrArchived?(unpinned)
+    // The server clears the pin in the same statement that archives
+    // (`app/chat/persistence.py::archive_session` and
+    // `src/repositories/chat_sessions_pg.py`: `SET archived = TRUE,
+    // pinned_at = NULL`), but answers only `{"id", "archived"}`. A
+    // successful archive is therefore also an unpin: recorded locally here
+    // rather than with a second call whose failure would report a
+    // completed archive as failed.
+    var updated = answer
+    if archived {
+      updated.pinned = false
+      if let index = rows.firstIndex(where: { $0.id == row.id }) {
+        rows[index] = rows[index].merging(updated)
+      }
     }
-    guard epoch == workspaceEpoch else { return }
+    onConversationPinnedOrArchived?(updated)
     // A row that just left this view's filter (unarchiving while viewing
     // Archived, or archiving while viewing the active list) leaves the list
     // too, without waiting for a full re-fetch.
@@ -264,7 +262,7 @@ public final class ChatsBrowseModel: ObservableObject {
   /// Returns the server's updated row on success, `nil` on failure (a typed
   /// error is recorded via `apply(_:)`, or `isMutating` was already true) —
   /// callers that need to know whether the mutation actually happened
-  /// (`setArchived`'s unpin follow-up and its local-removal line) branch on
+  /// (`setArchived`'s local unpin and its local-removal line) branch on
   /// this instead of re-deriving success from `rows`' own state.
   @discardableResult
   private func mutate(_ body: @escaping () async throws -> ConversationRow) async -> ConversationRow? {
