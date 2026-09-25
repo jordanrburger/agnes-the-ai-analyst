@@ -525,8 +525,11 @@ public final class ChatModel: ObservableObject {
       states[info.sessionID] = carried
       selectedConversationID = info.sessionID
     }
+    // A fatal belongs to the connection that raised it: a child that has
+    // just reached SESSION on this conversation is proof it is usable again.
     mutate(info.sessionID) {
       $0.isReadOnly = info.isArchived
+      $0.lastFatal = nil
     }
     if !conversations.contains(where: { $0.id == info.sessionID }) {
       conversations.insert(
