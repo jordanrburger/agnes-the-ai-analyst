@@ -11183,10 +11183,24 @@ const ChatAttachments = (() => {
    *  server-side (the file lands in the personal workspace, which the
    *  co-session's ephemeral sandbox never mounts), and the outgoing message
    *  then told the agent to read ``uploads/<name>`` from a sandbox that could
-   *  never reach it (Devin Review on TEAG-211's PR — the paste/drop guard
-   *  existed, the dialogs never got their own copy). */
+   *  never reach it. */
   function refuseIfCoDrive() {
     return _refusedForCoDrive();
+  }
+
+  /** Refuse — with the SAME toast ``add()`` shows — and return true when the
+   *  strip is already at ``MAX_ITEMS``. The "+" menu dialogs call this BEFORE
+   *  uploading: ``addUploaded()`` already declines a chip past the cap, but
+   *  by the time a dialog calls it the file has already been POSTed and
+   *  saved server-side, and the dialog has already closed on the "success"
+   *  toast — so the sender is told it worked while the next message quietly
+   *  omits that file. Checking capacity first turns that into "can't add
+   *  more" up front, before any request is made, matching what happens when
+   *  the strip is already full for a paste or a drop. */
+  function refuseIfFull() {
+    if (_items.length < MAX_ITEMS) return false;
+    showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
+    return true;
   }
 
   /** The filename a §6 DIALOG upload should bind, sanitized the same way a
@@ -11216,6 +11230,7 @@ const ChatAttachments = (() => {
     settle,
     setCoDrive,
     refuseIfCoDrive,
+    refuseIfFull,
     composeText,
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
@@ -11569,6 +11584,11 @@ if (_recoveredDraftAttachments.length) {
       // A co-drive sandbox never mounts the personal workspace this endpoint
       // writes to — the same refusal the paste/drop path already shows.
       if (ChatAttachments.refuseIfCoDrive()) return;
+      // Checked BEFORE uploading, not just at addUploaded() time: past this
+      // point the file is already saved server-side and the dialog closes on
+      // its own success toast, so a cap hit after the fact reads as "it
+      // worked" while the chip silently never lands.
+      if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(dataErrorEl);
       setSubmitBusy(dataSubmitBtn, true, "Uploading…");
 
@@ -11887,6 +11907,11 @@ if (_recoveredDraftAttachments.length) {
       // A co-drive sandbox never mounts the personal workspace this endpoint
       // writes to — the same refusal the paste/drop path already shows.
       if (ChatAttachments.refuseIfCoDrive()) return;
+      // Checked BEFORE uploading, not just at addUploaded() time: past this
+      // point the file is already saved server-side and the dialog closes on
+      // its own success toast, so a cap hit after the fact reads as "it
+      // worked" while the chip silently never lands.
+      if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(mediaErrorEl);
       setSubmitBusy(mediaSubmitBtn, true, "Uploading…");
 

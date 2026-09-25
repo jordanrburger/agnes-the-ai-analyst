@@ -594,9 +594,8 @@ def test_refuse_if_co_drive_mirrors_the_paste_refusal():
     """The "+" menu dialogs call this before uploading — a co-drive sandbox
     never mounts the personal workspace `/api/chat/uploads` writes to, so an
     upload that proceeded anyway would leave the outgoing message pointing
-    the agent at a path it cannot open (Devin Review on TEAG-211's PR — the
-    paste/drop path already refused this; the dialogs had no copy of the
-    guard)."""
+    the agent at a path it cannot open. The paste/drop path already refused
+    this; the dialogs had no copy of the guard."""
     out = _run("""
       ChatAttachments.setCoDrive(true);
       const duringRefused = ChatAttachments.refuseIfCoDrive();
@@ -608,6 +607,33 @@ def test_refuse_if_co_drive_mirrors_the_paste_refusal():
     assert out["duringRefused"] is True
     assert "co-drive" in out["saidDuring"]
     assert out["afterRefused"] is False
+
+
+def test_refuse_if_full_checks_capacity_before_a_dialog_uploads():
+    """The "+" menu dialogs call this BEFORE posting a file, not just relying
+    on `addUploaded`'s own cap check — by the time that runs the file is
+    already saved server-side and the dialog has already closed on a success
+    toast, so a refusal at that point reads as "it worked" while the chip
+    silently never lands."""
+    out = _run("""
+      for (let i = 0; i < 8; i++) {
+        ChatAttachments.addUploaded({ uploadName: `f${i}.csv`, path: `uploads/f${i}.csv`, kind: "data" });
+      }
+      const full = ChatAttachments.refuseIfFull();
+      const said = toasts.map((t) => t[0]).join(" ");
+      console.log(JSON.stringify({ full, said, count: ChatAttachments.count() }));
+    """)
+    assert out["full"] is True
+    assert out["count"] == 8, "refuseIfFull must not itself add or remove a chip"
+    assert "8 attachments" in out["said"]
+
+
+def test_refuse_if_full_is_false_with_room_to_spare():
+    out = _run("""
+      console.log(JSON.stringify({ full: ChatAttachments.refuseIfFull(), toasts }));
+    """)
+    assert out["full"] is False
+    assert out["toasts"] == []
 
 
 def test_oversized_paste_never_reaches_the_wire():

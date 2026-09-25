@@ -131,12 +131,17 @@ const plusMenu = null;
 const SAY = {};
 const addUploadedCalls = [];
 let _coDriveRefused = false;
+let _stripFull = false;
 const ChatAttachments = {
   uploadName: (f) => f.name,
   addUploaded: (details) => { addUploadedCalls.push(details); return true; },
   refuseIfCoDrive: () => {
     if (_coDriveRefused) toasts.push(["Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace.", "error"]);
     return _coDriveRefused;
+  },
+  refuseIfFull: () => {
+    if (_stripFull) toasts.push(["Up to 8 attachments per message.", "warn"]);
+    return _stripFull;
   },
 };
 class FormData {
@@ -444,3 +449,40 @@ def test_a_co_drive_data_dialog_never_uploads():
     assert out["requests"] == []
     assert out["addUploadedCalls"] == []
     assert any("co-drive" in t for t, _ in out["toasts"])
+
+
+# ---------------------------------------------------------------------------
+# A full attachment strip is refused BEFORE uploading, not after (Devin
+# Review): checking only inside addUploaded() meant the file was already
+# saved server-side and the dialog had already closed on a success toast by
+# the time the cap refused the chip — the sender saw success, the next
+# message quietly omitted the file.
+# ---------------------------------------------------------------------------
+
+
+def test_a_full_strip_media_dialog_never_uploads():
+    out = _run("""
+      (async () => {
+        _stripFull = true;
+        dropOnZone(rtf);
+        await pressUpload();
+        console.log(JSON.stringify({ requests, addUploadedCalls, toasts }));
+      })();
+    """)
+    assert out["requests"] == []
+    assert out["addUploadedCalls"] == []
+    assert any("8 attachments" in t for t, _ in out["toasts"])
+
+
+def test_a_full_strip_data_dialog_never_uploads():
+    out = _run("""
+      (async () => {
+        _stripFull = true;
+        dropOnDataZone(q1);
+        await pressDataUpload();
+        console.log(JSON.stringify({ requests, addUploadedCalls, toasts }));
+      })();
+    """)
+    assert out["requests"] == []
+    assert out["addUploadedCalls"] == []
+    assert any("8 attachments" in t for t, _ in out["toasts"])

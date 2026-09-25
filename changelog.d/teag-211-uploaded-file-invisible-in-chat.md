@@ -6,4 +6,5 @@
   could upload the same file several times. A co-drive session now refuses
   the upload outright with the same reason the paste/drop path already
   gives, instead of sending a message that points the agent at a path its
-  ephemeral sandbox cannot reach.
+  ephemeral sandbox cannot reach, and a strip already at the 8-attachment
+  cap is refused before uploading rather than after.
