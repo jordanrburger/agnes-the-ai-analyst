@@ -84,4 +84,19 @@ final class LibraryDetailDecodingTests: XCTestCase {
     XCTAssertEqual(row.name, "notes")
     XCTAssertTrue(row.access.member)
   }
+
+  /// A curated plugin's `use_cases` are `UseCase` objects
+  /// (`{"title", "description", "prompt"}`, `app/api/marketplace.py`), and
+  /// its `tagline` a plain string; each use case is listed by its title.
+  func testAPluginDetailKeepsItsUseCasesAndTagline() throws {
+    let body = #"""
+      {"row": {"kind": "plugin", "id": "m/p", "name": "Plug"},
+       "detail": {"tagline": "Answers revenue questions",
+                  "use_cases": [{"title": "Weekly revenue", "description": "d", "prompt": "p"},
+                                {"title": "Churn check", "description": "d", "prompt": "p"}]}}
+      """#
+    let detail = try AgnesCLIOutputParser.parseLibraryDetail(body)
+    XCTAssertEqual(detail.tagline, "Answers revenue questions")
+    XCTAssertEqual(detail.useCases, ["Weekly revenue", "Churn check"])
+  }
 }

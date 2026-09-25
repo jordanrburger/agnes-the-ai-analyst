@@ -363,7 +363,9 @@ public struct LibraryDetail: Decodable, Equatable, Sendable {
       let c = try decoder.container(keyedBy: CodingKeys.self)
       version = try? c.decodeIfPresent(String.self, forKey: .version)
       tagline = try? c.decodeIfPresent(String.self, forKey: .tagline)
-      useCases = c.value(.useCases, default: [])
+      // `UseCase` objects on a curated plugin (`{"title", "description",
+      // "prompt"}`), listed by title; plain strings still decode.
+      useCases = c.names(.useCases)
       skills = c.names(.skills)
       agents = c.names(.agents)
       commands = c.names(.commands)
@@ -585,7 +587,7 @@ extension LibraryModel {
 }
 
 /// One element of a detail list: a bare string, or an object whose `name`
-/// (falling back to `id`) is what the detail sheet lists.
+/// (falling back to `title`, then `id`) is what the detail sheet lists.
 struct NamedListElement: Decodable {
   let name: String?
 
@@ -596,9 +598,11 @@ struct NamedListElement: Decodable {
     }
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let candidate =
-      (try? c.decodeIfPresent(String.self, forKey: .name)) ?? (try? c.decodeIfPresent(String.self, forKey: .id))
+      (try? c.decodeIfPresent(String.self, forKey: .name))
+      ?? (try? c.decodeIfPresent(String.self, forKey: .title))
+      ?? (try? c.decodeIfPresent(String.self, forKey: .id))
     name = candidate.flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
   }
 
-  enum CodingKeys: String, CodingKey { case name, id }
+  enum CodingKeys: String, CodingKey { case name, title, id }
 }
