@@ -96,6 +96,22 @@ Two evaluations, not one:
 - **After the pilot** (Task 6 flipped, Task 7 merged): #1, #3 and #4 are known. A fail on #3 or #4 stops here. The pilot route stays live only if #3 is at least a draw; otherwise `web/spa-routes.json` drops the entry (the `/_legacy` twin was the canonical page all along) and the shell stays in the tree for a later attempt. Plan A, Plan B and Tasks 1–2 keep their value either way.
 - **After the second page**: #2 is known. Only then do the broad waves in *What comes after Plan C* item 1 open. A fail on #2 means the pipeline is not cheap enough yet — fix the pipeline (client generation, gate recording, the route recipe), do not push more pages through it.
 
+**Measured on the pilot (2026-09-25),** before Task 6's flip landed, on a local merge of the Task 3–5 branches with the route flipped, both twins served by one `web/gates/serve.sh` instance with six seeded digests:
+
+| | React `/admin/knowledge-digests` | Legacy `/_legacy/admin/knowledge-digests` |
+|---|---|---|
+| axe, WCAG 2.1 AA tag set | 20 (`color-contrast` 19, `link-in-text-block` 1) | the same 20 — inherited from the shared chrome and tokens |
+| Console errors | 0 | 0 |
+| DOM nodes | 830 | 831 |
+| Table visible, localhost | 164 ms | 158 ms |
+| Table visible, throttled (150 ms RTT, 1.6 Mbps, 4× CPU), cold cache | 4 009 ms | 1 981 ms |
+| Same, warm cache | 513 ms | 483 ms |
+| Extra transfer | +128 KB gzip JS, +40 KB gzip CSS (immutable-cached) | — |
+
+`@keboola/validate-ui` scored both twins 0 on runtime health for the same false positive — the phrase `something went wrong` in inline JS shared by every page (`app/web/templates/_app_scripts.html`) reads as an error overlay — so #3's `validate-ui` column is not usable until the tool is fixed; the axe column is. Reading: a draw on quality, a draw once cached, and a cold-load cost that is the price of the bundle rather than of the page. The team read that as go (ADR-FE-6). Proposed in place of a one-off number, two guards carried into every later flip: **initial JS ≤ 150 KB gzip** for the SPA entry, and **warm load within 100 ms of the legacy twin** on the throttled profile. The cold-load gap is tracked, not gated, until route-level code splitting exists.
+
+Since ADR-FE-6, #3 is read against the structural-parity gate (spec §11), not the pixel one: a migrated page may look different from its twin when the difference comes from its archetype.
+
 The named alternative when the gate says no is not "Jinja as-is". It is the same Vite + TypeScript + Vitest toolchain from Task 4 without React, driving the existing templates: typed, tested, linted vanilla modules. Everything Plan C builds outside the React components — shell, route list, typed client, CI job, immutable assets — carries over to that path unchanged.
 
 ---
@@ -104,14 +120,15 @@ The named alternative when the gate says no is not "Jinja as-is". It is the same
 
 Ordered by value; each item is a wave under the same gates. Nothing here touches the desktop client.
 
-1. **More admin pages in generous, gated waves.** Pick by churn and complaints (TCRD issues), not alphabetically. Each flip = file route + JSON entry + posture + page test + parity baseline + **mirror entry** (recipe in `docs/frontend-spa.md`). Task 8 is a precondition for this wave, not a parallel nicety: the registry and the new-feature rule exist so that a dozen flips do not have to be reconstructed afterwards, and so that ordinary product work during the wave has a stated home (spec §7.2).
+0. **Archetypes first (spec ADR-FE-6, §7.3).** Extract `IndexPage` from the pilot into `web/src/patterns/`, add the archetype guard and `.claude/rules/frontend-patterns.md`, and re-record the pilot's baseline. Then the **second page is a detail page** — `/admin/data-packages/{package_id}`: medium size, already backed by `GET /api/admin/data-packages/{id}`, and its index sibling `/admin/data-packages` is the natural third page. It builds `DetailPage` and is where decision-gate #2 is measured. The waves below open only once both archetypes exist. Page-by-kind mapping for choosing waves: [`../specs/2026-09-25-web-page-archetype-inventory.md`](../specs/2026-09-25-web-page-archetype-inventory.md).
+1. **More admin pages in generous, gated waves.** Pick by churn and complaints (TCRD issues), not alphabetically. Each flip = file route composed from an archetype + JSON entry + posture + page test + structural parity + the page's own baseline + **mirror entry** (recipe in `docs/frontend-spa.md`). Task 8 is a precondition for this wave, not a parallel nicety: the registry and the new-feature rule exist so that a dozen flips do not have to be reconstructed afterwards, and so that ordinary product work during the wave has a stated home (spec §7.2).
 2. **Gated / feature-flagged pages last** — they have the fewest users and the least parity evidence.
 3. **~22 suspicious API routes + stale fetch literals** → deprecate-or-wire follow-ups per census §3 (not re-listed here).
 4. **Telemetry for behavioural deadness** (`usage_turns`, `llm_calls`, `audit_log`, proxy log) before pruning anything the census marked *live but unused*.
 5. **`@keboola/brand-registry`** the day a design-system *component* (not just the stylesheet) mounts in the SPA.
 6. **`validate-ui` advisory job on every route in `web/gates/pages.json`, Jinja and SPA alike** (handed over from Plan B). One job, one served instance (`web/gates/serve.sh`), one score per route per run. The legacy scores are the baseline the decision gate's #3 reads, and the per-route history shows whether a migrated page moved. Advisory (`continue-on-error: true`) until the SPA scores are stable, then blocking for SPA routes only, as the spec says.
 7. **Response models for `/api/collections` and the other `{}`-typed routes** the SPA consumes; each removes a client-side cast.
-8. **Fix the `<slug>` subtitle quirk** (the hero subtitle's `<slug>` is swallowed as a tag) in the legacy page and the SPA together, under the parity gate.
+8. **Fix the `<slug>` subtitle quirk** (the hero subtitle's `<slug>` is swallowed as a tag) in the legacy page and the SPA together, under the parity gate — or in `PageHeader` once, for every archetype page.
 
 ---
 
