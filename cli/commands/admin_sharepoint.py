@@ -128,6 +128,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import time
 from datetime import date
 from pathlib import Path
@@ -162,7 +163,7 @@ _RETRY_MODES = ("off", "on_gate_fail", "always")
 _PROVIDERS = ("inherit", "anthropic", "vertex")
 
 
-def _fail(resp) -> None:
+def _fail(resp, hint: str | None = None) -> None:
     try:
         body = resp.json()
     except Exception:
@@ -181,7 +182,77 @@ def _fail(resp) -> None:
     else:
         msg = resp.text or f"HTTP {resp.status_code}"
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
+    if hint:
+        typer.echo(hint, err=True)
     raise typer.Exit(1)
+
+
+def _invalid_group_ids_hint(resp, mapping: dict[str, list[str]], edited: str | None, connection_id: str) -> str | None:
+    """What to do about a ``400 invalid_group_id`` from the site-group-map
+    PATCH.
+
+    That endpoint re-validates the WHOLE map, so an entry mapped to an Agnes
+    group that has since been deleted fails every later call, and the bare
+    error code never says which entry. ``mapping`` is what this call sent, so
+    it can name the site group holding each unknown id. ``edited`` is the site
+    group this call just wrote (``None`` for ``--unmap``): its ids came from
+    ``--group``, not from the stored map.
+
+    One stale entry is dropped with ``--unmap``. Several cannot be: a call
+    changes one site group and the server validates the whole map, so each
+    call is rejected for the others. The admin page's "Map site groups…"
+    form sends the whole map in one request and drops groups that no longer
+    exist, so that is what several stale entries are pointed at. ``None``
+    for any other error, and for a server that does not list the ids.
+    """
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if resp.status_code != 400 or not isinstance(detail, dict):
+        return None
+    if detail.get("error") != "invalid_group_id":
+        return None
+    ids = detail.get("group_ids")
+    unknown = [gid for gid in ids if isinstance(gid, str)] if isinstance(ids, list) else []
+    lines: list[str] = []
+    typed = [gid for gid in mapping.get(edited, []) if gid in unknown] if edited else []
+    if typed:
+        lines.append(
+            f"  --group names Agnes group(s) that do not exist: {', '.join(typed)} "
+            "(ids: `agnes admin group list --json`)"
+        )
+    stale = {
+        site_group: [gid for gid in group_ids if gid in unknown]
+        for site_group, group_ids in mapping.items()
+        if site_group != edited and any(gid in unknown for gid in group_ids)
+    }
+    for site_group, gone in stale.items():
+        name = shlex.quote(site_group)
+        lines.append(f"  Site group {name} maps Agnes group(s) that no longer exist: {', '.join(gone)}")
+    if len(stale) == 1:
+        name = shlex.quote(next(iter(stale)))
+        lines.append(
+            f"  Drop it: agnes admin sharepoint acl map-site-group {connection_id} --site-group {name} --unmap"
+        )
+    if stale:
+        together = (
+            'clear them together with "Map site groups…" on this connection in Admin > Data sources '
+            "(/admin/data-sources), then Save"
+        )
+        if len(stale) > 1:
+            lines.append(
+                "  A call changes one site group and the server validates the whole map, "
+                f"so these cannot be dropped one at a time: {together}."
+            )
+        else:
+            lines.append(f"  If that fails again for another site group, several are stale: {together}.")
+    held = {gid for group_ids in mapping.values() for gid in group_ids}
+    elsewhere = [gid for gid in unknown if gid not in held]
+    if elsewhere:
+        lines.append(f"  The server also reports unknown group id(s): {', '.join(elsewhere)}")
+    return "\n".join(lines) or None
 
 
 @admin_sharepoint_app.command("extract")
@@ -2198,6 +2269,12 @@ def acl_map_site_group(
     map in one call; this command reads the connection's current map first
     and only changes the ONE ``--site-group`` entry, so mapping a second
     site group later never clobbers the first.
+
+    A ``400 invalid_group_id`` is that same re-validation: an entry mapped
+    earlier to an Agnes group that has since been deleted fails every later
+    call. The error then names the site group holding it and the command
+    that drops it; several stale entries cannot be dropped one call at a
+    time, so it points at the admin page's "Map site groups…" form instead.
     """
     if group and unmap:
         typer.echo("Error: --group and --unmap are mutually exclusive", err=True)
@@ -2220,7 +2297,8 @@ def acl_map_site_group(
         json={"mapping": mapping},
     )
     if resp.status_code != 200:
-        _fail(resp)
+        hint = _invalid_group_ids_hint(resp, mapping, None if unmap else site_group, connection_id)
+        _fail(resp, hint)
     result = resp.json()
     if as_json:
         typer.echo(json.dumps(result, indent=2))
