@@ -19,7 +19,7 @@ FROM python:3.13-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends \
         curl git \
         libreoffice-core libreoffice-writer libreoffice-calc libreoffice-impress \
-        fonts-liberation \
+        fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv

@@ -1014,6 +1014,10 @@
        margin-top:auto, muted 12.5px type) on the element. See _footer.html. #}
     {% with footer_class = 'cloud-chat-empty-foot' %}{% include '_footer.html' %}{% endwith %}
   </section>
+
+  {# Deck preview widget island (ADR-FE-7). Hidden until chat.js opens a
+     deck; hidden elements take no grid track. #}
+  <div data-agnes-island="deck-preview" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
 </div>
 {% endblock %}
 
@@ -1051,4 +1055,5 @@
      `defer`, so document order here is enough. #}
   <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};</script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
+  {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
 {% endblock %}

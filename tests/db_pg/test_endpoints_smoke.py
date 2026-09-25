@@ -4161,6 +4161,16 @@ KNOWN_UNTESTED = {
     "GET /api/chat/sessions/{chat_id}/files/preview",
     "GET /api/chat/sessions/{chat_id}/files/raw",
     "POST /api/chat/sessions/{chat_id}/files/save-artefact",
+    # Chat deck preview (2026-09-25 design) — the same owner-scoped read over
+    # the caller's own session dir, one call further: `.../files/deck` renders
+    # a `.pptx` to per-slide PNGs (in-process, on a thread, no worker job or
+    # repo of its own) and `.../files/deck/slide` streams one, gated on a key
+    # the caller resolved through the manifest call. No new repo
+    # methods/migration. Behaviour (ownership 404s, the 415 on a non-deck, the
+    # malformed-key 422, a rewritten deck getting a new key) covered in
+    # tests/test_chat_deck_preview_routes.py.
+    "GET /api/chat/sessions/{chat_id}/files/deck",
+    "GET /api/chat/sessions/{chat_id}/files/deck/slide",
     # Thumbs feedback on a chat turn (LLM observability design §3.5) — a
     # PG-only repo resolved as a dependency (typed 501 on DuckDB) rating a
     # live turn on the caller's own session, same class as the sibling

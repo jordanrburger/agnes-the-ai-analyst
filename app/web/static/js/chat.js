@@ -2857,6 +2857,9 @@ async function deleteSession(chatId) {
     // conversation that no longer exists. (Devin Review.)
     closeCitationPanel(false);
     setCitationReturn(null);
+    // Same for the deck pane: its slides and Download link belong to the
+    // deleted conversation.
+    document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
     _syncSessionUrl(null);
     markActiveSidebar(null);
     if (ws) { ws.close(); ws = null; }
@@ -9101,6 +9104,9 @@ let previewSlug = null;
 /** Lazily build the split-pane DOM the first time a preview directive
  *  arrives. Idempotent — a second call just returns the existing pane. */
 function _ensurePreviewPane() {
+  // One right-hand pane at a time: the deck preview island yields to an app
+  // preview, on every activation — a reused pane included.
+  document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
   if (previewPaneEl) return previewPaneEl;
   const shell = document.querySelector(".cloud-chat-shell");
   if (!shell) return null;
@@ -9149,7 +9155,12 @@ function _ensurePreviewPane() {
   return pane;
 }
 
-function _teardownPreviewPane() {
+/** The deck preview island shares the app pane's grid track. */
+function _deckPaneOpen() {
+  return !!document.querySelector('[data-agnes-island="deck-preview"]:not([hidden])');
+}
+
+function _teardownPreviewPane({ keepGrid = false } = {}) {
   if (previewIframeEl) {
     // Drop the iframe's document so the app's JS stops running once the
     // pane is gone rather than lingering as a detached background tab.
@@ -9157,11 +9168,18 @@ function _teardownPreviewPane() {
   }
   if (previewPaneEl) previewPaneEl.remove();
   const shell = document.querySelector(".cloud-chat-shell");
-  if (shell) shell.classList.remove("has-preview-pane");
+  // Keep the track while the deck pane holds it, or it collapses under the deck.
+  if (shell && !keepGrid && !_deckPaneOpen()) shell.classList.remove("has-preview-pane");
   previewPaneEl = null;
   previewIframeEl = null;
   previewSlug = null;
 }
+
+document.addEventListener("chat:side-panel-open", (e) => {
+  // The deck is taking the track but has not unhidden its mount yet: keep the
+  // class, or the track collapses for a frame until the island re-adds it.
+  if (e.detail === "deck-preview" && previewPaneEl) _teardownPreviewPane({ keepGrid: true });
+});
 
 /** Install the preview cookie on the (same-site) app origin by hitting the
  *  preview-grant endpoint same-origin — the browser is already the chat user,
@@ -9246,6 +9264,8 @@ async function renderDataAppPreview(directive) {
   // The cookie MUST land on the app origin before the iframe's first request,
   // so the proxy's preview-token branch authorizes it.
   await _installPreviewCookie(directive.slug);
+  // A deck (or a close directive) may have taken the slot while this waited.
+  if (previewPaneEl !== pane) return;
   if (placeholder) placeholder.hidden = true;
   if (iframe) {
     iframe.hidden = false;
@@ -9265,6 +9285,8 @@ function refreshDataAppPreview(directive) {
 }
 
 function closeDataAppPreview(directive) {
+  // Nothing to close: the pane is already gone (a deck may hold the slot now).
+  if (!previewPaneEl) return;
   if (previewSlug && directive.slug && previewSlug !== directive.slug) return;
   _teardownPreviewPane();
 }
@@ -12193,11 +12215,26 @@ if (_recoveredDraftAttachments.length) {
     filesStatusEl.hidden = !msg;
   }
 
+  // Deck preview widget island (ADR-FE-7). Decks go to the React pane when
+  // it is on the page and mounted; otherwise to the text modal as before.
+  const DECK_ISLAND = '[data-agnes-island="deck-preview"][data-ready]';
+  function isDeck(f) {
+    return /\.pptx$/i.test(f.name || f.path || "");
+  }
+  function openDeckPreview(chatId, f, auto) {
+    if (!isDeck(f) || !document.querySelector(DECK_ISLAND)) return false;
+    document.dispatchEvent(new CustomEvent("agnes:deck-preview-open", {
+      detail: { chatId: chatId, path: f.path, name: f.name, auto: !!auto },
+    }));
+    return true;
+  }
+
   // Opens the shared preview modal on one session file. Defined here rather
   // than inline so the row's two entry points (the eye button, the name)
   // cannot drift apart. No-ops when file_preview.js has not loaded — the
   // download and save actions still work, which is the pre-preview behaviour.
   function openPreview(chatId, f) {
+    if (openDeckPreview(chatId, f, false)) return;
     if (typeof window.openFilePreview !== "function") return;
     window.openFilePreview({
       previewUrl:
@@ -12502,7 +12539,7 @@ if (_recoveredDraftAttachments.length) {
     renderFileList(chatId, files, truncated, supported);
     updateFilesBadge(files.length);
     _filesSessionId = chatId;
-    _knownOutputs = new Set(files.filter(isDeliverable).map((f) => f.path));
+    _knownOutputs = knownFrom(files);
     _baselineKnown = true;
   }
 
@@ -12569,7 +12606,7 @@ if (_recoveredDraftAttachments.length) {
   // Anything else only moves the count on the button.
 
   const OUTPUTS_PREFIX = "outputs/";
-  let _knownOutputs = new Set();
+  let _knownOutputs = new Map();
   // Two different questions, and conflating them was a bug: `_filesSessionId`
   // is which conversation the drawer is BOUND to (claimed synchronously, so
   // the badge/row reset can happen before the listing round-trip), while
@@ -12586,6 +12623,13 @@ if (_recoveredDraftAttachments.length) {
 
   function isDeliverable(f) {
     return typeof f.path === "string" && f.path.startsWith(OUTPUTS_PREFIX);
+  }
+
+  // The deliverables seen so far, each path mapped to its `modified_at`. A
+  // deck the agent saves again keeps its path, and only the stamp moving says
+  // its slides changed.
+  function knownFrom(files) {
+    return new Map(files.filter(isDeliverable).map((f) => [f.path, f.modified_at]));
   }
 
   // The baseline is established when the conversation OPENS. Deriving it
@@ -12613,7 +12657,7 @@ if (_recoveredDraftAttachments.length) {
     // conversation's count and rows, whose links carry the old chat id.
     const seq = ++_filesSeq;
     _filesSessionId = chatId;
-    _knownOutputs = new Set();
+    _knownOutputs = new Map();
     _baselineKnown = false;
     updateFilesBadge(0);
     if (drawerOpen() && filesListEl) {
@@ -12624,7 +12668,7 @@ if (_recoveredDraftAttachments.length) {
     // A newer switch (or a turn-end baseline) landed while this was in
     // flight — that one owns the state now.
     if (!ok || seq !== _filesSeq || currentChatId !== chatId) return;
-    _knownOutputs = new Set(files.filter(isDeliverable).map((f) => f.path));
+    _knownOutputs = knownFrom(files);
     _baselineKnown = true;
     updateFilesBadge(files.length);
     if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
@@ -12648,7 +12692,7 @@ if (_recoveredDraftAttachments.length) {
       // exists to avoid — and would stop this branch from retrying.
       if (!seed.ok || seq !== _filesSeq || currentChatId !== chatId) return;
       _filesSessionId = chatId;
-      _knownOutputs = new Set(seed.files.filter(isDeliverable).map((f) => f.path));
+      _knownOutputs = knownFrom(seed.files);
       _baselineKnown = true;
       updateFilesBadge(seed.files.length);
       return;
@@ -12660,16 +12704,27 @@ if (_recoveredDraftAttachments.length) {
     // same files as fresh.
     if (!ok || seq !== _filesSeq || currentChatId !== chatId) return;
     updateFilesBadge(files.length);
-    const fresh = files.filter(isDeliverable).filter((f) => !_knownOutputs.has(f.path));
-    _knownOutputs = new Set(files.filter(isDeliverable).map((f) => f.path));
+    const deliverables = files.filter(isDeliverable);
+    const fresh = deliverables.filter((f) => !_knownOutputs.has(f.path));
+    // A deck saved again under its old path is not fresh (its chip is already
+    // on the answer that first made it), but its slides changed, so it is
+    // shown again.
+    const rewritten = deliverables.filter(
+      (f) => isDeck(f) && _knownOutputs.has(f.path) && _knownOutputs.get(f.path) !== f.modified_at,
+    );
+    _knownOutputs = knownFrom(files);
     if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
-    if (!fresh.length) return;
+    if (!fresh.length && !rewritten.length) return;
     // The file belongs to the turn that made it, so it is delivered THERE —
     // as a chip on the answer, beside the sentence naming it — rather than by
     // throwing a panel over the conversation. The drawer stays reachable from
     // the header for everything the session has accumulated; it just stops
     // being the thing that interrupts the read.
     renderFileChips(chatId, fresh);
+    // A deck the turn just wrote is shown, not only mentioned — unless the
+    // user closed the pane in this chat (the island ignores `auto` then).
+    const newestDeck = [...rewritten, ...fresh.filter(isDeck)].pop();
+    if (newestDeck) openDeckPreview(chatId, newestDeck, true);
   });
 
   /** Attach file chips to the newest assistant bubble. Hovering (or focusing)
@@ -12731,6 +12786,16 @@ if (_recoveredDraftAttachments.length) {
     save.textContent = "Save to Library";
     save.addEventListener("click", () => saveChipToLibrary(chatId, f, save));
 
+    let preview = null;
+    if (isDeck(f)) {
+      preview = document.createElement("button");
+      preview.type = "button";
+      preview.className = "cloud-chat-file-chip-action";
+      preview.textContent = "Preview";
+      preview.addEventListener("click", () => openPreview(chatId, f));
+    }
+
+    if (preview) actions.appendChild(preview);
     actions.appendChild(dl);
     actions.appendChild(save);
     chip.appendChild(label);

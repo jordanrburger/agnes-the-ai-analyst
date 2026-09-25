@@ -13045,6 +13045,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{chat_id}/files/deck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deck Preview Manifest
+         * @description Render a deck's slides to images, or report the render's progress.
+         *
+         *     The first call reads the file, hashes it, and starts a background render;
+         *     polls that pass the returned ``key`` skip the read while it is rendering.
+         */
+        get: operations["deck_preview_manifest_api_chat_sessions__chat_id__files_deck_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/files/deck/slide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deck Preview Slide
+         * @description One rendered slide. Only for a key the caller resolved through a deck they own.
+         */
+        get: operations["deck_preview_slide_api_chat_sessions__chat_id__files_deck_slide_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{chat_id}/files/download": {
         parameters: {
             query?: never;
@@ -28107,6 +28150,58 @@ export interface components {
         DatasourceSecretBody: {
             /** Value */
             value: string;
+        };
+        /**
+         * DeckPreviewResponse
+         * @description A rendered deck, or where its render stands.
+         *
+         *     ``rendering`` carries ``key`` and ``retry_after_ms``: poll again with
+         *     ``key`` and the server answers from its cache without re-reading the
+         *     file. ``failed`` carries a human ``reason``; the client offers the text
+         *     preview (``…/files/preview``) instead.
+         */
+        DeckPreviewResponse: {
+            /** Key */
+            key?: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Reason */
+            reason?: string | null;
+            /** Retry After Ms */
+            retry_after_ms?: number | null;
+            /**
+             * Slide Total
+             * @default 0
+             */
+            slide_total: number;
+            /**
+             * Slides
+             * @default []
+             */
+            slides: components["schemas"]["DeckSlide"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "rendering" | "ready" | "failed" | "too_large";
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
+        /** DeckSlide */
+        DeckSlide: {
+            /** Height */
+            height: number;
+            /** Image Url */
+            image_url: string;
+            /** Index */
+            index: number;
+            /** Width */
+            width: number;
         };
         /** DelegateRequest */
         DelegateRequest: {
@@ -57319,6 +57414,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFilesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deck_preview_manifest_api_chat_sessions__chat_id__files_deck_get: {
+        parameters: {
+            query: {
+                /** @description Session-relative file path, as returned by the listing. */
+                path: string;
+                /** @description The key a previous call returned; lets a poll skip re-reading the file while it renders. */
+                key?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckPreviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deck_preview_slide_api_chat_sessions__chat_id__files_deck_slide_get: {
+        parameters: {
+            query: {
+                /** @description Session-relative file path of the deck. */
+                path: string;
+                key: string;
+                n: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One rendered slide. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
                 };
             };
             /** @description Not authenticated */
