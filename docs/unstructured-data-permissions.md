@@ -476,6 +476,9 @@ what the read surfaces *answer* — and those are different code paths.
 
 ## See also
 
+- [`sharepoint-acl-current-implementation.md`](sharepoint-acl-current-implementation.md)
+  — code-verified walkthrough of the pipeline and the ACL gaps; lists where
+  this page and the code disagree
 - [`RBAC.md`](RBAC.md) — groups, members, resource grants, the god-mode and
   `Everyone` rules, sync-source segregation
 - [`admin/collections-vs-data-packages.md`](admin/collections-vs-data-packages.md)
