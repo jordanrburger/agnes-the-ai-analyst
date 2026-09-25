@@ -2269,7 +2269,7 @@ async function fetchTranscriptMarkdown(chatId, title) {
   const msgs = await res.json();
   const out = [`# ${title}`, "", `Session: \`${chatId}\``, `Exported: ${new Date().toISOString()}`, ""];
   for (const m of msgs) {
-    const who = m.role === "user" ? "You" : m.role === "assistant" ? "Agnes" : m.role;
+    const who = m.role === "user" ? "You" : m.role === "assistant" ? _brandName() : m.role;
     out.push(`## ${who} · ${m.created_at}`, "", stripNextActionsFence((m.content || "").trim()), "");
     for (const tc of m.tool_calls || []) {
       const call = formatToolCall(tc);
@@ -4017,7 +4017,7 @@ function _submitFailureNotice(err) {
   // The sentence for a failure NOBODY explained: a socket that never opened, a
   // dropped connection, a fetch that threw. This is what the catch used to say
   // for every failure, and it is right for exactly these.
-  const UNREACHABLE = "Agnes couldn't be reached just now.";
+  const UNREACHABLE = `${_brandName()} couldn't be reached just now.`;
   const cause = refusalCopy({ ...(detail || {}), status, code }, UNREACHABLE);
   return {
     message: `${cause} ${BACK}`,
@@ -5734,7 +5734,7 @@ function renderMessage(m) {
     note.setAttribute("role", "status");
     note.textContent = (m.content || "").trim()
       ? "This answer was interrupted before it finished."
-      : "This answer was interrupted before Agnes wrote anything — ask again to retry.";
+      : `This answer was interrupted before ${_brandName()} wrote anything — ask again to retry.`;
     nodes.push(note);
   }
   // Runs of consecutive cards fold into groups here exactly as they do live,
@@ -7602,7 +7602,7 @@ function renderQuestionRequest(frame) {
   head.appendChild(icon);
   const name = document.createElement("span");
   name.className = "cloud-chat-tool-name";
-  name.textContent = questions.length > 1 ? "Agnes has some questions" : "Agnes has a question";
+  name.textContent = questions.length > 1 ? `${_brandName()} has some questions` : `${_brandName()} has a question`;
   head.appendChild(name);
   wrap.appendChild(head);
 

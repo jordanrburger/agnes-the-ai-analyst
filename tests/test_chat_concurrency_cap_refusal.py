@@ -260,19 +260,28 @@ def _slice_fn(src: str, opener: str) -> str:
     return src[start : src.index("\n}\n", start) + 3]
 
 
-def _notice(err: dict, sessions_cache: list[dict] | None = None) -> dict:
+def _notice(err: dict, sessions_cache: list[dict] | None = None, brand: str | None = None) -> dict:
     """Run chat.js's `_submitFailureNotice` against its real dependencies.
 
-    The two helpers are sliced out (chat.js is not importable under node — it
+    The helpers are sliced out (chat.js is not importable under node — it
     reaches for `document` at module scope) but `refusalCopy` and
     `requestErrorTone` are imported from the shipped `chat_errors.js`, so what
     this asserts on is the real mapping and the real sentences.
+
+    The outage sentence names the instance's own brand via `_brandName()`,
+    which reads `#chat-agent-select`'s `data-brand` off the live document —
+    faked here as a single node, `brand=None` leaving it absent for the
+    "Agnes" fallback (same seam as `TestWhoseNameIsInTheCopy` in
+    `tests/test_chat_reach_line.py`).
     """
     src = CHAT_JS.read_text(encoding="utf-8")
+    fake_wrap = "null" if brand is None else json.dumps({"dataset": {"brand": brand}})
     script = "\n".join(
         [
             f"import {{ refusalCopy, requestErrorTone }} from {json.dumps(CHAT_ERRORS_JS.resolve().as_uri())};",
             f"const _sessionsCache = {json.dumps(sessions_cache or [])};",
+            f"const document = {{ getElementById: () => ({fake_wrap}) }};",
+            _slice_fn(src, "function _brandName() {"),
             _slice_fn(src, "function _submitFailureNotice(err) {"),
             _slice_fn(src, "function _openConversationTitles(ids) {"),
             f"process.stdout.write(JSON.stringify(_submitFailureNotice({json.dumps(err)})));",
@@ -384,6 +393,15 @@ def test_a_failure_nobody_explained_keeps_the_outage_sentence() -> None:
     assert notice["message"] == "Agnes couldn't be reached just now. Your question is back in the box."
     assert notice["tone"] == "error"
     assert notice["items"] == []
+
+
+def test_a_branded_instance_names_itself_in_the_outage_sentence() -> None:
+    """TEAG-217: the outage sentence names the product, so on a white-labelled
+    instance it has to name THEIRS — same rule as every other sentence that
+    names Agnes on screen (`TestWhoseNameIsInTheCopy`)."""
+    notice = _notice({"message": "WebSocket did not open within 6 s"}, brand="Example Analytics")
+    assert notice["message"] == "Example Analytics couldn't be reached just now. Your question is back in the box."
+    assert notice["tone"] == "error"
 
 
 def test_a_server_fault_is_not_described_as_a_cap_or_as_unreachable() -> None:

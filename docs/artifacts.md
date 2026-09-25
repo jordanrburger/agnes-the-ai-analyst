@@ -50,6 +50,22 @@ a second, host-routed router answers `/p/{share_id}` and friends on
 - `google_storage_hmac_key.artifacts` — an S3-compatible (SigV4) key pair
   on the VM's own service account, scoped to that bucket only
   (`roles/storage.objectAdmin` on the bucket, nothing project-wide).
+
+  **Prerequisite — the Terraform deploy service account must be allowed to
+  create HMAC keys** (`storage.hmacKeys.create`). `roles/storage.admin` does
+  **not** include it; grant `roles/storage.hmacKeyAdmin` on the project:
+
+  ```bash
+  gcloud projects add-iam-policy-binding <project> \
+      --member="serviceAccount:agnes-deploy@<project>.iam.gserviceaccount.com" \
+      --role="roles/storage.hmacKeyAdmin" --condition=None
+  ```
+
+  Without it the first apply with `artifacts_enabled = true` fails on this
+  resource with `Error 403: ... does not have storage.hmacKeys.create
+  access`. `scripts/bootstrap-gcp.sh` grants the role to a newly
+  bootstrapped deploy SA; a project bootstrapped before it did, or whose
+  deploy SA was provisioned some other way, needs the one-off grant above.
 - Two Secret Manager secrets holding the key pair, auto-injected into every
   VM's `/opt/agnes/.env` as `AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY` /
   `AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY` through the module's existing
