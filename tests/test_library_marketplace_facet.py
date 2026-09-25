@@ -170,3 +170,23 @@ def test_one_marketplace_offers_no_marketplace_facet(seeded_app, switch_on):
     assert '<div class="fbar-cat" data-cat="marketplace">' not in page
     # The row still carries its marketplace — the facet is withheld, not the data.
     assert page.count('data-marketplace="only-mp"') == 2
+
+
+def test_unnarrowed_library_offers_it_after_tags(seeded_app, monkeypatch):
+    """With the switch off, /library is the one page plugins live on, beside
+    files, data and skills: the facet is offered there too, but as one
+    refinement among the others, not ahead of them."""
+    monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+    _seed(
+        [
+            ("finance-mp", "Finance skills", [("budget-helper", "Data & Analytics")]),
+            ("marketing-mp", "Marketing skills", [("campaign-writer", "Communication")]),
+        ]
+    )
+    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 200, r.text
+    page = r.text
+    assert _facet_options(page, "marketplace") == {"finance-mp": "Finance skills", "marketing-mp": "Marketing skills"}
+    assert page.index('<div class="fbar-cat" data-cat="tag">') < page.index(
+        '<div class="fbar-cat" data-cat="marketplace">'
+    )

@@ -2446,13 +2446,19 @@
          menu is not built at all rather than built empty. It comes back on its
          own — these are page-load facts, and the next render with two of
          anything in it has a live control again. #}
-      {# Marketplace first: on the Marketplace page "which marketplace (and so
-         which team or domain) is this from" is the question people browse by.
-         In the menu rather than at rest, because an organization can register
+      {# Marketplace: on the Marketplace page it comes FIRST — "which
+         marketplace (and so which team or domain) is this from" is the
+         question people browse by there. On the unnarrowed Library (switch
+         off), where plugins share one list with files, data and skills, it is
+         one refinement among the others and sits after Tags. In the menu
+         rather than at rest either way, because an organization can register
          tens of marketplaces and a row of that many buttons is a wall. Offered
          only when the caller reaches plugins from two or more. #}
-      {% set _cats = [('marketplace', 'Marketplace', library_marketplaces or [])] + (library_entity_cats or []) + [
+      {% set _mkt_cat = [('marketplace', 'Marketplace', library_marketplaces or [])] %}
+      {% set _mkt_first = destination and destination.key == 'marketplace' %}
+      {% set _cats = (_mkt_cat if _mkt_first else []) + (library_entity_cats or []) + [
          ('tag', 'Tags', library_tags),
+         ] + ([] if _mkt_first else _mkt_cat) + [
          ('age', 'Added', library_ages),
          ('ownership', 'Yours or shared', library_ownerships),
          ('owner', 'Owner', library_owners),

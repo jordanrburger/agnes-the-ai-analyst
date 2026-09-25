@@ -6,7 +6,8 @@
   narrow the page to one or several of them. The choice is kept in the URL
   (`?marketplace=a,b`), so a team can share a link to its own shelf; a stale
   value in a link is dropped rather than emptying the page. Offered only when
-  plugins come from two or more marketplaces. Each plugin card's meta line now
+  plugins come from two or more marketplaces; on an instance without the named
+  browse destinations, the single Library page offers it too, after Tags. Each plugin card's meta line now
   names its marketplace ("Plugin · Marketing"), and the marketplace bundled
   with every instance is named after the instance ("From <instance name>")
   and sorts last.
