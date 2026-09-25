@@ -74,6 +74,7 @@ from src.agent_runs import (
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
+    fix_for,
     needs_attention,
     summarize_answer,
     unattended_denial_outcome,
@@ -994,6 +995,8 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         # Who stopped it asking — a person, or a later successful run of the
         # same schedule (`src.agent_runs.cleared_by`). Never the raw user id.
         "cleared_by": cleared_by(row),
+        # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
+        "fix": fix_for(row),
     }
 
 
@@ -1141,6 +1144,7 @@ class ScheduleRunOut(BaseModel):
     acknowledged_at: str | None = None
     needs_attention: bool
     asks_owner: bool = False
+    fix: RunFixOut | None = None
 
 
 class ConnectionIssueOut(BaseModel):
@@ -1154,6 +1158,14 @@ class ConnectionIssueOut(BaseModel):
     href: str
 
 
+class RunFixOut(BaseModel):
+    """The next step for a failed or waiting run — see `src.agent_runs.fix_for`."""
+
+    kind: Literal["section", "retry", "admin", "conversation", "agent"]
+    label: str
+    href: str | None = None
+
+
 class AttentionSummaryOut(BaseModel):
     """One schedule's line in the Needs-you panel — see
     `app.services.agent_activity._attention_summary`."""
@@ -1165,6 +1177,7 @@ class AttentionSummaryOut(BaseModel):
     all_failed: bool = False
     last_error_code: str | None = None
     last_message: str | None = None
+    fix: RunFixOut | None = None
 
 
 class ScheduleRowOut(BaseModel):
@@ -1311,6 +1324,7 @@ class AgentRunOut(BaseModel):
     duration_ms: int | None = None
     acknowledged_at: str | None = None
     cleared_by: Literal["person", "later_success"] | None = None
+    fix: RunFixOut | None = None
 
 
 class RunOutcomeResponse(AgentRunOut):

@@ -5167,6 +5167,16 @@
             ],
             "title": "First At"
           },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunFixOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last_at": {
             "anyOf": [
               {
@@ -17083,6 +17093,43 @@
         "title": "RotateSecretRequest",
         "type": "object"
       },
+      "RunFixOut": {
+        "description": "The next step for a failed or waiting run \u2014 see `src.agent_runs.fix_for`.",
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "kind": {
+            "enum": [
+              "section",
+              "retry",
+              "admin",
+              "conversation",
+              "agent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "RunFixOut",
+        "type": "object"
+      },
       "RunNowOut": {
         "description": "Body of `POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs`.",
         "properties": {
@@ -17269,6 +17316,16 @@
               }
             ],
             "title": "Finished At"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunFixOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "title": "Id",
@@ -17804,6 +17861,16 @@
               }
             ],
             "title": "Finished At"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunFixOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "title": "Id",

@@ -197,7 +197,18 @@
           {% if a.last_message %}<p class="act-needs__msg" title="{{ a.last_message }}">{{ a.last_message }}</p>{% endif %}
         </div>
         <span class="act-needs__acts">
-          <span class="act-needs__fix" data-needs-fix></span>
+          {#- The one next step (`src.agent_runs.fix_for`): a link where the owner
+              can change the cause, Run now where it is usually temporary, and
+              plain words where it is an admin's to fix. -#}
+          <span class="act-needs__fix" data-needs-fix>
+            {%- if a.fix and a.fix.kind == 'retry' -%}
+            <button type="button" class="act-fix act-fix--retry" data-needs-run-now="{{ s.id }}" title="Run it once now. The next scheduled run is not moved.">{{ a.fix.label }}</button>
+            {%- elif a.fix and a.fix.href -%}
+            <a class="act-fix" href="{{ a.fix.href }}">{{ a.fix.label }} →</a>
+            {%- elif a.fix -%}
+            <span class="act-fix act-fix--note">{{ a.fix.label }}</span>
+            {%- endif -%}
+          </span>
           <button type="button" class="act-needs__dismiss" data-needs-dismiss="{{ s.id }}"
                   title="Stop this schedule’s runs asking for attention. They stay in the history with their status.">Dismiss</button>
         </span>

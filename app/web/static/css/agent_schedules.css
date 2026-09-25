@@ -682,3 +682,21 @@
 /* The cadence in words ("Weekdays at 06:00 UTC · 08:00 your time"), the
    stored expression as its tooltip. Body ink, a size under the name. */
 .act-cadence-label { font-size: 12.5px; color: var(--ds-text-secondary); }
+
+/* The one next step beside a failure (`fix_for`): a link or Run now in the
+   page's link colour, an admin-only cause in plain secondary text. */
+.act-fix {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ds-primary);
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.act-fix:hover, .act-fix:focus-visible { text-decoration: underline; }
+.act-fix--note { font-weight: 400; color: var(--ds-text-secondary); cursor: default; white-space: normal; }
+.act-fix--note:hover { text-decoration: none; }

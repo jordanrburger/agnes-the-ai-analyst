@@ -2150,3 +2150,40 @@ class TestOneStatusVocabulary:
         block = js[js.index("var TONE = {") : js.index("};", js.index("var TONE = {"))]
         shared = dict(re.findall(r"(\w+): \"(\w+)\"", block))
         assert jinja == shared
+
+
+class TestEveryFailureSaysWhatFixesIt:
+    def _page(self, web_client, admin_cookie, monkeypatch, code):
+        import app.services.agent_activity as svc
+
+        run = {
+            "id": "r1", "status": "failed", "acknowledged_at": None, "trigger_kind": "schedule",
+            "trigger_ref": "s1", "agent_id": "a1", "error_code": code, "error_message": "boom",
+            "started_at": NOW - timedelta(hours=1),
+        }
+        base = {
+            "id": "s1", "agent_id": "a1", "agent_name": "Delivery Health", "agent_slug": "dh",
+            "agent_is_default": False, "name": "Morning", "schedule": "daily 06:00", "prompt": "p",
+            "enabled": True, "last_run_at": None,
+        }
+        monkeypatch.setattr(
+            svc, "owner_schedules",
+            lambda owner_user_id, *, now=None, connections=None: svc.OwnerSchedules(
+                rows=[svc._row(base, run, [run], (), now=NOW, attention_count=1,
+                               attention_span=(run["started_at"], run["started_at"]))],
+                runs_available=True, attention_total=1,
+            ),
+        )
+        return _get(web_client, admin_cookie)
+
+    def test_a_fixable_cause_links_to_the_builder_section(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, "run_budget_exhausted")
+        assert '<a class="act-fix" href="/agents?open=a1&amp;section=execution">Raise the run budget →</a>' in html
+
+    def test_a_passing_cause_offers_run_now(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, "rate_limit")
+        assert 'data-needs-run-now="s1"' in html and "the model was busy" in html
+
+    def test_an_admin_cause_is_said_without_a_link(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, "daily_budget")
+        assert '<span class="act-fix act-fix--note">Ask an admin' in html

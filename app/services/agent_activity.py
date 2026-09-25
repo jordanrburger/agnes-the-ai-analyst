@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.chat.agent_display import initials
-from src.agent_runs import asks_owner, needs_attention
+from src.agent_runs import asks_owner, fix_for, needs_attention
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -415,6 +415,7 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
     out = {k: _iso(run.get(k)) for k in _RUN_FIELDS}
     out["needs_attention"] = needs_attention(run)
     out["asks_owner"] = asks_owner(run)
+    out["fix"] = fix_for(run)
     return out
 
 
@@ -449,6 +450,8 @@ def _attention_summary(count: int, asking: Any, span: tuple[Any, Any] | None) ->
         # a flagged run's refused tool. Model or driver text — escaped by
         # every renderer, never interpreted.
         "last_message": newest.get("error_message") or newest.get("attention_reason") or newest.get("summary"),
+        # What fixes the newest one — the panel's "Fix →" (`src.agent_runs.fix_for`).
+        "fix": fix_for(newest) if newest else None,
     }
 
 

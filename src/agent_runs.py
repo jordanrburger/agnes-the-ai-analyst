@@ -144,6 +144,77 @@ def asks_owner(row: Mapping[str, Any]) -> bool:
     return not (row.get("trigger_kind") == "schedule" and row.get("triggered_by_user_id"))
 
 
+#: What fixes a failed or waiting run, by the code it ended with — the "Fix →"
+#: beside every failure on the Schedules tab. Each entry is
+#: ``(kind, label, section)``:
+#:
+#: - ``section``: a link into the agent's builder at that section (the owner
+#:   can change what caused it);
+#: - ``retry``: usually temporary — the way out is to try again, via Run now;
+#: - ``admin``: not the owner's to fix — say who can, with no link.
+#:
+#: The codes are the ones `app/chat/agent_run_close.py` records: its own
+#: (`schema_validation_failed`, `wait_exhausted`, `job_failed`) and the chat
+#: engine's error kinds it passes through. Anything not listed falls back to
+#: the conversation (when there is one) or the agent — see `fix_for`. Causes
+#: that reach a run only as free text (a refused data scope, an expired
+#: sign-in) are deliberately NOT guessed from the message.
+FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
+    "run_budget_exhausted": ("section", "Raise the run budget", "execution"),
+    "budget_exhausted": ("section", "Check its token budget", "boundaries"),
+    "engine_approval_failed": ("section", "Allow the tool it needed", "approvals"),
+    "daily_budget": ("admin", "Ask an admin: the instance's daily AI budget is used up", None),
+    "max_session_tokens": ("retry", "Try again — the conversation hit its length limit", None),
+    "rate_limit": ("retry", "Try again — the model was busy", None),
+    "server_restarting": ("retry", "Try again — Agnes was restarting", None),
+    "subprocess_crashed": ("retry", "Try again — the run's sandbox stopped", None),
+    "runner_exception": ("retry", "Try again", None),
+    "engine_session_unusable": ("retry", "Try again", None),
+    "engine_error": ("retry", "Try again", None),
+    "turn_idle_timeout": ("retry", "Try again — the agent stopped responding", None),
+    "wait_exhausted": ("retry", "Open the conversation — it may have finished", None),
+    "human_input_timeout": ("retry", "Try again — nobody was there to answer", None),
+}
+
+
+def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, Any] | None:
+    """The one next step for a run that failed or is waiting, or None.
+
+    ``{"kind": "section"|"retry"|"admin"|"conversation"|"agent", "label", "href"}``
+    — ``href`` is null for ``retry`` (the client offers Run now) and ``admin``.
+    A question (`needs_input`) is answered in its conversation; a flagged run
+    (`needs_attention`: a tool call refused while nobody could approve it) is
+    fixed by allowing that tool. Everything else goes through `FIX_ACTIONS`,
+    then falls back to the conversation, then to the agent — so a failure
+    always has somewhere to go, even for a code nobody has mapped yet.
+    """
+    status = row.get("status")
+    if status not in ATTENTION_STATUSES:
+        return None
+    agent = agent_id or row.get("agent_id")
+    session = row.get("session_id")
+
+    def builder(section: str | None) -> str | None:
+        if not agent:
+            return None
+        return f"/agents?open={agent}" + (f"&section={section}" if section else "")
+
+    if status == "needs_input" and session:
+        return {"kind": "conversation", "label": "Answer it", "href": f"/chat?session={session}"}
+    if status == "needs_attention":
+        return {"kind": "section", "label": "Allow the tool it needed", "href": builder("approvals")}
+    action = FIX_ACTIONS.get(str(row.get("error_code") or ""))
+    if action is not None:
+        kind, label, section = action
+        href = builder(section) if kind == "section" else None
+        if kind == "retry" and row.get("error_code") == "wait_exhausted" and session:
+            return {"kind": "conversation", "label": label, "href": f"/chat?session={session}"}
+        return {"kind": kind, "label": label, "href": href}
+    if session:
+        return {"kind": "conversation", "label": "Open the conversation", "href": f"/chat?session={session}"}
+    return {"kind": "agent", "label": "Open the agent", "href": builder(None)}
+
+
 def cleared_by(row: Mapping[str, Any]) -> str | None:
     """Who stopped this run asking: ``"person"``, ``"later_success"``, or
     ``None`` while it still asks (or never did). The wire form of

@@ -127,6 +127,32 @@
       cleared.title = "A later run of this schedule succeeded, so this one stopped asking for attention. It stays failed.";
       tail.appendChild(cleared);
     }
+    // The one next step for a failed or waiting run (`fix` from the server,
+    // `src.agent_runs.fix_for`). A link that is only "open the conversation"
+    // is left to the transcript link beside it, which already says that.
+    var fix = run.fix;
+    if (fix && fix.kind !== "conversation" && fix.kind !== "agent") {
+      if (fix.kind === "retry") {
+        var again = document.createElement("button");
+        again.type = "button";
+        again.className = "act-fix act-fix--retry";
+        again.textContent = fix.label;
+        again.title = "Run it once now. The next scheduled run is not moved.";
+        again.addEventListener("click", function () {
+          var row = document.querySelector('.act-row[data-schedule-id="' + run.trigger_ref + '"]');
+          if (row) runNow(row);
+        });
+        tail.appendChild(again);
+      } else if (fix.href) {
+        var go = document.createElement("a");
+        go.className = "act-fix";
+        go.href = fix.href;
+        go.textContent = fix.label + " →";
+        tail.appendChild(go);
+      } else {
+        tail.appendChild(cell("act-fix act-fix--note", fix.label));
+      }
+    }
     if (run.session_id) {
       var a = document.createElement("a");
       a.className = "act-run-link";
@@ -686,6 +712,12 @@
           li.hidden = false;
         });
         t.closest("[data-needs-more]").remove();
+        return;
+      }
+      var retry = t.closest && t.closest("[data-needs-run-now]");
+      if (retry) {
+        var target = rowFor(retry.getAttribute("data-needs-run-now"));
+        if (target) runNow(target);
         return;
       }
       var open = t.closest && t.closest("[data-needs-open]");

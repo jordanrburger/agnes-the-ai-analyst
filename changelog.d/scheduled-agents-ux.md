@@ -63,6 +63,13 @@
   you, and marks "needs you" only on runs the badge counts: a chat turn or a
   Run now you watched is no longer marked. Runs gain `asks_owner`; per-agent
   schedule rows gain `last_run`, `attention_count` and `run_count`.
+- **Every failure says what fixes it.** Each line of the Needs-you panel,
+  and each failed run in a schedule's history, has one next step: a link to
+  the part of the agent that changes the cause (a run budget, a tool that
+  needed approval), **Try again** when the cause is usually temporary (the
+  model was busy, a restart), or plain words when only an admin can fix it
+  (the instance's daily AI budget). Anything else opens its conversation or
+  the agent. Runs gain `fix`.
 
 ### Fixed
 
