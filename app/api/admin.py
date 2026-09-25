@@ -4472,6 +4472,20 @@ def _known_fields_resolved() -> dict:
     # chat-section save would silently lower the cap. Same failure mode as the
     # preset-coupled leaves above, so the same fix — render what is in force.
     fields["chat"]["concurrency_per_user"]["default"] = _chat_concurrency_in_force()
+    # The two knobs the 2026-09-22 vocabulary alignment renamed resolve
+    # LIVE through the legacy fallback (`graph.*`, then the retired
+    # `facts.*`), but `_KNOWN_FIELDS` is built once at import — so the
+    # registry froze whatever the legacy key held at boot. An operator who
+    # changed `facts.enabled` or `facts.visibility_mode` afterwards reached
+    # the runtime but not this panel, and `collectSection` posts every
+    # rendered leaf, so a routine graph-section save persisted the stale
+    # boot-time value under the preferred key and outranked the live one.
+    # Exactly the failure mode the preset-coupled leaves above describe, so
+    # the same fix: resolve at request time. Retire with LEGACY_CONFIG_KEYS.
+    fields["graph"]["enabled"]["default"] = bool(_renamed_knob_default(("graph", "enabled"), False))
+    fields["graph"]["visibility_mode"]["default"] = _renamed_knob_default(
+        ("graph", "visibility_mode"), "any_evidence"
+    )
     # Same rule for the navigation chrome, which now has a layer BELOW the
     # overlay: an operator brand's `shell`. Under a `topnav` brand and no
     # explicit choice the runtime serves topbar while the registry's static

@@ -134,3 +134,55 @@ def test_inventory_select_row_follows_the_legacy_visibility_mode(monkeypatch, _q
     row = _inventory_row(monkeypatch, "graph_visibility_mode", {"facts.visibility_mode": "all_evidence"})
     assert row["value_label"] == "all_evidence"
     assert row["source"] == "config"
+
+
+# ── the editor must resolve per request, not once at import ───────────────
+
+
+def _resolved_graph_fields(monkeypatch, stored: dict):
+    """`_known_fields_resolved()` — the per-request view the panel renders."""
+    from app.api import admin
+
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: stored.get(".".join(keys), default),
+    )
+    for var in ("AGNES_GRAPH_ENABLED", "AGNES_FACTS_ENABLED",
+                "AGNES_GRAPH_VISIBILITY_MODE", "AGNES_FACTS_VISIBILITY_MODE"):
+        monkeypatch.delenv(var, raising=False)
+    return admin._known_fields_resolved()["graph"]
+
+
+def test_a_legacy_change_made_after_import_reaches_the_editor(monkeypatch, _quiet_legacy_warning):
+    """`_KNOWN_FIELDS` is built once at import, so resolving the legacy
+    fallback in the literal froze whatever the retired key held at boot. An
+    operator who changed `facts.enabled` afterwards reached the runtime but
+    not this panel — and `collectSection` posts every rendered leaf, so a
+    routine save persisted the stale boot value under `graph.enabled` and
+    outranked the live one (review finding).
+
+    The registry is deliberately NOT reloaded here: the point is that a
+    change visible to `get_value` at request time is visible to the panel,
+    whatever the module held at import.
+    """
+    fields = _resolved_graph_fields(monkeypatch, {"facts.enabled": True})
+    assert fields["enabled"]["default"] is True, (
+        "the panel rendered a stale import-time default; saving would overwrite the live setting"
+    )
+
+
+def test_a_legacy_visibility_change_after_import_reaches_the_editor(monkeypatch, _quiet_legacy_warning):
+    """The access-relevant half: a save must not widen visibility."""
+    fields = _resolved_graph_fields(monkeypatch, {"facts.visibility_mode": "all_evidence"})
+    assert fields["visibility_mode"]["default"] == "all_evidence"
+
+
+def test_the_resolved_view_still_prefers_the_current_spelling(monkeypatch, _quiet_legacy_warning):
+    fields = _resolved_graph_fields(monkeypatch, {"graph.enabled": False, "facts.enabled": True})
+    assert fields["enabled"]["default"] is False
+
+
+def test_the_resolved_view_falls_back_to_the_registry_default(monkeypatch, _quiet_legacy_warning):
+    fields = _resolved_graph_fields(monkeypatch, {})
+    assert fields["enabled"]["default"] is False
+    assert fields["visibility_mode"]["default"] == "any_evidence"
