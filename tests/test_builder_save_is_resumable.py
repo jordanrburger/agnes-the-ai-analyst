@@ -1430,7 +1430,7 @@ _SAVE_AND_REPORT_JS = r"""
 
 
 def test_a_recheck_keeps_the_switches_of_tools_the_source_already_has():
-    """"Check again" re-probes the server and rebuilt every switch from what the
+    """The "Check again" button re-probes the server and rebuilt every switch from what the
     server said about the tool: on a server that sends no read-only hints that is
     all of them Off, and Save then DISABLED every registered tool that was on. A
     re-probe reports what the server offers, not what anyone decided."""
@@ -1544,9 +1544,12 @@ def test_a_second_recheck_remembers_the_switch_the_first_one_dropped():
   process.stdout.write(JSON.stringify({ switches, dropped }));
 """,
             registered_tools=_TWO_REGISTERED,
+            # The second probe calls the tool read-only, so the DEFAULT is On: the
+            # switch below is the admin's Off only if it was remembered.
             probe_sequence=[
                 "[{ name: 'get_data_apps', description: 'x' }]",
-                "[{ name: 'get_data_apps', description: 'x' }, { name: 'list_data_apps', description: 'y' }]",
+                "[{ name: 'get_data_apps', description: 'x' },"
+                " { name: 'list_data_apps', description: 'y', read_only: true }]",
             ],
         )
     )
@@ -1554,9 +1557,11 @@ def test_a_second_recheck_remembers_the_switch_the_first_one_dropped():
     assert res["switches"]["list_data_apps"] == "Off", f"the admin's Off was forgotten: {res['switches']}"
 
 
-def _create_probe_script(tail: str, *, probes: list[str]) -> str:
+def _create_probe_script(tail: str, *, probes: list[str], delays: list[int] | None = None) -> str:
     """The create page, up to and including its first "Check": `probes` are the
-    successive answers of the scripted probe (JS array literals)."""
+    successive answers of the scripted probe (JS array literals), `delays` how long
+    each takes to arrive (ms)."""
+    delays = delays or [0] * len(probes)
     return (
         _HARNESS
         + _load(SHELL, APPS_PANEL, MCP)
@@ -1565,7 +1570,9 @@ installFetch({
   'GET /api/admin/groups': { status: 200, body: [] },
   'POST /api/admin/mcp-sources/preview-introspect': [
 """
-        + ",\n".join("    { status: 200, body: { tools: " + p + " } }" for p in probes)
+        + ",\n".join(
+            "    { status: 200, body: { tools: " + p + " }, delayMs: " + str(d) + " }" for p, d in zip(probes, delays)
+        )
         + r"""
   ],
 });
@@ -1585,8 +1592,7 @@ window.AgnesMcpBuilder.open({ mount, dataAppsEnabled: true });
 
 
 _TWO_PROBED = (
-    "[{ name: 'get_secrets', description: 'reads', read_only: true },"
-    " { name: 'do_thing', description: 'unmarked' }]"
+    "[{ name: 'get_secrets', description: 'reads', read_only: true }, { name: 'do_thing', description: 'unmarked' }]"
 )
 
 
@@ -1687,3 +1693,52 @@ def test_a_server_with_no_lister_at_all_still_says_it_cannot_list_apps():
     )
     assert "cannot list apps" in res["html"]
     assert "switched off" not in res["html"]
+
+
+def test_a_probe_answers_for_the_connection_it_was_sent_over():
+    """The key is taken when the probe is SENT. Taking it when the answer lands
+    would credit server A's tools to whatever URL the admin has typed since, and a
+    switch decided about A would carry over to B."""
+    res = _node(
+        _create_probe_script(
+            r"""
+  // Probe 1 is slow. Move to another server before it lands.
+  fire('click', { 'data-mcp-check': '1' });
+  fire('input', { 'data-mcp-field': 'url', value: 'https://other.example.com/sse' });
+  await new Promise((r) => setTimeout(r, 120));
+  fire('click', { 'data-mcp-tool': 'do_thing' });           // decided about server A's tool
+  for (let i = 0; i < 4; i++) await flush();
+  fire('click', { 'data-mcp-check': '1' });                 // now against server B
+  for (let i = 0; i < 8; i++) await flush();
+"""
+            + _SWITCHES_JS
+            + r"""
+  process.stdout.write(JSON.stringify({ switches }));
+""",
+            probes=[_TWO_PROBED, _TWO_PROBED, _TWO_PROBED],
+            delays=[0, 40, 0],
+        )
+    )
+    assert res["switches"]["do_thing"] == "Off", (
+        f"a switch decided about another server carried over: {res['switches']}"
+    )
+
+
+def test_fixing_a_typo_in_the_url_is_not_another_server():
+    res = _node(
+        _create_probe_script(
+            r"""
+  fire('click', { 'data-mcp-tool': 'do_thing' });           // On
+  for (let i = 0; i < 4; i++) await flush();
+  fire('input', { 'data-mcp-field': 'url', value: 'https://mcp.example.com/sse ' });   // a stray space
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 8; i++) await flush();
+"""
+            + _SWITCHES_JS
+            + r"""
+  process.stdout.write(JSON.stringify({ switches }));
+""",
+            probes=[_TWO_PROBED, _TWO_PROBED],
+        )
+    )
+    assert res["switches"]["do_thing"] == "✓ On", f"whitespace made it another connection: {res['switches']}"

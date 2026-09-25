@@ -227,6 +227,7 @@ def test_lister_is_refused_for_a_tool_that_cannot_be_one(seeded_app, never_diall
     )
     assert r.status_code == 400, r.text
     assert r.json()["detail"]["error"] == "not_a_lister_tool"
+    assert r.json()["detail"]["hint"].startswith("Choose the tool that lists apps")
     assert never_dialled == [], "the endpoint dialled the upstream before refusing"
 
 
@@ -245,6 +246,9 @@ def test_lister_is_refused_for_a_disabled_row(seeded_app, never_dialled):
     detail = r.json()["detail"]
     assert detail["error"] == "not_a_lister_tool"
     assert "disabled" in detail["message"]
+    # The hint fits the reason: this one is fixed by switching the tool on, not by
+    # choosing another.
+    assert "switch the tool on" in detail["hint"].lower()
     assert never_dialled == [], "the endpoint dialled the upstream before refusing"
 
 

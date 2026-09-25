@@ -777,7 +777,7 @@ def source_register_suggested(
     # By NAME as well as by id: the web builder and the source page register under
     # `<source>__<name>`, which this command's own `<source>.<exposed name>` never
     # equals, so comparing ids alone registered the same upstream tool twice.
-    existing_names = {t.get("original_name") for t in existing_rows if t.get("original_name")}
+    existing_by_name = {t["original_name"]: t.get("tool_id") for t in existing_rows if t.get("original_name")}
 
     candidates: list[dict] = []
     for prop in proposals:
@@ -827,12 +827,15 @@ def source_register_suggested(
         return
 
     def _have(c: dict) -> bool:
-        return c["tool_id"] in existing_ids or c["original_name"] in existing_names
+        return c["tool_id"] in existing_ids or c["original_name"] in existing_by_name
+
+    def _existing_id(c: dict) -> str:
+        return c["tool_id"] if c["tool_id"] in existing_ids else existing_by_name[c["original_name"]]
 
     already = [c for c in candidates if _have(c)]
     candidates = [c for c in candidates if not _have(c)]
     for c in already:
-        typer.echo(f"  = already registered {c['original_name']} ({c['tool_id']}); left unchanged")
+        typer.echo(f"  = already registered {c['original_name']} ({_existing_id(c)}); left unchanged")
     if not candidates:
         typer.echo(f"Nothing new to register on source {name_or_id}.")
         return

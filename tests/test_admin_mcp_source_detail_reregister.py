@@ -16,10 +16,13 @@ be sent, not a string in the template.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 
 import pytest
+
+from src.sql_safe import is_safe_identifier
 
 
 def _page(seeded_app) -> str:
@@ -153,6 +156,7 @@ def _save_tools(seeded_app, *, rows: list[dict], proposals: list[dict], register
         pytest.skip("node not available")
     page = _page(seeded_app)
     fns = "\n".join(_extract_function(page, sig) for sig in ("function toolRequestFor(", "async function saveTools("))
+    safe_name = re.search(r"^const SAFE_TABLE_NAME = .*?;$", page, re.MULTILINE).group(0)
     script = f"""
 const TOOLS_API = '/api/admin/mcp-tools';
 const SOURCE_ID = 's7';
@@ -181,6 +185,7 @@ global.document = {{
   getElementById: () => btn,
   querySelectorAll: () => rows,
 }};
+{safe_name}
 {fns}
 (async () => {{
   await saveTools();
@@ -213,7 +218,9 @@ def test_the_save_handler_updates_an_existing_row_and_creates_a_new_one(seeded_a
     assert updated["method"] == "PUT" and updated["body"]["mode"] == "materialize"
     created = by_url["/api/admin/mcp-tools"]
     assert created["method"] == "POST" and created["body"]["tool_id"] == "s7__create_widget"
-    assert res["toasts"] == [["success", "Saved 2 tool(s)."]], res["toasts"]
+    (kind, msg) = res["toasts"][0]
+    # `create_widget` is unmarked, so the create is a mutating tool and the toast says so.
+    assert kind == "success" and msg.startswith("Saved 2 tool(s)."), res["toasts"]
     assert res["reloaded"] == 1 and res["btnEnabledAgain"]
 
 
@@ -243,24 +250,37 @@ def test_a_new_tool_is_registered_as_mutating_unless_the_upstream_declared_a_rea
     assert call["method"] == "POST" and call["body"]["mutating"] is mutating, call["body"]
 
 
-def test_a_re_register_only_ever_tightens_mutating(seeded_app):
-    """A PUT carries `mutating: true` when the upstream now says write or nothing,
-    and leaves the stored flag alone otherwise — a re-register must not quietly
-    loosen what grants depend on."""
-    unmarked = _save_tools(
+@pytest.mark.parametrize(
+    "proposal, sent",
+    [
+        ({"read_only": False}, True),  # the upstream now says it writes
+        ({"read_only": True, "suggested_mode": "skip", "reason": "mutating-named or write-described tool"}, True),
+        ({"read_only": None}, None),  # the upstream says nothing: the stored flag stands
+        ({"read_only": True}, None),  # a declared read never loosens it
+    ],
+    ids=["declared-write", "write-named", "unmarked", "declared-read"],
+)
+def test_a_re_register_only_tightens_mutating_on_an_explicit_declaration(seeded_app, proposal, sent):
+    """Silence is not evidence, so it does not override an admin's own correction
+    of the flag; a declared write does tighten it; nothing ever loosens it."""
+    res = _save_tools(
         seeded_app,
         rows=[_row("search")],
-        proposals=[{"name": "search", "read_only": None}],
+        proposals=[{"name": "search", **proposal}],
         registered=[{"tool_id": "s7.x", "original_name": "search"}],
     )
-    assert unmarked["calls"][0]["body"]["mutating"] is True
-    declared_read = _save_tools(
+    body = res["calls"][0]["body"]
+    assert body.get("mutating") is sent, body
+
+
+def test_the_create_body_does_not_carry_the_internal_marker(seeded_app):
+    res = _save_tools(
         seeded_app,
-        rows=[_row("search")],
-        proposals=[{"name": "search", "read_only": True}],
-        registered=[{"tool_id": "s7.x", "original_name": "search"}],
+        rows=[_row("create_widget")],
+        proposals=[{"name": "create_widget", "read_only": False}],
+        registered=[],
     )
-    assert "mutating" not in declared_read["calls"][0]["body"]
+    assert "declared_write" not in res["calls"][0]["body"], res["calls"][0]["body"]
 
 
 def test_the_id_of_an_existing_row_is_url_encoded(seeded_app):
@@ -308,3 +328,112 @@ console.log(JSON.stringify([
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) == ["crm_apps", "keboola_crm_create_widget"]
+
+
+def test_a_materialized_tool_needs_a_name_the_sync_engine_can_catalog(seeded_app):
+    """The exposed name of a materialized tool becomes its table name, and the
+    orchestrator drops a table whose name is not a safe identifier without a word.
+    The CLI's passthrough default is dotted (`lin.get_issue`), so seeding the form
+    from the row's own name can put one here."""
+    res = _save_tools(
+        seeded_app,
+        rows=[_row("get_issue", "materialize", exposed="lin.get_issue", schedule="daily 03:00")],
+        proposals=[{"name": "get_issue", "read_only": True}],
+        registered=[{"tool_id": "s7.lin.get_issue", "original_name": "get_issue", "exposed_name": "lin.get_issue"}],
+    )
+    assert res["calls"] == [], "a name the orchestrator would drop was sent"
+    kind, msg = res["toasts"][0]
+    assert kind == "error" and "lin.get_issue" in msg and "underscores" in msg
+
+
+def test_a_dotted_name_is_still_fine_for_a_passthrough_tool(seeded_app):
+    res = _save_tools(
+        seeded_app,
+        rows=[_row("get_issue", "passthrough", exposed="lin.get_issue")],
+        proposals=[{"name": "get_issue", "read_only": True}],
+        registered=[{"tool_id": "s7.lin.get_issue", "original_name": "get_issue", "exposed_name": "lin.get_issue"}],
+    )
+    assert len(res["calls"]) == 1 and res["calls"][0]["method"] == "PUT"
+
+
+_NAME_CASES = [
+    "crm_apps",
+    "lin.get_issue",
+    "get-docs",
+    "_internal",
+    "crm2",
+    "2crm",
+    "",
+    "a" * 64,
+    "a" * 65,
+    "drop table",
+]
+
+
+@pytest.mark.parametrize("name", _NAME_CASES)
+def test_the_pages_name_rule_is_the_servers_rule(seeded_app, name):
+    """A copy of `is_safe_identifier` that drifts is a trap in one direction or the
+    other: it refuses a name the engine would take, or takes one it drops."""
+    page = _page(seeded_app)
+    js = re.search(r"^const SAFE_TABLE_NAME = /(.+)/;$", page, re.MULTILINE).group(1)
+    assert bool(re.match(js, name)) is is_safe_identifier(name), name
+
+
+def test_saving_a_new_mutating_tool_says_what_that_means(seeded_app):
+    """`Saved 1 tool(s).` reads as "callable". A mutating tool is refused for a
+    group until an admin opts that group in per tool."""
+    res = _save_tools(
+        seeded_app,
+        rows=[_row("save_comment"), _row("get_issue")],
+        proposals=[{"name": "save_comment", "read_only": None}, {"name": "get_issue", "read_only": True}],
+        registered=[],
+    )
+    kind, msg = res["toasts"][0]
+    assert kind == "success" and "1 of them are registered as mutating" in msg and "allow_mutating" in msg, msg
+
+
+def test_saving_only_declared_reads_adds_no_warning(seeded_app):
+    res = _save_tools(
+        seeded_app,
+        rows=[_row("get_issue")],
+        proposals=[{"name": "get_issue", "read_only": True}],
+        registered=[],
+    )
+    assert res["toasts"] == [["success", "Saved 1 tool(s)."]], res["toasts"]
+
+
+def _registered_row_html(seeded_app, row: dict) -> str:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    page = _page(seeded_app)
+    esc = _extract_function(page, "function esc(")
+    fn = _extract_function(page, "function registeredRowHtml(")
+    script = f"{esc}\n{fn}\nconsole.log(JSON.stringify(registeredRowHtml({json.dumps(row)})));"
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+_ROW = {"tool_id": "s7.x", "original_name": "get_data_apps", "exposed_name": "crm_apps", "mode": "materialize"}
+
+
+def test_a_disabled_row_is_marked_and_not_offered_a_run(seeded_app):
+    html = _registered_row_html(seeded_app, {**_ROW, "enabled": False})
+    assert ">disabled<" in html, "nothing on the page says the row is disabled"
+    assert re.search(r'data-act="materialize"[^>]* disabled>', html), "a disabled row is offered Materialize now"
+
+
+def test_an_enabled_row_is_not_marked_and_can_be_run(seeded_app):
+    html = _registered_row_html(seeded_app, {**_ROW, "enabled": True})
+    assert ">disabled<" not in html
+    assert not re.search(r'data-act="materialize"[^>]* disabled>', html)
+
+
+def test_the_form_is_wired_to_the_functions_under_test(seeded_app):
+    """Two lines the behavior tests cannot reach, because they run the functions
+    directly: the Save button calls the handler, and the form's exposed-name input
+    is seeded through the helper."""
+    page = _page(seeded_app)
+    assert 'document.getElementById("save-tools-btn").addEventListener("click", saveTools);' in page
+    assert "exposedNameFor(p, registered, source && source.name)" in page

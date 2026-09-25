@@ -386,8 +386,12 @@
     checking = true; checkErr = null;
     render();
     // The connection this probe goes over — what the switches below are decided
-    // against. It carries no secret, so it is safe to keep with the draft.
-    var probedOver = JSON.stringify(connectionPayload());
+    // against. Whitespace is not part of it (fixing a trailing space in the URL is
+    // not a different server), and it holds only fields the draft already persists,
+    // never the secret value.
+    var probedOver = JSON.stringify(connectionPayload(), function (k, v) {
+      return typeof v === 'string' ? v.trim() : v;
+    });
     postJson(SOURCES_API + '/preview-introspect', connectionPayload())
       .then(function (body) {
         var tools = (body && body.tools) || [];

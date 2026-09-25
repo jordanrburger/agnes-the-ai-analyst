@@ -224,8 +224,13 @@ class UpdateMCPSourceRequest(BaseModel):
         return _validate_auth_method(v)
 
 
-def _lister_refusal(tool: dict[str, Any] | None) -> str | None:
-    """Why ``tool`` cannot be the data-app lister — ``None`` when it can.
+_LISTER_HINT = "Choose the tool that lists apps — usually one named get_/list_."
+_LISTER_DISABLED_HINT = "Switch the tool on in the source's Tools section, then read again."
+
+
+def _lister_refusal(tool: dict[str, Any] | None) -> tuple[str, str] | None:
+    """Why ``tool`` cannot be the data-app lister, and what to do about it as a
+    ``(message, hint)`` pair — ``None`` when it can.
 
     The client already ranks candidates and will not nominate a write tool
     (#2154), but that is not a guard: ``lister: true`` is what makes a run
@@ -258,15 +263,16 @@ def _lister_refusal(tool: dict[str, Any] | None) -> str | None:
         return None  # unknown id — the extractor answers for it, as before
     name = tool_name(tool)
     if tool.get("enabled") is False:
-        return f"'{name}' is disabled, so it cannot be the app lister. Turn it on first."
+        return f"'{name}' is disabled, so it cannot be the app lister.", _LISTER_DISABLED_HINT
     if is_write_shaped(name):
-        return f"'{name}' is named as a tool that changes data, so it cannot be the app lister."
+        return f"'{name}' is named as a tool that changes data, so it cannot be the app lister.", _LISTER_HINT
     required = required_arguments(tool.get("input_schema"))
     if required:
         return (
             f"'{name}' requires the argument{'s' if len(required) > 1 else ''} "
             f"{', '.join(required)}. The app lister is called with none, "
-            "so this tool cannot answer it."
+            "so this tool cannot answer it.",
+            _LISTER_HINT,
         )
     return None
 
@@ -1977,15 +1983,12 @@ async def materialize_mcp_source(
     # Refuse a bad lister designation BEFORE dialling: invoking the tool is
     # the harm, so a check that ran at projection time would be too late.
     if payload is not None and payload.lister and only_tool_id:
-        why = _lister_refusal(tool_registry_repo().get(only_tool_id))
-        if why:
+        refusal = _lister_refusal(tool_registry_repo().get(only_tool_id))
+        if refusal:
+            why, hint = refusal
             raise HTTPException(
                 status_code=400,
-                detail={
-                    "error": "not_a_lister_tool",
-                    "message": why,
-                    "hint": "Choose the tool that lists apps — usually one named get_/list_.",
-                },
+                detail={"error": "not_a_lister_tool", "message": why, "hint": hint},
             )
     try:
         # extract_source_async — async-safe; the sync variant wraps

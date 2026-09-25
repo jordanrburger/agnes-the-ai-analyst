@@ -1311,22 +1311,30 @@ function toolRequestFor(sel, registeredRows) {
       // is left out, not sent as null, so the stored one is not wiped. `enabled` is
       // never sent: whether a row is callable is not what a re-register decides,
       // and re-enabling one brings back every group it was ever granted to.
-      // `mutating` is only ever tightened: a re-register must not loosen what
-      // grants depend on.
+      // `mutating` is only ever tightened, and only when the upstream said so: a
+      // re-register must not loosen what grants depend on, and an admin's own
+      // correction of the flag is not overridden by an upstream that says nothing.
       body: Object.assign(
         { exposed_name: sel.exposed_name, mode: sel.mode, schedule: sel.schedule },
         sel.description != null ? { description: sel.description } : {},
         sel.input_schema != null ? { input_schema: sel.input_schema } : {},
-        sel.mutating ? { mutating: true } : {},
+        sel.declared_write ? { mutating: true } : {},
       ),
     };
   }
+  const { declared_write, ...rest } = sel;
   return {
     method: "POST",
     url: TOOLS_API,
-    body: Object.assign({}, sel, { tool_id: `${SOURCE_ID}__${sel.original_name}` }),
+    body: Object.assign({}, rest, { tool_id: `${SOURCE_ID}__${sel.original_name}` }),
   };
 }
+
+// A materialized tool becomes a table, and the sync engine only catalogs a table
+// whose name is a safe SQL identifier — anything else is dropped silently. Mirrors
+// `is_safe_identifier` in src/sql_safe.py; tests/test_admin_mcp_source_detail_reregister.py
+// keeps the two in step.
+const SAFE_TABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 async function saveTools() {
   const btn = document.getElementById("save-tools-btn");
@@ -1336,6 +1344,7 @@ async function saveTools() {
   // tell the user exactly which row is missing data.
   const selections = [];
   const validationErrors = [];
+  const nameErrors = [];
   rows.forEach(row => {
     const name = row.dataset.toolName;
     const mode = row.querySelector(`input[type="radio"][name="mode-${name}"]:checked`).value;
@@ -1344,6 +1353,10 @@ async function saveTools() {
     const schedule = row.querySelector('[data-field="schedule"]').value.trim();
     if (mode === "materialize" && !schedule) {
       validationErrors.push(name);
+      return;
+    }
+    if (mode === "materialize" && !SAFE_TABLE_NAME.test(exposedName || name)) {
+      nameErrors.push(exposedName || name);
       return;
     }
     const proposal = proposals.find(p => p.name === name) || {};
@@ -1362,11 +1375,20 @@ async function saveTools() {
       schedule: (mode === "materialize" && schedule) ? schedule : null,
       enabled: true,
       mutating: writeNamed || proposal.read_only !== true,
+      declared_write: writeNamed || proposal.read_only === false,
     });
   });
   if (validationErrors.length) {
     toast(
       `Schedule is required for materialize mode. Add one for: ${validationErrors.join(", ")}.`,
+      "error",
+    );
+    return;
+  }
+  if (nameErrors.length) {
+    toast(
+      `A materialized tool becomes a table, so its exposed name must be letters, digits and underscores, ` +
+      `not start with a digit, and be at most 64 characters: ${nameErrors.join(", ")}.`,
       "error",
     );
     return;
@@ -1377,6 +1399,7 @@ async function saveTools() {
   }
   btn.disabled = true;
   let ok = 0;
+  let createdMutating = 0;
   const failures = [];
   for (const sel of selections) {
     const rowName = sel.__row_name;
@@ -1390,6 +1413,7 @@ async function saveTools() {
       });
       if (r.ok) {
         ok++;
+        if (req.method === "POST" && req.body.mutating) createdMutating++;
       } else {
         // Surface the server's detail string in the per-row error toast.
         let detail = `HTTP ${r.status}`;
@@ -1405,7 +1429,13 @@ async function saveTools() {
   }
   btn.disabled = false;
   if (!failures.length) {
-    toast(`Saved ${ok} tool(s).`, "success");
+    // A mutating tool is refused for a group even when it is granted, until an admin
+    // opts that group in per tool — say so, or "Saved" reads as "callable".
+    const note = createdMutating
+      ? ` ${createdMutating} of them are registered as mutating because the upstream did not declare them read-only: ` +
+        `a group can call them only through a tool grant with allow_mutating.`
+      : "";
+    toast(`Saved ${ok} tool(s).${note}`, "success");
   } else {
     const head = failures.length === 1 ? "1 tool failed:" : `${failures.length} tools failed:`;
     const summary = failures.map(f => `${f.row} — ${f.detail}`).join("; ");
@@ -1444,24 +1474,32 @@ function renderRegistered() {
   tbody.innerHTML = "";
   for (const t of registered) {
     const tr = document.createElement("tr");
-    const grantsLink = t.mode === "passthrough"
-      ? `<a class="icon-btn" href="/admin/mcp-tools/${encodeURIComponent(t.tool_id)}/grants" title="Manage which groups can call this passthrough tool">Grants</a>`
-      : "";
-    tr.innerHTML = `
+    tr.innerHTML = registeredRowHtml(t);
+    tbody.appendChild(tr);
+  }
+}
+
+// One row of the registered-tools table. A DISABLED row is marked as one, because
+// nothing else on this page says so, and it is not offered a "Materialize now":
+// the run skips a disabled row and answers 200 with a note nobody reads.
+function registeredRowHtml(t) {
+  const off = t.enabled === false;
+  const grantsLink = t.mode === "passthrough"
+    ? `<a class="icon-btn" href="/admin/mcp-tools/${encodeURIComponent(t.tool_id)}/grants" title="Manage which groups can call this passthrough tool">Grants</a>`
+    : "";
+  return `
       <td><span class="tool-name">${esc(t.original_name)}</span></td>
       <td><span class="tool-name">${esc(t.exposed_name)}</span></td>
-      <td><span class="mode-pill mode-${esc(t.mode)}">${esc(t.mode)}</span></td>
+      <td><span class="mode-pill mode-${esc(t.mode)}">${esc(t.mode)}</span>${off ? ` <span class="mode-pill" title="Disabled: not callable and not materialized. Switch it back on from the source's edit page.">disabled</span>` : ""}</td>
       <td>${t.schedule ? `<span class="tool-name">${esc(t.schedule)}</span>` : `<span style="color:var(--ds-text-muted)">—</span>`}</td>
       <td>
         <div class="row-actions">
           ${grantsLink}
-          <button class="icon-btn" data-act="materialize" data-id="${esc(t.tool_id)}" ${t.mode === "materialize" ? "" : "disabled"}>Materialize now</button>
+          <button class="icon-btn" data-act="materialize" data-id="${esc(t.tool_id)}" ${t.mode === "materialize" && !off ? "" : "disabled"}>Materialize now</button>
           <button class="icon-btn danger" data-act="delete-tool" data-id="${esc(t.tool_id)}" data-name="${esc(t.exposed_name)}">Delete</button>
         </div>
       </td>
     `;
-    tbody.appendChild(tr);
-  }
 }
 
 document.getElementById("registered-tbody").addEventListener("click", async (e) => {
