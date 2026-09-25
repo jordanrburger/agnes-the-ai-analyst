@@ -1081,8 +1081,8 @@ SANDBOX_KEBOOLA_TEMPLATE=kai             # a label; never selects an image
 ```
 
 and the Agnes `.env` gets `KAI_SANDBOX_GATEWAY_KEY` (the same value) and
-`KAI_SANDBOX_IMAGE`; run compose with `--profile apps`. `E2B_API_KEY` stays
-required by the engine's own env validation even when no chat uses it.
+`KAI_SANDBOX_IMAGE`; run compose with `--profile apps`. `E2B_API_KEY` is
+optional on the `keboola` backend: without it hosted E2B is simply disabled.
 
 **What the gateway does.** Five control-plane routes (`POST /sandboxes`,
 `connect`, `timeout`, `GET`, `DELETE`, all under `X-API-KEY`) plus a streaming

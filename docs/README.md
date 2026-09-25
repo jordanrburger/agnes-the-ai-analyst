@@ -85,7 +85,8 @@ Deploying, configuring, and running an Agnes instance.
   Workload Identity Federation (no static `ANTHROPIC_API_KEY`); opt-in.
 - [`kai-agent-local-dev.md`](kai-agent-local-dev.md) — exercising
   `chat.provider: kai-agent` on a laptop against the scripted stub engine (the
-  real engine lives outside this repo); scenarios, compose profile, limits.
+  real engine lives outside this repo); scenarios, compose profile, limits, and
+  running the real engine from source against a local Agnes.
 
 ## For developers
 
