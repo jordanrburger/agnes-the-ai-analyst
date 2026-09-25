@@ -837,6 +837,8 @@ def _render_summary(
 
     typer.echo("")
     typer.echo(_handoff_text(workspace, overall, rows))
+    typer.echo("")
+    typer.echo("Tip: enable tab completion with `agnes --install-completion` (restart your shell afterwards).")
 
 
 # --------------------------------------------------------------------------- #

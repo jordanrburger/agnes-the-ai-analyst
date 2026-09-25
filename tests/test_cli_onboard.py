@@ -283,6 +283,18 @@ def test_connectors_section_skipped_when_the_api_fails(tmp_path, monkeypatch, st
     assert "Available connectors" not in _clean(result.output)
 
 
+def test_summary_mentions_shell_completion(tmp_path, stubbed):
+    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
+    out = _clean(result.output)
+    assert "agnes --install-completion" in out
+
+
+def test_json_report_omits_completion_tip(tmp_path, stubbed):
+    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
+    assert result.exit_code == 0, result.output
+    assert "--install-completion" not in result.stdout
+
+
 # --------------------------------------------------------------------------- #
 # --json report
 # --------------------------------------------------------------------------- #
