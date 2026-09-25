@@ -57,6 +57,11 @@ let _attachBody = {};
 let _attachDetail = "";
 
 let currentChatId = "chat-current";
+// `_renderExistingRow` looks up the origin chat's title here (#2869) — a
+// row's chat isn't in the sidebar cache by default in this suite, so the
+// row falls back to the generic "another conversation" label unless a test
+// populates this itself.
+let _sessionsCache = [];
 
 function _mkEl(tag, id) {
   const classes = new Set();

@@ -504,10 +504,6 @@ async def chat_upload(
             it in-session.  Does NOT mutate the server admin table_registry.
         table_name: Optional name for the registered table.  Defaults to the
             filename stem (sanitized).
-        chat_id: The conversation this upload is destined for, when the
-            client already has one (TEAG-213). Never required — uploads
-            still land in the per-user workspace regardless — it only feeds
-            ``delivery_warning`` below.
 
     Returns:
         workspace_path: Workspace-relative path of the uploaded file.
@@ -838,6 +834,7 @@ async def list_chat_uploads(
     # list here — the picker should say the feature is unavailable, not
     # silently claim the caller has never uploaded anything.
     rows = chat_uploads_repo().list_for_user(user["email"])
+    uploads_dir = user_uploads_dir(user["email"])
     return [
         ChatUploadListItem(
             id=row["id"],
@@ -847,6 +844,11 @@ async def list_chat_uploads(
             created_at=str(row["created_at"]) if row.get("created_at") else None,
         )
         for row in rows
+        # The metadata row can outlive the physical file (workspace cleanup,
+        # a manual delete) — offering it as a picker candidate would let the
+        # reader select a chip attach can never actually deliver (#2869,
+        # round 5).
+        if (uploads_dir / row["filename"]).is_file()
     ]
 
 
@@ -874,7 +876,20 @@ async def attach_chat_upload(
 
     from src.repositories import chat_uploads_repo
 
-    updated = chat_uploads_repo().attach(owner_email=user["email"], upload_id=upload_id, chat_id=body.chat_id)
+    repo = chat_uploads_repo()
+    row = repo.get(upload_id)
+    # The metadata row can outlive the physical file (workspace cleanup, a
+    # manual delete) — widening visibility for it would hand the picker a
+    # ready chip no sandbox can ever read (#2869, round 5). Checked before
+    # the write below, not after, so a missing file never costs a mutation.
+    if (
+        row is None
+        or row["owner_email"] != user["email"]
+        or not (user_uploads_dir(user["email"]) / row["filename"]).is_file()
+    ):
+        raise HTTPException(status_code=404, detail="upload not found")
+
+    updated = repo.attach(owner_email=user["email"], upload_id=upload_id, chat_id=body.chat_id)
     if updated is None:
         raise HTTPException(status_code=404, detail="upload not found")
 

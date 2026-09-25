@@ -9464,6 +9464,14 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
     return;
   } else if (currentChatId) {
     await openSession(currentChatId);
+  } else if (_pendingUploadChatId) {
+    // An upload's own `_ensureUploadChatId` (TEAG-212) is already creating a
+    // chat for this landing — pressing Send in that same window must join
+    // THAT creation, not start an independent one: two concurrent `newChat`
+    // calls each open their own session, and whichever opens last becomes
+    // `currentChatId` while the upload stays scoped to the one it created
+    // itself (Devin Review round 5 on #2869).
+    await _pendingUploadChatId;
   } else {
     // The agent the empty state was showing when the reader hit send. This is
     // the ONLY place a picked agent becomes a session — see the switcher's

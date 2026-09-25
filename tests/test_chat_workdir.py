@@ -394,6 +394,31 @@ class TestUploadsReachTheSession:
 
         assert (sdir / "uploads" / "report.csv").read_bytes() == b"real,data\n1,2\n"
 
+    def test_a_workspace_upload_that_is_itself_a_symlink_is_never_linked(
+        self, workdir_mgr: WorkdirManager, monkeypatch, tmp_path
+    ):
+        """The upload endpoint only ever writes a plain regular file under
+        the workspace uploads dir — never a symlink. If something else
+        planted one there (that dir is agent-writable), following it with
+        `target.is_file()` and hard-linking through it would expose whatever
+        it resolves to, possibly outside the uploads tree entirely, into the
+        session's mounted view (Devin Review round 5 on #2869)."""
+        secret = tmp_path / "outside_workspace_secret.txt"
+        secret.write_bytes(b"not yours")
+
+        workdir_mgr.ensure_user_workdir("u@x")
+        ws = workdir_mgr.user_workspace("u@x")
+        (ws / "uploads").mkdir(exist_ok=True)
+        (ws / "uploads" / "escape.csv").symlink_to(secret)
+        monkeypatch.setattr(
+            "app.chat.sandbox_uploads.visible_upload_names",
+            lambda user_email, chat_id: frozenset({"escape.csv"}),
+        )
+
+        sdir = workdir_mgr.prepare_session_dir("u@x", "chat_escape")
+
+        assert not (sdir / "uploads" / "escape.csv").exists()
+
 
 class TestTheFeaturePruneRunsOnEveryConvergence:
     """Devin Review on #1239, three threads with one root cause.

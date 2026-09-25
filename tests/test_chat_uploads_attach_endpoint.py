@@ -114,6 +114,18 @@ def repo() -> _FakeChatUploadsRepo:
     return _FakeChatUploadsRepo()
 
 
+def _write_upload(data_dir: Path, owner_email: str, filename: str, content: bytes = b"x") -> None:
+    """Attach (and list) now require the physical file to still exist
+    (#2869, round 5) — write it under the same tree ``user_uploads_dir``
+    resolves, using ``DATA_DIR`` (set by ``_make_app``)."""
+    os.environ["DATA_DIR"] = str(data_dir)
+    from app.chat.workdir import user_uploads_dir
+
+    d = user_uploads_dir(owner_email)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / filename).write_bytes(content)
+
+
 def _client(app, monkeypatch, repos_module, repo) -> TestClient:
     monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: repo)
     # The endpoints import `from src.repositories import chat_uploads_repo`
@@ -126,6 +138,8 @@ class TestListUploads:
     def test_lists_only_the_callers_own_uploads(self, data_dir, repo, monkeypatch):
         repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="mine.csv")
         repo.record_upload(owner_email=OTHER_USER["email"], chat_id="chat-9", filename="not-mine.csv")
+        _write_upload(data_dir, TEST_USER["email"], "mine.csv")
+        _write_upload(data_dir, OTHER_USER["email"], "not-mine.csv")
 
         app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={})
         client = _client(app, monkeypatch, repos_module, repo)
@@ -135,10 +149,26 @@ class TestListUploads:
         names = {row["filename"] for row in resp.json()}
         assert names == {"mine.csv"}
 
+    def test_a_row_whose_file_is_gone_is_not_listed(self, data_dir, repo, monkeypatch):
+        """The metadata row can outlive the physical file (workspace cleanup,
+        a manual delete) — offering it as a picker candidate would let the
+        reader select a chip attach can never actually deliver (#2869, round
+        5)."""
+        repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="gone.csv")
+        # Deliberately no file written to disk.
+
+        app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={})
+        client = _client(app, monkeypatch, repos_module, repo)
+
+        resp = client.get("/api/chat/uploads")
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == []
+
 
 class TestAttach:
     def test_attach_widens_visibility(self, data_dir, repo, monkeypatch):
         row = repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="deck.pptx")
+        _write_upload(data_dir, TEST_USER["email"], "deck.pptx")
         app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={"chat-2": TEST_USER["email"]})
         client = _client(app, monkeypatch, repos_module, repo)
 
@@ -148,6 +178,7 @@ class TestAttach:
 
     def test_cannot_attach_another_users_upload(self, data_dir, repo, monkeypatch):
         row = repo.record_upload(owner_email=OTHER_USER["email"], chat_id="chat-1", filename="secret.pdf")
+        _write_upload(data_dir, OTHER_USER["email"], "secret.pdf")
         app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={"chat-2": TEST_USER["email"]})
         client = _client(app, monkeypatch, repos_module, repo)
 
@@ -156,6 +187,7 @@ class TestAttach:
 
     def test_cannot_attach_into_a_chat_you_do_not_own(self, data_dir, repo, monkeypatch):
         row = repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="deck.pptx")
+        _write_upload(data_dir, TEST_USER["email"], "deck.pptx")
         app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={"chat-2": OTHER_USER["email"]})
         client = _client(app, monkeypatch, repos_module, repo)
 
@@ -173,8 +205,23 @@ class TestAttach:
 
     def test_attaching_into_a_nonexistent_chat_is_404(self, data_dir, repo, monkeypatch):
         row = repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="deck.pptx")
+        _write_upload(data_dir, TEST_USER["email"], "deck.pptx")
         app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={})
         client = _client(app, monkeypatch, repos_module, repo)
 
         resp = client.post(f"/api/chat/uploads/{row.id}/attach", json={"chat_id": "chat-ghost"})
         assert resp.status_code == 404
+
+    def test_attaching_an_upload_whose_file_is_gone_is_404(self, data_dir, repo, monkeypatch):
+        """A missing file must refuse before widening visibility, not after —
+        an attach that "succeeds" on a metadata row alone hands the picker a
+        ready chip no sandbox can read (#2869, round 5)."""
+        row = repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="gone.csv")
+        # Deliberately no file written to disk.
+        app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={"chat-2": TEST_USER["email"]})
+        client = _client(app, monkeypatch, repos_module, repo)
+
+        resp = client.post(f"/api/chat/uploads/{row.id}/attach", json={"chat_id": "chat-2"})
+        assert resp.status_code == 404
+        # Nothing widened.
+        assert repo.get(row.id).visible_chat_ids == ["chat-1"]

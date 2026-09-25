@@ -707,7 +707,17 @@ class WorkdirManager:
         for name in visible:
             target = src_dir / name
             link = uploads_dir / name
-            if not target.is_file():
+            # The upload endpoint (`app/api/chat_uploads.py`) only ever
+            # writes a plain regular file directly under `src_dir` — never a
+            # symlink. `target.is_symlink()` here means something else put
+            # one there (the workspace uploads dir is agent-writable), and
+            # `is_file()` alone follows it: hard-linking through it would
+            # expose whatever it resolves to — possibly outside `src_dir`
+            # entirely — into the session's mounted uploads view (#2869,
+            # round 5). Rejected outright rather than realpath-checked: a
+            # legitimate upload is never a symlink, so there is no case to
+            # allow.
+            if target.is_symlink() or not target.is_file():
                 continue
             # Unconditional: never "only if missing" — see the forged-link
             # paragraph above.
