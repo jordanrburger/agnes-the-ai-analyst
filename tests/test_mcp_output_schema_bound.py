@@ -258,6 +258,22 @@ def test_the_check_runs_on_the_evaluation_pool_never_on_the_loop_or_the_default_
     assert thread_name.startswith("schema-eval"), f"the check ran on {thread_name!r}, not on the evaluation pool"
 
 
+def test_an_evaluator_that_is_down_refuses_the_result_it_could_not_check(monkeypatch):
+    """Nothing was checked, so nothing is handed on: the call fails as every other refusal of a tool
+    result does, in words that say the CHECK failed and are never the OS's own (which can carry a
+    server path)."""
+    monkeypatch.setattr(schema_evaluation, "_EVALUATION_RETRY_PAUSE_S", 0)
+
+    def _cannot_fork(*args, **kwargs):
+        raise OSError(11, "Resource temporarily unavailable: /srv/agnes/secret-path")
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _cannot_fork)
+    summary = _failure_of(_ORDINARY)
+
+    assert summary == _unevaluable("the evaluator could not be started")
+    assert "secret-path" not in summary
+
+
 def test_a_catastrophic_pattern_fails_the_call_inside_the_bound_and_the_loop_keeps_turning(short_bound):
     started = time.monotonic()
     outcome, longest_silence = asyncio.run(_watched(_CATASTROPHIC))

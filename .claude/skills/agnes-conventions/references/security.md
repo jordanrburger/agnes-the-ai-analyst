@@ -102,7 +102,9 @@ event loop): every session the connector opens is a
 `connectors/mcp/bounded_session.py::BoundedClientSession`, whose one override hands that check
 to `src/schema_evaluation.py`, and `tests/test_mcp_output_schema_bound.py` fails on a module that
 builds the SDK's `ClientSession` itself. A new caller of a schema it did not write goes through
-`src.schema_evaluation.evaluate` / `evaluate_async` and does not import `jsonschema` for it.
+`src.schema_evaluation.evaluate` / `evaluate_async` and does not import `jsonschema` for it, and
+decides for itself what both failure classes mean to it: the MCP caller refuses the tool result in
+both (each tool call is its own attempt, so there is no replay to protect) and says the check failed.
 
 Text the model wrote is untrusted too, because whoever writes the prompt steers it: a
 `(.*?)` after an opening delimiter that may never close is quadratic. `_strip_fence` was

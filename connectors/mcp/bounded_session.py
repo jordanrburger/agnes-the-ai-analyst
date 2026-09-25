@@ -18,9 +18,10 @@ schema it was given). Everything else the hook does — refreshing the schema ca
 has not seen, skipping a tool that declares no schema, refusing a schema'd tool that returned no
 structured content — is the SDK's, kept as it was, and so are the error class and the wording of
 the two failures the SDK already had. What is new is a third: a schema that could not be
-evaluated (it did not finish, outgrew its memory allowance, or points outside itself) refuses
-the result, cleanly, as ``RuntimeError`` like the other two. The result is never handed on
-unchecked because its check could not be made. The wording says the CHECK failed, not that the
+evaluated (it did not finish, outgrew its memory allowance, or points outside itself), or an
+evaluator that is itself down (it could not start, it crashed), refuses the result, cleanly, as
+``RuntimeError`` like the other two. The result is never handed on unchecked because its check
+could not be made. The wording says the CHECK failed, not that the
 schema is at fault: a very large result that cannot be checked inside the bound (roughly 10 to
 15 MB of JSON, less on a busy host) ends the same way.
 
@@ -41,13 +42,18 @@ import logging
 
 from mcp import ClientSession, types
 
-from src.schema_evaluation import evaluate_async
+from src.schema_evaluation import EvaluatorUnavailable, evaluate_async
 
 logger = logging.getLogger(__name__)
 
 #: How much of jsonschema's reason goes into the error. It quotes the offending value, which an
 #: upstream chose, and the error travels on to the logs and to the caller's 502.
 _MAX_REASON_CHARS = 500
+
+
+#: The refusal of a result whose check could not be made, ahead of the reason. It says the CHECK
+#: failed, not that the schema is at fault.
+_COULD_NOT_CHECK = "Could not check the structured content returned by tool {name} against its output schema"
 
 
 def _reason(message: str) -> str:
@@ -74,14 +80,17 @@ class BoundedClientSession(ClientSession):
         if result.structuredContent is None:
             raise RuntimeError(f"Tool {name} has an output schema but did not return structured content")
 
-        verdict = await evaluate_async(result.structuredContent, output_schema)
+        try:
+            verdict = await evaluate_async(result.structuredContent, output_schema)
+        except EvaluatorUnavailable as exc:
+            # The evaluator itself is down (could not start, crashed): nothing was checked, and the
+            # result is not handed on unchecked. Each tool call is its own attempt, so a retry is
+            # the caller's to make; the words in ``exc`` are fixed (no OS message, no path).
+            raise RuntimeError(f"{_COULD_NOT_CHECK.format(name=name)}: {exc}") from exc
         if verdict.kind == "ok":
             return
         if verdict.kind == "mismatch":
             raise RuntimeError(f"Invalid structured content returned by tool {name}: {_reason(verdict.message)}")
         if verdict.kind == "schema":
             raise RuntimeError(f"Invalid schema for tool {name}: {_reason(verdict.message)}")
-        raise RuntimeError(
-            f"Could not check the structured content returned by tool {name} against its output schema: "
-            f"{_reason(verdict.message)}"
-        )
+        raise RuntimeError(f"{_COULD_NOT_CHECK.format(name=name)}: {_reason(verdict.message)}")

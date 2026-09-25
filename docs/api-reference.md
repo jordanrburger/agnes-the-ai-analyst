@@ -5297,12 +5297,13 @@ That schema is the upstream's code, so it is never evaluated in the API process
 killed after about 5 seconds and capped in memory (Linux), that resolves nothing outside the
 schema it was given. A schema that has not finished by then, outgrows its allowance, or refers to
 a document outside itself by URL or `file:` path (`#/$defs/…`, `$anchor` and `$id` still
-resolve), and a result too large to be checked in that time (roughly 10 to 15 MB of JSON, less
-while the host's CPUs are busy), fail the call the same way: `502 upstream call
-failed: RuntimeError: Could not check the structured content returned by tool … against its output
-schema: <reason>`. The check covers the passthrough route below, the SSE and Streamable-HTTP MCP
-transports, and scheduled materialization; a tool that declares no schema, and a result the
-upstream flags as an error, cost no evaluation.
+resolve), a result too large to be checked in that time (roughly 10 to 15 MB of JSON, less while
+the host's CPUs are busy), and an evaluator that is itself down (it could not start or crashed,
+after three tries), fail the call the same way: `502 upstream call failed: RuntimeError: Could not
+check the structured content returned by tool … against its output schema: <reason>`. The check
+covers the passthrough route below, the SSE and Streamable-HTTP MCP transports, and scheduled
+materialization; a tool that declares no schema, and a result the upstream flags as an error, cost
+no evaluation.
 
 - /api/mcp/oauth-client/callback
 - /api/mcp/passthrough/tools
