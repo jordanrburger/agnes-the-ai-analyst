@@ -91,7 +91,7 @@ The customer never said "MUST NOT vs SHOULD NOT"; Q7 (08-27) went unanswered on 
 1. Is "existence visible, content not deducible" the rule? [Riley / Zach]
 2. Copy the ACLs into Agnes (pre-filter) vs enforce at retrieval via delegated Graph (federation)? Both are live in
    the notes (09-16 vs 09-22). [Keboola: Zdeněk / Jordan]
-3. Does Agnes store document text at all? This interacts with anonymization, which has its own brief.
+3. Does Agnes store document text at all? This interacts with anonymization — see [`../anonymization/`](../anonymization/README.md).
 4. The acceptable revocation window. [customer — never asked]
 5. What the deliverable is: a working mechanism on a Riveron-like test tenant, or the framework/"Dylan artifact"?
    [Jordan / Zach]
