@@ -636,38 +636,70 @@ class WorkdirManager:
     @staticmethod
     def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:
         """Docker sessions mount ``uploads/`` as a real directory of per-file
-        symlinks, filtered to what ``chat_id`` may see (TEAG-212) — never the
-        whole shared pool the old wholesale directory symlink exposed
-        (#2869: the engine-provider delivery paths were
-        scoped, this one was not, so a native Docker chat still saw every
-        upload the user ever made).
+        HARD LINKS, filtered to what ``chat_id`` may see (TEAG-212) — never
+        the whole shared pool the old wholesale directory symlink exposed
+        (#2869: the engine-provider delivery paths were scoped, this one was
+        not, so a native Docker chat still saw every upload the user ever
+        made).
 
-        Re-synced on EVERY call (spawn, resume, reconnect) rather than once:
-        that is also what lets a file pasted mid-conversation into THIS SAME
-        chat show up without a restart, the guarantee the old symlink gave
-        for free by pointing at the live shared directory.
+        HARD links, not symlinks: the docker provider bind-mounts this
+        directory AT the workspace's own ``uploads`` path (the one thing that
+        makes an unfiltered whole-workspace mount safe to keep for
+        everything else it carries) — a symlink pointing at a path the mount
+        itself now occupies resolves to nothing, since the mount is what a
+        container sees AT that path, not the host directory tree behind it.
+        A hard link is a second directory entry for the SAME inode: no path
+        resolution involved, so it keeps working once the overlay covers the
+        very path its target used to name (#2869, round 2). Same filesystem
+        as the source by construction (both under DATA_DIR), so this cannot
+        cross a device boundary; ``os.link`` failing here would mean DATA_DIR
+        itself spans filesystems, which nothing else in this codebase
+        supports either.
+
+        Every visible name is unlinked and relinked on EVERY call, never
+        left alone because a same-named entry already exists: the session
+        dir is agent-writable, and leaving an existing entry untouched let an
+        agent substitute its own file or symlink under an allowed name once
+        and have THIS method preserve it as looking legitimate on every later
+        sync (#2869, round 2 — the forged-link finding). Re-syncing here also
+        means restarting or reconnecting a session picks up a file uploaded
+        after that session started, though a file pasted mid-turn into an
+        ALREADY-RUNNING container is not (yet) picked up without one of
+        those — the old wholesale symlink's one guarantee this design does
+        not fully restore, traded for the leak it closed.
+
+        A leftover DIRECTORY-level SYMLINK here (from a session prepared
+        under the pre-TEAG-212 code, never since resynced) would make
+        ``mkdir(exist_ok=True)`` below a silent no-op — it already resolves
+        to an existing directory — and every subsequent read/write in this
+        method would land on the LIVE SHARED workspace directory it points
+        at, so the cleanup loop deletes another chat's uploads outright
+        (#2869, round 2). Removed unconditionally before anything else runs.
 
         Fails closed the same way ``visible_upload_names`` already does: an
         unresolvable visibility table (e.g. a DuckDB-backed instance, where
         it is Postgres-only) means an empty directory, never the whole pool.
         """
+        import os
         import shutil
 
         from app.chat.sandbox_uploads import visible_upload_names
 
         uploads_dir = sdir / UPLOADS_DIRNAME
+        if uploads_dir.is_symlink():
+            uploads_dir.unlink()
         uploads_dir.mkdir(parents=True, exist_ok=True)
         src_dir = ws / UPLOADS_DIRNAME
         visible = visible_upload_names(user_email, chat_id)
         for existing in uploads_dir.iterdir():
             if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
                 continue
-            # Any type, not just a symlink this method itself planted: this
+            # Any type, not just a link this method itself planted: this
             # directory is inside the agent-writable session dir, and the
             # docker provider mounts it verbatim on the NEXT spawn — a
             # regular file the agent left behind under a name that lost
             # visibility (or never had it) must not survive to be mounted
-            # again just because it wasn't a symlink.
+            # again.
             if existing.is_dir() and not existing.is_symlink():
                 shutil.rmtree(existing, ignore_errors=True)
             else:
@@ -675,12 +707,16 @@ class WorkdirManager:
         for name in visible:
             target = src_dir / name
             link = uploads_dir / name
-            if not target.exists():
+            if not target.is_file():
                 continue
-            if link.is_symlink() and not link.exists():
-                link.unlink()
-            if not link.exists():
-                link.symlink_to(target)
+            # Unconditional: never "only if missing" — see the forged-link
+            # paragraph above.
+            if link.exists() or link.is_symlink():
+                if link.is_dir() and not link.is_symlink():
+                    shutil.rmtree(link, ignore_errors=True)
+                else:
+                    link.unlink(missing_ok=True)
+            os.link(target, link)
         (uploads_dir / UPLOADS_SYNC_MARKER).touch(exist_ok=True)
 
     @staticmethod
