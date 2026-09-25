@@ -1043,5 +1043,12 @@
   {# window.openFilePreview — classic + defer so it is defined before the
      session-files drawer wires a row's Preview action. #}
   <script src="{{ static_url('js/file_preview.js') }}" defer></script>
+  {# Instance's configurable product brand, for chat_errors.js — a plain
+     static JS file has no server templating, so this global is the only way
+     it can say anything other than the literal "Agnes" (white-label leak,
+     TEAG-215 follow-up). Runs before chat.js's module import graph, which is
+     what matters: a module script always defers to after parsing, same as
+     `defer`, so document order here is enough. #}
+  <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};</script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
 {% endblock %}

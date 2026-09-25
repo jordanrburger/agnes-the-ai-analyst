@@ -5575,6 +5575,17 @@ function _isInterruptedRow(m) {
   return Array.isArray(m.tool_calls) && m.tool_calls.some(tc => tc && tc.interrupted === true);
 }
 
+/** The `reason` on an interrupted row's marker (see `_isInterruptedRow`), or
+ *  `undefined` for a row with no marker. `"human_input_timeout"` is the ONE
+ *  reason with its own reload copy (a question/approval nobody answered) —
+ *  every other reason ("idle_ttl", "ws_disconnect", a server restart, ...)
+ *  is an ordinary forced teardown and keeps the generic note (#2834 /
+ *  TEAG-215). */
+function _interruptedReason(m) {
+  const marker = Array.isArray(m.tool_calls) ? m.tool_calls.find(tc => tc && tc.interrupted === true) : null;
+  return marker ? marker.reason : undefined;
+}
+
 /** A message from history.
  *
  *  An assistant turn is a SEQUENCE — prose, a tool call, more prose about what
@@ -5688,8 +5699,14 @@ function renderMessage(m) {
     }
     // Degenerate row: tools but no text at all. The message still needs a
     // primary article to carry the copy row — appended LAST so the cards keep
-    // the positions they actually had.
-    if (primary === null) pushTextBubble(m.content);
+    // the positions they actually had. An interrupted row's `m.content` IS
+    // the timeout notice, and the `_isInterruptedRow` branch below already
+    // renders it (via `chatErrorCopy`) in the warning note under this
+    // bubble — passing it here too would show the identical sentence twice
+    // on reload (#2834 / TEAG-215). The bubble itself still must exist (code
+    // right after this block dereferences `primary` unconditionally), so it
+    // is pushed empty instead of skipped.
+    if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content);
   }
 
   const bubble = primary.querySelector(".msg-bubble");
@@ -5732,9 +5749,20 @@ function renderMessage(m) {
     const note = document.createElement("div");
     note.className = "cloud-chat-system-note is-warn";
     note.setAttribute("role", "status");
-    note.textContent = (m.content || "").trim()
-      ? "This answer was interrupted before it finished."
-      : `This answer was interrupted before ${_brandName()} wrote anything — ask again to retry.`;
+    // A question/approval card nobody answered stops the turn on
+    // QuestionGate/ApprovalGate's own graceful timeout — persisted with this
+    // specific reason (ChatManager._persist_interrupted_message) precisely so
+    // reload can say THAT, not the generic "this answer was interrupted"
+    // note below, which names no next step (#2834 / TEAG-215). Reuses
+    // chatErrorCopy — the server's own sentence — rather than a third copy
+    // of it, which is the whole point #2484 centralized it for. The generic
+    // fallback below reads the instance's own brand (TEAG-217), not the
+    // literal "Agnes".
+    note.textContent = _interruptedReason(m) === "human_input_timeout"
+      ? chatErrorCopy(m.content, "human_input_timeout")
+      : (m.content || "").trim()
+        ? "This answer was interrupted before it finished."
+        : `This answer was interrupted before ${_brandName()} wrote anything — ask again to retry.`;
     nodes.push(note);
   }
   // Runs of consecutive cards fold into groups here exactly as they do live,
