@@ -13057,7 +13057,7 @@ export interface paths {
          * @description Render a deck's slides to images, or report the render's progress.
          *
          *     The first call reads the file, hashes it, and starts a background render;
-         *     polls that pass the returned ``key`` are answered from the cache.
+         *     polls that pass the returned ``key`` skip the read while it is rendering.
          */
         get: operations["deck_preview_manifest_api_chat_sessions__chat_id__files_deck_get"];
         put?: never;
@@ -57440,7 +57440,7 @@ export interface operations {
             query: {
                 /** @description Session-relative file path, as returned by the listing. */
                 path: string;
-                /** @description The key a previous call returned; lets a poll skip re-reading the file. */
+                /** @description The key a previous call returned; lets a poll skip re-reading the file while it renders. */
                 key?: string | null;
             };
             header?: {
