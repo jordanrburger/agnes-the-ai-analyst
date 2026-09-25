@@ -11,7 +11,7 @@
     },
     {
       "path": "/admin/data-packages/{package_id}",
-      "spa": false,
+      "spa": true,
       "title": "Data package",
       "chrome": "admin",
       "admin": true,

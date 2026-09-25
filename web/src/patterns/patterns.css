@@ -30,15 +30,22 @@
   color: var(--ds-text-muted);
 }
 
-.page-header__back {
-  display: inline-block;
+/* Mirrors the Jinja `.apg-back` (app/web/static/css/admin_page.css): the arrow
+   and the label are separate flex items, so the page reads the same. Scoped
+   under `.page-header--plain` to outrank style-custom.css's
+   `.page-header--plain a`, which would paint it as a body link. */
+.page-header--plain .page-header__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin-bottom: 6px;
   font-size: 13px;
+  font-weight: 600;
   color: var(--ds-text-secondary);
   text-decoration: none;
 }
 
-.page-header__back:hover {
+.page-header--plain .page-header__back:hover {
   color: var(--ds-primary);
   text-decoration: underline;
 }
@@ -66,20 +73,18 @@
 }
 
 .detail-page__section-footer {
-  margin-top: 12px;
+  margin: 16px 0 0;
   font-size: 12.5px;
   color: var(--ds-text-secondary);
 }
 
-/* Note — a warning/info strip above a DetailPage's sections, with an
-   optional trailing link action. Shape mirrors admin_page.css's
+/* Note — a warning or neutral strip above a DetailPage's sections, with an
+   optional trailing button-styled link. Shape mirrors admin_page.css's
    `.apg-strip` context strip, but built only from globally-loaded tokens:
    `.apg-strip` is scoped to admin surfaces (admin_page.css's own header
-   comment), and Note must work on any DetailPage. The tone colours are the
-   same `--ds-warn-*`/`--ds-info-*` tokens `components.css`'s
-   `.callout-rec`/`.callout-hint` already use — the universally-defined
-   family (unlike `--ds-accent-info-*`, which the `paper` default theme
-   never defines). */
+   comment), and Note must work on any DetailPage. `warn` uses the
+   `--ds-warn-*` tokens `components.css`'s `.callout-rec` already uses — a
+   universally-defined family. */
 .note {
   display: flex;
   align-items: center;
@@ -103,15 +108,16 @@
   color: var(--ds-warn-ink);
 }
 
-.note--info {
-  border-color: var(--ds-info-line);
-  background: var(--ds-info-bg);
-  color: var(--ds-info-ink);
+.note--neutral {
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
 }
 
-.note__action {
-  flex: 0 0 auto;
+.note--neutral b {
+  color: var(--ds-text-primary);
   font-weight: 600;
-  color: inherit;
-  text-decoration: underline;
+}
+
+.note__end {
+  flex: 0 0 auto;
 }

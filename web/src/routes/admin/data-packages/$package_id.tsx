@@ -63,19 +63,14 @@ function DataPackageDetailRoute() {
         subtitle:
           overview.package.description ||
           'No description yet — analysts see this text in their Library.',
-        // "\u2190 " (the legacy `.apg-back` link's aria-hidden arrow) is part of
-        // the visible label here — PageHeader's `back.label` is a plain
-        // string, so the decorative/text split the legacy markup drew with a
-        // separate `aria-hidden` span is not reproduced; the visible text
-        // still matches exactly.
         back: overview.preview
           ? {
               href: overview.preview.back_href,
-              label: `\u2190 Back to preview: ${overview.preview.name}`,
+              label: `Back to preview: ${overview.preview.name}`,
             }
           : overview.group
-            ? { href: overview.group.back_href, label: `\u2190 Back to ${overview.group.name}` }
-            : { href: '/admin/data-packages', label: '\u2190 Packages' },
+            ? { href: overview.group.back_href, label: `Back to ${overview.group.name}` }
+            : { href: '/admin/data-packages', label: 'Packages' },
       })}
       notes={(overview) => packageNotes(overview)}
       sections={mainSections}

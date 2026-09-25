@@ -177,7 +177,7 @@ describe('DataPackageDetail — header', () => {
 
   it('defaults the back link to Packages with no arrival context', async () => {
     mount(PATH, ok(overview()))
-    const back = await screen.findByRole('link', { name: '← Packages' })
+    const back = await screen.findByRole('link', { name: 'Packages' })
     expect(back).toHaveAttribute('href', '/admin/data-packages')
   })
 
@@ -195,7 +195,7 @@ describe('DataPackageDetail — header', () => {
         }),
       ),
     )
-    const back = await screen.findByRole('link', { name: '← Back to preview: Bob' })
+    const back = await screen.findByRole('link', { name: 'Back to preview: Bob' })
     expect(back).toHaveAttribute('href', '/admin/access?lens=simulate&user=u1')
   })
 
@@ -208,7 +208,7 @@ describe('DataPackageDetail — header', () => {
         }),
       ),
     )
-    const back = await screen.findByRole('link', { name: '← Back to Finance' })
+    const back = await screen.findByRole('link', { name: 'Back to Finance' })
     expect(back).toHaveAttribute('href', '/admin/access?group=g1')
   })
 })

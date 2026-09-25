@@ -51,8 +51,10 @@ function Section({ section }: { section: DetailSection }) {
         </div>
         {section.actions && <div className="dsec-actions">{section.actions}</div>}
       </div>
-      <div className="dsec-body">{section.body}</div>
-      {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}
+      <div className="dsec-body">
+        {section.body}
+        {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}
+      </div>
     </div>
   )
 }
