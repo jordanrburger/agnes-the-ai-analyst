@@ -182,6 +182,21 @@ def _telemetry_kpis(agree, *, since_minutes: int = 43200, username: str | None =
     return resp.json()
 
 
+def _adoption_top_users(agree, window: str = "30d") -> list[dict]:
+    resp = agree["client"].get(
+        f"/api/admin/adoption/top-users?window={window}&limit=100",
+        headers=_auth(agree["admin_token"]),
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["rows"]
+
+
+def _admin_page(agree, path: str) -> str:
+    resp = agree["client"].get(path, headers=_auth(agree["admin_token"]))
+    assert resp.status_code == 200, resp.text
+    return resp.text
+
+
 def test_me_stats_reports_the_seeded_totals(agree):
     """Baseline: the analyst's own view is not zero and is not everybody's."""
     totals = _me_totals(agree)["totals"]
@@ -337,3 +352,185 @@ def test_empty_state_names_the_last_upload_when_there_was_one(agree):
     assert "No sessions have been uploaded to this server yet." not in html
     assert "most recent" in html and "upload" in html
     assert "UTC" in html
+
+
+# ---------------------------------------------------------------------------
+# Cost has to be VISIBLE, not merely computed. Every surface below returned a
+# correct `cost_usd` while its page rendered only token counts, so an admin
+# asking "what is this costing us?" had nowhere to look — the figure existed
+# and no dashboard showed it.
+# ---------------------------------------------------------------------------
+
+
+def test_adoption_leaderboard_prices_the_user_like_the_drill_down(agree):
+    """The leaderboard row and the drill-down are the same user in the same
+    window, so they must report the same cost — the row's figure is not a
+    second, independently-derived number."""
+    rows = _adoption_top_users(agree)
+    mine = [r for r in rows if r.get("user_id") == ANALYST_ID]
+    assert mine, f"analyst not in the leaderboard: {[r.get('user_id') for r in rows]}"
+    assert mine[0]["cost_usd"] == pytest.approx(_adoption_user(agree)["cost_usd"], abs=USD)
+
+
+def test_the_two_cost_surfaces_price_the_same_sessions(agree):
+    """The leaderboard's cost and the drill-down's cost must read the same
+    POPULATION, not merely use the same arithmetic.
+
+    The leaderboard prices a whole page in one bulk read; the drill-down still
+    calls the per-user path. Those are two different SQL aggregates, and an
+    earlier revision gave the bulk one `REAL_SESSION_PREDICATE` — which drops
+    an EMPTY `<synthetic>` placeholder (synthetic, no tool calls, no active
+    time). None of the four summary reads the per-user pricing path uses
+    applies it; the predicate belongs to the ADOPTION reads, which count
+    activity rather than spend. So a token-bearing placeholder was priced on
+    one surface and not the other, and the same user showed two different
+    costs in the same window (Devin Review on #2520).
+
+    Seeds exactly that row — the analyst's two real sessions still make them
+    appear on the leaderboard at all, since `adoption_top_users` does apply
+    the predicate to pick its ROWS.
+    """
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, primary_model, started_at, "
+            " active_seconds, wall_seconds, user_messages, tool_calls, tool_errors, "
+            " input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
+            " processor_version) "
+            "VALUES (?, ?, ?, ?, ?, current_timestamp - INTERVAL 1 HOUR, "
+            "        0, 0, 0, 0, 0, ?, 0, 0, 0, 1)",
+            [f"{ANALYST_ID}/syn-empty.jsonl", "s-an-syn", ANALYST_EMAIL, ANALYST_ID, "<synthetic>", 4242],
+        )
+    finally:
+        conn.close()
+
+    rows = _adoption_top_users(agree)
+    mine = [r for r in rows if r.get("user_id") == ANALYST_ID]
+    assert mine, f"analyst not in the leaderboard: {[r.get('user_id') for r in rows]}"
+
+    assert mine[0]["cost_usd"] == pytest.approx(_adoption_user(agree)["cost_usd"], abs=USD), (
+        "the leaderboard's bulk pricing read and the drill-down's per-user "
+        "one must select the same sessions — a row one prices and the other "
+        "does not is the same user reported as costing two different amounts"
+    )
+
+
+def test_adoption_leaderboard_row_carries_a_cost_at_all(agree):
+    """Guards the gap this closed: the row used to carry `tokens` and no cost
+    field whatsoever, so the column could not be added in the template alone."""
+    rows = _adoption_top_users(agree)
+    assert rows, "no leaderboard rows to assert on"
+    assert all("cost_usd" in r for r in rows)
+
+
+def test_telemetry_page_renders_the_cost_card(agree):
+    html = _admin_page(agree, "/admin/telemetry")
+    assert 'id="ukpi-cost"' in html
+    assert "fmtUsd" in html, "the page must format dollars, not print a raw float"
+
+
+def test_adoption_page_renders_the_cost_card_and_column(agree):
+    html = _admin_page(agree, "/admin/adoption")
+    assert 'id="k-cost"' in html
+    assert '<th class="obs-num">Cost</th>' in html
+    assert "fmtUsd" in html
+
+
+def test_adoption_user_page_renders_the_cost_card(agree):
+    html = _admin_page(agree, f"/admin/adoption/users/{ANALYST_ID}")
+    assert 'id="k-cost"' in html
+    assert "fmtUsd" in html
+
+
+def test_a_null_cost_renders_as_unknown_not_free(agree):
+    """`null` means "could not be priced", which is not $0.00 — the three
+    admin pages share `/me/activity`'s rule, so an instance whose pricing is
+    unavailable says so instead of quietly reporting free."""
+    for path in ("/admin/telemetry", "/admin/adoption", f"/admin/adoption/users/{ANALYST_ID}"):
+        html = _admin_page(agree, path)
+        assert "if (v == null) return" in html, f"{path} does not distinguish null from zero"
+
+
+# ---------------------------------------------------------------------------
+# Cost is keyed on `users.id`; the adoption numbers beside it match
+# `user_id OR username`, so a legacy session (ingested before the v45 backfill,
+# `user_id IS NULL`) counts toward the tokens but cannot be priced. The card
+# must not claim those tokens were priced when they were not.
+# ---------------------------------------------------------------------------
+
+
+def test_drill_down_reports_how_many_sessions_the_cost_could_not_price(agree):
+    """`cost_unpriced_sessions` is the gap between the sessions the tokens
+    counted and the ones pricing could attribute. It is always present and
+    never negative, so the template can branch on it without guessing."""
+    d = _adoption_user(agree)
+    assert "cost_unpriced_sessions" in d
+    assert isinstance(d["cost_unpriced_sessions"], int)
+    # The seeded sessions all carry a user_id, so pricing covers them all.
+    assert d["cost_unpriced_sessions"] == 0
+
+    # Now add the row this field exists for: a pre-v45 session with no
+    # user_id, attributable only by the email local-part. The adoption read
+    # counts it (`user_id = :uid OR username = :uname`); pricing cannot.
+    before_sessions, before_cost = d["sessions"], d["cost_usd"]
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, primary_model, started_at, "
+            " active_seconds, wall_seconds, user_messages, tool_calls, tool_errors, "
+            " input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
+            " processor_version) "
+            "VALUES (?, ?, ?, NULL, ?, current_timestamp - INTERVAL 1 HOUR, "
+            "        60, 60, 1, 1, 0, 5, 7, 0, 0, 1)",
+            [f"{ANALYST_ID}/legacy.jsonl", "s-an-legacy", ANALYST_EMAIL.split("@")[0], MODEL],
+        )
+    finally:
+        conn.close()
+
+    after = _adoption_user(agree)
+    assert after["sessions"] == before_sessions + 1, "the legacy session must count toward activity"
+    assert after["cost_unpriced_sessions"] == 1, "and must be reported as something pricing missed"
+    # The whole point: the tokens grew, the cost did not.
+    assert after["tokens"] > d["tokens"]
+    assert after["cost_usd"] == pytest.approx(before_cost, abs=USD)
+
+
+def test_cost_card_stops_claiming_priced_when_sessions_are_unpriced(agree):
+    """The sub-label used to read "those tokens, priced" unconditionally —
+    false exactly when it mattered. It now branches on the count above."""
+    html = _admin_page(agree, f"/admin/adoption/users/{ANALYST_ID}")
+    assert 'id="k-cost-sub"' in html, "the sub-label must be addressable to be corrected"
+    assert "cost_unpriced_sessions" in html
+    assert "not priced" in html
+
+
+def test_unpriced_sessions_carry_their_token_magnitude(agree):
+    """A count cannot separate a trivial legacy session from an expensive one,
+    so the card would warn identically about either (Devin Review on #2375).
+    The magnitude comes from the same pair of reads the count does."""
+    d = _adoption_user(agree)
+    assert d["cost_unpriced_sessions"] == 0
+    assert d["cost_unpriced_tokens"] == 0
+
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, primary_model, started_at, "
+            " active_seconds, wall_seconds, user_messages, tool_calls, tool_errors, "
+            " input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
+            " processor_version) "
+            "VALUES (?, ?, ?, NULL, ?, current_timestamp - INTERVAL 1 HOUR, "
+            "        60, 60, 1, 1, 0, 4000, 1000, 0, 0, 1)",
+            [f"{ANALYST_ID}/legacy-big.jsonl", "s-an-legacy-big", ANALYST_EMAIL.split("@")[0], MODEL],
+        )
+    finally:
+        conn.close()
+
+    after = _adoption_user(agree)
+    assert after["cost_unpriced_sessions"] == 1
+    assert after["cost_unpriced_tokens"] == 5000, (
+        "the warning must say how much went unpriced, not merely that something did"
+    )

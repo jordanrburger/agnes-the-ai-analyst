@@ -46,6 +46,15 @@ from src.audit_helpers import (
 # ``chat_messages`` is NEVER part of this union — privacy decision (see
 # docs/observability.md), enforced simply by not being one of the four
 # SELECTs below.
+# The `resource_prefixes` facet bucket is low-cardinality by nature (a
+# handful of literal `<type>:` prefixes — `grant:`, `group:`, `table:`, one
+# per source/connector at most), so it gets a far larger cap than the
+# generic 50-row facet limit rather than sharing it: the dropdown it feeds
+# (Activity Center's Resource filter) is built EXCLUSIVELY from this
+# bucket, so a window with more than 50 distinct prefixes silently dropped
+# every option past the 50th from the only place that lists them.
+_RESOURCE_PREFIX_FACET_LIMIT = 1000
+
 _UNIFIED_UNION_SQL = """
     SELECT id, timestamp, user_id, action, resource, params, result, duration_ms,
            params_before, client_ip, client_kind, correlation_id, 'audit' AS trail
@@ -497,9 +506,19 @@ class AuditRepository:
         since ``since``.
 
         Buckets: users, actions, results, result_classes, resources,
-        sources — largest-first, capped at ``limit``. Accepts the same
-        filter kwargs as :meth:`query_unified` (via ``_filters_where``), plus
-        ``trail`` to narrow to one physical trail, so the dropdown counts
+        resource_prefixes, sources — largest-first, capped at ``limit``.
+        ``resource_prefixes`` groups on everything before the first ``:``
+        (``grant:``, ``group:``, ``table:``) because that is what the
+        timeline's ``resource_prefix`` filter matches on; ``resources``
+        carries whole resource strings, which a prefix filter cannot use.
+        Unlike the other buckets, ``resource_prefixes`` is computed WITHOUT
+        the caller's own ``resource_prefix`` filter (every other filter
+        still applies) — the dropdown it feeds needs the full option set
+        even while one of its own values is selected.
+
+        Accepts the same filter kwargs as :meth:`query_unified` (via
+        ``_filters_where``), plus ``trail`` to narrow to one physical
+        trail, so the dropdown counts
         always describe the same row set the (now-unified) timeline shows —
         the whole page tells one story. Source classification uses the
         shared ``AUDIT_SOURCE_CASE_SQL`` rule — no caller-supplied action
@@ -514,12 +533,21 @@ class AuditRepository:
             params.append(trail)
         w = ("WHERE " + " AND ".join(where)) if where else ""
 
-        def _bucket(select: str, extra: str = "", group: str = "1") -> list:
-            clause = w + (f" AND {extra}" if (w and extra) else (f"WHERE {extra}" if extra else ""))
+        def _bucket(
+            select: str,
+            extra: str = "",
+            group: str = "1",
+            *,
+            clause: "tuple[str, list] | None" = None,
+            cap: "int | None" = None,
+        ) -> list:
+            w_, params_ = clause if clause is not None else (w, params)
+            full = w_ + (f" AND {extra}" if (w_ and extra) else (f"WHERE {extra}" if extra else ""))
+            eff_limit = limit if cap is None else cap
             return self.conn.execute(
-                f"SELECT {select}, COUNT(*) AS n FROM ({_UNIFIED_UNION_SQL}) unified {clause} "
+                f"SELECT {select}, COUNT(*) AS n FROM ({_UNIFIED_UNION_SQL}) unified {full} "
                 f"GROUP BY {group} ORDER BY n DESC LIMIT ?",
-                params + [limit],
+                params_ + [eff_limit],
             ).fetchall()
 
         users = _bucket("user_id AS id", "user_id IS NOT NULL")
@@ -527,6 +555,36 @@ class AuditRepository:
         results = _bucket("COALESCE(result, '—') AS label", group="result")
         result_classes = _bucket(f"{RESULT_CLASS_CASE_SQL} AS label")
         resources = _bucket("resource AS label", "resource IS NOT NULL")
+        # `resource_prefixes` is the RESOURCE FILTER's own bucket, and it is
+        # not the same thing as `resources` above: a filter narrows by
+        # `resource_prefix` (`grant:`, `table:`), while `resources` carries
+        # whole resource strings — `grant:<uuid>`, one distinct value per
+        # row. The Activity Center's Resource dropdown therefore could not
+        # be built from `resources` at all: with a 50-value cap, largest
+        # first, a prefix whose ids are unique per row (every RBAC write is
+        # one) never survives into the top of that list. So the prefix is
+        # grouped in SQL. Rows with no `:` at all (`manifest`, `auth`)
+        # carry no prefix and are excluded rather than reported under a
+        # trailing-colon label they cannot be filtered by.
+        #
+        # Computed against a WHERE clause that drops `resource_prefix`
+        # specifically (every OTHER active filter still applies): the
+        # dropdown reads its own option set from this bucket, and a filter
+        # narrowing its own bucket to the one value already selected is how
+        # a picked prefix erased every other option the moment any other
+        # filter (e.g. the time window) triggered a refetch.
+        rp_filters = {k: v for k, v in filters.items() if k != "resource_prefix"}
+        rp_where, rp_params = self._filters_where(since=since, **rp_filters)
+        if trail is not None:
+            rp_where.append("trail = ?")
+            rp_params.append(trail)
+        rp_w = ("WHERE " + " AND ".join(rp_where)) if rp_where else ""
+        resource_prefixes = _bucket(
+            "split_part(resource, ':', 1) || ':' AS label",
+            "resource IS NOT NULL AND strpos(resource, ':') > 0",
+            clause=(rp_w, rp_params),
+            cap=_RESOURCE_PREFIX_FACET_LIMIT,
+        )
         source_rows = _bucket(f"{AUDIT_SOURCE_CASE_SQL} AS src")
         return {
             "users": [{"id": r[0], "count": r[1]} for r in users],
@@ -534,6 +592,7 @@ class AuditRepository:
             "results": [{"value": r[0], "count": r[1]} for r in results],
             "result_classes": [{"value": r[0], "count": r[1]} for r in result_classes],
             "resources": [{"value": r[0], "count": r[1]} for r in resources],
+            "resource_prefixes": [{"value": r[0], "count": r[1]} for r in resource_prefixes],
             "sources": [{"value": r[0], "count": r[1]} for r in source_rows],
         }
 

@@ -21,12 +21,13 @@ from typing import Any
 
 import duckdb
 
-from services.session_pipeline.contract import ProcessorResult, SessionProcessor
+from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionProcessor
 from services.session_pipeline.lib import compute_file_hash
 from src.repositories import (
     session_processor_state_repo,
     users_repo,
 )
+from src.service_accounts import is_system_identity
 
 logger = logging.getLogger(__name__)
 
@@ -59,14 +60,36 @@ def resolve_user_identity(username: str) -> tuple[str | None, str | None]:
     connection) so the lookup hits the active backend — a raw DuckDB
     query here silently returned no rows on Postgres instances.
     """
-    repo = users_repo()
-    row = repo.get_by_id(username)
-    if row:
-        return row["id"], row["email"]
-    row = repo.get_by_email_prefix(username)
+    row = _resolve_user_row(username)
     if row:
         return row["id"], row["email"]
     return None, None
+
+
+def _resolve_user_row(username: str) -> dict | None:
+    """The ``users`` row a session-directory name maps to -- the lookup
+    behind :func:`resolve_user_identity` (same two directory conventions,
+    same resolution order), returning the whole row.
+
+    The runner reads the row rather than the ``(id, email)`` pair because
+    it also has to classify the owner: a directory owned by an identity
+    Agnes seeds for itself (``src.service_accounts.is_system_identity``)
+    holds only chat exports written before those sessions were kept out of
+    this store (``app/chat/session_export.py``) -- never an analyst upload,
+    since nobody sits behind the identity to run one -- and no processor
+    may run on it. Classifying from the read the runner already pays for
+    means there is no second lookup that could fail on its own and be
+    answered wrongly; a failure here is one failure, handled in one place.
+    """
+    repo = users_repo()
+    row = repo.get_by_id(username)
+    if row:
+        return row
+    return repo.get_by_email_prefix(username)
+
+
+#: Cache marker for a directory whose owner lookup raised this tick.
+_LOOKUP_FAILED = object()
 
 
 def resolve_user_id(username: str) -> str | None:
@@ -125,11 +148,32 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
     """Bounded pre-scan: export any recently-active chat session whose
     messages are newer than its already-exported jsonl's mtime (or that has
     no exported file yet) — F4, audit-full-coverage plan Task 8. Runs once
-    at the top of every ``run_processor()`` call (i.e. once per processor
-    per scheduler tick); cheap even called that often since the candidate
-    query is capped at *limit* most-recently-active sessions and each one's
-    own mtime check skips anything already current. No-ops (no repo call at
-    all) when ``sessions.include_chat`` is off.
+    at the top of every ``run_processor()`` call — i.e. once per processor
+    per scheduler tick, so with several processors this sweep repeats
+    within a single tick and every session below is checked more than once.
+
+    That repetition costs *limit* × processors staleness checks per tick,
+    and each check DOES read and hash the transcript in full: it has to,
+    because a watermark that cannot be tied to the file beside it is worth
+    nothing (``app/chat/session_export.py::is_chat_export_stale``). A
+    cheaper size-and-mtime pre-check was tried and removed — it could skip
+    the verification rather than merely shorten it. Measured, the honest
+    cost is 0.36 s per tick for 200 transcripts of 2 000 turns each,
+    against a scheduler cadence of minutes. Hoisting this sweep out of
+    ``run_processor`` to once per tick is the right shape if that ever
+    stops being affordable; it is a change to this module's scheduling
+    contract, not to the check.
+
+    No-ops (no repo call at all) when ``sessions.include_chat`` is off.
+
+    A session owned by a seeded system identity (the semantic drafter's
+    headless auto-draft turns -- ``src.service_accounts.is_system_identity``)
+    never reaches this loop: ``list_recently_active`` leaves it out before
+    its cap, so a run of drafter turns cannot fill the page and starve an
+    older analyst session the kill hook missed. The owner check below is
+    the belt under that query -- ``export_chat_session_jsonl`` refuses such
+    a session anyway, but with no file ever on disk it would otherwise read
+    as stale and re-enter the export call on every tick, forever.
 
     Returns the number of sessions actually (re-)exported, for the caller's
     log line.
@@ -139,7 +183,7 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
     if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
         return 0
 
-    from app.chat.session_export import export_chat_session_jsonl
+    from app.chat.session_export import export_chat_session_jsonl, is_chat_export_stale
     from src.repositories import chat_session_repo, users_repo
 
     try:
@@ -159,16 +203,17 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
         # so the path checked here for a stale mtime is exactly the path
         # the export call below will write.
         owner = users_repo().get_by_email(s.user_email)
-        if not owner:
+        if not owner or is_system_identity(owner):
+            # Not an analyst session -- see the docstring. Nothing to check,
+            # nothing to write.
             continue
         target = effective_dir / owner["id"] / f"chat-{s.id}.jsonl"
-        if target.exists():
-            try:
-                file_mtime = datetime.fromtimestamp(target.stat().st_mtime, tz=UTC)
-            except OSError:
-                file_mtime = None
-            if file_mtime is not None and last_active <= file_mtime:
-                continue
+        # Same staleness rule the on-demand admin transcript viewer uses
+        # (app/api/admin_sessions.py::transcript, via
+        # ensure_chat_transcript_current) — one shared definition of "is
+        # this transcript current" rather than two copies drifting apart.
+        if not is_chat_export_stale(target, last_active, s.message_count):
+            continue
         try:
             if export_chat_session_jsonl(s.id) is not None:
                 exported += 1
@@ -280,7 +325,7 @@ def run_processor(
     # dropdown surfaces one row per user regardless of whether the
     # session arrived via /api/upload/sessions (UUID dir) or the legacy
     # collector (OS-username dir).
-    _identity_cache: dict[str, tuple[str | None, str | None]] = {}
+    _identity_cache: dict[str, Any] = {}
     attempts = 0
     loop_start = time.monotonic()
 
@@ -339,11 +384,27 @@ def run_processor(
             stats["skipped"] += 1
             continue
 
-        attempts += 1
-
         if dir_name not in _identity_cache:
-            _identity_cache[dir_name] = resolve_user_identity(dir_name)
-        resolved_uid, resolved_email = _identity_cache[dir_name]
+            try:
+                _identity_cache[dir_name] = _resolve_user_row(dir_name)
+            except Exception as e:  # noqa: BLE001 -- one directory's lookup must not take the tick down
+                # Remembered for the tick so a failing users store is asked
+                # once per directory, not once per file under it.
+                _identity_cache[dir_name] = _LOOKUP_FAILED
+                logger.warning("Cannot resolve the owner of %s for processor=%s: %s", dir_name, processor.name, e)
+        owner_row = _identity_cache[dir_name]
+        if owner_row is _LOOKUP_FAILED:
+            # Fail closed. Without knowing who owns the directory we cannot
+            # tell an analyst's upload from a system identity's leftover
+            # chat export, and processing it anyway would re-ingest exactly
+            # what the exclusion below exists to keep out. Nothing is
+            # marked, so the file is offered again on a later tick once the
+            # lookup answers; counted as an error so the backlog is visible.
+            stats["errors"] += 1
+            stats["errors_detail"].append({"session": session_key, "error": "owner lookup failed"})
+            continue
+        resolved_uid = owner_row["id"] if owner_row else None
+        resolved_email = owner_row["email"] if owner_row else None
         # Canonical username = email when the user resolves; fall back
         # to the directory name otherwise (orphaned uploads, sessions
         # for deleted users). The directory name remains the filesystem
@@ -351,6 +412,35 @@ def run_processor(
         # is purely the display/grouping identity for telemetry.
         canonical_username = resolved_email or dir_name
 
+        if is_system_identity(owner_row):
+            # Not an analyst session (see `_resolve_user_row`). Recorded
+            # as processed with nothing extracted, so the scan stops
+            # re-offering the file every tick; free with respect to the
+            # attempt budget, like any other skip.
+            logger.debug(
+                "Processor %s: %s is owned by a system identity -- not an analyst session, skipped",
+                processor.name,
+                session_key,
+            )
+            repo.mark_processed(
+                processor_name=processor.name,
+                session_file=session_key,
+                username=canonical_username,
+                items_count=0,
+                file_hash=file_hash,
+                read_at=read_at,
+                version=processor_version,
+            )
+            stats["skipped"] += 1
+            continue
+
+        attempts += 1
+
+        # The tick's deadline travels with the call so a processor's LLM
+        # budget is "what is left of this tick", never a fixed cap that can
+        # start at second 149 of a 150-second tick and run on for two more
+        # minutes (Devin Review on #2700).
+        _tick_token = TICK_DEADLINE.set(loop_start + time_budget_seconds if time_budget_seconds is not None else None)
         try:
             result = processor.process_session(
                 jsonl_path,
@@ -368,6 +458,8 @@ def run_processor(
             stats["errors"] += 1
             stats["errors_detail"].append({"session": session_key, "error": str(e)})
             continue
+        finally:
+            TICK_DEADLINE.reset(_tick_token)
 
         if not isinstance(result, ProcessorResult):
             # Defensive: Protocol can't enforce the return type at runtime,
@@ -479,8 +571,33 @@ def process_single_session(dir_name: str, filename: str) -> bool:
         if state.is_processed(UsageProcessor.name, session_key, file_hash, version=processor_version):
             return True
 
-        resolved_uid, resolved_email = resolve_user_identity(dir_name)
+        owner_row = _resolve_user_row(dir_name)
+        resolved_uid = owner_row["id"] if owner_row else None
+        resolved_email = owner_row["email"] if owner_row else None
         canonical_username = resolved_email or dir_name
+
+        if is_system_identity(owner_row):
+            # Same rule as the sweep loop in `run_processor`: nobody sits
+            # behind a system identity, so its upload -- the semantic
+            # drafter's sandbox pushing its own session on SessionEnd, for
+            # one -- is not an analyst session. Recorded as processed with
+            # nothing extracted, the exact bookkeeping the sweep would
+            # write, so neither path ever rolls it into analyst usage. A
+            # failed owner lookup raises out of this block into the
+            # `except` below: no state row, the sweep retries the file.
+            state.mark_processed(
+                processor_name=UsageProcessor.name,
+                session_file=session_key,
+                username=canonical_username,
+                items_count=0,
+                file_hash=file_hash,
+                read_at=read_at,
+                version=processor_version,
+            )
+            logger.info(
+                "One-shot usage processing: %s is owned by a system identity -- recorded, not rolled up", session_key
+            )
+            return True
 
         # No connection: the usage processor reads and writes exclusively
         # through the repository factory and never touches the ``conn``

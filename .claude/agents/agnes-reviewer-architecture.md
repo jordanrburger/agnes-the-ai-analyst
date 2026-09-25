@@ -1,6 +1,6 @@
 ---
 name: agnes-reviewer-architecture
-description: Use when a PR diff touches src/orchestrator.py, src/db.py, src/parquet_publish.py, src/ingest/tabular.py, connectors/*/extractor.py, connectors/*/extract_init.py, a connector's transform/incremental/parquet-io module (connectors/*/transform.py, connectors/*/incremental_transform.py, connectors/*/incremental.py, connectors/*/parquet_io.py, connectors/*/partitioned.py, connectors/jira/organizations.py, connectors/keboola/storage_api.py), or adds a schema migration. Checks extract.duckdb contract, query_mode consistency, _remote_attach completeness, rebuild() thread safety, the atomic-publish protocol on any parquet writer, and schema migration steps.
+description: Use when a PR diff touches src/orchestrator.py, src/db.py, src/parquet_publish.py, src/ingest/tabular.py, src/data_apps/tables_store.py, connectors/*/extractor.py, connectors/*/extract_init.py, a connector's transform/incremental/parquet-io module (connectors/*/transform.py, connectors/*/incremental_transform.py, connectors/*/incremental.py, connectors/*/parquet_io.py, connectors/*/partitioned.py, connectors/jira/organizations.py, connectors/keboola/storage_api.py), or adds a schema migration. Checks extract.duckdb contract, query_mode consistency, _remote_attach completeness, rebuild() thread safety, the atomic-publish protocol on any parquet writer, and schema migration steps.
 tools: Read, Grep, Bash
 model: sonnet
 ---
@@ -23,6 +23,7 @@ matching:
 - `src/db.py`
 - `src/parquet_publish.py`
 - `src/ingest/tabular.py`
+- `src/data_apps/tables_store.py`
 - `connectors/*/extractor.py`
 - `connectors/*/extract_init.py`
 - `connectors/*/*transform*.py` (e.g. `connectors/jira/transform.py`, `connectors/jira/incremental_transform.py`)
@@ -58,17 +59,22 @@ If missing: `BROKEN: remote_attach_incomplete`.
 
 ### 3. Schema migration (`src/db.py` changes)
 
-If `src/db.py` bumps the version constant, verify:
-- A migration step `vN-1 → vN` exists in the same diff.
-- The PR's `changelog.d/` fragment has a bullet under `### Internal` naming the new version.
-- Any doc that references "schema v" mentions the new version.
+The DuckDB ladder is frozen (A3 — `CLAUDE.md` → "Dual-backend discipline";
+gate: `tests/test_db_schema_version_frozen.py`). If `src/db.py` bumps
+`SCHEMA_VERSION` past `FROZEN_DUCKDB_SCHEMA_VERSION` or adds a new
+`_vN_to_v(N+1)` step, that is itself `BROKEN: schema_migration_incomplete` —
+the change belongs in an Alembic revision (`references/migration.md`). For a
+new Alembic revision under `migrations/versions/`, verify:
+- Its id is appended to `migrations/shipped_revision_ids.txt` and
+  `src/db_pg.py` `Base.metadata` matches.
+- The PR's `changelog.d/` fragment has a bullet under `### Internal` naming it.
 
 If any missing: `BROKEN: schema_migration_incomplete`.
 
 ### 4. `rebuild()` thread safety
 
 If the diff modifies `rebuild()` or `rebuild_source()`, verify all write
-paths take `self._rebuild_lock`. Search the diff for any new DETACH /
+paths take the module-level `_rebuild_lock`. Search the diff for any new DETACH /
 re-ATTACH / sync_state mutation outside the lock.
 
 If found: `BROKEN: lock_not_held`.
@@ -103,7 +109,7 @@ Markdown, one section per finding:
     `_meta` table contract — extractor populates all six required columns.
 
     ## BROKEN: schema_migration_incomplete
-    `src/db.py` bumps to v40 but no `_migrate_v39_to_v40` defined.
+    `src/db.py` bumps `SCHEMA_VERSION` past `FROZEN_DUCKDB_SCHEMA_VERSION` — the DuckDB ladder is frozen; ship an Alembic revision instead.
 
 End with verdict: `OVERALL: all invariants hold / N broken / N unclear`.
 

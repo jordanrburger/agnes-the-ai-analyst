@@ -6,17 +6,18 @@ LOCAL_DEV_COMPOSE := -f docker-compose.yml -f docker-compose.dev.yml -f docker-c
 # generator targets below need the project's dependencies installed.
 PYTHON := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
-.PHONY: help test lint dev docker local-dev local-dev-down local-dev-logs update-openapi-snapshot
+.PHONY: help test lint dev docker local-dev local-dev-down local-dev-logs local-dev-status update-openapi-snapshot
 
 help:
 	@echo "Available targets:"
-	@echo "  make test            Run test suite"
-	@echo "  make dev             Start FastAPI dev server (native uvicorn)"
-	@echo "  make docker          Build and start Docker Compose"
-	@echo "  make local-dev       Start Agnes with LOCAL_DEV_MODE=1 (auth bypass + mocked Google groups, no .env needed)"
-	@echo "  make local-dev-down  Stop and remove the local-dev stack"
-	@echo "  make local-dev-logs  Tail logs from the local-dev stack"
-	@echo "  make lint            Run ruff linter (if installed)"
+	@echo "  make test              Run test suite"
+	@echo "  make dev               Start FastAPI dev server (native uvicorn)"
+	@echo "  make docker            Build and start Docker Compose"
+	@echo "  make local-dev         Start Agnes with LOCAL_DEV_MODE=1 (auth bypass + mocked Google groups, no .env needed)"
+	@echo "  make local-dev-down    Stop and remove the local-dev stack"
+	@echo "  make local-dev-logs    Tail logs from the local-dev stack"
+	@echo "  make local-dev-status  Show container health + recent errors/warnings from the local-dev stack"
+	@echo "  make lint              Run ruff linter (if installed)"
 
 test:
 	pytest tests/ -v --tb=short
@@ -41,6 +42,16 @@ local-dev-down: .env
 
 local-dev-logs: .env
 	docker compose $(LOCAL_DEV_COMPOSE) logs -f
+
+# Quick health snapshot: container status + any ERROR/WARNING/traceback in
+# recent logs, without following (unlike local-dev-logs). "Could not load
+# static instance.yaml" is expected noise when config/instance.yaml doesn't
+# exist yet — see docs/local-development.md.
+local-dev-status: .env
+	@docker compose $(LOCAL_DEV_COMPOSE) ps
+	@echo
+	@echo "--- recent errors/warnings ---"
+	@docker compose $(LOCAL_DEV_COMPOSE) logs --tail=200 2>&1 | grep -iE "error|warn|traceback" || echo "  (none)"
 
 lint:
 	@ruff check . 2>/dev/null || echo "ruff not installed: pip install ruff"

@@ -1714,3 +1714,26 @@ async def apply_semantic_model_endpoint(
         params={"domain": "semantic-layer", "slug": slug},
     )
     return {"outcome": "submitted_for_review", "suggestion_id": sid, "slug": slug}
+
+
+def readable_semantic_model_rows(user: dict, conn, *, surface: str) -> list[dict]:
+    """Every ``semantic_models`` row this caller can read — the ONE
+    ``_can_read_model`` sweep a request is allowed to pay for.
+
+    ``_can_read_model`` resolves a model's Data Packages per row, so the sweep
+    is O(models) repository reads: a page that ran it twice (the browse-link
+    gate and the per-metric deep-link map, #1707) doubled that for an answer it
+    already had. Callers that need both take this list once and derive both
+    from it; nothing here is cached beyond the request, since a grant revoked
+    mid-session must take effect on the next page load.
+
+    Best-effort by contract: every caller renders LINKS off this, so a
+    ``semantic_models`` read failure degrades to "no readable rows" and leaves
+    the rest of the page intact rather than 500ing it. ``surface`` only labels
+    the log.
+    """
+    try:
+        return [row for row in semantic_model_repo().list_all() if _can_read_model(user, row, conn)]
+    except Exception as e:  # noqa: BLE001 - the links are best-effort
+        logger.warning("%s: semantic-model existence check failed: %s", surface, e)
+        return []

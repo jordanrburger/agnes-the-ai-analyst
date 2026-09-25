@@ -43,13 +43,12 @@ alive (grandfathered) for the old standalone editors.
 from __future__ import annotations
 
 import logging
-from typing import Optional
+import re
+from typing import Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from jinja2 import TemplateError
-
-from src.prompt_render import make_prompt_env
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
@@ -59,6 +58,7 @@ from app.auth.dependencies import _get_db
 # built-in default text plus this endpoint's `kind` token for it.
 from connectors.sharepoint.facts_prompt import PROMPT_KIND as FACTS_PROMPT_KIND
 from connectors.sharepoint.facts_prompt import default_prompt as facts_default_prompt
+from src.prompt_render import make_prompt_env
 
 logger = logging.getLogger(__name__)
 
@@ -151,8 +151,9 @@ def _reject_token_placeholder(content: str) -> None:
     """400 when install-prompt content references the retired ``{token}``.
 
     The renderer stopped substituting `{token}` when the PAT handoff moved
-    to /home step 4 (the token is saved to ~/.agnes/token before the prompt
-    is generated, and the prompt body must stay token-free). Content still
+    to the install guide's own login-token step (/how-it-works#cli, and
+    /home's step 4): the token is saved to ~/.agnes/token before the prompt
+    is generated, and the prompt body must stay token-free. Content still
     carrying the placeholder would emit the literal string `{token}` and
     produce installs that authenticate with garbage — reject at save time
     (editor PUT) and at bind time (git mode) instead of failing every
@@ -168,6 +169,49 @@ def _reject_token_placeholder(content: str) -> None:
             "token. The token is saved to ~/.agnes/token by the install "
             "guide's step 4 and read via `agnes init --token-file`; "
             "reference that file path instead."
+        ),
+    )
+
+
+# Matches a bare single-brace `{server_url}` — the non-Jinja placeholder
+# `compute_default_agent_prompt()`'s output uses, meant to be substituted by
+# a later `str.replace("{server_url}", ...)` pass (see
+# app/web/setup_instructions.py, _claude_setup_instructions.jinja). An admin
+# override is instead rendered through Jinja2 (`env.from_string(content)`),
+# which only processes double-brace `{{ }}` syntax — single braces pass
+# through completely unprocessed. Excludes `{{server_url}}` (no-space
+# double-brace, valid Jinja) via the lookaround so a legitimate override
+# isn't rejected.
+_BARE_SERVER_URL_RE = re.compile(r"(?<!\{)\{server_url\}(?!\})")
+
+
+def _reject_bare_server_url_placeholder(content: str) -> None:
+    """400 when install-prompt content carries the un-substitutable
+    single-brace ``{server_url}``.
+
+    A real install transcript hit this: an admin seeded the override editor
+    from the live default (which legitimately uses this placeholder, since
+    it's substituted by a later ``str.replace`` pass outside Jinja — see
+    ``compute_default_agent_prompt``) and saved it verbatim. Jinja2 only
+    processes ``{{ }}`` (and the render context has no top-level
+    ``server_url`` anyway — it's ``server.url``, see
+    ``src/welcome_template.py::build_context``), so the single-brace
+    placeholder survived the render untouched and reached the install agent
+    as the literal text ``{server_url}`` — no server to contact, every
+    download/onboard step unusable. Reject at save time (editor PUT) and at
+    bind time (git mode), mirroring :func:`_reject_token_placeholder`.
+    """
+    if not _BARE_SERVER_URL_RE.search(content):
+        return
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            "Template invalid: `{server_url}` (single brace) is not "
+            "substituted in an editor/git override — the override renders "
+            "through Jinja2, which only processes `{{ }}`, and the render "
+            "context has no top-level `server_url` anyway (see "
+            "src/welcome_template.py::build_context). Use "
+            "`{{ server.url }}` instead."
         ),
     )
 
@@ -211,6 +255,7 @@ def _validate_template(kind: str, content: str) -> None:
 
     if kind == "install":
         _reject_token_placeholder(content)
+        _reject_bare_server_url_placeholder(content)
 
     env = make_prompt_env()  # F4: sandboxed — admin-authored content
     try:
@@ -231,17 +276,17 @@ class PromptGetResponse(BaseModel):
     #: stored; ``default`` below is what runs), ``admin`` (the editor
     #: override in ``content``), or ``git`` (bound to an IWT file).
     origin: str = "builtin"
-    content: Optional[str]
-    git_path: Optional[str] = None
-    base_sha: Optional[str] = None
+    content: str | None
+    git_path: str | None = None
+    base_sha: str | None = None
     default: str
-    updated_at: Optional[str] = None
-    updated_by: Optional[str] = None
+    updated_at: str | None = None
+    updated_by: str | None = None
     iwt_configured: bool = False
     # --- Slice 2 (#622): per-file blob-sha divergence ---
     diverged: bool = False
     # True iff the bound file's current blob sha != the stored base_sha.
-    current_blob_sha: Optional[str] = None
+    current_blob_sha: str | None = None
     # Live blob sha of git_path in the IWT clone (None when absent/unbound).
 
 
@@ -259,6 +304,10 @@ class BindGitRequest(BaseModel):
 
 class PreviewRequest(BaseModel):
     content: str = Field(..., min_length=1, max_length=200_000)
+    # "setup": the prompt as /setup renders it for THIS admin (today's preview).
+    # "llms_txt": the whole GET /llms.txt document an agent fetches — install
+    # prompt only, anonymous context, fixed preamble and closing section.
+    surface: Literal["setup", "llms_txt"] = "setup"
 
 
 def _git_path_exists(kind: str, git_path: str) -> bool:
@@ -494,11 +543,13 @@ async def bind_git(
     if kind == "install":
         # Git-bound content never passes through _validate_template (PUT is
         # refused with prompt_in_git_mode), so the retired-`{token}` guard
-        # fires here at bind time; the seed-sync render dry-run covers later
-        # syncs moving already-bound content onto a legacy seed.
+        # and the bare-`{server_url}` guard fire here at bind time; the
+        # seed-sync render dry-run covers later syncs moving already-bound
+        # content onto a legacy seed.
         resolved_seed = resolve_seed_file(payload.git_path)
         if resolved_seed is not None:
             _reject_token_placeholder(resolved_seed[0])
+            _reject_bare_server_url_placeholder(resolved_seed[0])
 
     # Stamp the per-file git BLOB sha as the binding's base (Slice 2):
     # precise divergence — flips only when THIS file's content changes, not
@@ -521,6 +572,25 @@ async def preview_prompt(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _validate_kind(kind)
+    if payload.surface == "llms_txt":
+        if kind != "install":
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "surface_not_applicable", "hint": "only the install prompt is served as /llms.txt"},
+            )
+        from app.instance_config import get_instance_brand
+        from app.web.setup_instructions import render_llms_txt
+
+        try:
+            rendered = render_llms_txt(
+                server_url=str(request.base_url).rstrip("/"),
+                instance_brand=get_instance_brand(),
+                override_content=payload.content,
+                strict=True,
+            )
+        except TemplateError as e:
+            raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+        return {"content": rendered}
     if kind == FACTS_PROMPT_KIND:
         # Nothing renders this prompt, so a preview IS the content. Echoed
         # rather than 404'd so one editor UI can call one endpoint for
@@ -542,4 +612,334 @@ async def preview_prompt(
         rendered = template.render(**ctx)
     except TemplateError as e:
         raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+    if kind == "install":
+        # The shipped default still carries the single-brace {server_url}
+        # placeholder (substituted at bind time, not through Jinja) — an
+        # override that doesn't touch it must still resolve, so the preview
+        # matches what a real install prompt would send.
+        rendered = rendered.replace("{server_url}", server_url)
     return {"content": rendered}
+
+
+# ---------------------------------------------------------------------------
+# Agent system-prompt bindings (2026-09-21 git-bound-agent-prompts design).
+#
+# Admin-only, like every other route in this module: an agent is owned by a
+# user, but the IWT repo is instance-level configuration only an admin
+# registers and syncs, and the binding follows the repo. The agent's OWNER
+# sees the consequence as a 409 on their own update route
+# (`app/api/agents_admin.py`), never as a binding control here.
+#
+# Binding-only by design: these routes never read or write prompt CONTENT.
+# Content authority stays with the owner on /api/v1/agents; this surface only
+# decides WHERE the effective prompt is read from.
+#
+# Admin-web-only (no analyst CLI/MCP analogue) -> EXEMPT in the
+# triple-surface gate, alongside the other admin prompt routes.
+# ---------------------------------------------------------------------------
+
+
+def _agent_exists(agent_id: str) -> bool:
+    """True for a LIVE agent. Indirection point for tests; also keeps the
+    repo import local.
+
+    ``get_by_id`` (NOT ``get`` — that method does not exist on either
+    repository) deliberately includes soft-deleted rows so slug tombstoning
+    stays inspectable, which makes the ``deleted_at`` check load-bearing:
+    binding a tombstoned agent would strand a row nothing resolves.
+
+    Repository failures PROPAGATE. A lookup that could not run is not
+    evidence the agent is missing, and returning False would disguise an
+    outage as a 404 — which is exactly how the original version of this
+    helper turned an AttributeError into "no such agent" for every bind.
+    """
+    from src.repositories import agents_repo
+
+    row = agents_repo().get_by_id(agent_id)
+    return row is not None and row.get("deleted_at") is None
+
+
+def _agent_is_bindable(agent_id: str) -> bool:
+    """Whether a NEW binding may be written for this agent.
+
+    Deliberately a different question from :func:`_agent_exists`, and the two
+    must not be collapsed again. An earlier revision folded the scratch rule
+    into `_agent_exists` and used it on all three routes, which made a binding
+    on an agent that LATER became scratch impossible to inspect or remove
+    (both answered 404) while the resolver still applied it — an override
+    nobody could reach. Creation is gated; repair never is.
+
+    `status='scratch'` rows are throwaway identities the Library's template
+    preview writes `system_prompt` into directly (`app/api/entity_builder.py`
+    ::SCRATCH_STATUS). A binding on one would take precedence over the draft
+    body at render time and be invisible in the admin card, whose inventory
+    (`agents_repo().list_for_admin`) excludes them. The literal matches that
+    repository method's own SQL.
+    """
+    from src.repositories import agents_repo
+
+    row = agents_repo().get_by_id(agent_id)
+    if row is None or row.get("deleted_at") is not None:
+        return False
+    return row.get("status") != "scratch"
+
+
+def _iwt_is_configured() -> bool:
+    from src.initial_workspace import is_configured
+
+    return is_configured()
+
+
+def _blob_sha(rel_path: str):
+    from src.initial_workspace import blob_sha
+
+    return blob_sha(rel_path)
+
+
+def _path_resolves(git_path: str) -> bool:
+    """Whether a bound path currently reads out of the IWT clone.
+
+    ``resolve_seed_file`` READS the file and lets decode/IO errors propagate
+    on purpose — a corrupt clone is an operator failure that should surface
+    rather than be masked by the bundled tier. That is right for a bind-time
+    validation, and wrong here: this is the projection whose whole job is to
+    REPORT a broken binding, so letting the error escape 500s the very page
+    an operator would open to discover the problem. Mirrors the runtime
+    resolver, which already treats these two errors as "binding broken,
+    use the stored prompt".
+    """
+    try:
+        return _git_path_exists("agent", git_path)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _agent_bindings():
+    from src.repositories import agent_prompt_bindings_repo
+
+    return agent_prompt_bindings_repo()
+
+
+class AgentPromptBindingResponse(BaseModel):
+    agent_id: str
+    source_mode: str
+    git_path: Optional[str]
+    base_sha: Optional[str]
+    #: True when the bound file's CURRENT blob sha differs from the one
+    #: recorded at bind time. What the prompt SERVES is never stale (a
+    #: git-mode prompt re-reads the file live) — this answers the different
+    #: question of whether the file moved under the operator.
+    drifted: bool
+    #: False when the bound path no longer resolves in the clone. The agent
+    #: keeps running on its stored prompt (which may be empty), so this is
+    #: the operator's only signal that a binding is broken — deliberately
+    #: surfaced rather than papered over by caching a copy of the prompt.
+    resolvable: bool
+
+
+class BindAgentPromptRequest(BaseModel):
+    git_path: str = Field(..., min_length=1, max_length=512)
+
+
+def _binding_response(agent_id: str, meta: dict) -> AgentPromptBindingResponse:
+    git_path = meta.get("git_path")
+    is_git = (meta.get("source_mode") or "editor") == "git" and bool(git_path)
+    drifted = _blob_sha(git_path) != meta.get("base_sha") if is_git else False
+    # An unbound prompt is trivially "resolvable" — it is just the stored one.
+    resolvable = _path_resolves(git_path) if is_git else True
+    return AgentPromptBindingResponse(
+        agent_id=agent_id,
+        source_mode=meta.get("source_mode") or "editor",
+        git_path=git_path,
+        base_sha=meta.get("base_sha"),
+        drifted=drifted,
+        resolvable=resolvable,
+    )
+
+
+def _audit_prompt_binding(user: dict, action: str, agent_id: str, params: Optional[dict]) -> None:
+    from src.audit_helpers import log_safe
+
+    # `user_id` is the account id everywhere else in the audit log
+    # (`app/api/chat.py`, `admin_slack_secrets.py`, `agents_admin._audit`);
+    # an email here would not join to the user in any audit view.
+    log_safe(user_id=user.get("id"), action=action, resource=f"agent:{agent_id}", params=params)
+
+
+class AgentPromptBindingRow(BaseModel):
+    agent_id: str
+    name: str
+    slug: str
+    owner_email: Optional[str]
+    source_mode: str
+    git_path: Optional[str]
+    drifted: bool
+    resolvable: bool
+
+
+class AgentPromptBindingsResponse(BaseModel):
+    iwt_configured: bool
+    agents: list[AgentPromptBindingRow]
+
+
+@router.get("/api/admin/agents/prompt-bindings", response_model=AgentPromptBindingsResponse)
+async def list_agent_prompt_bindings(user: dict = Depends(require_admin)):
+    """Every live agent on the instance with its prompt-binding state — the
+    admin inventory behind the /admin/prompts "Agent prompts" card.
+
+    Registered BEFORE the dynamic ``/{agent_id}/prompt-binding`` route is not
+    required (the literal segment differs in POSITION, not just value, so no
+    ambiguity exists), but the read is deliberately batched: ONE
+    ``list_for_admin`` plus ONE ``list_bound``, never a per-agent lookup.
+    ``list_for_admin`` already excludes soft-deleted and ``scratch`` preview
+    rows, which are exactly the rows that must not be bindable.
+
+    ``iwt_configured`` lets the page disable binding controls wholesale
+    rather than letting every row fail its own 409.
+    """
+    from src.repositories import agents_repo, users_repo
+
+    agents = agents_repo().list_for_admin()
+
+    # `RequiresPostgresBackend` is deliberately NOT caught: on DuckDB this
+    # feature does not exist, and swallowing it would answer 200 with every
+    # agent in editor mode — a card full of Bind buttons for something that
+    # cannot work. Letting it reach the app-wide handler gives the typed 501
+    # the card already explains ("requires the Postgres app-state backend"),
+    # and keeps this route's contract identical to its three siblings.
+    bound = {r["agent_id"]: r for r in _agent_bindings().list_bound()}
+
+    # ONE query for every owner email (`get_by_ids` -> {id: email}), not one
+    # per agent — same N+1 discipline the listing's binding read follows.
+    owner_ids = sorted({str(a.get("owner_user_id") or "") for a in agents} - {""})
+    owner_emails = users_repo().get_by_ids(owner_ids) if owner_ids else {}
+
+    rows: list[AgentPromptBindingRow] = []
+    for a in agents:
+        agent_id = str(a.get("id") or "")
+        binding = bound.get(agent_id)
+        git_path = binding.get("git_path") if binding else None
+        rows.append(
+            AgentPromptBindingRow(
+                agent_id=agent_id,
+                name=str(a.get("name") or ""),
+                slug=str(a.get("slug") or ""),
+                owner_email=owner_emails.get(str(a.get("owner_user_id") or "")),
+                source_mode="git" if git_path else "editor",
+                git_path=git_path,
+                drifted=bool(git_path and _blob_sha(git_path) != (binding or {}).get("base_sha")),
+                resolvable=_path_resolves(git_path) if git_path else True,
+            )
+        )
+    return AgentPromptBindingsResponse(iwt_configured=_iwt_is_configured(), agents=rows)
+
+
+@router.get("/api/admin/agents/{agent_id}/prompt-binding", response_model=AgentPromptBindingResponse)
+async def get_agent_prompt_binding(agent_id: str, user: dict = Depends(require_admin)):
+    """Report an agent's prompt binding. An unbound agent is reported as
+    ``editor`` rather than 404 — "no binding" is a normal state, not a missing
+    resource. ``RequiresPostgresBackend`` is deliberately NOT caught: the
+    app-wide handler turns it into a typed 501.
+
+    An UNKNOWN agent is a 404 rather than a phantom ``editor`` row — all
+    three routes agree on what an agent id has to be, so a typo cannot read
+    back as a plausible answer."""
+    if not _agent_exists(agent_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "agent_not_found", "message": f"no agent {agent_id!r}"},
+        )
+    return _binding_response(agent_id, _agent_bindings().get(agent_id))
+
+
+@router.put("/api/admin/agents/{agent_id}/prompt-binding", response_model=AgentPromptBindingResponse)
+async def bind_agent_prompt(
+    agent_id: str,
+    payload: BindAgentPromptRequest,
+    user: dict = Depends(require_admin),
+):
+    if not _agent_is_bindable(agent_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "agent_not_found", "message": f"no agent {agent_id!r}"},
+        )
+    if not _iwt_is_configured():
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "iwt_not_configured",
+                "message": "no Initial Workspace Template repo is registered on this instance",
+            },
+        )
+    # `_path_resolves`, not the raw helper: `resolve_seed_file` READS the file
+    # and propagates decode/IO errors, and the picker lists every regular file
+    # in the clone — so selecting a binary (a PNG, say) would 500 instead of
+    # being rejected. An agent prompt must be readable text; anything else is
+    # simply not a valid bind target.
+    if not _path_resolves(payload.git_path):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "git_path_not_in_iwt",
+                "message": f"{payload.git_path!r} does not resolve to a file in the template repo",
+            },
+        )
+
+    _agent_bindings().bind(
+        agent_id,
+        git_path=payload.git_path,
+        base_sha=_blob_sha(payload.git_path),
+        updated_by=user["email"],
+    )
+
+    # The precondition above and this write are separate transactions, and
+    # `instance_templates.key` has no foreign key to `agents`, so a change
+    # landing in between would leave a pointer behind: a delete runs its
+    # cleanup BEFORE this row exists, and a flip to `scratch` hides the row
+    # from the admin inventory that would otherwise reveal it.
+    #
+    # Re-asks `_agent_is_bindable` — the SAME predicate as the precondition,
+    # not merely "does it still exist". The question is whether this is still
+    # a valid bind target, and checking a weaker one here would let exactly
+    # the transitions the precondition rejects slip through the window.
+    #
+    # Compensating re-check rather than row locking: a stranded pointer is
+    # inert (nothing resolves a binding except a live agent's render path),
+    # so serialising two rare admin actions is not worth paying for.
+    if not _agent_is_bindable(agent_id):
+        _agent_bindings().delete(agent_id)
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "agent_not_found",
+                "message": (
+                    f"agent {agent_id!r} stopped being a valid bind target while the binding "
+                    "was being written"
+                ),
+            },
+        )
+
+    _audit_prompt_binding(user, "agent_prompt.bind", agent_id, {"git_path": payload.git_path})
+    return _binding_response(agent_id, _agent_bindings().get(agent_id))
+
+
+@router.delete("/api/admin/agents/{agent_id}/prompt-binding", status_code=204)
+async def unbind_agent_prompt(agent_id: str, user: dict = Depends(require_admin)):
+    """Return the agent to editor mode.
+
+    Idempotent for a LIVE agent — unbinding one that is not bound is a 204,
+    not a 404, so the admin card never has to know the current state to
+    clear it. An agent that does not exist is still a 404: auditing a no-op
+    unbind against a typo'd id is noise in the trail, and the three routes
+    should not disagree about what an agent id is.
+
+    (The delete cascade reaps a deleted agent's row through the repository
+    directly, not this route, so 404ing here strands nothing.)"""
+    if not _agent_exists(agent_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "agent_not_found", "message": f"no agent {agent_id!r}"},
+        )
+    _agent_bindings().unbind(agent_id, updated_by=user["email"])
+    _audit_prompt_binding(user, "agent_prompt.unbind", agent_id, None)
+    return Response(status_code=204)

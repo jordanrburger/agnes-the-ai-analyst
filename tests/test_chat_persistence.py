@@ -98,17 +98,54 @@ def test_archive_empty_user_sessions_archives_only_empties(repo: ChatRepository)
     assert repo.get_session(other_empty.id).archived is False
 
 
-def test_archive_empty_user_sessions_respects_exclude_id(repo: ChatRepository):
+def test_archive_empty_user_sessions_respects_exclude_ids(repo: ChatRepository):
     """When called from POST /sessions after a brand-new session is
-    created, the new id is passed as ``exclude_id`` so it isn't
+    created, the new id is passed in ``exclude_ids`` so it isn't
     immediately re-archived."""
     just_created = repo.create_session(user_email="u@x", surface=Surface.WEB)
     earlier_empty = repo.create_session(user_email="u@x", surface=Surface.WEB)
 
-    n = repo.archive_empty_user_sessions("u@x", exclude_id=just_created.id)
+    n = repo.archive_empty_user_sessions("u@x", exclude_ids={just_created.id})
     assert n == 1
     assert repo.get_session(just_created.id).archived is False
     assert repo.get_session(earlier_empty.id).archived is True
+
+
+def test_archive_empty_user_sessions_spares_every_excluded_id(repo: ChatRepository):
+    """``exclude_ids`` protects more than the row being created: the caller
+    passes every session somebody currently has OPEN, because an empty
+    session in another browser tab is a conversation about to start, not an
+    orphan — archiving it stranded conversations outside their own history."""
+    just_created = repo.create_session(user_email="u@x", surface=Surface.WEB)
+    open_elsewhere = repo.create_session(user_email="u@x", surface=Surface.WEB)
+    abandoned = repo.create_session(user_email="u@x", surface=Surface.WEB)
+
+    n = repo.archive_empty_user_sessions("u@x", exclude_ids={just_created.id, open_elsewhere.id})
+    assert n == 1
+    assert repo.get_session(just_created.id).archived is False
+    assert repo.get_session(open_elsewhere.id).archived is False
+    assert repo.get_session(abandoned.id).archived is True
+
+
+def test_restore_session_if_archived_only_fires_on_an_archived_row(repo: ChatRepository):
+    """The self-heal a user message triggers: an archived session that
+    receives a turn comes back, and a live one is left alone (the caller
+    logs a warning on a True, so a False must mean nothing happened)."""
+    live = repo.create_session(user_email="u@x", surface=Surface.WEB)
+    assert repo.restore_session_if_archived(live.id) is False
+    assert repo.get_session(live.id).archived is False
+
+    repo.archive_session(live.id)
+    assert repo.restore_session_if_archived(live.id) is True
+    assert repo.get_session(live.id).archived is False
+    # Idempotent: nothing left to restore.
+    assert repo.restore_session_if_archived(live.id) is False
+
+
+def test_restore_session_if_archived_tolerates_a_missing_row(repo: ChatRepository):
+    """Called from the message path, so it must not raise for a session that
+    was hard-deleted between the write and this check."""
+    assert repo.restore_session_if_archived("chat_gone") is False
 
 
 def test_archive_empty_user_sessions_zero_when_nothing_to_do(repo: ChatRepository):
@@ -382,3 +419,61 @@ def test_both_forks_honour_an_explicit_session_id(tmp_path):
         invitee_user_id="u-c2",
     )
     assert plain.id.startswith("chat_")
+
+
+def test_duckdb_accepts_the_builder_marker_and_drops_it(tmp_path):
+    """The A3 degradation, pinned from the frozen side.
+
+    `chat_sessions.profile` / `profile_subject_id` arrive with migration 0145
+    and are Postgres-only, so this backend must take the two arguments without
+    complaint and answer "not a builder session" to everything they drive.
+    That is the pre-0145 behaviour — a builder conversation shows in the rail
+    and reopening a draft starts a fresh one — which is degraded, not broken,
+    and never a 500 in the middle of someone's turn.
+    """
+    import duckdb
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.db import _ensure_schema
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+
+    created = repo.create_session(
+        user_email="o@x.com",
+        surface=Surface.WEB,
+        title="Agent builder · Untitled",
+        profile="agent-builder",
+        profile_subject_id="agent-1",
+    )
+
+    assert created.profile is None
+    assert created.profile_subject_id is None
+    # Listed like any other conversation, because nothing marks it.
+    assert [s.id for s in repo.list_sessions("o@x.com")] == [created.id]
+    assert repo.find_profile_session("o@x.com", "agent-builder", "agent-1") is None
+
+
+def test_duckdb_releases_no_subject_because_it_marks_none(tmp_path):
+    """The A3 degradation for the release path: the frozen backend stores no
+    marker, so it hides nothing and has nothing to hand back. It must answer
+    0 rather than raise — `delete_agent` calls this on every delete."""
+    import duckdb
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.db import _ensure_schema
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+    repo.create_session(
+        user_email="o@x.com",
+        surface=Surface.WEB,
+        profile="agent-builder",
+        profile_subject_id="agent-1",
+    )
+
+    assert repo.release_profile_subject("agent-1") == 0

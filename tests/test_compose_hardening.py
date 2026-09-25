@@ -258,6 +258,19 @@ def test_host_mount_overlay_covers_every_base_service_that_mounts_data():
     )
 
 
+#: Env vars the sidecar reads that are NOT deployment knobs, and must not be
+#: listed in its compose `environment:` block.
+#:
+#: - ``HOSTNAME`` is set by the Docker runtime per container; listing it would
+#:   overwrite the container id the code looks up itself.
+#: - ``AGNES_URL`` is read with a two-arg ``os.environ.get(name, default)``, so
+#:   a compose line passing it through empty (the `${VAR:-}` shape every knob
+#:   below uses) would hand the code ``""`` rather than fall back to its
+#:   default control-plane URL, and break the audit report-back. Make the read
+#:   empty-safe first if this ever needs to become a knob.
+_APPS_RUNNER_NON_KNOBS = frozenset({"HOSTNAME", "AGNES_URL"})
+
+
 def test_apps_runner_env_knobs_are_actually_reachable():
     """apps-runner has no `env_file: .env`, so it sees ONLY the variables named
     in its compose `environment:` block.
@@ -266,13 +279,22 @@ def test_apps_runner_env_knobs_are_actually_reachable():
     the setting is a dead knob: documented, unit-tested against os.environ, and
     silently unreachable on a real deployment. (`app` is the opposite case — it
     does carry `env_file: .env`, so its own knobs need no listing.)
+
+    Scanned by shape, not by prefix: the first version of this guard matched
+    ``APPS_RUNNER_*`` only, and the whole ``KAI_SANDBOX_*`` family the
+    kai-sandbox gateway added later — ceilings, timeouts, the state directory —
+    slipped past it and shipped unreachable, documented in docs/cloud-chat.md
+    as knobs an operator could set.
     """
 
     src = Path(__file__).resolve().parents[1] / "services" / "apps_runner"
     read_by_code = set()
     for py in src.glob("*.py"):
-        read_by_code |= set(re.findall(r'os\.environ\.get\(\s*"(APPS_RUNNER_[A-Z_]+)"', py.read_text()))
-        read_by_code |= set(re.findall(r'_ENV\s*=\s*"(APPS_RUNNER_[A-Z_]+)"', py.read_text()))
+        text = py.read_text()
+        read_by_code |= set(re.findall(r'os\.environ\.get\(\s*"([A-Z][A-Z0-9_]*)"', text))
+        read_by_code |= set(re.findall(r'_env_float\(\s*"([A-Z][A-Z0-9_]*)"', text))
+        read_by_code |= set(re.findall(r'_ENV\s*=\s*"([A-Z][A-Z0-9_]*)"', text))
+    read_by_code -= _APPS_RUNNER_NON_KNOBS
 
     svc = _service("apps-runner")
     assert not svc.get("env_file"), "premise moved — apps-runner now has an env_file, relax this guard"
@@ -283,6 +305,30 @@ def test_apps_runner_env_knobs_are_actually_reachable():
         f"apps-runner reads {missing} but compose never passes them in — with no env_file, "
         "a value set in .env never reaches the process and the knob does nothing"
     )
+
+
+def test_apps_runner_logging_env_is_passed_through():
+    """The sidecar configures its own logging (services/apps_runner/__main__.py)
+    and must answer to the same two vars as every other Agnes process.
+
+    Covered by the reachability guard above only as long as the entrypoint
+    lives in this package; pinned separately because the failure is silent —
+    the sidecar would keep logging at INFO in the JSON format on a deployment
+    that set LOG_LEVEL=debug everywhere else.
+    """
+    declared = {e.split("=", 1)[0] for e in _service("apps-runner").get("environment", [])}
+    assert {"LOG_LEVEL", "DEBUG"} <= declared
+    # And what `app/logging_config.py` stamps every line's `env` from. The
+    # reachability guard above cannot see it: it is read by that module, not by
+    # anything under services/apps_runner/, so nothing else would notice the
+    # sidecar's lines landing in a different bucket from the app's.
+    assert "AGNES_DEPLOYMENT_ENV" in declared
+    # Its fallback must NOT be listed. RELEASE_CHANNEL is baked into the image
+    # (Dockerfile `ENV RELEASE_CHANNEL`, per channel from release.yml) and a
+    # deployment leaves it out of `.env` on purpose; a `${RELEASE_CHANNEL:-}`
+    # line would hand the container an explicit empty string, erase the baked
+    # value, and produce the `unknown` this whole block exists to avoid.
+    assert "RELEASE_CHANNEL" not in declared
 
 
 def test_egress_proxy_declares_a_liveness_probe():
@@ -314,6 +360,53 @@ def test_egress_proxy_declares_a_liveness_probe():
         "the proxy serves no health path — an HTTP probe reports a healthy proxy as unhealthy"
     )
     assert health.get("start_period"), "without start_period the first probes race the proxy's own boot"
+
+
+def test_egress_profile_is_coupled_to_the_configured_mode():
+    """The healthcheck above only reports on a container compose MANAGES — and
+    the proxy sits behind a profile (#1250).
+
+    With ``chat-docker-egress`` inactive, ``docker compose up -d`` neither
+    creates, recreates nor health-checks the sidecar, so a deployment could
+    configure ``chat.docker_egress_mode: allowlist`` and simply never run the
+    process that enforces it — and a proxy container that had already exited
+    just sat there, outside compose's view. The profile therefore may not be a
+    documented step an operator remembers; it must be DERIVED from the
+    configured mode, in every place that brings the stack up:
+
+    * the host scripts (VM boot + the 5-minute upgrade tick) activate it from
+      ``chat.docker_egress_mode`` in the state overlay, through the one shared
+      resolver every other compose decision already goes through;
+    * the app refuses to spawn the ChatManager when the mode says allowlist and
+      the proxy is unreachable, naming this exact profile.
+
+    Asserted against the profile name read out of compose so a rename cannot
+    leave three enforcers pointing at a profile that no longer exists.
+    """
+    root = Path(__file__).resolve().parents[1]
+    svc = yaml.safe_load(COMPOSE.read_text())["services"]["egress-proxy"]
+
+    profiles = svc.get("profiles") or []
+    assert len(profiles) == 1, f"expected exactly one profile on egress-proxy, got {profiles}"
+    profile = profiles[0]
+
+    app_main = (root / "app" / "main.py").read_text()
+    assert f"--profile {profile}" in app_main, (
+        f"app/main.py's allowlist boot gate must name the {profile!r} profile in its refusal — "
+        "an operator cannot act on 'the proxy is unreachable' without being told what starts it"
+    )
+
+    for path in ("infra/modules/customer-instance/startup-script.sh.tpl", "scripts/ops/agnes-auto-upgrade.sh"):
+        body = (root / path).read_text()
+        assert f"--profile {profile}" in body, f"{path} never activates the {profile!r} profile"
+        assert "agnes_chat_egress_allowlist_active" in body, (
+            f"{path} must derive the profile from the configured egress mode, "
+            "through scripts/ops/agnes-compose-file.sh's shared gate"
+        )
+
+    helper = (root / "scripts" / "ops" / "agnes-compose-file.sh").read_text()
+    assert "agnes_chat_egress_allowlist_active()" in helper
+    assert "docker_egress_mode" in helper
 
 
 def test_dockerfile_default_build_target_is_still_app():

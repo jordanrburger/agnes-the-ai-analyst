@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import os
 
-
 # Public-by-design /api/* endpoints. Each entry documents WHY it carries no
 # FastAPI Depends()-chain auth dependency (webhook HMAC signature verified
 # in the handler body, a liveness/build-info probe, or a manual
@@ -48,6 +47,17 @@ _EXEMPT: dict[str, str] = {
         "resolves _get_row_or_404 BEFORE authenticating — so a real slug is already "
         "distinguishable from a made-up one on the proxy itself. Rate-limited. "
         "See app/api/data_apps_proxy.py::tls_check"
+    ),
+    "/api/support/changes": (
+        "inbound receiver for the configured external support tracker — the "
+        "caller is a machine, not a person, so there is no session or PAT to "
+        "require. The instance's push secret is compared in the handler body "
+        "with hmac.compare_digest on bytes, BEFORE any repository is resolved, "
+        "so an unauthenticated caller cannot even learn which app-state backend "
+        "this instance runs; an unset secret fails closed with 503 rather than "
+        "matching an empty bearer. Same webhook carve-out class as "
+        "/api/webhooks/sharepoint/{connection_id} and /webhooks/jira. See "
+        "app/api/support.py::receive_support_changes"
     ),
     "/api/version": "build/version info — public, no secrets (app/api/health.py)",
     "/api/sync/status": (
@@ -93,6 +103,15 @@ _EXEMPT: dict[str, str] = {
         "handler body (not a Depends-chain auth dependency) so an anonymous browser "
         "hit can redirect to /login instead of only ever raising a raw 401"
     ),
+    "/api/v1/triggers/{trigger_id}/fire": (
+        "inbound agent-trigger receiver — an external system (a code host, a "
+        "ticket tracker, a script) is the caller, so there is no session/PAT to "
+        "require. Admission is the delivery's HMAC signature under THIS "
+        "trigger's own secret, compared with hmac.compare_digest on bytes in "
+        "src/agent_triggers.py, plus the agents.inbound_triggers.enabled gate "
+        "(404 when off, default off). Same webhook class as the Slack and "
+        "SharePoint receivers. See app/api/agent_triggers.py::fire_trigger"
+    ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver — Graph is the caller, so "
         "there is no session/PAT to require. Admission control is the router-level "
@@ -116,6 +135,7 @@ def _live_api_routes():
     for var in ("LOCAL_DEV_MODE", "DEBUG", "AGNES_E2E"):
         os.environ.pop(var, None)
     from fastapi.routing import APIRoute
+
     from app.main import create_app
 
     app = create_app()
@@ -140,6 +160,8 @@ def _is_authenticated(dependant, recognized_calls, seen=None) -> bool:
         if call in recognized_calls:
             return True
         if getattr(call, "__qualname__", "").startswith("require_resource_access.<locals>"):
+            return True
+        if getattr(call, "__qualname__", "").startswith("require_artifact_level.<locals>"):
             return True
         if _is_authenticated(sub, recognized_calls, seen):
             return True

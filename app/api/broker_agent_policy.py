@@ -43,12 +43,13 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
-from src.repositories import llm_usage_repo
+from src.repositories import RequiresPostgresBackend, llm_usage_repo, use_pg
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,13 @@ _USAGE_FIELD_MAP = (
 )
 
 DEFAULT_FLUSH_SIZE = 20
+#: How many `llm_calls` rows a process will hold while the ledger is
+#: refusing writes. The ledger's promise is one row per call, so a transient
+#: database failure returns its rows to the buffer for the next flush rather
+#: than dropping them — but a database that stays down must not grow the
+#: buffer without limit, so past this many the OLDEST rows are shed and the
+#: newest history is kept.
+MAX_BUFFERED_CALL_ROWS = 5000
 DEFAULT_FLUSH_INTERVAL_S = 30.0
 
 
@@ -172,6 +180,32 @@ def _parse_json_usage(resp_body: bytes) -> Optional[Dict[str, Any]]:
     return _normalize_usage(usage, body.get("model"))
 
 
+def _iter_sse_events(text: str, event_types: tuple[str, ...]) -> Iterator[tuple[str, Dict[str, Any]]]:
+    """Yield ``(event_type, data)`` for each SSE event in ``event_types``
+    found in ``text``. The one line-scanner both ``_parse_sse_usage`` (a full
+    buffered body) and ``parse_usage_from_edges`` (a bounded head/tail slice
+    of the same body) drive, so the two parse identically.
+    """
+    event_type: Optional[str] = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            event_type = None
+            continue
+        if line.startswith("event:"):
+            event_type = line[len("event:") :].strip()
+            continue
+        if not line.startswith("data:") or event_type not in event_types:
+            continue
+        payload = line[len("data:") :].strip()
+        try:
+            data = json.loads(payload)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(data, dict):
+            yield event_type, data
+
+
 def _parse_sse_usage(resp_body: bytes) -> Optional[Dict[str, Any]]:
     """Scan a buffered ``text/event-stream`` body for ``message_start`` /
     ``message_delta`` events and recover the response's usage.
@@ -195,24 +229,7 @@ def _parse_sse_usage(resp_body: bytes) -> Optional[Dict[str, Any]]:
     model: Optional[str] = None
     totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
     seen = False
-    event_type: Optional[str] = None
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            event_type = None
-            continue
-        if line.startswith("event:"):
-            event_type = line[len("event:") :].strip()
-            continue
-        if not line.startswith("data:") or event_type not in ("message_start", "message_delta"):
-            continue
-        payload = line[len("data:") :].strip()
-        try:
-            data = json.loads(payload)
-        except (json.JSONDecodeError, ValueError):
-            continue
-        if not isinstance(data, dict):
-            continue
+    for event_type, data in _iter_sse_events(text, ("message_start", "message_delta")):
         if event_type == "message_start":
             message = data.get("message")
             usage = message.get("usage") if isinstance(message, dict) else None
@@ -251,6 +268,73 @@ def parse_usage(resp_body: bytes, content_type: str) -> Optional[Dict[str, Any]]
         return None
 
 
+def parse_usage_from_edges(head: bytes, tail: bytes, content_type: str) -> Optional[Dict[str, Any]]:
+    """Recover a streamed completion's usage, stop reason and model from a
+    bounded head + rolling tail buffer, for the rare completion whose full
+    body overran the broker's full-body mirror (``_SSE_USAGE_COLLECT_MAX_BYTES``
+    in ``app/api/broker.py``).
+
+    Anthropic puts usage in ``message_start`` (the first bytes of the
+    stream) and ``message_delta`` (the last), so scanning only those two
+    windows with the same event scanner :func:`parse_usage` uses recovers
+    the same numbers a full mirror would have, without ever holding the
+    whole body in memory. A ``message_start`` missing from the head — the
+    head buffer itself filled before the event closed, the pathological
+    case — still yields the tail's output tokens, stop reason, and (when the
+    closing event happens to carry one) model, rather than an empty result.
+    Adds ``stop_reason`` to ``parse_usage``'s shape, since that is the other
+    field a truncated call must not lose. Never raises: a body that fails to
+    decode or parse yields ``None``, exactly like :func:`parse_usage`.
+    """
+    if "text/event-stream" not in (content_type or "").lower():
+        return None
+    try:
+        model: Optional[str] = None
+        stop_reason: Optional[str] = None
+        totals = {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+        }
+        seen = False
+        head_text = head.decode("utf-8", errors="replace")
+        for _event_type, data in _iter_sse_events(head_text, ("message_start",)):
+            message = data.get("message")
+            if not isinstance(message, dict):
+                continue
+            model = model or message.get("model")
+            usage = message.get("usage")
+            if isinstance(usage, dict):
+                seen = True
+                for key in totals:
+                    totals[key] = max(totals[key], _to_int(usage.get(key, 0)))
+        tail_text = tail.decode("utf-8", errors="replace")
+        for _event_type, data in _iter_sse_events(tail_text, ("message_delta",)):
+            delta = data.get("delta")
+            if isinstance(delta, dict) and delta.get("stop_reason"):
+                stop_reason = delta.get("stop_reason")
+            model = model or data.get("model")  # pathological: no message_start seen at all
+            usage = data.get("usage")
+            if isinstance(usage, dict):
+                seen = True
+                for key in totals:
+                    totals[key] = max(totals[key], _to_int(usage.get(key, 0)))
+        if not seen:
+            return None
+        return {
+            "model": model,
+            "input_tokens": totals["input_tokens"],
+            "output_tokens": totals["output_tokens"],
+            "cache_read_tokens": totals["cache_read_input_tokens"],
+            "cache_creation_tokens": totals["cache_creation_input_tokens"],
+            "stop_reason": stop_reason,
+        }
+    except Exception:
+        logger.debug("parse_usage_from_edges: failed to parse stream edges", exc_info=True)
+        return None
+
+
 # ---------------------------------------------------------------------------
 # Budget
 # ---------------------------------------------------------------------------
@@ -266,6 +350,93 @@ def check_budget(agent_row: Dict[str, Any], month_total: int) -> Optional[str]:
     if month_total >= budget:
         return "budget_exhausted"
     return None
+
+
+def run_budget_state(agent_id: str, session_id: Optional[str]) -> Optional[tuple[float, float]]:
+    """``(run_budget_usd, spent_usd)`` for a session whose agent's execution
+    profile sets a per-run budget, else ``None``.
+
+    Agent execution profiles, §E of
+    ``docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md``:
+    a "run" is one chat session, and its spend is what the ``llm_calls``
+    ledger already priced for that session plus whatever this process still
+    buffers. Provider-agnostic because both the native runner and the kai
+    engine reach the model only through this broker.
+
+    Cheap by construction: agents without a profile cost ONE primary-key read;
+    only a profile with a budget pays the (indexed) ledger aggregate. ``None``
+    — silently — on the frozen DuckDB app-state backend, where neither table
+    exists. Any other read failure propagates: a spend cap fails closed.
+    """
+    if not session_id:
+        return None
+    from app.agent_execution_policy import load_effective_profile
+
+    profile = load_effective_profile(agent_id, strict=True)
+    budget = (profile or {}).get("run_budget_usd")
+    if budget is None:
+        return None
+    try:
+        from src.repositories import llm_calls_repo
+
+        spent = llm_calls_repo().session_cost_usd(session_id)
+    except RequiresPostgresBackend:
+        return None
+    spent += usage_accumulator.buffered_session_cost(session_id)
+    # ``ledger + local buffer`` cannot see another replica's unflushed rows;
+    # the shared counter can. It in turn can be evicted, TTL'd or lost with a
+    # coordination restart — the ledger still covers whatever was flushed —
+    # so neither alone is a floor on real spend, and the larger one is.
+    shared = shared_session_spend_usd(session_id)
+    if shared is not None:
+        spent = max(spent, shared)
+    return float(budget), spent
+
+
+#: The shared per-session spend counter outlives any realistic run: a session
+#: still spending after this is covered by the ledger alone (flushed within
+#: seconds), never uncapped.
+RUN_SPEND_TTL_S = 7 * 24 * 3600
+_MICRO_USD = 1_000_000
+
+
+def run_spend_key(session_id: str) -> str:
+    return f"agent-run-spend:{session_id}"
+
+
+def shared_session_spend_usd(session_id: str) -> Optional[float]:
+    """USD priced for ``session_id`` by EVERY replica since the counter was
+    created (``add_call`` increments it at pricing time, before the ledger
+    flush), or ``None`` when the coordination backend is unreachable.
+
+    Outage posture: the budget check then falls back to ``ledger + this
+    process's buffer`` — the pre-counter behaviour, which can overshoot by
+    other replicas' unflushed spend — with a warning, rather than refusing
+    every completion while coordination is down.
+    """
+    try:
+        raw = coordination().kv_get(run_spend_key(session_id))
+    except CoordinationUnavailable:
+        logger.warning(
+            "run spend counter: coordination backend unavailable; session %s budget uses this replica's view only",
+            session_id,
+        )
+        return None
+    if raw is None:
+        return 0.0
+    try:
+        return int(raw) / _MICRO_USD
+    except (TypeError, ValueError):
+        return None
+
+
+def check_run_budget(state: Optional[tuple[float, float]]) -> Optional[str]:
+    """``"run_budget_exhausted"`` once spend has REACHED the budget (``>=``),
+    never before; ``None`` without a budget."""
+    if state is None:
+        return None
+    budget, spent = state
+    return "run_budget_exhausted" if spent >= budget else None
 
 
 def budget_cache_key(agent_id: str, year_month: str) -> str:
@@ -313,7 +484,8 @@ def cached_month_total(agent_id: str, ttl_s: int = 60) -> int:
 
 class UsageAccumulator:
     """Batches ``llm_usage`` rows in memory and flushes them to
-    ``llm_usage_repo().insert_batch`` in bulk.
+    ``llm_usage_repo().insert_batch`` in bulk — and, on the same cadence,
+    the ``llm_calls`` ledger rows the broker builds beside them.
 
     The broker's hot path (every brokered LLM call) must never perform a
     synchronous single-row DB write — flush happens when the buffer
@@ -337,7 +509,9 @@ class UsageAccumulator:
         self._clock = clock
         self._lock = threading.Lock()
         self._rows: List[Dict[str, Any]] = []
+        self._call_rows: List[Dict[str, Any]] = []
         self._last_flush = clock()
+        self._pending_timer: Optional[threading.Timer] = None
 
     def add(self, row: Dict[str, Any], *, budget_ttl_s: int = 60) -> None:
         """Buffer one usage row and best-effort bump the agent's cached
@@ -346,6 +520,55 @@ class UsageAccumulator:
             self._rows.append(row)
         self._incr_budget_counter(row, budget_ttl_s)
         self.maybe_flush()
+
+    def add_call(self, row: Dict[str, Any]) -> None:
+        """Buffer one ``llm_calls`` ledger row — the per-call record the
+        broker builds beside the ``llm_usage`` budget row. Same flush
+        cadence, same shutdown flush. Skipped outright on the frozen DuckDB
+        app-state backend: the table is Postgres-only."""
+        if not use_pg():
+            return
+        with self._lock:
+            self._call_rows.append(row)
+        self._incr_run_spend_counter(row)
+        self.maybe_flush()
+
+    @staticmethod
+    def _incr_run_spend_counter(row: Dict[str, Any]) -> None:
+        """Best-effort bump of the shared per-session spend counter
+        (:func:`shared_session_spend_usd`) — what lets a per-run budget see
+        the spend another replica has priced but not yet flushed."""
+        session_id = row.get("session_id")
+        if not session_id:
+            return
+        try:
+            micro = int(round(float(row.get("cost_usd") or 0) * _MICRO_USD))
+        except (TypeError, ValueError):
+            return
+        if micro <= 0:
+            return
+        try:
+            coordination().incr(run_spend_key(str(session_id)), amount=micro, ttl_s=RUN_SPEND_TTL_S)
+        except CoordinationUnavailable:
+            logger.warning(
+                "run spend counter: coordination backend unavailable; not incremented for session %s",
+                session_id,
+            )
+
+    def buffered_session_cost(self, session_id: str) -> float:
+        """USD of ``llm_calls`` rows for ``session_id`` still waiting in this
+        process's buffer — the part of a session's spend the ledger cannot
+        see yet. The per-run budget check adds it to the ledger sum so a
+        burst of completions inside one flush interval cannot overshoot."""
+        with self._lock:
+            rows = [r for r in self._call_rows if r.get("session_id") == session_id]
+        total = 0.0
+        for r in rows:
+            try:
+                total += float(r.get("cost_usd") or 0)
+            except (TypeError, ValueError):
+                continue
+        return total
 
     @staticmethod
     def _incr_budget_counter(row: Dict[str, Any], ttl_s: int) -> None:
@@ -370,10 +593,38 @@ class UsageAccumulator:
 
     def maybe_flush(self) -> None:
         with self._lock:
-            due_by_size = len(self._rows) >= self._flush_size
-            due_by_age = bool(self._rows) and (self._clock() - self._last_flush) >= self._flush_interval_s
+            buffered = len(self._rows) + len(self._call_rows)
+            due_by_size = buffered >= self._flush_size
+            due_by_age = bool(buffered) and (self._clock() - self._last_flush) >= self._flush_interval_s
         if due_by_size or due_by_age:
             self.flush()
+        else:
+            self._arm_timer_if_needed()
+
+    def _arm_timer_if_needed(self) -> None:
+        """Arm a background flush if rows are buffered and no timer is
+        already pending, so a lone buffered row on an otherwise-quiet
+        instance still surfaces within ``flush_interval_s`` instead of
+        waiting for the next append (or shutdown) to notice the age
+        threshold."""
+        timer: Optional[threading.Timer] = None
+        with self._lock:
+            if self._pending_timer is None and (self._rows or self._call_rows):
+                timer = threading.Timer(self._flush_interval_s, self._timer_flush)
+                timer.daemon = True
+                self._pending_timer = timer
+        if timer is not None:
+            timer.start()
+
+    def _timer_flush(self) -> None:
+        """``threading.Timer`` callback — must never raise, since nothing
+        downstream of a background thread would observe the exception."""
+        with self._lock:
+            self._pending_timer = None
+        try:
+            self.flush()
+        except Exception:
+            logger.exception("UsageAccumulator: background flush timer failed")
 
     def flush(self) -> None:
         """Force a flush of whatever is currently buffered. Safe to call
@@ -383,18 +634,48 @@ class UsageAccumulator:
         doesn't drop its tail of buffered rows."""
         with self._lock:
             rows, self._rows = self._rows, []
+            call_rows, self._call_rows = self._call_rows, []
             self._last_flush = self._clock()
-        if not rows:
-            return
-        try:
-            llm_usage_repo().insert_batch(rows)
-        except Exception:
-            # Usage metering is a best-effort budget guardrail, not a
-            # billing ledger of record (same posture as the daily chat
-            # token counters) — a write failure must not break the
-            # broker's response path, which has already completed by the
-            # time this runs.
-            logger.exception("llm_usage batch flush failed; %d usage rows dropped", len(rows))
+            timer, self._pending_timer = self._pending_timer, None
+        if timer is not None:
+            timer.cancel()
+        if rows:
+            try:
+                llm_usage_repo().insert_batch(rows)
+            except Exception:
+                # Usage metering is a best-effort budget guardrail, not a
+                # billing ledger of record (same posture as the daily chat
+                # token counters) — a write failure must not break the
+                # broker's response path, which has already completed by the
+                # time this runs.
+                logger.exception("llm_usage batch flush failed; %d usage rows dropped", len(rows))
+        if call_rows:
+            try:
+                import src.repositories as repos
+
+                repos.llm_calls_repo().insert_batch(call_rows)
+            except (ImportError, AttributeError, RequiresPostgresBackend):
+                # The ledger is Postgres-only and lands with its own change;
+                # its absence is expected, not an incident.
+                logger.debug("llm_calls ledger unavailable; %d call rows dropped", len(call_rows))
+            except Exception:
+                # NOT the same posture as `llm_usage` above: that one is a
+                # best-effort budget counter, this is the ledger every cost
+                # read and every "what did the model do" answer is built
+                # from, and its contract is a row per call. A transient
+                # write failure therefore returns the rows to the buffer
+                # for the next flush (size, timer or shutdown) instead of
+                # erasing them; `insert_batch` is idempotent on the row id,
+                # so a partially-applied batch does not duplicate on retry.
+                with self._lock:
+                    self._call_rows = (call_rows + self._call_rows)[-MAX_BUFFERED_CALL_ROWS:]
+                    kept = len(self._call_rows)
+                logger.exception(
+                    "llm_calls batch flush failed; %d call row(s) held for the next flush (%d buffered)",
+                    len(call_rows),
+                    kept,
+                )
+                self._arm_timer_if_needed()
 
 
 usage_accumulator = UsageAccumulator()

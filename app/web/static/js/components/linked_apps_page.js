@@ -200,10 +200,10 @@
       var slot = otherSources.length
         ? '<p class="ag-slot-head">None of your connected servers can list apps.</p>' +
           '<p class="ag-slot-body">A server has to expose a tool that lists apps before its apps can be ' +
-          'catalogued here. These are connected, but none of them do — add a lister tool to one of them, ' +
+          'cataloged here. These are connected, but none of them do — add a lister tool to one of them, ' +
           'or connect a server that has one.</p>'
         : '<p class="ag-slot-head">No server is connected yet.</p>' +
-          '<p class="ag-slot-body">Apps are catalogued from a connected tool server that can list ' +
+          '<p class="ag-slot-body">Apps are cataloged from a connected tool server that can list ' +
           'them.</p>';
       return '<div class="ag-slot">' + slot + '</div>' + offRowsHtml() + connectRow();
     }
@@ -263,13 +263,22 @@
   function previewAudience() {
     if (!chosenGroups.length) {
       return '<div class="la-prev-lbl"><span>Visible to</span></div>' +
-        '<p class="la-prev-none">Nobody yet — they would be catalogued and invisible. Grant a group ' +
+        '<p class="la-prev-none">Nobody yet — they would be cataloged and invisible. Grant a group ' +
         'in step 3.</p>';
     }
     return '<div class="la-prev-lbl"><span>Visible to</span></div>' +
       '<div class="la-prev-pills">' + chosenGroups.map(function (g) {
         return '<span class="ag-instack">' + esc(g.name) + '</span>';
       }).join('') + '</div>';
+  }
+
+  /* What is left in the catalogue by an EARLIER read, and what publishing does with
+     it: the rows are not shown here, but they are still on in step 2 and Publish
+     still grants them. */
+  function keptWords(n) {
+    if (!n) return '';
+    return ' ' + (n > 1 ? n + ' apps' : 'One app') + ' from an earlier read ' + (n > 1 ? 'stay' : 'stays') +
+      ' cataloged, and publishing still shares the ones left on in step 2.';
   }
 
   function previewBody() {
@@ -280,6 +289,10 @@
     }
     var progress = thePanel().state();
     if (progress.fetching) return previewNothing('Reading…', 'Asking ' + picked.name + ' what apps it has.');
+    // The previous server's read is still running; nothing new starts until it settles.
+    if (progress.draining) {
+      return previewNothing('One moment', 'Finishing the previous request before ' + picked.name + ' can be read.');
+    }
     if (progress.err) {
       /* The panel already shows the error, with the retry next to it. Saying it
          twice in two panes would read as two failures. */
@@ -290,6 +303,24 @@
       return previewNothing('Not read yet',
         'Read ' + picked.name + '’s app list in step 2. What you leave on will appear here.');
     }
+    /* A read that listed rows and linked none of them is not the same news as an
+       empty upstream — and it is keyed on what THIS read linked, not on how many
+       rows the catalogue holds: the projection keeps existing linked rows when a
+       run links nothing, so the listing after a fully skipped re-read is not
+       empty and the rows below would read as the current result. */
+    if (progress.skipped && !progress.linked) {
+      return previewNothing('None of them could be read',
+        picked.name + ' listed ' + progress.skipped + ' app' + (progress.skipped > 1 ? 's' : '') +
+        ', but the columns did not match what Agnes expects.' + keptWords(progress.total) +
+        ' Step 2 has the details.');
+    }
+    /* The other way a read can leave the catalogue behind: the lister answered with
+       nothing, the projection's safety valve kept every row, and the rows below
+       would read as though the server still listed them. */
+    if (progress.emptied) {
+      return previewNothing('That server now lists no apps',
+        picked.name + ' answered with an empty list.' + keptWords(progress.total));
+    }
     if (!progress.total) {
       return previewNothing('That server lists no apps',
         picked.name + ' answered, but with nothing in it. There is nothing to publish from here.');
@@ -298,7 +329,7 @@
     if (!apps.length) {
       return previewNothing('Every app is switched off',
         'All ' + progress.total + ' of them. Leave at least one on in step 2 — otherwise publishing ' +
-        'catalogues nothing.');
+        'catalogs nothing.');
     }
     var rows = apps.map(function (a) {
       return '<div class="ag-row la-prev-row">' + APP_GLYPH +
@@ -313,7 +344,7 @@
           '<span class="ag-row-meta">' + apps.length + ' of ' + progress.total + ' on</span></div>' +
         '<div class="ag-rows">' + rows + '</div>' +
         previewAudience() +
-        '<p class="ag-note">Agnes catalogues where each app lives and who may open it. It does not ' +
+        '<p class="ag-note">Agnes catalogs where each app lives and who may open it. It does not ' +
         'host the app or proxy traffic to it.</p>' +
       '</div>';
   }
@@ -330,7 +361,7 @@
         }).join('') + '</div>'
       : '<div class="ag-slot">' +
           '<p class="ag-slot-head">Nobody yet.</p>' +
-          '<p class="ag-slot-body">Until you grant a group, the apps are catalogued and invisible — which ' +
+          '<p class="ag-slot-body">Until you grant a group, the apps are cataloged and invisible — which ' +
           'is the safe state to stop in if you are not sure.</p>' +
         '</div>';
     return body + '<button type="button" class="ag-addrow" data-la-openpick>+ Add groups</button>';
@@ -369,11 +400,16 @@
   }
 
   function canPublish() {
-    return !!picked && thePanel().chosen().length > 0 && chosenGroups.length > 0 && !publishing;
+    /* Not while a read or a mapping save is on its way: the rows on screen are the
+       PREVIOUS read's, and a save can re-key them. The panel refuses in publish()
+       too; this keeps the button from inviting a click it would refuse. */
+    return !!picked && thePanel().chosen().length > 0 && chosenGroups.length > 0 && !publishing &&
+      !thePanel().state().busy;
   }
 
   function publishBlocker() {
     if (!picked) return 'Choose a server first.';
+    if (thePanel().state().busy) return 'The app list is still being read.';
     if (!thePanel().chosen().length) return 'Read the app list and leave at least one app on.';
     if (!chosenGroups.length) return 'Add a group — the apps reach nobody until you do.';
     return '';
@@ -463,7 +499,7 @@
         cfg:
           sec({
             key: 'source', no: 1, title: 'Server', note: 'where the apps are listed',
-            sub: 'Connected servers that expose a tool for listing apps. One at a time — the catalogue ' +
+            sub: 'Connected servers that expose a tool for listing apps. One at a time — the catalog ' +
                  'belongs to the server it came from.',
             summary: picked ? picked.name : 'none chosen',
             body: sourcesBody(),

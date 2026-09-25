@@ -44,6 +44,39 @@ def test_glossary_search_is_a_foundation_tool():
     assert "glossary_search" in FOUNDATION_TOOL_NAMES
 
 
+def test_metric_registry_tools_are_foundation_tools():
+    """`metric_definitions` had no agent surface at all: 134 foundation tools
+    and not one over the metric registry. The chat sandbox on the `kai-agent`
+    provider ships no `agnes` binary, so `agnes catalog --metrics` was not a
+    fallback either — it could not read a canonical definition before writing
+    metric SQL.
+
+    Foundation surface ONLY, deliberately: both are plain HTTP self-calls
+    with nothing that needs a local process, which is exactly what
+    `test_stdio_tool_set_is_exactly_the_documented_set` reserves the stdio
+    surface for. Every stdio caller (an analyst's laptop, the `docker` chat
+    provider) has the `agnes` binary and reads the same registry through
+    `agnes catalog --metrics`.
+    """
+    import cli.mcp.server as stdio
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    for name in ("metrics_list", "metric_get"):
+        assert name in FOUNDATION_TOOL_NAMES, f"{name} missing from the HTTP foundation surface"
+        assert not hasattr(stdio, name), f"{name} must not join the closed stdio set"
+
+
+def test_metric_registry_tools_are_declared_read_only():
+    """Both are GETs. The flag is load-bearing on the chat surface: a tool
+    without `readOnlyHint` raises an approval card, and a card in front of
+    "look up the definition before you write the SQL" is what makes an agent
+    skip the lookup."""
+    import app.api.mcp_http as mcp_http
+
+    for name in ("metrics_list", "metric_get"):
+        assert _tools_by_name(mcp_http.mcp)[name].annotations.readOnlyHint is True
+
+
 def test_semantic_model_tools_are_foundation_tools():
     """Open semantic-layer contract (Task 12)."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
@@ -193,7 +226,12 @@ def test_data_apps_sharing_tools_are_foundation_tools():
     (TCRD-291)."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    for name in ("data_app_share_get", "data_app_share", "data_app_set_data_identity"):
+    for name in (
+        "data_app_share_get",
+        "data_app_share",
+        "data_app_set_data_identity",
+        "data_app_set_data_package_ids",
+    ):
         assert name in FOUNDATION_TOOL_NAMES
 
 
@@ -256,6 +294,13 @@ STDIO_TOOL_NAMES = frozenset(
         "collection_get",
         "collection_file_read",
         "chat_upload_file",
+        # Issue reports (step 1) — same four any-caller tools as the HTTP
+        # foundation surface; the admin trio (issue_queue_list/issue_reply/
+        # issue_resolve) stays HTTP-only.
+        "report_issue",
+        "list_my_issues",
+        "get_issue",
+        "issue_comment",
         # Data apps: authoring, deploy, and the in-chat preview loop
         "data_apps_list",
         "data_app_get",
@@ -269,6 +314,12 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_share_get",
         "data_app_share",
         "data_app_set_data_identity",
+        "data_app_set_data_package_ids",
+        # App-owned tables (data-apps write-back path, task C).
+        "data_app_tables_list",
+        "data_app_table_declare",
+        "data_app_table_append",
+        "data_app_table_delete",
         "agnes_data_app_preview",
         "agnes_data_app_refresh",
         "agnes_data_app_close",
@@ -455,6 +506,12 @@ _TITLE_VERBS = {
     "reattach",
     "link",
     "unlink",
+    # App-owned tables (data-apps write-back path, task C) — the vocabulary
+    # was simply missing these two, same reasoning as detach/reattach above.
+    "declare",
+    "append",
+    # External outcomes (autonomous-coding-agents §G) — `agent_run_report_outcome`.
+    "report",
 }
 
 
@@ -573,11 +630,7 @@ def test_a_shared_tool_takes_the_same_arguments_on_both_servers():
     shared = sorted(set(http) & set(stdio))
     assert shared, "expected the two servers to share tools; the AST scan found none"
 
-    drift = {
-        name: {"http": http[name], "stdio": stdio[name]}
-        for name in shared
-        if set(http[name]) != set(stdio[name])
-    }
+    drift = {name: {"http": http[name], "stdio": stdio[name]} for name in shared if set(http[name]) != set(stdio[name])}
     assert not drift, (
         "these tools take different arguments on the HTTP and stdio MCP servers — "
         f"the contract an agent reads depends on which server it reached: {drift}"
@@ -591,3 +644,42 @@ def test_fact_edges_is_a_registered_foundation_tool():
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
     assert "fact_edges" in FOUNDATION_TOOL_NAMES
+
+
+def test_collection_get_reads_the_files_endpoint_on_both_servers():
+    """Same arguments is not the same behaviour.
+
+    ``test_a_shared_tool_takes_the_same_arguments_on_both_servers`` above
+    passed while the stdio server sent ``limit``/``offset``/``q`` to
+    ``GET /api/collections/{id}`` — an endpoint that declares none of them,
+    so FastAPI dropped all three without a word. ``q="Riveron"`` came back
+    as that endpoint's own unfiltered 25-file preview, and an agent reading
+    the result concluded the collection held no matching file. Observed
+    live. Both servers must page through ``/files``, which is the endpoint
+    that implements the filter.
+    """
+    for path in ("app/api/mcp/foundation_tools.py", "cli/mcp/server.py"):
+        src = Path(path).read_text(encoding="utf-8")
+        start = src.index("def collection_get(")
+        body = src[start : src.index("@tool", start + 10)]
+        assert "/files" in body, (
+            f"{path}: collection_get must fetch its file page from "
+            "GET /api/collections/{id}/files — the detail endpoint accepts no "
+            "limit/offset/q and silently ignores them"
+        )
+        assert "params" in body, f"{path}: collection_get must forward its limit/offset/q params"
+
+
+def test_collections_search_offers_folder_scoping_on_both_servers():
+    """``path_prefix`` has to exist on whichever server an agent reached.
+
+    A crawled bucket is routinely ONE collection holding every client's
+    documents, so ``collection_id`` cannot express "only this engagement's
+    folder" — and without that, one client's document has to out-rank
+    thousands of chunks of everyone else's invoices to be seen.
+    """
+    http = _tool_params("app/api/mcp/foundation_tools.py")
+    stdio = _tool_params("cli/mcp/server.py")
+
+    assert "path_prefix" in http["collections_search"]
+    assert "path_prefix" in stdio["collections_search"]

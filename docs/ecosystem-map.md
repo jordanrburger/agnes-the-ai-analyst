@@ -174,7 +174,8 @@ authoritative schema is in [`docs/curated-marketplace-format.md`](curated-market
 - Forgetting to register the repo in `/admin/marketplaces` — pushing to
   the repo alone does nothing; Agnes only knows about repos in its registry.
 - Putting the PAT in the repo URL — store PATs out-of-band via the
-  admin UI; they persist to `${DATA_DIR}/state/.env_overlay`, not git.
+  admin UI, which persists them server-side (vaulted, or the keyless
+  overlay file), never in git.
 
 **Internals reference:** [`docs/marketplace.md`](marketplace.md).
 
@@ -208,8 +209,8 @@ your-template-repo/
             └── update-agnes-plugins.md
 ```
 
-**Register via** the admin UI at `/admin/server-config` → "Initial Workspace
-Template" → URL + branch + (optional) PAT. Sync is manual ("Sync now"
+**Register via** the admin UI at `/admin/prompts` → *Template repository* tab (`?tab=repo`)
+(`/admin/initial-workspace` redirects there) → URL + branch + (optional) PAT. Sync is manual ("Sync now"
 button); the repo is cloned into `${DATA_DIR}/initial-workspace/`.
 
 **What `agnes init` does instead of defaults when override is active**
@@ -288,7 +289,7 @@ For a greenfield customer following Pattern A, in order:
 4. **Tier 3** — optionally register one or more curated marketplace repos via
    `/admin/marketplaces`. Skip if the bundled Agnes skills are enough.
 5. **Tier 4** — optionally register an initial-workspace template repo via
-   `/admin/server-config`. Skip if the bundled `CLAUDE.md` + default hooks
+   `/admin/prompts` (*Template repository* tab, `?tab=repo`). Skip if the bundled `CLAUDE.md` + default hooks
    are fine.
 6. **Tier 5** — if migrating from a predecessor, plan the cutover for the
    business-semantic layer; expect this to be the slow part.

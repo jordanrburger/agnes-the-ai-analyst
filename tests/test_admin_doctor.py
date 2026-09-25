@@ -18,6 +18,10 @@ failed on a real new-instance deployment and cost hours of debugging:
   tests/test_doctor_backend.py for the dedicated coverage.
 - branding: ``instance.brand`` set while the rendered login page still shows
   a default title (the title reads ``instance.name``, a different knob).
+- support-mirror: an instance with a tracker URL and secret but no cutover
+  accepts issue reports, forwards none of them, and tells the reporters
+  nothing is wrong (#2655/#2667). Graded so that mirroring nowhere - which
+  is what most instances want - never marks the post-deploy gate.
 """
 
 from types import SimpleNamespace
@@ -68,6 +72,7 @@ class TestDoctorShape:
             "chat-grant",
             "agent-scope",
             "app-state-backend",
+            "support-mirror",
             "branding",
         ]
         for c in report["checks"]:
@@ -94,7 +99,7 @@ class TestDoctorShape:
         assert agent_check["status"] == "error"
         assert "resolver exploded" in agent_check["detail"]
         # The other checks still reported.
-        assert len(report["checks"]) == 6
+        assert len(report["checks"]) == 7
 
 
 class TestLoginDoor:
@@ -274,10 +279,15 @@ class TestAgentScope:
 
 
 class TestBranding:
-    def test_default_brand_is_info(self, seeded_app, monkeypatch):
+    def test_neither_knob_customized_is_error(self, seeded_app, monkeypatch):
+        # #2329: customizing neither instance.brand nor instance.name is
+        # precisely the unattributed state an install agent reads as
+        # impersonation risk — it must be caught, not skipped as "info".
         monkeypatch.delenv("AGNES_INSTANCE_BRAND", raising=False)
         report = _run(seeded_app["client"], seeded_app["admin_token"])
-        assert _check(report, "branding")["status"] == "info"
+        check = _check(report, "branding")
+        assert check["status"] == "error"
+        assert "operator identity" in check["detail"]
 
     def test_brand_set_but_default_title_is_error(self, seeded_app, monkeypatch):
         import app.web.router as web_router
@@ -287,7 +297,7 @@ class TestBranding:
         report = _run(seeded_app["client"], seeded_app["admin_token"])
         check = _check(report, "branding")
         assert check["status"] == "error"
-        assert "instance.name" in check["detail"]
+        assert "operator identity" in check["detail"]
 
     def test_brand_set_with_named_instance_is_ok(self, seeded_app, monkeypatch):
         import app.web.router as web_router
@@ -297,6 +307,166 @@ class TestBranding:
         report = _run(seeded_app["client"], seeded_app["admin_token"])
         check = _check(report, "branding")
         assert check["status"] == "ok"
+
+    def test_customized_name_that_contains_the_word_agnes_is_ok(self, seeded_app, monkeypatch):
+        """A legitimate customization can contain the product word "Agnes" as
+        part of a larger, operator-identifying name ("Acme Agnes Portal") —
+        the operator identity this check requires ("Acme") is right there.
+        Only the BARE title ("Login - Agnes") is the unattributed state,
+        indistinguishable from the OSS product itself."""
+        import app.web.router as web_router
+
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: "Acme Agnes Portal")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "ok"
+
+    def test_bare_agnes_name_is_still_an_error(self, seeded_app, monkeypatch):
+        import app.web.router as web_router
+
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: "Agnes")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "error"
+        assert "operator identity" in check["detail"]
+
+    def test_non_latin_operator_name_is_ok(self, seeded_app, monkeypatch):
+        """A non-Latin custom name must not have every identifying character
+        stripped before the filler-word check runs — `[A-Za-z0-9]+` would
+        leave nothing for a name like this, incorrectly reporting it as
+        unattributed."""
+        import app.web.router as web_router
+
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: "日本語データ分析")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "ok"
+
+    def test_underscore_only_name_is_still_an_error(self, seeded_app, monkeypatch):
+        """A run of underscores is not an identifying word — `\\w+` would
+        treat it as one and wrongly pass an unattributed title."""
+        import app.web.router as web_router
+
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: "___")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "error"
+        assert "operator identity" in check["detail"]
+
+    def test_product_word_plus_generic_filler_is_still_an_error(self, seeded_app, monkeypatch):
+        """ "Agnes Portal" is no more attributed than bare "Agnes" — "Portal"
+        is generic filler any deployment could carry, so it supplies no
+        operator identity either. Distinguishes this from the legitimate
+        "Acme Agnes Portal" case above, where "Acme" is the identity."""
+        import app.web.router as web_router
+
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: "Agnes Portal")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "error"
+        assert "operator identity" in check["detail"]
+
+
+class TestSupportMirror:
+    """The outbound issue-report mirror: whole, absent, or half-set.
+
+    The grading is the substance. ``scripts/ops/post-deploy-smoke-test.sh``
+    maps ``error`` to a FAIL of the whole post-deploy gate and ``warning`` to
+    a mark, so a check that graded "mirrors nowhere" as anything but ``info``
+    would mark or fail every instance that never wanted the feature - a
+    fleet-wide regression rather than a doctor hint.
+    """
+
+    URL = "https://intake.example.com/x1"
+    SECRET = "s" * 40
+
+    @staticmethod
+    def _clean(monkeypatch):
+        for name in (
+            "AGNES_SUPPORT_INTAKE_URL",
+            "AGNES_SUPPORT_INTAKE_SECRET",
+            "AGNES_SUPPORT_PUSH_SECRET",
+            "AGNES_SUPPORT_CUTOVER_AT",
+        ):
+            monkeypatch.delenv(name, raising=False)
+
+    def test_nothing_configured_is_info_not_a_mark_on_the_deploy(self, seeded_app, monkeypatch):
+        self._clean(monkeypatch)
+        check = _check(_run(seeded_app["client"], seeded_app["admin_token"]), "support-mirror")
+        assert check["status"] == "info"
+        assert "AGNES_SUPPORT_INTAKE_URL" in check["detail"]
+        # The wording, not just the verdict: an operator who never wanted a
+        # mirror must read "this is the default", not the half-configured
+        # row's "reports are accepted, none of them reaches a tracker".
+        assert "which is the default" in check["detail"]
+        assert "PART configured" not in check["detail"]
+
+    def test_fully_configured_is_ok(self, seeded_app, monkeypatch):
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", self.URL)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", self.SECRET)
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
+        check = _check(_run(seeded_app["client"], seeded_app["admin_token"]), "support-mirror")
+        assert check["status"] == "ok"
+
+    def test_credentials_without_a_cutover_is_a_warning_naming_the_variable(self, seeded_app, monkeypatch):
+        """The #2655 state, and the one this check exists to catch."""
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", self.URL)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", self.SECRET)
+        check = _check(_run(seeded_app["client"], seeded_app["admin_token"]), "support-mirror")
+        assert check["status"] == "warning"
+        assert "AGNES_SUPPORT_CUTOVER_AT" in check["detail"]
+        assert "AGNES_SUPPORT_INTAKE_URL" not in check["detail"], "a set variable must not be named as missing"
+
+    def test_a_url_alone_is_a_warning_naming_both_missing_variables(self, seeded_app, monkeypatch):
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", self.URL)
+        check = _check(_run(seeded_app["client"], seeded_app["admin_token"]), "support-mirror")
+        assert check["status"] == "warning"
+        assert "AGNES_SUPPORT_INTAKE_SECRET" in check["detail"]
+        assert "AGNES_SUPPORT_CUTOVER_AT" in check["detail"]
+
+    def test_a_short_secret_is_a_warning_that_explains_itself(self, seeded_app, monkeypatch):
+        """Set, visible to the operator, and treated as unset by the sender -
+        so "it is unset" alone would send them looking for a variable that is
+        already there."""
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", self.URL)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "short")
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
+        check = _check(_run(seeded_app["client"], seeded_app["admin_token"]), "support-mirror")
+        assert check["status"] == "warning"
+        assert "32 characters is treated as UNSET" in check["detail"]
+
+    def test_an_http_url_is_a_warning_however_complete_the_rest_is(self, seeded_app, monkeypatch):
+        """Everything set, every send refused locally - the deploy gate has
+        to say so, or a scheme typo reproduces #2655 exactly."""
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "http://intake.example.com/x1")
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", self.SECRET)
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
+        check = _check(_run(seeded_app["client"], seeded_app["admin_token"]), "support-mirror")
+        assert check["status"] == "warning"
+        assert "not a usable https URL" in check["detail"]
+
+    def test_a_receive_only_instance_is_not_a_half_built_mirror(self, seeded_app, monkeypatch):
+        """A push secret with no outbound config is a legitimate
+        configuration, not the #2655 failure - it must stay ``info``."""
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", self.SECRET)
+        check = _check(_run(seeded_app["client"], seeded_app["admin_token"]), "support-mirror")
+        assert check["status"] == "info"
+        assert "inbound changes ARE accepted" in check["detail"]
+
+    def test_the_check_never_fails_the_post_deploy_gate(self, seeded_app, monkeypatch):
+        """No input reaches ``error``, which the smoke test maps to FAIL."""
+        for env in ({}, {"AGNES_SUPPORT_INTAKE_URL": self.URL}, {"AGNES_SUPPORT_INTAKE_SECRET": "x"}):
+            self._clean(monkeypatch)
+            for name, value in env.items():
+                monkeypatch.setenv(name, value)
+            check = _check(_run(seeded_app["client"], seeded_app["admin_token"]), "support-mirror")
+            assert check["status"] != "error", env
 
 
 class TestProbeProviders:

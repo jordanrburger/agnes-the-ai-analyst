@@ -96,6 +96,13 @@ class ChatSession(Base):
     # is only read as part of one user's list (idx_chat_sessions_user covers it).
     pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # 0145: which authoring builder this conversation belongs to, and what it
+    # is building (today an `agents.id`). NULL for an ordinary conversation.
+    # Un-indexed for the same reason as the columns above: every read of these
+    # is already inside one user's rows, which idx_chat_sessions_user covers.
+    profile: Mapped[str | None] = mapped_column(String, nullable=True)
+    profile_subject_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),
         # Partial unique indexes — the per-surface Slack uniqueness that the
@@ -144,15 +151,46 @@ class ChatMessage(Base):
     #: schema step) — NULL means "not recorded", never "zero".
     cache_read_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cache_creation_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: The turn's LLM latency, summed over its completions by the secret
+    #: broker (migration 0117): completion count, total wall time, total
+    #: time-to-first-byte. Same NULL-means-unrecorded rule as the two
+    #: prompt-cache columns above.
+    llm_calls: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    llm_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    llm_ttfb_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     model: Mapped[str | None] = mapped_column(String, nullable=True)
     sender_email: Mapped[str | None] = mapped_column(String, nullable=True)
+    #: The chat turn that produced this row — the same id `usage_turns.
+    #: turn_uuid` and `llm_calls.turn_id` carry (migration 0117). Postgres-
+    #: only (A3): the frozen DuckDB backend has no matching column and drops
+    #: the value on write.
+    turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    #: The web client's own id for the submit this user row came from
+    #: (migration 0133): what lets a tab that lost its socket mid-submit
+    #: tell ITS row from another tab's identical prompt. Postgres-only
+    #: (A3), same contract as `turn_id`; NULL for a row from a surface that
+    #: has no such id.
+    client_msg_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),
         nullable=False,
     )
 
-    __table_args__ = (Index("idx_chat_messages_session", "session_id", "created_at"),)
+    __table_args__ = (
+        Index("idx_chat_messages_session", "session_id", "created_at"),
+        Index("idx_chat_messages_turn", "turn_id"),
+        # One row per web submit, durably (migration 0133): the coordination
+        # claim on a submit id is an hour long and its process cache is
+        # bounded, while a "Not sent" bubble can be resent any time later.
+        Index(
+            "uq_chat_messages_session_client_msg_id",
+            "session_id",
+            "client_msg_id",
+            unique=True,
+            postgresql_where=text("client_msg_id IS NOT NULL"),
+        ),
+    )
 
 
 class ChatSessionParticipant(Base):

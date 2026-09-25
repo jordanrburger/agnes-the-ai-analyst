@@ -18,7 +18,14 @@ build/
 node_modules/
 tests/
 docs/
+# ...except the starter design-system bundles: they are documentation AND
+# the payload of POST /api/admin/design-systems/import-examples, which the
+# server reads from disk at runtime.
+!docs/examples/design-systems
 dev_docs/
 infra/
 server/
 docs/ZS_PADAK_*
+web/node_modules/
+web/gates/output/
+app/web/static/spa/

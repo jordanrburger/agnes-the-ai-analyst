@@ -127,7 +127,8 @@
   {% set page_hero_eyebrow = "Agent Experience" %}
   {% set page_hero_title = "MCP sources" %}
   {% set page_hero_plain = True %}
-  {% set page_hero_subtitle = "Inbound Model Context Protocol servers " ~ (instance_brand or 'Agnes') ~ " connects to. Discovered tools can be materialized into the table registry or exposed as passthrough lookups." %}
+  {# Block form: `_page_hero.html` renders the subtitle with `| safe`, so the brand must be escaped by the block. #}
+  {% set page_hero_subtitle %}Inbound Model Context Protocol servers {{ instance_brand or 'Agnes' }} connects to. Discovered tools can be materialized into the table registry or exposed as passthrough lookups.{% endset %}
   {% include "_page_hero.html" %}
 
   <div class="mcp-toolbar">

@@ -10,12 +10,21 @@ user sees there, and when to send them.
 - `/chats` — every conversation the user has had: search, filter, sort,
   rename, pin, bulk cleanup. "Where did our conversation from last week go?"
   → here.
-- `/library` — the one browse surface for everything the user can have or
-  already has: uploaded files & artifacts, data packages, corporate-memory
-  domains, marketplace plugins, recipes, skills, agents, and items shared
-  with them. An *In stack only* toggle narrows the list to what they
-  subscribed to, the *Not in stack yet* filter (in the Filter menu) shows
-  what they could add, and each row's *Add* pill subscribes it. The *+ Add*
+- `/library` — the browse surface for everything the user can have or
+  already has. What it holds depends on the instance's
+  `named_browse_destinations` switch. **Switch off (default):** one page for
+  uploaded files & artifacts, data packages, corporate-memory domains,
+  marketplace plugins, recipes, skills, agent templates and items shared with
+  them; the navigation's **Marketplace**, **Data Packages** and **Memory**
+  entries (when shown) open this page — Marketplace with the *Not in stack
+  yet* filter applied (and the heading says so), the other two scrolled to
+  their band. **Switch on:** the Library holds only the user's files,
+  generated outputs, collections and hosted data apps; the other kinds live
+  on the three named pages below, and an old `/library?section=…` link
+  forwards to the right one. Either way: an *In stack only* toggle narrows
+  the list to what they subscribed to, the *Not in stack yet* filter (in the
+  Filter menu) shows what they could add, and each row's *Add* pill
+  subscribes it. The *+ Add*
   menu is for creating things — build a skill/plugin/agent template, new
   data package (admin), upload a file. Rows open detail pages:
   a collection at `/library/{slug}`, a single file at
@@ -28,6 +37,19 @@ user sees there, and when to send them.
   and each file row has its own delete. A collection fed by a source
   connection shows "managed by …" instead — its name and content come from
   that source. Renaming never changes the `/library/{slug}` URL.
+- `/marketplace` — (only when `named_browse_destinations` is on; otherwise
+  it forwards to the Library) skills, plugins and agent templates in one
+  place, under two tabs: **Verified** — published or verified by the
+  organisation — and **Community** — shared by other users. "Where do I find
+  a skill / plugin to add?" → here. *Build your own* opens the builder at
+  `/skills`.
+- `/data-packages` — (switch on; otherwise forwards to the Library's Data
+  packages band) the governed data packages the user can query, plus the
+  recipes — prepared analyses — that run on them. Rows open `/catalog/p/{slug}`
+  and `/catalog/r/{slug}`.
+- `/memory` — (switch on; otherwise forwards to the Library's Memory band)
+  the corporate-memory domains the user can draw on. Rows open
+  `/memory/d/{slug}`.
 - `/agents` — the agent builder: create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
@@ -35,6 +57,23 @@ user sees there, and when to send them.
   via the `agnes agent` CLI or the API, not on this page.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
+- `/artifacts` — every Artifact (self-contained HTML/Markdown
+  document published at a stable link) the user owns or a group of theirs
+  can read: visibility, status, head version, open comments/proposals. The
+  toolbar's *New artifact* uploads a file or pastes Markdown; its
+  *Design systems* tab opens `/artifacts/design-systems`, the versioned
+  token/component-bundle gallery every signed-in user can browse. Rows open
+  `/artifacts/{id}` — link (copy/rotate/password), People & access (the
+  Reader / Commenter / Editor roles, who may comment and who sees the
+  comments), versions with pin/delete, the Comments panel (passage and
+  document comments, marked addressed in a version), Lifecycle (Draft /
+  Final) and trash/restore/purge, all rendered by the caller's role. Off by
+  default (`artifacts.enabled`); the rail entry is hidden and these pages
+  redirect home when the feature is off. A `.html` or `.md` chat file or
+  Library file also has its own *Publish* action that lands here.
+- `/me/artifact-watches` — the artifacts the user watches and the delivery
+  channels (their URL or their agent) change digests go to: test, pause or
+  remove a channel, add a new one, and stop watching an artifact.
 
 ## Data & semantics
 
@@ -80,13 +119,36 @@ user sees there, and when to send them.
 - `/auth/password/change` — self-serve password change (user menu →
   *Change password*); only present when password sign-in is enabled.
 - `/me/connections` — the user's own data-source and MCP connections.
-- `/me/activity` — their personal activity feed.
+- `/me/activity` — the Activity center (a rail row when
+  `named_browse_destinations` is on): a "Your activity" strip — active days,
+  sessions, tools per session, data read, 5/10/20-day milestones, their own
+  prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Token
+  usage, Data access and Sync activity tabs. When the admin has turned on
+  `activity_leaderboard`, a "friendly competition" section ranks people by
+  active days with per-team participation; it never shows anyone's prompt
+  text.
 - `/me/memory-mining` — opt in/out of memory mining over their sessions.
+- `/me/issues` — the reports they've filed with "Report a problem" (rail foot
+  button or account menu): status, replies and age at a glance, and a detail
+  view with the auto-captured context, the screenshot when there is one, and
+  the comment thread to follow up on. "Where did my bug report go?" → here.
+  Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
 - `/how-it-works` — the product explainer; owns the "connect an AI client"
-  walkthrough and links the setup pages.
+  walkthrough and links the setup pages. Its **Terminal & data agent** tab
+  (`#cli`) is where a user gets their login token onto a machine: step 1
+  mints one and copies a line that writes `~/.agnes/token`, step 2 hands the
+  rest to Claude Code. Send anyone asking "how do I set up the CLI / a second
+  machine / where is my token" here — not to `/home`, which no page links to.
 - `/setup-advanced` — advanced install paths for the local `agnes` CLI
   workspace.
+- `/whats-new` — what changed in the build this instance runs, newest release
+  first: each change's lead sentence with its detail one click away, a
+  release's first 15 changes with the rest behind "Show more", breaking and
+  removed changes labelled; changes not yet in a numbered release open the
+  page as "This build". Linked from the version in the page footer and from
+  the account menu ("What's new"). Send anyone asking "what's new / what
+  changed / did X ship yet" here.
 - `/news` — in-app news and announcements. **Hidden by default**
   (`features.news_enabled`) — it redirects home, and the account menu shows no
   News item, unless the instance turned it back on.

@@ -49,6 +49,12 @@
    the rail chip and the prose can never disagree about the same file. #}
 {% set _status_tone = {'indexed': 'ok', 'rejected': 'danger', 'pending': ''}[_status_kind] %}
 {% set _status_label = 'Indexed' if _status == 'indexed' else ('Rejected' if _status == 'rejected' else ('Needs review' if _status == 'needs_review' else _status|capitalize)) %}
+{# Publish (plan Task 11, spec §13/§19) — the file detail page's Publish
+   button, only for the file types an Artifact accepts and only when the
+   feature is on. `POST /api/collections/{slug}/files/{file_id}/publish`
+   re-checks read access server-side; this only decides whether the button
+   is worth drawing. #}
+{% set _publishable = artifacts_enabled and (file.file_type or '')|lower in ['html', 'htm', 'md', 'markdown'] %}
 
 {# The sharing note — one sentence, rendered in the rail's Sharing block under
    the editorial layout and in the legacy Sharing card, so the two placements
@@ -139,6 +145,7 @@
      is to see the file. It opens the same modal a row click opens on the
      collection page (file_preview.js), so the file looks the same either way. #}
   {{ ds.button('Preview', variant='primary', id='lfd-preview-btn') }}
+  {% if _publishable %}{{ ds.button('Publish', variant='secondary', id='lfd-publish-btn') }}{% endif %}
   {{ detail.ask_agnes('Tell me what is in ' ~ file.filename ~ ' from the ' ~ _collection_name ~ ' collection.') }}
 {% endcall %}
 
@@ -292,6 +299,119 @@
         del.disabled = false;
       });
     });
+
+    /* Publish — opens a small form (title, visibility, design system),
+       posts to the collection-file publish endpoint, and hands back the
+       reader link. Built the same `.modal-backdrop`/`.modal-card`/
+       `.modal-actions` way `chat.js`'s own Publish dialog is (this page
+       has no shared JS module to import it from). */
+    var publishBtn = document.getElementById('lfd-publish-btn');
+    if (publishBtn) {
+      publishBtn.addEventListener('click', async function () {
+        var backdrop = document.createElement('div');
+        backdrop.className = 'modal-backdrop is-open';
+        backdrop.setAttribute('role', 'dialog');
+        backdrop.setAttribute('aria-modal', 'true');
+        backdrop.dataset.noEscClose = '1';
+        var card = document.createElement('div');
+        card.className = 'modal-card';
+        card.innerHTML =
+          '<h3>Publish</h3>' +
+          '<p class="sub">Creates an Artifact at a stable link.</p>' +
+          '<label for="lfd-pub-title">Title</label>' +
+          '<input type="text" id="lfd-pub-title" placeholder="Derived from the content when left blank">' +
+          '<label for="lfd-pub-visibility">Visibility</label>' +
+          '<select id="lfd-pub-visibility">' +
+          '<option value="">Instance default</option>' +
+          '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
+          '<option value="public">Public — anyone with the link</option>' +
+          '</select>' +
+          '<label for="lfd-pub-design-system">Design system</label>' +
+          '<select id="lfd-pub-design-system"><option value="">None</option></select>';
+        backdrop.appendChild(card);
+        var titleInput = card.querySelector('#lfd-pub-title');
+        var visSelect = card.querySelector('#lfd-pub-visibility');
+        var dsSelect = card.querySelector('#lfd-pub-design-system');
+        titleInput.value = {{ file.filename | tojson }};
+        fetch('/api/design-systems', { credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : { data: [] }; })
+          .then(function (body) {
+            (body.data || []).forEach(function (d) {
+              /* `design_system` is provenance and must pin a VERSION:
+                 `ArtifactsService._require_design_system` only accepts
+                 `<ref>@<number>`, so a bare slug 422s. A system with no
+                 version yet has nothing to render against, so it is not
+                 offered at all. */
+              if (!d.head_version) return;
+              var opt = document.createElement('option');
+              opt.value = d.id + '@' + d.head_version;
+              opt.textContent = d.name + ' (' + d.slug + ') \u00b7 v' + d.head_version;
+              dsSelect.appendChild(opt);
+            });
+          }).catch(function () {});
+        var actions = document.createElement('div');
+        actions.className = 'modal-actions';
+        var cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button'; cancelBtn.className = 'btn btn-secondary'; cancelBtn.textContent = 'Cancel';
+        var okBtn = document.createElement('button');
+        okBtn.type = 'button'; okBtn.className = 'btn btn-primary'; okBtn.textContent = 'Publish';
+        actions.appendChild(cancelBtn); actions.appendChild(okBtn);
+        card.appendChild(actions);
+
+        var opts = await new Promise(function (resolve) {
+          function settle(v) { backdrop.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); }
+          function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); settle(null); } }
+          backdrop.addEventListener('click', function (e) { if (e.target === backdrop) settle(null); });
+          cancelBtn.addEventListener('click', function () { settle(null); });
+          okBtn.addEventListener('click', function () {
+            settle({
+              title: titleInput.value.trim() || null,
+              visibility: visSelect.value || null,
+              design_system: dsSelect.value || null,
+            });
+          });
+          document.addEventListener('keydown', onKey, true);
+          document.body.appendChild(backdrop);
+          titleInput.focus();
+        });
+        if (!opts) return;
+
+        publishBtn.disabled = true;
+        try {
+          var res = await fetch(
+            '/api/collections/' + {{ collection.id | tojson }} + '/files/' + {{ file.id | tojson }} + '/publish',
+            {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(opts),
+            }
+          );
+          if (res.ok) {
+            var data = await res.json();
+            var link = data.url || '';
+            if (window.appToast) {
+              window.appToast({ kind: 'success', msg: link ? 'Published — ' + link : 'Published to your Artifacts' });
+            }
+            if (link && navigator.clipboard) {
+              try { await navigator.clipboard.writeText(link); } catch (e) { /* clipboard denied */ }
+            }
+          } else {
+            var msg = 'Could not publish.';
+            try {
+              var d = (await res.json()).detail;
+              if (d && typeof d === 'object') msg = d.message || d.error || msg;
+              else if (typeof d === 'string' && d) msg = d;
+            } catch (e) { /* empty or non-JSON body */ }
+            await window.alertModal(msg);
+          }
+        } catch (e) {
+          await window.alertModal('Could not publish: ' + String(e));
+        } finally {
+          publishBtn.disabled = false;
+        }
+      });
+    }
 
     var btn = document.getElementById('lfd-preview-btn');
     if (!btn) return;

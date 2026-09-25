@@ -17,6 +17,24 @@
 		protocols tls1.2 tls1.3
 	}
 
+	# Access log. The app itself logs no HTTP access lines, so without this
+	# the deployment keeps no record that a request was made at all: a status
+	# a user reports ("it said 401") cannot be confirmed, dated, or counted,
+	# and "how often does this happen?" has no answer to read.
+	#
+	# JSON to stdout, so the container log carries it wherever the host
+	# already ships logs; Caddy redacts the Authorization header itself.
+	# One line per request, not per byte, so a multi-GB parquet pull costs
+	# one entry like anything else.
+	#
+	# Every externally served site block needs its own `log` — it is
+	# site-scoped, not global. Keep this in step with
+	# deploy/caddy/Caddyfile.mtier and Caddyfile.apps-subdomain.
+	log {
+		output stdout
+		format json
+	}
+
 	# Security headers
 	header {
 		# HSTS: tell compliant browsers to refuse plain-HTTP for this host
@@ -24,7 +42,9 @@
 		# submission is hard-bound and blocks rollback). Skipping
 		# `includeSubDomains` because we don't control subdomains.
 		Strict-Transport-Security "max-age=31536000"
-		# Prevent clickjacking — dashboard is not embedded in iframes
+		# Prevent clickjacking. Set for the whole site here and REMOVED again
+		# for proxied Data App content just below — see that block for why it
+		# is written as a removal rather than a narrower set.
 		X-Frame-Options "DENY"
 		# Prevent MIME-type sniffing — browser must honor declared Content-Type
 		X-Content-Type-Options "nosniff"
@@ -33,6 +53,42 @@
 		# Strip Server header to avoid fingerprinting the reverse proxy
 		-Server
 	}
+
+	# Let proxied Data App content be framed.
+	#
+	# `app/middleware/security_headers.py` already skips its framing headers
+	# for `^/apps/[^/]+/` on purpose — a hosted app is user-authored content
+	# that legitimately relies on being embedded, and the in-chat preview pane
+	# (`agnes_data_app_preview`) frames exactly that path. That skip was inert
+	# while this site set the header unconditionally: Caddy's `header` SETS the
+	# value, so the edge re-added what the app had deliberately left off, and
+	# the preview iframe rendered "<host> refused to connect" on every
+	# deployment behind this proxy.
+	#
+	# WHY A REMOVAL AND NOT `header @not_data_app X-Frame-Options "DENY"`:
+	# that form adapts to a single UNMATCHED handler in THIS config — Caddy
+	# folds the matcher-scoped set into the `header` block above and the
+	# exemption silently disappears. It survives in a minimal Caddyfile, which
+	# is exactly what makes it a trap: `caddy validate` passes, the file reads
+	# correctly, and the header is still on every path. Verified by adapting
+	# the real file and reading the JSON — the removal below keeps its matcher,
+	# the scoped set does not. `tests/test_caddyfile_data_app_framing.py`
+	# asserts both halves against Caddy's own adapter.
+	#
+	# Safe because framing an app cross-site carries no credentials: every
+	# cookie here is `SameSite=Lax` or stricter (the session cookies, and the
+	# per-app preview grant in `app/api/data_apps.py`), and a Lax cookie is
+	# not sent on a cross-site frame load — so a hostile framer gets an
+	# unauthenticated request the proxy's RBAC answers with a login redirect.
+	# The preview works because it frames same-site. Keep this exemption and
+	# the `SameSite` attributes in step: widening any cookie to `SameSite=None`
+	# would make this header load-bearing again.
+	#
+	# Two path segments (`/apps`, `/apps/<slug>`) are the Agnes-owned list and
+	# detail pages, not app content — they keep the header, same split the
+	# middleware's `_DATA_APP_PROXY_PATH_RE` makes.
+	@data_app path_regexp ^/apps/[^/]+/
+	header @data_app -X-Frame-Options
 
 	# Direct file_server for parquet downloads — bypasses uvicorn so a
 	# multi-GB pull from one analyst can't starve the app workers and
@@ -81,10 +137,10 @@
 			# not served by the file_server static path) hits the app with
 			# no credential and 401s. Leave it off.
 		}
-		# Caddy's own /data is occupied by the caddy_data volume, so the
-		# agnes data dir is mounted at /srv (read-only) instead — see the
-		# `data:/srv:ro` line in docker-compose.yml's caddy service. The
-		# root + try_files combo therefore probes /srv/extracts/...
+		# Caddy's own storage occupies /data, so the agnes data dir is
+		# mounted at /srv (read-only) instead — see the `data:/srv:ro`
+		# line in docker-compose.yml's caddy service. The root + try_files
+		# combo therefore probes /srv/extracts/...
 		#
 		# Devin Review caught: `try_files A B C` rewrites the URI to its
 		# LAST entry when no file matches (per Caddy docs). Without an
@@ -182,14 +238,20 @@
 # error rather than a path onto the new address. Drop the variable once the
 # old DNS record is retired.
 #
-# Two audiences, two answers. A person arriving in a browser gets a short
-# notice page telling them the address changed and what still points at the
-# old one — a silent redirect moves them along but never tells them to update
-# the bookmark, so the old name stays in circulation right up until it dies.
-# Everything else — the CLI, MCP clients, `agnes pull` — gets the plain 308,
-# because an HTML notice served to a machine client is just a confusing parse
-# error. The split is on `Accept: text/html`, which browsers send on
-# navigation and API clients do not.
+# Three audiences, three answers now. A person arriving in a browser gets a
+# short notice page telling them the address changed and what still points
+# at the old one — a silent redirect moves them along but never tells them
+# to update the bookmark, so the old name stays in circulation right up
+# until it dies. The MCP connector surface (`@mcp` below) is served here
+# directly instead of redirected: a cross-host 3xx silently drops the
+# client's Authorization header (Fetch standard, whatwg/fetch#1544), and
+# some MCP SDKs refuse to follow a cross-origin redirect at all, so the 308
+# that works for every other API call would just break the connector.
+# Everything remaining — the CLI, `agnes pull`, other API calls — gets the
+# plain 308, because an HTML notice served to a machine client is just a
+# confusing parse error. The browser split is on `Accept: text/html`, which
+# browsers send on navigation and API clients do not; the MCP split is on
+# path, scoped to exactly the connector, discovery and token surface.
 #
 # Why a second site block and not `DOMAIN="new.example.com, old.example.com"`:
 # Caddyfile env substitution is token-level, so a comma list inside ONE
@@ -207,6 +269,14 @@
 #     management ambiguous" — and Caddy then refuses to start at all, which
 #     on a DOMAIN-less lab deployment means no server rather than no alias.
 {$DOMAIN_ALIAS:127.0.0.1:8081} {
+	# Access log, as in the primary block — `log` is site-scoped, and traffic
+	# still arriving on a retired hostname is precisely what an operator needs
+	# counted to know when the old DNS record can go.
+	log {
+		output stdout
+		format json
+	}
+
 	# NO `tls` directive here, deliberately — do not "fix" this by mirroring
 	# the primary site's {$CADDY_TLS}. An explicit `tls <email>` pins an ACME
 	# issuer for the site, which overrides Caddy's per-name issuer choice: the
@@ -223,6 +293,64 @@
 	# length of a migration. A corporate-PKI deployment (CADDY_TLS unset,
 	# certs on disk) that sets DOMAIN_ALIAS should instead put both names on
 	# one SAN cert — this block would try public ACME for the legacy name.
+
+	# Security headers, as in the primary block — headers are site-scoped
+	# too, and the notice page and the MCP responses below deserve the same
+	# HSTS/clickjacking/MIME protections as the canonical host.
+	header {
+		# HSTS: tell compliant browsers to refuse plain-HTTP for this host
+		# for a year. Skipping `preload` so we keep an escape hatch (preload
+		# submission is hard-bound and blocks rollback). Skipping
+		# `includeSubDomains` because we don't control subdomains.
+		Strict-Transport-Security "max-age=31536000"
+		# Prevent clickjacking — nothing served on this host is embedded in iframes
+		X-Frame-Options "DENY"
+		# Prevent MIME-type sniffing — browser must honor declared Content-Type
+		X-Content-Type-Options "nosniff"
+		# Limit referrer leakage to origin on same-site navigations only
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# Strip Server header to avoid fingerprinting the reverse proxy
+		-Server
+	}
+
+	# MCP connector surface — served here, not redirected. A cross-host 3xx
+	# silently drops the client's Authorization header (Fetch standard,
+	# whatwg/fetch#1544), and some MCP SDKs refuse to follow a cross-origin
+	# redirect at all (modelcontextprotocol/python-sdk#3448), so the 308
+	# below would just break the connector instead of carrying it through.
+	# Scoped to exactly the connector, discovery and token endpoints; the
+	# authorization *server* stays canonical — login, the session cookie and
+	# the consent form's same-origin check all live only on {$DOMAIN}.
+	@mcp {
+		path /api/mcp/http /api/mcp/http/* /api/mcp/sse /api/mcp/messages/* /.well-known/oauth-authorization-server /.well-known/oauth-authorization-server/* /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/openid-configuration /.well-known/openid-configuration/*
+	}
+	handle @mcp {
+		# The OAuth *browser* leg still needs the canonical host's login,
+		# session cookie and consent form, so send it there instead of
+		# proxying it. `redir` sorts before `reverse_proxy` in a Caddyfile
+		# subroute and is terminal, so this request never reaches the proxy
+		# below — same 308 contract as the catch-all further down.
+		@authorize path /api/mcp/http/authorize
+		redir @authorize https://{$DOMAIN:localhost}{uri} 308
+
+		# Same header_up / flush / lb_try treatment as the primary site's
+		# proxy earlier in this file — the MCP transport streams
+		# Server-Sent Events too.
+		reverse_proxy app:8000 {
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host {host}
+			header_up X-Forwarded-For {remote_host}
+			flush_interval -1
+			lb_try_duration 5s
+			lb_try_interval 1s
+		}
+	}
+
+	# `handle` blocks are evaluated in the order they're written and the
+	# first match wins, so a person who opens an MCP URL directly in a
+	# browser (Accept: text/html included) still hits `@mcp` above, not the
+	# notice page below — they get the app's JSON 401 challenge instead.
+	# Only paths outside the MCP surface reach the browser/API split here.
 
 	# Browser navigation → the notice page. HEAD is included so a probe sees
 	# the same status as the GET it precedes.
@@ -260,20 +388,20 @@
 			<h1 style="margin:0 0 1rem;font-size:1.5rem;font-weight:600;line-height:1.3">This instance has moved to a new address</h1>
 			<p style="margin:0 0 1.5rem;line-height:1.6;color:#374151">You reached it on its old hostname. That name still answers for now, but it stops working once the old DNS record is retired.</p>
 			<p style="margin:0 0 1.5rem"><a href="https://{$DOMAIN:localhost}/" style="display:inline-block;padding:.7rem 1.15rem;border-radius:.5rem;background:#2563eb;color:#fff;font-weight:600;text-decoration:none">Continue to {$DOMAIN:localhost}</a></p>
-			<p style="margin:0;line-height:1.6;font-size:.9rem;color:#6b7280">Please update anything still pointing here: browser bookmarks, the <code>server</code> entry in your <code>agnes</code> CLI config, and any connector configured with this hostname. Taking you there automatically in 15 seconds.</p>
+			<p style="margin:0;line-height:1.6;font-size:.9rem;color:#6b7280">Please update anything still pointing here: browser bookmarks, and the <code>server</code> entry in your <code>agnes</code> CLI config. Connectors already configured with this hostname keep working, but repoint them too before the old DNS record is retired. Taking you there automatically in 15 seconds.</p>
 			</main>
 			</body>
 			</html>
 			HTML 200
 	}
 
-	# Everything else — API clients, the CLI, MCP. 308, not 301: both are
-	# permanent and equally cacheable, but clients re-issue a 301 on
-	# POST/PUT/PATCH as a GET with the body dropped, and this branch is
-	# precisely the one carrying `agnes push` and MCP JSON-RPC. A 301 here
-	# would break what the alias exists to carry. 308 preserves method and
-	# body; {uri} carries path + query through unchanged
-	# (Devin Review on #1182).
+	# Everything else — other API clients, the CLI, `agnes pull`. 308, not
+	# 301: both are permanent and equally cacheable, but clients re-issue a
+	# 301 on POST/PUT/PATCH as a GET with the body dropped, and this branch
+	# carries `agnes push`. A 301 here would break what the alias exists to
+	# carry. 308 preserves method and body; {uri} carries path + query
+	# through unchanged (Devin Review on #1182). The MCP connector surface no
+	# longer falls through to this branch — see `@mcp` above.
 	#
 	# What no redirect can fix: the `agnes` CLI does not follow redirects at all
 	# (`cli/client.py` omits `follow_redirects`; the parquet path refuses them),
@@ -283,5 +411,67 @@
 	# repointing — see docs/DEPLOYMENT.md.
 	handle {
 		redir https://{$DOMAIN:localhost}{uri} 308
+	}
+}
+
+# Artifacts reader host (`artifacts.host`, docs/artifacts.md) — the dedicated
+# hostname published artifacts are served on, by the SAME app container. Set
+# AGNES_ARTIFACTS_HOST (in .env; the customer-instance module writes it) and
+# point its DNS record at this proxy; unset, this block is inert.
+#
+# Optional the same way the DOMAIN_ALIAS block above is: the default is a
+# non-public loopback address (a resolvable default would make every
+# deployment attempt an ACME issuance for it), on a port distinct from the
+# alias default (two blocks with one address stop Caddy from starting), and
+# docker-compose.yml defaults it again with `:-` so an empty-but-set value is
+# just as inert.
+{$AGNES_ARTIFACTS_HOST:127.0.0.1:8082} {
+	# Access log — site-scoped, see the primary block.
+	log {
+		output stdout
+		format json
+	}
+
+	# NO `tls` directive, for the same reason as the alias block: automatic
+	# HTTPS picks the issuer per name — a normal public ACME certificate for a
+	# real hostname, the internal issuer for the inert default. One fixed
+	# hostname needs no on-demand issuance. A corporate-PKI deployment
+	# (CADDY_TLS unset, certs on disk) should instead put the reader host on
+	# its own SAN cert — this block would try public ACME for it.
+
+	# Security headers: deliberately NOT the primary block's set. The reader
+	# host serves author-controlled HTML under a header posture the app owns
+	# end to end (app/artifacts/headers.py): a sandboxing CSP, per-route
+	# `frame-ancestors` (the review page frames its own host; the main origin's
+	# compare modal frames `/v/<n>/embed`), no-store caching and X-Robots-Tag.
+	# Caddy's `header` SETS values, so copying the primary block's framing
+	# header here would break both embeds. Only additive, posture-neutral
+	# edits: HSTS when the app did not send one (`?` = set only if absent) and
+	# the Server header stripped.
+	header {
+		?Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Internal-scrape-only surface — never through a public site block.
+	@metrics path /metrics
+	respond @metrics 404
+
+	# Same app proxy as the primary block (see there for each line): the
+	# reader host's live-data routes stream, so the immediate flush matters
+	# here too, and XFF is overwritten with the real peer.
+	reverse_proxy app:8000 {
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-For {remote_host}
+		flush_interval -1
+		lb_try_duration 5s
+		lb_try_interval 1s
+	}
+
+	handle_errors 502 503 {
+		root * /caddy-static
+		rewrite * /maintenance.html
+		file_server
 	}
 }

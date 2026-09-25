@@ -657,14 +657,11 @@
                     One click copies the setup script to your clipboard.
                     Paste the result into Claude Code to finish. The script
                     reads your login token from <code>~/.agnes/token</code>
-                    &mdash; save one first via step 4 of the /home install
-                    guide (the step that saves your login token &mdash; its
-                    exact title differs per instance); this page doesn't
-                    create it.
-                    Already finished onboarding (say, setting up a second
-                    machine)? /home hides the guide once setup completes
-                    &mdash; use its "Mark me as offboarded" button at the
-                    bottom to bring the guide (and its token step) back.
+                    and this page doesn't create it &mdash; save one from
+                    step&nbsp;1 of <a href="/how-it-works#cli">the install
+                    guide</a> first. That step stays available whether or not
+                    you have onboarded already, so it is also the way to set
+                    up a second machine.
                 </p>
                 <button type="button"
                         id="setupClaudeBtn"
@@ -777,7 +774,12 @@
             <div class="card-body">
                 <p class="card-sub">
                     Tokens let the CLI, CI jobs, and Claude Code talk to the
-                    server without a browser session.
+                    server without a browser session. For a normal Claude Code
+                    install you do not need this page: step&nbsp;1 of
+                    <a href="/how-it-works#cli">the install guide</a> mints a
+                    token and saves it to <code>~/.agnes/token</code> in one
+                    click. Mint one by hand here when you want a second token
+                    for CI, or a shell-scoped one for the commands below.
                 </p>
                 <a href="/me/profile#tokens" class="btn-cta">
                     Open /me/profile#tokens
@@ -787,7 +789,11 @@
                 </a>
                 <div class="card-section-label">After generating your token</div>
                 <p class="card-sub">
-                    Export it for the current shell and verify the connection:
+                    This exports it for the CURRENT shell only &mdash; useful for
+                    a one-off or a CI step, and not what the pasted install
+                    script reads (that one wants the
+                    <code>~/.agnes/token</code> file from step&nbsp;1 of the
+                    install guide). Export it and verify the connection:
                 </p>
                 <div class="code-block">
                     <span class="prompt">$</span>
@@ -895,8 +901,12 @@
 
         <!-- ═══════════════ FOOTER LINK ═══════════════ -->
         <div class="footer-link">
-            Running in CI or a headless environment?
-            <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/HEADLESS_USAGE.md" target="_blank" rel="noopener">Read the headless usage guide →</a>
+            Running in CI or a headless environment? Skip the browser sign-in:
+            create a personal access token on <a href="/me/profile">your profile</a>,
+            then set <code>AGNES_SERVER={{ server_url }}</code> and
+            <code>AGNES_TOKEN</code> in the job's environment. On a fresh runner also
+            set <code>AGNES_LOCAL_DIR</code> so <code>agnes pull</code> has a workspace
+            to download into.
         </div>
 
     </main>
@@ -909,10 +919,7 @@
 {% block scripts %}
 <script>
     (function() {
-        function copyToClipboard(text) {
-            if (navigator.clipboard && window.isSecureContext) {
-                return navigator.clipboard.writeText(text);
-            }
+        function copyViaTextarea(text) {
             var ta = document.createElement('textarea');
             ta.value = text;
             ta.style.position = 'fixed';
@@ -923,11 +930,27 @@
             ta.select();
             return new Promise(function(resolve, reject) {
                 try {
-                    document.execCommand('copy') ? resolve() : reject();
+                    document.execCommand('copy') ? resolve() : reject(new Error('execCommand copy returned false'));
                 } finally {
                     document.body.removeChild(ta);
                 }
             });
+        }
+
+        function copyToClipboard(text) {
+            // Prefer the modern Clipboard API but fall back to the textarea
+            // path on REJECTION too, not only when the API is missing —
+            // browsers can reject writeText() (e.g. NotAllowedError) for
+            // reasons that don't affect execCommand('copy'). Without this,
+            // a rejection skipped straight to the "select all manually"
+            // modal even though the textarea path would have worked
+            // silently. Mirrors _claude_setup_cta.jinja's copyToClipboard.
+            if (navigator.clipboard && window.isSecureContext) {
+                return navigator.clipboard.writeText(text).catch(function () {
+                    return copyViaTextarea(text);
+                });
+            }
+            return copyViaTextarea(text);
         }
 
         function flashCopied(button) {

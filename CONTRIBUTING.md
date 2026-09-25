@@ -8,9 +8,13 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
 
 1. Work on a branch (or an isolated git worktree).
 2. TDD: write the failing test first, then the minimal implementation.
-3. Keep changes vendor-agnostic — this is the public OSS distribution. No
-   customer-specific deployments, project IDs, internal hostnames, or
-   cross-references to private repos in code, config, comments, docs, or commits.
+3. Keep customer-specific content out of what ships. The repository is private,
+   so docs, PRs and commits may reference internal repositories and Linear
+   issues — but the Docker image built from it runs on every customer's
+   instance, so code, comments, config defaults, templates and root files
+   (including `changelog.d/` fragments) must not name a customer, project ID,
+   internal hostname, service-account email, instance slug or secret. See
+   `CLAUDE.md` → *Customer-specific content stays out of what ships*.
 4. Run the **fast lane** before pushing (2:57): `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`. The full suite runs in CI on the push — do not run it locally as a matter of routine.
 5. Add a CHANGELOG fragment (`changelog.d/<slug>.md`, see `changelog.d/README.md`) for any user-visible behavior change. A feature/fix PR never edits `CHANGELOG.md` itself — only the daily release-cut PR does, when it folds the fragments in.
 
@@ -45,11 +49,35 @@ anyone else's. For an organization member's PR that approval comes from a
 clean Devin verdict (`.github/workflows/devin-clean-approves.yml`, added in #2339, approves on
 "No Issues Found" and dismisses its approval when a later verdict lists
 issues), so the gate reads **CI green + Devin clean = the author queues**. An
-outside collaborator's PR and the daily release-cut PR need a human approval.
+outside collaborator's PR needs a human approval; the daily release-cut PR is
+approved by `release-cut-approve.yml`, and by a human only while its token is
+missing — a human always queues it.
 Like a human's approval under this ruleset, Devin's persists across later
 pushes (Devin re-reviews only some of them) and falls to a later Devin review
 that lists issues. What follows from that, for an agent or a person:
 
+- **Make the PR ready as soon as it is finished — that is what starts the
+  review.** Devin reviews ready (non-draft) PRs and ignores drafts, so a
+  finished PR left in draft waits for a verdict that never comes, and without
+  that verdict there is no approval and no queue entry. Draft is for what is
+  genuinely unfinished or what you deliberately do not want merged (`CLAUDE.md`
+  → *Git commits & pull requests*), not for a change that is done and waiting
+  to be looked at.
+- **Arm the two switches at un-draft time.** *Autofix* — Claude Code desktop's
+  CI monitor (the CI popover's checkboxes, or `ccd_pr set_monitor` with
+  `auto_fix` + `address_comments`, one switch on this machine) — wakes the
+  session on CI failures, merge conflicts and review comments, so Devin's
+  findings get addressed rather than polled for; without the desktop app, watch
+  `pulls/<N>/reviews` yourself, since Devin posts as a review and not always as
+  a check. *Auto-merge* (next bullet) hands the PR to the queue once the gates
+  are satisfied. The sequence is: ready → Devin review → findings addressed →
+  clean verdict approves → queue. On a PR that already carries an approval from
+  an earlier head — it went back to draft, or took commits after the bridge
+  approved it — arm auto-merge only once Devin's status is on the current head:
+  the ruleset does not dismiss an approval on push
+  (`dismiss_stale_reviews_on_push: false`) and the bridge withdraws one only
+  when a later verdict lists issues, so an early arm can queue a head Devin
+  never saw.
 - **To land a ready PR, queue it:** `gh pr merge <N> --merge --auto` (or "Merge when ready" in the UI). The queue builds `main`
   plus your PR plus whatever else is queued, runs the required checks on that
   merged result once (`ci.yml` runs on `merge_group`), and merges. The merge
@@ -61,16 +89,21 @@ that lists issues. What follows from that, for an agent or a person:
   reviewer asks for it — not on every `main` move.
 - **Waiting on a gate is a `BLOCKER` with an owner, not a wait.** Name the gate
   and who opens it — for a member's PR that is Devin's verdict (fix what it
-  flagged, or wait for the re-review after a push); for an outside
-  collaborator's or the cut PR, a named human approver — in the PR or the
+  flagged, resolve the threads, and push or wait for Devin to analyse the
+  head — a rebase counts once Devin's status lands on the new head); for an outside
+  collaborator's PR — or the cut PR while `release-cut-approve.yml` has no
+  token — a named human approver — in the PR or the
   issue, and re-ping that person every two hours until it moves. Two long autonomous runs lost 18 h and 33 h each modelling
   "needs an approving review" for a badge that was never the gate (#2295).
 - **Un-draft only when you would merge as-is** (`CLAUDE.md`: "ready for review"
-  means "ready to merge") and name a reviewer at un-draft time, so the blocker
-  has an owner from the first minute.
+  means "ready to merge"). Where a human approval is the gate — an outside
+  collaborator's PR, or the cut PR while its approver has no token — name that approver at un-draft time, so the
+  blocker has an owner from the first minute; for a member's PR the approver is
+  Devin's verdict and there is nobody to name.
 - **Bypass is the exception, with a stated reason.** `internal` members can
   merge around the queue (`gh pr merge <N> --merge --admin`) for a hotfix, the
-  cut PR, or a PR Devin never re-reviewed and so never approved; required CI
+  cut PR, or a PR Devin never analysed after its last push (no "Devin Review"
+  status on the head) and so never approved; required CI
   still applies. Say why in the merge commit or a comment. Everything else is
   queued.
 - **The hand-driven merge trains are retired.** CHANGELOG fragments removed
@@ -187,8 +220,10 @@ mirror is missing.
 | New `ResourceType` enum value | `ResourceTypeSpec` in `app/resource_types.py` `RESOURCE_TYPES` | BLOCKING | `scripts/verify_syncmap.py` (full sweep) |
 | New entity-scoped endpoint | `Depends(require_admin)` or `require_resource_access(...)` from `app/auth/access.py` | BLOCKING | `tests/test_route_auth_guard.py` (proves *some* auth) + `scripts/verify_syncmap.py` (WARN on authn-only entity routes) |
 | New REST `/api/*` endpoint | a CLI command + an MCP tool that reach it (see "API coverage" below) | BLOCKING | `tests/test_documentation_api_triple_surface.py` (triple-surface ratchet) + `tests/test_api_docs_coverage.py` (docs) |
+| New REST `/api/*` endpoint | smoke coverage on both app-state backends — add the `"METHOD /path"` to a `Test*Smoke.COVERED_ROUTES` set in `tests/db_pg/test_endpoints_smoke.py` with a test against `seeded_app_both` (a PG-only route asserts the typed `501 requires_postgres_backend` on DuckDB), or a justified `KNOWN_UNTESTED` entry there | BLOCKING | `tests/db_pg/test_endpoints_smoke.py::test_every_route_is_covered_or_excluded` — runs only in the `test-pg` CI shard, so no root-level guard or `verify_syncmap.py` warning catches a miss locally |
 | New `POST`/`PUT`/`PATCH`/`DELETE` HTTP route | declare its audit posture in `src/audit_posture.py`'s `POSTURE` dict — a real cataloged action from `src/audit_events.py`, or `"exempt:<reason>"` using a reason from the closed `EXEMPT_REASONS` vocabulary. The declared action is what `AuditFallbackMiddleware` emits when the handler writes no row itself, so it must describe the domain effect (`prompt.delete`), not the HTTP shape. **There is no `"fallback"` value any more** | BLOCKING | `tests/test_audit_route_posture.py` + `tests/test_audit_declared_actions.py` |
 | New `GET` or WebSocket route | declare it in `READ_POSTURE` / `WS_POSTURE` the same way. A read gets a real action when it returns data content, secrets/tokens, another user's data, or the audit trail itself; everything else is `"exempt:<reason>"` | BLOCKING | `tests/test_audit_read_posture.py` |
+| New worker job kind (`register_kind(JobKind(name=...))` in `app/worker/kinds.py`) | an entry in `src/audit_posture.py`'s `JOB_POSTURE` dict — the generic `job.run` when the handler writes no `log_safe` row of its own, a more specific cataloged action when it does | BLOCKING | `tests/test_audit_nonhttp_posture.py::test_every_job_kind_declares_posture` |
 | New surface emitting a claim, quote, or claim-derived attr (search result, chat answer, export, digest, …) | read through `src/repositories/facts_pg.py`'s visibility helpers (`_visibility_predicate`/`_audience_context`) — a PR adding one without touching that module is a blocking review finding | BLOCKING | partial (`tests/db_pg/test_facts_read_pg.py`, `tests/db_pg/test_facts_audience.py` pin the helpers' own behavior; no static ratchet catches a new caller that bypasses them) |
 | New audit action string | an entry in `src/audit_events.py`'s `CATALOG` (or a prefix in `DYNAMIC_ACTION_PREFIXES`), and the write goes through `src.audit_helpers.log_safe` — never `audit_repo().log()` directly outside the repo layer | BLOCKING | `tests/test_audit_catalog.py` |
 | User-visible behavior change | a CHANGELOG fragment `changelog.d/<slug>.md` (format: `changelog.d/README.md`) — never an inline `[Unreleased]` bullet, never a version bump; the dedicated cut PR folds the fragments in, see `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (skipped on a release-cut) + `tests/test_changelog_integrity.py` (fragment shape, fold rehearsal, no inline bullets) |
@@ -196,15 +231,22 @@ mirror is missing.
 | New connector extractor | `_meta` table contract (`table_name, description, rows, size_bytes, extracted_at, query_mode`); see `connectors/keboola/extractor.py` as canonical example | BLOCKING | partial |
 | `query_mode='remote'` table | `_remote_attach` row in `extract.duckdb` | BLOCKING | `scripts/verify_syncmap.py` (connector must mention `_remote_attach`) |
 | New or changed parquet-writing module outside `connectors/*/extractor.py` (a connector's transform/incremental/parquet-io module, or `src/ingest/tabular.py`) | (a) publish through `src/parquet_publish.py`'s atomic-publish protocol (`atomic_publish`, or the `atomic_publish_temp_path` + `atomic_publish_finalize` pair for a write too spread out to nest in one `with`) — never a direct `pq.write_table`/`df.to_parquet`/DuckDB `COPY … TO … (FORMAT PARQUET)` onto the destination, because the orchestrator's MD5 hasher, a master DuckDB view's glob, and `agnes pull` all treat that path as already-complete and will hash/serve/ship it mid-write; (b) stay matched by the architecture-gate globs in `.claude/agents/agnes-reviewer-architecture.md` and the routing table in `.claude/commands/agnes-review.md`, so `agnes-reviewer-architecture` actually fires on it | BLOCKING | `tests/test_review_gate_coverage.py` (census of parquet-write call shapes ⊆ gate globs) |
+| Change to WHICH parquet layout wins for a table — the flat `data/<table>.parquet` or the sibling `data/<table>/` partition directory | change the ONE shared comparator, `src/parquet_publish.py`'s `partition_dir_supersedes_flat` (the fresher layout wins: any part with mtime `>=` the flat file's, so a tie goes to the directory), never a rule restated at a call site. Every precedence site must keep routing through it: `src/orchestrator.py`'s `_update_sync_state` (what the manifest advertises, i.e. what `agnes pull` ships) and `app/utils.py`'s `resolve_local_parquet_glob` + `local_parquet_size_bytes` + `resolve_local_layout_target` (what `/api/v2/schema`, `/api/v2/scan`, `/api/v2/sample`, the catalog and the profiler read). A second copy of the verdict makes the manifest and the read surfaces serve DIFFERENT data with nothing to say so — the failure mode #1339 was filed for, in a new direction. Only the LOSING flat sibling is ever reclaimed (`retire_superseded_parquet`), and only when the directory won; in the mirror direction nothing is deleted | BLOCKING | partial (`tests/test_parquet_retire_superseded.py` pins the comparator; `tests/test_orchestrator_sync_state_hash.py` + `tests/test_utils_parquet_layout_collision.py` pin each site in both directions; nothing statically proves a new site calls it) |
 | New function-scoped test fixture needing a FastAPI app | request the session-shared `shared_app` (or `seeded_app`) — never call `create_app()` per test (~430 ms each) | BLOCKING | `tests/test_shared_app_contract.py` |
 | New web page | extends `base_ds.html` / `base_page.html` (never `base.html`); CSS in `head_extra` | BLOCKING | `tests/test_design_system_contract.py` (partial) |
 | A template or JS string that renders a cover `<img>` for a grid card or page hero | carries the perf contract for its layout: a grid card (`width:100%` of its column) carries `loading="lazy" decoding="async" width height srcset sizes`; a page hero (fixed-size tile) is eager with `fetchpriority="high"`, never lazy, fetches the fixed 480-px variant directly, and never carries a srcset. Exempt: an external (non-mirrored) cover URL never gets a srcset — there's no `?w=` variant to request for it; a one-off admin upload preview/thumbnail (e.g. `admin_corporate_memory.html`'s `onCoverFilePickedCmd`) isn't a repeated card layout and carries none of this contract | BLOCKING | `tests/test_cover_image_perf_contract.py` (partial — the JS string sites aren't pinned by tests) |
 | New/renamed/removed user-facing web page or admin-nav entry | the chat agent's web-UI guide `app/initial_workspace_default/.claude/skills/agnes-web-guide/` — add/update/remove the page's entry so the agent describes the same product the user sees | BLOCKING | `tests/test_web_guide_skill_sync.py` (both directions: unmentioned live page, mentioned dead path) |
 | New/changed CLI or MCP read/find command | command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md`): default scope = auto/everywhere, origin labeled, `--scope` (never a new boolean scope flag), positional term + `--limit` + `--json`, "not found" hints the next step | BLOCKING | `scripts/verify_syncmap.py` (new boolean scope flag only — the rest is review) |
 | New MCP foundation tool | defined in `app/api/mcp/foundation_tools.py` + name appended to `FOUNDATION_TOOL_NAMES` — never hand-added to a single transport module | BLOCKING | `tests/test_mcp_tool_parity.py` |
+| New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: `CLAUDE.md` → "New configuration values and secrets" | BLOCKING | none — review only |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
 | Feature/fix PR | never a version bump, `server.json` edit, `CHANGELOG.md` edit, or `[Unreleased]` rename — the daily `release-cut`-labeled PR (`.github/workflows/daily-cut.yml`) owns the cut, once a day, per `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (a version bump suppresses the CHANGELOG-bullet check, so a feature PR sneaking one in evades that guard — review catches it) |
-| Prompt rule edited in `app/initial_workspace_default/CLAUDE.md` (chat-sandbox-only bundled fallback) | mirror the same section in `config/claude_md_template.txt` (server-rendered — `WorkdirManager.run_init` overwrites the bundled file with this on the sandbox's common path, `is_sandbox=True`; `agnes init` on a laptop also renders this template via `GET /api/welcome`, but with `is_sandbox=False`, so a section whose wording differs by surface must branch on `is_sandbox` rather than stay literally identical — see the "Charts" section for the pattern) | BLOCKING | `tests/test_chat_answer_provenance_and_charts.py::test_the_say_where_it_came_from_section_does_not_drift` (surface-invariant sections) + `::test_the_charts_sandbox_wording_does_not_drift` + `::test_the_file_handover_wording_does_not_drift` (surface-dependent sections — pin the bundled file against the template's `is_sandbox=True` *render*, not its raw source) |
+| Prompt rule edited in `app/initial_workspace_default/CLAUDE.md` (chat-sandbox-only bundled fallback) | mirror the same section in `config/claude_md_template.txt` (server-rendered — `WorkdirManager.run_init` overwrites the bundled file with this on the sandbox's common path, `is_sandbox=True`; `agnes init` on a laptop also renders this template via `GET /api/welcome`, but with `is_sandbox=False`, so a section whose wording differs by surface must branch on `is_sandbox` rather than stay literally identical — see the "Charts" section for the pattern) | BLOCKING | `tests/test_chat_answer_provenance_and_charts.py::test_the_say_where_it_came_from_section_does_not_drift` (surface-invariant sections) + `::test_the_charts_sandbox_wording_does_not_drift` + `::test_the_file_handover_wording_does_not_drift` (surface-dependent sections — pin the bundled file against the template's `is_sandbox=True` *render*, not its raw source) + `tests/test_chat_general_question_rails.py` (the "General questions" and "Pictures and illustrations" sections, plus their condensed copy in `app/chat/agent_profile.py::GENERAL_QUESTION_RAILS` — a persona replaces the file, so a rule that lives only in the file never reaches a persona-backed agent) |
+| Dependency added to (or dropped from) the chat-sandbox image, `app/initial_workspace_default/docker-sandbox/Dockerfile` (apt or pip) | bump `LABEL agnes.chat-sandbox.contract` with a `vN:` note saying what a stale image loses, the same number in `docs/cloud-chat.md`'s "confirm the contract label reads `N`", and a case in that file's sandbox-image guards. The image is operator-built and a sandbox has no root and, under `chat.docker_egress_mode: none`, no egress — so nothing the image omits can be obtained at runtime, and a turn that needed it degrades silently rather than failing. `matplotlib` (v2), the office packages (v3, #1977), the `mcp` pin (v4) and `jq` (v5, #2691) are the same bug four times | BLOCKING | `tests/test_chat_answer_provenance_and_charts.py::test_the_contract_label_matches_what_the_docs_tell_operators_to_expect` (partial — pins the label and the docs number to each other, not either to the dependency) |
+| `/api/` route gains or loses a typed success response (`response_model=` / Pydantic return) | `make update-openapi-snapshot` + `python scripts/list_untyped_api_routes.py --write` (the ratchet only shrinks; a NEW untyped route needs a reason in the PR) | BLOCKING | `tests/test_openapi_snapshot.py` + `tests/test_api_response_typing_ratchet.py` |
+| Field added/changed in `app/brand_assets/brand.schema.json` | `scripts/brand_from_tokens.py` (`PAPER_TO_REGISTRY`) + regenerated `app/brand_assets/agnes-paper.json` + `app/branding.py` (`BRAND_TO_THEME_KEY`/`BRAND_TO_DS_EXTRA`) + `docs/branding.md` table | BLOCKING | `tests/test_brand_schema.py`, `tests/test_brand_from_tokens.py`, `tests/test_branding.py::test_default_brand_is_identity_over_paper_tokens` |
+| New or changed plain-hex `--ds-*` token in the `paper` block of `design-tokens.css` | regenerate `app/brand_assets/agnes-paper.json` (`python scripts/brand_from_tokens.py`) | BLOCKING | `tests/test_brand_from_tokens.py::test_committed_default_brand_is_fresh` |
+| New state-panel kind in `macros/_state.html`, new AG-UI event type in `app/api/agent_sse.py`, new `nav_style` option, or new `data-theme` palette | `config/schemas/ui-vocabulary.json` enum + the design spec that owns the vocabulary | BLOCKING | `tests/test_ui_vocabulary_contract.py` |
 
 ### Parity enforcement reality
 

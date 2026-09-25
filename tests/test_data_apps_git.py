@@ -16,11 +16,11 @@ import base64
 import hashlib
 import subprocess
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
-from src.data_apps.git_repos import fast_forward_live, init_app_repo, repo_path, resolve_ref
+from src.data_apps.git_repos import blob_size, fast_forward_live, init_app_repo, read_blob, repo_path, resolve_ref
 
 
 def _basic(username: str, password: str) -> str:
@@ -129,6 +129,85 @@ def test_ensure_and_delete_branch(tmp_path, monkeypatch):
         delete_branch("gg", "main")
 
 
+def _seed_commit(slug: str, tmp_path, files: dict[str, bytes]) -> None:
+    """Push one commit containing `files` (repo-relative path -> raw bytes)
+    onto `slug`'s `main` branch."""
+    repo_dir = tmp_path / "apps" / "git" / f"{slug}.git"
+    work = tmp_path / f"work-{slug}"
+    subprocess.run(["git", "clone", str(repo_dir), str(work)], check=True, capture_output=True)
+    for rel_path, content in files.items():
+        target = work / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    subprocess.run(["git", "-C", str(work), "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(work), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "c1"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["git", "-C", str(work), "push", "origin", "HEAD:main"], check=True, capture_output=True)
+
+
+class TestBlobSize:
+    """`blob_size` — the size-only probe `apply_tables_file` runs BEFORE
+    `read_blob`, so an oversized `agnes-config/tables.json` is reported as
+    `tables_file_too_large` instead of looking like a missing file (Devin
+    review on #2397: `read_blob` returns `None` for both)."""
+
+    def test_reports_the_declared_size(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_app_repo("bs1")
+        _seed_commit("bs1", tmp_path, {"agnes-config/tables.json": b"x" * 100})
+        assert blob_size("bs1", "main", "agnes-config/tables.json") == 100
+
+    def test_missing_path_is_none(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_app_repo("bs2")
+        _seed_commit("bs2", tmp_path, {"app.py": b"print(1)"})
+        assert blob_size("bs2", "main", "agnes-config/tables.json") is None
+
+    def test_bad_ref_is_none(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_app_repo("bs3")
+        assert blob_size("bs3", "main", "agnes-config/tables.json") is None
+
+
+class TestReadBlob:
+    """`read_blob` — the deploy-time `agnes-config/tables.json` reader
+    (`src.data_apps.tables_service.apply_tables_file`). Same defensive
+    posture as `read_tree`: every non-happy path returns `None`, never
+    raises."""
+
+    def test_happy_path(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_app_repo("rb1")
+        _seed_commit("rb1", tmp_path, {"agnes-config/tables.json": b'{"tables": {}}'})
+        content = read_blob("rb1", "main", "agnes-config/tables.json", max_bytes=1024)
+        assert content == '{"tables": {}}'
+
+    def test_missing_path_returns_none(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_app_repo("rb2")
+        _seed_commit("rb2", tmp_path, {"app.py": b"print('hi')"})
+        assert read_blob("rb2", "main", "agnes-config/tables.json", max_bytes=1024) is None
+
+    def test_oversize_blob_returns_none(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_app_repo("rb3")
+        _seed_commit("rb3", tmp_path, {"agnes-config/tables.json": b"x" * 100})
+        assert read_blob("rb3", "main", "agnes-config/tables.json", max_bytes=10) is None
+
+    def test_non_utf8_blob_returns_none(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_app_repo("rb4")
+        _seed_commit("rb4", tmp_path, {"agnes-config/tables.json": b"\xff\xfe\x00\x01"})
+        assert read_blob("rb4", "main", "agnes-config/tables.json", max_bytes=1024) is None
+
+    def test_missing_repo_returns_none(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        assert read_blob("does-not-exist", "main", "agnes-config/tables.json", max_bytes=1024) is None
+
+
 class TestSlugValidation:
     """`repo_path` must reject any slug that doesn't match `SLUG_RE`
     (`src.data_apps.spec`) before it ever touches the filesystem — a
@@ -166,11 +245,11 @@ def data_apps_git_env(e2e_env, monkeypatch, shared_app):
     from app.auth.jwt import create_access_token
     from src.data_apps.git_repos import init_app_repo
     from src.db import get_system_db
-    from src.repositories.users import UserRepository
     from src.repositories.access_tokens import AccessTokenRepository
-    from src.repositories.user_groups import UserGroupsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.data_apps import DataAppsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+    from src.repositories.users import UserRepository
 
     data_dir = e2e_env["data_dir"]
 
@@ -178,13 +257,13 @@ def data_apps_git_env(e2e_env, monkeypatch, shared_app):
     state = data_dir / "state"
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}}))
-    import app.instance_config as instance_config
+    from app import instance_config
 
     instance_config._instance_config = None
 
     conn = get_system_db()
     try:
-        t = datetime.now(timezone.utc)
+        t = datetime.now(UTC)
         users = UserRepository(conn)
         users.create(id="owner1", email="owner@test.local", name="Owner")
         users.create(id="other1", email="other@test.local", name="Other")
@@ -197,6 +276,18 @@ def data_apps_git_env(e2e_env, monkeypatch, shared_app):
 
         ugm = UserGroupMembersRepository(conn)
         ugm.add_member("admin1", admin_gid, source="system_seed")
+
+        # `owner1` owns the app AND holds the authoring capability — pushing
+        # needs both (TEAG-138). `other1` holds neither.
+        from src.repositories.resource_grants import ResourceGrantsRepository as _Grants
+
+        authors = ug.create(name="App authors", description="test")
+        ugm.add_member("owner1", authors["id"], source="system_seed")
+        _Grants(conn).create(
+            group_id=authors["id"],
+            resource_type="data_app_authoring",
+            resource_id="data_app_authoring",
+        )
 
         apps = DataAppsRepository(conn)
         apps.create(slug="sales", name="Sales App", owner_user_id="owner1")
@@ -283,6 +374,140 @@ class TestDataAppsGitHttp:
         assert r.status_code == 200
         assert "git-receive-pack" in r.headers["content-type"]
 
+    def test_an_already_issued_git_credential_stops_pushing_when_the_capability_goes(self, data_apps_git_env):
+        """The claim this PR actually makes, tested with the credential it is
+        about.
+
+        `mint_git_token` hands out a 24-hour `data-app-git:<slug>` token.
+        Before this change nothing could take it back inside that window — the
+        push gate was ownership, and ownership cannot be withdrawn. So the
+        property worth proving is not that some PAT is refused after a
+        withdrawal; it is that THIS credential, minted while the capability
+        was held and still well within its lifetime, stops working.
+        """
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+        from src.repositories.resource_grants import ResourceGrantsRepository
+
+        conn = get_system_db()
+        try:
+            row = DataAppsRepository(conn).get_by_slug("sales")
+        finally:
+            conn.close()
+
+        from app.api.data_apps import mint_git_token
+
+        _token_id, credential = mint_git_token(row)
+        c = data_apps_git_env["client"]
+        push = "/data-apps.git/sales/info/refs?service=git-receive-pack"
+        headers = {"Authorization": _basic("x", credential)}
+
+        assert c.get(push, headers=headers).status_code == 200
+
+        conn = get_system_db()
+        try:
+            assert ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+        finally:
+            conn.close()
+
+        # Same credential, unexpired, now refused.
+        assert c.get(push, headers=headers).status_code == 403
+
+        # ...while it still reads, because reading is not authoring.
+        fetch = "/data-apps.git/sales/info/refs?service=git-upload-pack"
+        assert c.get(fetch, headers=headers).status_code == 200
+
+    def test_push_denied_for_owner_without_the_authoring_capability(self, data_apps_git_env):
+        """Owning the app is not enough to push code into it.
+
+        The companion to the test above, with an ordinary PAT rather than a
+        minted git credential: the gate applies to both.
+        """
+        from src.db import get_system_db
+        from src.repositories.resource_grants import ResourceGrantsRepository
+
+        conn = get_system_db()
+        try:
+            assert ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+        finally:
+            conn.close()
+
+        c = data_apps_git_env["client"]
+        r = c.get(
+            "/data-apps.git/sales/info/refs?service=git-receive-pack",
+            headers={"Authorization": _basic("x", data_apps_git_env["owner_pat"])},
+        )
+        assert r.status_code == 403
+
+    def test_the_low_level_mint_still_serves_reads_after_withdrawal(self, data_apps_git_env):
+        """The broker mints this token for clone and fetch as well as push
+        (`app.api.broker.data_apps_git_broker`), so refusing it when the owner
+        may not author would take away brokered READS — which the direct
+        endpoint deliberately keeps open. The owner check belongs on the
+        write-credential wrapper, not here."""
+        from app.api.data_apps import mint_git_token
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+        from src.repositories.resource_grants import ResourceGrantsRepository
+
+        conn = get_system_db()
+        try:
+            assert ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+            row = DataAppsRepository(conn).get_by_slug("sales")
+        finally:
+            conn.close()
+
+        token_id, token = mint_git_token(row)
+        assert token_id and token
+
+        c = data_apps_git_env["client"]
+        r = c.get(
+            "/data-apps.git/sales/info/refs?service=git-upload-pack",
+            headers={"Authorization": _basic("x", token)},
+        )
+        assert r.status_code == 200, r.text
+
+    def test_the_write_credential_wrapper_refuses_when_the_owner_cannot_author(self, data_apps_git_env):
+        """Its counterpart: the wrapper the two authoring routes call does
+        refuse, so nobody is handed a push credential the git gate will reject."""
+        from fastapi import HTTPException
+
+        from app.api.data_apps import _mint_git_credential
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+        from src.repositories.resource_grants import ResourceGrantsRepository
+
+        conn = get_system_db()
+        try:
+            assert ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+            row = DataAppsRepository(conn).get_by_slug("sales")
+        finally:
+            conn.close()
+
+        with pytest.raises(HTTPException) as excinfo:
+            _mint_git_credential(row)
+        assert excinfo.value.status_code == 409
+        assert excinfo.value.detail == "owner_cannot_author"
+
+    def test_fetch_still_allowed_for_owner_without_the_authoring_capability(self, data_apps_git_env):
+        """Reading the source is not authoring — withdrawing the capability
+        must not take away the owner's clone."""
+        from src.db import get_system_db
+        from src.repositories.resource_grants import ResourceGrantsRepository
+
+        conn = get_system_db()
+        try:
+            ResourceGrantsRepository(conn).delete_by_resource("data_app_authoring", "data_app_authoring")
+        finally:
+            conn.close()
+
+        c = data_apps_git_env["client"]
+        r = c.get(
+            "/data-apps.git/sales/info/refs?service=git-upload-pack",
+            headers={"Authorization": _basic("x", data_apps_git_env["owner_pat"])},
+        )
+        assert r.status_code == 200
+
     def test_push_allowed_for_admin(self, data_apps_git_env):
         c = data_apps_git_env["client"]
         r = c.get(
@@ -338,9 +563,9 @@ class TestDataAppsGitHttp:
 
     def test_read_allowed_via_resource_grant(self, data_apps_git_env):
         from src.db import get_system_db
-        from src.repositories.user_groups import UserGroupsRepository
-        from src.repositories.user_group_members import UserGroupMembersRepository
         from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
 
         conn = get_system_db()
         try:
@@ -388,7 +613,7 @@ class TestDataAppsGitHttp:
         assert r.status_code == 404
 
     def test_disabled_flag_404s(self, data_apps_git_env):
-        import app.instance_config as instance_config
+        from app import instance_config
         from app.instance_config import get_data_apps_config
 
         # Flip the cached config off without touching disk.
@@ -434,8 +659,8 @@ class TestDataAppsGitScopedCredential:
         """A `data-app-git:sales` token must not authenticate against a
         differently-named repo, even one the same user owns."""
         from src.data_apps.git_repos import init_app_repo
-        from src.repositories.data_apps import DataAppsRepository
         from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
 
         conn = get_system_db()
         try:

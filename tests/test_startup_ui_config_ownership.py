@@ -163,8 +163,8 @@ class TestExistingVmDataSourceBackfill:
 def _templatefile_call_block() -> str:
     """The `templatefile("${path.module}/startup-script.sh.tpl", { ... })`
     vars-map argument, brace-matched — isolated from the `instance_brand_scalars`
-    local (which legitimately reads `var.home_route` / `inst.theme` /
-    `inst.experience` to build the seed blob)."""
+    local (which legitimately reads `var.home_route` / `inst.theme` to build
+    the seed blob)."""
     m = re.search(r'templatefile\("\$\{path\.module\}/startup-script\.sh\.tpl",\s*\{', MAIN_TF_TEXT)
     assert m, "templatefile(...) call for startup-script.sh.tpl not found"
     depth, i = 1, m.end()
@@ -200,12 +200,13 @@ class TestFirstBootSeedCarriesTheKnobs:
     only inside its `[ ! -f "$INSTANCE_YAML" ]` branch — are where the four
     knobs now live."""
 
-    def test_instance_brand_scalars_includes_theme_experience_home_route(self):
+    def test_instance_brand_scalars_includes_theme_and_home_route(self):
         m = re.search(r"instance_brand_scalars\s*=\s*\{.*?\n  \}\n", MAIN_TF_TEXT, re.DOTALL)
         assert m, "instance_brand_scalars local not found"
         block = m.group(0)
         assert re.search(r'theme\s*=\s*try\(inst\.theme,\s*""\)', block)
-        assert re.search(r'experience\s*=\s*try\(inst\.experience,\s*""\)', block)
+        # `experience` left the seed with the module field: the app ignores it.
+        assert not re.search(r"experience\s*=", block)
         assert re.search(r"home_route\s*=\s*var\.home_route", block)
 
     def test_instance_studio_map_local_exists(self):

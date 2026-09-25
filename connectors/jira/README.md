@@ -20,7 +20,7 @@ Real-time sync of Jira support tickets for AI-powered analysis.
 │                    (your-instance.example.com)                              │
 │                                                                             │
 │  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │  Flask Webapp (/webhooks/jira)                                      │   │
+│  │  FastAPI app  (/webhooks/jira)                                      │   │
 │  │                                                                     │   │
 │  │  1. Verify HMAC-SHA256 signature                                    │   │
 │  │  2. Log raw webhook event                                           │   │
@@ -46,7 +46,7 @@ Real-time sync of Jira support tickets for AI-powered analysis.
 │                                        │                                    │
 │                                        ▼                                    │
 │  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │  incremental_jira_transform.py (called automatically)               │   │
+│  │  incremental_transform.py (called automatically)                    │   │
 │  │                                                                     │   │
 │  │  • Load saved issue JSON                                            │   │
 │  │  • Extract fields, convert ADF to plain text                        │   │
@@ -68,7 +68,7 @@ Real-time sync of Jira support tickets for AI-powered analysis.
 │  └─────────────────────────────────────────────────────────────────────┘   │
 └─────────────────────────────────────────────────────────────────────────────┘
                                         │
-                                        │ rsync
+                                        │ agnes pull
                                         ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                         ANALYST MACHINE                                     │
@@ -127,13 +127,13 @@ one tombstoned the *whole* issue.
 
 ### 2. Webhook Receiver
 
-**File:** `connectors/jira/webhook.py`
+**File:** `app/api/jira_webhooks.py`
 
-Flask blueprint that handles incoming webhooks:
+FastAPI router (prefix `/webhooks`) that handles incoming webhooks:
 
 ```python
-@jira_bp.route("/jira", methods=["POST"])
-def receive_jira_webhook():
+@router.post("/jira")
+async def receive_jira_webhook(request: Request):
     # 1. Verify HMAC signature
     # 2. Parse JSON payload
     # 3. Log event to webhook_events/
@@ -145,8 +145,7 @@ def receive_jira_webhook():
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/webhooks/jira` | POST | Receive webhooks from Jira |
-| `/webhooks/jira/health` | GET | Health check, shows config status |
-| `/webhooks/jira/test` | POST | Manual issue fetch (debug mode only) |
+| `/webhooks/jira/health` | GET | Health check, shows config status (admin) |
 
 ### 3. Jira Service
 
@@ -210,7 +209,7 @@ transform_single_issue(
 3. Loads existing Parquet for that month (if any)
 4. Upserts issue data (removes old, adds new)
 5. Saves updated Parquet
-6. Copies to distribution directory for rsync
+6. Updates `extract.duckdb` so the next `agnes pull` sees the changed month
 
 **Benefits:**
 - Data available within seconds of Jira change
@@ -305,14 +304,16 @@ Two things this does **not** cover:
 
 ### 5. Data Distribution
 
-Analysts sync data via rsync (same as other data):
+Jira tables reach analysts the same way every other source does: the
+orchestrator ATTACHes `/data/extracts/jira/extract.duckdb`, the tables are
+registered in `table_registry` and granted through a data package, and
+`agnes pull` downloads the parquets whose MD5 changed (see `docs/DATA_SOURCES.md`
+→ Jira and `CLAUDE.md` → *Local sync & Claude Code hooks*):
 
 ```bash
-bash server/scripts/sync_data.sh
+agnes pull            # fetch changed months only
+agnes query "SELECT count(*) FROM issues"
 ```
-
-This syncs:
-- `server/parquet/jira/` - Parquet tables (issues, comments, attachments metadata, changelog, issuelinks, remote_links, organizations)
 
 For attachment files, see [Attachment Access](#attachment-access) section below.
 
@@ -327,13 +328,13 @@ T+400ms  Server: GET SLA fields via JSM service account (cloud API)
 T+500ms  Server: Save JSON (with SLA overlay) to raw/jira/issues/
 T+600ms  Server: Download attachments (parallel)
 T+800ms  Server: Incremental transform → update monthly Parquet
-T+900ms  Server: Copy to distribution directory
+T+900ms  Server: Enqueue `jira-refresh` (a worker runs rebuild_source("jira") after the 200)
 T+1000ms Server: Return 200 OK to Jira
 
 (analyst sync - any time)
-T+Xsec   Analyst: bash sync_data.sh
-T+Xsec   Analyst: rsync downloads only changed monthly file (~50KB)
-T+Xsec   Analyst: Query with DuckDB - sees latest data
+T+Xsec   Analyst: agnes pull (or the SessionStart hook's `agnes update`)
+T+Xsec   Analyst: only the changed monthly parquet is downloaded (~50KB)
+T+Xsec   Analyst: agnes query — sees latest data
 ```
 
 **Key improvement:** Incremental transform runs immediately after webhook processing, so data is available for sync within seconds of the Jira change.
@@ -364,7 +365,9 @@ JIRA_REFRESH_FIELDS=customfield_10328:first_response,customfield_10161:time_to_r
 JIRA_CLOUD_ID=
 ```
 
-### GitHub Secrets
+### Secrets
+
+All of these live in the server's `.env` (or the instance vault), never in the repo:
 
 | Secret | Description |
 |--------|-------------|
@@ -386,8 +389,8 @@ JIRA_CLOUD_ID=
 
 Set a calendar reminder to rotate the token before expiration. When rotating:
 1. Create new token in Atlassian
-2. Update `JIRA_API_TOKEN` in GitHub Secrets and server `.env`
-3. Restart webapp: `sudo systemctl restart webapp`
+2. Update `JIRA_API_TOKEN` in the server `.env`
+3. Restart the app: `docker compose restart app`
 4. Test: `curl https://your-instance.example.com/webhooks/jira/health`
 
 ## Directory Structure
@@ -429,7 +432,7 @@ Set a calendar reminder to rotate the token before expiration. When rotating:
 ```
 
 **Monthly Partitioning Benefits:**
-- Efficient rsync: only changed months are transferred
+- Efficient sync: `agnes pull` transfers only the months whose MD5 changed
 - Better performance: smaller files for ~15,000 total tickets
 - Incremental updates: new months don't rewrite old data
 

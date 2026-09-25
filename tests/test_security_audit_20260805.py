@@ -429,6 +429,22 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # (family regex, why this shape is not a SQL identifier). A hit is excused only
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
+    (
+        r'"\{html\.escape\([^)]*quote=True\)\}"',
+        "HTML attribute value escaped for the attribute context (artifacts page chrome), not a SQL identifier",
+    ),
+    (
+        r'src="\{frame_src\}"',
+        "artifacts review page: the iframe src is built from an html-escaped share id and an int version, not a SQL identifier",
+    ),
+    (
+        r'import mermaid from "\{',
+        "artifacts designkit: a JavaScript ES-module import specifier inside the generated starter page, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/tokens\.py:\d+:.*f\'"\{name\}"\'',
+        "artifacts tokens: a CSS font-family value quoted when it contains spaces (CSS grammar), not a SQL identifier",
+    ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (
         r"require_collection_access\(",
@@ -438,6 +454,14 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (r"(?i)etag", "HTTP entity tag: quotes are part of the ETag grammar (RFC 7232)"),
     (r'"\{\}"', "empty JSON object as a literal default / json.loads fallback"),
     (r'\.replace\("\{', "template placeholder substitution, not SQL"),
+    (
+        r'cd "\{path\}"',
+        "agnes onboard hand-off: the shell-quoted workspace path in the `cd … && claude` line, not a SQL identifier",
+    ),
+    (
+        r'First question to try: "\{_FIRST_QUESTION\}"',
+        "agnes onboard hand-off: the suggested first chat question printed in quotes, not a SQL identifier",
+    ),
     (
         r'"\{server_url\}"',
         "install-prompt click-time placeholder literal (compared/filtered as a string), not SQL",
@@ -468,6 +492,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "KQL (Graph Search) path filter — the quotes are KQL string-literal syntax around a URL, not a SQL identifier",
     ),
     (r"^app/web/setup_instructions\.py:", "copy-paste CLI instructions and their placeholder tokens"),
+    (
+        r"current_location = f\'in section \"\{current_heading\}\"\'",
+        "ingest image-loss disclosure text (src/ingest/convert.py's _disclose_image_placeholders) — a markdown section heading quoted for a human-readable message, never a SQL identifier",
+    ),
 ]
 
 

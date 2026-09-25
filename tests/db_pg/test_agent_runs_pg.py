@@ -1,0 +1,406 @@
+"""``agent_runs`` — the record of one agent execution, on Postgres.
+
+PG-side by necessity, not preference: ``agent_runs`` is a Postgres-only
+table (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"), so
+Postgres is the only backend any of this can run on. No DuckDB sibling to
+parametrize against, hence the PG-only shape of
+``tests/db_pg/test_semantic_feedback_pg.py`` rather than the cross-engine
+contract shape.
+
+What is pinned here is the behaviour the write path depends on, not the
+column list: the terminal-close guard (several worker paths funnel into one
+close and must not double-write), attention as a DERIVED predicate, and
+keyset paging that cannot drop a row when a run opens mid-scroll.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from src.repositories import agent_runs_pg
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+_T0 = datetime(2026, 9, 10, 2, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def repo(pg_engine):
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+    from src.repositories.agent_runs_pg import AgentRunsPgRepository
+
+    return AgentRunsPgRepository(pg_engine)
+
+
+def _open(repo, run_id="run_1", *, agent="ag_1", owner="u_owner", kind="schedule", started=None, **kw):
+    repo.open_run(
+        id=run_id,
+        agent_id=agent,
+        owner_user_id=owner,
+        trigger_kind=kind,
+        prompt="Review the installed skills.",
+        started_at=started or _T0,
+        **kw,
+    )
+    return run_id
+
+
+class TestOpeningARun:
+    def test_a_run_exists_from_dispatch_not_from_completion(self, repo):
+        # The whole point of opening at dispatch: a queued run is a VISIBLE
+        # run, not a gap that only becomes real once a worker finishes it.
+        _open(repo, "run_1", kind="schedule", trigger_ref="sch_nightly", job_id="job_1")
+        row = repo.get("run_1")
+        assert row is not None
+        assert row["status"] == "queued"
+        assert row["trigger_kind"] == "schedule"
+        assert row["trigger_ref"] == "sch_nightly"
+        assert row["job_id"] == "job_1"
+        assert row["started_at"] is not None
+        # Nothing terminal has happened yet.
+        assert row["finished_at"] is None
+        assert row["duration_ms"] is None
+        assert row["summary"] is None
+
+    def test_get_by_job_id_finds_the_run_the_worker_holds(self, repo):
+        # The worker knows a job id, never a run id — this lookup is what
+        # makes the close path possible at all.
+        _open(repo, "run_1", job_id="job_abc")
+        assert repo.get_by_job_id("job_abc")["id"] == "run_1"
+        assert repo.get_by_job_id("job_missing") is None
+
+    def test_get_by_job_id_returns_the_newest_when_a_job_id_repeats(self, repo):
+        # `job_id` carries no uniqueness constraint, so the lookup must be
+        # deterministic rather than whichever row the planner happens to hit.
+        _open(repo, "run_old", job_id="job_x", started=_T0)
+        _open(repo, "run_new", job_id="job_x", started=_T0 + timedelta(hours=1))
+        assert repo.get_by_job_id("job_x")["id"] == "run_new"
+
+    def test_attach_job_binds_a_job_opened_after_the_run(self, repo):
+        # The sync /responses path only learns a job id if its wait times out
+        # and degrades to background — the run was already open by then.
+        _open(repo, "run_1", kind="api")
+        assert repo.get("run_1")["job_id"] is None
+        repo.attach_job("run_1", "job_late")
+        assert repo.get("run_1")["job_id"] == "job_late"
+
+
+class TestClosingARun:
+    def test_close_records_the_outcome_and_derives_duration(self, repo):
+        _open(repo, "run_1", started=_T0)
+        closed = repo.close_run(
+            "run_1",
+            "succeeded",
+            summary="Reviewed 23 skills.",
+            session_id="sess_1",
+            outcome={"answer_chars": 812},
+            tokens_input=128_000,
+            tokens_output=3_400,
+            tokens_cache_read=96_000,
+            tokens_cache_creation=1_200,
+            cost_usd=0.41,
+            finished_at=_T0 + timedelta(seconds=252),
+        )
+        assert closed is True
+        row = repo.get("run_1")
+        assert row["status"] == "succeeded"
+        assert row["summary"] == "Reviewed 23 skills."
+        assert row["session_id"] == "sess_1"
+        assert row["outcome_json"] == {"answer_chars": 812}
+        assert row["tokens_cache_read"] == 96_000
+        # Money is NUMERIC in the column and must read back as a plain float,
+        # because every consumer is a JSON response body.
+        assert isinstance(row["cost_usd"], float)
+        assert row["cost_usd"] == pytest.approx(0.41)
+        # Derived in SQL from the row's own started_at — the caller does not
+        # reliably know when the run was opened.
+        assert row["duration_ms"] == 252_000
+
+    @pytest.mark.parametrize(
+        "outcome",
+        ["hello", "true", "123", "null", '{"a": 1}', "", 7, 3.5, True, False, 0, ["a", 1], {"n": None}],
+    )
+    def test_any_validated_json_value_reads_back_unchanged(self, repo, outcome):
+        """A schema-validated answer is ANY JSON value. The JSON column comes back
+        already decoded, so a string outcome must not be parsed a second time
+        (`"true"` -> True, `"hello"` -> None)."""
+        _open(repo, "run_1")
+        assert repo.close_run("run_1", "succeeded", outcome=outcome) is True
+        read = repo.get("run_1")["outcome_json"]
+        assert read == outcome
+        assert type(read) is type(outcome)
+
+    def test_an_outcome_the_column_cannot_store_does_not_keep_the_run_open(self, repo):
+        from app.chat.agent_run_close import close_run_with_outcome_fallback
+
+        _open(repo, "run_1")
+        # The premise: Postgres refuses a NUL inside a JSON string, and the failed
+        # UPDATE takes the terminal status down with it.
+        with pytest.raises(Exception):
+            repo.close_run("run_1", "succeeded", outcome="a\u0000b")
+        assert repo.get("run_1")["status"] == "queued"
+        # The fallback closes the run WITHOUT the outcome instead of stranding it.
+        assert close_run_with_outcome_fallback(repo.close_run, "run_1", "succeeded", outcome="a\u0000b", summary="done")
+        row = repo.get("run_1")
+        assert row["status"] == "succeeded"
+        assert row["summary"] == "done"
+        assert row["outcome_json"] is None
+
+    def test_a_second_close_cannot_overwrite_a_committed_outcome(self, repo):
+        # Four worker paths reach a terminal agent_response outcome, and a
+        # late shutdown notify can arrive after a result is already
+        # committed. The guard is what makes that harmless.
+        _open(repo, "run_1")
+        assert repo.close_run("run_1", "succeeded", summary="First and final.") is True
+        assert repo.close_run("run_1", "failed", summary="Late duplicate.", error_code="boom") is False
+        row = repo.get("run_1")
+        assert row["status"] == "succeeded"
+        assert row["summary"] == "First and final."
+        assert row["error_code"] is None
+
+    def test_close_by_job_id_is_the_workers_entry_point(self, repo):
+        _open(repo, "run_1", job_id="job_1", started=_T0)
+        assert repo.close_by_job_id("job_1", "failed", error_code="budget_exhausted") is True
+        row = repo.get("run_1")
+        assert row["status"] == "failed"
+        assert row["error_code"] == "budget_exhausted"
+
+    def test_close_by_job_id_is_a_no_op_for_an_unknown_job(self, repo):
+        # A job with no run row (anything enqueued before this table existed)
+        # must not raise into the worker's finalization path.
+        assert repo.close_by_job_id("job_never_seen", "succeeded") is False
+
+    def test_close_preserves_values_it_was_not_given(self, repo):
+        # COALESCE semantics: a close that knows the session but not the cost
+        # must not blank a cost an earlier write recorded.
+        _open(repo, "run_1")
+        repo.close_run("run_1", "running", session_id="sess_1", tokens_input=10)
+        # (`running` is non-terminal, so a real close still lands.)
+        repo.close_run("run_1", "succeeded", summary="Done.")
+        row = repo.get("run_1")
+        assert row["session_id"] == "sess_1"
+        assert row["tokens_input"] == 10
+        assert row["summary"] == "Done."
+
+    def test_mark_running_by_job_id_is_what_the_worker_can_reach(self, repo):
+        # A worker holds a job id, never a run id — without this the
+        # advertised `running` state could never occur for a scheduled or
+        # background run.
+        _open(repo, "run_1", job_id="job_1")
+        assert repo.mark_running_by_job_id("job_1") is True
+        assert repo.get("run_1")["status"] == "running"
+        # Idempotent, and silent about a job with no run.
+        assert repo.mark_running_by_job_id("job_1") is False
+        assert repo.mark_running_by_job_id("job_unknown") is False
+
+    def test_mark_running_only_advances_a_queued_run(self, repo):
+        _open(repo, "run_1")
+        assert repo.mark_running("run_1") is True
+        assert repo.get("run_1")["status"] == "running"
+        assert repo.mark_running("run_1") is False
+
+
+class TestAttention:
+    def test_a_question_and_a_failure_both_ask_for_the_owner(self, repo):
+        _open(repo, "run_ask")
+        _open(repo, "run_bad")
+        _open(repo, "run_ok")
+        repo.close_run("run_ask", "needs_input", attention_reason="Open revisions for all three?")
+        repo.close_run("run_bad", "failed", error_code="budget_exhausted")
+        repo.close_run("run_ok", "succeeded")
+
+        ids = {r["id"] for r in repo.list_attention_for_owner("u_owner")}
+        assert ids == {"run_ask", "run_bad"}
+        assert repo.count_attention_for_owner("u_owner") == 2
+
+    def test_acknowledging_clears_it_without_changing_the_outcome(self, repo):
+        from src.agent_runs import needs_attention
+
+        _open(repo, "run_ask")
+        repo.close_run("run_ask", "needs_input", attention_reason="Which two?")
+        assert needs_attention(repo.get("run_ask")) is True
+
+        assert repo.acknowledge("run_ask", "u_owner") is True
+        row = repo.get("run_ask")
+        # The run still failed/asked — acknowledging is about the human, not
+        # about rewriting what happened.
+        assert row["status"] == "needs_input"
+        assert row["attention_reason"] == "Which two?"
+        assert row["acknowledged_by"] == "u_owner"
+        assert needs_attention(row) is False
+        assert repo.count_attention_for_owner("u_owner") == 0
+        # Idempotent: a second acknowledge is not a second event.
+        assert repo.acknowledge("run_ask", "u_someone_else") is False
+        assert repo.get("run_ask")["acknowledged_by"] == "u_owner"
+
+    def test_attention_is_scoped_to_one_owner(self, repo):
+        _open(repo, "run_mine", owner="u_owner")
+        _open(repo, "run_theirs", owner="u_other")
+        repo.close_run("run_mine", "failed")
+        repo.close_run("run_theirs", "failed")
+        assert [r["id"] for r in repo.list_attention_for_owner("u_owner")] == ["run_mine"]
+        assert repo.count_attention_for_owner("u_other") == 1
+
+
+class TestListing:
+    def test_runs_come_back_newest_first_for_one_agent_only(self, repo):
+        for i in range(3):
+            _open(repo, f"run_{i}", agent="ag_1", started=_T0 + timedelta(hours=i))
+        _open(repo, "run_other", agent="ag_2")
+        assert [r["id"] for r in repo.list_for_agent("ag_1")] == ["run_2", "run_1", "run_0"]
+
+    def test_filters_narrow_by_status_and_trigger(self, repo):
+        _open(repo, "run_sched", kind="schedule")
+        _open(repo, "run_manual", kind="manual")
+        repo.close_run("run_sched", "failed")
+        repo.close_run("run_manual", "succeeded")
+        assert [r["id"] for r in repo.list_for_agent("ag_1", status="failed")] == ["run_sched"]
+        assert [r["id"] for r in repo.list_for_agent("ag_1", trigger_kind="manual")] == ["run_manual"]
+
+    def test_chat_turns_do_not_drown_out_what_ran_unattended(self, repo):
+        """#2594 made a chat turn a run, which is most of the rows on a busy
+        instance. The kind is what keeps "what did my agents do overnight" a
+        question this table can still answer."""
+        _open(repo, "run_chat", kind="chat", session_id="chat_abc")
+        _open(repo, "run_sched", kind="schedule")
+        assert [r["id"] for r in repo.list_for_agent("ag_1", trigger_kind="chat")] == ["run_chat"]
+        assert [r["id"] for r in repo.list_for_agent("ag_1", trigger_kind="schedule")] == ["run_sched"]
+        # The transcript stays reachable from the chat run.
+        assert repo.get("run_chat")["session_id"] == "chat_abc"
+
+    def test_keyset_paging_does_not_drop_a_row_when_a_run_opens_mid_scroll(self, repo):
+        # The reason this is keyset and not OFFSET: with OFFSET, a run opened
+        # between page 1 and page 2 shifts every later row down one and the
+        # row on the boundary is never served.
+        for i in range(4):
+            _open(repo, f"run_{i}", started=_T0 + timedelta(hours=i))
+        page1 = repo.list_for_agent("ag_1", limit=2)
+        assert [r["id"] for r in page1] == ["run_3", "run_2"]
+
+        _open(repo, "run_new", started=_T0 + timedelta(hours=9))  # arrives at the TOP
+
+        last = page1[-1]
+        page2 = repo.list_for_agent("ag_1", limit=2, before_started_at=last["started_at"], before_id=last["id"])
+        assert [r["id"] for r in page2] == ["run_1", "run_0"]
+
+    def test_a_page_can_be_asked_for_one_more_than_it_returns(self, repo):
+        # How the endpoint decides `has_more` without lying on the last page:
+        # it requests page_size + 1 and reports whether the extra row existed.
+        for i in range(3):
+            _open(repo, f"run_{i}", started=_T0 + timedelta(hours=i))
+        assert len(repo.list_for_agent("ag_1", limit=3)) == 3  # extra row absent -> last page
+        assert len(repo.list_for_agent("ag_1", limit=2 + 1)) == 3  # extra row present -> more to come
+
+    def test_the_largest_page_can_still_prove_there_is_more_behind_it(self, repo, monkeypatch):
+        # The sentinel above is only useful if it survives the clamp. Both
+        # bounds used to be MAX_LIMIT, so a caller on the largest page asked
+        # for MAX_LIMIT + 1 and got MAX_LIMIT back: `has_more` was then
+        # always false and run MAX_LIMIT + 1 unreachable, forever.
+        #
+        # The bounds are shrunk rather than inserting the real 201 rows: the
+        # clamp is what is under test, not the constant, and a 4-row page
+        # distinguishes `min(limit, MAX_LIMIT)` from `min(limit, MAX_FETCH)`
+        # exactly as well as a 200-row one — for a fortieth of the writes
+        # against a Postgres shared with every other test in the shard.
+        monkeypatch.setattr(agent_runs_pg, "MAX_LIMIT", 4)
+        monkeypatch.setattr(agent_runs_pg, "MAX_FETCH", 5)
+
+        for i in range(5):
+            _open(repo, f"run_{i:04d}", started=_T0 + timedelta(minutes=i))
+        assert len(repo.list_for_agent("ag_1", limit=5)) == 5
+
+    def test_a_caller_still_cannot_fetch_more_than_the_sentinel(self, repo, monkeypatch):
+        monkeypatch.setattr(agent_runs_pg, "MAX_LIMIT", 4)
+        monkeypatch.setattr(agent_runs_pg, "MAX_FETCH", 5)
+
+        for i in range(8):
+            _open(repo, f"run_{i:04d}", started=_T0 + timedelta(minutes=i))
+        assert len(repo.list_for_agent("ag_1", limit=10_000)) == 5
+
+    def test_limit_is_bounded_so_a_caller_cannot_ask_for_the_table(self, repo):
+        from src.repositories.agent_runs_pg import MAX_FETCH, MAX_LIMIT
+
+        for i in range(3):
+            _open(repo, f"run_{i}", started=_T0 + timedelta(minutes=i))
+        assert len(repo.list_for_agent("ag_1", limit=10**6)) == 3
+        assert len(repo.list_for_agent("ag_1", limit=0)) == 1  # clamped up to 1, never a 0-row page
+        assert MAX_LIMIT >= 1
+        # The fetch cap is one ABOVE the page cap on purpose: the endpoint
+        # proves `has_more` by asking for one row past the page it returns,
+        # and clamping both to the same number made that row unrequestable
+        # at the largest page — so the caller was told there was nothing
+        # more while runs sat unreachable behind it.
+        assert MAX_FETCH == MAX_LIMIT + 1
+
+    def test_the_largest_page_can_still_prove_there_is_more(self, repo):
+        from src.repositories.agent_runs_pg import MAX_LIMIT
+
+        for i in range(4):
+            _open(repo, f"run_{i}", started=_T0 + timedelta(minutes=i))
+        # Standing in for `limit=MAX_LIMIT` without opening 201 rows: what
+        # matters is that a request for page_size + 1 is not clamped back
+        # down to page_size.
+        assert len(repo.list_for_agent("ag_1", limit=MAX_LIMIT + 1)) == 4
+
+    def test_deleting_an_agent_takes_its_runs(self, repo):
+        _open(repo, "run_1", agent="ag_1")
+        _open(repo, "run_2", agent="ag_1")
+        _open(repo, "run_keep", agent="ag_2")
+        assert repo.delete_for_agent("ag_1") == 2
+        assert repo.get("run_1") is None
+        assert repo.get("run_keep") is not None
+
+
+class TestMergingAnOutcome:
+    """``merge_outcome`` — the external-outcome endpoint's write
+    (autonomous-coding-agents design §G). It adds keys to ``outcome_json``;
+    it never replaces what the run itself recorded."""
+
+    def test_merge_keeps_the_runs_own_outcome(self, repo):
+        _open(repo, "run_1")
+        repo.close_run("run_1", "succeeded", outcome={"pr": 12})
+        assert repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}}) is True
+        assert repo.get("run_1")["outcome_json"] == {"pr": 12, "external_outcome": {"kind": "pr_merged"}}
+
+    def test_a_later_merge_replaces_the_same_key(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "reverted"}})
+        assert repo.get("run_1")["outcome_json"] == {"external_outcome": {"kind": "reverted"}}
+
+    def test_a_non_object_outcome_is_kept_under_value(self, repo):
+        _open(repo, "run_1")
+        repo.close_run("run_1", "succeeded", outcome=["a", "b"])  # type: ignore[arg-type]
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "custom"}})
+        assert repo.get("run_1")["outcome_json"] == {"value": ["a", "b"], "external_outcome": {"kind": "custom"}}
+
+    def test_an_outcome_reported_before_the_close_survives_it(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        assert repo.close_run("run_1", "succeeded", outcome={"pr": 42}) is True
+        assert repo.get("run_1")["outcome_json"] == {"pr": 42, "external_outcome": {"kind": "pr_merged"}}
+
+    def test_an_early_outcome_survives_a_non_object_close(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        repo.close_run("run_1", "succeeded", outcome=["a"])  # type: ignore[arg-type]
+        assert repo.get("run_1")["outcome_json"] == {"value": ["a"], "external_outcome": {"kind": "pr_merged"}}
+
+    def test_a_close_without_an_outcome_keeps_the_early_one(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        repo.close_run("run_1", "failed", error_code="x")
+        assert repo.get("run_1")["outcome_json"] == {"external_outcome": {"kind": "pr_merged"}}
+
+    def test_an_unknown_run_is_a_no_op(self, repo):
+        assert repo.merge_outcome("run_nope", {"external_outcome": {}}) is False

@@ -227,6 +227,28 @@ class AgentsRepository:
         rows = self.conn.execute(sql, params).fetchall()
         return self._rows_to_dicts(rows)
 
+    def list_for_admin(self) -> List[Dict[str, Any]]:
+        """Every live agent on the instance, across owners — the admin inventory
+        behind ``/admin/agents``.
+
+        Two exclusions, both borrowed from the per-owner list rather than
+        invented here: soft-deleted rows, and ``status='scratch'`` preview
+        identities (see :meth:`list_for_user` — machinery nobody made, which an
+        admin can explain even less than its owner). ``list`` keeps scratch rows
+        because the grant projection that reads it must resolve an existing
+        grant on one; the inventory has no such duty.
+
+        Ordered by owner so a person's agents sit together — the page exists to
+        answer "what did this person leave behind" before anything else.
+        """
+        rows = self.conn.execute(
+            """SELECT * FROM agents
+            WHERE deleted_at IS NULL
+              AND (status IS NULL OR status <> 'scratch')
+            ORDER BY owner_user_id, is_default DESC, name"""
+        ).fetchall()
+        return self._rows_to_dicts(rows)
+
     def update(self, agent_id: str, **fields: Any) -> None:
         bad = set(fields) - _UPDATABLE
         if bad:

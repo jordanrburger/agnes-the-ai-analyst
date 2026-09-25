@@ -41,6 +41,41 @@ def test_agnesquery_uses_env_token():
     assert "/api/query" in src
 
 
+def test_agnesquery_exports_table_write_back_helpers():
+    """`declareTable`/`appendRows` are the ONLY sanctioned write path a hosted
+    app has back into Agnes (app-owned tables) — both must exist, use the
+    app's own slug from `AGNES_APP_SLUG`, and hit the documented REST routes
+    via the existing `agnesFetch` helper (never a bespoke fetch call)."""
+    src = (ROOT / "server" / "agnesQuery.ts").read_text()
+
+    assert "export async function declareTable(" in src
+    assert "export async function appendRows(" in src
+    assert "process.env.AGNES_APP_SLUG" in src
+    assert "AGNES_APP_SLUG" in src.split("export async function declareTable(", 1)[1]
+    assert "AGNES_APP_SLUG" in src.split("export async function appendRows(", 1)[1]
+    # Safe retries: the helper forwards a client idempotency key as the API's body field.
+    assert "idempotencyKey" in src and "body.idempotency_key = opts.idempotencyKey" in src
+    assert "/tables/${" in src
+    assert "/rows" in src
+    assert "viewer_assertion" in src
+    # Viewer data-identity mode (#2383): a write must carry the viewer token
+    # or `authHeaders` refuses it, so the helpers accept `viewerToken` and the
+    # request-derived convenience wraps both headers for the submit handler.
+    assert "export async function appendRowsFromRequest(" in src
+    assert "viewerTokenFrom(req)" in src
+    assert 'import { viewerTokenFrom } from "./agnesViewer.js"' in src
+    # Declaring a table is app-level schema management → always the owner
+    # token, also in viewer mode (the 4th `agnesFetch` arg is `asOwner`).
+    assert (
+        "undefined,\n    true,\n  );" in src.split("export async function declareTable(", 1)[1].split("export ", 1)[0]
+    )
+    # Both new exports route through `agnesFetch`, never a bare `fetch(`.
+    declare_body = src.split("export async function declareTable(", 1)[1].split("\n\n", 1)[0]
+    append_body = src.split("export async function appendRows(", 1)[1].split("\n\n", 1)[0]
+    assert "agnesFetch(" in declare_body
+    assert "agnesFetch(" in append_body
+
+
 def test_no_keboola_design_dependency():
     pkg = (ROOT / "package.json").read_text()
     assert "@keboola/design" not in pkg

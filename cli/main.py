@@ -24,51 +24,55 @@ if sys.platform == "win32":
     except (AttributeError, OSError):
         pass
 
+from cli.commands.admin import admin_app
+from cli.commands.agent import agent_app
+from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
+from cli.commands.catalog import catalog_app
 from cli.commands.chat import chat_app
+from cli.commands.collections import collections_app
+from cli.commands.config import config_app
+from cli.commands.connectors import connectors_app
+from cli.commands.data_apps import data_apps_app
+from cli.commands.describe import describe
+from cli.commands.design_system import design_system_app
+from cli.commands.diagnose import diagnose_app
+from cli.commands.disk_info import disk_info_app
+from cli.commands.docs import docs_app
+from cli.commands.doctor import doctor_app
+from cli.commands.explore import explore_app
+from cli.commands.facts import facts_app
+from cli.commands.global_scope import global_app
+from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
+from cli.commands.issue import issue_app
+from cli.commands.library import library_app
 from cli.commands.mark_private import mark_private_app
+from cli.commands.marketplace import marketplace_app
+from cli.commands.mcp import mcp_app
+from cli.commands.my_stack import my_stack_app
 from cli.commands.onboard import onboard_app
 from cli.commands.onboarded import onboarded_app
 from cli.commands.pull import pull_app
 from cli.commands.push import push_app
-from cli.commands.refresh_marketplace import refresh_marketplace_app
-from cli.commands.statusline import statusline_app
-from cli.commands.update_workspace import update_workspace_app
-from cli.commands.update import update_app
 from cli.commands.query import query_command
-from cli.commands.status import status_app
-from cli.commands.admin import admin_app
-from cli.commands.diagnose import diagnose_app
-from cli.commands.doctor import doctor_app
-from cli.commands.skills import skills_app
-from cli.commands.self_upgrade import self_upgrade_app
-from cli.commands.setup import setup_app
-from cli.commands.server import server_app
-from cli.commands.explore import explore_app
-from cli.commands.catalog import catalog_app
-from cli.commands.global_scope import global_app
-from cli.commands.glossary import glossary_app
-from cli.commands.semantic_model import semantic_model_app
-from cli.commands.schema import schema_app
-from cli.commands.describe import describe
+from cli.commands.refresh_marketplace import refresh_marketplace_app
 from cli.commands.sample import sample
-from cli.commands.snapshot import snapshot_app
-from cli.commands.disk_info import disk_info_app
-from cli.commands.store import store_app
-from cli.commands.my_stack import my_stack_app
-from cli.commands.marketplace import marketplace_app
-from cli.commands.stack import stack_app
-from cli.commands.mcp import mcp_app
-from cli.commands.docs import docs_app
-from cli.commands.collections import collections_app
-from cli.commands.facts import facts_app
-from cli.commands.config import config_app
-from cli.commands.connectors import connectors_app
-from cli.commands.data_apps import data_apps_app
+from cli.commands.schema import schema_app
 from cli.commands.search import search_app
-from cli.commands.agent import agent_app
+from cli.commands.self_upgrade import self_upgrade_app
+from cli.commands.semantic_model import semantic_model_app
+from cli.commands.setup import setup_app
+from cli.commands.skills import skills_app
+from cli.commands.snapshot import snapshot_app
+from cli.commands.stack import stack_app
+from cli.commands.status import status_app
+from cli.commands.statusline import statusline_app
+from cli.commands.store import store_app
+from cli.commands.update import update_app
+from cli.commands.update_workspace import update_workspace_app
+from cli.commands.watch import watch_command
 
 
 def _cli_version() -> str:
@@ -303,6 +307,13 @@ def _maybe_warn_token_expiry() -> None:
 # Register subcommands
 app.add_typer(attachment_app, name="attachment")
 app.add_typer(auth_app, name="auth")
+# `agnes whoami` is the SAME callback as `agnes auth whoami` — one
+# implementation, two names, exactly like self-upgrade / self-update above
+# (spec §5.5: the desktop's bootstrap identity read is top-level, not nested
+# under `auth`).
+from cli.commands.auth import whoami as _whoami
+
+app.command("whoami")(_whoami)
 app.add_typer(chat_app, name="chat")
 app.add_typer(init_app, name="init")
 app.add_typer(onboard_app, name="onboard")
@@ -328,7 +339,6 @@ app.add_typer(self_upgrade_app, name="self-upgrade")
 # same implementation — idempotent, no divergence.
 app.add_typer(self_upgrade_app, name="self-update", hidden=True)
 app.add_typer(setup_app, name="setup")
-app.add_typer(server_app, name="server")
 app.add_typer(explore_app, name="explore")
 app.add_typer(catalog_app, name="catalog")
 app.add_typer(glossary_app, name="glossary")
@@ -339,12 +349,16 @@ app.command("describe")(describe)
 # CLAUDE.md and the agent-rails protocol have referenced `sample` for a
 # while; AI analysts following docs literally now Just Work. Issue #254.
 app.command("sample")(sample)
+# `agnes watch` — poll for sync completion (issue #2535, polling re-scope
+# of #412). Bare top-level command, same shape as `query`/`describe`/`sample`.
+app.command("watch")(watch_command)
 app.add_typer(snapshot_app, name="snapshot")
 app.add_typer(disk_info_app, name="disk-info")
 app.add_typer(store_app, name="store")
 app.add_typer(my_stack_app, name="my-stack")
 app.add_typer(marketplace_app, name="marketplace")
 app.add_typer(stack_app, name="stack")
+app.add_typer(library_app, name="library")
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands
 # (docs/api-reference.md), and the server itself prints `agnes mcp my-secret
 # set <source-id>` as the remedy for a missing credential — hiding the group
@@ -357,19 +371,18 @@ app.add_typer(mcp_app, name="mcp")
 app.add_typer(docs_app, name="docs")
 app.add_typer(collections_app, name="collections")
 app.add_typer(facts_app, name="facts")
+app.add_typer(issue_app, name="issue")
+# `tools`, not `connectors`: "Connector" = data source (Keboola/BigQuery/…)
+# throughout the docs, while these are optional MCP *tools* (Asana,
+# Atlassian, …), a different concept.
 app.add_typer(connectors_app, name="tools")
-# Deprecated aliases: `agnes connectors` was the original name, but it
-# collides with "Connector" = data source (Keboola/BigQuery/…) used
-# throughout the docs — these are optional MCP *tools* (Asana, Atlassian,
-# …), a different concept. `tools` is now canonical; `connectors`/
-# `connector` keep resolving to the SAME Typer so no script breaks.
-app.add_typer(connectors_app, name="connectors", help="(deprecated alias of `tools`)")
-app.add_typer(connectors_app, name="connector", hidden=True)
 app.add_typer(data_apps_app, name="app")
 app.add_typer(search_app, name="search")
 app.add_typer(config_app, name="config")
 app.add_typer(agent_app, name="agent")
 app.add_typer(global_app, name="global")
+app.add_typer(artifact_app, name="artifact")
+app.add_typer(design_system_app, name="design-system")
 
 
 def main() -> None:
@@ -386,10 +399,42 @@ def main() -> None:
     traceback to the analyst's terminal. Now: one clean line + a hint,
     return code 1.
     """
+    from cli.auth_errors import AuthError, emit
     from cli.client import AgnesTransportError, RedirectHardStop, _log_traceback
 
     try:
         app()
+    except AuthError as exc:
+        # A command that does not (yet) special-case `isinstance(exc,
+        # AuthError)` — anything outside `agnes auth`/`library`/`chat` — still
+        # gets the shared typed rendering here rather than falling through to
+        # the generic "internal CLI error" net below (task-9 review C-1): the
+        # same message/exit code `emit` gives every migrated command.
+        #
+        # `emit()` always ends in `raise typer.Exit(...)` — the SAME contract
+        # every migrated command relies on Click's own standalone-mode
+        # invocation to convert into a clean process exit. This wrapper does
+        # NOT run under that machinery (it calls `app()` directly inside its
+        # own `try`), so a `typer.Exit` raised from INSIDE this `except`
+        # block is not caught by the `except typer.Exit: raise` clause below
+        # (that clause guards the `app()` call, not this one) and would
+        # otherwise propagate out of `main()` as an uncaught exception —
+        # printing the typed message and then a traceback, exactly the
+        # "Pythonist's traceback" this wrapper's whole docstring promises
+        # never to show (task-9 re-review New-1). Catch it here and finish
+        # the process the same way every sibling handler in this function
+        # does: `sys.exit(...)`.
+        #
+        # `--json` context: this wrapper has none from Click (it intercepts
+        # BEFORE any subcommand's own `as_json` option is parsed), so it
+        # reads the raw argv the process was invoked with — every `--json`
+        # flag in this codebase is a bare boolean switch (never `--json=x`),
+        # so a plain membership check is exact, not a heuristic.
+        as_json = "--json" in sys.argv[1:]
+        try:
+            emit(exc, as_json=as_json)
+        except typer.Exit as exit_exc:
+            sys.exit(exit_exc.exit_code)
     except RedirectHardStop as exc:
         # A redirect the CLI will not follow. It used to print here-and-now
         # from inside the response hook and call `sys.exit(2)`; rendering it

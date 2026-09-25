@@ -100,6 +100,112 @@ def _resolve_row_secret(connection: Dict[str, Any], env_name: str) -> str:
     return _resolve_secret(env_name)
 
 
+def _resolve_row_passphrase(connection: Dict[str, Any], env_name: str) -> str:
+    """The key-pair passphrase for ONE connection: its own ``passphrase``
+    vault slot first, then the named-secret fallback.
+
+    The slot (vault key ``"{connection_id}:passphrase"``, written by
+    ``PUT .../secret`` with ``kind="passphrase"`` — the same synthetic-key
+    trick ``kind="master"`` uses) is what makes the passphrase per-connection.
+    Before it existed the only store was the instance-global
+    ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` datasource secret, so a second
+    key-pair connection with a differently-encrypted private key overwrote
+    the first one's passphrase and broke its next attach with a PEM error
+    (#2438) — while the private key itself was already per-connection in the
+    row's own ``storage`` slot.
+
+    The slot has THREE states and this reads all three (see
+    ``app.api.admin_source_connections.passphrase_secret_key``): absent falls
+    back, non-empty wins, and **present-but-empty means "this key is not
+    encrypted" and also does not fall back**. That last one is why the check
+    below is ``is not None`` rather than truthiness: an admin who rotates to
+    an unencrypted key needs a way to say so, and on an instance that still
+    has the legacy global passphrase set, treating that as absence would hand
+    the stale global value to the new key and fail to load it (Devin Review
+    on #2438's PR).
+
+    The fallback is not deprecated and is not a migration step: a row saved
+    before the slot existed keeps resolving from the named secret, and an
+    instance that sets the passphrase through the ENVIRONMENT (never through
+    Agnes) keeps working unchanged. It is only ever reached when this
+    connection has no slot at all, so a slot can never be silently shadowed
+    by the shared name.
+
+    Unlike :func:`_resolve_row_secret` this does NOT fall back to the row's
+    ``storage`` slot — that one holds the private key, and handing it back as
+    the passphrase would feed a PEM to the decrypt step.
+    """
+    try:
+        from app.secrets_vault import passphrase_secret_key
+        from src.repositories import connection_secrets_repo
+
+        repo = connection_secrets_repo()
+        slot_key = passphrase_secret_key(connection["id"])
+        # `has()` and `get()`, not `get()` alone. `get()` funnels through
+        # `decrypt_optional`, which returns None for an UNREADABLE ciphertext
+        # (a rotated AGNES_VAULT_KEY, or a value written under the ephemeral
+        # fallback before a restart) exactly as it does for a missing row —
+        # so `get() is None` conflates "this connection has no passphrase"
+        # with "it has one and we cannot read it". Only the first may enable
+        # the shared fallback; the second is the failure this function exists
+        # to refuse (Copilot on #2438's PR, sharpening the earlier round's
+        # fix, which closed the raises-an-exception path and left this one).
+        slot_present = repo.has(slot_key)
+        slot_value = repo.get(slot_key) if slot_present else None
+        if slot_present and slot_value is None:
+            logger.warning(
+                "snowflake: connection %s HAS a key-pair passphrase slot but its ciphertext "
+                "could not be decrypted (rotated AGNES_VAULT_KEY, or written under the "
+                "ephemeral fallback?); NOT falling back to %s, which may hold another key's "
+                "passphrase. An encrypted key will now fail to decrypt",
+                connection.get("id"),
+                env_name or SF_PRIVATE_KEY_PASSPHRASE_ENV,
+            )
+            return ""
+    except Exception:
+        # A failed read is NOT a confirmed absence, and only a confirmed
+        # absence may enable the shared fallback (Devin Review on #2438's
+        # PR). Mapping both to None meant a transient vault/DB error on a
+        # connection that has its own passphrase handed the key the
+        # INSTANCE-WIDE one instead — a credential that plausibly belongs to
+        # a different key. Both outcomes fail the decrypt, but only this one
+        # fails it while saying nothing, so the warning is the point: it
+        # names the connection whose slot could not be read.
+        # This returns the same value as a confirmed "key is not encrypted",
+        # so downstream cannot tell the two apart and only this log names the
+        # difference (Devin Review, later round). That is a deliberate choice
+        # between three imperfect options, and the least bad one:
+        #
+        # * fall back to the shared secret — the bug above, silently uses a
+        #   credential that may belong to a different key;
+        # * return "" — an ENCRYPTED key then fails its decrypt loudly (a PEM
+        #   error naming this connection, alongside this warning), and an
+        #   UNENCRYPTED key is unaffected because "" is the right answer for
+        #   it;
+        # * resolve the whole row to None — fails a connection whose key is
+        #   not encrypted at all, i.e. breaks the case option 2 gets right,
+        #   and cannot be narrowed to encrypted keys because knowing which is
+        #   which requires the passphrase we just failed to read.
+        #
+        # So the observable outcome is: encrypted key → loud failure, not a
+        # wrong credential; unencrypted key → correct behavior. Neither
+        # silently authenticates as something else, which is the property
+        # that matters here.
+        logger.warning(
+            "snowflake: could not read the key-pair passphrase slot for connection %s; "
+            "NOT falling back to %s, because a failed read does not prove this connection "
+            "has no passphrase of its own. An encrypted key will now fail to decrypt "
+            "(rather than be handed a credential that may belong to another key)",
+            connection.get("id"),
+            env_name or SF_PRIVATE_KEY_PASSPHRASE_ENV,
+            exc_info=True,
+        )
+        return ""
+    if slot_value is not None:
+        return slot_value
+    return _resolve_secret(env_name)
+
+
 def _resolve_from_connection_row(connection: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Settings from a ``source_connections`` row (``source_type='snowflake'``).
 
@@ -127,7 +233,7 @@ def _resolve_from_connection_row(connection: Dict[str, Any]) -> Optional[Dict[st
             str(config.get("private_key_passphrase_env") or "").strip() or SF_PRIVATE_KEY_PASSPHRASE_ENV
         )
         private_key = _resolve_row_secret(connection, private_key_env)
-        private_key_passphrase = _resolve_secret(private_key_passphrase_env)
+        private_key_passphrase = _resolve_row_passphrase(connection, private_key_passphrase_env)
         if not (account and user and private_key and database and warehouse):
             return None
         return {
@@ -237,22 +343,88 @@ def resolve_snowflake_settings(connection: Optional[Dict[str, Any]] = None) -> O
     return _resolve_from_instance_config()
 
 
+def resolve_snowflake_token_for_token_env(token_env: str) -> str:
+    """The Snowflake credential named by a ``_remote_attach`` row's
+    ``token_env``, including the one stored in a CONNECTION's own vault slot.
+
+    ``src.orchestrator_security.resolve_remote_attach_token`` — the generic
+    resolver the replay path reaches for first — reads only the process
+    environment and the instance-wide named-secret vault. Neither holds a
+    credential the wizard saved: that lands in the connection's own slot,
+    keyed by connection id. So a wizard-created Snowflake connection resolved
+    to no token at all and the replay path's ``token_env … not resolvable,
+    skipping`` guard dropped the ATTACH — remote Snowflake rows returned
+    nothing, for password and key-pair alike (Devin Review on #2438's PR).
+
+    This is the same row-first resolution
+    :func:`resolve_snowflake_settings` performs, expressed for a caller that
+    has only the NAME to go on. Connector-side on purpose: the generic
+    resolver sits in a security module that must not learn per-connector
+    storage layouts, and the token_env allowlist has already been enforced by
+    the time either call site gets here.
+
+    Returns ``""`` (never None) to match the generic resolver's contract, so
+    the guard's ``if token_env and not token`` reads identically for both.
+
+    SCOPE — this and :func:`resolve_snowflake_passphrase_for_token` resolve
+    the instance's DEFAULT Snowflake connection, not "the connection this
+    ATTACH belongs to". A ``_remote_attach`` row carries ``alias``,
+    ``extension``, ``url`` and ``token_env`` and no connection id, so by the
+    time the replay path asks, the row it came from is not recoverable
+    (Devin Review on #2438's PR). That is exact today — the wizard creates
+    one Snowflake connection per instance and says so — but it is a real
+    constraint on multi-connection-per-type: a second Snowflake connection
+    with ``query_mode='remote'`` rows would have both aliases resolving the
+    default row's credential. Fixing it means putting the connection id ON
+    the ``_remote_attach`` row (an extract-contract change, every connector's
+    ``extract_init``) so the replay can resolve per row; the credential
+    plumbing here is then a one-line change from
+    ``resolve_snowflake_settings()`` to
+    ``resolve_snowflake_settings(connection)``. Design context:
+    ``docs/superpowers/plans/2026-08-26-derived-connection-model.md``.
+    """
+    if not token_env:
+        return ""
+    settings = resolve_snowflake_settings()
+    if not settings:
+        return ""
+    if settings.get("auth_type") == "key_pair":
+        if token_env == settings.get("private_key_env", SF_PRIVATE_KEY_ENV):
+            return settings.get("private_key") or ""
+        return ""
+    if token_env == settings.get("token_env", SF_TOKEN_ENV):
+        return settings.get("password") or ""
+    return ""
+
+
 def resolve_snowflake_passphrase_for_token(token_env: str) -> Optional[str]:
     """Return the passphrase that unlocks the private key named by ``token_env``.
 
-    Honors operator-configured ``private_key_env`` / ``private_key_passphrase_env``
-    (row-first, same as :func:`resolve_snowflake_settings`). Falls back to the
-    default ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` env/vault lookup when the
-    settings cannot be resolved or the token env does not match the
-    configured private key env.
+    The remote-ATTACH replay path (``src/orchestrator.py``'s ``rebuild`` and
+    ``src/db.py``'s re-attach) has only a ``_remote_attach`` row's
+    ``token_env`` to go on, so it asks by NAME rather than threading a
+    connection through. Row-first all the same: it resolves the settings and
+    takes the passphrase THOSE resolved.
+
+    Taking it from the resolved settings is the whole point (#2438, Devin
+    Review + Copilot on the PR). It used to re-resolve
+    ``_resolve_secret(private_key_passphrase_env)`` here, which reads only the
+    instance-global named secret — so a connection whose passphrase lives in
+    its own ``kind="passphrase"`` vault slot got ``None`` on every re-attach
+    and its encrypted key failed to decrypt, exactly the breakage the slot
+    exists to fix, just on the ATTACH path instead of the direct one.
+    :func:`_resolve_row_passphrase` already applies the slot-then-named-secret
+    precedence, so there is nothing left to look up a second time.
     """
     if not token_env:
         return None
     settings = resolve_snowflake_settings()
     if settings and settings.get("auth_type") == "key_pair":
         if token_env == settings.get("private_key_env", SF_PRIVATE_KEY_ENV):
-            passphrase_env = settings.get("private_key_passphrase_env", SF_PRIVATE_KEY_PASSPHRASE_ENV)
-            return _resolve_secret(passphrase_env) or None
+            return settings.get("private_key_passphrase") or None
     if token_env == SF_PRIVATE_KEY_ENV:
+        # No key_pair settings resolved at all (an un-migrated instance whose
+        # yaml path returned nothing), so there is no row and no slot to read
+        # — the named secret is the only store left.
         return _resolve_secret(SF_PRIVATE_KEY_PASSPHRASE_ENV) or None
     return None

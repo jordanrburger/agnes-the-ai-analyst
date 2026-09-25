@@ -13,7 +13,18 @@ import os
 import sys
 from pathlib import Path
 
-from app.chat.runner import UNATTENDED, QuestionGate, _question_outcome
+import pytest
+
+from app.chat.runner import (
+    MAX_CONSECUTIVE_HUMAN_TIMEOUTS,
+    QUESTION_DISMISSED_MESSAGE,
+    TURN_STOPPED_NO_ANSWER,
+    UNATTENDED,
+    QuestionGate,
+    TurnStopSignal,
+    _question_outcome,
+    question_timeout_message,
+)
 
 _PROJECT_ROOT = str(Path(__file__).parent.parent)
 
@@ -56,6 +67,49 @@ def test_answered_roundtrip():
     asyncio.run(_run())
 
 
+def test_an_answer_that_lands_while_the_request_is_being_emitted_is_not_dropped():
+    """Devin review round 3, the QuestionGate twin: the future must exist
+    before the request frame is published, or an immediate answer is dropped
+    by `resolve()` and the question parks until its own timeout."""
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = QuestionGate(lambda f: None, timeout_seconds=5)
+        answered: list[bool] = []
+
+        def _emit_and_answer_at_once(frame: dict) -> None:
+            emitted.append(frame)
+            if frame["type"] == "question_request":
+                answered.append(gate.resolve(frame["request_id"], {"Which color?": "Red"}))
+
+        gate._emit = _emit_and_answer_at_once
+        outcome, answers = await gate.ask(_tool_input())
+
+        assert answered == [True], "the gate did not know its own request id when the answer arrived"
+        assert (outcome, answers) == ("answered", {"Which color?": "Red"})
+        assert gate.awaiting_answer() is False
+
+    asyncio.run(_run())
+
+
+def test_a_question_whose_emit_fails_leaves_nothing_pending():
+    """Registering before emitting must not leak a future nobody can resolve —
+    `awaiting_answer()` pins the turn watchdog open while it is there."""
+
+    async def _run():
+        gate = QuestionGate(lambda f: None, timeout_seconds=5)
+
+        def _broken_emit(frame: dict) -> None:
+            raise RuntimeError("stdout is gone")
+
+        gate._emit = _broken_emit
+        with pytest.raises(RuntimeError):
+            await gate.ask(_tool_input())
+        assert gate.awaiting_answer() is False
+
+    asyncio.run(_run())
+
+
 def test_dismissed_and_unattended_and_timeout():
     async def _run():
         # Dismissed (None outcome).
@@ -84,6 +138,114 @@ def test_dismissed_and_unattended_and_timeout():
         assert emitted[-1]["decision"] == "timeout"
 
     asyncio.run(_run())
+
+
+def test_an_unanswered_question_tells_the_model_to_stop_not_to_guess():
+    """The complaint this whole gate exists to answer: look away for five
+    minutes and the agent had already "run wild on its own assumptions".
+
+    A dismissal and a timeout look the same to the code and are opposites to
+    the user. Dismissing is a BUTTON: they saw the question and chose to let
+    the agent get on with it, so best-judgment is what they asked for.
+    Silence is the absence of any gesture — they walked away from the very
+    question the agent said it could not proceed without — and the words it
+    reads there must not launder that into consent.
+    """
+    timeout = question_timeout_message(1800)
+    assert "best judgment" not in timeout.lower()
+    for instruction in ("do not guess", "do not call any other tools", "the turn is being ended"):
+        assert instruction in timeout.lower(), instruction
+    # Says how long it waited, so the model can tell the user something true.
+    assert "1800s" in timeout
+    # The dismissal keeps the opposite instruction, deliberately.
+    assert "best judgment" in QUESTION_DISMISSED_MESSAGE.lower()
+    # And what the USER is shown when the turn is cut: their own ask —
+    # "no answer provided, type continue for the agent to ask again".
+    assert "no answer provided" in TURN_STOPPED_NO_ANSWER.lower()
+    assert "continue" in TURN_STOPPED_NO_ANSWER.lower()
+
+
+def test_an_unanswered_question_stops_the_turn_on_the_first_one():
+    """Wording alone is not the fix — the kai-agent engine's own note on this
+    failure says a prompt-only "don't retry" nudge did not hold. And a
+    question gets no second chance the way an approval does: the agent said
+    it could not proceed without that answer, so the FIRST silence ends the
+    turn rather than handing the model a decision about whether to obey."""
+
+    async def _run():
+        signal = TurnStopSignal()
+        emitted: list[dict] = []
+        fast = QuestionGate(emitted.append, timeout_seconds=0.05, stop_signal=signal)
+
+        assert await fast.ask(_tool_input()) == ("timeout", None)
+        assert signal.stop_requested.is_set()
+
+    asyncio.run(_run())
+
+
+def test_a_human_gesture_clears_the_count_and_stops_nothing():
+    """The stop is for silence only. An answer and a dismissal are both
+    someone at the keyboard, so neither may cut the turn — a dismissal is in
+    fact the user saying "get on with it"."""
+
+    async def _run():
+        signal = TurnStopSignal()
+        emitted: list[dict] = []
+        gate = QuestionGate(emitted.append, timeout_seconds=5, stop_signal=signal)
+
+        for outcome, expected in (({"Which color?": "Red"}, "answered"), (None, "dismissed")):
+            emitted.clear()
+            task = asyncio.create_task(gate.ask(_tool_input()))
+            while not emitted:
+                await asyncio.sleep(0.01)
+            gate.resolve(emitted[0]["request_id"], outcome)
+            assert (await task)[0] == expected
+            assert signal.consecutive_timeouts == 0
+            assert not signal.stop_requested.is_set()
+
+        # A new turn starts from zero either way — nobody inherits a cut from
+        # the turn they walked away from.
+        signal.request_stop()
+        signal.reset()
+        assert signal.consecutive_timeouts == 0
+        assert not signal.stop_requested.is_set()
+
+    asyncio.run(_run())
+
+
+def test_unattended_never_stops_the_turn():
+    """``unattended`` is the agent-API surface, where no human exists by
+    construction. Stopping there would cut every such turn at its first
+    clarifying question, for a user who was never there to answer."""
+
+    async def _run():
+        signal = TurnStopSignal()
+        emitted: list[dict] = []
+        gate = QuestionGate(emitted.append, timeout_seconds=5, stop_signal=signal)
+        for _ in range(MAX_CONSECUTIVE_HUMAN_TIMEOUTS + 1):
+            emitted.clear()
+            task = asyncio.create_task(gate.ask(_tool_input()))
+            while not emitted:
+                await asyncio.sleep(0.01)
+            gate.resolve(emitted[0]["request_id"], UNATTENDED)
+            assert await task == (UNATTENDED, None)
+        assert signal.consecutive_timeouts == 0
+        assert not signal.stop_requested.is_set()
+
+    asyncio.run(_run())
+
+
+def test_a_question_waits_far_longer_than_an_approval_by_default():
+    """The two waits want opposite answers: an approval holds a call trying to
+    CHANGE something (short window, deny is safe), a question holds one whose
+    whole purpose is to wait for the person. Sharing one knob is what made
+    five minutes the answer to both."""
+    from app.chat.config import ChatConfig
+
+    assert QuestionGate(lambda _f: None).timeout_seconds == 1800
+    cfg = ChatConfig()
+    assert cfg.question_timeout_seconds == 1800
+    assert cfg.question_timeout_seconds > cfg.approval_timeout_seconds
 
 
 def test_answer_hardening():
@@ -216,6 +378,78 @@ def test_request_ids_are_unique_across_gate_instances():
     asyncio.run(drive())
     assert len(seen) == 6, seen
     assert len(set(seen)) == 6, f"request ids collided across gate instances: {seen}"
+
+
+def test_runner_subprocess_stops_the_turn_when_nobody_answers(tmp_path):
+    """The stop, end to end through the real runner process.
+
+    The unit tests above prove the gate raises the signal; this proves the
+    TURN acts on it — the frames a client actually receives are the timeout
+    notice and nothing else. Without this the fake harness answered the
+    question gate and carried on regardless of the signal, so no subprocess
+    test could tell a stopped turn from a denied tool call (Devin Review on
+    #2484).
+    """
+
+    async def _run():
+        env = os.environ.copy()
+        env["PYTHONPATH"] = _PROJECT_ROOT + os.pathsep + env.get("PYTHONPATH", "")
+        env["AGNES_RUNNER_FAKE_AGENT"] = "1"
+        env["AGNES_SESSION_ID"] = "chat_ques_stop"
+        # Short enough to expire inside the test, and deliberately NOT the
+        # approval knob — a question expiring on that window is the
+        # regression this split exists to prevent.
+        env["AGNES_APPROVAL_TIMEOUT_SECONDS"] = "30"
+        env["AGNES_QUESTION_TIMEOUT_SECONDS"] = "1"
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "app.chat.runner",
+            "--session-id",
+            "chat_ques_stop",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+            cwd=str(tmp_path),
+        )
+        assert proc.stdin and proc.stdout
+
+        line = await asyncio.wait_for(proc.stdout.readline(), 10)
+        assert json.loads(line) == {"type": "runner_ready"}
+
+        proc.stdin.write((json.dumps({"type": "user_msg", "text": "__question__:Which color?"}) + "\n").encode())
+        await proc.stdin.drain()
+
+        req = json.loads(await asyncio.wait_for(proc.stdout.readline(), 10))
+        assert req["type"] == "question_request"
+        assert req["timeout_seconds"] == 1, "the card must label the question window, not the approval one"
+
+        # Answer nothing. The gate expires, raises the signal, and the turn
+        # ends on the notice.
+        frames = []
+        for i in range(3):
+            try:
+                frames.append(json.loads(await asyncio.wait_for(proc.stdout.readline(), 10)))
+            except TimeoutError:
+                proc.kill()
+                raise AssertionError(f"missing frame {i + 1}/3; got so far: {frames}") from None
+        by_type = {f["type"]: f for f in frames}
+        assert by_type["question_resolved"]["decision"] == "timeout"
+        assert by_type["error"]["kind"] == "human_input_timeout"
+        assert by_type["error"]["message"] == TURN_STOPPED_NO_ANSWER
+        # The stop landed, so the web client may offer to pick up from here
+        # (its Continue button keys on this, not on the sentence).
+        assert by_type["error"]["resumable"] is True
+        assert "done" in by_type
+        # The point of the whole change: no answer was invented.
+        assert "assistant_message" not in by_type, f"the turn produced an answer anyway: {frames}"
+
+        proc.stdin.close()
+        rc = await asyncio.wait_for(proc.wait(), 10)
+        assert rc == 0
+
+    asyncio.run(_run())
 
 
 def test_runner_subprocess_roundtrip(tmp_path):

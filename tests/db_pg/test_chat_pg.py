@@ -278,6 +278,75 @@ def test_cost_breakdown_groups_by_session_and_model(sessions, messages):
     only_a = messages.cost_breakdown(user_email="a@x.com")
     assert {r["session_id"] for r in only_a} == {s1.id}
 
+    # session_id narrows to one session regardless of how many models it
+    # switched between — the self-service GET /api/chat/sessions/{id}/cost
+    # route's filter.
+    only_s1 = messages.cost_breakdown(session_id=s1.id)
+    assert {r["session_id"] for r in only_s1} == {s1.id}
+    assert {r["model"] for r in only_s1} == {"claude-sonnet-5", "claude-opus-5"}
+
+
+def test_llm_timing_round_trip(sessions, messages):
+    """The completion-timing columns: written, read back, and NULL when the
+    caller had nothing to record — a turn with no measured completions is
+    "unknown", never a measured zero."""
+    s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
+    messages.append_message(
+        session_id=s.id,
+        role="assistant",
+        content="hello",
+        tokens_in=10,
+        tokens_out=20,
+        llm_calls=3,
+        llm_duration_ms=4500,
+        llm_ttfb_ms=900,
+        model="claude-sonnet-5",
+    )
+    messages.append_message(session_id=s.id, role="assistant", content="untimed")
+
+    timed, untimed = sorted(messages.list_messages(s.id), key=lambda m: m.content != "hello")
+    assert (timed.llm_calls, timed.llm_duration_ms, timed.llm_ttfb_ms) == (3, 4500, 900)
+    assert (untimed.llm_calls, untimed.llm_duration_ms, untimed.llm_ttfb_ms) == (None, None, None)
+    newest_first = messages.list_recent_messages(s.id, limit=1)
+    assert newest_first[0].llm_calls is None
+
+
+def test_cost_breakdown_sums_completion_timing(sessions, messages):
+    """Timing sums ride the same per-(session, model) row as the tokens, and
+    ``timing_recorded_messages`` keeps "no completions measured" apart from
+    "measured as fast"."""
+    s = sessions.create_session(user_email="t@x.com", surface=Surface.WEB)
+    messages.append_message(
+        session_id=s.id,
+        role="assistant",
+        content="a",
+        tokens_in=1,
+        tokens_out=1,
+        llm_calls=2,
+        llm_duration_ms=3000,
+        llm_ttfb_ms=800,
+        model="claude-sonnet-5",
+    )
+    messages.append_message(
+        session_id=s.id,
+        role="assistant",
+        content="b",
+        tokens_in=1,
+        tokens_out=1,
+        llm_calls=1,
+        llm_duration_ms=1000,
+        llm_ttfb_ms=200,
+        model="claude-sonnet-5",
+    )
+    messages.append_message(session_id=s.id, role="assistant", content="c", tokens_in=1, model="claude-sonnet-5")
+
+    (row,) = messages.cost_breakdown(user_email="t@x.com")
+    assert row["llm_calls"] == 3
+    assert row["llm_duration_ms"] == 4000
+    assert row["llm_ttfb_ms"] == 1000
+    assert row["timing_recorded_messages"] == 2
+    assert row["messages"] == 3
+
 
 def test_list_messages_and_after_id(sessions, messages):
     s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
@@ -395,9 +464,37 @@ def test_archive_empty_user_sessions(sessions, messages):
 def test_archive_empty_respects_exclude_and_surface(sessions):
     keep = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
     sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    n = sessions.archive_empty_user_sessions("u@x.com", surface=Surface.WEB, exclude_id=keep.id)
+    n = sessions.archive_empty_user_sessions("u@x.com", surface=Surface.WEB, exclude_ids={keep.id})
     assert n == 1
     assert sessions.get_session(keep.id).archived is False
+
+
+def test_archive_empty_spares_every_excluded_id(sessions):
+    """The DuckDB sibling's twin: every session the caller says is OPEN is
+    spared, not just the one it created (see
+    tests/test_chat_persistence.py::test_archive_empty_user_sessions_spares_every_excluded_id)."""
+    created = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
+    open_elsewhere = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
+    abandoned = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
+    n = sessions.archive_empty_user_sessions(
+        "u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id}
+    )
+    assert n == 1
+    assert sessions.get_session(created.id).archived is False
+    assert sessions.get_session(open_elsewhere.id).archived is False
+    assert sessions.get_session(abandoned.id).archived is True
+
+
+def test_restore_session_if_archived(sessions):
+    """PG twin of the DuckDB self-heal: True only when a row was actually
+    un-archived, so the caller's warning fires exactly on the real race."""
+    s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
+    assert sessions.restore_session_if_archived(s.id) is False
+    sessions.archive_session(s.id)
+    assert sessions.restore_session_if_archived(s.id) is True
+    assert sessions.get_session(s.id).archived is False
+    assert sessions.restore_session_if_archived(s.id) is False
+    assert sessions.restore_session_if_archived("chat_gone") is False
 
 
 def test_hard_delete_cascades_messages(sessions, messages, engine):
@@ -412,6 +509,122 @@ def test_hard_delete_cascades_messages(sessions, messages, engine):
             {"sid": s.id},
         ).scalar()
     assert remaining == 0  # ON DELETE CASCADE removed children
+
+
+def _ledger_row(call_id: str, **fields):
+    """A complete `llm_calls` row, built the way the product builds one --
+    the table has several NOT NULL columns, so a hand-written dict rots."""
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+
+    ctx = LlmCallContext(**{k: fields.pop(k) for k in list(fields) if k in LlmCallContext.__dataclass_fields__})
+    row = build_record(
+        kind="completion",
+        context=ctx,
+        provider="anthropic",
+        upstream="anthropic",
+        model_requested="claude-haiku-4-5",
+        model_response=None,
+        usage={"input_tokens": 10, "output_tokens": 2},
+        latency_ms=5,
+        status="ok",
+        **fields,
+    ).to_row()
+    row["id"] = call_id
+    return row
+
+
+def _seed_feedback_and_a_call(engine, session_id: str, *, user_id: str = "u_1") -> None:
+    """One feedback row and one ledger row pointing at ``session_id`` --
+    the two tables migration 0117 added, neither of which has an ON DELETE
+    cascade to lean on."""
+    from src.repositories.chat_message_feedback_pg import ChatMessageFeedbackPgRepository
+    from src.repositories.llm_calls_pg import LlmCallsPgRepository
+
+    # The feedback key is (turn_id, user_id), so each session needs its own
+    # turn id or the upsert would just move one row between them.
+    turn_id = f"t_{session_id}"
+    ChatMessageFeedbackPgRepository(engine).upsert(
+        session_id=session_id,
+        turn_id=turn_id,
+        user_id=user_id,
+        verdict="down",
+        comment="the answer named the wrong client",
+        message_id=None,
+    )
+    LlmCallsPgRepository(engine).insert_batch(
+        [_ledger_row(f"call_{session_id}", session_id=session_id, turn_id=turn_id, user_id=user_id)]
+    )
+
+
+def test_hard_delete_takes_the_feedback_and_scrubs_the_ledgers_identity(sessions, engine):
+    """Review finding: neither table cascades, and the delete paths only
+    dropped `chat_sessions`. A thumbs-down comment is a person's free text
+    about this conversation and must not outlive it; the ledger row is the
+    spend record, so it stays and loses only its identity -- deleting it
+    would rewrite cost history retroactively."""
+    s = sessions.create_session(user_email="gone@x.com", surface=Surface.WEB)
+    _seed_feedback_and_a_call(engine, s.id)
+
+    assert sessions.hard_delete_session(s.id) is True
+
+    with engine.connect() as conn:
+        feedback_left = conn.execute(
+            sa.text("SELECT COUNT(*) FROM chat_message_feedback WHERE session_id = :sid"), {"sid": s.id}
+        ).scalar()
+        call = conn.execute(
+            sa.text("SELECT session_id, user_id, turn_id, cost_usd FROM llm_calls WHERE id = :cid"),
+            {"cid": f"call_{s.id}"},
+        ).first()
+    assert feedback_left == 0
+    assert call is not None, "the spend row must survive -- only its identity goes"
+    assert call[0] is None and call[1] is None and call[2] is None
+    assert call[3] is not None and float(call[3]) > 0, "the priced cost must survive the delete"
+
+
+def test_the_account_purge_takes_feedback_across_every_session(sessions, engine):
+    s1 = sessions.create_session(user_email="gone@x.com", surface=Surface.WEB)
+    s2 = sessions.create_session(user_email="gone@x.com", surface=Surface.WEB)
+    stays = sessions.create_session(user_email="other@x.com", surface=Surface.WEB)
+    for sid in (s1.id, s2.id, stays.id):
+        _seed_feedback_and_a_call(engine, sid)
+
+    assert sessions.hard_delete_user_sessions("gone@x.com") == 2
+
+    with engine.connect() as conn:
+        gone = conn.execute(
+            sa.text("SELECT COUNT(*) FROM chat_message_feedback WHERE session_id = ANY(:ids)"),
+            {"ids": [s1.id, s2.id]},
+        ).scalar()
+        kept = conn.execute(
+            sa.text("SELECT COUNT(*) FROM chat_message_feedback WHERE session_id = :sid"), {"sid": stays.id}
+        ).scalar()
+    assert gone == 0
+    assert kept == 1, "another user's feedback must be untouched"
+
+
+def test_scrub_user_identity_reaches_rows_with_no_session(engine):
+    """A builder turn or an extraction run carries a user id and no session
+    id at all, so a session delete cannot reach it -- the account purge
+    calls this."""
+    from src.repositories.llm_calls_pg import LlmCallsPgRepository
+
+    repo = LlmCallsPgRepository(engine)
+    repo.insert_batch(
+        [
+            _ledger_row("call_builder", user_id="u_gone", workload="builder"),
+            _ledger_row("call_other", user_id="u_stays", workload="builder"),
+        ]
+    )
+
+    assert repo.scrub_user_identity("u_gone") == 1
+
+    with engine.connect() as conn:
+        rows = dict(
+            conn.execute(sa.text("SELECT id, user_id FROM llm_calls WHERE id IN ('call_builder', 'call_other')")).all()
+        )
+    assert rows["call_builder"] is None
+    assert rows["call_other"] == "u_stays"
 
 
 # --- workdirs --------------------------------------------------------------
@@ -1098,3 +1311,65 @@ def test_list_recently_active_is_cross_user(_chat_env):
 
     ids = {s.id for s in repo.list_recently_active(limit=200)}
     assert {a.id, b.id} <= ids
+
+
+def test_a_second_builder_session_releases_the_first(engine, monkeypatch):
+    """One live builder conversation per draft, proven on Postgres.
+
+    Two tabs on the same draft each create a session. Both leave the chat
+    rail, and `find_profile_session` hands back only the newest — so without
+    this the older transcript was reachable from nowhere (Devin Review,
+    #2736). Creating releases the earlier ones, which archives them where
+    their owner can still read them.
+    """
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from app.chat.workdir import WorkdirManager
+    from src.duckdb_conn import _open_duckdb
+
+    monkeypatch.setenv("DATABASE_URL", str(engine.url))
+    repo = ChatRepository(_open_duckdb(":memory:"))
+    assert repo._sessions_pg is not None, "a DuckDB fallback would prove nothing here"
+
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    workdirs = MagicMock(spec=WorkdirManager)
+    mgr = ChatManager(
+        provider=provider,
+        workdir_mgr=workdirs,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=5),
+    )
+
+    async def _run():
+        first = await mgr.create_session(
+            user_email="two-tabs@test.com",
+            surface=Surface.WEB,
+            profile="agent-builder",
+            profile_subject_id="agent-1",
+        )
+        second = await mgr.create_session(
+            user_email="two-tabs@test.com",
+            surface=Surface.WEB,
+            profile="agent-builder",
+            profile_subject_id="agent-1",
+        )
+        return first, second
+
+    first, second = asyncio.run(_run())
+
+    assert first.id != second.id
+    # The newest is the one the builder reopens...
+    found = repo.find_profile_session("two-tabs@test.com", "agent-builder", "agent-1")
+    assert found is not None and found.id == second.id
+    # ...and the first is not stranded: released, archived, and listed there.
+    released = repo.get_session(first.id)
+    assert released.archived is True
+    assert released.profile_subject_id is None
+    archived_ids = [s.id for s in repo.list_sessions("two-tabs@test.com", archived_only=True)]
+    assert first.id in archived_ids

@@ -11,10 +11,12 @@ from cli.commands.admin_ask import app as admin_ask_app
 from cli.commands.admin_autodoc import autodoc_tables
 from cli.commands.admin_config import admin_config_app
 from cli.commands.admin_connection import admin_connection_app
+from cli.commands.admin_conversations import app as admin_conversations_app
 from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
 from cli.commands.admin_facts import admin_facts_app
+from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jobs import admin_jobs_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -22,16 +24,15 @@ from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
+from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_semantic import admin_semantic_app
-from cli.commands.admin_semantic_layer import admin_semantic_layer_app
-from cli.commands.admin_semantic_model import admin_semantic_model_app
-from cli.commands.admin_semantic_source import admin_semantic_source_app
+from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
 from cli.commands.admin_sharepoint import admin_sharepoint_app
 from cli.commands.admin_skills import admin_skills_app
-from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sso import admin_sso_app
 from cli.commands.admin_store import admin_store_app
+from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
@@ -52,15 +53,12 @@ admin_app.add_typer(admin_sessions_app, name="sessions", help="Browse Claude Cod
 admin_app.add_typer(admin_store_app, name="store")
 admin_app.add_typer(admin_news_app, name="news")
 admin_app.add_typer(memory_admin_app, name="memory")
-# Telemetry subcommand: primary name is "telemetry", "usage" kept as an
-# alias so existing operator scripts that call `agnes admin usage export …`
-# keep working through this release. Drop the alias in a future cleanup
-# once external callers have caught up.
+# The module is still called `admin_usage`; the group is `telemetry`.
 admin_app.add_typer(admin_usage_app, name="telemetry", help="Telemetry export and admin queries")
-admin_app.add_typer(admin_usage_app, name="usage", help="(deprecated alias of `telemetry`)")
 admin_app.add_typer(admin_data_package_app, name="data-package", help="Data Package CRUD (v49)")
 admin_app.add_typer(admin_memory_domain_app, name="memory-domain", help="Memory Domain CRUD (v49)")
 admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRUD (K4)")
+admin_app.add_typer(admin_artifacts_app, name="artifacts", help="Artifacts usage, ownership, GC")
 knowledge_app = typer.Typer(help="Knowledge-artifact packaging + digests (K3/K4)")
 knowledge_app.add_typer(
     admin_knowledge_packaging_app, name="packaging", help="Per-collection knowledge.duckdb artifact packaging (K3)"
@@ -68,6 +66,11 @@ knowledge_app.add_typer(
 admin_app.add_typer(knowledge_app, name="knowledge")
 admin_app.add_typer(admin_db_app, name="db", help="Manage app-state DB backend (DuckDB / Postgres)")
 admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (Entra ID OIDC) runtime config")
+admin_app.add_typer(
+    admin_support_secret_app,
+    name="support-secret",
+    help="Support mirror shared secrets (write-only, vault-backed)",
+)
 admin_app.add_typer(
     admin_service_account_app,
     name="service-account",
@@ -81,16 +84,12 @@ admin_app.add_typer(
     admin_marketplace_app, name="marketplace", help="Curated marketplace ops (list / sync / disable-plugin)"
 )
 admin_app.add_typer(admin_mcp_app, name="mcp", help="Universal MCP source + tool admin")
-# One semantic-layer admin group (#1707 Block 6). The three it replaced were
-# split by which endpoint family they called, which is not something a reader
-# can guess; they stay registered HIDDEN for one release so no existing
-# invocation breaks, each printing the new path on stderr before delegating.
+# One semantic-layer admin group (#1707 Block 6). The three groups it replaced
+# were split by which endpoint family they called, which is not something a
+# reader can guess.
 admin_app.add_typer(
     admin_semantic_app, name="semantic", help="The semantic layer: documents, their sources, and its health"
 )
-admin_app.add_typer(admin_semantic_layer_app, name="semantic-layer", hidden=True)
-admin_app.add_typer(admin_semantic_model_app, name="semantic-model", hidden=True)
-admin_app.add_typer(admin_semantic_source_app, name="semantic-source", hidden=True)
 admin_app.add_typer(
     admin_connection_app, name="connection", help="Named source-connection CRUD (multi-project Keboola)"
 )
@@ -101,6 +100,12 @@ admin_app.add_typer(admin_skills_app, name="skill", help="Contributed skills man
 admin_app.add_typer(admin_jobs_app, name="jobs", help="Job queue admin (wave-2B worker runtime)")
 admin_app.add_typer(admin_analytics_app, name="analytics", help="DuckLake analytics-backend migration (wave-2G)")
 admin_app.add_typer(admin_facts_app, name="facts", help="Fact-graph maintenance (TCRD-296 synthesis E.21)")
+admin_app.add_typer(admin_issue_app, name="issue", help="Issue reports from users: the queue, replies, resolution")
+admin_app.add_typer(
+    admin_conversations_app,
+    name="conversations",
+    help="Conversation corpus export for evaluation (design 2026-09-08 §3.12)",
+)
 # Single direct command (mirrors `register-table` / `discover-and-register`):
 # LLM-generate descriptions for undescribed tables (#399).
 admin_app.command("autodoc-tables")(autodoc_tables)
@@ -231,7 +236,12 @@ def register_table(
     description: str = typer.Option("", help="Table description"),
     sync_schedule: str = typer.Option(
         "",
-        help="Cron schedule (e.g. 'every 6h' / 'daily 03:00'); honored by materialized BQ rows",
+        help=(
+            "Refresh behaviour: 'on_change' (Keboola only — check Storage every sync "
+            "cycle, download only when it changed), 'manual' (never on the automatic "
+            "sweep), or a schedule expression ('every 6h' / 'daily 03:00' / "
+            "'cron 0 */4 * * *') — downloaded whenever due"
+        ),
     ),
     # v26 Keboola sync-strategy support
     sync_strategy: str = typer.Option(
@@ -482,6 +492,22 @@ def register_table(
             typer.echo(f"Registered (materializing in background): {name}")
         else:
             typer.echo(f"Registered: {name}")
+
+        # TCRD-277 item 2: a row registered with no `source_connections` row
+        # of its source_type at all (a fresh instance's bootstrap-permissive
+        # validator lets this through) answers `status: "registered_
+        # unverified"` instead of `"registered"` — surface it here or the
+        # operator has no way to tell the two apart from this command's
+        # output.
+        try:
+            body = resp.json()
+        except Exception:
+            body = {}
+        if body.get("status") == "registered_unverified":
+            typer.echo(
+                f"  Note: no {source_type} connection is configured on this instance — "
+                "this table may never sync. Add one via /admin/data-sources."
+            )
 
         # Post-success hints. Two operator gotchas this catches:
         #
@@ -773,7 +799,12 @@ def update_table(
     sync_schedule: str = typer.Option(
         None,
         "--sync-schedule",
-        help="New cron schedule (e.g. 'every 6h' / 'daily 03:00'); honored by materialized BQ rows",
+        help=(
+            "New refresh behaviour: 'on_change' (Keboola only — check Storage every "
+            "sync cycle, download only when it changed), 'manual' (never on the "
+            "automatic sweep), or a schedule expression ('every 6h' / 'daily 03:00' / "
+            "'cron 0 */4 * * *') — downloaded whenever due"
+        ),
     ),
     source_type: str = typer.Option(
         None,
@@ -989,8 +1020,7 @@ def table_policy_show(
             state = entry.get("state")
             flag = "  <-- broken, see docs/table-access-policies.md" if state in ("empty", "never_synced") else ""
             typer.echo(
-                f"    {entry.get('mapping_table')}: {state} "
-                f"(last_sync: {entry.get('last_sync') or 'never'}){flag}"
+                f"    {entry.get('mapping_table')}: {state} (last_sync: {entry.get('last_sync') or 'never'}){flag}"
             )
     typer.echo("  sql:")
     for line in sql.splitlines():
@@ -1180,9 +1210,7 @@ def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
     if union_coverage is not None:
         typer.echo(f"  union coverage: {union_coverage:.0%}")
     if body.get("no_op"):
-        typer.echo(
-            "  WARNING: every persona sees the whole table and the union is 100% — this policy is a NO-OP."
-        )
+        typer.echo("  WARNING: every persona sees the whole table and the union is 100% — this policy is a NO-OP.")
 
     overlap = body.get("pairwise_overlap") or []
     if overlap:

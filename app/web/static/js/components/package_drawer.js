@@ -51,6 +51,7 @@
     keboola: 'Keboola', bigquery: 'BigQuery', jira: 'Jira',
     databricks: 'Databricks', snowflake: 'Snowflake',
     internal: 'Agnes internal', local: 'Uploaded files',
+    data_app: 'Data app',
   };
   function sourceLabel(t) {
     if (!t) return 'Other';
@@ -121,6 +122,7 @@
         desc: els.desc.value,
         status: els.status.value,
         category: els.category.value,
+        questions: els.questions.value,
         tables: Array.from(st.tablesSelected),
         /* Every table id the registry held when we left. Diffing it on the
            way back is what lets the trip's registrations come back ALREADY
@@ -229,6 +231,25 @@
       '        <div id="pdw-tables" class="pdw-tables"></div>' +
       '        <p class="ds-drawer__hint" id="pdw-tables-reach" hidden></p>' +
       '      </div>' +
+      /* What to ASK of it — and until now there was nowhere in the product to
+         write one. The chat landing offers these under the composer, four at a
+         time, round-robin across the packages a reader can reach; the only
+         writers were POST/PUT /api/data-packages, so any instance that had not
+         scripted against the API had none, and the first screen fell back to
+         questions derived from the metric catalog. That fallback is good and
+         stays; it just should not be the only thing an instance can offer.
+
+         A textarea, one per line. A list of short strings in a form is a
+         textarea — a repeater with + and x buttons would be a widget standing
+         in for the Enter key. */
+      '      <div class="ds-drawer__field" id="pdw-questions-field">' +
+      '        <label for="pdw-questions">Questions to suggest <span class="ds-drawer__opt">(optional)</span></label>' +
+      '        <p class="ds-drawer__hint" style="margin:0 0 8px;">One per line. These appear under the chat' +
+      '          composer for anyone who can reach this package, so write them the way a person would ask' +
+      '          them &mdash; and only ones this data can answer.</p>' +
+      '        <textarea id="pdw-questions" autocomplete="off" rows="4"' +
+      '          placeholder="Which accounts churned last quarter?&#10;How did paid search convert last month?"></textarea>' +
+      '      </div>' +
       /* Access opens in the picker modal, the way every other "choose from a
          list" in these builders does — it was the one inline disclosure among
          them, and a <details> that hides the whole access model behind a
@@ -286,6 +307,7 @@
       desc: root.querySelector('#pdw-desc'),
       status: root.querySelector('#pdw-status'),
       category: root.querySelector('#pdw-category'),
+      questions: root.querySelector('#pdw-questions'),
       access: root.querySelector('#pdw-access'),
       groups: root.querySelector('#pdw-groups'),
       tablesField: root.querySelector('#pdw-tables-field'),
@@ -596,6 +618,7 @@
     els.desc.value = d.desc || '';
     if (d.status) els.status.value = d.status;
     els.category.value = d.category || '';
+    els.questions.value = d.questions || '';
     // A slug that no longer follows the name was edited by hand; keep it off
     // the auto-derive path, exactly as `applyMode('edit')` does.
     st.slugTouched = !!(d.slug && d.slug !== slugify(d.name || ''));
@@ -1045,7 +1068,7 @@
           '<a class="pdw-pickfoot__opt" href="/admin/tables">' +
             '<span class="pdw-pickfoot__label">Register a table</span>' +
             '<span class="pdw-pickfoot__hint">It is in a source you have already connected, ' +
-            'but nothing has catalogued it yet.</span>' +
+            'but nothing has cataloged it yet.</span>' +
           '</a>' +
           '<button type="button" class="pdw-pickfoot__opt" data-pdw-connect>' +
             '<span class="pdw-pickfoot__label">Connect a source</span>' +
@@ -1384,7 +1407,7 @@
      The form is MOVED into the shell's configuration slot rather than
      re-authored, so every cached node in `els` and every handler bound to it
      keeps working untouched. */
-  var conv = [], convBusy = false, convErr = null, convDraft = '', convChips = [], convEngine = null;
+  var conv = [], convBusy = false, convErr = null, convDraft = '', convEngine = null;
 
   /* Has the author said anything in this transcript? The opening turn is the
      builder talking to itself, so it does not count. */
@@ -1521,11 +1544,18 @@
            last turn" put them back mid-conversation, so a nearly-finished
            package could be offered a fresh-start brief — one click from
            landing on top of real work. */
-        chips: (convBusy || llmUnavailable) ? []
-          : (convChips.length ? convChips
-             // Starters describe a package that does not exist yet. On an
-             // edit they would offer to start over on top of real work.
-             : ((authorHasSpoken() || (st && st.mode === 'edit')) ? [] : STARTERS)),
+        /* STARTERS ONLY — the model's follow-up suggestions are gone. "Add
+           the invoice tables" does not say what it will do until after it has
+           done it, and pre-filling made that safer without making it clearer.
+           The starters are a different thing: page-authored, an example of
+           what to BUILD, and shown only on a package that does not exist yet.
+           Same rule on every builder — see skills.html. */
+        chips: (convBusy || llmUnavailable || authorHasSpoken() || (st && st.mode === 'edit'))
+          ? [] : STARTERS,
+        prefillChips: true,
+        /* While a turn runs, Send becomes Stop. Every builder routes through
+           BuilderShell.turn, so every one of them can be got out of. */
+        stoppable: true,
       });
     var el = els.convHost.querySelector('#pdw-conv-scroll');
     if (el) el.scrollTop = el.scrollHeight;
@@ -1543,7 +1573,7 @@
   function sendTurn(text) {
     if (convBusy) return;
     conv = conv.concat([{ role: 'user', text: text }]);
-    convBusy = true; convErr = null; convDraft = ''; convChips = [];
+    convBusy = true; convErr = null; convDraft = '';
     renderConv();
     /* Through the shell: the message cap, the history trim, the 60s deadline
        and the typed failure are the same ones every other builder gets. This
@@ -1560,6 +1590,11 @@
           name: els.name.value || '',
           description: els.desc.value || '',
           tables: Array.from(st.tablesSelected),
+          // What is in the box now, for the same reason the groups below are
+          // sent: a turn that cannot see the questions already written
+          // re-proposes them, and the admin watches their own edits be
+          // overwritten by a near-duplicate.
+          example_questions: questionLines(),
           // What is TICKED, not only what was already saved. `grantsOriginal`
           // is the edit-mode baseline and is empty in create mode, so sending
           // it meant the conversation never saw the groups on screen — and
@@ -1571,12 +1606,14 @@
       conv = conv.concat([{ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') }]);
       conv = BuilderShell.trimHistory(conv);
       convEngine = body.engine || null;
-      convChips = (body.suggestions && body.suggestions.length) ? body.suggestions : [];
       applyPatch(body.patch || {});
     }).catch(function (err) {
       console.error('package drawer: turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = (err && err.message) || 'The assistant could not answer.';
+      /* The author's own doing, not a failure to report back at them — the
+         composer coming alive with their work in it says everything. */
+      if (err.kind === 'stopped') convErr = null;
       // Hand the message back — it was cleared optimistically and existed
       // nowhere the admin could retrieve it.
       if (text) {
@@ -1602,6 +1639,17 @@
       syncSubmitGate();
     }
     if (typeof patch.description === 'string' && !mine(els.desc)) els.desc.value = patch.description;
+    /* Proposed questions REPLACE the box rather than appending to it: a turn
+       answers with the whole set it thinks belongs (the server sanitizes the
+       count and the length — see `_sanitize_patch`), and appending would grow
+       the list past the cap every time the admin asked for another pass. The
+       admin still edits or deletes any line before Save, which is the review
+       step that makes a generated suggestion safe to ship. An empty array is
+       a real answer — "I cannot write one from these tables" — so it clears
+       the box rather than being ignored. */
+    if (Array.isArray(patch.example_questions) && !mine(els.questions)) {
+      els.questions.value = patch.example_questions.join('\n');
+    }
     if (Array.isArray(patch.tables)) {
       patch.tables.forEach(function (id) { st.tablesSelected.add(id); });
       renderTables();
@@ -1689,7 +1737,7 @@
     els.root.classList.toggle('ds-drawer--builder', st.builder);
     // Reset either way: a transcript from a previous open must not be sitting
     // there when the drawer is next used, in either size.
-    conv = []; convBusy = false; convErr = null; convDraft = ''; convChips = []; convEngine = null;
+    conv = []; convBusy = false; convErr = null; convDraft = ''; convEngine = null;
     if (st.builder) {
       enterBuilderLayout();
       renderConv();
@@ -1703,6 +1751,13 @@
     els.desc.value = '';
     els.status.value = 'prod';
     els.category.value = '';
+    /* The one field the reset forgot. Every other value here is cleared per
+       open, so the previous package's suggested questions survived into the
+       next CREATE and were POSTed with it — an admin who edited Revenue and
+       then made a new package shipped Revenue's questions on it, silently, and
+       the landing then offered them against data they were not written for.
+       Edit mode overwrites this from the API in `hydratePackage`. */
+    els.questions.value = '';
     els.groups.innerHTML = '';
     els.err.hidden = true;
     syncSubmitGate();
@@ -1766,6 +1821,9 @@
       els.desc.value = pkg.description || '';
       els.status.value = pkg.status || 'prod';
       els.category.value = pkg.category || '';
+      // The API answers with `example_questions: []` for a package that has
+      // none (see `_serialize`), so this is empty rather than "undefined".
+      els.questions.value = (pkg.example_questions || []).join('\n');
       els.submit.disabled = false;
     }).catch(function (e) {
       fail('Could not load the package: ' + e.message);
@@ -1788,9 +1846,14 @@
         else close();
         return;
       }
-      var t = e.target.closest('[data-ag-send],[data-ag-chip]');
+      var t = e.target.closest('[data-ag-send],[data-ag-stop],[data-ag-chip]');
       if (!t) return;
-      if (t.hasAttribute('data-ag-chip')) { sendTurn(t.getAttribute('data-ag-chip')); return; }
+      if (t.hasAttribute('data-ag-stop')) { BuilderShell.abortTurn(); return; }
+      if (t.hasAttribute('data-ag-chip')) {
+        /* Pre-fills, never sends — same as every other builder. */
+        convDraft = BuilderShell.prefillComposer(root, 'create', t.getAttribute('data-ag-chip'));
+        return;
+      }
       var box = root.querySelector('[data-ag-comp]');
       var text = box ? box.value.trim() : '';
       if (text) sendTurn(text);
@@ -1824,6 +1887,38 @@
     els.err.textContent = msg;
     els.err.hidden = false;
     els.submit.disabled = false;
+  }
+
+  /* The suggestion textarea as the API's array of strings.
+     Blank lines are how people separate thoughts, so they are dropped rather
+     than sent as empty questions — an empty string would reach the landing
+     page as a row with no words in it. The two caps are the server's own
+     (`EXAMPLE_QUESTIONS_MAX_COUNT` / `EXAMPLE_QUESTION_MAX_CHARS` in
+     app/api/data_packages.py) and are checked here as well so a long paste
+     comes back as a sentence instead of a 422 the admin has to decode.
+     Restated rather than imported — this file cannot read Python — so
+     `tests/test_package_builder_example_questions.py` asserts the two numbers
+     against the endpoint's own constants. */
+  var QUESTIONS_MAX = 12;
+  var QUESTION_CHARS = 200;
+
+  function questionLines() {
+    return (els.questions.value || '').split('\n').map(function (q) {
+      return q.trim();
+    }).filter(function (q) { return !!q; });
+  }
+
+  function questionsProblem(list) {
+    if (list.length > QUESTIONS_MAX) {
+      return 'Up to ' + QUESTIONS_MAX + ' suggested questions — this has ' + list.length + '.';
+    }
+    var long = list.filter(function (q) { return q.length > QUESTION_CHARS; });
+    if (long.length) {
+      return long.length === 1
+        ? 'One question is longer than ' + QUESTION_CHARS + ' characters — shorten it, or move the detail into the description.'
+        : long.length + ' questions are longer than ' + QUESTION_CHARS + ' characters.';
+    }
+    return null;
   }
 
   /* ── Who gets it ──────────────────────────────────────────────────────
@@ -1952,6 +2047,13 @@
       els.slug.focus({ preventScroll: true });
       return;
     }
+    var questions = questionLines();
+    var badQuestions = questionsProblem(questions);
+    if (badQuestions) {
+      fail(badQuestions);
+      els.questions.focus({ preventScroll: true });
+      return;
+    }
 
     if (st && st.mode === 'edit') {
       els.submit.disabled = true;
@@ -1968,6 +2070,11 @@
           description: els.desc.value.trim() || null,
           status: els.status.value || 'prod',
           category: els.category.value.trim(),
+          // ALWAYS sent in edit mode, `[]` included: the repo writes any
+          // non-None value, so an emptied box has to send the empty list or
+          // there would be no way to take a suggestion back off the landing
+          // page once it was written.
+          example_questions: questions,
         }),
       }).then(function (saved) {
         // Membership diff, after the metadata write. Both directions are
@@ -2083,6 +2190,10 @@
         description: els.desc.value.trim() || null,
         status: els.status.value || 'prod',
         category: els.category.value.trim() || null,
+        // `null` rather than `[]` on create, so a package nobody wrote
+        // questions for keeps the column NULL exactly as before this field
+        // existed. Both read back as "none"; this one does not rewrite rows.
+        example_questions: questions.length ? questions : null,
       }),
     }).then(function (created) {
       // The create endpoint answers with `{id}` and nothing else, so the

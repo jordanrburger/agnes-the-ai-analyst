@@ -522,13 +522,71 @@ def test_a_public_rails_url_is_reported_at_startup(monkeypatch):
     msgs = egress_compose_mismatches(_cfg())
     assert any("agnes.example.com" in m for m in msgs), msgs
 
-    # Setting the override alone must NOT silence it — SERVER_URL still wins,
-    # so a check that went quiet here would confirm a fix that does nothing.
+    # The check still judges what actually WINS rather than what is merely
+    # set — it just wins the other way round now (#2418): AGNES_INTERNAL_URL
+    # takes precedence for the docker rails, so setting it is a real fix and
+    # the warning must go quiet. Going quiet on a value that changed nothing
+    # is the failure this test was written for; going quiet on a value that
+    # fixed it is the point.
     monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000")
+    assert egress_compose_mismatches(_cfg()) == []
+
+    # ...and the reverse: a public AGNES_INTERNAL_URL is NOT silenced by a
+    # reachable SERVER_URL, because that one no longer wins.
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "https://agnes.example.com")
+    monkeypatch.setenv("SERVER_URL", "http://app:8000")
     assert any("agnes.example.com" in m for m in egress_compose_mismatches(_cfg()))
 
-    # Quiet only once what actually wins is reachable.
-    monkeypatch.delenv("SERVER_URL", raising=False)
+    # Quiet whenever what wins is reachable, from either variable.
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
     assert egress_compose_mismatches(_cfg()) == []
     monkeypatch.setenv("SERVER_URL", "http://host.docker.internal:8000")
     assert egress_compose_mismatches(_cfg()) == []
+
+    # Neither set: nothing to judge (the boot gate refuses that outright).
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    assert egress_compose_mismatches(_cfg()) == []
+
+
+def test_the_allowlist_rails_warning_names_the_proxy_remedy(monkeypatch):
+    """Under allowlist the deployment is recoverable — the proxy is
+    dual-homed — so the message must say what to allowlist, not only what to
+    change. Only `none` is a boot refusal (app/main.py)."""
+    from app.chat.config import egress_compose_mismatches
+
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    msg = next(m for m in egress_compose_mismatches(_cfg()) if "agnes.example.com" in m)
+    assert "EGRESS_ALLOW_HOSTS" in msg
+    assert "AGNES_INTERNAL_URL" in msg
+    # It must name the variable that WON, not the other one.
+    assert "resolves from SERVER_URL" in msg
+
+
+class TestAnyHostEntry:
+    """A bare `*` allowlist entry means "any host" — and still cannot reopen
+    what the allowlist was never able to open."""
+
+    def test_star_allows_an_ordinary_host(self):
+        d = decide("example.com", 443, ["*"], resolver=_resolver_for("93.184.216.34"))
+        assert d.allowed, d.reason
+
+    def test_star_does_not_reopen_the_metadata_endpoint(self):
+        d = decide("metadata.google.internal", 80, ["*"], resolver=_resolver_for("169.254.169.254"))
+        assert not d.allowed
+        assert "always blocked" in d.reason
+
+    def test_star_does_not_reopen_a_private_address(self):
+        """This is what isolates a data app from `app:8000` and the runner:
+        both answer on private addresses, so an open internet allowlist still
+        denies them."""
+        d = decide("app", 8000, ["*"], resolver=_resolver_for("172.18.0.4"))
+        assert not d.allowed
+
+    def test_star_does_not_reopen_loopback(self):
+        d = decide("localhost", 8000, ["*"], resolver=_resolver_for("127.0.0.1"))
+        assert not d.allowed
+
+    def test_a_star_inside_a_longer_entry_is_not_the_any_host_form(self):
+        d = decide("evil.com", 443, ["*.example.com"], resolver=_resolver_for("1.2.3.4"))
+        assert not d.allowed

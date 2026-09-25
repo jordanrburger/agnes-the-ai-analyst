@@ -15,21 +15,40 @@ Both backend paths reuse ``_session_data_dir`` + the filename regex from
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 
-from app.auth.access import require_admin
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
-from services.session_pipeline.lib import parse_jsonl
-
+from app.auth.access import require_admin
+from services.session_pipeline.lib import parse_jsonl_text
+from src.audit_helpers import log_safe
+from src.llm_pricing import cost_usd, resolve_price_key
+from src.models.session_annotations import MAX_NOTE_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, RATINGS, REVIEW_STATES
+from src.models.session_saved_views import MAX_VIEW_NAME_LENGTH, MAX_VIEWS_PER_USER
 from src.repositories import (
+    RequiresPostgresBackend,
     audit_repo,
+    session_annotations_repo,
+    session_facets_repo,
+    session_saved_views_repo,
     usage_repo,
     users_repo,
 )
+from src.repositories.session_annotations_pg import AnnotationVersionMismatch, canonical_tags
+from src.repositories.session_saved_views_pg import SavedViewLimitReached
+from src.session_listing import (
+    MAX_SEARCH_TERM_LENGTH,
+    MIN_SEARCH_TERM_LENGTH,
+    SESSION_SORT_DIRECTIONS,
+    SESSION_SORT_KEYS,
+)
+from src.session_search import scan as scan_transcripts
+
+if TYPE_CHECKING:
+    from app.chat.session_export import ChatTranscriptFreshness
 
 logger = logging.getLogger(__name__)
 
@@ -42,50 +61,391 @@ router = APIRouter(prefix="/api/admin/sessions", tags=["admin-sessions"])
 
 
 def _window_since(since_minutes: int) -> datetime:
-    return datetime.now(timezone.utc) - timedelta(minutes=since_minutes)
+    return datetime.now(UTC) - timedelta(minutes=since_minutes)
 
 
-# ---------------------------------------------------------------------------
-# GET /api/admin/sessions/list
-# ---------------------------------------------------------------------------
+#: The four token kinds a summary row records, in the order
+#: ``src.llm_pricing.cost_usd`` takes them.
+_TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+#: Honesty marker on every cost this module reports, in the spirit of
+#: `chat-cost`'s `cache_accounting` / `priced_as`.
+#:
+#: A summary row pools the whole transcript's tokens into four counters and
+#: keeps ONE `primary_model` — the model that wrote the most assistant
+#: messages (`services/session_processors/usage_lib.py::compute_summary`).
+#: So a session that switched models mid-run is charged entirely at its
+#: primary model's rates: exact for the overwhelmingly common single-model
+#: session, an approximation for a mixed one, and the summary carries
+#: nothing that would let this layer tell the two apart. Pricing each
+#: (session, model) pair exactly needs the per-turn `usage_turns` rows,
+#: which exist only on the Postgres app-state backend — tracked as a
+#: follow-up on #2649 rather than smuggled in behind an unmarked number.
+#:
+#: `default_rate` is the OTHER case: the session's model is missing or not in
+#: the price table, so `cost_usd` charged it at `DEFAULT_PRICE`. That
+#: fallback is a spend-CAP guardrail — "a guardrail that must guess should
+#: guess in the direction that stops sooner", i.e. the most expensive
+#: general-purpose tier — and on a reporting surface it reads as an
+#: overstatement, not a measurement. `resolve_price_key` exists to tell the
+#: two apart (it returns `None` exactly when the default was used), so both
+#: the row and the window say which one they are.
+_COST_BASIS = "primary_model"
+_COST_BASIS_DEFAULT = "default_rate"
+
+#: The second honesty marker, and the reason every figure here is a FLOOR.
+#:
+#: ``usage_session_summary``'s four counters are ``NOT NULL DEFAULT 0``, and
+#: ``compute_summary`` writes 0 for a transcript that carries no ``cache_*``
+#: keys — every session older than prompt caching, and every chat exported
+#: from the frozen DuckDB app-state backend, which has no cache columns to
+#: export. The chat export deliberately OMITS those keys rather than zeroing
+#: them (`app/chat/session_export.py`) precisely so "unknown" stays distinct
+#: from "measured zero"; this table then collapses the two. So a zero cache
+#: counter here means "not recorded, or genuinely none" and nothing can tell
+#: which — the cost is a floor with respect to cache, and no threshold on
+#: this side would be a measurement. `GET /api/admin/telemetry/chat-cost` is
+#: the surface that answers cache accounting per turn, for chat sessions.
+_CACHE_ACCOUNTING = "unknown"
 
 
-@router.get("/list")
-def list_sessions(
-    since_minutes: int = Query(default=10080, ge=1, le=525600),  # default 7d
-    username: Optional[str] = None,
-    model: Optional[str] = None,
-    only_errors: bool = False,
-    q: Optional[str] = None,
-    anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
-    sort: str = Query(default="started_at:desc"),
-    limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0, le=50000),
-    _user: dict = Depends(require_admin),
-):
-    since = _window_since(since_minutes)
-    # anchor=uploaded (default) windows on ARRIVAL, so late queue catch-ups
-    # stay visible in recent windows; anchor=started restores the old view.
-    filters = {
-        "since": since,
-        "username": username,
-        "model": model,
-        "only_errors": only_errors,
-        "q": q,
-        "anchor": anchor,
-    }
-    sort_col, _, sort_dir = sort.partition(":")
-    direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
+def _token_counts(row: dict) -> dict[str, int]:
+    return {k: int(row.get(k) or 0) for k in _TOKEN_KINDS}
 
-    repo = usage_repo()
-    total = repo.sessions_count(filters)
-    rows = repo.sessions_list(
-        filters,
-        sort_col=sort_col,
-        direction=direction,
-        limit=limit,
-        offset=offset,
+
+def _cost_basis_of(model: str | None) -> str:
+    """`primary_model` when the price table recognized this session's model,
+    `default_rate` when it fell back to the guardrail tier."""
+    return _COST_BASIS if resolve_price_key(model) else _COST_BASIS_DEFAULT
+
+
+def _cost_of(model: str | None, counts: dict[str, int]) -> float:
+    return cost_usd(
+        model=model,
+        input_tokens=counts["input_tokens"],
+        output_tokens=counts["output_tokens"],
+        cache_read_tokens=counts["cache_read_tokens"],
+        cache_creation_tokens=counts["cache_creation_tokens"],
     )
+
+
+def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
+    """``(total tokens, USD)`` for one summary row — or ``(None, None)``.
+
+    A row whose four counters are all absent or zero has no measurement
+    behind it: the UsageProcessor has not summed this file's ``message.usage``
+    blocks yet, or the transcript carried none. That is not the same
+    statement as "this session cost nothing", so it prices to ``None`` and
+    the UI renders a dash — the same distinction the transcript viewer
+    already draws in its own header.
+
+    Cost comes from ``src.llm_pricing``, the one place token counts become
+    USD, priced on THIS row's model: an unrecognized or unrecorded model
+    resolves to that module's deliberately-expensive default rather than
+    being dropped.
+    """
+    counts = _token_counts(row)
+    total = sum(counts.values())
+    if total == 0:
+        return None, None
+    return total, round(_cost_of(row.get("primary_model"), counts), 6)
+
+
+def _trend_unit(since_minutes: int) -> str:
+    """The bucket a window of this length should be drawn in.
+
+    A sparkline wants on the order of a dozen points: bucketing a 24-hour
+    window by day gives one or two (a line through nothing), and a year by
+    day gives 365 crammed into 90 pixels. Hours up to two days, days up to
+    four months, weeks beyond.
+    """
+    if since_minutes <= 60 * 48:
+        return "hour"
+    if since_minutes <= 60 * 24 * 120:
+        return "day"
+    return "week"
+
+
+def _floor_bucket(when: datetime, unit: str) -> datetime:
+    """The bucket `when` belongs to, in UTC, matching SQL's `date_trunc`.
+
+    Naive UTC on purpose: both repositories truncate
+    `(anchor) AT TIME ZONE 'UTC'`, which yields a wall clock with no zone,
+    and a generated bucket that carried one would never equal a queried one.
+    """
+    at = when.astimezone(UTC).replace(tzinfo=None) if when.tzinfo else when
+    at = at.replace(minute=0, second=0, microsecond=0)
+    if unit == "hour":
+        return at
+    at = at.replace(hour=0)
+    if unit == "day":
+        return at
+    # `date_trunc('week')` is Monday in both engines.
+    return at - timedelta(days=at.weekday())
+
+
+def _bucket_span(unit: str) -> timedelta:
+    return {"hour": timedelta(hours=1), "day": timedelta(days=1)}.get(unit, timedelta(weeks=1))
+
+
+def _trend_points(
+    groups: list[dict],
+    *,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    unit: str = "day",
+) -> list[dict]:
+    """Per-model bucket rows -> one point per bucket, cost priced per model.
+
+    Same rule as the window total: each model's tokens are priced on its own
+    rate card and only then summed, because a bucket that ran two models is
+    otherwise charged at whichever one the caller picked.
+
+    **Every bucket in the window, not only the ones with sessions.** SQL
+    returns no row for a quiet period, and a line drawn through what is
+    left joins non-adjacent points as if they were neighbours: a month with
+    activity on the 1st and the 30th drew two points side by side, reading
+    as two consecutive periods of steady use. Quiet periods are real data —
+    they are the shape of the window — so they are materialized here, where
+    the window and the unit are both known, rather than in two dialects of
+    `generate_series`.
+
+    A bucket whose sessions have no token counters prices to `None`, never
+    `0.0`: the headline already withholds an unmeasured window's cost, and
+    a sparkline that dips to zero where the processor has not run yet is a
+    measurement the data does not support. An EMPTY bucket is a real zero —
+    no sessions ran, nothing was spent.
+    """
+    by_bucket: dict[Any, dict] = {}
+
+    def _blank(key: str) -> dict:
+        return {
+            "t": key,
+            "sessions": 0,
+            "measured_sessions": 0,
+            "tool_calls": 0,
+            "tool_errors": 0,
+            "tokens": 0,
+            "cost_usd": 0.0,
+        }
+
+    for g in groups:
+        bucket = g.get("bucket")
+        key = bucket.isoformat() if hasattr(bucket, "isoformat") else str(bucket)
+        point = by_bucket.setdefault(key, _blank(key))
+        counts = _token_counts(g)
+        point["sessions"] += int(g.get("sessions") or 0)
+        point["measured_sessions"] += int(g.get("measured_sessions") or 0)
+        point["tool_calls"] += int(g.get("tool_calls") or 0)
+        point["tool_errors"] += int(g.get("tool_errors") or 0)
+        point["tokens"] += sum(counts.values())
+        point["cost_usd"] += _cost_of(g.get("model"), counts)
+
+    if since is not None:
+        edge = _floor_bucket(until or datetime.now(UTC), unit)
+        step = _bucket_span(unit)
+        at = _floor_bucket(since, unit)
+        while at <= edge:
+            by_bucket.setdefault(at.isoformat(), _blank(at.isoformat()))
+            at += step
+
+    points = []
+    for p in by_bucket.values():
+        # Sessions that ran but were never measured: the bucket's cost is
+        # unknown, and saying so is the whole point of `measured_sessions`.
+        cost = None if (p["sessions"] and not p["measured_sessions"]) else round(p["cost_usd"], 6)
+        points.append(dict(p, cost_usd=cost))
+    points.sort(key=lambda p: p["t"])
+    return points
+
+
+def _facet_key(row: dict) -> tuple[str, str] | None:
+    """``(corpus, thread_id)`` for one listing row, or ``None``.
+
+    An exported chat conversation is analyzed by the chat driver under its
+    chat id; a session pushed off a laptop by the analyst driver under the id
+    its turns carry. The file tells us which: the exporter names it after the
+    very id its turns carry, so ``basename == chat-<session_id>.jsonl`` is the
+    export's signature (`app/chat/session_export.py`). That is the same test
+    `services/session_processors/facets.py` uses to decide which driver owns
+    the file, and it is deliberately NOT the bare `chat-` prefix — a laptop
+    session someone named `chat-notes.jsonl` belongs to the analyst corpus,
+    and looking it up in the other one would find nothing forever.
+    """
+    session_id = (row.get("session_id") or "").strip()
+    session_file = row.get("session_file") or ""
+    if not session_id:
+        return None
+    basename = session_file.rsplit("/", 1)[-1]
+    return ("chat" if basename == f"chat-{session_id}.jsonl" else "analyst", session_id)
+
+
+def _outcome_store() -> Any | None:
+    """The facets repo, or ``None`` when this instance cannot read it.
+
+    `session_facets` is Postgres-only (A3). The sessions browser is not a
+    PG-only feature, so on the frozen DuckDB backend it degrades — the column
+    is declared unavailable and every other number on the page still answers.
+    """
+    try:
+        return session_facets_repo()
+    except RequiresPostgresBackend:
+        return None
+
+
+def _outcome_availability(store: Any | None, *, read_failed: bool = False) -> dict:
+    from app.instance_config import get_session_analysis_config
+
+    # `read_failed` matters because the alternative is a lie: if the batch
+    # verdict read throws, every row carries `outcome: null`, which is the
+    # exact shape of "nobody has analyzed this conversation". Declaring the
+    # column unavailable hides it instead of filling it with dashes that
+    # claim a measurement was taken and came back empty.
+    available = store is not None and not read_failed
+    reason = None
+    if store is None:
+        reason = "requires_postgres"
+    elif read_failed:
+        reason = "read_failed"
+    return {
+        "available": available,
+        "reason": reason,
+        # Stored verdicts stay readable with extraction off; they just stop
+        # being produced. The page says which of the two it is showing.
+        "extraction_enabled": get_session_analysis_config() is not None,
+    }
+
+
+def _iso(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+def _annotation_store() -> Any | None:
+    """The annotations repo, or ``None`` where it cannot be read.
+
+    `session_annotations` is Postgres-only (A3), and the sessions browser is
+    not a PG-only feature: on the frozen DuckDB backend the listing still
+    answers, with the annotation column declared unavailable — the same
+    degradation the Outcome column makes, for the same reason.
+    """
+    try:
+        return session_annotations_repo()
+    except RequiresPostgresBackend:
+        return None
+
+
+def _attach_annotations(store: Any | None, out: list[dict]) -> bool:
+    """Join each row's human annotation on in ONE read; True if that failed.
+
+    Returned rather than swallowed for the same reason the verdict read's
+    failure is: an absent annotation and an unreadable store look identical
+    on the row, and only one of them means "nobody has said anything".
+    """
+    found: dict = {}
+    read_failed = False
+    if store is not None and out:
+        keys = [d.get("session_file") for d in out if d.get("session_file")]
+        try:
+            found = store.get_many(keys)
+        except Exception:
+            read_failed = True
+            logger.exception("sessions: reading session annotations failed; serving rows without them")
+    for d in out:
+        annotation = found.get(d.get("session_file") or "")
+        if annotation:
+            # `updated_at` rides the row: an annotation without its signature
+            # is a rumour (see src/models/session_annotations.py).
+            annotation = {**annotation, "updated_at": _iso(annotation.get("updated_at"))}
+        d["annotation"] = annotation or None
+    return read_failed
+
+
+def _annotation_availability(store: Any | None, *, read_failed: bool = False) -> dict:
+    available = store is not None and not read_failed
+    reason = None
+    if store is None:
+        reason = "requires_postgres"
+    elif read_failed:
+        reason = "read_failed"
+    return {"available": available, "reason": reason}
+
+
+def _annotation_filter_terms(
+    store: Any | None, *, tag: str | None, review: str | None, rating: str | None
+) -> dict:
+    """The annotation filters, as terms the sessions query applies itself.
+
+    Nothing is pre-resolved: `session_annotations` lives in the same database
+    as the listing wherever it exists, so these become a JOIN inside the one
+    statement that already carries the window and every other filter — the
+    lesson the verdict filter learned the hard way (see `_sessions_where` in
+    `src/repositories/usage_pg.py`).
+    """
+    # Validate the input BEFORE asking whether this backend can serve it.
+    # A malformed filter is malformed on every backend; checking the store
+    # first made the same bad request answer 422 on Postgres and a typed 501
+    # on DuckDB, which tells the caller their instance lacks a feature when
+    # what they actually sent was nonsense.
+    #
+    # Normalized through the SAME helper the writes use: tags are stored
+    # lowercased and trimmed, so `--tag Billing` matched nothing at all —
+    # an exact filter against a normalized column has to normalize too.
+    # Server-side rather than in each client, so the page, the CLI and any
+    # other caller inherit it from one definition.
+    if tag:
+        normalized = canonical_tags([tag])
+        if not normalized:
+            # A caller asked to filter by something that means nothing. Left
+            # alone this filters on whitespace and returns an empty list that
+            # looks like an answer.
+            raise HTTPException(
+                status_code=422, detail="tag must contain at least one non-whitespace character"
+            )
+        tag = normalized[0]
+        # Bounded HERE, on the normalized value, because that is what a write
+        # bounds. Enforcing the cap on the raw query string instead made a
+        # stored 40-character tag unfilterable the moment somebody put a
+        # space around it — the read refusing what the write had accepted.
+        if len(tag) > MAX_TAG_LENGTH:
+            raise HTTPException(
+                status_code=422, detail=f"tag must be at most {MAX_TAG_LENGTH} characters once normalized"
+            )
+    if not tag and not review and not rating:
+        return {}
+    if store is None:
+        raise RequiresPostgresBackend("session annotation filters")
+    return {"tag": tag, "review": review, "rating": rating}
+
+
+def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: str | None) -> dict:
+    """The verdict filter, as terms the sessions query applies itself.
+
+    Nothing is pre-resolved here. `session_facets` lives in the same database
+    as the listing wherever it exists at all, so the filter is an EXISTS on
+    the facet's real key — corpus AND thread id — inside the one statement
+    that already carries the window, the user, the model and the surface.
+    Resolving it to an id list first lost the corpus, guessed at the facet's
+    time column, and had to be capped; see `_sessions_where` in
+    `src/repositories/usage_pg.py` for what each of those cost.
+
+    What this function still owns is the REFUSAL: the store is unreadable on
+    a DuckDB app-state backend, and answering 200 with an unfiltered list
+    would be a lie about what the rows are.
+    """
+    if not outcome and not category:
+        return {}
+    if store is None:
+        raise RequiresPostgresBackend("session outcome filters")
+    return {"outcome": outcome, "facet_category": category}
+
+
+def _decorate_rows(rows: list[dict]) -> list[dict]:
+    """The listing's row shape, derived once for every endpoint that serves it.
+
+    `/list` and `/search` hand the same rows to the same renderer, so the
+    derivations — timestamps, the on-disk directory, tokens, the price basis
+    — live here instead of in each endpoint.
+    """
     out = []
     for d in rows:
         for k in ("started_at", "ended_at"):
@@ -101,13 +461,384 @@ def list_sessions(
         # `<dir>/<file>` shape so the UI defaults to "_" instead of crashing.
         sf = d.get("session_file") or ""
         d["session_dir"] = sf.split("/", 1)[0] if "/" in sf else ""
+        # Tokens and USD are DERIVED here, not stored: the counters are on the
+        # row already, and pricing is model-aware (see `_tokens_and_cost`).
+        # Deriving per response also means a price-table correction reprices
+        # history on the next render instead of needing a backfill.
+        d["total_tokens"], d["cost_usd"] = _tokens_and_cost(d)
+        # `priced_as` names the price-table key the figure was derived from,
+        # mirroring `chat-cost`'s field of the same name, and is None exactly
+        # when the guardrail default priced it — the number is then an upper
+        # bound, and `cost_basis` says so in one word.
+        model = d.get("primary_model")
+        d["cost_basis"] = _cost_basis_of(model)
+        d["priced_as"] = resolve_price_key(model)
+        d["cache_accounting"] = _CACHE_ACCOUNTING
         out.append(d)
+    return out
+
+
+def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
+    """Join each row's verdict on in ONE read; returns whether that read failed.
+
+    The failure is returned rather than swallowed because `outcome: null` on
+    every row is the exact shape of "nobody has analyzed this conversation",
+    and the caller has to declare the column unavailable rather than serve
+    dashes that claim a measurement was taken.
+    """
+    verdicts: dict = {}
+    read_failed = False
+    if store is not None and out:
+        keys = [k for k in (_facet_key(d) for d in out) if k]
+        try:
+            verdicts = store.outcomes_for(keys)
+        except Exception:
+            read_failed = True
+            logger.exception("sessions: reading session outcomes failed; serving rows without them")
+    for d in out:
+        key = _facet_key(d)
+        d["outcome"] = verdicts.get(key) if key else None
+    return read_failed
+
+
+# ---------------------------------------------------------------------------
+# GET /api/admin/sessions/list
+# ---------------------------------------------------------------------------
+
+
+@router.get("/list")
+def list_sessions(
+    since_minutes: int = Query(default=10080, ge=1, le=525600),  # default 7d
+    username: str | None = None,
+    model: str | None = None,
+    only_errors: bool = False,
+    q: str | None = None,
+    source: str | None = Query(
+        default=None,
+        pattern="^(chat|cli)$",
+        description="Surface the session came from: `chat` (an exported web-chat "
+        "conversation) or `cli` (a Claude Code session pushed from a laptop). "
+        "Omit for both.",
+    ),
+    outcome: str | None = Query(
+        default=None,
+        pattern="^(succeeded|failed|unknown)$",
+        description="Filter by the session-analysis verdict: `succeeded`, `failed`, or "
+        "`unknown` for conversations nobody has analyzed yet. Postgres-only.",
+    ),
+    category: str | None = Query(
+        default=None,
+        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+    ),
+    tag: str | None = Query(
+        default=None,
+        description="Only sessions a reviewer tagged with this tag. Normalized the way a write "
+        f"normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at "
+        f"{MAX_TAG_LENGTH} characters. Postgres-only.",
+    ),
+    review: str | None = Query(
+        default=None,
+        pattern="^(needs_review|reviewed|unreviewed)$",
+        description="The review queue: `needs_review` (flagged for a look), `reviewed` (somebody "
+        "signed off) or `unreviewed` (nobody has said either way). Postgres-only.",
+    ),
+    rating: str | None = Query(
+        default=None,
+        pattern="^(good|bad)$",
+        description="A reviewer's own thumb, as distinct from the pipeline's success verdict. Postgres-only.",
+    ),
+    anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
+    sort: str = Query(default="started_at:desc"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=50000),
+    _user: dict = Depends(require_admin),
+):
+    since = _window_since(since_minutes)
+    # anchor=uploaded (default) windows on ARRIVAL, so late queue catch-ups
+    # stay visible in recent windows; anchor=started restores the old view.
+    filters = {
+        "since": since,
+        "username": username,
+        "model": model,
+        "only_errors": only_errors,
+        "q": q,
+        "source": source,
+        "anchor": anchor,
+    }
+    store = _outcome_store()
+    filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
+    annotations = _annotation_store()
+    filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
+    sort_col, _, sort_dir = sort.partition(":")
+    direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
+
+    repo = usage_repo()
+    total = repo.sessions_count(filters)
+    rows = repo.sessions_list(
+        filters,
+        sort_col=sort_col,
+        direction=direction,
+        limit=limit,
+        offset=offset,
+    )
+    out = _decorate_rows(rows)
+    verdict_read_failed = _attach_verdicts(store, out)
+    annotation_read_failed = _attach_annotations(annotations, out)
+
     return {
         "rows": out,
+        "outcomes": _outcome_availability(store, read_failed=verdict_read_failed),
+        "annotations": _annotation_availability(annotations, read_failed=annotation_read_failed),
         "total": int(total or 0),
         "limit": limit,
         "offset": offset,
         "next_offset": offset + limit if (offset + limit) < (total or 0) else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /api/admin/sessions/search
+# ---------------------------------------------------------------------------
+
+#: How many of the window's sessions one search may consider. The scan's own
+#: budget (`src/session_search.SearchLimits`) bounds the READING; this bounds
+#: the candidate set, so a 90-day window does not build a 40 000-row list in
+#: memory before the scanner can decline to read it.
+_SEARCH_CANDIDATE_CAP = 500
+
+
+def _search_path(session_file: str) -> Path | None:
+    """`<dir>/<name>.jsonl` from a listing row → a contained path, or None.
+
+    Same containment the transcript viewer applies (`_resolve_session_target`)
+    minus its identity lookups, which cost a query per row: the stored
+    `session_file` already carries the on-disk directory, so there is nothing
+    to derive — only to validate. Both segments pass the same allowlists, and
+    the resolved path must still be under the session root, so no `..` and no
+    symlink can walk out of it.
+    """
+    if not session_file or "/" not in session_file:
+        return None
+    dir_name, _, name = session_file.partition("/")
+    if not _USERNAME_RE.match(dir_name) or not _SESSION_FILE_RE.match(name):
+        return None
+    root = _session_data_dir().resolve()
+    path = (root / dir_name / name).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return None
+    return path
+
+
+def _match_in_verdict(verdict: dict | None, folded: str) -> str | None:
+    """The PII-free facet text a search should also reach.
+
+    `task_label` and `task_summary` are the analysis pipeline's own one-line
+    description of a conversation, already stored and already safe to show.
+    Matching them costs no IO and answers the common case — "the session
+    about the revenue reconciliation" — even for transcripts the scan's
+    budget never reached.
+    """
+    if not verdict:
+        return None
+    for field in ("label", "summary"):
+        value = verdict.get(field)
+        if isinstance(value, str) and folded in value.casefold():
+            return value
+    return None
+
+
+@router.get("/search")
+def search_sessions(
+    q: str = Query(
+        min_length=MIN_SEARCH_TERM_LENGTH,
+        max_length=MAX_SEARCH_TERM_LENGTH,
+        description="Text to look for. Matches the session id and filename, the "
+        "analysis pipeline's own task label/summary, and — for as many of the "
+        "window's transcripts as the read budget allows — the conversation itself.",
+    ),
+    since_minutes: int = Query(default=10080, ge=1, le=525600),
+    username: str | None = None,
+    model: str | None = None,
+    only_errors: bool = False,
+    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    outcome: str | None = Query(
+        default=None,
+        pattern="^(succeeded|failed|unknown)$",
+        description="Filter by the session-analysis verdict before searching. Postgres-only.",
+    ),
+    category: str | None = Query(
+        default=None,
+        description="Filter by the analyzed task category before searching. Postgres-only.",
+    ),
+    tag: str | None = Query(
+        default=None,
+        description="Only sessions a reviewer tagged with this tag. Normalized then bounded, "
+        "exactly as a write normalizes it. Postgres-only.",
+    ),
+    review: str | None = Query(
+        default=None,
+        pattern="^(needs_review|reviewed|unreviewed)$",
+        description="The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only.",
+    ),
+    rating: str | None = Query(
+        default=None,
+        pattern="^(good|bad)$",
+        description="A reviewer's own thumb. Postgres-only.",
+    ),
+    anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
+    sort: str = Query(default="started_at:desc"),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: dict = Depends(require_admin),
+):
+    """Find sessions by what they were ABOUT, not just who ran them.
+
+    The listing's own `q` matches ids and filenames, which nobody knows by
+    heart. This one also reads the transcripts — on demand, never indexed,
+    so no conversation text is copied into app-state — for the sessions the
+    operator has already narrowed to with the filters they can see.
+
+    The budget is finite and the answer says so. `search.complete` is false
+    whenever a cap stopped the scan, `search.scanned` and `search.candidates`
+    say how much of the window was actually read, and `search.stopped` names
+    the cap that bit. Without that, a window too large to read looks exactly
+    like a window with nothing in it.
+    """
+    filters = {
+        "since": _window_since(since_minutes),
+        "username": username,
+        "model": model,
+        "only_errors": only_errors,
+        # Deliberately NOT the listing's `q`: that one is an id/filename
+        # predicate in SQL, and applying it here would drop every row whose
+        # match is in its transcript — the rows this endpoint exists to find.
+        "q": None,
+        "source": source,
+        "anchor": anchor,
+    }
+    store = _outcome_store()
+    filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
+    annotations = _annotation_store()
+    filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
+    sort_col, _, sort_dir = sort.partition(":")
+    direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
+
+    repo = usage_repo()
+    candidates = repo.sessions_count(filters)
+    rows = _decorate_rows(
+        repo.sessions_list(
+            filters,
+            sort_col=sort_col,
+            direction=direction,
+            limit=_SEARCH_CANDIDATE_CAP,
+            offset=0,
+        )
+    )
+    verdict_read_failed = _attach_verdicts(store, rows)
+    annotation_read_failed = _attach_annotations(annotations, rows)
+
+    folded = q.casefold()
+    matched: list[dict] = []
+    to_scan: list[tuple[str, Path]] = []
+    by_key: dict[str, dict] = {}
+    unresolved = 0
+    for d in rows:
+        name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
+        if folded in name_hay:
+            d["match"] = "name"
+            d["snippet"] = None
+            matched.append(d)
+            continue
+        summary_hit = _match_in_verdict(d.get("outcome"), folded)
+        if summary_hit:
+            d["match"] = "summary"
+            d["snippet"] = summary_hit
+            matched.append(d)
+            continue
+        path = _search_path(d.get("session_file") or "")
+        if path is None:
+            # A row whose stored path cannot be resolved — a legacy
+            # basename-only `session_file`, or one the containment check
+            # refuses — is exactly as unread as a file that will not open.
+            # Dropping it silently let `complete` certify an answer for a
+            # session nobody ever looked at.
+            unresolved += 1
+            continue
+        key = str(d.get("session_file"))
+        by_key[key] = d
+        to_scan.append((key, path))
+
+    report = scan_transcripts(to_scan, q)
+    for key, hit in report.hits.items():
+        d = by_key[key]
+        d["match"] = "transcript"
+        d["snippet"] = hit.snippet
+        d["match_role"] = hit.role
+        matched.append(d)
+
+    # Back into the listing's own order: the scan hands its hits back in the
+    # order it read them, and a result set that reorders itself by HOW a row
+    # matched would be unreadable beside the same rows in the table.
+    order = {id(d): i for i, d in enumerate(rows)}
+    matched.sort(key=lambda d: order[id(d)])
+
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.sessions_search",
+        resource="sessions",
+        params={
+            "chars": len(q),
+            "candidates": int(candidates or 0),
+            "scanned": report.scanned_files,
+            "matched": len(matched),
+        },
+    )
+
+    considered = len(rows)
+    # Three different things can leave part of the window unanswered: the
+    # candidate cap (too many sessions to consider), the scan budget (too
+    # much text to read) and a file that would not open. All three make the
+    # answer partial, and `complete` is false for every one of them — a
+    # search that read 5 of 42 transcripts and reported "searched them all"
+    # would turn 37 unanswered questions into a confident "not there".
+    over_cap = (candidates or 0) > considered
+    unsearched = max(0, (candidates or 0) - considered) + max(
+        0, len(to_scan) - report.scanned_files - report.unreadable
+    )
+    return {
+        "rows": matched[:limit],
+        "outcomes": _outcome_availability(store, read_failed=verdict_read_failed),
+        "annotations": _annotation_availability(annotations, read_failed=annotation_read_failed),
+        "search": {
+            "q": q,
+            # How many sessions the filters selected, how many this request
+            # looked at at all, and how many transcripts it actually read.
+            "candidates": int(candidates or 0),
+            "considered": considered,
+            "scanned": report.scanned_files,
+            "scanned_bytes": report.scanned_bytes,
+            # Files that would not open PLUS rows whose stored path could not
+            # be resolved at all: one number, because they answer the reader's
+            # question identically — this session's text was not examined, so
+            # its silence is not evidence of anything.
+            "unreadable": report.unreadable + unresolved,
+            # Sessions whose text was never examined at all. A row matched by
+            # id or summary is NOT one of these: it has its answer already.
+            "unsearched": unsearched,
+            "matched": len(matched),
+            # True only when every candidate was actually answered.
+            "complete": not unsearched and not report.unreadable and not unresolved,
+            # EVERY limit that fired, not the last one to speak. Two
+            # independent caps can bite in one request — the candidate cap
+            # before the scan starts, a scan budget during it — and naming
+            # only the second attributed all of `unsearched` to it: "600 not
+            # searched because the file budget ran out" hid the 500 the
+            # window never offered the scanner at all. A reader who narrows
+            # the window on that advice fixes the wrong cap.
+            "stopped": (["candidate_cap"] if over_cap else []) + ([report.stopped] if report.stopped else []),
+        },
+        "limit": limit,
     }
 
 
@@ -119,26 +850,119 @@ def list_sessions(
 @router.get("/kpis")
 def kpis(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
-    username: Optional[str] = None,
-    model: Optional[str] = None,
+    username: str | None = None,
+    model: str | None = None,
     only_errors: bool = False,
-    q: Optional[str] = None,
+    q: str | None = None,
+    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    outcome: str | None = Query(
+        default=None,
+        pattern="^(succeeded|failed|unknown)$",
+        description="Filter by the session-analysis verdict: `succeeded`, `failed`, or "
+        "`unknown` for conversations nobody has analyzed yet. Postgres-only.",
+    ),
+    category: str | None = Query(
+        default=None,
+        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+    ),
+    tag: str | None = Query(
+        default=None,
+        description="Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only.",
+    ),
+    review: str | None = Query(
+        default=None,
+        pattern="^(needs_review|reviewed|unreviewed)$",
+        description="The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only.",
+    ),
+    rating: str | None = Query(
+        default=None, pattern="^(good|bad)$", description="A reviewer's own thumb. Postgres-only."
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),
 ):
     since = _window_since(since_minutes)
-    k = usage_repo().sessions_kpis(
-        {
-            "since": since,
-            "username": username,
-            "model": model,
-            "only_errors": only_errors,
-            "q": q,
-            "anchor": anchor,
-        }
-    )
+    filters = {
+        "since": since,
+        # The upper edge, pinned ONCE for the whole response. This endpoint
+        # makes four reads — totals, the series, the percentiles, the
+        # failing tools — and each opens its own connection, so a session
+        # arriving between them was counted by the later ones only and the
+        # trend stopped summing to the headline it sits under. A shared
+        # transaction across four methods of a frozen repo pair would be a
+        # far larger change for the same guarantee about arrivals; an
+        # UPDATE landing mid-request can still be seen unevenly, which is
+        # why this is a closed window rather than a claimed snapshot.
+        "until": datetime.now(UTC),
+        "username": username,
+        "model": model,
+        "only_errors": only_errors,
+        "q": q,
+        "source": source,
+        "anchor": anchor,
+    }
+    filters.update(_outcome_filter_terms(_outcome_store(), outcome=outcome, category=category))
+    filters.update(_annotation_filter_terms(_annotation_store(), tag=tag, review=review, rating=rating))
+    repo = usage_repo()
+    k = repo.sessions_kpis(filters)
     tool_calls_total = k["tool_calls_total"]
     error_rate = (k["tool_errors_total"] / tool_calls_total) if tool_calls_total else 0.0
+
+    # Priced per model, then summed — never the other way round. The repo
+    # hands back one group per `primary_model` precisely so the window's cost
+    # is the sum of each model's own rate card; pooling the tokens first would
+    # charge a window of mixed models at whichever one won.
+    by_model = repo.sessions_token_totals_by_model(filters)
+    tokens_total = sum(sum(_token_counts(g).values()) for g in by_model)
+    cost_total = sum(_cost_of(g.get("model"), _token_counts(g)) for g in by_model)
+
+    # How many SESSIONS in the window carry usage at all. The rows already
+    # price a session with no counters to `None`; summing the same sessions
+    # into a confident `$0.00` here would say the opposite about the same
+    # data. `none` -> the total is withheld; `partial` -> it is a floor.
+    #
+    # Named for what it counts. It certifies that every session was measured,
+    # never that each one's four counters are complete — see
+    # `_CACHE_ACCOUNTING` for the half this table cannot answer.
+    measured = sum(int(g.get("measured_sessions") or 0) for g in by_model)
+    sessions_seen = sum(int(g.get("sessions") or 0) for g in by_model)
+    # How much of this total is a guess at the guardrail tier. Counted over
+    # MEASURED sessions only: an unmeasured one contributes no cost, so
+    # counting it here would inflate the caveat instead of sizing it.
+    default_priced = sum(
+        int(g.get("measured_sessions") or 0) for g in by_model if not resolve_price_key(g.get("model"))
+    )
+    # The window's basis is the honest summary of its groups': a window that
+    # priced even one session at the guardrail rate is `mixed`, and one where
+    # nothing resolved is `default_rate`. Reporting a constant `primary_model`
+    # here — as this did — said every token was charged at a session's own
+    # model while `default_priced_sessions` said otherwise two lines down.
+    window_basis = (
+        _COST_BASIS if not default_priced else (_COST_BASIS_DEFAULT if default_priced == measured else "mixed")
+    )
+    unmeasured = max(sessions_seen - measured, 0)
+    coverage = "complete" if not unmeasured else ("partial" if measured else "none")
+
+    # The trend, the spread and the failing tools ride along with the
+    # aggregate rather than living behind their own endpoints: the page draws
+    # them in one render, and two round trips for one view is a slower page
+    # and a second chance for the halves to disagree about the window. Same
+    # reasoning as `/api/admin/session-analysis/summary`.
+    trend_unit = _trend_unit(since_minutes)
+    trend = _trend_points(
+        repo.sessions_bucketed_series(filters, unit=trend_unit),
+        # The window the caller asked for, so a quiet period is drawn as a
+        # quiet period rather than skipped — the same closed interval the
+        # four reads above share.
+        since=since,
+        until=filters["until"],
+        unit=trend_unit,
+    )
+    percentiles = repo.sessions_duration_percentiles(filters)
+    failing_tools = [
+        dict(t, rate=round(t["errors"] / t["invocations"], 4) if t["invocations"] else 0.0)
+        for t in repo.sessions_failing_tools(filters, limit=5)
+    ]
+
     return {
         "sessions_total": k["sessions_total"],
         "distinct_users": k["distinct_users"],
@@ -146,16 +970,534 @@ def kpis(
         "tool_calls_total": tool_calls_total,
         "tool_errors_total": k["tool_errors_total"],
         "tool_error_rate": round(error_rate, 4),
+        "tokens_total": tokens_total,
+        "cost_usd_total": None if coverage == "none" else round(cost_total, 6),
+        "session_coverage": coverage,
+        "measured_sessions": measured,
+        "unmeasured_sessions": unmeasured,
+        "cost_basis": window_basis,
+        "default_priced_sessions": default_priced,
+        "cache_accounting": _CACHE_ACCOUNTING,
+        "duration_seconds": percentiles,
+        "trend": {"bucket": trend_unit, "points": trend},
+        "failing_tools": failing_tools,
     }
 
 
 @router.get("/facets")
 def facets(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
+    anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),
 ):
+    """Dropdown options for the listing — windowed on the listing's OWN
+    anchor (arrival by default), so a value can never be missing from a
+    dropdown while its sessions are in the table below it."""
     since = _window_since(since_minutes)
-    return usage_repo().sessions_facets(since)
+    facets = usage_repo().sessions_facets(since, anchor=anchor)
+    # Tags come from the data, not a fixed vocabulary: one somebody invented
+    # yesterday should be offered, one nobody uses should not. Deliberately
+    # NOT windowed — a tag is a standing label on a session, and hiding it
+    # because its sessions fell out of the window would make the filter
+    # blink in and out as the operator changes the window.
+    store = _annotation_store()
+    facets["tags"] = []
+    # An empty vocabulary and an unreadable one look identical on the wire,
+    # and they are different answers: "nobody has tagged anything" invites
+    # tagging something, while "we could not read the tags" means the
+    # filter below it is not to be trusted. The page rebuilds its dropdown
+    # from this list, so without the marker a blip would also wipe the
+    # options it already had.
+    facets["tags_read_failed"] = False
+    if store is not None:
+        try:
+            facets["tags"] = store.known_tags()
+        except Exception:
+            logger.exception("sessions facets: reading the tag vocabulary failed")
+            facets["tags_read_failed"] = True
+    return facets
+
+
+# ---------------------------------------------------------------------------
+# PUT/DELETE /api/admin/sessions/{username}/{session_file}/annotation
+# ---------------------------------------------------------------------------
+
+
+def _annotation_for_response(row: dict | None) -> dict | None:
+    if not row:
+        return None
+    return {**row, "updated_at": _iso(row.get("updated_at")), "created_at": _iso(row.get("created_at"))}
+
+
+def _parse_version(expected: str) -> datetime | None:
+    """The caller's claimed version as a datetime, or None if unparseable.
+
+    Only parses. Whether it is still the stored version is decided by the
+    write itself — a comparison made here would be a read-then-write, and
+    two callers can both pass one before either commits.
+    """
+    try:
+        wanted = datetime.fromisoformat(str(expected))
+    except (TypeError, ValueError):
+        return None
+    return wanted.replace(tzinfo=UTC) if wanted.tzinfo is None else wanted
+
+
+def _annotation_key(username: str, session_file: str, *, store: Any | None = None) -> str:
+    """`<dir>/<file>.jsonl` — the listing's own key — from two URL segments.
+
+    The `{username}` segment is whatever the caller had: the on-disk
+    DIRECTORY (what the page sends), or the display e-mail (what an operator
+    copies out of `agnes admin sessions list`, and what the transcript and
+    download routes already accept). The listing's key is always the
+    directory, so concatenating the segment verbatim filed an e-mail-keyed
+    annotation that could never join to a row — stored, acknowledged, and
+    invisible forever.
+
+    It resolves through the same `_resolve_dir_candidates` mapping the
+    transcript route uses, then picks, in order:
+
+    1. a candidate that ALREADY has an annotation, so re-annotating one
+       session by another spelling updates that row instead of forking a
+       second one;
+    2. a candidate whose transcript is on disk — the ordinary case;
+    3. the segment as typed, because an annotation may outlive the file a
+       retention prune removed, and requiring the transcript to still exist
+       would deny a note to exactly the sessions somebody most wants to
+       leave one on.
+
+    Validated, not trusted: every candidate passes the same allowlists the
+    transcript viewer applies before it can become part of a key. `.` and
+    `..` clear the character allowlist (dots are legal in a directory name)
+    and mean something else entirely; nothing here touches the filesystem to
+    BUILD the key, so the `resolve()`/`relative_to()` guard the transcript
+    viewer relies on has no equivalent — the explicit check below is it.
+    """
+    if not _SESSION_FILE_RE.match(session_file):
+        raise HTTPException(status_code=400, detail="invalid session_file")
+
+    candidates = [
+        name
+        for name in _resolve_dir_candidates(username)
+        if _USERNAME_RE.match(name) and name.strip(".") != ""
+    ]
+    if not candidates:
+        raise HTTPException(status_code=400, detail="invalid session directory")
+
+    if store is not None and len(candidates) > 1:
+        for name in candidates:
+            try:
+                if store.get(f"{name}/{session_file}"):
+                    return f"{name}/{session_file}"
+            except Exception:
+                logger.exception("annotation key: reading an existing annotation failed")
+                break
+
+    for name in candidates:
+        if (_session_data_dir() / name / session_file).is_file():
+            return f"{name}/{session_file}"
+
+    return f"{candidates[0]}/{session_file}"
+
+
+@router.put("/{username}/{session_file}/annotation")
+def put_annotation(
+    username: str,
+    session_file: str,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(require_admin),
+):
+    """Set what a human thinks of this session. Partial by design.
+
+    Only the fields present in the body are written: rating a session must
+    not silently drop the tags somebody else put there. `null` is a value —
+    it CLEARS that field — which is why "absent" and "null" cannot mean the
+    same thing here.
+
+    `session_annotations` is Postgres-only (A3); on the frozen DuckDB
+    backend this answers the typed `501` rather than pretending to store
+    something.
+    """
+    store = session_annotations_repo()  # raises RequiresPostgresBackend -> 501
+    key = _annotation_key(username, session_file, store=store)
+
+    # Optimistic concurrency, opt-in: a caller that read the row first may
+    # say which version it edited, and a write onto a NEWER one is refused
+    # rather than applied.
+    #
+    # Partial writes already keep two reviewers editing DIFFERENT fields out
+    # of each other's way. What they cannot help with is the same field
+    # twice — and "the reviewer's note is gone, check the audit log" is a
+    # poor answer for the one surface on this page whose entire content is
+    # somebody's considered opinion. A client that did not read first sends
+    # nothing and keeps last-write-wins, which is the right default for a
+    # one-shot `agnes admin sessions annotate`.
+    # Two shapes, because "expect this version" cannot express "expect
+    # nothing". Without the second, the FIRST write races unchecked: two
+    # reviewers open an unannotated session, both have no version to
+    # assert, and the later save silently replaces the earlier one — which
+    # is precisely the case the dialog hits most often, since most sessions
+    # have no annotation yet.
+    # The assertion travels WITH the write. Checking first and writing
+    # second leaves a window in which two saves both read the same version,
+    # both decide they are safe, and the second silently overwrites the
+    # first — the loss the assertion exists to prevent. Both conditions are
+    # evaluated by the statement itself (see `AnnotationVersionMismatch`).
+    #
+    # Two shapes, because "expect this version" cannot express "expect
+    # nothing". Without the second, the FIRST write races unchecked, which
+    # is the common case rather than the exotic one: most sessions have no
+    # annotation yet.
+    # PRESENCE, not truthiness. A caller that sent the field made an
+    # assertion, and `""` or `null` is a MALFORMED assertion rather than an
+    # absent one. Reading it as `if expected_raw` collapsed the two, so a
+    # client that serialized its version wrong got an unconditional write
+    # answered `200` — precisely the overwrite the assertion exists to
+    # prevent, and silent.
+    # BOTH assertions follow that rule, not just the version. `bool(...)`
+    # turned a malformed `expect_absent` — `null`, `0`, `""`, `[]` — into
+    # `False`, which is indistinguishable from not asserting anything. Two
+    # reviewers open an unannotated session, A saves, B's client sends
+    # `"expect_absent": null`, and B replaces A's note with a `200`.
+    if "expect_absent" in body and not isinstance(body["expect_absent"], bool):
+        raise HTTPException(status_code=422, detail="expect_absent must be true or false")
+    expect_absent = body.get("expect_absent") is True
+    asserted_version = "expected_updated_at" in body
+    expected_at: datetime | None = None
+    if asserted_version and expect_absent:
+        # Two different claims about the same row. Preferring one silently
+        # discards the other, which is the same failure in a new costume.
+        raise HTTPException(
+            status_code=422,
+            detail="send expect_absent or expected_updated_at, not both — they assert different things",
+        )
+    if asserted_version:
+        expected_at = _parse_version(body["expected_updated_at"])
+        if expected_at is None:
+            raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
+
+    fields: dict[str, Any] = {}
+    if "tags" in body:
+        tags = body["tags"]
+        if tags is not None and not isinstance(tags, list):
+            raise HTTPException(status_code=422, detail="tags must be a list of strings")
+        tags = tags or []
+        if any(not isinstance(t, str) for t in tags):
+            raise HTTPException(status_code=422, detail="tags must be a list of strings")
+        if len(tags) > MAX_TAGS:
+            raise HTTPException(status_code=422, detail=f"at most {MAX_TAGS} tags")
+        # Normalize FIRST, then judge the result. Trimming, lowercasing and
+        # de-duplicating are lossless — the caller meant the same tag either
+        # way — but lowercasing is not length-preserving in Unicode (`İ`
+        # becomes two code points), so validating the raw string let a tag
+        # pass the check and still be truncated in storage. Checking the
+        # normalized value is what makes "reject or honor" true rather than
+        # nearly true; the repository's own normalization is idempotent, so
+        # what is stored is exactly what was validated here.
+        normalized = canonical_tags(tags)
+        for t in normalized:
+            if len(t) > MAX_TAG_LENGTH:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"tag exceeds {MAX_TAG_LENGTH} characters once normalized: {t[:50]}",
+                )
+        fields["tags"] = normalized
+    if "note" in body:
+        note = body["note"]
+        if note is not None and not isinstance(note, str):
+            raise HTTPException(status_code=422, detail="note must be a string")
+        if isinstance(note, str) and len(note) > MAX_NOTE_LENGTH:
+            raise HTTPException(status_code=422, detail=f"note exceeds {MAX_NOTE_LENGTH} characters")
+        fields["note"] = note
+    if "review_state" in body:
+        state = body["review_state"]
+        if state not in (None, "", *REVIEW_STATES):
+            raise HTTPException(status_code=422, detail=f"review_state must be one of {REVIEW_STATES}")
+        fields["review_state"] = state
+    if "rating" in body:
+        rating = body["rating"]
+        if rating not in (None, "", *RATINGS):
+            raise HTTPException(status_code=422, detail=f"rating must be one of {RATINGS}")
+        fields["rating"] = rating
+    if not fields:
+        raise HTTPException(status_code=422, detail="nothing to set: send tags, note, review_state or rating")
+
+    try:
+        saved = store.upsert(
+            key,
+            actor_id=user.get("id"),
+            actor_email=user.get("email"),
+            expected_updated_at=expected_at,
+            expect_absent=expect_absent,
+            **fields,
+        )
+    except AnnotationVersionMismatch:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "annotation_changed",
+                "message": "Somebody else changed this annotation while you had it open.",
+                "current": _annotation_for_response(store.get(key)),
+            },
+        ) from None
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_annotated",
+        resource=f"sessions/{key}",
+        params={"fields": sorted(fields), "review_state": saved.get("review_state"), "rating": saved.get("rating")},
+    )
+    return {**saved, "updated_at": _iso(saved.get("updated_at")), "created_at": _iso(saved.get("created_at"))}
+
+
+@router.delete("/{username}/{session_file}/annotation", status_code=204)
+def delete_annotation(
+    username: str,
+    session_file: str,
+    expected_updated_at: str | None = Query(
+        default=None,
+        description="Only delete if this is still the stored version — the DELETE half of the "
+        "same contract `PUT` offers. Omit to delete unconditionally.",
+    ),
+    user: dict = Depends(require_admin),
+) -> Response:
+    """Remove the annotation entirely — not the same as clearing its fields.
+
+    A row with every field empty still says "somebody looked at this and
+    decided nothing"; deleting it says nobody has been here.
+
+    Takes the same optional version assertion the write does, for the same
+    reason: a dialog opened before somebody else wrote should not be able
+    to delete what they wrote. A caller that asserts nothing still deletes
+    unconditionally — `agnes admin sessions annotate --remove` is a
+    deliberate act, not a stale form.
+    """
+    store = session_annotations_repo()
+    key = _annotation_key(username, session_file, store=store)
+    # Same presence-not-truthiness rule as the write above: `?expected_updated_at=`
+    # is a malformed assertion, and reading it as falsy turned it into an
+    # unconditional delete.
+    expected_at: datetime | None = None
+    if expected_updated_at is not None:
+        expected_at = _parse_version(expected_updated_at)
+        if expected_at is None:
+            raise HTTPException(status_code=422, detail="expected_updated_at must be an ISO 8601 timestamp")
+    try:
+        # Same contract as the write, and for the same reason: the predicate
+        # rides inside the DELETE rather than in a read before it.
+        removed = store.delete(key, expected_updated_at=expected_at)
+    except AnnotationVersionMismatch:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "annotation_changed",
+                "message": "Somebody else changed this annotation while you had it open.",
+                "current": _annotation_for_response(store.get(key)),
+            },
+        ) from None
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_annotation_cleared",
+        resource=f"sessions/{key}",
+        # Whether there was anything to remove belongs in the audit row, not
+        # in a body: a DELETE answers 204 here (tests/test_api_design_rules.py),
+        # and "already gone" is success either way.
+        params={"existed": removed},
+    )
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------------
+# Saved views — a named filter set, per user
+# ---------------------------------------------------------------------------
+#
+# Its own table rather than a scope inside the audit page's
+# `user_observability_views`: that table has one `UNIQUE (user_id, name)`
+# namespace, so encoding the page in the name makes an audit view somebody
+# already called `sessions:Failed` and a sessions view called `Failed` the
+# same row — and the second save replaces the first. See
+# ``src/models/session_saved_views.py``.
+
+
+#: The filter keys a saved view may carry — the page's own state, minus
+#: `offset`. An allowlist rather than "store whatever arrives": a view holding
+#: a key nothing applies is invisible until somebody notices the results do
+#: not match the name, which is precisely the failure saved views exist to
+#: remove. `tests/test_admin_sessions_saved_view_page.py` pins this list
+#: against the page's `VIEW_KEYS` and against the query the page actually
+#: sends, so a filter cannot be advertised here and dropped there.
+SAVED_VIEW_KEYS: tuple[str, ...] = (
+    "window",
+    "anchor",
+    "username",
+    "model",
+    "source",
+    "outcome",
+    "review",
+    "tag",
+    "rating",
+    "only_errors",
+    "q",
+    "sort",
+)
+
+
+#: What each saved key may hold. Mirrors `/list`'s own `Query(pattern=...)`
+#: validation, and `tests/test_admin_sessions_saved_view_page.py` asserts the
+#: two stay in step. Validated on the way IN rather than on the way out: an
+#: unvalidated value reaches the list request unchanged, `/list` answers 422,
+#: and every loader on the page swallows that — so a single bad view leaves
+#: the page on "Loading…" with nothing saying why. The same reasoning the
+#: page's own URL whitelist already uses for a hand-edited link.
+_SAVED_VIEW_ENUMS: dict[str, tuple[str, ...]] = {
+    "anchor": ("started", "uploaded"),
+    "source": ("chat", "cli"),
+    "outcome": ("succeeded", "failed", "unknown"),
+    "review": ("needs_review", "reviewed", "unreviewed"),
+    "rating": RATINGS,
+}
+
+
+def _validate_view_query(query: dict) -> None:
+    """Refuse a filter set the page could not apply. Raises 422."""
+    unknown = sorted(k for k in query if k not in SAVED_VIEW_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unsupported filter(s) in query: {', '.join(unknown)}",
+        )
+    for key, allowed in _SAVED_VIEW_ENUMS.items():
+        if key in query and query[key] not in allowed:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{key} must be one of: {', '.join(allowed)}",
+            )
+    if "window" in query:
+        window = query["window"]
+        if not isinstance(window, int) or isinstance(window, bool) or not (1 <= window <= 525600):
+            raise HTTPException(
+                status_code=422, detail="window must be a number of minutes between 1 and 525600"
+            )
+    if "only_errors" in query and not isinstance(query["only_errors"], bool):
+        raise HTTPException(status_code=422, detail="only_errors must be true or false")
+    for key in ("username", "model", "tag", "q"):
+        if key in query and not isinstance(query[key], str):
+            raise HTTPException(status_code=422, detail=f"{key} must be a string")
+    if "tag" in query and len(query["tag"]) > MAX_TAG_LENGTH:
+        raise HTTPException(status_code=422, detail=f"tag must be at most {MAX_TAG_LENGTH} characters")
+    if "q" in query:
+        # `/search` bounds the term at both ends. A view carrying something
+        # outside that stores cleanly and then 422s the moment anybody
+        # applies it — the same read-refuses-what-the-write-accepted shape
+        # the tag filter had, in a different place.
+        term = query["q"]
+        if not isinstance(term, str):
+            raise HTTPException(status_code=422, detail="q must be a string")
+        if not (MIN_SEARCH_TERM_LENGTH <= len(term) <= MAX_SEARCH_TERM_LENGTH):
+            raise HTTPException(
+                status_code=422,
+                detail=f"q must be between {MIN_SEARCH_TERM_LENGTH} and "
+                f"{MAX_SEARCH_TERM_LENGTH} characters, the range /search accepts",
+            )
+    if "sort" in query:
+        sort = query["sort"]
+        column, _, direction = str(sort).partition(":")
+        # A sort the repository does not know silently falls back to
+        # `started_at`, so an unchecked one gives a view a name it does not
+        # keep rather than an error anybody would see.
+        if column not in SESSION_SORT_KEYS or direction not in SESSION_SORT_DIRECTIONS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"sort must be one of {', '.join(sorted(SESSION_SORT_KEYS))} with :asc or :desc",
+            )
+
+
+def _view_for_response(row: dict) -> dict:
+    return {
+        "id": row.get("id"),
+        "name": row.get("name"),
+        "query": row.get("query") or {},
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+    }
+
+
+@router.get("/views")
+def list_views(user: dict = Depends(require_admin)):
+    """This caller's saved filter sets, by name.
+
+    `session_saved_views` is Postgres-only (A3), so a DuckDB-backed instance
+    answers the typed `501` and the page hides the control — the same way it
+    hides the annotation filters it cannot serve.
+    """
+    store = session_saved_views_repo()  # raises RequiresPostgresBackend -> 501
+    return {"views": [_view_for_response(v) for v in store.list_for_user(user.get("id") or "")]}
+
+
+@router.post("/views")
+def save_view(
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(require_admin),
+):
+    """Save the current filter set under a name, replacing one of the same name.
+
+    Saving over a name is deliberate: the operator who types a name they
+    already used means "make this the view I meant", and a second `Failed`
+    the dropdown cannot tell apart would be worse than an overwrite.
+    """
+    store = session_saved_views_repo()
+    # Type first, then content: every other field here is type-checked, and
+    # `.strip()` on a truthy non-string raises — a malformed body answered
+    # 500 where it should answer 422.
+    raw_name = body.get("name")
+    if raw_name is not None and not isinstance(raw_name, str):
+        raise HTTPException(status_code=422, detail="name must be a string")
+    name = (raw_name or "").strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="name is required")
+    if len(name) > MAX_VIEW_NAME_LENGTH:
+        raise HTTPException(
+            status_code=422, detail=f"name must be at most {MAX_VIEW_NAME_LENGTH} characters"
+        )
+    query = body.get("query")
+    if query is None:
+        query = {}
+    if not isinstance(query, dict):
+        raise HTTPException(status_code=422, detail="query must be an object")
+    # Only keys the page can actually apply, holding only values it can
+    # apply them with. A view carrying `offset` or an invented key would
+    # silently do nothing on load, which is the failure mode saved views
+    # exist to remove.
+    _validate_view_query(query)
+    try:
+        saved = store.upsert(
+            user.get("id") or "", name, query, limit=MAX_VIEWS_PER_USER
+        )
+    except SavedViewLimitReached:
+        raise HTTPException(
+            status_code=409,
+            detail=f"you already have {MAX_VIEWS_PER_USER} saved views; delete one before adding another",
+        ) from None
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_view_saved",
+        resource=f"session_views/{saved.get('id')}",
+        params={"name": name, "filters": sorted(query)},
+    )
+    return _view_for_response(saved)
+
+
+@router.delete("/views/{view_id}", status_code=204)
+def delete_view(view_id: str, user: dict = Depends(require_admin)) -> Response:
+    """Drop one of this caller's saved views."""
+    store = session_saved_views_repo()
+    removed = store.delete(user.get("id") or "", view_id)
+    log_safe(
+        user_id=user.get("id"),
+        action="admin.session_view_deleted",
+        resource=f"session_views/{view_id}",
+        params={"existed": removed},
+    )
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------------------
@@ -173,6 +1515,19 @@ def facets(
 import re as _re
 
 _USERNAME_RE = _re.compile(r"^[A-Za-z0-9._@+-]{1,200}$")
+
+# A web-chat session's exported jsonl is always named this way
+# (app/chat/session_export.py::export_chat_session_jsonl) — matching the
+# filename here is what lets the transcript route tell "not exported yet"
+# apart from "never had a transcript at all" (see `_chat_id_from_session_file`
+# and its one caller below). A legacy CLI-collector filename never matches,
+# so it is entirely unaffected — no chat lookaside, no on-demand export.
+_CHAT_SESSION_FILE_RE = _re.compile(r"^chat-(?P<chat_id>.+)\.jsonl$")
+
+
+def _chat_id_from_session_file(session_file: str) -> str | None:
+    m = _CHAT_SESSION_FILE_RE.match(session_file)
+    return m.group("chat_id") if m else None
 
 
 def _resolve_dir_candidates(username: str) -> list[str]:
@@ -247,14 +1602,31 @@ def _safe_session_path(username: str, session_file: str) -> Path:
 
 def _flatten_text_content(content: Any) -> str:
     """Tool result `content` is often `list[{type:'text', text:'…'}]`. Flatten
-    to a string preserving newlines for readable rendering."""
+    to a string preserving newlines for readable rendering.
+
+    Returns a string for EVERY input and never raises. Session jsonl reaches
+    this function straight out of ``json.loads`` with no schema validation —
+    an uploaded transcript may hold ``{"type": "text", "text": 42}`` — and a
+    raise here does not merely lose a block: it 500s the whole transcript, so
+    one malformed block anywhere in a session makes that session unviewable.
+    A block whose text is not a string is dropped; the rest of the tool
+    result still renders.
+
+    TODO: replace with ``services.session_pipeline.lib.flatten_text_content``
+    (identical contract, one line apart) once #2720 lands that helper on
+    main. ``_render_transcript``'s own block walk stays either way — the
+    viewer deliberately renders tool_use/tool_result events too, and only
+    uses this helper for their text payload.
+    """
     if isinstance(content, str):
         return content
     if isinstance(content, list):
         parts = []
         for block in content:
             if isinstance(block, dict) and block.get("type") == "text":
-                parts.append(block.get("text") or "")
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
             elif isinstance(block, str):
                 parts.append(block)
         return "\n".join(parts)
@@ -319,11 +1691,18 @@ def _render_transcript(turns: list[dict]) -> list[dict]:
                 continue
             btype = block.get("type")
             if btype == "text":
+                # Same unvalidated input as _flatten_text_content above. This
+                # branch never raised, it just passed a non-string straight
+                # into an event field the API documents as text (the UI then
+                # renders it by coercion). Drop the block instead.
+                text = block.get("text")
+                if not isinstance(text, str):
+                    continue
                 events.append(
                     {
                         "kind": "text",
                         "role": role,
-                        "text": block.get("text") or "",
+                        "text": text,
                         "ts": ts,
                         "uuid": uuid,
                     }
@@ -419,7 +1798,7 @@ def download(
     )
 
 
-def _sum_usage_from_turns(turns: list[dict]) -> Optional[dict]:
+def _sum_usage_from_turns(turns: list[dict]) -> dict | None:
     """Sum ``message.usage`` across assistant turns (TCRD-222).
 
     Same field mapping the UsageProcessor uses (``usage_lib``), computed
@@ -456,14 +1835,249 @@ def _sum_usage_from_turns(turns: list[dict]) -> Optional[dict]:
     return totals
 
 
+def _chat_transcript_not_found_detail(freshness: ChatTranscriptFreshness) -> dict:
+    """Turn a failed on-demand refresh into an honest, actionable 404 body —
+    never a bare "session not found" once we know a chat session by this id
+    actually exists. See ``ensure_chat_transcript_current``'s docstring for
+    what each ``freshness`` field means.
+    """
+    if freshness.lookup_failed:
+        # We never established whether this session exists, so we must not
+        # say it does not — the id may be perfectly good and the store down.
+        return {
+            "error": "session_lookup_failed",
+            "hint": (
+                "The session store did not answer, so this is not a statement "
+                "about the id. Retry; if it persists, check the server logs "
+                "for the lookup failure."
+            ),
+        }
+    if not freshness.session_found:
+        return {
+            "error": "session_not_found",
+            "hint": "No such session. Check the id with `agnes admin sessions list`.",
+        }
+    if freshness.owner_is_system:
+        # Ahead of the flag on purpose: neither "retry shortly" nor "turn
+        # `sessions.include_chat` on" is a remedy for this one -- no tick
+        # will ever export it, flag or no flag.
+        return {
+            "error": "chat_transcript_system_identity",
+            "hint": (
+                "This session belongs to a system identity Agnes runs as itself "
+                "(the semantic drafter's auto-draft turns, for one). Its sessions "
+                "are not analyst sessions and are never materialized here; the "
+                "outcome of an auto-draft is the suggestion it filed for review."
+            ),
+        }
+    if freshness.export_disabled:
+        return {
+            "error": "chat_transcript_export_disabled",
+            "hint": (
+                "This instance has `sessions.include_chat` turned off, so chat "
+                "sessions are never materialized into a browsable transcript. "
+                "An admin can turn it on in instance.yaml."
+            ),
+        }
+    if not freshness.message_count:
+        return {
+            "error": "session_has_no_messages",
+            "hint": "This session exists but has no messages yet — there is nothing to show.",
+        }
+    since = freshness.last_message_at.isoformat() if freshness.last_message_at else "an unknown time"
+    return {
+        "error": "chat_transcript_not_exported_yet",
+        "hint": (
+            f"Not exported yet — {freshness.message_count} message(s) pending "
+            f"since {since}. Retry shortly, or check server logs if this persists."
+        ),
+    }
+
+
+def _serves_the_verified_generation(freshness: ChatTranscriptFreshness, served: str | None) -> bool:
+    """True when *served* is the exact transcript ``freshness`` vouches for.
+
+    Both halves have to be present to answer: no recorded digest (a sidecar
+    predating it, or one we could not read) and no bytes in hand (the read
+    failed) each mean "cannot confirm", which is not the same as a match and
+    must never be reported as one.
+    """
+    if freshness.content_sha256 is None or served is None:
+        return False
+    from app.chat.session_export import content_digest
+
+    return content_digest(served) == freshness.content_sha256
+
+
+def _chat_transcript_freshness_note(freshness: ChatTranscriptFreshness | None, *, served: str | None) -> dict:
+    """Say, on a transcript we ARE serving, whether we could confirm it is
+    the current one.
+
+    ``ensure_chat_transcript_current`` sets ``path`` only when the export is
+    known current — it either already was, or was just rewritten. Every
+    other outcome can still resolve to a real file on disk: the periodic
+    sweep wrote one minutes ago, and messages since then are simply not in
+    what the admin is now reading. Serving it is still the right call — in
+    the middle of an incident a partial transcript is often the only
+    evidence there is — but serving it silently lets a partial record read
+    as the whole one, which is the failure this endpoint exists to end.
+
+    ``verified`` is therefore a claim we only make when we checked, and
+    ``reason`` names what stopped us when we could not. ``freshness=None``
+    means the refresh call itself raised; ``raced`` means we wrote the file
+    but a message landed while we were writing it, so a real ``path`` is
+    still not a current one; ``export_replaced_while_reading`` means the
+    verdict was about a different generation of the file than the bytes in
+    *served*, which is why *served* is a required argument -- a verdict
+    detached from the content it describes is the failure this whole note
+    exists to prevent, not a detail a caller may omit.
+    """
+    if freshness is not None and freshness.path is not None and not freshness.raced:
+        # `path` names a file; the verdict was about one GENERATION of it.
+        # *served* is the content this response actually renders, so a
+        # verdict is only repeatable if those bytes are the ones that were
+        # verified. When they are not, something republished the file
+        # between the check and the read, and what we hold may be either
+        # newer or (through the narrow generation race in
+        # `session_export._already_covered`) older -- unknowable from here,
+        # so we serve it and say we could not confirm it.
+        if _serves_the_verified_generation(freshness, served):
+            return {"verified": True}
+        return {
+            "verified": False,
+            "reason": "export_replaced_while_reading",
+            "hint": (
+                "This transcript was rewritten between the freshness check "
+                "and this read, so what is shown could not be confirmed "
+                "current. Reload for a checked copy."
+            ),
+        }
+    if freshness is not None and freshness.raced:
+        return {
+            "verified": False,
+            "reason": "export_raced_a_new_message",
+            "hint": (
+                "A message landed while this transcript was being exported, so "
+                "what is shown is already one or more messages behind. Reload "
+                "for a current copy."
+            ),
+        }
+    if freshness is None:
+        return {
+            "verified": False,
+            "reason": "refresh_failed",
+            "hint": (
+                "Could not check whether this export is current — the refresh "
+                "itself failed (see server logs). Newer messages may be missing "
+                "from what is shown."
+            ),
+        }
+    if freshness.lookup_failed:
+        return {
+            "verified": False,
+            "reason": "session_lookup_failed",
+            "hint": (
+                "Could not check whether this export is current — the session "
+                "store did not answer. Newer messages may be missing from what "
+                "is shown; retry for a verified copy."
+            ),
+        }
+    if not freshness.session_found:
+        return {
+            "verified": False,
+            "reason": "session_not_found",
+            "hint": (
+                "This file is a historical export — the chat session it came "
+                "from no longer exists, so there is nothing left to check it "
+                "against."
+            ),
+        }
+    if freshness.owner_is_system:
+        # Ahead of the flag: this file stays frozen whatever the flag says.
+        return {
+            "verified": False,
+            "reason": "chat_transcript_system_identity",
+            "hint": (
+                "This file was exported before sessions of system identities were "
+                "kept out of the store. It is frozen: a system identity's session "
+                "is never refreshed here, so newer messages are not in it."
+            ),
+        }
+    if freshness.export_disabled:
+        return {
+            "verified": False,
+            "reason": "chat_transcript_export_disabled",
+            "hint": (
+                "This instance has `sessions.include_chat` turned off, so this "
+                "file is frozen at whatever was exported before it was turned "
+                "off. Newer messages are not in it."
+            ),
+        }
+    return {
+        "verified": False,
+        "reason": "export_not_written",
+        "hint": (
+            "Could not bring this export current (see server logs). Newer messages may be missing from what is shown."
+        ),
+    }
+
+
 @router.get("/{username}/{session_file}/transcript")
 def transcript(
     username: str,
     session_file: str,
     user: dict = Depends(require_admin),
 ):
-    session_dir, path = _resolve_session_target(username, session_file)
-    turns = parse_jsonl(path)
+    # F4 freshness follow-up (measured on a production instance, 2026-09-09):
+    # a chat session's jsonl is otherwise only (re-)written by the periodic
+    # sweep, which can lag the session's own activity by several minutes. A
+    # chat-shaped filename gets brought current here, on demand, before we
+    # even try to resolve it on disk — the same idempotent, mtime-guarded
+    # work the sweep would do a few minutes later
+    # (app/chat/session_export.py::ensure_chat_transcript_current). A
+    # non-chat (legacy CLI-collector) filename never matches and is
+    # completely unaffected.
+    chat_id = _chat_id_from_session_file(session_file)
+    chat_freshness = None
+    if chat_id is not None:
+        from app.chat.session_export import ensure_chat_transcript_current
+
+        try:
+            chat_freshness = ensure_chat_transcript_current(chat_id)
+        except Exception:
+            logger.warning("on-demand chat transcript refresh failed for %s", chat_id, exc_info=True)
+
+    try:
+        session_dir, path = _resolve_session_target(username, session_file)
+    except HTTPException as exc:
+        if exc.status_code == 404 and chat_freshness is not None:
+            # 404 says "this does not exist". When the session store never
+            # answered we cannot say that, so a lookup failure goes out as a
+            # retryable 503 instead — the caller should come back, not go
+            # hunting for a typo in a correct id.
+            status = 503 if chat_freshness.lookup_failed else 404
+            raise HTTPException(
+                status_code=status,
+                detail=_chat_transcript_not_found_detail(chat_freshness),
+            ) from exc
+        raise
+    # Read the transcript ONCE and reason about those exact bytes. The
+    # freshness verdict above was made about one GENERATION of this file, and
+    # a file can be replaced between that check and this read -- an ordinary
+    # re-export by the sweep, or the narrow generation race
+    # `session_export._already_covered` leaves open. Opening the file a
+    # second time here would repeat a verdict about content nothing ever
+    # checked, which is exactly the "partial record reading as the whole
+    # one" this endpoint exists to end.
+    raw = path.read_text(encoding="utf-8")
+    turns = parse_jsonl_text(raw, source=path)
+
+    # A file resolved and we hold its content. Whether it is the CURRENT one
+    # is a separate question, and one we can only have answered for a
+    # chat-shaped filename: a legacy CLI-collector file is not ours to
+    # refresh, so we make no claim about it.
+    freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
+
     events = _render_transcript(turns)
     tokens = _sum_usage_from_turns(turns)
     counts = _count_tools_from_events(events)
@@ -495,7 +2109,7 @@ def transcript(
     except Exception:
         logger.exception("audit_log write failed for session.transcript_view")
 
-    return {
+    body: dict[str, Any] = {
         "username": username,
         "session_file": session_file,
         "summary": summary,
@@ -503,3 +2117,6 @@ def transcript(
         "counts": counts,
         "events": events,
     }
+    if freshness_note is not None:
+        body["freshness"] = freshness_note
+    return body

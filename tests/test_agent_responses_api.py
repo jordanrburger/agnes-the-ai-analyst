@@ -93,13 +93,13 @@ def _register_agent_pat_row(owner_id: str, agent_id: str, token: str, token_id: 
     )
 
 
-def _patch_run_one_shot(monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None):
+def _patch_run_one_shot(monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None, error=None):
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         if calls is not None:
             calls.append({"user_email": user_email, "agent_id": agent_id, "prompt": prompt, "timeout_s": timeout_s})
-        return {"chat_id": chat_id, "answer": answer, "timed_out": timed_out}
+        return {"chat_id": chat_id, "answer": answer, "timed_out": timed_out, "error": error}
 
-    import app.api.agent_runtime as agent_runtime
+    from app.api import agent_runtime
 
     monkeypatch.setattr(agent_runtime, "run_one_shot", _fake_run_one_shot)
     monkeypatch.setattr(agent_runtime, "get_current_chat_manager", lambda: object())
@@ -133,6 +133,34 @@ def test_sync_happy_path_returns_answer(env, monkeypatch):
 # ---------------------------------------------------------------------------
 # auth chain
 # ---------------------------------------------------------------------------
+
+
+def test_sync_turn_that_ended_on_an_error_is_a_502_not_an_empty_200(env, monkeypatch):
+    """The same failure the background path records as a failed run: an
+    `error` frame and no answer is never served as success."""
+    _patch_run_one_shot(monkeypatch, answer="", error={"kind": "run_budget_exhausted", "message": "budget spent"})
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "what's up"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 502, r.text
+    body = r.json()
+    assert body["code"] == "run_budget_exhausted"
+    assert body["message"] == "budget spent"
+    assert body["session_id"] == "chat-1"
+    assert "answer" not in body
+
+
+def test_sync_turn_with_an_answer_despite_an_error_frame_still_answers(env, monkeypatch):
+    _patch_run_one_shot(monkeypatch, answer="partial but real", error={"kind": "engine_error", "message": "late"})
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "what's up"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["answer"] == "partial but real"
 
 
 def test_unknown_slug_returns_404(env, monkeypatch):
@@ -236,8 +264,14 @@ def test_sync_timeout_degrades_to_background_job(env, monkeypatch):
         headers=_auth(env["owner_token"]),
     )
     assert r.status_code == 202
-    job_id = r.json()["job_id"]
+    body = r.json()
+    job_id = body["job_id"]
     assert job_id
+    # `run_id` (#2493 — the non-admin MCP resolution bridge) is Postgres-
+    # only: `agent_runs` is a PG-only table (A3 ratchet), so on this
+    # DuckDB-backed harness `_open_response_run` fails soft and the key is
+    # simply absent — fails clean, never a crash or a null placeholder.
+    assert "run_id" not in body
 
     from src.repositories import jobs_repo
 
@@ -284,7 +318,7 @@ def test_sync_concurrency_cap_hit_returns_429(env, monkeypatch):
     async def _boom(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         raise ConcurrencyCapHit("user owner@test.com has 3 active sessions; cap = 3")
 
-    import app.api.agent_runtime as agent_runtime
+    from app.api import agent_runtime
 
     monkeypatch.setattr(agent_runtime, "run_one_shot", _boom)
     monkeypatch.setattr(agent_runtime, "get_current_chat_manager", lambda: object())
@@ -313,7 +347,9 @@ def test_background_true_enqueues_job_without_calling_run_one_shot(env, monkeypa
         headers=_auth(env["owner_token"]),
     )
     assert r.status_code == 202
-    job_id = r.json()["job_id"]
+    body = r.json()
+    job_id = body["job_id"]
+    assert "run_id" not in body  # PG-only (#2493) — see the sync-degrade test's note
     assert not calls  # run_one_shot must NOT run synchronously for background:true
 
     from src.repositories import jobs_repo
@@ -332,7 +368,7 @@ def test_background_job_completed_via_worker_handler(env, monkeypatch):
     deferred import inside the function body, so patching
     `app.chat.headless.run_one_shot` — not `app.api.agent_runtime
     .run_one_shot` — is the correct seam here)."""
-    import app.chat.headless as headless
+    from app.chat import headless
 
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         return {"chat_id": "chat-bg-1", "answer": "background answer", "timed_out": False}
@@ -405,7 +441,7 @@ def test_worker_handler_concurrency_cap_hit_raises_with_recognizable_prefix(env,
     traceback — it re-raises with `CONCURRENCY_CAP_ERROR_PREFIX` so
     `app/api/agent_runtime.py::_serialize_job` can surface a structured
     `{"code": "concurrency_cap", ...}` for `GET /api/v1/jobs/{id}`."""
-    import app.chat.headless as headless
+    from app.chat import headless
     from app.chat.manager import ConcurrencyCapHit
 
     async def _boom(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
@@ -444,7 +480,7 @@ def test_worker_handler_flushes_usage_accumulator_before_summing(env, monkeypatc
     worker handler must do the same, or a background/degraded run's
     reported `usage` can undercount whatever is still sitting in the
     in-memory accumulator."""
-    import app.chat.headless as headless
+    from app.chat import headless
 
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         return {"chat_id": "chat-flush-1", "answer": "flushed answer", "timed_out": False}
@@ -533,7 +569,7 @@ def test_idempotency_in_flight_reservation_returns_409(env, monkeypatch):
     AFTER the reservation lands) must not let a concurrent/retried call
     under the SAME key double-execute — it 409s in-flight instead, as long
     as the reservation is still fresh."""
-    import app.api.agent_runtime as agent_runtime
+    from app.api import agent_runtime
     from src.repositories import jobs_repo as real_jobs_repo
 
     class _BoomJobsRepo:
@@ -660,6 +696,31 @@ def test_get_job_status_mapping(env, monkeypatch):
     assert done_get.json()["result"]["answer"] == "done answer"
 
 
+def test_a_job_whose_turn_failed_reads_as_failed_with_a_structured_error(env, monkeypatch):
+    """A turn that ended on an engine error with no answer fails its job with
+    a JSON body; the job read returns it structured (`code` = the kind, the
+    session and usage) — what `agnes agent ask` renders."""
+    _patch_run_one_shot(monkeypatch)
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "later", "background": True},
+        headers=_auth(env["owner_token"]),
+    )
+    job_id = r.json()["job_id"]
+    from src.repositories import jobs_repo
+
+    import json as _json
+
+    from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+    claimed = jobs_repo().claim_next(kinds=["agent_response"], worker_id="w1")
+    err = {"code": "run_budget_exhausted", "message": "budget spent", "session_id": "s1", "usage": {}}
+    jobs_repo().fail(job_id, "w1", claimed["lease_token"], TURN_FAILED_ERROR_PREFIX + _json.dumps(err))
+    body = env["client"].get(f"/api/v1/jobs/{job_id}", headers=_auth(env["owner_token"])).json()
+    assert body["status"] == "failed"
+    assert body["error"] == err
+
+
 def test_get_job_concurrency_cap_error_is_structured(env, monkeypatch):
     """A job that failed via the `ConcurrencyCapHit` path
     (`app/worker/kinds.py::_run_agent_response`) surfaces a structured
@@ -685,3 +746,17 @@ def test_get_job_concurrency_cap_error_is_structured(env, monkeypatch):
     failed_get = env["client"].get(f"/api/v1/jobs/{job_id}", headers=_auth(env["owner_token"]))
     assert failed_get.json()["status"] == "failed"
     assert failed_get.json()["error"] == {"code": "concurrency_cap", "message": "cap hit"}
+
+
+def test_agnes_agent_ask_names_a_failed_turns_engine_kind(capsys):
+    """`agnes agent ask` renders a failed background turn by the engine's own
+    kind (the job error's `code`), not a generic `error`."""
+    import pytest as _pytest
+    import typer
+
+    from cli.commands.agent import _render_job_result
+
+    job = {"status": "failed", "error": {"code": "run_budget_exhausted", "message": "budget spent"}}
+    with _pytest.raises(typer.Exit):
+        _render_job_result(job, as_json=False)
+    assert "Job failed: run_budget_exhausted: budget spent" in capsys.readouterr().err

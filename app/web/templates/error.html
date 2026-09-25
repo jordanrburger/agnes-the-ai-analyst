@@ -36,7 +36,7 @@
 {# Branches further down write their own sentence. Without this the generic
    `explain` printed above them too, so an admin whose elevation is paused read
    the generic 403 copy AND the specific one. #}
-{% set _va_err = view_as_state() %}
+{% set _va_err = view_as_state() if code == 403 else None %}
 {% set _own_copy = _va_err or (message and ('view_as_self' in message or 'admin_elevation_paused' in message)) %}
 {% set _pkg_kind = _ns_parts[1] if _generic_ns else 'data package' %}
 {% set _pkg_name = (_ns_parts[2] if _generic_ns else (message.split(':', 1)[1] if _legacy_ns else None)) %}

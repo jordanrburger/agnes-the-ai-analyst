@@ -120,6 +120,69 @@ def read_tree(slug: str, ref: str, *, max_bytes: int) -> dict[str, str]:
     return files
 
 
+def blob_size(slug: str, ref: str, path: str) -> Optional[int]:
+    """Declared byte size of the blob at ``ref:path``, or ``None`` when the
+    path does not exist at that ref (or git fails). Never reads content —
+    `git cat-file -s` only — so a caller can tell "missing" from "too large"
+    BEFORE deciding whether to fetch (`read_blob` collapses both to `None`)."""
+    p = repo_path(slug)  # validates slug
+    result = subprocess.run(
+        ["git", "-C", str(p), "cat-file", "-s", f"{ref}:{path}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    try:
+        return int(result.stdout.strip())
+    except ValueError:
+        return None
+
+
+def read_blob(slug: str, ref: str, path: str, *, max_bytes: int) -> Optional[str]:
+    """Read one text blob at ``ref:path`` in app `slug`'s bare repo.
+
+    Two-step, mirroring `read_tree`'s size-then-fetch shape at single-object
+    granularity: `git cat-file -s <ref>:<path>` reports the blob's declared
+    size WITHOUT ever reading its content; only when that lookup succeeds and
+    the size fits under `max_bytes` does a second `git cat-file -p` fetch it.
+    Returns `None` for a missing path, an oversized blob, non-UTF-8 content,
+    or any git failure — same defensive posture as `read_tree`, never raises.
+    Used by the deploy-time `agnes-config/tables.json` hook
+    (`src/data_apps/tables_service.py::apply_tables_file`), where a caller
+    reads one known, small config path rather than scanning the whole tree.
+    """
+    p = repo_path(slug)  # validates slug
+    spec = f"{ref}:{path}"
+    size_result = subprocess.run(
+        ["git", "-C", str(p), "cat-file", "-s", spec],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if size_result.returncode != 0:
+        return None
+    try:
+        size = int(size_result.stdout.strip())
+    except ValueError:
+        return None
+    if size > max_bytes:
+        return None
+
+    content_result = subprocess.run(
+        ["git", "-C", str(p), "cat-file", "-p", spec],
+        capture_output=True,
+        check=False,
+    )
+    if content_result.returncode != 0:
+        return None
+    try:
+        return content_result.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
 def fast_forward_live(slug: str, sha: Optional[str] = None) -> str:
     target = sha or resolve_ref(slug, "main") or resolve_ref(slug, "HEAD")
     if not target:

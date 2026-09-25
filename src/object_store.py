@@ -27,11 +27,16 @@ mirroring the singleton-cache shape used by
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import threading
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Optional, Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from botocore.config import Config
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +62,12 @@ OBJECT_STORE_MD5_METADATA_HEADER = f"x-amz-meta-{_MD5_METADATA_KEY}"
 # here requires that; it is just one fewer thing to explain if someone reads
 # them side by side.
 _HASH_CHUNK_BYTES = 8192
+
+#: Default chunk size for `open_stream`. 1 MiB is large enough that a 25 MiB
+#: artifact costs ~25 hops between the event loop and a worker thread, and
+#: small enough that a concurrent download costs a megabyte of memory rather
+#: than the whole object.
+_READ_CHUNK_BYTES = 1024 * 1024
 
 
 def hash_file_md5(path: str | Path, chunk_size: int = _HASH_CHUNK_BYTES) -> str:
@@ -108,7 +119,7 @@ class ObjectStore(Protocol):
         already current" without re-downloading it."""
         ...
 
-    def head_md5(self, key: str) -> Optional[str]:
+    def head_md5(self, key: str) -> str | None:
         """Return the ``md5`` metadata stamped on *key* by a prior
         :meth:`put_file`, or ``None`` if the object does not exist."""
         ...
@@ -121,11 +132,29 @@ class ObjectStore(Protocol):
         temp file first would be pure overhead."""
         ...
 
-    def get_bytes(self, key: str) -> Optional[bytes]:
+    def get_bytes(self, key: str) -> bytes | None:
         """Return the raw bytes stored at *key*, or ``None`` if the object
         does not exist. Counterpart to :meth:`put_bytes` — used to read
         back small generated payloads (the marker index) rather than
         presigning + fetching over HTTP."""
+        ...
+
+    def open_stream(self, key: str, *, chunk_size: int = _READ_CHUNK_BYTES) -> Iterator[bytes] | None:
+        """A LAZY reader over the object at *key*, or ``None`` if it does not
+        exist. The lazy counterpart to :meth:`get_bytes`, for a caller serving
+        the bytes onward instead of holding them.
+
+        Every call in the returned iterator is blocking (it is a network read
+        under the hood), so an async caller must drive it off the event loop —
+        one chunk per hop, never the whole object. Closing the iterator
+        (``.close()``) releases the underlying response; a caller that stops
+        early must do so.
+
+        Exists because an artifact can be 25 MiB by default and downloads are
+        concurrent: :meth:`get_bytes` buffers the whole object per request,
+        which is fine for the small generated payloads it was written for and
+        is not fine for a download endpoint (Devin review round 5 on #2489).
+        """
         ...
 
     def delete_object(self, key: str) -> None:
@@ -133,6 +162,17 @@ class ObjectStore(Protocol):
         not exist — mirrors S3's own DELETE semantics. Used by the
         `DELETE /api/v1/agents/{id}` cascade (agent-api V1b Task 8, C14) to
         scrub harvested-artifact blobs when their owning agent is deleted."""
+        ...
+
+    def list_keys(self, prefix: str) -> Iterator[str]:
+        """Yield every key under *prefix* (paginated). Used by the
+        artifacts reconcile job; the distribution mirror keeps its own
+        marker index and does not call this."""
+        ...
+
+    def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+        """Stream the object at *key* in *chunk_size* pieces without holding
+        it in memory. Raises ``KeyError(key)`` when the object is absent."""
         ...
 
 
@@ -158,10 +198,10 @@ class S3ObjectStore:
         *,
         bucket: str,
         prefix: str = "",
-        endpoint_url: Optional[str] = None,
-        region: Optional[str] = None,
-        access_key: Optional[str] = None,
-        secret_key: Optional[str] = None,
+        endpoint_url: str | None = None,
+        region: str | None = None,
+        access_key: str | None = None,
+        secret_key: str | None = None,
     ) -> None:
         if boto3 is None:
             raise RuntimeError(_BOTO3_MISSING_MSG)
@@ -176,6 +216,28 @@ class S3ObjectStore:
         if access_key and secret_key:
             client_kwargs["aws_access_key_id"] = access_key
             client_kwargs["aws_secret_access_key"] = secret_key
+
+        # GCS's S3-interoperability endpoint (`storage.googleapis.com`,
+        # used for `endpoint_url` above on a GCS-backed instance) does not
+        # support flexible checksums. botocore >= 1.36 turns them on by
+        # default (`request_checksum_calculation="when_supported"`), which
+        # makes boto3 add an `x-amz-checksum-crc32` header to every
+        # request; GCS rejects that header and every PutObject fails with
+        # `ClientError (SignatureDoesNotMatch) ... Invalid argument`. Pin
+        # both checksum knobs back to "when_required" (boto3's pre-1.36
+        # behavior — only compute a checksum when an operation mandates
+        # one) so this works out of the box on GCS without operators
+        # having to set `AWS_REQUEST_CHECKSUM_CALCULATION`/
+        # `AWS_RESPONSE_CHECKSUM_VALIDATION` env vars themselves. Do not
+        # remove this Config — real AWS S3 and SeaweedFS tolerate the
+        # flexible-checksum headers fine, but GCS's S3-interop endpoint
+        # does not, and that is the whole reason this class exists.
+        existing_config = client_kwargs.get("config")
+        checksum_config = _no_flexible_checksums_config()
+        client_kwargs["config"] = (
+            existing_config.merge(checksum_config) if existing_config is not None else checksum_config
+        )
+
         self._client = boto3.client("s3", **client_kwargs)
 
     def _key(self, key: str) -> str:
@@ -197,7 +259,7 @@ class S3ObjectStore:
             ExtraArgs={"Metadata": {_MD5_METADATA_KEY: md5}},
         )
 
-    def head_md5(self, key: str) -> Optional[str]:
+    def head_md5(self, key: str) -> str | None:
         try:
             response = self._client.head_object(Bucket=self.bucket, Key=self._key(key))
         except Exception as exc:
@@ -216,7 +278,7 @@ class S3ObjectStore:
             Metadata={_MD5_METADATA_KEY: md5},
         )
 
-    def get_bytes(self, key: str) -> Optional[bytes]:
+    def get_bytes(self, key: str) -> bytes | None:
         try:
             response = self._client.get_object(Bucket=self.bucket, Key=self._key(key))
         except Exception as exc:
@@ -226,11 +288,90 @@ class S3ObjectStore:
         body = response["Body"].read()
         return bytes(body)
 
+    def open_stream(self, key: str, *, chunk_size: int = _READ_CHUNK_BYTES) -> Iterator[bytes] | None:
+        """See `ObjectStore.open_stream`. Yields at most `chunk_size` bytes at
+        a time and always closes the response body, including when the caller
+        abandons the iterator (a client that disconnects mid-download) — an
+        unclosed body holds its connection out of the pool until GC."""
+        try:
+            response = self._client.get_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:
+            if _is_not_found(exc):
+                return None
+            raise
+        body = response["Body"]
+
+        def _chunks() -> Iterator[bytes]:
+            try:
+                # botocore's StreamingBody has `iter_chunks`; anything else
+                # duck-typed here (a test double, a future backend) just needs
+                # `read(n)`.
+                iter_chunks = getattr(body, "iter_chunks", None)
+                if callable(iter_chunks):
+                    yield from iter_chunks(chunk_size)
+                    return
+                while True:
+                    chunk = body.read(chunk_size)
+                    if not chunk:
+                        return
+                    yield bytes(chunk)
+            finally:
+                close = getattr(body, "close", None)
+                if callable(close):
+                    with contextlib.suppress(Exception):
+                        close()
+
+        return _chunks()
+
     def delete_object(self, key: str) -> None:
         # S3's DeleteObject is already idempotent/no-op-on-missing-key —
         # no need to duck-type a not-found error away here the way
         # head_md5/get_bytes do.
         self._client.delete_object(Bucket=self.bucket, Key=self._key(key))
+
+    def list_keys(self, prefix: str) -> Iterator[str]:
+        full = self._key(prefix)
+        if prefix.endswith("/") and not full.endswith("/"):
+            full += "/"
+        paginator = self._client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=full):
+            for obj in page.get("Contents", []) or []:
+                key = obj["Key"]
+                yield key[len(self.prefix) + 1 :] if self.prefix and key.startswith(self.prefix + "/") else key
+
+    def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+        try:
+            resp = self._client.get_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:  # botocore ClientError
+            if _is_not_found(exc):
+                raise KeyError(key) from exc
+            raise
+        body = resp["Body"]
+        for chunk in body.iter_chunks(chunk_size):
+            if chunk:
+                yield chunk
+
+
+def _no_flexible_checksums_config() -> Config:
+    """Return a botocore ``Config`` pinning ``request_checksum_calculation``
+    and ``response_checksum_validation`` to ``"when_required"`` — see the
+    comment in :meth:`S3ObjectStore.__init__` for why.
+
+    Both keys were added in botocore 1.36; an older botocore raises
+    ``TypeError``/``ValueError`` when it does not recognize them, in which
+    case there is nothing to disable either — the flexible-checksum default
+    these two keys guard against was introduced in that same release — so
+    fall back to a bare ``Config()``.
+    """
+    from botocore.config import Config as _Config
+
+    try:
+        return _Config(
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+        )
+    except (TypeError, ValueError):
+        return _Config()
 
 
 def _is_not_found(exc: Exception) -> bool:
@@ -251,11 +392,11 @@ def _is_not_found(exc: Exception) -> bool:
 
 
 _lock = threading.Lock()
-_store_cache: Optional[ObjectStore] = None
+_store_cache: ObjectStore | None = None
 _store_cache_ready = False
 
 
-def _build_object_store() -> Optional[ObjectStore]:
+def _build_object_store() -> ObjectStore | None:
     from app.instance_config import (
         distribution_object_store_config,
         distribution_signed_urls_mode,
@@ -292,7 +433,7 @@ def _build_object_store() -> Optional[ObjectStore]:
     )
 
 
-def object_store() -> Optional[ObjectStore]:
+def object_store() -> ObjectStore | None:
     """Return the process-wide configured :class:`ObjectStore`, or
     ``None`` when signed-URL distribution is off or no store is
     configured. Resolved lazily on first call and cached until

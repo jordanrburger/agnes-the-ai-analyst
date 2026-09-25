@@ -28,12 +28,22 @@
 
 // ── Tour definitions ────────────────────────────────────────────────────────
 
+// Which rail the walkthrough is describing. Under the `named_browse_destinations`
+// switch (stamped as `window._agNamedDestinations` by _app_scripts.html) the
+// Library holds only files, agent outputs and collections — skills, plugins,
+// data packages and memory have their own rail rows — so the two cards that
+// describe the Library and its Add menu say different things. Read once at
+// module load; the stamp runs before the lazy import. `typeof window` so the
+// pure-function tests can evaluate this module outside a browser.
+const NAMED = typeof window !== 'undefined' && window._agNamedDestinations === true;
+
 export const TOURS = {
   // The newcomer walkthrough. It follows the path a first-time user actually
   // takes rather than the old surface-by-surface tour of /stack + /catalog
   // (both retired from the rail): they land on a fresh chat, so the FIRST
   // thing shown is the composer — asking is the product — and only then the
-  // Library, what "in stack" means, and how to add and share their own things.
+  // Library, what adding something to your agents means, and how to add and
+  // share their own things.
   welcome: [
     // Step 0: /chat — the composer. The scrim is pointer-events:none, so the
     // spotlighted input stays fully typeable while this step is up; that's the
@@ -55,8 +65,39 @@ export const TOURS = {
         'Type / to run a skill, or + to attach a file.',
       ],
     },
-    // Step 1: /chat — the Library nav item, introduced from the chat page so
-    // the concept lands before we navigate anywhere.
+    // Step 1: /chat — where the knowledge lives, introduced from the chat page
+    // so the concept lands before we navigate anywhere. Two cards under the
+    // named-destinations switch, one without:
+    //
+    //   • Switch ON: a first-time reader's Library is EMPTY (it holds only what
+    //     they upload), so a card about it teaches nothing. The rows that hold
+    //     what they came for are Marketplace (skills, plugins, agent templates)
+    //     and Data packages (governed data) — one card each, ringing the rail
+    //     row, in rail order.
+    //   • Switch OFF: the Library is the one place everything lives, so the one
+    //     Library card stays as it was.
+    ...(NAMED ? [
+    {
+      key: 'marketplace',
+      page: '/chat',
+      selector: '#nav-marketplace',
+      title: 'Marketplace: new abilities for your agents',
+      desc: 'Skills, plugins and agent templates your organization has verified, plus what colleagues share. Browse, then add what you need — your agents can use it from your very next question.',
+      points: [
+        '"Verified" means your organization has checked it.',
+      ],
+    },
+    {
+      key: 'data-packages',
+      page: '/chat',
+      selector: '#nav-data-packages',
+      title: 'Data packages: the data I can query',
+      desc: 'Governed data your admin set up, plus ready-to-run recipes on it. Add a package to your agents and I answer from it — and always show where a number came from.',
+      points: [
+        'Packages your admin marked required are already on for you.',
+      ],
+    },
+    ] : [
     {
       key: 'library',
       page: '/chat',
@@ -70,11 +111,17 @@ export const TOURS = {
         'Anything you add is private to you until you choose to share it.',
       ],
     },
-    // Step 2: /library — the "in stack" concept, the one idea that decides
-    // whether an answer can use a thing.
+    ]),
+    // Step 2: "add it to your agents", the one idea that decides whether an
+    // answer can use a thing. Taught on /library without the switch, and on
+    // /marketplace with it: a first-time reader's Library is empty there, and
+    // data packages an admin grants are already on for their agents (stack
+    // auto-membership is the default), so the Marketplace — verified skills
+    // and plugins, each with an "Add to my agents" control — is the one page
+    // where a newcomer can actually do what the card asks.
     //
-    // Anchored on a ROW'S OWN "Add" control, with the "In stack only" filter
-    // ringed alongside it (`extraSpotlight`). Getting to that took two fixes:
+    // Anchored on a ROW'S OWN "Add to my agents" control, with the "Agents use
+    // it" filter ringed alongside it (`extraSpotlight`). Getting to that took two fixes:
     //
     //   1. The filter used to lead the selector chain, which made this the one
     //      step pointing at the wrong KIND of control — the toggle FILTERS the
@@ -93,23 +140,30 @@ export const TOURS = {
     // the one the copy asks you to click.
     {
       key: 'in-stack',
-      page: '/library',
+      page: NAMED ? '/marketplace' : '/library',
       selector: '[data-add-to-stack]',
       // Every Library group ships collapsed, so the Add controls are all in the
       // DOM with a zero-size box; this opens the one group that has one.
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
       // Only if no group turns out to have an Add control at all — a Library
       // where everything is already in-stack has nothing left to add, and the
-      // "In stack only" toggle is then the honest thing to point at.
+      // "Agents use it" toggle is then the honest thing to point at.
       fallbackSelector: '#lib-stack-toggle, [data-stack-badge]',
       extraSpotlight: ['#lib-stack-toggle'],
-      title: 'Put it in your stack and I can use it',
-      desc: 'Your Library is everything available to you. Your stack is the smaller set your chat agent actually draws on — that\'s what keeps answers fast and on topic. Click Add on a row and it joins your stack.',
-      points: [
-        'It counts from your very next question — no reload, no waiting.',
-        'The "In stack only" button above filters the list down to what I\'m using right now.',
-        'Items your admin marked required are always on and can\'t be removed.',
-      ],
+      // The product's own words, not the model's: the control says "Add to my
+      // agents" and the filter "Agents use it", so the card says the same.
+      // "Stack" left the UI and it leaves the tour with it.
+      title: 'Add it to your agents and I can use it',
+      desc: NAMED
+        ? 'Anything here is ready to pick up: click "Add to my agents" on a skill or plugin and your agents can use it from your very next question. Data packages your admin granted you are already on.'
+        : 'Your Library is everything available to you. Your agents draw only on the part you add — that is what keeps answers fast and on topic. Click "Add to my agents" on a row and it joins.',
+      points: NAMED
+        ? ['Added items read "Agents can use this" — and an "Agents use it" filter appears above once you have one.']
+        : [
+          'It counts from your very next question — no reload, no waiting.',
+          'Added items read "Agents can use this" — and an "Agents use it" filter appears above once you have one.',
+          'Items your admin marked required are always on and can\'t be removed.',
+        ],
     },
     // Step 3: /library — bringing your own knowledge in. Spotlights the
     // "+ Add" button, which is the control the reader has to find and the one
@@ -127,25 +181,33 @@ export const TOURS = {
       page: '/library',
       selector: '#lib-new-btn',
       title: 'Bring your own knowledge in',
-      desc: 'Click + Add to upload a file only you have — a pricing deck, a spec, meeting notes — and I\'ll search it and cite it in my answers. No admin needed. The same menu is where you build a skill, a plugin or an agent template.',
+      desc: NAMED
+        ? 'Click + Add to upload a file only you have — a pricing deck, a spec, meeting notes — and I\'ll search it and cite it in my answers. No admin needed. Skills, plugins and agent templates are built from Marketplace, under + Build.'
+        : 'Click + Add to upload a file only you have — a pricing deck, a spec, meeting notes — and I\'ll search it and cite it in my answers. No admin needed. The same menu is where you build a skill, a plugin or an agent template.',
       points: [
         'PDF, Markdown, CSV, Excel, and more.',
-        'It lands in your Library, and you decide whether it goes in your stack.',
+        'It lands in your Library, and you decide whether your agents use it.',
       ],
     },
     // Step 4: /library — sharing. The badge lives on a ROW, and the Library
     // ships every group collapsed on a first visit, so the step opens whichever
     // group holds a sharing badge (`revealHost`). Skipped when no group has one
     // — an empty Library has nothing to share yet, and nothing to point at.
+    //
+    // `[data-card-share]` is the same control on a CARD: the destination pages
+    // open in card view, where the table rows (and their `data-share` badges)
+    // are hidden, so without it this step vanished for everyone under the
+    // named-destinations switch. Row first, card second, then the read-only
+    // explainer badge.
     {
       key: 'share',
       page: '/library',
-      selector: '[data-share], [data-share-info]',
+      selector: '[data-share], [data-card-share], [data-share-info]',
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
       title: 'Share what turns out to be useful',
-      desc: 'Every row shows who can see it. Click the sharing badge to open something up to a group — or your whole workspace — so colleagues, and their agents, can use it too.',
+      desc: 'Every item shows who can see it. Click the sharing badge to open something up to a group — or your whole workspace — so colleagues, and their agents, can use it too.',
       points: [
-        'Shared items show up in your teammates\' Library, ready for their stack.',
+        'Shared items show up in your teammates\' Library, ready for their agents.',
       ],
     },
     // Step 5: final centered step — no anchor
@@ -155,7 +217,7 @@ export const TOURS = {
       centered: true,
       finalChoice: true,
       title: 'That\'s the tour',
-      desc: 'Ask questions, add what\'s missing, share what works. Want the same company knowledge in Claude Code, Cursor, and VS Code? Use Take Agnes to my tools below.',
+      desc: `Ask questions, add what's missing, share what works. Want the same company knowledge in Claude Code, Cursor, and VS Code? Use Take ${brandShort()} to your tools below.`,
       points: [],
     },
   ],
@@ -195,7 +257,7 @@ export const TOURS = {
       // longer scrolls its own tail out of sight, which for a card the reader
       // gets exactly once means the explanation simply doesn't arrive.
       title: 'Agents are assistants you define',
-      desc: 'The chat in the sidebar reaches everything in your stack. An agent is narrower: one role, only the knowledge it should see, only the skills it may use.',
+      desc: 'The chat in the sidebar reaches everything you have added for your agents. An agent is narrower: one role, only the knowledge it should see, only the skills it may use.',
       points: [
         'Never more than your own permissions.',
       ],
@@ -222,36 +284,36 @@ export const TOURS = {
       // leaves the positioner roughly 270px, and the body scrolls its tail out
       // of sight beyond that. Title plus about four lines.
       title: 'Take this knowledge into your own tools',
-      desc: 'Agnes is not only this tab. Point Claude Code, Cursor or VS Code at your connector URL and they answer from the same governed knowledge, under your own permissions.',
+      desc: `${brandShort()} is not only this tab. Point Claude Code, Cursor or VS Code at your connector URL and they answer from the same governed knowledge, under your own permissions.`,
       // No bullets: the section this card rings opens with "Two steps: copy your
       // connector URL, then follow the instructions for your tool" — a bullet
       // repeating it would cost the one line that made the card overflow.
       points: [],
     },
   ],
-
-  // Single-step coach-mark for authors arriving from the Marketplace's
-  // "Submit a skill or plugin" CTA (/skills?spotlight=new-skill). One step →
-  // the popover renders in its solo form (no dots, no "I'll explore on my
-  // own", primary reads "Got it").
-  'skill-builder': [
-    {
-      page: '/skills',
-      // Anchors on the TYPE cards — the first decision on the page. It
-      // briefly anchored on the name field instead; that broke because the
-      // name field does not exist in the DOM until a type is chosen. The
-      // cards are present whenever the type is not yet answered, which is
-      // every entry this tour is launched from.
-      selector: '[data-sk-type], [data-sec="identity"]',
-      title: 'Start here',
-      desc: 'Describe what you want in the conversation on the left and it fills this form in — or write the form yourself. Nothing is shared until you press Save to Library.',
-      points: [
-        'Choose who can use it: just you, or everyone in the organization.',
-        'Save to Library and it appears in your Library, ready to share.',
-      ],
-    },
-  ],
 };
+
+// ── The product name is an operator setting ─────────────────────────────────
+// Every string below that NAMES the product reads `window._agBrandShort`
+// (stamped by base_ds.html, fed from `instance_brand_short`) rather than a
+// literal "Agnes" — this module has no server-rendered element of its own
+// to read a brand attribute off (unlike chat_onboarding.js's
+// `#railGetStarted`), and it can be dynamic-imported before any such
+// element exists, so a window-level stamp set unconditionally on every
+// page is the seam (#2596). `TOURS` calls this at module-evaluation time —
+// safe because base_ds.html's inline script sets the global before this
+// module can possibly load, whether from its own resume-tour boot or from
+// a later dynamic `import()` triggered by user interaction.
+function brandShort() {
+  return window._agBrandShort || 'Agnes';
+}
+
+function _escapeHtml(s) {
+  return String(s == null ? '' : s).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+}
 
 // ── Persistence helpers ─────────────────────────────────────────────────────
 
@@ -325,7 +387,7 @@ function getPending() {
 //     left the checklist ticking a step the user had not done, two rows below
 //     one they had (see STEP_KEYS in chat_onboarding.js for the ordering half
 //     of that same bug);
-//   • `use_anywhere`: the final step OFFERS "Take Agnes to my tools" but finishing
+//   • `use_anywhere`: the final step OFFERS "Take Agnes to your tools" but finishing
 //     the tour is not the same as having connected one. The button itself marks
 //     it — see markUseAnywhereDone.
 async function markTourStepsDone() {
@@ -339,7 +401,7 @@ async function markTourStepsDone() {
 }
 
 // Mark the "Take Agnes to your tools" step — fired when the final step's
-// "Take Agnes to my tools" button navigates to the connect section.
+// "Take Agnes to your tools" button navigates to the connect section.
 async function markUseAnywhereDone() {
   try {
     // keepalive: the one call site fires this immediately before a full-page
@@ -360,8 +422,29 @@ async function markUseAnywhereDone() {
 
 let _active = null; // { id, steps, index, overlay, popover, spotlight }
 
+// The operator's kill switch: `features.onboarding_enabled`, stamped on every
+// page by `_app_scripts.html` and read here.
+//
+// Gated at the THREE exported entry points rather than at the call sites,
+// because there are five call sites across four files (chat_onboarding.js's
+// unattended launch, its checklist rows and its "↻" replay, agents.html,
+// skills.html) plus base_ds.html's resume boot — and a sixth added later would
+// silently escape a per-call-site gate. Every path into a tour goes through
+// `launchTour`, `autoLaunchTour` or `resumePendingTour`, so gating those three
+// is exhaustive by construction.
+//
+// UNDEFINED MEANS ON. The flag is absent on a page rendered before this switch
+// existed, in a unit test that imports the module with no DOM chrome, and in
+// any embedding that does not include `_app_scripts.html` — none of which is
+// an operator turning onboarding off. Only an explicit `false` disables, so
+// the switch can never be triggered by a missing global.
+function _onboardingEnabled() {
+  return window._agOnboardingEnabled !== false;
+}
+
 /** Public: launch a named tour at the given step index (default 0). */
 export function launchTour(id, index = 0) {
+  if (!_onboardingEnabled()) return;
   const steps = TOURS[id];
   if (!steps || !steps.length) return;
 
@@ -391,6 +474,7 @@ export function launchTour(id, index = 0) {
  * the journey for that); this only decides whether the tour has run before.
  */
 export function autoLaunchTour(id) {
+  if (!_onboardingEnabled()) return false;
   if (!TOURS[id] || isSeen(id) || _active || _pendingResumesHere()) return false;
   launchTour(id, 0);
   return true;
@@ -478,6 +562,16 @@ function _startTour(id, steps, index, skipped) {
     // tracked so they are cleaned up on step change and on end, exactly like
     // the anchor's own ring.
     extraSpotlights: [],
+    // Set once a cross-page hop is committed, so the outgoing card — which the
+    // browser keeps painting until the destination is ready — stops acting on
+    // presses. See _gotoStep.
+    navigating: false,
+    // Fallback timer armed with the pending state; see _markPopoverPending.
+    navStuckTimer: null,
+    // Targets whose transparent background we filled so the scrim cannot show
+    // through them, with the inline value to put back — see
+    // _applySpotlightBacking.
+    backed: [],
   };
   _showStep(index);
 }
@@ -522,6 +616,16 @@ function _applyExtraSpotlights(step, anchor) {
     // Never double-ring the anchor (it already has one, and removing the class
     // on step change would then be order-dependent).
     if (!el || el === anchor) continue;
+    // A ring nobody can see teaches nothing. `_visibleMatch` only proves the
+    // element is LAID OUT, not that it is in the viewport — and centring the
+    // anchor routinely scrolls a second target clean off screen (the Library's
+    // "In stack only" filter ends up ~490px above the fold once the page has
+    // scrolled to a row's Add button). Ringing it there costs the reader a
+    // highlight they never find, so check the rect the reader is actually
+    // looking at. Called after the anchor scroll has landed for that reason.
+    const r = el.getBoundingClientRect();
+    if (r.bottom <= 0 || r.top >= window.innerHeight
+        || r.right <= 0 || r.left >= window.innerWidth) continue;
     el.classList.add('tour-spotlight');
     _active.extraSpotlights.push(el);
   }
@@ -531,6 +635,79 @@ function _clearExtraSpotlights() {
   if (!_active || !_active.extraSpotlights) return;
   for (const el of _active.extraSpotlights) el.classList.remove('tour-spotlight');
   _active.extraSpotlights = [];
+}
+
+// Make sure a ringed target actually paints something of its own.
+//
+// `.tour-spotlight`'s `z-index: 9010 !important` does put the anchor above the
+// 9000 scrim, and the ring and its white halo paint at full brightness — but
+// only what the ELEMENT ITSELF paints gets lifted. The rule tries to guarantee
+// an opaque box with `background: var(--ds-surface)`, and that declaration is
+// not `!important`, so any page rule with two classes beats it: `.library-page
+// .lib-vis--editable { background: transparent }` (0,2,0) over `.tour-spotlight`
+// (0,1,0). The anchor then has NOTHING of its own to paint, the scrim-dimmed
+// page shows straight through it, and the reader gets a greyed-out control
+// sitting inside a bright ring — highlighted and disabled-looking at once.
+//
+// Fixed by writing the fill as an INLINE style, which outranks any stylesheet
+// rule that isn't `!important`, and only on targets whose computed background
+// is fully transparent. Three earlier attempts were each worse:
+//
+//   • `background: … !important` in tour.css repaints every anchor that
+//     legitimately HAS a background — `#lib-new-btn` and `[data-ag-new]` are
+//     primary blue buttons, and both already measured correct.
+//   • A rectangular hole cut in the scrim leaves artefacts wherever the anchor
+//     is not a rectangle: the chat composer is a pill, so its bounding-box
+//     corners showed as four bright notches outside the rounded edge.
+//   • A separate plate element behind the target has no fixed geometry problem,
+//     but it OUTLIVES its target. Clicking "Add to my agents" — which this very
+//     step invites — re-renders the row, and the plate was left behind as an
+//     empty white pill floating over the page.
+//
+// Painting through the element's own `background-color` has none of those
+// failure modes: it is exactly the element's shape, it moves when the element
+// moves, and it disappears when the element does.
+function _applySpotlightBacking() {
+  if (!_active) return;
+  const els = [_active.spotlight].concat(_active.extraSpotlights || []).filter(Boolean);
+  for (const el of els) {
+    if (_active.backed.some((entry) => entry.el === el)) continue;
+    if (!_isFullyTransparent(getComputedStyle(el).backgroundColor)) continue;
+    // Remember the author's own inline value (usually '') so ending the tour
+    // puts the element back exactly as it was found.
+    _active.backed.push({ el, prev: el.style.backgroundColor });
+    el.style.backgroundColor = 'var(--ds-surface)';
+  }
+}
+
+function _clearSpotlightBacking() {
+  if (!_active || !_active.backed) return;
+  for (const { el, prev } of _active.backed) el.style.backgroundColor = prev;
+  _active.backed = [];
+}
+
+// Only a FULLY transparent background needs backing. A semi-transparent one is
+// left alone: overriding it would change a colour the page chose on purpose,
+// and the dimming it picks up is far less wrong than that.
+//
+// Read the alpha CHANNEL, never the last number in the string. `rgb(0, 0, 0)`
+// is opaque black and ends in ", 0)" — a tail match would call it transparent
+// and repaint a legitimately black control surface-white.
+function _isFullyTransparent(color) {
+  // An unreadable colour means DON'T repaint. `getComputedStyle` on a node
+  // detached between the two backing passes — the Add button this very step
+  // invites you to click re-renders its row — returns '', and a probe that
+  // decides whether to overwrite someone's background must fail closed.
+  if (!color) return false;
+  if (color === 'transparent') return true;
+  // color(srgb r g b / a) and any other slash-separated alpha, percent or not.
+  const slash = /\/\s*([\d.]+)%?\s*\)\s*$/.exec(color);
+  if (slash) return parseFloat(slash[1]) === 0;
+  // rgba()/hsla() carry alpha as a fourth comma-separated component; rgb() and
+  // hsl() carry none at all and are therefore opaque.
+  if (!/^(rgba|hsla)\(/i.test(color)) return false;
+  const parts = color.slice(color.indexOf('(') + 1, color.lastIndexOf(')')).split(',');
+  return parts.length === 4 && parseFloat(parts[3]) === 0;
 }
 
 // Open the collapsed container that HOLDS the anchor.
@@ -643,8 +820,14 @@ function _showStep(index) {
   const step = steps[index];
   if (!step) { _endTour(true); return; }
 
-  // Clear previous popover + spotlight.
-  if (_active.popover) _active.popover.remove();
+  // Clear previous popover + spotlight. Dropping the reference matters as much
+  // as removing the node: an anchor-miss routes straight into _gotoStep, and a
+  // cross-page hop there would otherwise mark a card that is no longer in the
+  // document.
+  if (_active.popover) {
+    _active.popover.remove();
+    _active.popover = null;
+  }
   if (_active.spotlight) {
     _active.spotlight.classList.remove('tour-spotlight');
     _active.spotlight = null;
@@ -654,6 +837,10 @@ function _showStep(index) {
     _active.liftedAncestor.classList.remove('tour-lifts-ancestor');
     _active.liftedAncestor = null;
   }
+  // Put the previous step's targets back the way they were, along with its
+  // rings. A step whose anchor takes a frame or two to resolve would otherwise
+  // leave the last one filled while nothing points at it any more.
+  _clearSpotlightBacking();
 
   _active.index = index;
 
@@ -710,15 +897,13 @@ function _renderStep(index, anchor) {
       stackingAncestor.classList.add('tour-lifts-ancestor');
       _active.liftedAncestor = stackingAncestor;
     }
-  }
 
-  // Ring anything else the step is teaching. Some steps explain a CONCEPT that
-  // two controls between them express — "in stack" is what the filter names and
-  // what the Add button does — and one ring around one of them leaves the reader
-  // to guess which half of the sentence they are looking at. These take the same
-  // ring but never the popover: a card can only point at one place, and it
-  // points at the control the copy asks you to click.
-  _applyExtraSpotlights(step, anchor);
+    // Back the target as soon as the ring goes on. The settle callback below
+    // runs on requestAnimationFrame, which a browser pauses in a hidden or
+    // background tab — waiting only for it leaves the target dimmed for as
+    // long as the tab stays hidden.
+    _applySpotlightBacking();
+  }
 
   // Keep the resume record in sync with the step actually on screen (not just
   // cross-page hops), so a reload mid-tour resumes here — and re-stamp its
@@ -740,6 +925,19 @@ function _renderStep(index, anchor) {
   _waitForScrollSettle(anchor, () => {
     if (_active && _active.index === index) {
       _ensureAnchorVisible(anchor);
+      // Ring anything else the step is teaching. Some steps explain a CONCEPT
+      // that two controls between them express — "in stack" is what the filter
+      // names and what the Add button does — and one ring around one of them
+      // leaves the reader to guess which half of the sentence they are looking
+      // at. These take the same ring but never the popover: a card can only
+      // point at one place, and it points at the control the copy asks you to
+      // click.
+      //
+      // Applied HERE, not before the scroll: `_ensureAnchorVisible` above can
+      // jump the page several hundred pixels to bring the anchor into view, and
+      // an extra target measured before that jump gets ringed off screen.
+      _applyExtraSpotlights(step, anchor);
+      _applySpotlightBacking();
       _positionPopover(popover, anchor, step.centered);
     }
   });
@@ -812,7 +1010,7 @@ function _buildPopover(step, index, total) {
     <span class="tour-popover-header-orb" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="3.5" fill="currentColor" opacity=".6"/></svg>
     </span>
-    <span class="tour-popover-header-label">Agnes is showing you around</span>`;
+    <span class="tour-popover-header-label">${_escapeHtml(brandShort())} is showing you around</span>`;
 
   // Body
   const body = document.createElement('div');
@@ -867,7 +1065,7 @@ function _buildPopover(step, index, total) {
   actions.className = 'tour-actions';
 
   if (step.finalChoice) {
-    // Final step: Back · Finish onboarding · Take Agnes to my tools
+    // Final step: Back · Finish the tour · Take Agnes to your tools
     const backBtn = document.createElement('button');
     backBtn.type = 'button';
     backBtn.className = 'tour-btn tour-btn-back';
@@ -878,7 +1076,10 @@ function _buildPopover(step, index, total) {
     const finishBtn = document.createElement('button');
     finishBtn.type = 'button';
     finishBtn.className = 'tour-btn tour-btn-finish';
-    finishBtn.textContent = 'Finish onboarding';
+    // "Finish the tour", not "Finish onboarding": the button ends the walkthrough
+    // and ticks only the step the walkthrough itself completes (see
+    // markTourStepsDone); the checklist stays for the reader to work through.
+    finishBtn.textContent = 'Finish the tour';
     finishBtn.addEventListener('click', async () => {
       markSeen(_active ? _active.id : 'welcome');
       await markTourStepsDone();
@@ -893,7 +1094,7 @@ function _buildPopover(step, index, total) {
     // of the tour; everywhere else the same route is labelled "Take {brand} to
     // your tools". Same phrase, same direction — only the pronoun follows the
     // voice of the surface it sits on.
-    connectBtn.textContent = 'Take Agnes to my tools';
+    connectBtn.textContent = `Take ${brandShort()} to your tools`;
     connectBtn.addEventListener('click', () => {
       markSeen(_active ? _active.id : 'welcome');
       // Navigating to the connect section is exactly what the journey panel's
@@ -968,6 +1169,13 @@ function _buildPopover(step, index, total) {
 // recurse on the current page and blow through every cross-page step to the end.
 function _gotoStep(nextIndex) {
   if (!_active) return;
+  // A cross-page hop is already under way — the document is being replaced and
+  // this card is a ghost. Ignore anything it emits. Without this, a second
+  // press during the load re-fires the hop, and a press that lands just after
+  // the destination has painted advances the FRESHLY RESUMED tour instead:
+  // three impatient presses on "Next" walked a reader from step 2 to step 5,
+  // skipping the two steps in between. See _markPopoverPending.
+  if (_active.navigating) return;
   const { id, steps } = _active;
   if (nextIndex >= steps.length) { _endTour(true); return; }
 
@@ -975,12 +1183,84 @@ function _gotoStep(nextIndex) {
   if (!pathMatches(nextStep.page, window.location.pathname)) {
     // Cross-page: persist progress (as pending, NOT "seen" — the tour isn't
     // done) + navigate. resumePendingTour resumes it on the destination page.
+    //
+    // Acknowledge the press BEFORE navigating. The browser keeps painting this
+    // page until the destination is ready, so between the click and that paint
+    // the reader is looking at an unchanged card with a live-looking "Next" —
+    // for as long as the destination takes to load. On a real instance that is
+    // seconds, and it reads as a dead button, not as a wait ("Agnes is showing
+    // me around but won't let me click next here").
+    _active.navigating = true;
+    // Arm recovery FIRST, and independently of the card. An anchor-miss routes
+    // into this branch with the popover already removed by `_showStep`, and
+    // `_markPopoverPending` returns early when there is nothing to decorate —
+    // arming inside it left exactly that path with `navigating` stuck on and
+    // no way back. The flag is what blocks the tour, so the flag is what has
+    // to be recoverable; the pending LOOK stays conditional on a live card.
+    _active.navStuckTimer = setTimeout(_unmarkPopoverPending, NAV_STUCK_MS);
+    _markPopoverPending();
     stashPending(id, nextIndex, _active.skipped);
     window.location.href = nextStep.page;
     return;
   }
 
   _showStep(nextIndex);
+}
+
+// How long a committed cross-page hop may leave the card pending before we
+// conclude it is not landing.
+//
+// Tied to RESUME_FRESH_MS rather than picked, because that constant already
+// decides the question: `resumePendingTour` refuses a stashed record older
+// than it, so once the window has passed the hop CANNOT produce a resumed tour
+// however long it keeps loading. Holding the card hostage past that point buys
+// nothing, and it is what makes recovery safe — by the time this fires the
+// navigation can no longer deliver the next step, so re-enabling the actions
+// is not competing with a live hop, it is letting the reader retry one that is
+// already lost. (A fixed 8s was wrong in the other direction: the symptom this
+// whole change addresses was a reader waiting 5-10s, so it could fire mid-load
+// while the hop was still perfectly capable of landing.)
+//
+// There is no browser signal to lean on instead: `pagehide` fires only once
+// the document is actually being replaced, which is the case needing no
+// recovery at all. A timer is the only mechanism, so the threshold is the
+// whole design.
+const NAV_STUCK_MS = RESUME_FRESH_MS;
+
+// Put the card into its "working on it" state: actions dead, progress bar
+// running. Used for the one transition the engine cannot make instant — a
+// full-page navigation to the next step's page.
+function _markPopoverPending() {
+  const pop = _active && _active.popover;
+  if (!pop) return;
+  pop.classList.add('tour-popover--pending');
+  pop.setAttribute('aria-busy', 'true');
+  const hadFocus = document.activeElement && pop.contains(document.activeElement);
+  for (const btn of pop.querySelectorAll('button')) btn.disabled = true;
+  // Disabling the button that was just pressed drops focus to <body> without a
+  // word. Keep it on the card so a keyboard reader does not lose their place.
+  if (hadFocus) {
+    pop.setAttribute('tabindex', '-1');
+    pop.focus();
+  }
+}
+
+// Undo _markPopoverPending: the hop did not take us anywhere.
+function _unmarkPopoverPending() {
+  if (!_active) return;
+  if (_active.navStuckTimer) {
+    clearTimeout(_active.navStuckTimer);
+    _active.navStuckTimer = null;
+  }
+  _active.navigating = false;
+  const pop = _active.popover;
+  if (!pop) return;
+  pop.classList.remove('tour-popover--pending');
+  pop.removeAttribute('aria-busy');
+  for (const btn of pop.querySelectorAll('button')) btn.disabled = false;
+  // "Back" is disabled on the first step by _buildPopover, not by the hop.
+  const back = pop.querySelector('.tour-btn-back');
+  if (back && _active.index === 0) back.disabled = true;
 }
 
 function _advanceStep() {
@@ -992,6 +1272,7 @@ function _advanceStep() {
 
 function _endTour(markSeenNow) {
   if (!_active) return;
+  if (_active.navStuckTimer) clearTimeout(_active.navStuckTimer);
   if (markSeenNow) markSeen(_active.id);
   clearPending();
 
@@ -999,6 +1280,7 @@ function _endTour(markSeenNow) {
     _active.spotlight.classList.remove('tour-spotlight');
   }
   _clearExtraSpotlights();
+  _clearSpotlightBacking();
   if (_active.liftedAncestor) {
     _active.liftedAncestor.classList.remove('tour-lifts-ancestor');
   }
@@ -1093,15 +1375,63 @@ function _positionPopover(popover, anchor, centered) {
   }
 
   // Try below the anchor first, else flip above.
-  let top = popH <= spaceBelow ? rect.bottom + POPOVER_GAP : rect.top - POPOVER_GAP - popH;
+  const placedBelow = popH <= spaceBelow;
+  let top = placedBelow ? rect.bottom + POPOVER_GAP : rect.top - POPOVER_GAP - popH;
   top = Math.max(VIEWPORT_PAD, Math.min(top, vh - popH - VIEWPORT_PAD));
 
-  // Horizontal: align to anchor left, clamped into viewport.
+  // Horizontal: align to the anchor's left edge — right for an anchor with room
+  // to its right, actively wrong for one near the right edge.
+  //
+  // There the clamp slides the card back inside the viewport and parks it
+  // directly beneath the anchor's own column. On /library that is a table whose
+  // last two columns are the controls these steps are ABOUT, repeated per row:
+  // "Put it in your stack" says "click Add on a row" while the card covers
+  // eight Add buttons, and "Share what turns out to be useful" says "every row
+  // shows who can see it" while it covers eight sharing badges. The one thing a
+  // coach-mark owes the reader is a clear view of what it is describing.
+  //
+  // So when the card cannot start at the anchor's left edge without clamping —
+  // which is exactly the "anchor is near the right edge" signal — put it BESIDE
+  // the anchor, to its left, and the column stays readable top to bottom. Only
+  // if there isn't room for that does it fall back to the old clamp.
   let left = rect.left;
+  if (left + popW + VIEWPORT_PAD > vw) {
+    const beside = rect.left - POPOVER_GAP - popW;
+    left = beside >= VIEWPORT_PAD
+      ? beside
+      : Math.max(VIEWPORT_PAD, vw - popW - VIEWPORT_PAD);
+  }
   left = Math.max(VIEWPORT_PAD, Math.min(left, vw - popW - VIEWPORT_PAD));
 
   popover.style.top = `${top}px`;
   popover.style.left = `${left}px`;
+  // A card that lands on the step's SECOND ringed target (`extraSpotlight`)
+  // hides the very thing its copy points at: on the Marketplace, "Add it to
+  // your agents" flipped above a card's Add button by a few pixels and sat on
+  // the "Agents use it" filter it had just ringed. When that happens and the
+  // other side of the anchor has room for a readable card, take that side and
+  // let the body scroll (`.tour-popover-body`, tour.css) — the same trade the
+  // no-room branch above already makes. Kept AFTER the horizontal block, which
+  // a test lifts verbatim and runs on its own.
+  const extras = (_active && _active.extraSpotlights) || [];
+  if (extras.length) {
+    const covers = (t, h) => extras.some((el) => {
+      const r = el.getBoundingClientRect();
+      return r.bottom > t && r.top < t + h && r.right > left && r.left < left + popW;
+    });
+    if (covers(top, popH)) {
+      const otherSpace = placedBelow ? spaceAbove : spaceBelow;
+      if (otherSpace >= MIN_POPOVER_HEIGHT) {
+        const h = Math.min(popH, otherSpace);
+        let t2 = placedBelow ? rect.top - POPOVER_GAP - h : rect.bottom + POPOVER_GAP;
+        t2 = Math.max(VIEWPORT_PAD, Math.min(t2, vh - h - VIEWPORT_PAD));
+        if (!covers(t2, h)) {
+          popover.style.maxHeight = `${h}px`;
+          popover.style.top = `${t2}px`;
+        }
+      }
+    }
+  }
 }
 
 // ── Reflow listeners (resize + scroll) ──────────────────────────────────────
@@ -1119,10 +1449,26 @@ function _onKeyDown(e) {
 
 let _listenersAttached = false;
 
+// Coming BACK to a page we hopped away from restores it whole from the
+// back/forward cache — same DOM, same module state — so `navigating` and the
+// card's pending look survive a navigation that, from the reader's point of
+// view, was undone. Without this the restored tour is frozen: the card sits
+// there greyed out and `_gotoStep` refuses every press.
+function _onPageShow(e) {
+  if (!e.persisted || !_active || !_active.navigating) return;
+  // Instant recovery where the back/forward cache actually applies. It often
+  // does not: `app/main.py` sends `Cache-Control: no-store` on every text/html
+  // response, which makes Chrome and Firefox refuse to bfcache these pages at
+  // all (Safari is the long-standing exception). The NAV_STUCK_MS fallback in
+  // _markPopoverPending is what covers the rest — this just gets there sooner.
+  _unmarkPopoverPending();
+}
+
 function _attachListeners() {
   if (_listenersAttached) return;
   window.addEventListener('resize', _onReflow, { passive: true });
   window.addEventListener('scroll', _onReflow, { passive: true });
+  window.addEventListener('pageshow', _onPageShow);
   document.addEventListener('keydown', _onKeyDown);
   _listenersAttached = true;
 }
@@ -1130,6 +1476,7 @@ function _attachListeners() {
 function _removeListeners() {
   window.removeEventListener('resize', _onReflow);
   window.removeEventListener('scroll', _onReflow);
+  window.removeEventListener('pageshow', _onPageShow);
   document.removeEventListener('keydown', _onKeyDown);
   _listenersAttached = false;
 }
@@ -1144,6 +1491,12 @@ function _removeListeners() {
  * Returns true if a tour was resumed, false otherwise.
  */
 export function resumePendingTour() {
+  // Clear the record as well as refusing: a cross-page hop stashed mid-tour
+  // survives in sessionStorage, and leaving it behind would make every
+  // subsequent page load of this tab re-enter here for the next 12 seconds,
+  // and re-suppress an unrelated coach-mark through `_pendingResumesHere` if
+  // the switch went back on inside that window.
+  if (!_onboardingEnabled()) { clearPending(); return false; }
   const pending = getPending();
   if (!pending) return false;
 

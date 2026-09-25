@@ -1,0 +1,349 @@
+name: Approve the release cut
+
+# The last manual step in the release, removed.
+#
+# `main`'s ruleset requires one approving review. The cut PR is authored by
+# `github-actions[bot]`, and GitHub refuses to let an account approve its own
+# pull request — so the Actions token cannot clear the gate it just created,
+# and `devin-clean-approves.yml` excludes bot authors for exactly that reason.
+# One unapproved cut then froze every following cut for nine days (#2330),
+# and with `tag-release.yml` now firing off the version bump, that single
+# click was the only thing still standing between a merged fragment and a
+# published release.
+#
+# This workflow approves it with a SECOND identity — the `devin-bridge`
+# environment's `RELEASE_CUT_APPROVE_TOKEN`, a PAT with pull-request write
+# access. Without that secret the job does nothing and says so; it never falls
+# back to the Actions token, which could not approve anyway and would fail
+# obscurely.
+#
+# Its own secret, deliberately NOT `devin-clean-approves.yml`'s
+# DEVIN_BRIDGE_TOKEN, even though both approve PRs. The two need OPPOSITE
+# identities: the bridge approves humans' PRs, so it must not be a human, and
+# `github-actions[bot]` is fine; this one approves the bot's PR, so it must not
+# be that bot. Sharing one secret makes satisfying one break the other — and
+# did: pointing DEVIN_BRIDGE_TOKEN at a person made the bridge approve as that
+# person, and it then crashed on their own PRs ("Can not approve your own pull
+# request"), taking every PR after it in the run with it.
+#
+# What makes this safe is not trust in the author, it is that the DIFF IS
+# CHECKED. A cut is a generated change with an exactly known shape, so this
+# approves only a PR that is all of:
+#
+#   * open, not a draft, labelled `release-cut`
+#   * authored by github-actions[bot] (Bot type, not merely the login)
+#   * from a branch in THIS repository named `release-cut/vX.Y.Z`
+#   * and whose CONTENT is a cut, per scripts/ci/verify_release_cut.py
+#
+# The last condition is the real gate, and it is about content, not paths. An
+# earlier version allowed any change to an allowed FILE — but pyproject.toml
+# and uv.lock are both allowed, because a cut legitimately bumps the version
+# in them. A writer who force-pushed the open cut branch could therefore keep
+# the PR bot-authored, keep every path inside the allowlist, and still add a
+# dependency or repoint a locked package (Devin finding, CWE-863: "Branch
+# replacement bypasses release approval"). The verifier instead asserts what a
+# cut may DO: the version line moves upward in pyproject.toml and nothing else
+# differs, server.json changes only its version and agrees with it, uv.lock
+# changes only this project's own entry, changelog.d/ is deletions only. An
+# attacker would have to produce files that differ from the base in nothing
+# but the version, which is the same thing as not attacking.
+#
+# Approval is also not merge — the PR still enters the merge queue, which
+# builds `main` + the PR and runs the required checks before anything lands.
+#
+# The check is CONTINUOUS, not a one-off, and that is what makes it sound.
+# `main`'s ruleset has `dismiss_stale_reviews_on_push: false`, so an approval
+# outlives any push to the branch it approved. A content check evaluated once
+# would therefore be worth nothing the moment someone with write access pushed
+# to `release-cut/vX.Y.Z` after it passed: the approval would persist and the
+# PR could reach the queue carrying anything. So every poll re-verifies every
+# open cut, and DISMISSES our own approval the moment a PR stops satisfying
+# the conditions. The invariant is "our approval means the diff passed at the
+# last poll", not "passed once, long ago".
+#
+# It is a POLLER, on purpose, for the same reason the Devin bridge is one: a
+# `pull_request`-triggered version would run the PR's own copy of this file
+# with a write token, so any same-repository author could edit the gate and
+# approve themselves (CWE-829). It runs only from the default branch, and the
+# environment's deployment-branch policy is what makes a branch-dispatched
+# copy fail before it can read the secret.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Only this pull request number (default: every open release-cut PR)"
+        required: false
+        type: string
+
+permissions:
+  pull-requests: write
+  contents: read # checkout + fetch the PR head to verify its content
+
+concurrency:
+  group: release-cut-approve
+  cancel-in-progress: false
+
+jobs:
+  approve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: devin-bridge
+    steps:
+      # The default-branch copy of the verifier, never the PR's. Checking out
+      # the PR's own tree here would hand the gate to whoever wrote the PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Approve the cut when its content is exactly a cut
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_CUT_APPROVE_TOKEN }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ONLY_PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+
+          # Runtime ref guard (belt; the environment's branch policy is the
+          # braces). Without it, a dispatch pointed at another ref would run
+          # that ref's copy of this file.
+          default_branch=${DEFAULT_BRANCH:-main}
+          if [ "$REF" != "refs/heads/$default_branch" ]; then
+            echo "refusing to run from $REF; only refs/heads/$default_branch may approve"; exit 1
+          fi
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::notice::RELEASE_CUT_APPROVE_TOKEN is not set on the devin-bridge environment — nothing to do."
+            echo "Until it is, the release cut needs one human approval; see docs/RELEASING.md."
+            exit 0
+          fi
+
+          # The dispatch input is free text: accept "123", " 123 " or "#123".
+          ONLY_PR="${ONLY_PR#"${ONLY_PR%%[![:space:]]*}"}"
+          ONLY_PR="${ONLY_PR%"${ONLY_PR##*[![:space:]]}"}"
+          ONLY_PR=${ONLY_PR#\#}
+          if [ -n "$ONLY_PR" ] && ! [[ "$ONLY_PR" =~ ^[0-9]+$ ]]; then
+            echo "input 'pr' must be a pull request number, got '$ONLY_PR'"; exit 1
+          fi
+
+          # Fail CLOSED, everywhere. A poller that shrugs off a failed
+          # lookup, a failed verification or a failed dismissal leaves a
+          # standing approval on content nothing checked — the worst state
+          # this workflow can produce, and a silent one (Devin finding,
+          # CWE-754). Every unexpected failure below marks the run red and
+          # stops touching that PR; a red scheduled run is a signal, an
+          # approval nobody verified is not.
+          me=$(gh api user --jq '.login') || {
+            echo "::error::RELEASE_CUT_APPROVE_TOKEN cannot call /user — cannot identify our own reviews, so they could never be withdrawn."
+            exit 1
+          }
+          echo "approving as: $me"
+
+          # GraphQL, not `gh pr list`: the REST/CLI author object carries no
+          # `__typename`, and the type is what proves this came from an app
+          # rather than a person with a similar login. One compact JSON object
+          # per line; `--jq` prints strings raw.
+          owner=${REPO%/*}; name=${REPO#*/}
+          prs=$(gh api graphql --paginate -f owner="$owner" -f name="$name" -f query='
+            query($owner: String!, $name: String!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                pullRequests(states: OPEN, first: 100, after: $endCursor,
+                             labels: ["release-cut"]) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    number isDraft baseRefName headRefName
+                    author { login __typename }
+                    headRepository { name }
+                  } } } }' \
+                  --jq '.data.repository.pullRequests.nodes[] | @json')
+          [ -n "$prs" ] || { echo "no open release-cut PR."; exit 0; }
+
+          failed=0
+          # Process substitution, not a pipe: a `while` on the right of a pipe
+          # runs in a subshell, where `failed` would be discarded and the run
+          # would report success no matter what happened inside.
+          while read -r pr; do
+            [ -n "$pr" ] || continue
+            n=$(jq -r '.number' <<<"$pr")
+            if [ -n "$ONLY_PR" ] && [ "$n" != "$ONLY_PR" ]; then continue; fi
+
+            if [ "$(jq -r '.isDraft' <<<"$pr")" = "true" ]; then
+              echo "#$n: draft; skip"; continue
+            fi
+            # The TYPE, not just the login. A login comparison alone trusts a
+            # name; `__typename` is what actually says this came from an app
+            # rather than a person who happens to be called something similar.
+            author=$(jq -r '.author.login' <<<"$pr")
+            author_type=$(jq -r '.author.__typename // ""' <<<"$pr")
+            if [ "$author_type" != "Bot" ]; then
+              echo "#$n: author $author is a ${author_type:-unknown}, not a Bot; skip"; continue
+            fi
+            if [ "$author" != "github-actions" ] && [ "$author" != "github-actions[bot]" ]; then
+              echo "#$n: author $author is not the cut workflow; skip"; continue
+            fi
+            # `release-cut/vX.Y.Z` exactly, not any `v`-something. The branch
+            # name is the cut workflow's own construction, so anything else on
+            # a `release-cut/` prefix was made by hand.
+            head_ref=$(jq -r '.headRefName' <<<"$pr")
+            if ! [[ "$head_ref" =~ ^release-cut/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "#$n: head '$head_ref' is not a release-cut/vX.Y.Z branch; skip"; continue
+            fi
+            head_repo=$(jq -r '.headRepository.name // ""' <<<"$pr")
+            if [ -n "$head_repo" ] && [ "$head_repo" != "${REPO#*/}" ]; then
+              echo "#$n: head in another repository; skip"; continue
+            fi
+
+            # Our standing approval AND the commit it was granted against.
+            # Pinning to a SHA is what makes drift detection exact: the
+            # ruleset does not dismiss reviews on push, so an approval whose
+            # commit_id is no longer the head is an approval of content that
+            # no longer exists.
+            if ! ours=$(gh api "repos/$REPO/pulls/$n/reviews" --paginate \
+                          --jq "[.[] | select(.user.login == \"$me\" and .state == \"APPROVED\")] | last | \"\(.id // \"\")|\(.commit_id // \"\")\""); then
+              echo "::error::#$n: could not read reviews — refusing to act blind."
+              failed=1; continue
+            fi
+            ours_id=${ours%%|*}; ours_sha=${ours##*|}
+
+            if ! head_sha=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha'); then
+              echo "::error::#$n: could not read the head SHA."
+              failed=1; continue
+            fi
+
+            # An approval pinned to a commit that is no longer the head means
+            # the branch moved under it. Withdraw before doing anything else —
+            # and if the withdrawal fails, say so loudly rather than carrying
+            # on with a live approval on unchecked content.
+            dismiss() {
+              gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours_id/dismissals" \
+                -f message="$1" -f event=DISMISS >/dev/null
+            }
+            if [ -n "$ours_id" ] && [ "$ours_sha" != "$head_sha" ]; then
+              echo "::error::#$n: approved $ours_sha but head is now $head_sha — the branch moved under our approval."
+              if dismiss "Withdrawn: this PR was approved at $ours_sha and its head is now $head_sha. Automatic approval covers the exact commit it verified, never whatever the branch becomes afterwards."; then
+                echo "#$n: dismissed review $ours_id"
+                ours_id=""
+              else
+                echo "::error::#$n: COULD NOT dismiss review $ours_id — a live approval stands on unverified content."
+                failed=1; continue
+              fi
+            fi
+
+            base_ref=$(jq -r '.baseRefName' <<<"$pr")
+            # A cut only ever targets the default branch; retargeted, its CI
+            # would run another branch's workflow definitions.
+            if [ "$base_ref" != "$default_branch" ]; then
+              echo "::error::#$n targets $base_ref, not $default_branch."
+              if [ -n "$ours_id" ]; then
+                if dismiss "Withdrawn: this PR no longer targets $default_branch, and only a cut into $default_branch is approved automatically."; then
+                  echo "#$n: dismissed review $ours_id"
+                else
+                  echo "::error::#$n: COULD NOT dismiss review $ours_id."
+                  failed=1
+                fi
+              fi
+              continue
+            fi
+            git fetch --quiet origin "$base_ref" "$head_sha" || {
+              echo "::error::#$n: could not fetch $base_ref / $head_sha."
+              failed=1; continue
+            }
+            if ! base_sha=$(git merge-base FETCH_HEAD "$head_sha"); then
+              echo "::error::#$n: no merge base between $base_ref and $head_sha."
+              failed=1; continue
+            fi
+
+            # Distinguish "ran and said no" (exit 1) from "could not run"
+            # (exit 2 or a crash): only the first is a verdict.
+            rc=0
+            verdict=$(python3 scripts/ci/verify_release_cut.py \
+                        --base "$base_sha" --head "$head_sha" 2>&1) || rc=$?
+            if [ "$rc" -gt 1 ]; then
+              echo "::error::#$n: the verifier could not run (exit $rc):"
+              printf '%s\n' "$verdict"
+              failed=1; continue
+            fi
+            if [ "$rc" -eq 1 ]; then
+              echo "::error::#$n is labelled release-cut but its content is not one:"
+              printf '%s\n' "$verdict"
+              if [ -n "$ours_id" ]; then
+                if dismiss "Withdrawn: this PR is no longer a release cut. A cut may only move the version in pyproject.toml/server.json/uv.lock and delete changelog.d/ fragments."; then
+                  echo "#$n: dismissed review $ours_id"
+                else
+                  echo "::error::#$n: COULD NOT dismiss review $ours_id."
+                  failed=1
+                fi
+              fi
+              continue
+            fi
+            echo "#$n: $verdict"
+
+            # NOT `continue` — starting the parked run below has to be retried
+            # on every poll where the content verifies, including the ones
+            # where our approval already stands.
+            if [ -n "$ours_id" ]; then
+              echo "#$n: approval already stands at the verified commit $head_sha"
+            else
+
+            # Last-moment re-read: everything above took seconds, and the
+            # approval must name the commit that was actually verified.
+            if ! now_sha=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha'); then
+              echo "::error::#$n: could not re-read the head SHA before approving."
+              failed=1; continue
+            fi
+            if [ "$now_sha" != "$head_sha" ]; then
+              echo "#$n: head moved to $now_sha while verifying $head_sha; leaving it for the next poll"
+              continue
+            fi
+
+            # Approve the COMMIT, not the PR: commit_id is what the next poll
+            # compares against, and it is the only record of what was checked.
+            if ! gh api -X POST "repos/$REPO/pulls/$n/reviews" \
+                   -f commit_id="$head_sha" -f event=APPROVE \
+                   -f body="Approved automatically at \`$head_sha\`: this is \`daily-cut.yml\`'s own output on a \`release-cut/v*\` branch, and \`scripts/ci/verify_release_cut.py\` confirms its content is a cut — the version moves upward and nothing else differs in pyproject.toml, server.json or uv.lock, and CHANGELOG.md renames [Unreleased], with changelog.d/ carrying deletions only. This approval covers that commit; if the branch moves, it is withdrawn." \
+                   >/dev/null; then
+              echo "::error::#$n: could not approve."
+              failed=1; continue
+            fi
+            echo "#$n: approved at $head_sha"
+            fi
+
+            # The other half of the same click: GitHub parks the
+            # `pull_request` run of a BOT-opened PR in `action_required`, so
+            # on a cut `test` and `docker-build` — the two required checks —
+            # never report, and the queue refuses it however well approved it
+            # is. Starting them is not a second trust decision: they belong to
+            # the commit the verifier just accepted, whose diff is a version
+            # bump and changelog.d/ deletions and so cannot touch `.github/`.
+            #
+            # An integration token gets 403 here; a user PAT, which this is,
+            # does not. Failing leaves the PR more locked rather than less, so
+            # it warns and the next poll retries.
+            #
+            # Queueing the cut stays with a person: this identity is
+            # deliberately not granted the Contents write a queue entry needs.
+            # Only this PR's own runs: same event, branch and repository, never
+            # another run that merely shares the commit.
+            if ! parked=$(gh api "repos/$REPO/actions/runs?head_sha=$head_sha&event=pull_request&branch=$head_ref&per_page=100" \
+                            --jq ".workflow_runs[] | select(.conclusion == \"action_required\" and .head_repository.full_name == \"$REPO\") | .id"); then
+              echo "#$n: could not list workflow runs at $head_sha — will retry next poll"
+              parked=""
+            fi
+            for run_id in $parked; do
+              if gh api -X POST "repos/$REPO/actions/runs/$run_id/approve" >/dev/null 2>&1; then
+                echo "#$n: started run $run_id, which was parked for approval at $head_sha"
+              else
+                echo "#$n: could not start parked run $run_id — will retry next poll"
+              fi
+            done
+          done < <(printf '%s\n' "$prs")
+
+          [ "$failed" -eq 0 ] || {
+            echo "::error::one or more release-cut PRs could not be checked safely; see above."
+            exit 1
+          }

@@ -24,6 +24,7 @@ template upload time if absent).
 
 from __future__ import annotations
 
+import collections
 import functools
 import json
 import re
@@ -86,6 +87,37 @@ _host = _agnes_host()
 if _host:
     ALLOWED_HOSTS.add(_host)
 
+
+def _git_broker_hosts() -> set[str]:
+    """Git hosts the runner rewrites through the loopback git broker.
+
+    When the session's agent holds a git credential the runner sets
+    ``AGNES_GIT_BASE`` and a ``url.<base>/<host>/.insteadOf=https://<host>/``
+    rewrite (``app/chat/runner.py::_configure_git_broker_env``), so a
+    ``git clone https://github.com/o/r`` never leaves the sandbox for
+    github.com — it goes to 127.0.0.1. Refusing the command because its text
+    names github.com would refuse the one path the broker exists to serve.
+    Read from the rewrite itself (``GIT_CONFIG_KEY_n``), not a list here, so
+    the hook admits exactly the hosts that are actually rewritten.
+    """
+    import os
+
+    base = (os.environ.get("AGNES_GIT_BASE") or "").strip()
+    if not base:
+        return set()
+    hosts: set[str] = set()
+    prefix = f"url.{base}/"
+    for key, value in os.environ.items():
+        if not key.startswith("GIT_CONFIG_KEY_") or not value.startswith(prefix):
+            continue
+        host = value[len(prefix) :].split("/", 1)[0]
+        if host:
+            hosts.add(host)
+    return hosts
+
+
+ALLOWED_HOSTS.update(_git_broker_hosts())
+
 DESTRUCTIVE_PATHS = ("workspace/snapshots/", "workspace/scripts/")
 DESTRUCTIVE_PREFIXES = ("rm ", "rm\t", "unlink ", "truncate -s 0", "shred ")
 
@@ -110,6 +142,7 @@ DATA_APP_PROMPT_PREFIXES = (
     "agnes app draft create",
     "agnes app draft delete",
     "agnes app git-credential",
+    "agnes app link",
     "agnes app set-description",
     "agnes app stop",
 )
@@ -124,13 +157,10 @@ DATA_APP_PROMPT_PREFIXES = (
 # Verified against cli/commands/admin_semantic.py + cli/commands/
 # semantic_model.py (Block 6 of #1707 collapsed five command groups into two —
 # "agnes admin semantic-model apply" never existed; the real write command is
-# "agnes semantic-model apply"). The old pre-Block-6 group spellings
-# (admin_semantic_model.py / admin_semantic_source.py / the semantic-model
-# health/mute/mutes/unmute/coverage/feedback-resolve aliases) still execute —
-# hidden, kept for one release, each delegating to the exact same function —
-# so they are listed too; drop them once those alias modules are deleted.
+# "agnes semantic-model apply"). The old pre-Block-6 group spellings were
+# hidden aliases for one release and are gone, so only the current spellings
+# are listed.
 SEMANTIC_LAYER_PROMPT_PREFIXES = (
-    # Canonical (post-Block-6) spellings.
     "agnes semantic-model apply",
     "agnes admin semantic import",
     "agnes admin semantic delete",
@@ -146,19 +176,6 @@ SEMANTIC_LAYER_PROMPT_PREFIXES = (
     "agnes admin semantic coverage tag",
     "agnes admin semantic coverage untag",
     "agnes admin semantic feedback resolve",
-    # Deprecated one-release aliases — same functions, different spelling.
-    "agnes admin semantic-model import",
-    "agnes admin semantic-model detach",
-    "agnes admin semantic-model reattach",
-    "agnes admin semantic-model link-package",
-    "agnes admin semantic-model unlink-package",
-    "agnes admin semantic-source add",
-    "agnes admin semantic-source sync",
-    "agnes semantic-model mute",
-    "agnes semantic-model unmute",
-    "agnes semantic-model coverage tag",
-    "agnes semantic-model coverage untag",
-    "agnes semantic-model feedback resolve",
 )
 
 _ENUM_PREFIXES = ("find /", "ls /home", "ls /etc", "cat /etc/", "cat /proc/")
@@ -817,6 +834,37 @@ def _rm_recursive_force(toks: list[str]) -> bool:
     return has_r and has_f
 
 
+def _catalogued_urls(cmd: str) -> collections.Counter[str]:
+    """URLs a command PASSES AS DATA rather than dials, and how many times.
+
+    `agnes app link <slug> <name> --url https://bi.example.com/` records where
+    an externally hosted app lives; the only host the command itself contacts
+    is the Agnes server. Scanning it as egress denies every real invocation —
+    a linked app's host is third-party by definition — and the message blames
+    an outbound connection that never happens. Same false-positive class as
+    the data-app clone URL the userinfo fix below deals with.
+
+    Deliberately narrow: only the value of `--url` on an `agnes app link`
+    segment. And a COUNT, not a set, because the caller removes occurrences
+    from the text it scans: with the same URL used as data once and dialled
+    once, dropping every occurrence would launder the dial
+    (`agnes app link a A --url https://evil/x && curl https://evil/x`).
+    Removing exactly as many occurrences as there are data uses always leaves
+    the dialling one behind, whichever order they appear in.
+    """
+    out: collections.Counter[str] = collections.Counter()
+    for seg in _split_segments(cmd):
+        toks = _unwrap(_tokens(seg))
+        if [t.lower() for t in toks[:3]] != ["agnes", "app", "link"]:
+            continue
+        for i, tok in enumerate(toks):
+            if tok == "--url" and i + 1 < len(toks):
+                out[toks[i + 1]] += 1
+            elif tok.startswith("--url="):
+                out[tok[len("--url=") :]] += 1
+    return out
+
+
 def _bare_hosts(toks: list[str]) -> list[str]:
     """Bare hosts given as curl/wget arguments (scheme-defaulting)."""
     hosts = []
@@ -902,8 +950,12 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
                 "Piping a download into a shell executes unreviewed remote code; confirm before running.",
             )
         )
-    # schemed URLs anywhere in the command
-    for u in re.findall(r"https?://([^/\s'\"]+)", cmd):
+    # schemed URLs anywhere in the command — minus the ones a command merely
+    # RECORDS (see `_catalogued_urls`), which reach no host from here.
+    egress_text = cmd
+    for data_url, times in _catalogued_urls(cmd).items():
+        egress_text = egress_text.replace(data_url, "", times)
+    for u in re.findall(r"https?://([^/\s'\"]+)", egress_text):
         # Drop `user:pass@` BEFORE reading the host. Taking `split(":")[0]` off
         # the whole authority read the basic-auth USERNAME as the hostname, and
         # that is wrong in both directions:

@@ -40,7 +40,15 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
-from src.repositories import agent_schedules_repo, agents_repo, audit_repo, jobs_repo, users_repo
+from app.chat.structured_output import response_format_error, schema_directive
+from src.repositories import (
+    agent_runs_repo,
+    agent_schedules_repo,
+    agents_repo,
+    audit_repo,
+    jobs_repo,
+    users_repo,
+)
 from src.scheduler import is_table_due, is_valid_schedule
 
 logger = logging.getLogger(__name__)
@@ -91,6 +99,12 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
             out[key] = str(out[key])
+    # Both repo backends already return this key on every read (PG with the
+    # persisted value, DuckDB honestly `None` — see AgentSchedulesRepository,
+    # a frozen pre-A3 pair with no column for it). `setdefault` here makes
+    # that contract visible at the API layer too, rather than depending
+    # entirely on repo internals a future repo change could silently drop.
+    out.setdefault("response_format", None)
     return out
 
 
@@ -122,11 +136,30 @@ def _validate_prompt(prompt: str) -> str:
     return prompt
 
 
+def _validate_response_format(response_format: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    # A schedule fires unattended, so a format `validate()` can never satisfy
+    # would spend a paid turn on every tick — refuse it when it is saved.
+    error = response_format_error(response_format)
+    if error is not None:
+        raise _err(400, "invalid_response_format", error)
+    return response_format
+
+
 class CreateScheduleRequest(BaseModel):
     name: str
     schedule: str
     prompt: str
     enabled: bool = True
+    #: Same shape and contract as `AgentResponseRequest.response_format`
+    #: (`app/api/agent_runtime.py`) — `{"type": "json_schema", "schema":
+    #: {...}}`. Carried on every dispatched job so a scheduled run's
+    #: validated answer can be persisted to `agent_runs.outcome_json` and
+    #: read back by a LATER run of the same schedule. Postgres-only (A3
+    #: ratchet): on a DuckDB-backed instance the repository refuses a
+    #: non-null value with the typed 501. Checked when saved (`400
+    #: invalid_response_format`). REST-only for now: `agnes agent schedule
+    #: add` has no `--response-format`, just as `agnes agent ask` has none.
+    response_format: Optional[Dict[str, Any]] = None
 
 
 class UpdateScheduleRequest(BaseModel):
@@ -134,6 +167,7 @@ class UpdateScheduleRequest(BaseModel):
     schedule: Optional[str] = None
     prompt: Optional[str] = None
     enabled: Optional[bool] = None
+    response_format: Optional[Dict[str, Any]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -172,6 +206,7 @@ async def create_schedule(
     name = _validate_name(payload.name)
     schedule = _validate_schedule(payload.schedule)
     prompt = _validate_prompt(payload.prompt)
+    response_format = _validate_response_format(payload.response_format)
 
     if repo.get_by_name(agent["id"], name) is not None:
         raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
@@ -185,6 +220,7 @@ async def create_schedule(
             schedule=schedule,
             prompt=prompt,
             enabled=payload.enabled,
+            response_format=response_format,
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         # Race backstop — see `tests/db_pg/test_agent_schedules_contract.py
@@ -231,6 +267,8 @@ async def update_schedule(
         updates["schedule"] = _validate_schedule(updates["schedule"])
     if "prompt" in updates:
         updates["prompt"] = _validate_prompt(updates["prompt"])
+    if updates.get("response_format") is not None:  # an explicit null is a "clear"
+        updates["response_format"] = _validate_response_format(updates["response_format"])
 
     if updates:
         try:
@@ -263,6 +301,46 @@ async def delete_schedule(
 # ---------------------------------------------------------------------------
 # Admin/scheduler-driven sweep
 # ---------------------------------------------------------------------------
+
+
+def _open_run_for_schedule(row: Dict[str, Any], agent: Dict[str, Any], job_id: str, now: datetime) -> None:
+    """Record an ``agent_runs`` row for a schedule tick that just enqueued.
+
+    Opened at DISPATCH, not at completion, so a queued run is a visible run
+    rather than a gap that only becomes real once a worker finishes it
+    (``docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md``
+    §3(a)). The worker closes it at the single terminal seam in
+    ``app/worker/runtime.py``, addressed by this job id.
+
+    BEST-EFFORT, which is what the broad ``except`` is for: ``agent_runs``
+    is Postgres-only (A3 ratchet), so on a DuckDB-backed instance the
+    factory raises ``RequiresPostgresBackend``. Recording a run must never
+    be able to stop the run — the schedule has already claimed its tick and
+    enqueued its job above, and ``last_status``/``last_job_id`` still carry
+    the dispatch outcome exactly as they did before this table existed.
+    """
+    try:
+        agent_runs_repo().open_run(
+            id=f"run_{uuid.uuid4().hex[:16]}",
+            agent_id=agent["id"],
+            owner_user_id=agent["owner_user_id"],
+            trigger_kind="schedule",
+            prompt=row["prompt"],
+            trigger_ref=row["id"],
+            job_id=job_id,
+            started_at=now,
+        )
+    except Exception:
+        logger.warning(
+            "agent_schedule %s: could not open an agent_runs row (non-fatal)", row.get("id"), exc_info=True
+        )
+        return
+    # The job was enqueued BEFORE this row existed, and an enqueue wakes an
+    # idle worker at once — so a short run can already be finished by now,
+    # its close having found no row. See `reconcile_run_with_job`.
+    from app.chat.agent_run_close import reconcile_run_with_job
+
+    reconcile_run_with_job(job_id)
 
 
 def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
@@ -327,6 +405,20 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
     # `src.repositories.jobs.JobsRepository.enqueue`).
     idempotency_key = f"agent-schedule:{row['id']}:{int(now.timestamp() // 60)}"
     try:
+        # Prompt-steering, exactly as the direct path does it
+        # (`_create_agent_response_impl`, "Prompt-steering (C12)"): the worker
+        # validates the final answer against `response_format` but never adds
+        # the JSON directive itself -- only whoever enqueues the job does.
+        # Without it a schedule's prose answer fails EVERY run with
+        # `schema_validation_failed`. `row["prompt"]` stays what
+        # `agent_runs.prompt` records (`_open_run_for_schedule`): the directive
+        # is transport, not authorship. Inside the `try` so a malformed stored
+        # schema is recorded as `failed_enqueue` like any other dispatch error
+        # rather than escaping after the tick has already been claimed.
+        response_format = row.get("response_format")
+        prompt = row["prompt"]
+        if response_format is not None:
+            prompt = f"{prompt}\n\n{schema_directive(response_format)}"
         job = jobs_repo().enqueue(
             _JOB_KIND,
             {
@@ -334,9 +426,16 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
                 "owner_user_id": agent["owner_user_id"],
                 "owner_email": owner["email"],
                 "agent_id": agent["id"],
-                "prompt": row["prompt"],
+                "prompt": prompt,
                 "metadata": {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]},
-                "response_format": None,
+                # The schedule's OWN response_format — was hardcoded to
+                # None, which meant a scheduled run could never request
+                # structured output, so nothing durable ever survived
+                # between two runs of the same schedule. See
+                # app/chat/agent_run_close.py::close_agent_run_for_job for
+                # the read-back half: the validated answer this produces
+                # lands in agent_runs.outcome_json.
+                "response_format": response_format,
             },
             idempotency_key=idempotency_key,
         )
@@ -346,6 +445,7 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
         return True
 
     repo.record_dispatch_result(row["id"], "enqueued", job_id=job["id"])
+    _open_run_for_schedule(row, agent, job["id"], now)
     return True
 
 

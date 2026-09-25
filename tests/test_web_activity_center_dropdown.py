@@ -59,25 +59,30 @@ class TestActivityCenterDropdowns:
             assert f'data-value="{value}"' in text
 
     def test_custom_dropdown_markup_present_for_resource_filter(self, seeded_app):
+        """The ds.dropdown scaffolding stays; the hand-written option list does not.
+
+        #f-resource used to ship ten hardcoded prefixes in two copies (the
+        native <select> and the paired dropdown, kept in step by hand) and
+        carried neither `grant:` nor `group:` — the prefixes every RBAC write
+        is logged under — on a page whose own copy advertises that it records
+        them. It is built at runtime from the facets endpoint's
+        `resource_prefixes` bucket now, exactly like #f-user / #f-action /
+        #f-source, so the server-rendered markup carries only "Any"
+        (TCRD-268; the runtime fill is covered by
+        tests/test_access_refusal_exits.py).
+        """
         resp = seeded_app["client"].get("/admin/activity", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         text = resp.text
         assert 'data-ds-dropdown-target="f-resource"' in text
         assert 'id="f-resource-dd-btn"' in text
         assert 'id="f-resource-dd-menu"' in text
-        for value in (
-            "table:",
-            "knowledge_item:",
-            "marketplace:",
-            "store_submission:",
-            "store_entity:",
-            "store_upload:",
-            "user:",
-            "token:",
-            "job:",
-            "memory_domain_suggestion:",
-        ):
-            assert f'data-value="{value}"' in text
+        assert '<select id="f-resource" class="obs-select ds-dropdown-native"' in text
+        for stale in ("table:", "knowledge_item:", "marketplace:", "store_submission:", "user:", "token:", "job:"):
+            assert f'data-value="{stale}"' not in text, (
+                f"the Resource dropdown ships a hand-written {stale!r} option again — "
+                "it must come from the facets payload so it cannot go stale"
+            )
 
     def test_dynamic_facet_selects_are_converted(self, seeded_app):
         """#f-user / #f-action / #f-source keep their runtime-populated native

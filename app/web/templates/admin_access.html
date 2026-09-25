@@ -84,6 +84,8 @@
    the people and the access it used to collect are the pane behind it. #}
 <link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/group_drawer.css') }}">
+{# The per-table read-out in the person lens (js/components/table_policy.js). #}
+<link rel="stylesheet" href="{{ static_url('css/table_policy.css') }}">
 <style>
   /* ── Two-pane workspace ───────────────────────────────────────────────
      Groups on the left, ONE group on the right. Three columns (Groups |
@@ -1249,6 +1251,14 @@
     background: var(--ds-primary); border-color: var(--ds-primary);
   }
   .ax-pk-r__nm { font-size: 13px; font-weight: 600; min-width: 0; color: var(--ds-text-primary); }
+  /* A row the group already reaches through Everyone: shown so the reader
+     learns WHY it is not offered, never tickable. The box is drawn empty and
+     dimmed rather than removed, so the row keeps the list's grid and the eye
+     reads "not a choice here" instead of "a different kind of row". */
+  .ax-pk-r--inherited { cursor: default; }
+  .ax-pk-r--inherited:hover { background: none; }
+  .ax-pk-r--inherited .ax-pk-r__nm { color: var(--ds-text-secondary); font-weight: 500; }
+  .ax-pk-r__box--off { border-style: dashed; background: var(--ds-surface-dim); }
 
   .ax-picker .ds-drawer__foot {
     display: flex; align-items: center; gap: 10px;
@@ -3135,6 +3145,9 @@
 
 {# The create / rename flow. #}
 <script src="{{ static_url('js/components/group_drawer.js') }}"></script>
+{# Classic script, before the module below: the person lens reads it off
+   `window`, the same way it reads AgnesKindGlyph. #}
+<script src="{{ static_url('js/components/table_policy.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 {# What the server hands admin_access.js. Everything here used to be a
    `{{ … }}` inside the script itself; the script is a static asset now

@@ -199,13 +199,23 @@
           </div>
           <div class="ds-field">
             <label for="ds-sf-auth-type">Authentication <span style="color:var(--ds-accent-danger-ink)">*</span></label>
+            {# Key-pair is the default for a NEW connection: the User field
+               above is a service account, and Snowflake is removing
+               single-factor password auth for that class of user, so
+               defaulting to password steered every new connection into the
+               method that is going away (#2438). This is a new-connection
+               default only — the RESOLVERS still read an absent `auth_type`
+               as password, because an existing row that omits it IS a
+               password row (connectors/snowflake/settings.py,
+               src/connection_specs.py), and the load path below re-selects
+               whatever an existing row actually says. #}
             <select id="ds-sf-auth-type" class="ds-dropdown-native">
-              <option value="password" selected>Password</option>
-              <option value="key_pair">Key-pair</option>
+              <option value="password">Password</option>
+              <option value="key_pair" selected>Key-pair</option>
             </select>
             {{ ds.dropdown(
               id='ds-sf-auth-type-dd', target='ds-sf-auth-type',
-              aria_label='Authentication', selected='password',
+              aria_label='Authentication', selected='key_pair',
               options=[
                 {'value': 'password', 'label': 'Password'},
                 {'value': 'key_pair', 'label': 'Key-pair'},
@@ -213,15 +223,17 @@
             ) }}
             <div class="field-hint">Choose how the wizard stores the Snowflake credential.</div>
           </div>
-          <div id="ds-sf-auth-password">
+          <div id="ds-sf-auth-password" hidden>
             <div class="ds-field">
               <label for="ds-sf-password">Password <span style="color:var(--ds-accent-danger-ink)">*</span></label>
               <input type="password" id="ds-sf-password" placeholder="paste password" autocomplete="off">
               <div class="ds-sfcred" id="ds-sfcred-password"><span class="ds-loading" style="padding:4px 0;">Checking credential…</span></div>
               <div class="field-hint">Stored write-only in the server vault as <code>SNOWFLAKE_PASSWORD</code>.</div>
+              <div class="field-hint" style="color:var(--ds-accent-warn-ink);">Snowflake is phasing out single-factor
+                password authentication for service users — prefer <strong>Key-pair</strong> for a new connection.</div>
             </div>
           </div>
-          <div id="ds-sf-auth-key" hidden>
+          <div id="ds-sf-auth-key">
             <div class="ds-field">
               <label for="ds-sf-private-key">Private key (PEM) <span style="color:var(--ds-accent-danger-ink)">*</span></label>
               <textarea id="ds-sf-private-key" rows="5" placeholder="-----BEGIN PRIVATE KEY-----..." autocomplete="off" spellcheck="false"></textarea>
@@ -231,7 +243,10 @@
             <div class="ds-field">
               <label for="ds-sf-key-passphrase">Key passphrase <span class="optional">(optional)</span></label>
               <input type="password" id="ds-sf-key-passphrase" placeholder="passphrase for encrypted key" autocomplete="off">
-              <div class="field-hint">Stored separately as <code>SNOWFLAKE_PRIVATE_KEY_PASSPHRASE</code> when provided.</div>
+              <div class="ds-sfcred" id="ds-sfcred-passphrase"><span class="ds-loading" style="padding:4px 0;">Checking credential…</span></div>
+              <div class="field-hint">Stored write-only in <em>this connection's own</em> vault slot, separate from the
+                key itself. Each connection keeps its own passphrase. It belongs to the key above, so saving a
+                <strong>new</strong> private key with this box empty records the new key as unencrypted.</div>
             </div>
           </div>
           <div class="ds-field">
@@ -334,7 +349,8 @@
                warehouse behind it still has tables.</p>
             <p>If the file is an <em>export of a live system</em>, that system is the source — connect it
                (Keboola or BigQuery) and let a data package carry the tables, or the copy starts drifting
-               the moment it lands. The trade-offs: <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/admin/collections-vs-data-packages.md" rel="noopener">Collections vs. data packages</a>.</p>
+               the moment it lands. The question that settles it: <em>when this content changes, who
+               updates it here?</em> A person — a Collection. A system that already knows — a data package.</p>
           </div>
         </div>
 
@@ -346,7 +362,9 @@
             <p>The Jira connector is configured on the instance (site, credentials and a webhook registered in
                Jira's admin), not through this form. Once wired, issues, sprints and worklogs update as they
                change and surface as ordinary tables you can bundle and share like any other.</p>
-            <p>Setup recipe: <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/connectors/jira.md" rel="noopener">docs/connectors/jira.md</a>.</p>
+            <p>Setup: whoever deploys the instance sets the <code>JIRA_*</code> variables in its
+               environment (site, credentials, webhook secret), then registers a Jira webhook pointing at
+               <code>/webhooks/jira</code> on this instance.</p>
           </div>
         </div>
 
@@ -426,6 +444,10 @@
          8500px below the fold, which is the same as nowhere. The foot is
          sticky, so a message here is on screen whatever the list is doing. #}
       <div id="ds-tables-error" class="ds-wizard-error ds-wizard-error--foot" role="alert"></div>
+      {# Step 3's refusal, in the same sticky foot and for the same reason: a
+         board with thirty tables on it puts the tray that is missing a name
+         far above the button that will not run without it. #}
+      <div id="ds-bundle-error" class="ds-wizard-error ds-wizard-error--foot" role="alert"></div>
       <button type="button" class="btn btn-secondary" id="ds-wizard-skip-btn" style="display:none;">Skip sharing for now</button>
       <button type="button" class="btn btn-secondary" id="ds-wizard-finish-early-btn" style="display:none;" title="Register the selected tables and stop — bundle them later from Data packages.">Register only &amp; finish</button>
       <button type="button" class="btn btn-primary" id="ds-wizard-connect-btn">Connect &amp; validate</button>

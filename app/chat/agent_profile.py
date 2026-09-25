@@ -85,6 +85,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.chat.profiles import ChatProfile
+from src.chat_upload_types import accepted_extensions
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +150,30 @@ agnes query "SELECT ..."      # run the query
   `agnes skills show agnes-data-querying`.
 """
 
+#: Spelling-locale rail appended right after :data:`DATA_ACCESS_RAILS`,
+#: ungated.
+#:
+#: Nothing else a persona carries pins a spelling convention, so nothing
+#: stops the model reaching for its own default — sometimes British
+#: ("artefact", "organise", "colour") — in a reply or, worse, in a generated
+#: document that leaves the building in the reader's own client's hands
+#: (#2499): the product's own copy is American, and the mismatch reads as a
+#: lack of polish in the one artifact that does leave. Ungated for the same
+#: reason :data:`DATA_ACCESS_RAILS` is: a writing convention is a platform
+#: floor, not a feature — see `config/claude_md_template.txt`'s own "Write
+#: American English" bullet in its "## Rules" section for the default-agent
+#: carrier of the same instruction.
+WRITING_LOCALE_RAILS = """
+
+---
+
+## Spelling convention
+
+Write American English in every reply and every document you produce —
+"organize", "color", "behavior", "artifact" — regardless of your own
+default. This is a platform convention, not a per-persona choice.
+"""
+
 #: Fact-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
 #: `facts` feature switch is on for this instance.
 #:
@@ -197,6 +222,11 @@ agnes facts edges <edge_type> [--extend <type>] [--claims 1]  # EVERY relationsh
 agnes facts claims <subject_id>                           # the evidencing quotes (newest first) for one subject
 ```
 
+The graph is also the fastest way to find WHERE a client's documents live:
+`fact_search` on a person or organization names the folder its documents sit
+in, which is the first step of the document-search section below — resolve
+the folder through the graph, then search inside it.
+
 Cite every fact you use — `--claims`/`include_claims` gives you the quote
 inline, `agnes facts claims` gives the rest; name the quote and its source
 document in your answer. Facts are filtered
@@ -205,6 +235,172 @@ outside your access, it is not evidence the fact is absent — fall back to
 `agnes collections search` rather than inventing an answer or refusing
 outright.
 """
+
+#: Document-search rails appended after :data:`FACTS_ACCESS_RAILS`, ungated.
+#:
+#: Fourth instance of the same gap the three constants around this one
+#: exist for: `config/claude_md_template.txt` carries the "Documents — find
+#: the folder before you search it" section, and a persona REPLACES that
+#: template wholesale, so a persona'd agent asked to extend one client's
+#: work searched every accessible collection for a phrase and had no text
+#: telling it to resolve the folder first.
+#:
+#: Ungated: Collections search and ``path_prefix`` are platform surfaces, not
+#: a feature switch. It therefore names NO fact tool — this text ships to
+#: instances with ``facts`` off, where every one of them 404s
+#: (``app.auth.access.require_facts_enabled``), and
+#: ``tests/test_agent_profile_spawn.py::
+#: test_build_profile_omits_facts_rails_when_the_switch_is_off`` is the guard
+#: that says so. The graph route to a client's folder lives one section up in
+#: :data:`FACTS_ACCESS_RAILS`, which is gated.
+DOCUMENT_SEARCH_RAILS = """
+
+---
+
+## Documents — find the folder before you search it
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above.
+
+**Connected file sources ARE collections.** SharePoint, OneDrive, a shared
+drive: when a connector mirrors one of these, its files arrive as a
+collection, and that collection's `source` — on every `collections_list` /
+`collection_get` result — names the system and folder it mirrors. When
+someone says "it's in SharePoint", "the customer folder" or "the shared
+drive", that content is reachable ONLY through the collection tools:
+`collections_list` → `collection_get` → `collections_search` /
+`collection_file_read`. There is no mount, no connector CLI, no Microsoft
+365 MCP server to look for, and finding none of those says nothing about
+your access. Never tell a user you have no access to a named system until
+`collections_list` has come back with no collection sourced from it.
+
+A collection here is often a whole crawled bucket: one collection holding
+every client's contracts, invoices and deal files side by side. So for work
+about ONE client, project or engagement — drafting the next statement of
+work, extending something that already exists — do not open with a
+phrase search across your accessible collections. That query competes with
+thousands of chunks of everyone else's paperwork, and the documents that
+answer it need not out-rank any of them.
+
+Locate the folder first, then search inside it:
+
+1. `collection_get(collection_id=…, q="<client>")` filters files by a
+   filename/path substring and shows you their `path`.
+2. Pass `path_prefix` — the `path` you just saw, cut at the folder boundary
+   (e.g. `00_Customers/Acme/`) — to `collections_search`, or
+   `--path-prefix` to `agnes collections search`. Prefixes match literally
+   and are case-sensitive.
+3. Read the file whole with `collection_file_read` rather than assembling an
+   answer out of search excerpts.
+
+Two names collide constantly in real corpora — a client is also a vendor
+somewhere, an advisor on someone else's deal. Check the folder a hit came
+from before treating it as that client's own document.
+
+An empty document result is a wording miss far more often than an access
+problem; read the response's `hint`. `search_query_too_broad` with
+`reason: "capped_no_match"` means the search filled its candidate limit
+before finding anything, so it read only PART of the documents in scope —
+that is NOT evidence the document is absent. Narrow the scope or use a more
+distinctive word; a plain retry fails identically.
+
+**Never offer scope you have not verified.** When you cannot find the
+document that should define a piece of work, say so and ask for it. Do not
+turn whatever the search did return into a menu of options — offering items
+pulled from an unapproved notes file as the scope reads as noise at best,
+and at worst gets an unapproved plan into a client-facing document. If you
+do use a file whose status you are unsure of, say what it is and that you
+could not confirm it.
+"""
+
+#: General-question rails appended after :data:`DOCUMENT_SEARCH_RAILS`, ungated.
+#:
+#: The mirror image of every rail around it: they all tell a persona'd agent
+#: how to find the folder, read the file and cite the source, and nothing told
+#: it when NOT to. Observed on a live instance (2026-09-22): asked for "a
+#: picture of the consumption models of a proposal-generation AI solution" —
+#: a question naming nothing of the organization — the agent opened with a
+#: glossary search and a knowledge search (the second alone took 7.6 s and
+#: came back with chunks of an unrelated board deck), led the answer with a
+#: paragraph about what the semantic layer does not define, and drew two
+#: mermaid flowcharts. The same question put to a plain assistant with no
+#: tools came back faster, as a designed illustration, with no preface — and
+#: the people comparing the two called the grounded one "less great".
+#:
+#: The rail names the case, bounds the discovery it still allows (one glossary
+#: lookup — cheap, and binding when a governed term exists), fixes where the
+#: "we may have our own definition" sentence goes (last, never first), names
+#: the picture channel — inline ``<svg>``, the one visual the chat renders
+#: that is neither a chart nor a diagram — and keeps the ``sources`` block
+#: honest with a one-line ``assumption:`` saying nothing of the organization's
+#: data was consulted. Ungated for the same reason as the file rails: there is
+#: no instance where a general question is better served by a search that
+#: returns chunks about something else.
+#:
+#: The template carries the same two sections ("General questions" and
+#: "Pictures and illustrations" in ``config/claude_md_template.txt`` and the
+#: bundled ``app/initial_workspace_default/CLAUDE.md``); this is the condensed
+#: copy a persona-backed agent gets, since a persona replaces that file
+#: wholesale. ``tests/test_chat_general_question_rails.py`` pins all three.
+#:
+#: TODO: inline ``<svg>`` renders only in the web chat. ``agnes chat`` prints
+#: it as markup and a Slack thread posts it as text. That already held for
+#: the chart exception in :data:`FILE_DELIVERY_RAILS` and for the template's
+#: Charts section, which serve the same surfaces, so making pictures alone
+#: surface-aware would leave the visual kinds disagreeing. It wants one change
+#: across all of them: tell the agent its surface, or have the text clients
+#: save an inline SVG to a file and print the path.
+GENERAL_QUESTION_RAILS = """
+
+---
+
+## General questions — answer first, then offer to check
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above.
+
+Some questions are about the world in general, not about this organization:
+how something is usually structured, which options or models exist, what a
+concept would look like as a picture. You can tell one by what it names — no
+table, metric, document, client, project, person, figure or system of this
+organization, and no "our" or "we" pointing at one.
+
+Answer such a question directly from what you know. Do not open with a
+discovery pass: no document search, no knowledge search, no catalog call —
+each costs the reader seconds and, on a question that names nothing here,
+returns chunks about something else. One glossary lookup of the central term
+is the exception: a governed definition is cheap to check and binding when
+it exists; when it returns nothing, move on without mentioning it. If the
+organization could well have its own definition or offering here, say so in
+ONE sentence at the END of the answer and offer to look — never as the
+opening line.
+
+When such a question asks for "a picture", "a visual", "an illustration" or
+"an infographic", draw it yourself as an inline `<svg>` in the reply:
+`viewBox="0 0 960 540" width="960" height="540"` on the root element (the
+chat caps it at the column, and without a `width` it shrinks to the text
+around it), labels as `<text>`, shapes and arrows as plain elements, no
+external fonts, images, scripts or `data:` URIs, under roughly 20 KB. A
+mermaid block is for how things connect and a chart is for numbers; neither
+is an illustration.
+
+The `sources` block of such an answer is one line:
+
+    ```sources
+    assumption: answered from general knowledge; nothing of this organization's data was consulted | origin: judgment | why: the question named nothing specific to this organization
+    ```
+
+That line is true only while the answer uses nothing of the organization's.
+When the glossary lookup did return a governed term and the answer relies on
+it, the term is a source, not an assumption: cite it as a `glossary:` line,
+as "Say where every number came from" below describes, and let the
+assumption say that the rest of the answer comes from general knowledge.
+
+The moment a question names something of this organization — a client, a
+document, "our pricing", a figure someone saw — it is not a general question,
+and the sections around this one apply in full.
+"""
+
 
 #: File-delivery rails appended after :data:`DATA_ACCESS_RAILS`, ungated.
 #:
@@ -239,7 +435,21 @@ outright.
 #: reader will get it, which is the only claim true everywhere; a
 #: surface-conditional block would have to drop the never-disclaim rule on
 #: Slack and the CLI, and that rule is the actual defect in #1975.
-FILE_DELIVERY_RAILS = """
+#:
+#: The "Files you receive" half below closes a sibling gap #2492 found: a
+#: persona'd agent had no text about ``uploads/`` at all (the default
+#: Workspace Prompt's "Directory Structure" section, which DOES mention it,
+#: is part of what a persona replaces — the same reasoning above, just the
+#: opposite direction). With nothing grounding it, the model fell back on its
+#: own general knowledge of what a "document" is and told a user a ``.pptx``
+#: was fine to attach — while the upload endpoint's allowlist had never
+#: included it. The accepted-types list is interpolated from
+#: ``src.chat_upload_types.accepted_extensions``, the SAME allowlist
+#: ``POST /api/chat/uploads`` validates against, rather than written out here
+#: in prose a second time — a second copy is exactly what drifted apart in
+#: the first place.
+FILE_DELIVERY_RAILS = (
+    """
 
 ---
 
@@ -282,7 +492,24 @@ way. You cannot see which, so do not promise a download button, do not say
 where to click, and do not claim it is already in front of them. Name what you
 wrote and where: "The deck is ready as `outputs/q3-review.pptx`" is the whole
 job — true on every surface, and it needs no caveat on either side.
+
+## Files you receive
+
+The user can hand you one too — it lands in **`uploads/`**, relative to your
+working directory. A message that says a file is attached names its path
+there; open it (images included) before answering rather than assuming
+"attached" already means it's in your context, and re-check the directory
+before telling someone a file is missing.
 """
+    + f"""
+Accepted uploads, by kind — documents: {", ".join(accepted_extensions("document"))};
+images: {", ".join(accepted_extensions("image"))}; data: {", ".join(accepted_extensions("data"))}.
+If someone asks you to work with a type that is not on these lists, say
+plainly that it is not supported yet — the upload endpoint refuses it before
+it ever reaches you, so agreeing to take a look only costs them another
+message.
+"""
+)
 
 
 #: Provenance rails appended after :data:`FILE_DELIVERY_RAILS`, ungated.
@@ -313,8 +540,8 @@ PROVENANCE_RAILS = """
 Agnes adds this section to every agent; it holds regardless of the persona
 above.
 
-An answer that reports a figure ends with a fenced `sources` block — one
-claim per line, the LAST thing in the reply:
+An answer that rests on anything you read or queried ends with a fenced
+`sources` block — one claim per line, the LAST thing in the reply:
 
     ```sources
     table: hr_headcount
@@ -323,6 +550,16 @@ claim per line, the LAST thing in the reply:
     document: 2026_Workforce_Plan.pdf
     assumption: active employees only | origin: user | why: you asked about "the team"
     assumption: contractors excluded | origin: definition | why: headcount/active counts employees only
+    ```
+
+A prose answer with no figure in it gets the block too — it is not only for a
+computed number. When the whole answer came from reading documents, it holds
+only what you read, and a file you name or quote in the prose belongs here
+however you reached it (an explicit read, a collection search, the fact graph):
+
+    ```sources
+    document: Vendor_Contract_Northwind.pdf
+    document: Vendor_Contract_Acme.pdf
     ```
 
 - `table:` — the registry id (as `agnes catalog` gives it) of every table the
@@ -550,10 +787,14 @@ def build_profile(
 
     The returned ``claude_md`` is the authored persona followed by
     :data:`DATA_ACCESS_RAILS` — see that constant for why a persona must
-    never be able to silently drop the platform's data-access floor — then,
-    when the `facts` feature switch is on, :data:`FACTS_ACCESS_RAILS` after
-    it (see that constant for why a persona needs its own copy of the
-    fact-tool guidance too), then :data:`FILE_DELIVERY_RAILS` (the
+    never be able to silently drop the platform's data-access floor — then
+    :data:`WRITING_LOCALE_RAILS` (the spelling convention, ungated — see
+    that constant), then, when the `facts` feature switch is on,
+    :data:`FACTS_ACCESS_RAILS` after it (see that constant for why a
+    persona needs its own copy of the fact-tool guidance too), then
+    :data:`DOCUMENT_SEARCH_RAILS`, then :data:`GENERAL_QUESTION_RAILS` (when
+    NOT to search, and the picture channel — see that constant), then
+    :data:`FILE_DELIVERY_RAILS` (the
     ``outputs/`` handover convention, ungated — see that constant), then
     :data:`PROVENANCE_RAILS` (the ```sources trailer with the assumption
     origin/why contract, ungated — see that constant), and finally
@@ -573,13 +814,21 @@ def build_profile(
     caller has no session identity handy; the persona still builds, just
     without that section, exactly as before this parameter existed.
     """
-    system_prompt = (agent_row.get("system_prompt") or "").strip()
+    # A git-bound prompt (2026-09-21 git-bound-agent-prompts design) wins over
+    # the stored column. `None` means unbound OR any read failure, and either
+    # way the stored prompt is the fallback — never an empty persona.
+    from src.initial_workspace import resolve_agent_prompt
+
+    system_prompt = (resolve_agent_prompt(agent_row) or agent_row.get("system_prompt") or "").strip()
     if not system_prompt:
         return None
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
     claude_md = system_prompt + DATA_ACCESS_RAILS
+    claude_md += WRITING_LOCALE_RAILS
     if _facts_rails_enabled():
         claude_md += FACTS_ACCESS_RAILS
+    claude_md += DOCUMENT_SEARCH_RAILS
+    claude_md += GENERAL_QUESTION_RAILS
     claude_md += FILE_DELIVERY_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)

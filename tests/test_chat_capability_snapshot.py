@@ -143,9 +143,9 @@ def test_analyst_sees_fewer_tables_than_admin(seeded_app):
 def test_snapshot_resolves_accessible_tables_once(seeded_app, monkeypatch):
     """N+1 regression guard: the snapshot must resolve the accessible set with
     a single ``get_accessible_tables`` call, not one per registered table."""
+    import src.rbac as rbac_module
     from app.web import router
     from src.db import get_system_db
-    import src.rbac as rbac_module
 
     for n in range(3):
         _register(f"cap_once_{n}", f"cap_once_{n}")
@@ -171,15 +171,24 @@ def test_snapshot_resolves_accessible_tables_once(seeded_app, monkeypatch):
 
 
 def test_the_snapshot_carries_is_admin(seeded_app):
-    """The dashboard's admin starters hang off this one key.
+    """The no-data starters hang off this one key.
 
-    ``buildSuggestedActions`` in ``chat_dashboard.js`` picks ``ADMIN_TASKS`` /
-    ``ADMIN_ZERO_TASKS`` from ``_capabilities.is_admin``, and the snapshot
-    embedded in ``chat.html`` is the only thing that sets it. Drop the key and
-    nothing errors — ``!!undefined`` is false, so every admin quietly falls
-    through to the member starters and is offered "ask for access" on an
-    instance they administer. Raised as a question by a review bot on PR #1679;
-    the key was there, the guard was not.
+    ``_select`` in ``app/chat/suggestions.py`` (the server-side port behind
+    ``GET /api/chat/suggestions``) picks ``_ADMIN_TASKS`` /
+    ``_ADMIN_ZERO_TASKS`` from ``snapshot["is_admin"]``, and on the web page
+    ``chat_dashboard.js`` picks ``ADMIN_ZERO_TASKS`` or ``MEMBER_ZERO_TASKS``
+    from ``_capabilities.is_admin``. This function's return value — passed to
+    ``build_suggestions`` by the endpoint, and separately embedded in
+    ``chat.html`` — is the only thing that sets it on either side. Drop the
+    key and nothing errors — ``bool(snapshot.get("is_admin"))`` and
+    ``!!undefined`` are both falsy — so every admin quietly falls through to
+    the member starters and is offered "ask for access" on an instance they
+    administer. Raised as a question by a review bot on PR #1679; the key was
+    there, the guard was not.
+
+    (The admin's governance starters those docs also named are gone from the
+    web row: no tool on the agent surface can answer them. `is_admin` still
+    decides the zero-data split, which is what this pins.)
     """
     from app.web import router
     from src.db import get_system_db

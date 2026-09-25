@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import duckdb
 import sqlalchemy as sa
@@ -27,20 +27,30 @@ from fastapi.responses import FileResponse, Response
 from app.auth.access import can_access, can_access_session, is_user_admin, require_resource_access
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.library_model import LIBRARY_DISPATCH, library_file_href
 from app.resource_types import ResourceType
 from src.audit_helpers import client_kind_from_user
 from src.ingest.retrieval import SearchQueryTooBroad, SearchResults, retrieval_mode, search_with_meta
 from src.rbac import get_accessible_tables
-from src.repositories import audit_repo, resource_grants_repo, table_registry_repo, user_group_members_repo
+from src.repositories import (
+    audit_repo,
+    file_corpora_repo,
+    resource_grants_repo,
+    table_registry_repo,
+    user_group_members_repo,
+)
 from src.search.unified import unified_search
 
-#: The chunk leg's degraded-request note (#2151) — shared by both failure
-#: reasons folded into the same disclosure (an outage and "the query was too
-#: broad to search this corpus safely" both reduce, from this combined
-#: endpoint's point of view, to "this one leg found nothing; the rest of the
-#: response is unaffected"). Per-leg-only, unlike collections_search's own
-#: dedicated 503/422 — a normal multi-source query should not fail outright
-#: over one leg's cap situation when the other legs can still answer.
+#: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
+#: collections_search's own dedicated 503/422 — a normal multi-source query
+#: should not fail outright over one leg when the other legs can answer.
+#:
+#: This used to cover the too-broad/capped case as well, on the reasoning
+#: that both reduce to "this one leg found nothing". They don't, from the
+#: caller's side: "retry shortly" is the right move for an outage and
+#: exactly the wrong one for a query whose candidate cap filled, which will
+#: fail identically on every retry until the SCOPE or the WORDS change. That
+#: case builds its own note at the call site (2026-09).
 _CHUNK_LEG_DEGRADED_NOTE = (
     "Document search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly, or narrow with a specific collection."
@@ -50,8 +60,112 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 
+#: Maps this endpoint's own result taxonomy (``unified_search``'s ``type``:
+#: ``chunk | knowledge | table | metric | glossary | plugin``) onto
+#: ``app.library_model.LIBRARY_DISPATCH``'s kind vocabulary, for the ones the
+#: desktop can open natively in its Library destination (spec §5.9, §3.7
+#: surface matrix). Only ``plugin`` is a Library kind today — a document's
+#: own page and a table/metric/glossary/knowledge-note page are all browser
+#: state, never a native Library screen, so claiming one of them opens
+#: natively would land on an empty native screen. A future search result type
+#: whose spelling drifts from its Library kind is a one-line addition here,
+#: never a string transform at the call site.
+_SEARCH_KIND_TO_LIBRARY_KIND: dict[str, str] = {"plugin": "plugin"}
 
-def _resolve_knowledge_grants(user) -> Tuple[Optional[List[str]], Optional[List[str]]]:
+#: The subset of the mapping above whose SOURCE (search) kind is what this
+#: guard checks against — the check must compare the same vocabulary the
+#: mapping's keys are drawn from, never the mapping's (Library-side) values,
+#: or a future non-identity entry (``"agent": "agent_template"``) computes a
+#: valid `library_kind` that this frozenset — built from Library-side
+#: values — does not contain, and silently degrades to the browser path
+#: instead of failing on an actual typo. Kept as its own guard (rather than
+#: inlining ``_SEARCH_KIND_TO_LIBRARY_KIND.get(t) in LIBRARY_DISPATCH`` at
+#: the call site) so a target kind ``LIBRARY_DISPATCH`` does not carry still
+#: fails closed to the browser path instead of emitting a native key the
+#: Library page cannot resolve.
+_NATIVE_SEARCH_KINDS = frozenset(k for k, v in _SEARCH_KIND_TO_LIBRARY_KIND.items() if v in LIBRARY_DISPATCH)
+
+
+def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -> str:
+    """The browser destination for a hit with no native Library route.
+
+    Mirrors ``global_search.js``'s own ``hrefFor`` field-for-field — the
+    rail combobox and this endpoint's ``open.path`` must never disagree
+    about where a hit of the same type lands. ``table_id``/plugin name
+    segments are percent-encoded, matching ``hrefFor``'s
+    ``encodeURIComponent`` calls.
+
+    ``corpus_slugs`` is the caller-scoped ``{corpus_id: slug}`` map the
+    handler resolves ONCE per request (never per hit) via
+    ``file_corpora_repo().slugs_for_ids`` — a chunk hit's own corpus is
+    already in the caller's accessible ``corpus_ids``, so this never widens
+    what a hit can name; a corpus the caller cannot resolve (already
+    filtered out upstream) or that has since been deleted is simply absent
+    from the map and falls back to the Library index.
+    """
+    from urllib.parse import quote
+
+    result_type = result.get("type")
+    if result_type == "table":
+        table_id = result.get("table_id")
+        return f"/catalog/t/{quote(str(table_id), safe='')}" if table_id else "/catalog"
+    if result_type == "metric":
+        return "/semantic-layer?tab=all_metrics"
+    if result_type == "glossary":
+        return "/semantic-layer?tab=all_glossary"
+    if result_type == "knowledge":
+        return "/corporate-memory"
+    if result_type == "chunk":
+        # A document passage's own Library file page (spec §5.9 example),
+        # via the ONE shared path builder (`app.library_model`) — never a
+        # second copy of `/library/{slug}/f/{file_id}`.
+        slug = (corpus_slugs or {}).get(result.get("corpus_id") or "")
+        file_id = result.get("file_id")
+        if slug and file_id:
+            return library_file_href(slug, file_id)
+        return "/library"
+    if result_type == "plugin":
+        # Reached only if `plugin` is ever removed from `LIBRARY_DISPATCH`,
+        # or a plugin hit somehow arrives with a falsy `id` — unreachable
+        # today (`src/search/unified.py` skips nameless plugins) but kept
+        # in step with `hrefFor`'s own plugin branch rather than falling
+        # through to the generic Library default.
+        marketplace_id = result.get("marketplace_id")
+        name = result.get("slug") or result.get("name")
+        if marketplace_id and name:
+            return f"/marketplace/curated/{quote(str(marketplace_id), safe='')}/{quote(str(name), safe='')}"
+        return "/library?section=plugin"
+    # Any other/future type: the Library is the closest browsable
+    # destination this endpoint knows about — the same fallback `hrefFor`
+    # uses when nothing more specific applies.
+    return "/library"
+
+
+def _open_route(result: dict, corpus_slugs: dict[str, str] | None = None) -> dict:
+    """Whether a search hit opens natively (desktop) or in the browser (§5.9).
+
+    Exactly one of ``native``/``path`` is ever present. ``native.key`` is the
+    same ``"<kind>:<id>"`` shape the Library's own rows carry
+    (``app.library_model``'s ``key`` field), built from the SAME id the hit
+    already carries for that type (e.g. a plugin hit's ``id`` is the
+    ``"<marketplace_id>/<name>"`` path ``LIBRARY_DISPATCH["plugin"]``
+    resolves), so a client that already knows how to open a Library row
+    knows how to open this hit too — never a second id scheme.
+
+    The native check is against ``result_type`` — the SAME vocabulary
+    ``_NATIVE_SEARCH_KINDS`` is built from — not the mapped `library_kind`;
+    see that frozenset's own docstring for why the two are not
+    interchangeable.
+    """
+    result_type = result.get("type") or ""
+    item_id = result.get("id") or ""
+    if result_type in _NATIVE_SEARCH_KINDS and item_id:
+        library_kind = _SEARCH_KIND_TO_LIBRARY_KIND[result_type]
+        return {"native": {"destination": "library", "key": f"{library_kind}:{item_id}"}}
+    return {"path": _result_web_path(result, corpus_slugs)}
+
+
+def _resolve_knowledge_grants(user) -> tuple[list[str] | None, list[str] | None]:
     """(user_groups, granted_domains) for the knowledge source, factory-routed.
 
     Semantics mirror ``app.api.memory._effective_groups`` /
@@ -77,7 +191,7 @@ def _resolve_knowledge_grants(user) -> Tuple[Optional[List[str]], Optional[List[
     return groups, domains
 
 
-def _accessible_plugins(user) -> List[Dict[str, Any]]:
+def _accessible_plugins(user) -> list[dict[str, Any]]:
     """Marketplace plugins the caller may see, fail-closed.
 
     Mirrors ``/library``'s plugin band (app/web/router.py): admins see every
@@ -92,7 +206,7 @@ def _accessible_plugins(user) -> List[Dict[str, Any]]:
     """
     from src.repositories import marketplace_plugins_repo
 
-    def _live(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _live(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [r for r in rows if not r.get("admin_disabled")]
 
     try:
@@ -223,8 +337,10 @@ async def knowledge_search(
     # collections_search uses around search_with_meta, offloaded to a
     # worker thread for the same reason (real CPU + I/O work that must not
     # block the event loop).
-    chunk_hits: List[Dict[str, Any]] = []
+    chunk_hits: list[dict[str, Any]] = []
     chunk_degraded = False
+    chunk_degraded_reason = "search_unavailable"
+    chunk_degraded_note = _CHUNK_LEG_DEGRADED_NOTE
     if corpus_ids:
         try:
             chunk_meta = await asyncio.to_thread(search_with_meta, corpus_ids, q, k=k)
@@ -233,13 +349,26 @@ async def knowledge_search(
             # it off whatever chunk list it is handed and re-emits it on its
             # own return value, which the payload below reads).
             chunk_hits = SearchResults(chunk_meta["results"], capped=bool(chunk_meta["truncated"]))
-        except SearchQueryTooBroad:
-            # A stopword-only query over an oversized corpus is refused
-            # OUTRIGHT by collections_search (a dedicated, chunk-only
-            # endpoint, where a 422 is actionable); here it is one leg among
-            # several, and failing the WHOLE combined search over it would
-            # reintroduce exactly the surprise this fix removes elsewhere.
+        except SearchQueryTooBroad as exc:
+            # A query the cap ate — no usable term, or nothing matched in the
+            # slice that was read — is refused OUTRIGHT by collections_search
+            # (a dedicated, chunk-only endpoint, where a 422 is actionable);
+            # here it is one leg among several, and failing the WHOLE
+            # combined search over it would reintroduce exactly the surprise
+            # this fix removes elsewhere. But it is NOT an outage, and the
+            # generic note said "temporarily unavailable — retry shortly",
+            # which invites a caller to retry a query that will fail the
+            # same way every time. Named separately so the note can say what
+            # to change instead.
             chunk_degraded = True
+            chunk_degraded_reason = "search_query_too_broad"
+            chunk_degraded_note = (
+                "Document search read only part of the documents in scope for this query "
+                f"(its {exc.cap:,}-chunk candidate limit filled first), so an empty document "
+                "result below is NOT evidence a document is absent. Narrow with a specific "
+                "collection or a more distinctive query term and search documents again. "
+                "Other results below are unaffected."
+            )
         except (MemoryError, sa.exc.OperationalError, sa.exc.DBAPIError) as exc:
             logger.warning("knowledge search: chunk leg unavailable, degrading to empty: %s", exc)
             chunk_degraded = True
@@ -294,6 +423,19 @@ async def knowledge_search(
         chunk_hits=chunk_hits,
         k=k,
     )
+    # §5.9: every hit carries `open`, whether it opens natively (desktop) or
+    # in the browser. A chunk hit's browser path needs its corpus's slug —
+    # resolved ONCE per response (never per hit) over `corpus_ids`, which is
+    # already the caller's own accessible set (`_accessible_corpus_ids`
+    # above), so this widens nothing: a corpus the caller cannot reach was
+    # never in `corpus_ids` to begin with, and one that has since been
+    # deleted is simply absent from the map (`_result_web_path` falls back
+    # to `/library`). Mutated in place — `results` may be `SearchResults`
+    # (a list subclass carrying `.capped`), so replacing the list would
+    # lose that flag before `getattr(results, "capped", ...)` below reads it.
+    corpus_slugs = file_corpora_repo().slugs_for_ids(corpus_ids) if corpus_ids else {}
+    for hit in results:
+        hit["open"] = _open_route(hit, corpus_slugs)
     payload: dict = {"query": q, "results": results, "retrieval": retrieval_mode()}
     # P0 OOM fix, 2026-09: the chunk leg's candidate scan is bounded
     # (`min(knowledge.retrieval.max_candidate_chunks, collections.
@@ -304,8 +446,8 @@ async def knowledge_search(
     if getattr(results, "capped", False):
         payload["candidates_capped"] = True
     if chunk_degraded:
-        payload["degraded"] = {"chunk": "search_unavailable"}
-        payload["degraded_note"] = _CHUNK_LEG_DEGRADED_NOTE
+        payload["degraded"] = {"chunk": chunk_degraded_reason}
+        payload["degraded_note"] = chunk_degraded_note
     if not results:
         payload["searched_collections"] = len(corpus_ids)
         payload["searched_tables"] = len(tables)
@@ -388,7 +530,7 @@ def _caller_can_read_digest(user, digest_id: str) -> bool:
 
 
 @router.get("/digests")
-async def list_knowledge_digests_for_caller(user=Depends(get_current_user)) -> Dict[str, Any]:
+async def list_knowledge_digests_for_caller(user=Depends(get_current_user)) -> dict[str, Any]:
     """The maintained digests THIS caller can read (K4, #799).
 
     The one missing piece of the analyst-facing digest surface. A digest's

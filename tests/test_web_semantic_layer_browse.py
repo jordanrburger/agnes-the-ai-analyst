@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -328,6 +329,375 @@ class TestModelList:
         d = c.get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
         assert d.status_code == 200  # and it is reachable
         assert "beta_ds" in d.text  # opens the newer row, matching the single card
+
+
+class TestSourceRefFilter:
+    """#2534: the admin's `/admin/semantic-sources` "N models" link lands on
+    every source's models, not just the one that owns them. A `source_ref`
+    query param on the Models tab narrows to one configured source."""
+
+    def _seed_source(self, source_id: str = "src-a", name: str = "Analytics git repo") -> None:
+        from src.repositories import semantic_source_repo
+
+        semantic_source_repo().create(
+            id=source_id,
+            kind="git",
+            name=name,
+            adapter="native",
+            config={"repo_url": "https://example.com/repo.git"},
+        )
+
+    def test_source_ref_filters_to_the_matching_models_only(self, seeded_app):
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        _seed_model(id="manual/_/b", slug="beta", source="ossie_git", source_ref="src-b")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "alpha" in r.text
+        assert "beta" not in r.text
+
+    def test_rbac_still_applies_underneath_the_source_ref_filter(self, seeded_app):
+        """A non-admin caller who cannot read a model must not see it even
+        when it matches the requested `source_ref`."""
+        row = _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        _seed_model(id="manual/_/c", slug="charlie", source="ossie_git", source_ref="src-a")
+        _grant_model(row["id"])  # analyst can read "alpha" only, not "charlie"
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["analyst_token"]))
+        assert r.status_code == 200
+        assert "alpha" in r.text
+        assert "charlie" not in r.text
+
+    def test_unknown_source_ref_renders_the_empty_state_not_an_error(self, seeded_app):
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=does-not-exist", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "alpha" not in r.text
+
+    def test_banner_shows_resolved_source_name(self, seeded_app):
+        self._seed_source("src-a", name="Analytics git repo")
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "Analytics git repo" in r.text
+        assert 'href="/semantic-layer?tab=models"' in r.text
+
+    def test_banner_falls_back_to_the_raw_source_ref_when_unresolvable(self, seeded_app):
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="legacy-ref-123")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=legacy-ref-123", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "legacy-ref-123" in r.text
+
+    def test_no_banner_when_source_ref_is_absent(self, seeded_app):
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "Showing models from" not in r.text
+
+    def test_the_filtered_cards_link_pins_the_exact_row(self, seeded_app):
+        """Devin review, #2534: the slug-only detail route
+        (`_readable_model_for_link`) resolves to the NEWEST readable row
+        sharing a slug, which is right for the unfiltered list and wrong
+        once `source_ref` has chosen an OLDER row to show as the card —
+        without a pin, source A's own card would silently open source B's
+        newer same-slug document."""
+        older = _seed_model(id="manual/_/older", slug="dup", source="ossie_git", source_ref="src-a")
+        _seed_model(id="manual/_/newer", slug="dup", source="ossie_upload", source_ref="src-b")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert f"/semantic-layer/dup?model_id={quote(older['id'])}" in r.text
+
+    def test_the_unfiltered_list_does_not_pin_model_id(self, seeded_app):
+        """The pin is additive to the `source_ref` case — the ordinary
+        browse link must not grow a query param nothing asked for."""
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert 'href="/semantic-layer/alpha"' in r.text
+
+    def test_the_admin_links_own_source_id_still_resolves_a_null_ref_source(self, seeded_app, monkeypatch):
+        """Devin review, #2534: the legacy Keboola env-credential path can
+        resolve a source's OWN provenance to a `None` source_ref
+        (`src/semantic/transports.py::resolve_provenance`) — a value no
+        request can encode as a literal query string match. The admin link
+        always sends the configured source's own id, so when that id
+        matches no row's `source_ref` directly, the route must resolve it
+        the same way `owned_model_counts` does and match the RESOLVED
+        `(source, source_ref)` pair, `None` included — not silently render
+        the empty state for a source whose own count is positive."""
+        self._seed_source("ss-legacy", name="Legacy Keboola project")
+        _seed_model(id="manual/_/a", slug="alpha", source="keboola_metastore", source_ref=None)
+
+        from src.semantic import transports
+
+        monkeypatch.setattr(transports, "resolve_provenance", lambda src: ("keboola_metastore", None))
+
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=ss-legacy", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "alpha" in r.text
+        assert "Legacy Keboola project" in r.text
+
+    def test_a_shared_ref_under_a_different_source_label_is_not_included(self, seeded_app, monkeypatch):
+        """Devin review, #2534: ownership is the FULL `(source, source_ref)`
+        pair (`counts_by_provenance`), never `source_ref` alone. A migrated
+        source's own resolved ref can be an arbitrary value (a connection
+        id, say) that a different adapter is free to also use under its OWN
+        label — a ref-only match would then fold that unrelated model into
+        this source's filtered list, showing more cards than the count on
+        `/admin/semantic-sources` that produced the link."""
+        self._seed_source("ss-legacy", name="Legacy Keboola project")
+        _seed_model(id="manual/_/keeper", slug="keeper", source="keboola_metastore", source_ref="conn-1")
+        _seed_model(id="manual/_/outsider", slug="outsider", source="ossie_connection", source_ref="conn-1")
+
+        from src.semantic import transports
+
+        monkeypatch.setattr(transports, "resolve_provenance", lambda src: ("keboola_metastore", "conn-1"))
+
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=ss-legacy", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "keeper" in r.text
+        assert "outsider" not in r.text
+
+    def test_the_filter_survives_the_clients_own_url_rewrite(self, seeded_app):
+        """Devin review, #2534: the shared filter engine's first `apply()`
+        rebuilds the address bar from scratch (`syncUrl()`), and it knew
+        nothing about `source_ref` — so the very first render replaced the
+        URL WITHOUT it, even though the rendered rows stayed filtered. A
+        reload or a copied link then silently opened every model. `syncUrl`
+        must re-set `source_ref` from the value the page loaded with, the
+        same way it already does for `q` (`INITIAL_Q`)."""
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "INITIAL_SOURCE_REF" in r.text
+        assert "p.set('source_ref', INITIAL_SOURCE_REF)" in r.text
+
+    def test_a_duplicate_slug_from_another_source_does_not_hide_the_requested_row(self, seeded_app):
+        """Devin review, #2534: a slug is unique only per ``(source,
+        source_ref)``, so two different sources can own a same-slug model.
+        Deduping to one row per slug BEFORE applying the filter let a NEWER
+        row from another source win the slug and then get discarded by the
+        filter — hiding the requested source's own (older) row even though
+        its own count on `/admin/semantic-sources` says it owns one. The
+        filter must run before the dedupe, not after."""
+        older = _seed_model(id="manual/_/older", slug="dup", source="ossie_git", source_ref="src-a")
+        _seed_model(id="manual/_/newer", slug="dup", source="ossie_upload", source_ref="src-b")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        # Pinned by `model_id` (see `test_the_filtered_cards_link_pins_the_exact_row`
+        # below) — the bare slug link would resolve to source B's newer row.
+        assert f"/semantic-layer/dup?model_id={quote(older['id'])}" in r.text, (
+            "source A's own row must still render a card"
+        )
+
+    def test_source_ref_filter_does_not_starve_other_sources_glossary_attribution(self, seeded_app):
+        """Devin review, #2534: narrowing the Models tab to one source must
+        not narrow `DeclaringModels` too. A term declared by a model from a
+        DIFFERENT (filtered-out) source must still resolve to that model on
+        the All-glossary tab, not fall back to "Defined directly" — the two
+        registries render together on this page regardless of which tab is
+        active, so a half-populated declaring-index corrupts a tab the
+        `source_ref` filter was never meant to touch."""
+        from src.repositories import glossary_repo, semantic_model_repo
+
+        # Only model-a's document declares "ARR" (the shared `_document_json`
+        # fixture's own custom_extensions glossary). model-b is seeded with a
+        # bare document that declares nothing, so any attribution of "ARR" to
+        # it (or to neither) would be this bug, not a coincidence of the
+        # shared fixture content.
+        _seed_model(id="manual/_/model-a", slug="model-a", source="ossie_git", source_ref="src-a")
+        semantic_model_repo().upsert(
+            id="manual/_/model-b",
+            slug="model-b",
+            name="model-b",
+            description=None,
+            document="# fixture, not schema-authored",
+            document_json={"semantic_model": [{"name": "model-b", "datasets": []}]},
+            spec_version="0.2.0.dev0",
+            content_hash="hash-model-b",
+            source="ossie_upload",
+            source_ref="src-b",
+            status="valid",
+            validation_errors=None,
+            validated_at=None,
+        )
+        glossary_repo().create(id="g1", term="ARR", definition="Annual recurring revenue.", source="manual")
+
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=all_glossary&source_ref=src-b", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert 'class="sl-row__prov">model-a<' in r.text
+        assert "Defined directly" not in r.text
+
+
+class TestAModelIdPinsWhichSameSlugRowOpens:
+    """Devin on #2467: a link that names ONE row cannot be built from its slug
+    alone. `_readable_model_by_slug` resolves to the newest same-slug row the
+    caller can read, which is right for a card in a list they were just shown
+    and wrong for the Health tab's orphaned/invalid findings — those name a
+    specific model and carry its `model_id` on the wire for that reason.
+
+    `?model_id=` pins the row. Unlike the class above, these assert on where
+    the request actually LANDS, not on the shell's JavaScript.
+    """
+
+    def _two_same_slug_rows(self):
+        doc_a = {"semantic_model": [{"name": "older", "datasets": [{"name": "alpha_ds", "fields": []}]}]}
+        doc_b = {"semantic_model": [{"name": "newer", "datasets": [{"name": "beta_ds", "fields": []}]}]}
+        older = _seed_document("dup", doc_a, source="manual")
+        newer = _seed_document("dup", doc_b, source="ossie_git")
+        return older, newer
+
+    def test_the_older_row_is_reachable_by_its_id(self, seeded_app):
+        """Without the pin this URL serves `beta_ds` — the other model."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert "alpha_ds" in r.text
+        assert "beta_ds" not in r.text
+
+    def test_no_model_id_keeps_the_newest_row(self, seeded_app):
+        """The browse behaviour every other link on the page relies on is
+        unchanged — the pin is additive, not a new default."""
+        self._two_same_slug_rows()
+        r = seeded_app["client"].get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "beta_ds" in r.text
+
+    def test_the_tab_strip_carries_the_pin(self, seeded_app):
+        """A pinned page whose own tabs drop the pin loses the row on the
+        first click."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert f"model_id={quote(older['id'])}" in r.text
+
+    def test_an_id_whose_slug_does_not_match_the_path_is_not_served(self, seeded_app):
+        """The id may only ever pin a row the URL already names — never reach
+        sideways into a different model."""
+        self._two_same_slug_rows()
+        other = _seed_document("elsewhere", {"semantic_model": [{"name": "x", "datasets": []}]}, source="manual")
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={other['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 404
+
+    def test_an_unknown_id_is_a_404_not_a_fall_back_to_the_slug(self, seeded_app):
+        """A finding's row deleted since the report was rendered must say so.
+        Falling back would serve a DIFFERENT model under the name of the one
+        that was asked for — the defect this pin exists to close."""
+        self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            "/semantic-layer/dup?model_id=manual/_/no-such-row", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 404
+
+    def test_the_pin_does_not_bypass_read_access(self, seeded_app):
+        """`_can_read_model` still decides. A caller with no grant gets the
+        same 404 the slug path gives them, id or no id."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["analyst_token"])
+        )
+        assert r.status_code == 404
+
+    def test_the_detach_toolbar_targets_the_pinned_row_not_the_newest(self, seeded_app):
+        """Devin follow-up on #2467: the detach/re-attach buttons POST
+        `/api/admin/semantic-models/{model_ref}/detach|reattach`, and
+        `_resolve_model` accepts either an id or a slug. Before this, the
+        toolbar always built that URL from the bare slug — on a pinned,
+        duplicate-slug page the confirmation and toolbar state described
+        the OLDER row on screen while the POST would have resolved (via
+        slug) to the NEWER row instead, detaching a model the admin never
+        looked at. The page must instead carry the exact resolved row's id
+        into the toolbar's data attribute, so the client-side JS can target
+        it directly."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert f'data-model-id="{older["id"]}"' in r.text
+
+    def test_the_unpinned_toolbar_still_targets_the_row_actually_shown(self, seeded_app):
+        """No `?model_id=` on the URL — `_readable_model_by_slug` resolves
+        the newest same-slug row and the page renders IT. The toolbar's id
+        must match that row (`newer`), not be left blank: a mutation always
+        targets whatever the page is actually displaying, pinned or not."""
+        _, newer = self._two_same_slug_rows()
+        r = seeded_app["client"].get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert f'data-model-id="{newer["id"]}"' in r.text
+
+    def test_the_detail_pages_object_links_carry_the_pin(self, seeded_app):
+        """Devin review, #2534 follow-on: pinning the model detail page to
+        the OLDER row is not enough on its own — every object link ON that
+        page was still built from the bare slug, so clicking through to a
+        dataset/metric/etc. fell back to `_readable_model_by_slug` (the
+        NEWEST row) regardless of which row the page pinned and rendered."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert f"/semantic-layer/dup/dataset:alpha_ds?model_id={quote(older['id'])}" in r.text
+
+    def test_the_unpinned_detail_pages_object_links_carry_no_pin(self, seeded_app):
+        """The pin is additive, not invented: a page reached with no
+        `model_id` builds plain object links, same as before this fix —
+        only a caller-supplied pin is threaded forward, never conjured from
+        the row `_readable_model_by_slug` happened to resolve."""
+        self._two_same_slug_rows()
+        r = seeded_app["client"].get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert 'href="/semantic-layer/dup/dataset:beta_ds"' in r.text
+
+    def test_the_object_route_honors_a_model_id_pin(self, seeded_app):
+        """Level 3 (Devin review, #2534 follow-on): without a pin, the object
+        route resolved by slug alone (`_readable_model_by_slug`), always the
+        NEWEST row — so a link built from an older pinned model page still
+        opened the wrong document. It now resolves through the same
+        `_readable_model_for_link` the level-2 page already uses."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup/dataset:alpha_ds?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert "alpha_ds" in r.text
+
+    def test_the_object_route_rejects_a_mismatched_model_id(self, seeded_app):
+        """Same rule as the level-2 page: an id whose slug does not match
+        the path is a 404, never a silent fall-back to the slug."""
+        self._two_same_slug_rows()
+        other = _seed_document("elsewhere", {"semantic_model": [{"name": "x", "datasets": []}]}, source="manual")
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup/dataset:alpha_ds?model_id={other['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 404
+
+    def test_the_object_pages_own_links_carry_the_pin(self, seeded_app):
+        """The object page's own links (the hero's back link, in this case)
+        must keep naming the pinned row too, or a reader who arrived pinned
+        loses the pin on the very next click."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup/dataset:alpha_ds?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert f"model_id={quote(older['id'])}" in r.text
 
 
 class TestModelDetail:
@@ -797,6 +1167,22 @@ class TestObjectDetail:
         assert 'href="/semantic-layer/retail/dataset:orders"' in body
         assert 'href="/semantic-layer/retail/dataset:customers"' in body
 
+    def test_relationship_object_links_carry_a_pin_when_given_one(self, seeded_app):
+        """Devin review, #2534 follow-on: each side's link must thread a
+        caller-supplied `model_id` forward too, so a reader who followed a
+        `source_ref`-pinned link into a duplicate-slug model does not lose
+        it one hop further in."""
+        row = _seed_model()
+        c = seeded_app["client"]
+        r = c.get(
+            f"/semantic-layer/{_SLUG}/relationship:orders_to_customers?model_id={row['id']}",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 200
+        body = r.text
+        assert f'href="/semantic-layer/retail/dataset:orders?model_id={quote(row["id"])}"' in body
+        assert f'href="/semantic-layer/retail/dataset:customers?model_id={quote(row["id"])}"' in body
+
     def test_relationship_ai_context_instructions_are_rendered(self, seeded_app):
         """Devin #1398: a relationship renders the AI-context panel, so its
         `ai_context.instructions`/examples must show — not be dropped while the
@@ -901,6 +1287,18 @@ class TestObjectDetail:
         # native.
         for marker in ('method="post"', ">Edit<", ">Save<", ">Delete<", "/api/admin/semantic-models"):
             assert marker not in body, f"unexpected edit affordance: {marker!r}"
+
+    def test_imported_object_points_back_to_the_model_for_the_write_path(self, seeded_app):
+        """#2534: the "Imported … read-only" badge said nothing about where a
+        real write affordance (the model's own detach escape hatch) lives —
+        add a small pointer, not a duplicate explanation."""
+        _seed_model(id="manual/_/kb3", slug="kb_retail3", source="keboola_metastore")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer/kb_retail3/dataset:orders", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        body = r.text
+        assert "see the model" in body
+        assert 'href="/semantic-layer/kb_retail3?tab=datasets"' in body
 
     def test_native_source_has_no_imported_badge(self, seeded_app):
         _seed_model()
@@ -1453,8 +1851,7 @@ class TestFlatProjectionTabsFold:
         assert 'value="ossie_git"' not in body
         assert 'value="keboola_metastore"' not in body
         assert 'id="sl-filter-btn"' not in body, (
-            "one source and one model: every facet has a single value, so the "
-            "Filter button has nothing to open"
+            "one source and one model: every facet has a single value, so the Filter button has nothing to open"
         )
 
     def test_the_metrics_tab_consumes_the_deep_links_q(self, seeded_app):
@@ -1644,8 +2041,7 @@ class TestTheModelFilterAnswersAsYouType:
         assert "r.hidden = !hit" in js
         assert "history.replaceState" in js, "typing must not fill history"
         assert "chip.hidden = !q" in js, (
-            "the chip states the ACTIVE filter — left alone it shows whatever the "
-            "last page load filtered on"
+            "the chip states the ACTIVE filter — left alone it shows whatever the last page load filtered on"
         )
 
     def test_enter_does_not_reload_the_page(self, seeded_app):
@@ -1653,7 +2049,6 @@ class TestTheModelFilterAnswersAsYouType:
         _seed_model()
         body = self._get(seeded_app, f"/semantic-layer/{_SLUG}?tab=metrics").text
         assert "form.addEventListener('submit', function (e) { e.preventDefault(); apply(); });" in body
-
 
 
 def _seed_model_declaring(slug: str, term: str) -> None:
@@ -1696,6 +2091,4 @@ def test_a_term_two_models_declare_does_not_claim_one_of_them(seeded_app):
     c = seeded_app["client"]
     r = c.get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
-    assert "+1 more" in r.text, (
-        "a term two documents declare must not be presented as belonging to one of them"
-    )
+    assert "+1 more" in r.text, "a term two documents declare must not be presented as belonging to one of them"

@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 import cli.commands.onboard as onb
@@ -42,6 +43,20 @@ _REAL_RESOLVE_SERVER_URL = onb._resolve_server_url
 # --------------------------------------------------------------------------- #
 # Step 0 — workspace-dir classification matrix
 # --------------------------------------------------------------------------- #
+
+
+@pytest.fixture(autouse=True)
+def _contain_update_check_switch(monkeypatch):
+    """`agnes onboard` sets ``AGNES_NO_UPDATE_CHECK=1`` in its own process on
+    purpose (so its internal `agnes update` is not raced by the root
+    callback's background one). Run in-process by CliRunner, that write
+    outlives the test and every later test on the same xdist worker sees
+    `update_check.check()` short-circuit — `tests/test_cli_update_check.py`
+    failed in CI exactly this way once its cleaner test landed on another
+    worker. Registering the switch's absence with monkeypatch makes its
+    teardown delete whatever the command wrote.
+    """
+    monkeypatch.delenv("AGNES_NO_UPDATE_CHECK", raising=False)
 
 
 def test_classify_empty_dir_is_prepared(tmp_path):
@@ -124,6 +139,14 @@ def stubbed(monkeypatch, tmp_path):
     monkeypatch.setattr(onb, "_step_diagnose", _rec("diagnose"))
     monkeypatch.setattr(onb, "_fetch_connectors", list)
     monkeypatch.setattr(onb, "_resolve_server_url", lambda explicit: explicit or "https://agnes.example.com")
+    # Credential resolution is orthogonal to the step-orchestration contract
+    # under test here, and — unstubbed — would try a real browser pairing on
+    # a machine with no saved token. Default to the "already had one" case.
+    monkeypatch.setattr(onb, "_resolve_onboard_credential", lambda **kw: onb.AUTH_SAVED)
+    # The post-success onboarded flip is a network call; neutralise it here
+    # (kept out of `calls` so the step-order assertions stay exact) — the
+    # dedicated tests below re-patch it with a recorder.
+    monkeypatch.setattr(onb, "_mark_onboarded", lambda **kw: None)
     return calls
 
 
@@ -229,7 +252,11 @@ def test_summary_ends_with_a_next_block(tmp_path, stubbed):
     out = _clean(result.output)
     assert "NEXT:" in out
     assert "Claude Code" in out
-    assert "restart" in out.lower()
+    # The success handoff names the exact command that opens the workspace in
+    # a fresh session (shell-quoted path), plus a first question to try.
+    assert "fresh claude code session" in out.lower()
+    assert "&& claude" in out or "; claude" in out
+    assert "First question to try" in out
 
 
 def test_connectors_section_lists_available_connectors(tmp_path, monkeypatch, stubbed):
@@ -244,7 +271,7 @@ def test_connectors_section_lists_available_connectors(tmp_path, monkeypatch, st
     assert "Asana" in out
     assert "Tasks and projects." in out
     # The follow-up hint points at surfaces that exist on every install.
-    assert "agnes connectors show" in out
+    assert "agnes tools show" in out
 
 
 def test_connectors_section_skipped_when_the_api_fails(tmp_path, monkeypatch, stubbed):
@@ -383,6 +410,25 @@ def test_run_init_passes_every_init_parameter(monkeypatch):
     assert set(captured) == expected
 
 
+def test_run_init_passes_the_bootstrap_token_file_only_when_it_exists(monkeypatch, tmp_path):
+    """After a setup-code (or saved-credential) sign-in the legacy bootstrap
+    file ~/.agnes/token does not exist; handing its path to `agnes init`
+    anyway made init print "--token-file … does not exist … re-run the 'Get
+    your token' step on /home" — advice from the guide this flow replaced."""
+    captured: dict = {}
+    monkeypatch.setattr("cli.commands.init.init", lambda **kw: captured.update(kw))
+
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "absent")
+    onb._run_init(workspace=tmp_path, server_url="https://agnes.example.com")
+    assert captured["token_file"] is None
+
+    present = tmp_path / "token"
+    present.write_text("pat\n", encoding="utf-8")
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: present)
+    onb._run_init(workspace=tmp_path, server_url="https://agnes.example.com")
+    assert captured["token_file"] == str(present)
+
+
 # --------------------------------------------------------------------------- #
 # Server URL resolution — no silent default
 # --------------------------------------------------------------------------- #
@@ -505,10 +551,12 @@ def test_onboard_is_a_maintenance_command():
     assert "onboard" in _MAINTENANCE_COMMANDS
 
 
-def test_singular_connector_alias_is_registered():
-    """The thin-install-prompt design names `agnes connector list`; it aliases
-    the same Typer as `agnes connectors`."""
-    assert {"connector", "connectors"} <= _registered_group_names()
+def test_the_retired_connector_spellings_are_not_registered():
+    """`agnes tools` is the one name; `connector`/`connectors` were deprecated
+    aliases and are gone."""
+    names = _registered_group_names()
+    assert "tools" in names
+    assert not {"connector", "connectors"} & names
 
 
 def test_no_secret_ever_reaches_the_output(tmp_path, monkeypatch, stubbed):
@@ -739,3 +787,538 @@ def test_non_utf8_settings_json_does_not_crash_the_gate(tmp_path):
     (tmp_path / "CLAUDE.md").write_text("# something\n", encoding="utf-8")
     verdict, _ = onb.classify_workspace_dir(tmp_path)
     assert verdict == onb.DIR_UNRELATED
+
+
+# --------------------------------------------------------------------------- #
+# --setup-code — the "universal setup prompt" credential (issue: onboard CLI)
+# --------------------------------------------------------------------------- #
+
+
+def test_resolve_credential_exchanges_setup_code(monkeypatch):
+    """A --setup-code is exchanged via the shared auth helper and reported
+    as the "setup_code" source — the exchange call itself is never
+    duplicated here, only invoked."""
+    captured = {}
+
+    def _fake_exchange(code, *, server_url, token_name):
+        captured["code"] = code
+        captured["server_url"] = server_url
+        captured["token_name"] = token_name
+        return {"token": "tok", "email": "a@example.com"}
+
+    monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
+    source = onb._resolve_onboard_credential(setup_code="ABC123", server_url="https://agnes.example.com", quiet=True)
+    assert source == onb.AUTH_SETUP_CODE
+    assert captured["code"] == "ABC123"
+    assert captured["server_url"] == "https://agnes.example.com"
+    assert captured["token_name"].startswith("onboard ")
+
+
+def test_resolve_credential_rejected_setup_code_exits_1_with_hint(monkeypatch):
+    """Expired/used/invalid code: exit 1, no traceback, hint to open /home
+    for a fresh prompt."""
+    from cli.commands.auth import ExchangeCodeError
+
+    def _fake_exchange(code, *, server_url, token_name):
+        raise ExchangeCodeError("code invalid or expired", status_code=400)
+
+    monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
+    monkeypatch.setattr(onb, "get_token", lambda: None)  # no saved credential -> fatal
+    with pytest.raises(typer.Exit) as exc_info:
+        onb._resolve_onboard_credential(setup_code="stale-code", server_url="https://agnes.example.com", quiet=True)
+    assert exc_info.value.exit_code == 1
+
+
+def test_setup_code_rejection_surfaces_home_hint_via_cli(tmp_path, monkeypatch):
+    """End-to-end (real `_resolve_onboard_credential`, only the network call
+    mocked): `agnes onboard --setup-code` with a rejected code prints the
+    'open {server}/home' hint and exits 1 — no traceback, init never runs."""
+    from cli.commands.auth import ExchangeCodeError
+
+    def _boom_step_init(*a, **kw):
+        pytest.fail("must not reach _step_init — the credential step is fatal")
+
+    monkeypatch.setattr(onb, "_step_init", _boom_step_init)
+
+    def _fake_exchange(code, *, server_url, token_name):
+        raise ExchangeCodeError("code invalid or expired", status_code=400)
+
+    monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
+    monkeypatch.setattr(onb, "get_token", lambda: None)  # no saved credential -> fatal
+    result = runner.invoke(
+        onboard_app,
+        ["--workspace", str(tmp_path), "--setup-code", "stale-code", "--server-url", "https://agnes.example.com"],
+    )
+    assert result.exit_code == onb.EXIT_INIT_FAILED
+    assert "Traceback" not in result.output
+    out = _clean(result.output)
+    assert "agnes.example.com/home" in out
+
+
+def test_resolve_credential_network_failure_uses_connection_message(monkeypatch):
+    from cli.commands.auth import ExchangeCodeError
+
+    def _fake_exchange(code, *, server_url, token_name):
+        raise ExchangeCodeError("refused", status_code=None)
+
+    monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
+    with pytest.raises(typer.Exit) as exc_info:
+        onb._resolve_onboard_credential(setup_code="c", server_url="https://agnes.example.com", quiet=True)
+    assert exc_info.value.exit_code == 1
+
+
+def test_resolve_credential_prefers_bootstrap_token_file(monkeypatch, tmp_path):
+    """No --setup-code, but the bootstrap token file exists: use it, no
+    network call, no browser."""
+    token_path = tmp_path / "token"
+    token_path.write_text("pat-value\n", encoding="utf-8")
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: token_path)
+
+    def _boom(*a, **kw):
+        pytest.fail("must not attempt browser login")
+
+    monkeypatch.setattr("cli.commands.auth.browser_login", _boom)
+    source = onb._resolve_onboard_credential(setup_code=None, server_url="https://agnes.example.com", quiet=True)
+    assert source == onb.AUTH_TOKEN_FILE
+
+
+def test_resolve_credential_falls_back_to_saved_token(monkeypatch, tmp_path):
+    """No --setup-code, no bootstrap file, but a token saved for THIS server
+    is already saved: report "saved", no browser."""
+    import json as _json
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "token.json").write_text(_json.dumps({"access_token": "already-have-one"}))
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "missing")
+    monkeypatch.setattr(onb, "get_token", lambda: "already-have-one")
+    # Isolate from this machine's real ~/.config/agnes/config.yaml — the
+    # server-match check in _saved_credential_email_for would otherwise read
+    # whatever is actually saved there and reject a mismatch.
+    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://agnes.example.com"})
+
+    def _boom(*a, **kw):
+        pytest.fail("must not attempt browser login")
+
+    monkeypatch.setattr("cli.commands.auth.browser_login", _boom)
+    source = onb._resolve_onboard_credential(setup_code=None, server_url="https://agnes.example.com", quiet=True)
+    assert source == onb.AUTH_SAVED
+
+
+def test_resolve_credential_ignores_a_token_saved_for_another_server(monkeypatch, tmp_path):
+    """A saved token whose recorded server doesn't match --server-url is not
+    a usable credential for THIS onboarding — falls through to browser login
+    instead of handing a foreign token to `agnes init`.
+
+    Must set AGNES_CONFIG_DIR to an isolated directory that actually holds a
+    token.json — otherwise the saved-credential check finds no on-disk file,
+    reads that as an env-token override with nothing to compare, and skips
+    the server check entirely (the exact env-token exemption
+    test_saved_credential_email_for_env_token_skips_the_stale_saved_server
+    covers), passing for the wrong reason.
+    """
+    import json as _json
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "token.json").write_text(_json.dumps({"access_token": "token-for-another-instance"}))
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "missing")
+    monkeypatch.setattr(onb, "get_token", lambda: "token-for-another-instance")
+    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://old.example.com"})
+
+    browser_login_calls = []
+    monkeypatch.setattr("cli.commands.auth.browser_login", lambda *a, **kw: browser_login_calls.append((a, kw)))
+    source = onb._resolve_onboard_credential(setup_code=None, server_url="https://new.example.com", quiet=True)
+    assert source == onb.AUTH_BROWSER_LOGIN
+    assert browser_login_calls
+
+
+def test_resolve_credential_falls_back_to_browser_login_when_nothing_else(monkeypatch, tmp_path):
+    """No credential anywhere: falls back to the same interactive browser
+    pairing `agnes auth login` uses."""
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "missing")
+    monkeypatch.setattr(onb, "get_token", lambda: None)
+
+    captured = {}
+
+    def _fake_browser_login(server_url, *, no_browser=False, token_name=None):
+        captured["server_url"] = server_url
+        captured["no_browser"] = no_browser
+        return {"token": "tok", "email": "a@b.com"}
+
+    monkeypatch.setattr("cli.commands.auth.browser_login", _fake_browser_login)
+    source = onb._resolve_onboard_credential(
+        setup_code=None, server_url="https://agnes.example.com", quiet=True, no_browser=True
+    )
+    assert source == onb.AUTH_BROWSER_LOGIN
+    assert captured["server_url"] == "https://agnes.example.com"
+    assert captured["no_browser"] is True
+
+
+def test_browser_login_fallback_invoked_end_to_end(tmp_path, monkeypatch):
+    """Full `agnes onboard` run with zero credential sources falls through to
+    the browser-login flow (real `_resolve_onboard_credential`, only the
+    steps after it and the network call mocked), then continues normally."""
+    calls: list[str] = []
+
+    def _rec(name: str):
+        def _fn(*_a, **_kw):
+            calls.append(name)
+            return {"step": name, "status": "ok", "detail": "stub"}
+
+        return _fn
+
+    def _init(*_a, **_kw):
+        calls.append("init")
+        return [{"step": "init", "status": "ok", "detail": "stub"}]
+
+    monkeypatch.setattr(onb, "_step_init", _init)
+    monkeypatch.setattr(onb, "_step_catalog", _rec("catalog"))
+    monkeypatch.setattr(onb, "_step_preflight", _rec("preflight"))
+    monkeypatch.setattr(onb, "_step_marketplace", _rec("marketplace"))
+    monkeypatch.setattr(onb, "_step_diagnose", _rec("diagnose"))
+    monkeypatch.setattr(onb, "_fetch_connectors", list)
+    monkeypatch.setattr(onb, "_resolve_server_url", lambda explicit: explicit or "https://agnes.example.com")
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "missing-token")
+    monkeypatch.setattr(onb, "get_token", lambda: None)
+
+    browser_calls: list[str] = []
+
+    def _fake_browser_login(server_url, *, no_browser=False, token_name=None):
+        browser_calls.append(server_url)
+        return {"token": "tok", "email": "a@b.com"}
+
+    monkeypatch.setattr("cli.commands.auth.browser_login", _fake_browser_login)
+
+    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert browser_calls == ["https://agnes.example.com"]
+    assert calls == ["init", "catalog", "preflight", "marketplace", "diagnose"]
+
+
+# --------------------------------------------------------------------------- #
+# AGNES_SETUP_CODE env var
+# --------------------------------------------------------------------------- #
+
+
+def test_agnes_setup_code_env_var_is_honoured(tmp_path, monkeypatch, stubbed):
+    captured = {}
+
+    def _fake_resolve(*, setup_code, server_url, quiet, no_browser=False):
+        captured["setup_code"] = setup_code
+        return onb.AUTH_SETUP_CODE
+
+    monkeypatch.setattr(onb, "_resolve_onboard_credential", _fake_resolve)
+    monkeypatch.setenv("AGNES_SETUP_CODE", "env-code-123")
+    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert captured["setup_code"] == "env-code-123"
+
+
+def test_explicit_setup_code_flag_wins_over_env(tmp_path, monkeypatch, stubbed):
+    captured = {}
+
+    def _fake_resolve(*, setup_code, server_url, quiet, no_browser=False):
+        captured["setup_code"] = setup_code
+        return onb.AUTH_SETUP_CODE
+
+    monkeypatch.setattr(onb, "_resolve_onboard_credential", _fake_resolve)
+    monkeypatch.setenv("AGNES_SETUP_CODE", "env-code-123")
+    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--setup-code", "flag-code-456"])
+    assert result.exit_code == 0, result.output
+    assert captured["setup_code"] == "flag-code-456"
+
+
+# --------------------------------------------------------------------------- #
+# --json / text report carries the auth source
+# --------------------------------------------------------------------------- #
+
+
+def test_json_report_includes_auth_source(tmp_path, monkeypatch, stubbed):
+    monkeypatch.setattr(onb, "_resolve_onboard_credential", lambda **kw: onb.AUTH_SETUP_CODE)
+    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["auth"] == onb.AUTH_SETUP_CODE
+
+
+def test_text_summary_includes_auth_source(tmp_path, monkeypatch, stubbed):
+    monkeypatch.setattr(onb, "_resolve_onboard_credential", lambda **kw: onb.AUTH_TOKEN_FILE)
+    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert onb.AUTH_TOKEN_FILE in _clean(result.output)
+
+
+# --------------------------------------------------------------------------- #
+# `agnes init --setup-code` precedence
+# --------------------------------------------------------------------------- #
+
+
+class TestInitSetupCodePrecedence:
+    """`agnes init --setup-code` precedence over --token / --token-file /
+    AGNES_TOKEN / saved token.json (init.py's own resolution chain)."""
+
+    def _api_get_stub(self):
+        from unittest.mock import MagicMock
+
+        def _api_get(path, *args, **kwargs):
+            resp = MagicMock()
+            resp.status_code = 200
+            if path == "/api/catalog/tables":
+                resp.json.return_value = []
+            elif path == "/api/welcome":
+                resp.json.return_value = {"content": "# Test CLAUDE.md\n"}
+            elif path == "/api/sync/manifest":
+                resp.json.return_value = {"tables": {}}
+            elif path == "/api/memory/bundle":
+                resp.json.return_value = {"mandatory": [], "approved": []}
+            else:
+                resp.json.return_value = {}
+            return resp
+
+        return _api_get
+
+    def test_setup_code_wins_over_explicit_token(self, tmp_path, monkeypatch):
+        from cli.commands.init import init_app
+
+        monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))
+        monkeypatch.setenv("HOME", str(tmp_path / "_home"))
+        api_get = self._api_get_stub()
+        monkeypatch.setattr("cli.commands.init.api_get", api_get, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_get", api_get, raising=False)
+
+        captured = {}
+
+        def _fake_exchange(code, *, server_url, token_name):
+            captured["code"] = code
+            return {"token": "exchanged-token", "email": "a@example.com"}
+
+        monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
+
+        from typer.testing import CliRunner
+
+        runner2 = CliRunner()
+        result = runner2.invoke(
+            init_app,
+            [
+                "--server-url",
+                "http://test.example.com",
+                "--token",
+                "stale-explicit-token",
+                "--setup-code",
+                "fresh-code",
+                "--workspace",
+                str(tmp_path / "ws"),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert captured["code"] == "fresh-code"
+
+    def test_setup_code_rejection_exits_1_with_home_hint(self, tmp_path, monkeypatch):
+        from cli.commands.auth import ExchangeCodeError
+        from cli.commands.init import init_app
+
+        monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))
+        monkeypatch.setenv("HOME", str(tmp_path / "_home"))
+
+        def _fake_exchange(code, *, server_url, token_name):
+            raise ExchangeCodeError("code invalid or expired", status_code=400)
+
+        monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
+
+        from typer.testing import CliRunner
+
+        runner2 = CliRunner()
+        result = runner2.invoke(
+            init_app,
+            [
+                "--server-url",
+                "http://test.example.com",
+                "--setup-code",
+                "stale-code",
+                "--workspace",
+                str(tmp_path / "ws"),
+            ],
+        )
+        assert result.exit_code == 1
+        out = _clean(result.output)
+        assert "test.example.com/home" in out
+        # No Python traceback leaked to the user.
+        assert "Traceback" not in result.output
+
+    def test_agnes_setup_code_env_var_used_by_init(self, tmp_path, monkeypatch):
+        from cli.commands.init import init_app
+
+        monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))
+        monkeypatch.setenv("HOME", str(tmp_path / "_home"))
+        api_get = self._api_get_stub()
+        monkeypatch.setattr("cli.commands.init.api_get", api_get, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_get", api_get, raising=False)
+        monkeypatch.setenv("AGNES_SETUP_CODE", "env-code")
+
+        captured = {}
+
+        def _fake_exchange(code, *, server_url, token_name):
+            captured["code"] = code
+            return {"token": "exchanged-token", "email": "a@example.com"}
+
+        monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
+
+        from typer.testing import CliRunner
+
+        runner2 = CliRunner()
+        result = runner2.invoke(
+            init_app,
+            ["--server-url", "http://test.example.com", "--workspace", str(tmp_path / "ws")],
+        )
+        assert result.exit_code == 0, result.output
+        assert captured["code"] == "env-code"
+
+
+# --------------------------------------------------------------------------- #
+# Post-success onboarded flip (source=agnes_init)
+# --------------------------------------------------------------------------- #
+
+
+def test_clean_run_marks_caller_onboarded(tmp_path, monkeypatch, stubbed):
+    flips: list[bool] = []
+    monkeypatch.setattr(onb, "_mark_onboarded", lambda **kw: flips.append(True))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    result = runner.invoke(onboard_app, ["--workspace", str(ws), "--json"])
+    assert result.exit_code == 0, result.output
+    assert flips == [True]
+
+
+def test_degraded_run_does_not_mark_onboarded(tmp_path, monkeypatch, stubbed):
+    monkeypatch.setattr(onb, "_step_diagnose", lambda **kw: {"step": "diagnose", "status": "failed", "detail": "stub"})
+    flips: list[bool] = []
+    monkeypatch.setattr(onb, "_mark_onboarded", lambda **kw: flips.append(True))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    result = runner.invoke(onboard_app, ["--workspace", str(ws), "--json"])
+    assert result.exit_code == 0, result.output
+    assert flips == []
+
+
+def test_mark_onboarded_posts_agnes_init_and_never_raises(monkeypatch):
+    seen: dict = {}
+
+    class _Resp:
+        status_code = 200
+
+    def fake_post(path, **kwargs):
+        seen["path"] = path
+        seen["json"] = kwargs.get("json")
+        return _Resp()
+
+    monkeypatch.setattr("cli.client.api_post", fake_post)
+    onb._mark_onboarded(quiet=True)
+    assert seen == {"path": "/api/me/onboarded", "json": {"source": "agnes_init", "onboarded": True}}
+
+    def boom(path, **kwargs):
+        raise ConnectionError("down")
+
+    monkeypatch.setattr("cli.client.api_post", boom)
+    onb._mark_onboarded(quiet=True)  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# Safe retry: a re-run that pastes the already-consumed setup code
+# ---------------------------------------------------------------------------
+
+
+def test_consumed_setup_code_falls_back_to_saved_credential(monkeypatch):
+    """The normal way a person retries after a later step failed is to paste
+    the SAME prompt again — whose code the first run already exchanged. That
+    must continue on the stored token, not send them back for a new code."""
+    from unittest.mock import patch
+
+    import typer
+
+    from cli.commands import onboard as onb
+    from cli.commands.auth import ExchangeCodeError
+
+    monkeypatch.setattr(onb, "_saved_credential_email_for", lambda server_url: "alice@example.com")
+    with patch(
+        "cli.commands.auth.exchange_cli_auth_code",
+        side_effect=ExchangeCodeError("code invalid or expired", status_code=400),
+    ):
+        src = onb._resolve_onboard_credential(
+            setup_code="used-code", server_url="https://agnes.example.com", quiet=True
+        )
+    assert src == onb.AUTH_SAVED
+
+    # Without a stored credential FOR THIS SERVER the rejection stays fatal, with the hint.
+    monkeypatch.setattr(onb, "_saved_credential_email_for", lambda server_url: None)
+    with patch(
+        "cli.commands.auth.exchange_cli_auth_code",
+        side_effect=ExchangeCodeError("code invalid or expired", status_code=400),
+    ):
+        try:
+            onb._resolve_onboard_credential(setup_code="used-code", server_url="https://agnes.example.com", quiet=True)
+        except typer.Exit as exc:
+            assert exc.exit_code == 1
+        else:
+            raise AssertionError("expected typer.Exit(1) when no saved credential exists")
+
+
+def test_connection_failure_during_exchange_stays_fatal_even_with_saved_token(monkeypatch):
+    from unittest.mock import patch
+
+    import typer
+
+    from cli.commands import onboard as onb
+    from cli.commands.auth import ExchangeCodeError
+
+    monkeypatch.setattr(onb, "get_token", lambda: "tok")
+    with patch(
+        "cli.commands.auth.exchange_cli_auth_code",
+        side_effect=ExchangeCodeError("connection refused", status_code=None),
+    ):
+        try:
+            onb._resolve_onboard_credential(setup_code="c", server_url="https://agnes.example.com", quiet=True)
+        except typer.Exit as exc:
+            assert exc.exit_code == 1
+        else:
+            raise AssertionError("expected typer.Exit(1) on a connection failure")
+
+
+def test_saved_credential_email_for_requires_matching_server(tmp_path, monkeypatch):
+    """A token saved for another instance is not a credential for this one."""
+    import json as _json
+
+    from cli.commands import onboard as onb
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "token.json").write_text(_json.dumps({"access_token": "tok", "email": "alice@example.com"}))
+    monkeypatch.setattr(onb, "get_token", lambda: "tok")
+
+    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://agnes.example.com"})
+    assert onb._saved_credential_email_for("https://agnes.example.com/") == "alice@example.com"
+
+    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://other.example.com"})
+    assert onb._saved_credential_email_for("https://agnes.example.com") is None
+
+    monkeypatch.setattr("cli.config.load_config", dict)  # no server recorded yet -> usable
+    assert onb._saved_credential_email_for("https://agnes.example.com") == "alice@example.com"
+
+    monkeypatch.setattr(onb, "get_token", lambda: None)
+    assert onb._saved_credential_email_for("https://agnes.example.com") is None
+
+
+def test_saved_credential_email_for_env_token_skips_the_stale_saved_server(tmp_path, monkeypatch):
+    """An AGNES_TOKEN override has no on-disk token.json to have a server
+    recorded against — the saved-server check must not reject it just
+    because config.yaml still names a previous, unrelated deployment.
+
+    Devin review (PR #2453): an automation job sets AGNES_SERVER +
+    AGNES_TOKEN for a freshly chosen instance while config.yaml still says
+    `server: https://old.example.com` from an earlier sign-in. The token
+    should be usable for the new server regardless.
+    """
+    from cli.commands import onboard as onb
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))  # no token.json here
+    monkeypatch.setattr(onb, "get_token", lambda: "env-token-for-new-server")
+    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://old.example.com"})
+
+    assert onb._saved_credential_email_for("https://new.example.com") == "you"

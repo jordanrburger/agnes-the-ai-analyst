@@ -214,7 +214,9 @@ def test_keboola_registry_entries_present(seeded_app):
     r = c.get("/api/admin/server-config", headers=_auth(token))
     fields = r.json()["known_fields"]["data_source"]["keboola"]["fields"]
     assert "stack_url" in fields
-    assert "project_id" in fields
+    # `project_id` was removed: nothing read `data_source.keboola.project_id`
+    # (the login trust boundary is `auth.keboola.project_id`, a different key).
+    assert "project_id" not in fields
 
 
 def test_ai_base_url_populated(seeded_app):
@@ -420,3 +422,159 @@ def test_snowflake_connector_declares_its_settings():
     assert fields["token_env"]["kind"] == "string"
     assert fields["token_env"].get("default") == "SNOWFLAKE_PASSWORD"
     assert fields["private_key_env"].get("default") == "SNOWFLAKE_PRIVATE_KEY"
+
+
+def test_chat_concurrency_is_offered_as_a_known_field(seeded_app):
+    """The per-user session cap used to be reachable only by hand-editing
+    instance.yaml on the data disk — the one number an operator needs when
+    somebody is being refused a conversation."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    r = c.get("/api/admin/server-config", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    spec = r.json()["known_fields"].get("chat", {}).get("concurrency_per_user")
+    assert spec, r.json()["known_fields"].get("chat")
+    assert spec["kind"] == "int"
+    # The panel's own copy has to say the one thing that separates this knob
+    # from its restart-only neighbours in the same section.
+    assert "no restart" in spec["hint"]
+
+
+def test_chat_concurrency_default_is_the_value_in_force(seeded_app, monkeypatch, tmp_path):
+    """`collectSection` posts every rendered leaf, so the default rendered for
+    an unset field is what a routine section save PERSISTS.
+
+    This cap resolves from the MERGED config, so an instance can be enforcing
+    a value that lives in the static `config/instance.yaml` base — a file this
+    panel never lists. Rendering the dataclass default there would offer 3 for
+    an instance running 5, and one unrelated chat-section save would silently
+    lower the cap for everyone.
+    """
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text("chat:\n  concurrency_per_user: 5\n")
+
+    import app.instance_config as ic
+
+    ic.reset_cache()
+    try:
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        r = c.get("/api/admin/server-config", headers=_auth(token))
+        assert r.status_code == 200, r.text
+        spec = r.json()["known_fields"]["chat"]["concurrency_per_user"]
+        assert spec["default"] == 5, "the panel would offer a cap the instance is not running"
+    finally:
+        ic.reset_cache()
+
+
+def test_session_analysis_exposes_every_knob_not_just_the_toggle(seeded_app):
+    """Declaring ANY known field for a section suppresses the panel's generic
+    JSON-bootstrap textarea (`populatedKeys.length === 0 && knownUnsetKeys
+    .length === 0` in admin_server_config.html).
+
+    So a section that declares only `enabled` is strictly worse than one that
+    declares nothing: the toggle becomes the ONLY reachable field, and the
+    keys the section's own help text tells an operator to set — above all
+    `model`, which is the cost control for a feature billed per conversation —
+    lose their last UI path on exactly the fresh instance where setting them
+    before the first charged pass matters most.
+    """
+    c = seeded_app["client"]
+    r = c.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    fields = r.json()["known_fields"].get("session_analysis") or {}
+
+    assert set(fields) >= {
+        "enabled",
+        "model",
+        "corpora",
+        "interval_minutes",
+        "max_conversations_per_run",
+        "max_concurrent",
+    }, f"session_analysis knobs missing from the panel: {sorted(fields)}"
+
+
+def test_session_analysis_numeric_defaults_match_the_resolver(seeded_app):
+    """The panel must not advertise a default the runtime does not apply.
+
+    `_flag_default`'s docstring records what hand-copying one costs:
+    `chat.approvals_enabled` shipped documented as off-by-default while the
+    registry and the runtime had it on.
+    """
+    from app.instance_config import SESSION_ANALYSIS_BOUNDS
+
+    c = seeded_app["client"]
+    r = c.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
+    fields = r.json()["known_fields"]["session_analysis"]
+
+    for key, (default, _lo, _hi) in SESSION_ANALYSIS_BOUNDS.items():
+        assert fields[key]["default"] == default, (
+            f"{key}: panel advertises {fields[key]['default']!r}, resolver applies {default!r}"
+        )
+
+
+def test_session_analysis_offers_the_duration_cadence_key(seeded_app):
+    """`interval` is the cadence knob an operator should reach for — it is
+    the only one that can say "1 week", since `interval_minutes` predates the
+    duration vocabulary and reads as a bare number.
+
+    It has to be in the panel: declaring known fields for a section
+    suppresses the generic JSON textarea, so a key missing here has no UI
+    path at all.
+    """
+    c = seeded_app["client"]
+    r = c.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
+    fields = r.json()["known_fields"]["session_analysis"]
+
+    assert "interval" in fields, f"session_analysis.interval missing from the panel: {sorted(fields)}"
+    assert fields["interval"]["kind"] == "string"
+    # The hint is the only place the panel can teach the vocabulary.
+    assert "1 week" in fields["interval"]["hint"]
+
+
+def test_saving_an_unreadable_interval_is_refused(seeded_app, tmp_path, monkeypatch):
+    """The resolver is forgiving on purpose — it runs on a scheduler tick and
+    must not raise on a typo. That leaves the save path as the only place a
+    typo can be caught while the operator is still looking at it, so this
+    rejects rather than silently accepting a value that will read back as the
+    default an hour later.
+    """
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+    import app.instance_config as ic
+
+    ic._instance_config = None
+    try:
+        r = seeded_app["client"].post(
+            "/api/admin/server-config",
+            headers=_auth(seeded_app["admin_token"]),
+            json={"sections": {"session_analysis": {"interval": "1 fortnight"}}},
+        )
+        assert r.status_code == 422, r.text
+        assert "interval" in str(r.json()).lower()
+    finally:
+        ic._instance_config = None
+
+
+def test_saving_a_readable_interval_persists(seeded_app, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    import app.instance_config as ic
+
+    ic._instance_config = None
+    try:
+        r = seeded_app["client"].post(
+            "/api/admin/server-config",
+            headers=_auth(seeded_app["admin_token"]),
+            json={"sections": {"session_analysis": {"interval": "1 week"}}},
+        )
+        assert r.status_code in (200, 204), r.text
+        import yaml as _yaml
+
+        loaded = _yaml.safe_load((state / "instance.yaml").read_text())
+        assert loaded["session_analysis"]["interval"] == "1 week"
+    finally:
+        ic._instance_config = None

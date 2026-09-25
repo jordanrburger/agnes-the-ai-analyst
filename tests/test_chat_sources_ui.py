@@ -504,8 +504,9 @@ process.stdout.write(JSON.stringify({
 def test_a_linked_chip_is_an_anchor_and_keeps_its_verification_state():
     js = _read(CHAT_JS)
     fn = js[js.index("function renderSourcesChips") : js.index("// ---------- Next-actions block")]
-    assert 'document.createElement(href ? "a" : "span")' in fn, (
-        "a chip with somewhere to go is an <a> — not a span with a click handler"
+    assert 'document.createElement(href ? "a" : opensPanel ? "button" : "span")' in fn, (
+        "a chip with somewhere to go is an <a> — not a span with a click handler; "
+        "one with nowhere to go is a button, never an <a> with no href"
     )
     assert 'chip.className = `msg-source-chip ${state}${href ? " is-link" : ""}`' in fn, (
         "the state class must survive the link class, or the verified/unverified signal is lost"
@@ -540,6 +541,10 @@ class El {
     this.textContent = ""; this.title = ""; this.href = ""; this.nodeType = 1;
   }
   appendChild(c) { this.children.push(c); return c; }
+  // Chips that open the definition panel carry a click handler; the harness
+  // records WHICH events were wired so a test can assert the handler exists
+  // without a browser.
+  addEventListener(type, fn) { (this.on = this.on || {})[type] = fn; }
   insertBefore(c, ref) { const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; }
   replaceChildren(...c) { this.children = []; c.forEach((x) => this.appendChild(x)); }
   setAttribute(k, v) { this.attrs = this.attrs || {}; this.attrs[k] = String(v); }
@@ -571,7 +576,7 @@ class El {
   toJSON() {
     if (this.nodeType === 3) return { text: this.textContent };
     return { tag: this.tagName, cls: this.className, title: this.title, href: this.href,
-             attrs: this.attrs || {}, hidden: !!this.hidden,
+             attrs: this.attrs || {}, hidden: !!this.hidden, on: Object.keys(this.on || {}),
              text: this.text, children: this.children.map((c) => c.toJSON()) };
   }
 }
@@ -583,6 +588,13 @@ const document = {
 // shared helpers, which live outside the slice this harness evals. Stubbed to
 // the shape the renderer uses: an icon element, and the [meta, button] pair.
 function iconEl(name) { const i = new El("svg"); i.className = "icon-" + name; return i; }
+// The citation panel lives in its own module (chat_citation_panel.js) and is
+// imported, so the slice this harness evals does not carry it. Stubbed to the
+// shape renderSourcesChips uses: the kind set it asks, and an opener that
+// reports it accepted the claim.
+const CITATION_PANEL_KINDS = new Set(["table", "metric", "glossary", "document"]);
+const _panelOpened = [];
+function openCitationPanel(claim) { _panelOpened.push(claim); return true; }
 function _expandInPlace({ paint, expandLabel }) {
   paint(false);
   const b = new El("button");
@@ -837,13 +849,19 @@ def test_an_unverified_document_is_flagged_like_any_other_reference():
     assert flags == ["1 unverified"]
 
 
-def test_an_unresolved_document_chip_is_a_label_not_a_dead_link():
+def test_an_unresolved_document_chip_is_a_button_not_a_dead_link():
     """#1974's rule is that a chip links when its ref identifies a page. A
     bare filename does not — document detail is `/library/{slug}/f/{file_id}`,
     and the client knows neither the collection slug nor the file id. Server
     resolution (`app/chat/document_links.py`) is what can turn a `document:`
-    citation into one of those; absent a `url` from the server, the chip
-    stays a plain label rather than becoming a link to a guess."""
+    citation into one of those; absent a `url` from the server, the chip must
+    never become a link to a guess.
+
+    It is no longer a dead LABEL either (#2258). A reader was left with a chip
+    that did nothing and no reason why; the citation panel can now say the
+    reason ("either nothing here is named that, or the name matches more than
+    one file"), so the chip is a button — something to press, with no href
+    pretending it goes somewhere."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
@@ -866,7 +884,9 @@ process.stdout.write(JSON.stringify({
 
     rows = _render({"declared": True, "claims": [_DOCUMENT]})
     (chip,) = _chips(rows[0])
-    assert chip["tag"] == "span" and "is-link" not in chip["cls"]
+    assert chip["tag"] == "button" and not chip["href"], "pressable, but never a link to a guess"
+    assert "is-link" not in chip["cls"]
+    assert "click" in chip["on"], "the panel is the only thing that can explain a chip with no destination"
 
 
 def test_a_server_resolved_document_chip_is_a_real_link():
@@ -1168,6 +1188,38 @@ process.stdout.write(JSON.stringify({
     (chip,) = _chips(rows[0])
     assert chip["tag"] == "a" and "is-link" in chip["cls"]
     assert "is-ok" in chip["cls"], "the link class must not cost the chip its verification state"
+
+
+def test_every_reference_chip_opens_beside_the_answer_and_keeps_its_link():
+    """#2258: checking what a number was measured by — or what is actually in
+    the table it came from — used to cost the reader their place in the
+    conversation. Every REFERENCE chip now opens the thing it names in a panel
+    (tests/test_chat_citation_panel.py covers what it reads and renders); an
+    `assumption:` is not a reference, names nothing to open, and stays a plain
+    label with no handler on it.
+
+    Asserted on the rendered chips, not on the source: the handler is what
+    makes the difference, and every reference chip is an <a> either way.
+    """
+    rows = _render(
+        {
+            "declared": True,
+            "claims": [
+                {"kind": "metric", "ref": "headcount/active", "verified": True},
+                {"kind": "glossary", "ref": "Full-time equivalent", "verified": True},
+                {"kind": "table", "ref": "hr_headcount", "verified": True},
+                {"kind": "document", "ref": "Q3.pdf", "verified": True, "url": "/library/board/f/cf_1"},
+                _ASSUMPTION,
+            ],
+        }
+    )
+    opens = {c["text"].strip(): c for c in _chips(rows[0])}
+    for ref in ("headcount/active", "Full-time equivalent", "hr_headcount", "Q3.pdf"):
+        chip = opens[ref]
+        assert chip["tag"] == "a" and chip["href"], "the href stays — cmd-click must still open the page"
+        assert "click" in chip["on"], f"{ref} must open beside the answer"
+    (assumption,) = _chips(rows[1])
+    assert assumption["tag"] == "span" and "click" not in assumption["on"]
 
 
 def test_the_two_registries_the_chips_point_at_keep_their_own_read_rules():

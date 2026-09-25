@@ -44,11 +44,11 @@
     {% set hero_pillars = [
         {"title": "Data packages", "desc": "Tables, schema, metric definitions your team has registered &mdash; documented business rules."},
         {"title": "Plugins",       "desc": "Asana, Jira, Google Workspace, Atlassian, GitHub. Curated &amp; community-built."},
-        {"title": "Skills",        "desc": "Reusable workflow templates Claude follows &mdash; brainstorming, planning, review, debugging. Curated company-wide plus a flea market to share yours."},
+        {"title": "Skills",        "desc": "Reusable workflow templates Claude follows &mdash; brainstorming, planning, review, debugging. Curated company-wide, plus community ones your colleagues publish and share."},
         {"title": "Memory",        "desc": "Shared analyst knowledge and prior solutions, fed back into Claude&apos;s context on demand."}
     ] %}
     {% set hero_show_setup_cta   = not onboarded %}
-    {% set hero_setup_cta_href   = "#install-hero" %}
+    {% set hero_setup_cta_href   = "#agent-setup" %}
     {% set hero_setup_cta_label  = "Set up in ~15&nbsp;min &rarr;" %}
     {% set hero_show_browse_cta  = true %}
     {% set hero_browse_cta_href  = "#look-around" %}
@@ -69,17 +69,22 @@
     {% endif %}
 
 
-    {# Install-hero renders only for not-onboarded users. Once `agnes init`
-       POSTs /api/me/onboarded (or the user clicks the in-hero X) the hero
-       disappears entirely — the rest of /home (connector tiles, news,
-       etc.) stays. Offboarding escape hatch moved to a discrete strip
-       below; see `.offboard-strip`. #}
+    {# Universal setup prompt — the PRIMARY not-onboarded flow: pick your
+       agent, get the exact paste-in prompt (or connector URL), try it out.
+       See app/web/agent_registry.py + _agent_setup.jinja. The old 5-step
+       manual guide (install-hero) stays available right below, collapsed
+       under a "Manual setup" disclosure — it's still the most reliable
+       path and some analysts will prefer to read every step. #}
     {% if not onboarded %}
+    {% include "_agent_setup.jinja" %}
+
+    <details class="manual-setup-disclosure">
+        <summary>Manual setup (step-by-step)</summary>
     <div class="setup-section-header" id="install-hero">
         <div class="eyebrow">First time here</div>
         <h2 class="setup-heading">Set up {{ instance_brand_short }} on your machine</h2>
         <p class="lead">
-            ~15&nbsp;minutes, one time. You'll install one CLI tool, pick a folder, and paste a script we generate for you. After that you have a working AI workspace that knows your team's data. Everything lives in <code>~/Desktop/{{ workspace_dir }}</code> and can be removed in one command.
+            ~15&nbsp;minutes, one time. You'll install one CLI tool, pick a folder, and paste a script we generate for you. After that you have a working AI workspace that knows your team's data. Everything lives in <code>~/{{ workspace_dir }}</code> and can be removed in one command.
         </p>
     </div>
     <div class="install-hero">
@@ -111,51 +116,14 @@
             <div class="step-num" aria-hidden="true"><span>1</span></div>
             <div class="label">Install Claude Code on your computer</div>
             <p class="step-lede">Claude Code is the CLI tool that runs Claude on your machine. {{ instance_brand_short }} plugs into it. <strong>~3&nbsp;min.</strong></p>
-            <div class="os-tabs" role="tablist" aria-label="Operating system">
-                <button type="button" role="tab" class="os-tab is-active"
-                        data-os-tab="unix" aria-selected="true">macOS / Linux</button>
-                <button type="button" role="tab" class="os-tab"
-                        data-os-tab="windows" aria-selected="false">Windows (PowerShell)</button>
-            </div>
-            {# Deliberately just the official installer, nothing else — ONE
-               command on a dark copy-box. The previous self-healing
-               one-liner (already-installed check + in-session PATH fix +
-               trailing `claude --version`) read as a wall of shell to the
-               non-technical audience this page serves; the installer is
-               idempotent (re-run = update), so the check bought nothing.
-               Verify (`claude --version`), the one-time OAuth sign-in, and
-               the `/exit` return live as inline code chips in the lede
-               below — a second dark box for the verify command read as
-               another thing to run and diluted the single-command shape.
-               The one real loss is the in-session PATH fix (the installer
-               is a child process and cannot mutate the open terminal's
-               PATH) — covered by the reopen-the-terminal sentence in the
-               lede. #}
-            <div class="install-cmd" role="tabpanel" data-os-panel="unix">
-                <span class="multiline" id="install-cmd-claude-unix">curl -fsSL https://claude.ai/install.sh | bash</span>
-                <button class="copy-btn" data-copy-target="install-cmd-claude-unix">Copy</button>
-            </div>
-            <div class="install-cmd" role="tabpanel" data-os-panel="windows" hidden>
-                <span class="multiline" id="install-cmd-claude-windows">irm https://claude.ai/install.ps1 | iex</span>
-                <button class="copy-btn" data-copy-target="install-cmd-claude-windows">Copy</button>
-            </div>
+            {% set cc_id_prefix = 'install' %}
+            {% include "_install_claude_code.html" %}
 
             <div class="callout-hint">
                 <strong>Don't have a terminal open yet?</strong>
                 On macOS, press <kbd>⌘</kbd> + <kbd>Space</kbd>, type <em>Terminal</em>, hit Enter.
                 On Windows, press the <kbd>⊞</kbd> key, type <em>PowerShell</em>, hit Enter.
             </div>
-
-            <p class="step-lede" style="margin-top: 14px;">
-                Once it finishes, verify with <code>claude --version</code>, then sign in with
-                <code>claude</code> (one-time OAuth in your browser) &mdash; type <code>/exit</code>
-                when you're signed in to come back to the terminal.
-                See <em>command not found</em>? Close and reopen the terminal, then try again &mdash;
-                the installer can't refresh an already-open window.
-                Don't have a Claude license yet?
-                <a href="/setup-advanced#claude-plan">Here's how to get one</a>
-                (Pro&nbsp;/&nbsp;Max&nbsp;5×&nbsp;/&nbsp;Max&nbsp;20×&nbsp;/&nbsp;Enterprise &mdash; Enterprise is the option for Finance and Legal).
-            </p>
         </div>
 
         <div class="install-block">
@@ -164,11 +132,10 @@
             <p class="step-lede">This is where {{ instance_brand_short }} &mdash; and all your AI projects &mdash; will live. <strong>~1&nbsp;min.</strong></p>
 
             <div class="callout-rec">
-                <strong>My recommendation: put it on your Desktop.</strong>
-                Desktop is easy to see in Finder/Explorer and easy to find from anywhere
-                (<code>~/Desktop/{{ workspace_dir }}</code> on macOS, <code>%USERPROFILE%\Desktop\{{ workspace_dir }}</code> on Windows).
-                I keep mine there because I open it 10&times; a day. Your home folder is fine too &mdash;
-                the install will work anywhere.
+                <strong>My recommendation: your home folder.</strong>
+                <code>~/{{ workspace_dir }}</code> on macOS and Linux, <code>%USERPROFILE%\{{ workspace_dir }}</code> on Windows &mdash;
+                the same folder the setup prompt above uses. Desktop and Documents are often cloud-synced,
+                and this workspace holds company data. The install works anywhere you choose.
             </div>
 
             <div class="os-tabs" role="tablist" aria-label="Operating system">
@@ -178,18 +145,18 @@
                         data-os-tab="windows" aria-selected="false">Windows (PowerShell)</button>
             </div>
             <div class="install-cmd" role="tabpanel" data-os-panel="unix">
-                <span class="multiline" id="install-cmd-mkdir-unix">mkdir -p ~/Desktop/{{ workspace_dir }} &amp;&amp; cd ~/Desktop/{{ workspace_dir }}</span>
+                <span class="multiline" id="install-cmd-mkdir-unix">mkdir -p ~/{{ workspace_dir }} &amp;&amp; cd ~/{{ workspace_dir }}</span>
                 <button class="copy-btn" data-copy-target="install-cmd-mkdir-unix">Copy</button>
             </div>
             <div class="install-cmd" role="tabpanel" data-os-panel="windows" hidden>
-                <span class="multiline" id="install-cmd-mkdir-windows">New-Item -ItemType Directory -Force -Path "$HOME\Desktop\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\Desktop\{{ workspace_dir }}"</span>
+                <span class="multiline" id="install-cmd-mkdir-windows">New-Item -ItemType Directory -Force -Path "$HOME\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\{{ workspace_dir }}"</span>
                 <button class="copy-btn" data-copy-target="install-cmd-mkdir-windows">Copy</button>
             </div>
             <div class="callout-hint">
                 <strong>What does <code>mkdir -p</code> do?</strong>
                 It creates a folder. The <code>-p</code> just means "don't complain if it already exists."
-                After this command, you have an empty folder called <code>{{ workspace_dir }}</code> on your Desktop.
-                You can verify by opening Finder/Explorer and looking on your Desktop &mdash; it'll be there.
+                After this command, you have an empty folder called <code>{{ workspace_dir }}</code> in your home directory.
+                You can verify by opening Finder/Explorer and looking there &mdash; it'll be there.
             </div>
         </div>
 
@@ -219,11 +186,11 @@
                         data-os-tab="windows" aria-selected="false">Windows (PowerShell)</button>
             </div>
             <div class="install-cmd" role="tabpanel" data-os-panel="unix">
-                <span class="multiline" id="install-cmd-cd-unix">cd ~/Desktop/{{ workspace_dir }}</span>
+                <span class="multiline" id="install-cmd-cd-unix">cd ~/{{ workspace_dir }}</span>
                 <button class="copy-btn" data-copy-target="install-cmd-cd-unix">Copy</button>
             </div>
             <div class="install-cmd" role="tabpanel" data-os-panel="windows" hidden>
-                <span class="multiline" id="install-cmd-cd-windows">Set-Location "$HOME\Desktop\{{ workspace_dir }}"</span>
+                <span class="multiline" id="install-cmd-cd-windows">Set-Location "$HOME\{{ workspace_dir }}"</span>
                 <button class="copy-btn" data-copy-target="install-cmd-cd-windows">Copy</button>
             </div>
 
@@ -234,10 +201,10 @@
             </div>
 
             <div class="code-output">$ pwd
-/Users/yourname/Desktop/{{ workspace_dir }}</div>
+/Users/yourname/{{ workspace_dir }}</div>
 
             <p class="step-lede" style="font-size: 13px; color: var(--ds-text-muted); margin-top: 6px;">
-                (Optional: run <code>pwd</code> to print the path you're currently in. If it ends in <code>/Desktop/{{ workspace_dir }}</code>, you're in the right place.)
+                (Optional: run <code>pwd</code> to print the path you're currently in. If it ends in <code>/{{ workspace_dir }}</code>, you're in the right place.)
             </p>
         </div>
 
@@ -384,7 +351,7 @@ What can I help you with?
                 Claude prompt{% if home_automode.show %} from Step&nbsp;4{% endif %} (<kbd>⌘</kbd>+<kbd>V</kbd> on macOS,
                 <kbd>Ctrl</kbd>+<kbd>V</kbd> on Windows) and hit Enter. The script installs ~20 things
                 (the marketplace, your team's plugins, data package definitions, hooks that keep
-                everything in sync) into <code>~/Desktop/{{ workspace_dir }}</code>.
+                everything in sync) into <code>~/{{ workspace_dir }}</code>.
                 <strong>~30&nbsp;sec to copy; ~5&nbsp;min to run.</strong>
             </p>
             <div class="setup-cta-row">
@@ -406,16 +373,15 @@ What can I help you with?
                         {% endwith %}
                     </div>
                     <div class="install-note">
-                        The preview above is the exact text the button copies — nothing is substituted at click time. Don't create <code>~/Desktop/{{ workspace_dir }}/Projects/</code> manually — the bundled plugin offers to set it up after install.
+                        The preview above is the exact text the button copies — nothing is substituted at click time. Don't create <code>~/{{ workspace_dir }}/Projects/</code> manually — the bundled plugin offers to set it up after install.
                     </div>
                 </details>
             </div>
             <div id="setupClaudeError" class="setup-error" role="alert" style="display:none;"></div>
 
             <div class="callout-hint">
-                <strong>You're done when</strong> the script finishes and {{ instance_brand_short }} auto-detects
-                your first <code>agnes pull</code> (~30 seconds after the script ends). This page will
-                update on its own.
+                <strong>You're done when</strong> the script finishes. This page switches to the installed view
+                on its own once <code>agnes onboard</code> reports success.
             </div>
 
             <div class="callout-rec">
@@ -440,7 +406,7 @@ What can I help you with?
         <div class="setup-finish-strip" role="status" aria-live="polite">
             <span class="setup-finish-text">
                 <span aria-hidden="true">⏳</span>
-                Waiting for your first <code>agnes pull</code> &mdash; auto-detects within ~30&nbsp;sec of the install script finishing.
+                Waiting for your first <code>agnes pull</code> &mdash; this page updates on its own when <code>agnes onboard</code> finishes.
             </span>
             <a href="#" id="self-mark-btn" class="setup-finish-link"
                data-target-onboarded="true"
@@ -448,21 +414,38 @@ What can I help you with?
             <span id="self-mark-status" class="status" role="status" aria-live="polite"></span>
         </div>
     </div>
+    </details>
     {% endif %}
 
     {% if onboarded %}
     {# Offboarding escape hatch shown only after the hero has disappeared.
-       Lets the analyst (e.g. after wiping ~/Desktop/{{ workspace_dir }}) flip the
+       Lets the analyst (e.g. after wiping ~/{{ workspace_dir }}) flip the
        users.onboarded boolean back to false so the full install hero
        renders again on next reload. Discrete by design — onboarded
        users land on /home expecting the nav hub, not a setup screen. #}
     <div class="offboard-strip">
-        <span>Workspace ready — wiped it and need the full setup view back?</span>
+        {# Setting up ANOTHER machine used to mean flipping yourself back to
+           not-onboarded just to see the login-token step again — the
+           second-machine dead end in #2328. The step now lives on
+           /how-it-works#cli too, which the rail and the user menu both
+           reach and which does not branch on `onboarded`, so point there
+           first and keep offboarding for what it is actually for (a wiped
+           workspace on THIS machine). #}
+        <span>Setting up another machine? <a href="/how-it-works#cli">The install guide</a> has the login step. Wiped this workspace and need the full setup view back?</span>
         {{ ds.button('Mark me as offboarded', variant='secondary', size='sm',
                      type='button', id='offboard-btn',
                      attrs='data-target-source="self_unmark"') }}
         <span id="offboard-status" class="status" role="status" aria-live="polite"></span>
     </div>
+
+    {# Same universal setup prompt as the not-onboarded primary flow,
+       collapsed by default — still useful once onboarded (a second
+       machine, a different agent, a missing connector), just no longer
+       the first thing on the page. #}
+    <details class="agent-setup-disclosure" id="agent-setup-disclosure">
+        <summary>Set up another machine or agent</summary>
+        {% include "_agent_setup.jinja" %}
+    </details>
     {% endif %}
 
     {# Auto-mode card used to live here as a `<details>` reference block;
@@ -498,10 +481,10 @@ What can I help you with?
                     <p><strong>Open a terminal</strong> &mdash; in VS Code, press <kbd>⌘</kbd>+<kbd>`</kbd> (Mac) or <kbd>Ctrl</kbd>+<kbd>`</kbd> (Windows). On macOS you can also open the standalone Terminal app from Spotlight.</p>
                     <p><strong>Type one word</strong> &mdash; <code>{{ workspace_launcher_word }}</code> &mdash; and hit Enter.</p>
                     <div class="terminal-frame">
-                        <div class="terminal-bar"><span class="traffic r"></span><span class="traffic y"></span><span class="traffic g"></span><span class="terminal-title">~/Desktop/{{ workspace_dir }} &nbsp;&mdash;&nbsp; zsh</span></div>
+                        <div class="terminal-bar"><span class="traffic r"></span><span class="traffic y"></span><span class="traffic g"></span><span class="terminal-title">~/{{ workspace_dir }} &nbsp;&mdash;&nbsp; zsh</span></div>
                         <div class="terminal-body"><span class="prompt">$</span><span class="you">{{ workspace_launcher_word }}</span></div>
                     </div>
-                    <p class="annotation">That single word jumps into your <code>~/Desktop/{{ workspace_dir }}</code> folder <em>and</em> launches Claude in one go &mdash; same on day&nbsp;1 as day&nbsp;100. No <code>cd</code>, no flags, no setup to remember. (The shortcut is created automatically by <code>agnes init</code>.)</p>
+                    <p class="annotation">That single word jumps into your <code>~/{{ workspace_dir }}</code> folder <em>and</em> launches Claude in one go &mdash; same on day&nbsp;1 as day&nbsp;100. No <code>cd</code>, no flags, no setup to remember. (The shortcut is created automatically by <code>agnes init</code>.)</p>
                 </div>
             </div>
 
@@ -606,7 +589,7 @@ Want me to draft a 1-page brief, or dig into one of these?
                     </div>
                     <p class="annotation">Nothing to clean up, no "save your work" prompt, no version to remember. Next time you type <code>{{ workspace_launcher_word }}</code>, this project is right at the top of the recent list &mdash; and Claude remembers every decision, file, and follow-up from today.</p>
                     <p class="annotation session-privacy">
-                        <strong>What leaves your machine.</strong> Session telemetry &mdash; prompts, tool calls, and tool responses &mdash; flows back to the central catalog so the team can analyse failure patterns. Raw data rows you query locally stay on your machine; only the prompt/response transcript travels. Need a session off the record? Toggle Private in Claude Code (type <code>/agnes-private</code>) to disable telemetry for that chat &mdash; nothing from that session reaches the catalog.
+                        <strong>What leaves your machine.</strong> Session telemetry &mdash; prompts, tool calls, and tool responses &mdash; flows back to the central catalog so the team can analyze failure patterns. Raw data rows you query locally stay on your machine; only the prompt/response transcript travels. Need a session off the record? Toggle Private in Claude Code (type <code>/agnes-private</code>) to disable telemetry for that chat &mdash; nothing from that session reaches the catalog.
                     </p>
                 </div>
             </div>
@@ -655,7 +638,7 @@ Want me to draft a 1-page brief, or dig into one of these?
                 <div class="steps">
                     <strong class="steps-eyebrow">DAILY USE</strong>
                     <ol>
-                        <li>Open VS Code &rarr; <strong>File &rarr; Open Folder</strong> &rarr; select your <code>~/Desktop/{{ workspace_dir }}</code> folder.</li>
+                        <li>Open VS Code &rarr; <strong>File &rarr; Open Folder</strong> &rarr; select your <code>~/{{ workspace_dir }}</code> folder.</li>
                         <li>Open terminal: <kbd>⌘</kbd>+<kbd>`</kbd> (macOS) or <kbd>Ctrl</kbd>+<kbd>`</kbd> (Windows).</li>
                         <li>Right-click the terminal tab &rarr; <em>"Move Terminal into Editor Area"</em>. Split with <kbd>⌘</kbd>+<kbd>\</kbd> &mdash; one panel for the conversation, one for diffs.</li>
                         <li>Type <code>{{ workspace_launcher_word }}</code> (or <code>claude</code>). The welcome menu fires &mdash; pick a project or describe what you want.</li>
@@ -674,7 +657,7 @@ Want me to draft a 1-page brief, or dig into one of these?
                     <strong class="steps-eyebrow">QUICK ACCESS</strong>
                     <ol>
                         <li>Open <strong>Terminal</strong> (macOS: <kbd>⌘</kbd>+<kbd>Space</kbd>, type <em>Terminal</em>) or <strong>PowerShell</strong> (Windows: <kbd>⊞</kbd>, type <em>PowerShell</em>).</li>
-                        <li>Go to your folder: <code>cd ~/Desktop/{{ workspace_dir }}</code></li>
+                        <li>Go to your folder: <code>cd ~/{{ workspace_dir }}</code></li>
                         <li>Type <code>claude</code> (or <code>{{ workspace_launcher_word }}</code>) and hit Enter.</li>
                         <li>Welcome menu fires &mdash; same as in VS Code.</li>
                     </ol>
@@ -702,7 +685,7 @@ What would you like to do?
                     <ol>
                         <li>Install Claude Desktop from <a href="https://claude.ai/download" target="_blank" rel="noopener">claude.ai/download</a>.</li>
                         <li>Sign in with the same account you use for Claude Code.</li>
-                        <li>Open the <code>{{ workspace_dir }}</code> folder on your Desktop in Claude Code (<strong>File &rarr; Open Folder</strong>).</li>
+                        <li>Open the <code>{{ workspace_dir }}</code> folder in your home directory in Claude Code (<strong>File &rarr; Open Folder</strong>).</li>
                         <li>Everything in the workspace &mdash; plugins, skills, data packages, memory &mdash; is available there automatically.</li>
                     </ol>
                 </div>
@@ -724,7 +707,7 @@ What would you like to do?
                 <div class="when-to-use"><strong>Best for:</strong> using curated skills, agents &amp; commands on claude.ai. Data packages and script-backed execution stay in Claude Code. <a href="/how-it-works#connect">Take {{ instance_brand_short }} to your tools &rarr;</a></div>
             </article>
         </div>
-        <p class="home-usage-foot">For the deepest integration, create every project under <code>~/Desktop/{{ workspace_dir }}/Projects/</code> &mdash; existing or new. The bundled plugin keeps each project in sync with the central catalog automatically, and the session-analysis loop is scoped to that root. Anything outside <code>{{ workspace_dir }}/</code> is invisible to the platform.</p>
+        <p class="home-usage-foot">For the deepest integration, create every project under <code>~/{{ workspace_dir }}/Projects/</code> &mdash; existing or new. The bundled plugin keeps each project in sync with the central catalog automatically, and the session-analysis loop is scoped to that root. Anything outside <code>{{ workspace_dir }}/</code> is invisible to the platform.</p>
     </section>
 
     {# Connectors `<details data-section="connectors">` block removed —

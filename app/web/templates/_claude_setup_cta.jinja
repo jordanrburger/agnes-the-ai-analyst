@@ -13,7 +13,7 @@
    Canonical button label across consumers: **Copy install script to
    clipboard**. Keep all consumers aligned; the action does the same
    thing everywhere (copies the setup script that pastes into Claude Code
-   in `~/Desktop/{workspace_dir}`). The script carries NO login token —
+   in `~/{workspace_dir}`). The script carries NO login token —
    it reads its credential from `~/.agnes/token`, written by an earlier
    step of the /home onboarding flow (see `launchClaudeWithToken` below).
 
@@ -238,7 +238,7 @@
             }),
         });
         if (resp.status === 401) {
-            window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname);
+            window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
             throw new Error('redirecting to login');
         }
         if (!resp.ok) {

@@ -1,9 +1,10 @@
 """Best-effort audit report-back from apps-runner to the control plane
 (audit-coverage wave 2, Task 3).
 
-apps-runner holds the Docker socket but no database access — it imports
-nothing from ``src.``/``app.`` (see the module docstring of
-``services/apps_runner/api.py``) — so it cannot write an ``audit_log`` row
+apps-runner holds the Docker socket but no database access — none of its
+request-serving modules import anything from ``src.``/``app.`` (see the module
+docstring of ``services/apps_runner/api.py``; the process entrypoint's shared
+logging setup is the one exception) — so it cannot write an ``audit_log`` row
 itself. ``report_event`` is its only path to one: a small POST to the
 control plane's ``POST /api/data-apps/runner-events``, authenticated with
 the SAME shared ``X-Runner-Token`` the control plane already presents TO

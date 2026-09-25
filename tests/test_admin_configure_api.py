@@ -817,7 +817,13 @@ class TestRegisterTable:
         data = resp.json()
         assert data["id"] == "orders"
         assert data["name"] == "orders"
-        assert data["status"] == "registered"
+        # TCRD-277 item 2: `seeded_app` configures no keboola connection at
+        # all (no `source_connections` row, no `data_source.keboola.*` yaml
+        # block) — this registration only got through
+        # `_validate_source_type_configured`'s bootstrap-permissive branch,
+        # so the honest status names the gap rather than claiming a bare
+        # "registered".
+        assert data["status"] == "registered_unverified"
 
     def test_register_table_appears_in_registry(self, seeded_app):
         c = seeded_app["client"]

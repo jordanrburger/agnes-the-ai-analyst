@@ -167,8 +167,12 @@ def run_llm_review(
           ``params``.
 
     Errors during the LLM call are recorded as ``review_error`` and
-    surface a retry button in the admin UI. Errors during persistence
-    propagate — those mean a bug in our DB layer and we want a stack.
+    surface a retry button in the admin UI — unless the row has already
+    reached a terminal status (deleted, overridden, …), in which case the
+    write is refused and the suppression is audited as
+    ``bg_verdict_skipped`` instead, like the verdict branches. Errors
+    during persistence propagate — those mean a bug in our DB layer and
+    we want a stack.
     """
     # Resolve repositories from the factory so the verdict is read from /
     # written to whichever backend the deployment runs on. ``conn_factory``
@@ -190,6 +194,55 @@ def run_llm_review(
         from src.repositories import audit_repo
 
         audit = audit_repo()
+
+    def _record_review_error(
+        submission_id: str,
+        *,
+        submitter_id: Optional[str],
+        params: Dict[str, Any],
+        llm_findings: Optional[Dict[str, Any]] = None,
+        reviewed_by_model: Optional[str] = None,
+    ) -> None:
+        """Persist a ``review_error`` verdict, honouring the CAS.
+
+        ``update_status`` refuses terminal rows (``deleted`` among them
+        since #2356), so an error landing after the admin deleted the
+        submission writes nothing. Logging ``review_error`` anyway put a
+        failure the operator can no longer act on into the activity
+        timeline of a row that is already a tombstone. Mirror what the
+        ``approved`` / ``blocked_llm`` branches below do on the same
+        no-op: record the suppression instead.
+        """
+        written = subs_repo.update_status(
+            submission_id,
+            status="review_error",
+            llm_findings=llm_findings,
+            reviewed_by_model=reviewed_by_model,
+        )
+        if written:
+            audit.log(
+                user_id=submitter_id,
+                action="store.submission.review_error",
+                resource=f"store_submission:{submission_id}",
+                params=params,
+                result="error",
+            )
+            return
+        audit.log(
+            user_id=submitter_id,
+            action="store.submission.bg_verdict_skipped",
+            resource=f"store_submission:{submission_id}",
+            params={
+                "attempted_verdict": "review_error",
+                "reason": "submission already at terminal status (CAS no-op)",
+                # What the review would have reported, kept under its own
+                # key so `reason` stays the suppression reason across all
+                # three bg_verdict_skipped branches.
+                "suppressed_error": params,
+            },
+            result="skipped",
+        )
+
     try:
         sub = subs_repo.get(submission_id)
         if sub is None:
@@ -214,13 +267,10 @@ def run_llm_review(
                 # Bundle was deleted between accept + review (e.g. submitter
                 # deleted their entity). Mark the submission so admins can
                 # see the trail without a phantom approval.
-                subs_repo.update_status(submission_id, status="review_error")
-                audit.log(
-                    user_id=submitter_id,
-                    action="store.submission.review_error",
-                    resource=f"store_submission:{submission_id}",
+                _record_review_error(
+                    submission_id,
+                    submitter_id=submitter_id,
                     params={"reason": "plugin_dir_missing"},
-                    result="error",
                 )
                 return LlmResult(error="plugin_dir_missing")
 
@@ -229,13 +279,10 @@ def run_llm_review(
                 model = model_loader()
             except Exception as e:  # config error
                 logger.exception("run_llm_review: failed to load LLM config")
-                subs_repo.update_status(submission_id, status="review_error")
-                audit.log(
-                    user_id=submitter_id,
-                    action="store.submission.review_error",
-                    resource=f"store_submission:{submission_id}",
+                _record_review_error(
+                    submission_id,
+                    submitter_id=submitter_id,
                     params={"reason": "llm_config_unavailable", "error": str(e)},
-                    result="error",
                 )
                 return LlmResult(error=f"config:{e}")
 
@@ -250,18 +297,12 @@ def run_llm_review(
             )
 
         if verdict.get("error"):
-            subs_repo.update_status(
+            _record_review_error(
                 submission_id,
-                status="review_error",
+                submitter_id=submitter_id,
+                params={"verdict": verdict},
                 llm_findings=verdict,
                 reviewed_by_model=model,
-            )
-            audit.log(
-                user_id=submitter_id,
-                action="store.submission.review_error",
-                resource=f"store_submission:{submission_id}",
-                params={"verdict": verdict},
-                result="error",
             )
             return LlmResult(verdict=verdict, reviewed_by_model=model, error=verdict["error"])
 
@@ -474,17 +515,46 @@ def default_api_key_loader() -> str:
     Returns ``""`` (a documented sentinel, not an error) when the instance
     is configured for Vertex — that mode has no static key at all; the
     review call-sites build a VertexExtractor when they see it.
+
+    The configured PROVIDER is asked first, before any key is read. This
+    used to run the other way round, so an instance on ``ai.provider:
+    vertex`` that also had an ANTHROPIC_API_KEY set — unused by every other
+    LLM path there — sent guardrail review to the direct Anthropic API, and
+    a review died on that workspace's spend cap while the rest of the
+    instance ran fine on Vertex. ``vertex_config_or_none`` is the single
+    owner of that precedence ("explicit config wins"; a static key decides
+    only when there is no ``ai:`` block at all), so deferring to it means
+    this path no longer re-decides and cannot disagree.
     """
+    from connectors.llm.factory import (
+        assert_vertex_configured,
+        configured_provider,
+        vertex_config_or_none,
+    )
+
+    # Ask what was SELECTED before asking what is usable. `vertex_config_or_none`
+    # returns None both for "another provider" and for "vertex, but its settings
+    # are incomplete" — it never raises — so keying only on it let a broken
+    # Vertex instance with a stale ANTHROPIC_API_KEY fall through to the direct
+    # Anthropic API, which is the very substitution this loader exists to stop
+    # (Devin Review on #2434).
+    if configured_provider() == "vertex":
+        # Raises ValueError naming the missing setting, exactly as
+        # `create_vertex_extractor` does for the same configuration — a
+        # selected-but-broken Vertex setup must fail loudly, never quietly
+        # become a different provider.
+        assert_vertex_configured()
+        return ""
+
+    if vertex_config_or_none():
+        return ""
+
     key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not key:
         # Fall back to LLM_API_KEY for parity with the factory's
         # backward-compat resolution path.
         key = os.environ.get("LLM_API_KEY", "").strip()
     if not key:
-        from connectors.llm.factory import vertex_config_or_none
-
-        if vertex_config_or_none():
-            return ""
         raise RuntimeError(
             "Guardrail LLM review requires ANTHROPIC_API_KEY (or LLM_API_KEY) "
             "in the environment — or ai.provider: vertex in instance.yaml. "

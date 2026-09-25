@@ -24,9 +24,6 @@ from unittest.mock import AsyncMock, MagicMock
 import duckdb
 import pytest
 
-from src.db import _ensure_schema
-from tests.chat_fakes import FakeHandle, _wait_until
-
 import app.chat.routing as routing_mod
 from app.chat import inbound
 from app.chat.config import ChatConfig
@@ -36,6 +33,8 @@ from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination, reset_coordination_for_tests
+from src.db import _ensure_schema
+from tests.chat_fakes import FakeHandle, _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -240,6 +239,20 @@ class TestInboundPrimitives:
     def test_read_new_unknown_chat_id_returns_empty(self):
         assert inbound.read_new("chat-never-published", after_seq=0) == []
 
+    def test_publish_inbound_includes_message_id_only_when_given(self):
+        """#2365 review: message_id rides the same envelope turn_id already
+        does — included when the caller has one, omitted (not null) when it
+        doesn't, so an entry from an older replica round-trips unchanged."""
+
+        async def _run():
+            await inbound.publish_inbound("chat-msgid", "with-id", turn_id="t1", message_id="msg-1")
+            await inbound.publish_inbound("chat-msgid", "without-id")
+            entries = inbound.read_new("chat-msgid", after_seq=0)
+            assert entries[0]["message_id"] == "msg-1"
+            assert "message_id" not in entries[1]
+
+        asyncio.run(_run())
+
     def test_publish_inbound_raises_inbound_publish_failed_on_coordination_unavailable(self, monkeypatch):
         class _Broken:
             def incr(self, *a, **k):
@@ -343,6 +356,127 @@ class TestCrossGatewayRouting:
 
         asyncio.run(_run())
 
+    def test_forwarded_turn_id_links_user_row_to_delivered_turn(self, two_gateways, monkeypatch):
+        """The bug this closes: the thin-producer forward path used to
+        persist the user row with NO turn_id at all, while
+        ``_deliver_local_user_message`` minted a fresh one for the live
+        turn — an exported forwarded conversation could never pair the
+        question with its answer. The producer must mint the id BEFORE
+        persisting the user row (mirroring ``send_user_message``) and it
+        must survive the trip through the chat-in stream to become the
+        turn's actual id, so the user row and the assistant row that
+        follows share one turn_id."""
+        mgr_a, mgr_b = two_gateways
+        repo = mgr_a._repo  # two_gateways shares one repo/connection across both managers
+
+        captured_turn_ids: list[str | None] = []
+        orig_append = repo.append_message
+
+        def _spy_append(*, role, **kwargs):
+            if role == "user":
+                captured_turn_ids.append(kwargs.get("turn_id"))
+            return orig_append(role=role, **kwargs)
+
+        monkeypatch.setattr(repo, "append_message", _spy_append)
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, handle_a = await _spawn_owned_session(mgr_a)
+
+            _as_gateway(monkeypatch, "gw-b")
+            await mgr_b.send_user_message(chat_id, "hi-from-b")
+
+            await _wait_until(lambda: len(_stdin_texts(handle_a)) >= 1)
+
+            assert len(captured_turn_ids) == 1
+            persisted_turn_id = captured_turn_ids[0]
+            assert persisted_turn_id  # minted before persist, not None/empty
+            assert mgr_a._live[chat_id].turn_id == persisted_turn_id
+
+            _as_gateway(monkeypatch, "gw-a")
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
+    def test_forwarded_message_id_links_to_delivered_turn(self, two_gateways, monkeypatch):
+        """#2365 review finding: ``produce_inbound_user_message`` discarded
+        the row ``repo.append_message`` returned, so the published chat-in
+        entry carried the turn id (an earlier fix) but never the MESSAGE id
+        -- a memory written during a forwarded turn could record
+        ``source_turn_id`` but not ``source_message_id``. The persisted
+        user row's id must survive the trip through the chat-in stream and
+        land on the delivered turn record, exactly as the direct-owner
+        path's ``message_id`` already does."""
+        mgr_a, mgr_b = two_gateways
+        repo = mgr_a._repo  # two_gateways shares one repo/connection across both managers
+
+        captured_user_msg_ids: list[str] = []
+        orig_append = repo.append_message
+
+        def _spy_append(*, role, **kwargs):
+            result = orig_append(role=role, **kwargs)
+            if role == "user":
+                captured_user_msg_ids.append(result.id)
+            return result
+
+        monkeypatch.setattr(repo, "append_message", _spy_append)
+
+        async def _run():
+            from app.chat.turn_context import read_turn
+
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, handle_a = await _spawn_owned_session(mgr_a)
+
+            _as_gateway(monkeypatch, "gw-b")
+            await mgr_b.send_user_message(chat_id, "hi-from-b")
+
+            await _wait_until(lambda: len(_stdin_texts(handle_a)) >= 1)
+
+            assert len(captured_user_msg_ids) == 1
+            persisted_msg_id = captured_user_msg_ids[0]
+            assert persisted_msg_id
+
+            record = read_turn(chat_id)
+            assert record is not None
+            assert record.message_id == persisted_msg_id
+
+            _as_gateway(monkeypatch, "gw-a")
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
+    def test_legacy_inbound_entry_with_no_turn_id_still_delivers(self, two_gateways, monkeypatch):
+        """An entry published by an older replica before turn_id/message_id
+        existed carries neither key — the consumer must still deliver it and
+        mint a fresh turn id locally, exactly as before either fix, never
+        raise. The delivered turn record's message_id stays None rather
+        than crashing on the missing key."""
+        mgr_a, _mgr_b = two_gateways
+
+        async def _run():
+            from app.chat.turn_context import read_turn
+
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, handle_a = await _spawn_owned_session(mgr_a)
+
+            coordination().stream_append(
+                inbound.stream_key(chat_id),
+                {"seq": 1, "type": "user_message", "text": "legacy"},
+                maxlen=inbound.STREAM_MAXLEN,
+            )
+
+            await _wait_until(lambda: len(_stdin_texts(handle_a)) >= 1)
+            assert _stdin_texts(handle_a) == ["legacy"]
+            assert mgr_a._live[chat_id].turn_id  # minted locally, non-empty
+            record = read_turn(chat_id)
+            assert record is not None
+            assert record.message_id is None
+
+            _as_gateway(monkeypatch, "gw-a")
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
     def test_ordering_preserved_across_multiple_forwarded_messages(self, two_gateways, monkeypatch):
         mgr_a, mgr_b = two_gateways
 
@@ -410,6 +544,26 @@ class TestCrossGatewayRouting:
             assert _stdin_texts(handle) == ["solo message"]
             assert inbound.read_new(chat_id, after_seq=0) == []
 
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
+    def test_a_forwarded_send_records_the_accepted_id_and_returns_the_row(self, two_gateways, monkeypatch):
+        """Devin Review on #2701: the same-process dedup fallback the claim
+        fails open to must be recorded after a successful forward exactly as
+        after a local persist, and the persisted row id comes back."""
+        mgr_a, mgr_b = two_gateways
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, _handle_a = await _spawn_owned_session(mgr_a)
+
+            _as_gateway(monkeypatch, "gw-b")
+            message_id = await mgr_b.send_user_message(chat_id, "forwarded hello", client_msg_id="submit-fw-1")
+            assert message_id, "the forwarded path returns the persisted row id"
+            assert (chat_id, "submit-fw-1") in mgr_b._accepted_msg_ids
+
+            _as_gateway(monkeypatch, "gw-a")
             await mgr_a.kill(chat_id, reason="test_done")
 
         asyncio.run(_run())
@@ -586,6 +740,169 @@ class TestCrossGatewayRouting:
             _as_gateway(monkeypatch, "gw-a")
             await _wait_until(lambda: _stdin_texts(handle_a) == ["hi", "again"])
             assert sum(isinstance(e.sink, SlackSinkBridge) for e in live.sinks) == 1
+
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
+    def test_a_failed_forwarded_delivery_replays_the_stall_to_the_rebuilt_bridge(self, two_gateways, monkeypatch):
+        """review on #2460 (round 2): `_ensure_slack_sink` withholds a
+        pending `confirmation_required` replay from a bridge it just built,
+        betting that the forwarded message about to be delivered will
+        resolve the stall. If that delivery instead FAILS (a broken runner
+        pipe), the stall is still real, and the freshly-seated bridge —
+        which was never told at all, since the replay was withheld — must
+        hear about it here rather than stay permanently silent."""
+        from services.slack_bot.sink import SlackSinkBridge
+
+        mgr_a, mgr_b = two_gateways
+
+        class FailingStdinHandle(FakeHandle):
+            @property
+            def stdin(self):
+                class S:
+                    def write(self, b: bytes) -> None:
+                        pass
+
+                    async def drain(self) -> None:
+                        raise ConnectionError("pipe broke")
+
+                return S()
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, _handle_a = await _spawn_owned_session(mgr_a)
+            live_a = mgr_a._live[chat_id]
+            # The MagicMock primary sink from _spawn_owned_session auto-vends
+            # a truthy `supports_approvals` on any attribute access — pin it
+            # explicitly so `_approval_attended` reads this session as
+            # correctly unattended, matching a real Slack-only session.
+            live_a.sinks[0].sink.supports_approvals = False
+            live_a.pending_confirmation = {
+                "type": "confirmation_required",
+                "reason": "tool_call_budget",
+                "budget": 50,
+                "attended": False,
+            }
+            live_a.handle = FailingStdinHandle()
+
+            posted: list[str] = []
+
+            async def fake_send(ch, ts, text):
+                posted.append(text)
+
+            import services.slack_bot.sink as sink_mod
+
+            monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+            _as_gateway(monkeypatch, "gw-b")
+            await mgr_b.send_user_message(chat_id, "continue", slack_origin={"channel": "D9", "thread_ts": "1.2"})
+
+            _as_gateway(monkeypatch, "gw-a")
+            await _wait_until(lambda: bool(posted))
+
+            assert posted, "the freshly built bridge never heard about the still-pending stall"
+            assert any(isinstance(e.sink, SlackSinkBridge) for e in live_a.sinks)
+            assert live_a.pending_confirmation is not None, "delivery failed — the stall is still real"
+
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
+    def test_a_slow_failed_delivery_nudge_does_not_block_other_runner_input(self, two_gateways, monkeypatch):
+        """review on #2460 (round 4): round 3 made the failed-delivery
+        handler hold `live._stdin_lock` across its Slack `send_json` call to
+        close a stale-nudge race — but that lock also serializes every OTHER
+        write to this session's runner (a legitimate "continue" or "cancel"
+        arriving on any path), so a slow Slack round trip blocked them for
+        up to its full HTTP timeout. A real availability regression to
+        prevent one rare, low-harm stale reminder. The read of
+        `pending_confirmation` still happens under the lock (so it can never
+        observe a torn state), but the network call itself must NOT — this
+        proves a concurrent direct delivery is free to proceed the moment
+        the (synchronous) read finishes, without waiting on Slack at all."""
+        mgr_a, mgr_b = two_gateways
+
+        class FlakyStdinHandle(FakeHandle):
+            """Fails its FIRST drain (the forwarded message), succeeds every
+            one after (a direct message landing once the pipe recovers)."""
+
+            def __init__(self) -> None:
+                super().__init__()
+                self._drain_calls = 0
+
+            @property
+            def stdin(self):
+                outer = self
+
+                class S:
+                    def write(self, b: bytes) -> None:
+                        outer._stdin_buf.append(b)
+
+                    async def drain(self) -> None:
+                        outer._drain_calls += 1
+                        if outer._drain_calls == 1:
+                            raise ConnectionError("pipe broke")
+
+                return S()
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, _handle_a = await _spawn_owned_session(mgr_a)
+            live_a = mgr_a._live[chat_id]
+            live_a.sinks[0].sink.supports_approvals = False
+            live_a.pending_confirmation = {
+                "type": "confirmation_required",
+                "reason": "tool_call_budget",
+                "budget": 50,
+                "attended": False,
+            }
+            live_a.handle = FlakyStdinHandle()
+
+            entered_send = asyncio.Event()
+            release_send = asyncio.Event()
+            posted: list[dict] = []
+
+            class GatedBridge:
+                _channel = "D9"
+
+                def __init__(self, **kw):
+                    pass
+
+                async def send_json(self, data):
+                    entered_send.set()
+                    await release_send.wait()
+                    posted.append(data)
+
+            import services.slack_bot.sink as sink_mod
+
+            original = sink_mod.SlackSinkBridge
+            sink_mod.SlackSinkBridge = GatedBridge
+            try:
+                _as_gateway(monkeypatch, "gw-b")
+                await mgr_b.send_user_message(chat_id, "continue", slack_origin={"channel": "D9", "thread_ts": "1.2"})
+
+                _as_gateway(monkeypatch, "gw-a")
+                await _wait_until(lambda: entered_send.is_set())
+                # The forwarded message's failure handler is now blocked
+                # INSIDE send_json (the Slack HTTP call) — but it already
+                # released live._stdin_lock before starting it.
+
+                b_task = asyncio.create_task(mgr_a._deliver_local_user_message(live_a, "hi"))
+                await asyncio.wait_for(b_task, timeout=1.0)
+                assert live_a.pending_confirmation is None, "B ran and resolved the stall without waiting on Slack"
+
+                release_send.set()
+                await _wait_until(lambda: bool(posted))
+            finally:
+                sink_mod.SlackSinkBridge = original
+
+            # A's notification still completes once its (slow) Slack call is
+            # released — it was already in flight with the frame it read
+            # before B ran, so it posts the accepted redundant reminder
+            # rather than the field's now-current (cleared) value.
+            assert posted, "A's queued notification completes once released"
+            assert posted[0]["type"] == "confirmation_required"
 
             await mgr_a.kill(chat_id, reason="test_done")
 

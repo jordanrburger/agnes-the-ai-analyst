@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json as json_lib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Optional
 
 import httpx
 import pyarrow.parquet as pq
 import typer
 
-from cli.query_hints import row_scope_note_from_header
+from cli.query_hints import row_scope_note_from_header, scan_truncated_error
 from cli.snapshot_meta import (
     SnapshotMeta,
     delete_snapshot,
@@ -27,6 +26,13 @@ from src.duckdb_conn import _open_duckdb
 from src.sql_ident import quote_ident
 
 snapshot_app = typer.Typer(help="Manage local snapshots")
+
+# Default TTL applied to a snapshot fetched from a policied table when the
+# caller passes no `--ttl` at all -- a policied snapshot with no expiry
+# reproduces the "downloaded forever, never re-checked" risk `agnes pull`'s
+# own policy_fingerprint invalidation already solves for the normal pull
+# path. `--ttl none` opts out explicitly.
+_DEFAULT_POLICIED_TTL = "4h"
 
 
 def _local_dir() -> Path:
@@ -61,7 +67,7 @@ def list_cmd(
         typer.echo("(no snapshots)")
         return
     typer.echo(f"{'NAME':30s}  {'ROWS':>10s}  {'SIZE':>10s}  {'AGE':>10s}  {'EXPIRES':>20s}  {'TABLE':30s}  WHERE")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for s in sorted(snaps, key=lambda x: x.name):
         try:
             age = now - datetime.fromisoformat(s.fetched_at.replace("Z", "+00:00"))
@@ -76,7 +82,7 @@ def list_cmd(
         )
 
 
-def _format_expires(expires_at: Optional[str], now: datetime) -> str:
+def _format_expires(expires_at: str | None, now: datetime) -> str:
     """Render `expires_at` for `snapshot list`.
 
     None → "-" (no TTL). A past instant → "expired". A future instant → the
@@ -89,7 +95,7 @@ def _format_expires(expires_at: Optional[str], now: datetime) -> str:
     except (ValueError, TypeError):
         return "?"
     if exp.tzinfo is None:
-        exp = exp.replace(tzinfo=timezone.utc)
+        exp = exp.replace(tzinfo=UTC)
     remaining = exp - now
     if remaining.total_seconds() <= 0:
         return "expired"
@@ -161,6 +167,16 @@ def refresh_cmd(
     except V2ClientError as e:
         typer.echo(f"Error: refresh failed: {e}", err=True)
         raise typer.Exit(5 if e.status_code >= 500 else 8 if e.status_code == 403 else 2)
+    # Devin review, PR #2618, round 7 analysis — the truncation check
+    # `agnes pull`'s auto-snapshot got in round 6 applies equally here:
+    # `/api/v2/scan` silently caps its response near
+    # `api.scan.max_result_bytes`, and refreshing a snapshot with a
+    # truncated result would replace a valid prior parquet with a
+    # provably incomplete one under the SAME name, no different from
+    # auto-snapshot's own risk.
+    if resp_headers.get("X-Agnes-Scan-Truncated"):
+        typer.echo(f"Error: {scan_truncated_error(name)}", err=True)
+        raise typer.Exit(2)
     # Table access policies §3.4/§10.3 (plan Task 18): re-fetching MUST
     # re-stamp the fingerprint too, not just the rows -- otherwise a
     # refresh of a snapshot whose policy changed would fetch CURRENT
@@ -188,7 +204,7 @@ def refresh_cmd(
         old_bytes = meta.bytes_local
         new_rows = int(table.num_rows)
         new_bytes = parquet_path.stat().st_size
-        now_dt = datetime.now(timezone.utc)
+        now_dt = datetime.now(UTC)
         now = now_dt.isoformat()
         # --ttl re-anchors the expiry to now; otherwise keep the stored one.
         expires_at = (now_dt + _parse_duration(ttl)).isoformat() if ttl is not None else meta.expires_at
@@ -238,7 +254,7 @@ def prune_cmd(
     # would mix TTL-expiry with age/size predicates, so treat it exclusively.
     if expired:
         if dry_run:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             matched = False
             for s in list_snapshots(snap_dir):
                 if not s.expires_at:
@@ -248,7 +264,7 @@ def prune_cmd(
                 except (ValueError, TypeError):
                     continue
                 if exp.tzinfo is None:
-                    exp = exp.replace(tzinfo=timezone.utc)
+                    exp = exp.replace(tzinfo=UTC)
                 if exp <= now:
                     matched = True
                     typer.echo(f"would drop: {s.name}  (expired {s.expires_at})")
@@ -269,7 +285,7 @@ def prune_cmd(
         ok = True
         if older_than:
             try:
-                age = datetime.now(timezone.utc) - datetime.fromisoformat(s.fetched_at.replace("Z", "+00:00"))
+                age = datetime.now(UTC) - datetime.fromisoformat(s.fetched_at.replace("Z", "+00:00"))
                 if age < _parse_duration(older_than):
                     ok = False
             except (ValueError, TypeError):
@@ -362,7 +378,10 @@ def create_cmd(
         help=(
             "Time-to-live, e.g. 7d / 24h / 90m. After it elapses the snapshot "
             "is removed by the lazy sweep on the next `agnes pull` (or "
-            "`agnes snapshot prune --expired`). Omit for no expiry."
+            "`agnes snapshot prune --expired`). Omitting it defaults to "
+            f"{_DEFAULT_POLICIED_TTL} when the source table carries an access "
+            "policy (no default, no expiry, otherwise). Pass `--ttl none` to "
+            "opt out of any expiry, policied or not."
         ),
     ),
 ):
@@ -388,10 +407,10 @@ def create_cmd(
 
 def _fetch_shape_warnings(
     *,
-    select: Optional[str],
-    where: Optional[str],
-    limit: Optional[int],
-    from_query: Optional[str],
+    select: str | None,
+    where: str | None,
+    limit: int | None,
+    from_query: str | None,
 ) -> list[str]:
     """Advisory warnings for a wasteful remote fetch shape (spec Phase 1a/1b:
     `docs/superpowers/specs/2026-07-25-analysis-output-verification-design.md`).
@@ -434,16 +453,16 @@ def _fetch_shape_warnings(
 def _create_snapshot(
     *,
     table_id: str,
-    select: Optional[str] = None,
-    where: Optional[str] = None,
-    limit: Optional[int] = None,
-    order_by: Optional[str] = None,
-    as_name: Optional[str] = None,
+    select: str | None = None,
+    where: str | None = None,
+    limit: int | None = None,
+    order_by: str | None = None,
+    as_name: str | None = None,
     estimate: bool = False,
     no_estimate: bool = False,
     force: bool = False,
-    from_query: Optional[str] = None,
-    ttl: Optional[str] = None,
+    from_query: str | None = None,
+    ttl: str | None = None,
     quiet: bool = False,
 ) -> None:
     """Create-snapshot implementation (plain function, no Typer types).
@@ -463,7 +482,9 @@ def _create_snapshot(
         raise typer.Exit(2)
 
     # Validate --ttl up-front (before any network call) so a typo fails fast.
-    if ttl is not None:
+    # `--ttl none` is the explicit opt-out sentinel (case-insensitive, extra
+    # whitespace tolerated) -- it never goes through _parse_duration.
+    if ttl is not None and ttl.strip().lower() != "none":
         try:
             _parse_duration(ttl)
         except ValueError:
@@ -580,6 +601,13 @@ def _create_snapshot(
     except V2ClientError as e:
         typer.echo(f"Error: fetch failed: {e}", err=True)
         raise typer.Exit(_exit_code_for(e))
+    # Devin review, PR #2618, round 7 analysis — same reasoning as
+    # `refresh_cmd` above: a truncated result must never be stored as if
+    # it were the whole table, whether that's an automatic auto-snapshot
+    # fetch or a manually-requested one.
+    if resp_headers.get("X-Agnes-Scan-Truncated"):
+        typer.echo(f"Error: {scan_truncated_error(name)}", err=True)
+        raise typer.Exit(2)
     # Table access policies §3.4/§10.3 (plan Task 18): persisted below on
     # `SnapshotMeta.policy_fingerprint` -- None when the source table
     # carries no policy, or the fetch ran as the admin bypass (`/api/v2/
@@ -624,9 +652,26 @@ def _create_snapshot(
 
         # Compute hash + write meta
         result_hash = hashlib.md5(parquet_path.read_bytes()[:1_000_000]).hexdigest()
-        now_dt = datetime.now(timezone.utc)
+        now_dt = datetime.now(UTC)
         now = now_dt.isoformat()
-        expires_at = (now_dt + _parse_duration(ttl)).isoformat() if ttl else None
+        # Default a policied fetch to a bounded TTL (#407 follow-up): a
+        # snapshot of a table under an access policy reproduces `agnes
+        # pull`'s own "downloaded forever, never re-checked" risk unless it
+        # expires and gets re-fetched (re-running the policy) periodically.
+        # `--ttl none` is the explicit opt-out; any other explicit --ttl (or
+        # no policy at all) passes through unchanged.
+        if ttl is not None and ttl.strip().lower() == "none":
+            effective_ttl = None
+        elif ttl is None and policy_fingerprint_header:
+            effective_ttl = _DEFAULT_POLICIED_TTL
+            typer.echo(
+                f"Note: policied table, no --ttl given — defaulting to {_DEFAULT_POLICIED_TTL} "
+                "(pass --ttl none to keep this snapshot indefinitely).",
+                err=True,
+            )
+        else:
+            effective_ttl = ttl
+        expires_at = (now_dt + _parse_duration(effective_ttl)).isoformat() if effective_ttl else None
         meta = SnapshotMeta(
             name=name,
             table_id=table_id,
@@ -651,7 +696,7 @@ def _create_snapshot(
         )
         write_meta(snap_dir, meta)
 
-    if ttl:
+    if expires_at:
         typer.echo(f"Fetched {table.num_rows:,} rows -> {name} (expires {expires_at})", err=quiet)
     else:
         typer.echo(f"Fetched {table.num_rows:,} rows -> {name}", err=quiet)

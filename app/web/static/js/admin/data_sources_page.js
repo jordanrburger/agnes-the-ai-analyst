@@ -14,8 +14,11 @@ const API_REGISTER_TABLE = "/api/admin/register-table";
 // Server-rendered by the shared icon macro, read once and interpolated into
 // the JS-built cards. Trusted markup by construction — it never touches user
 // input — and it keeps this page from growing a private copy of two glyphs.
-const ICO_CHEVRON = document.getElementById("ds-ico-chevron").innerHTML;
-const ICO_CARET = document.getElementById("ds-ico-caret").innerHTML;
+// The package builder loads this script for the wizard it shares with this
+// page (#2516) but has no connections list of its own, so these two
+// <template> tags don't exist there — guarded rather than assumed present.
+const ICO_CHEVRON = document.getElementById("ds-ico-chevron")?.innerHTML || "";
+const ICO_CARET = document.getElementById("ds-ico-caret")?.innerHTML || "";
 
 function showToast(msg, ok) {
   const el = document.getElementById("ds-toast");
@@ -114,14 +117,55 @@ const CONNECTOR = {
    monitoring page to send an admin to — "no new pages" is the point — so
    the strip stays a verdict, and the itemized detail lives one click below
    in the error-badge drawer (`_sharepointFactsHtml`). */
-/* Header (source-card redesign §2.1): five absolute numbers, replacing the
-   old four-cell pipeline strip. `Indexed`/`Shared with` are known at server-
-   render time (`fs.extract`/`fs.identity`); `Not indexed`/`Spent` start as
-   an honest "—" and are filled in by the live status poll
-   (`_extRenderHeadTiles`, data_sources_extraction_observability.js) the
-   first time it lands, same "loading placeholder → filled by a separate
-   request" pattern `Facts` (`ds-sp-graph-<id>`, `_fetchSharepointGraphCounts`)
-   already used. The live line (`Running · N of ≈ M files · rate · ETA`)
+/* The head's `Last run` tile, as `{text, tone, title}` (issue #2595).
+
+   ONE function for two callers that must never disagree: the synchronous
+   first paint reads the server-rendered `file_source.last_crawl`
+   (app/web/router.py::`_sharepoint_pipeline_cell`), and the live poll re-runs
+   it against `…/extraction/status`'s own newest run (`_extRenderHeadTiles`,
+   data_sources_extraction_observability.js). Both hand in the same
+   `{status, started_at, finished_at, checkpoint_at}` shape.
+
+   The moment shown is `finished_at || checkpoint_at || started_at` — a run
+   that ended reports when it ended, a live one reports when its numbers were
+   last true, and one that has written neither reports when it began. Never
+   `Date.now()`: this cell answers "when was this source last touched", and
+   filling it from the reader's own clock is how "6 min ago" becomes a lie
+   about a crawl that died in the night.
+
+   `null` is "never run" and says exactly that, warn-toned — the same tone
+   and the same claim the Keboola card's own `Never synced` cell makes. */
+function _spLastRunTile(lastCrawl) {
+  if (!lastCrawl) {
+    return { text: "never", tone: "is-warn", title: "No extraction run has been recorded for this connection yet." };
+  }
+  if (lastCrawl.status === "running") {
+    return { text: "running now", tone: "", title: lastCrawl.started_at ? `Started ${new Date(lastCrawl.started_at).toLocaleString()}` : "" };
+  }
+  const at = lastCrawl.finished_at || lastCrawl.checkpoint_at || lastCrawl.started_at;
+  const when = at ? new Date(at) : null;
+  if (!when || isNaN(when.getTime())) {
+    return { text: "unknown", tone: "", title: "" };
+  }
+  const age = _relAge(Math.max(0, Math.round((Date.now() - when.getTime()) / 60000)));
+  const title = when.toLocaleString();
+  if (lastCrawl.status === "failed") return { text: age, tone: "is-err", title: `Failed ${title}` };
+  // `stalled` is the POLL's derived liveness verdict (`_derived_outcome`
+  // server-side), not a stored status — a run still marked `running` whose
+  // checkpoint has gone quiet. Neither "running now" (it is not moving) nor
+  // "✓" (nothing finished): the honest cell is when it last moved.
+  if (lastCrawl.status === "stalled") return { text: age, tone: "is-warn", title: `No checkpoint since ${title}` };
+  return { text: `\u2713 ${age}`, tone: "is-ok", title };
+}
+
+/* Header (source-card redesign §2.1): six absolute facts, replacing the old
+   four-cell pipeline strip. `Indexed`/`Last run`/`Shared with` are known at
+   server-render time (`fs.extract`/`fs.last_crawl`/`fs.identity`); `Not
+   indexed`/`Spent` start as an honest "—" and are filled in by the live
+   status poll (`_extRenderHeadTiles`, data_sources_extraction_
+   observability.js) the first time it lands, same "loading placeholder →
+   filled by a separate request" pattern `Facts` (`ds-sp-graph-<id>`,
+   `_fetchSharepointGraphCounts`) already used. The live line (`Running · N of ≈ M files · rate · ETA`)
    lives in its own slot below the tiles, hidden until a run exists. */
 function _spHeadHtml(row) {
   const fs = (SOURCE_PIPELINES[row.id] || {}).file_source;
@@ -150,10 +194,22 @@ function _spHeadHtml(row) {
     }
   }
 
+  const lastRun = _spLastRunTile(fs.last_crawl);
+
   const tiles = [
     `<div class="ds-pipe__cell">
        <span class="ds-pipe__k">Indexed</span>
        <span class="ds-pipe__v" id="sp-tile-indexed-${row.id}">${_esc(String(extract.indexed || 0))}</span>
+     </div>`,
+    // Issue #2595 — the card's parity with every other source card's own
+    // freshness cell ("Sync ✓ 6 min ago"). SERVER-RENDERED from
+    // `file_source.last_crawl`, so a connection with a finished crawl says
+    // so before any poll lands; `_extRenderHeadTiles` (data_sources_
+    // extraction_observability.js) refreshes it from the live run on every
+    // poll. `title` carries the absolute timestamp the relative age rounds.
+    `<div class="ds-pipe__cell">
+       <span class="ds-pipe__k">Last run</span>
+       <span class="ds-pipe__v ${lastRun.tone}" id="sp-tile-lastrun-${row.id}" title="${_esc(lastRun.title)}">${_esc(lastRun.text)}</span>
      </div>`,
     `<div class="ds-pipe__cell">
        <span class="ds-pipe__k">Not indexed</span>
@@ -443,13 +499,13 @@ function _nextStepHtml(row) {
 function _sourceHealth(row) {
   const p = SOURCE_PIPELINES[row.id];
   if (!p) return null;
-  // A SharePoint card's state chip needs the LIVE status poll (running /
-  // last_failed / crawl_job / provider_limit), not yet available at the
-  // synchronous first paint — `_spStateChip(fs, null)` degrades to the
-  // states computable without it (Certificate expired / Needs attention /
-  // Up to date / Never run); `_extStateChip` (data_sources_extraction_
-  // observability.js) re-renders `.ds-src__health` with the full ladder
-  // once each poll lands.
+  // A SharePoint card's state chip is sharpest with the LIVE status poll
+  // (stalled / provider_limit / crawl_job), not yet available at the
+  // synchronous first paint — `_spStateChip(fs, null)` then reads the
+  // server-rendered `file_source.last_crawl` instead, which already answers
+  // Failed / Running / Up to date / Never run without it (issue #2595);
+  // `_extStateChip` (data_sources_extraction_observability.js) re-renders
+  // `.ds-src__health` with the full ladder once each poll lands.
   if (row.source_type === "sharepoint") return _spStateChip(p.file_source, null);
   const s = p.sync || {}, t = p.tables || {}, f = p.feeds || {};
   if (s.errors) return { tone: "is-err", label: `${s.errors} failing sync${s.errors === 1 ? "" : "s"}` };
@@ -472,16 +528,39 @@ function _spStateChip(fs, status) {
     return { tone: "is-err", label: "Certificate expired" };
   }
   const st = status || {};
-  if (st.last_failed && !st.running) {
+  // The server already knows at render time whether this connection has ever
+  // run: `file_source.last_crawl` (app/web/router.py::
+  // `_sharepoint_pipeline_cell`) is its newest top-level `extraction_runs`
+  // row, with its liveness already derived (`_crawl_liveness_status`), so
+  // `seed.status` speaks the SAME vocabulary as `st.running.outcome` —
+  // `stalled` included, never a raw stored `running` for a dead worker.
+  // Consulted ONLY on the synchronous first paint (`status` is `null`
+  // until the first poll lands) — every rung below prefers the live poll,
+  // which is both newer and richer. Issue #2595: without this, a card whose
+  // poll had not landed yet claimed "Never run" about a connection the
+  // server could already prove had finished a crawl.
+  const seed = status ? null : fs.last_crawl || null;
+  // A row stored as `running` is not necessarily live: the server DERIVES an
+  // outcome for it (`_derived_outcome`, app/api/admin_extraction.py — the
+  // owning job failed, or the checkpoint has gone quiet), and that verdict
+  // arrives on `st.running.outcome` while the run is still filed under
+  // `running`. Read once here so every rung below branches on the same word.
+  // The ladder used to special-case only `stalled` and then treat ANY
+  // `st.running` as Running, so a run the server had already called `failed`
+  // drew a live blue chip — visibly contradicting the `Last run` tile, which
+  // reads the same derived outcome and goes red (#2623 review).
+  const liveOutcome = (st.running && st.running.outcome) || null;
+  const seedStatus = (seed && seed.status) || null;
+  if ((st.last_failed && !st.running) || liveOutcome === "failed" || seedStatus === "failed") {
     return { tone: "is-err", label: "Failed" };
   }
-  if (st.running && st.running.outcome === "stalled") {
+  if (liveOutcome === "stalled" || seedStatus === "stalled") {
     return { tone: "is-warn", label: "Stalled" };
   }
   if (st.provider_limit) {
     return { tone: "is-warn", label: "Paused — provider limit" };
   }
-  if (st.running) {
+  if (st.running || seedStatus === "running") {
     return { tone: "is-info is-live", label: "Running" };
   }
   if (st.crawl_job) {
@@ -495,7 +574,18 @@ function _spStateChip(fs, status) {
   if (needsAttention) {
     return { tone: "is-warn", label: "Needs attention" };
   }
-  if (st.last_completed && st.next_run_at) {
+  // A schedule is NOT a precondition for "this connection has run" (issue
+  // #2595). This rung used to read `st.last_completed && st.next_run_at`,
+  // and `next_run_at` is `null` whenever the instance-wide sweep
+  // (`extraction.schedule`, shipped EMPTY — see config/instance.yaml.example)
+  // is unconfigured or this connection's own cadence is `off`. On a stock
+  // instance the rung was therefore unreachable and EVERY SharePoint
+  // connection fell through to `Never run` below, however many crawls it had
+  // completed — reported on a connection with 292k files indexed. Whether
+  // anything will re-run it is a different question, and it is already
+  // answered where it belongs: the Crawl-schedule panel's own "Next run:
+  // not scheduled." line.
+  if (st.last_completed || seed) {
     return { tone: "is-ok", label: "Up to date" };
   }
   return { tone: "is-muted", label: "Never run" };
@@ -541,7 +631,15 @@ function _sharepointIdentityLine(config) {
   bits.push(tenantId ? `<code>${_esc(tenantId.slice(0, 8))}…</code>` : "(no tenant configured)");
   const scopes = Array.isArray(config.scopes) ? config.scopes : [];
   if (scopes.length) {
-    const sites = new Set(scopes.map((s) => String((s && s.display_path) || "").split(" / ")[0]));
+    // `display_path` has two producers with DIFFERENT separators: Graph
+    // search joins with " / " (connectors/sharepoint/graph_client.py), while
+    // a child scope is built as `parent/child` with a bare "/"
+    // (acl_sync.py). Splitting on " / " alone therefore left the bare-"/"
+    // paths whole, so every path counted as its own site and a connection
+    // with ONE site could read "388 scopes · 388 sites" on the card.
+    // Splitting on "/" and trimming handles both, and is exactly what the
+    // server's own `scope_rel_root` does with the same field.
+    const sites = new Set(scopes.map((s) => String((s && s.display_path) || "").split("/")[0].trim()).filter(Boolean));
     const siteLabel = sites.size === 1 ? [...sites][0] : `${sites.size} sites`;
     bits.push(`${scopes.length} scope${scopes.length === 1 ? "" : "s"} · ${_esc(siteLabel)}`);
   } else {
@@ -784,16 +882,160 @@ async function _spLoadScopesAndAccess(connId) {
   }
 }
 
+/* Per-connection view state for the scopes table: which parent folders are
+   expanded, and the current filter text. Kept out of the DOM so a re-render
+   (a filter keystroke, a group toggle) rebuilds from `_spScopesCache`
+   instead of hiding hundreds of rows that were built anyway. */
+const _spScopesView = {};
+
+function _spScopesViewState(connId) {
+  if (!_spScopesView[connId]) _spScopesView[connId] = { open: new Set(), q: "" };
+  return _spScopesView[connId];
+}
+
+/* The parent folder a scope hangs under — its path minus the last segment.
+   "Clients/Region One/Acme Corp" groups under "Clients/_Private
+   Equity"; "Clients/Region Two" under "Clients". */
+function _spScopeGroupKey(s) {
+  const parts = String((s && s.display_path) || "").split("/").filter(Boolean);
+  return parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+}
+
+function _spScopeLeafName(s) {
+  const parts = String((s && s.display_path) || "").split("/").filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : s.source_scope_id || "";
+}
+
+/* Columns whose value is the SAME on every scope say nothing per row — they
+   are a property of the connection wearing a table column. On a real
+   instance this is most of the table: 388 folders, and all 388 identical on
+   Since / Access / Anonymize, so 1 164 cells repeated one fact three times.
+   Report each such fact ONCE above the table and drop its column; a column
+   whose rows actually differ stays, so a mixed connection loses nothing. */
+function _spScopeUniformColumns(scopes) {
+  const cols = [
+    { key: "since", label: "Crawl filter", render: _spScopeMinModifiedBadge,
+      blank: "none — the whole folder" },
+    { key: "access", label: "Access", render: _spAccessBadge, blank: "unset" },
+    { key: "anonymize", label: "Anonymize", render: _spAnonymizeBadge, blank: "none" },
+  ];
+  const uniform = {};
+  if (scopes.length < 2) return uniform;
+  for (const col of cols) {
+    const rendered = new Set(scopes.map((s) => col.render(s)));
+    if (rendered.size === 1) {
+      const only = [...rendered][0];
+      // An em dash or an empty badge is "nothing set" — say that in words
+      // rather than hoisting a dash nobody can read as a fact.
+      // A dropped column must still SAY what it dropped: every row being
+      // "not anonymized" is a fact about the connection, and hiding both
+      // the column and the words leaves the reader unable to tell the
+      // feature is even off rather than missing.
+      const isBlank = !only || only === "&mdash;";
+      uniform[col.key] = { label: col.label, html: isBlank ? _esc(col.blank) : only, blank: isBlank };
+    }
+  }
+  return uniform;
+}
+
 function _spScopesTableHtml(connId, scopes) {
   if (!scopes.length) return `<div class="ds-empty">No confirmed scopes yet.</div>`;
-  const rows = scopes.map((s) => _spScopeTableRowHtml(connId, s)).join("");
+  const uniform = _spScopeUniformColumns(scopes);
+  const facts = Object.keys(uniform)
+    .map((k) => `<span class="sp-scopes__fact"><span class="sp-scopes__fact-k">${_esc(uniform[k].label)}</span> ${uniform[k].html}</span>`)
+    .join("");
+  const summary = facts
+    ? `<p class="sp-scopes__uniform">Same on all ${scopes.length} folders: ${facts}</p>`
+    : "";
+  // A handful of folders reads fine as one flat list; the filter and the
+  // grouping only start paying for themselves when the list stops fitting
+  // on screen.
+  const filter = scopes.length > 12
+    ? `<div class="sp-scopes__filterbar">
+         <input type="search" class="sp-scopes__filter" id="sp-scopes-filter-${_esc(connId)}"
+                placeholder="Filter folders…" aria-label="Filter folders"
+                value="${_esc(_spScopesViewState(connId).q)}"
+                oninput="spScopesFilterChanged('${_esc(connId)}')">
+       </div>`
+    : "";
+  return `${summary}${filter}<div id="sp-scopes-list-${_esc(connId)}">${_spScopesListHtml(connId, scopes, uniform)}</div>`;
+}
+
+/* The list itself — rebuilt on every filter keystroke and group toggle. */
+function _spScopesListHtml(connId, scopes, uniform) {
+  const st = _spScopesViewState(connId);
+  const q = st.q.trim().toLowerCase();
+  const matched = q
+    ? scopes.filter((s) => String(s.display_path || "").toLowerCase().includes(q))
+    : scopes;
+  if (!matched.length) {
+    return `<div class="ds-empty">No folder matches “${_esc(st.q)}”.</div>`;
+  }
+  // Flat for a short list, and flat while filtering — a search result is
+  // already the answer, and hiding it behind a group the reader then has to
+  // open would undo the search.
+  if (matched.length <= 12 || q) {
+    return _spScopesTableShellHtml(connId, matched, uniform, { showFullPath: true });
+  }
+  const groups = new Map();
+  for (const s of matched) {
+    const key = _spScopeGroupKey(s);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
+  const keys = [...groups.keys()].sort((a, b) => a.localeCompare(b));
+  return keys
+    .map((key) => {
+      const rows = groups.get(key);
+      const open = st.open.has(key);
+      const label = key || "(top level)";
+      return `
+      <div class="sp-scopes__group">
+        <button type="button" class="sp-scopes__group-head" aria-expanded="${open}"
+                onclick="spScopesToggleGroup('${_esc(connId)}', '${_esc(key)}')">
+          <span class="sp-scopes__group-caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
+          <span class="sp-scopes__group-name">${_esc(label)}</span>
+          <span class="sp-scopes__group-count">${rows.length}</span>
+        </button>
+        ${open ? _spScopesTableShellHtml(connId, rows, uniform, { showFullPath: false }) : ""}
+      </div>`;
+    })
+    .join("");
+}
+
+function _spScopesTableShellHtml(connId, scopes, uniform, opts) {
+  const heads = ["<th>Folder</th>"];
+  if (!uniform.since) heads.push("<th>Since</th>");
+  heads.push("<th>Collection</th>");
+  if (!uniform.access) heads.push("<th>Access</th>");
+  if (!uniform.anonymize) heads.push("<th>Anonymize</th>");
+  heads.push("<th></th>");
+  const rows = scopes.map((s) => _spScopeTableRowHtml(connId, s, uniform, opts)).join("");
   return `
   <table class="sp-scopes">
-    <thead>
-      <tr><th>Folder</th><th>Since</th><th>Collection</th><th>Access</th><th>Anonymize</th><th></th></tr>
-    </thead>
+    <thead><tr>${heads.join("")}</tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
+}
+
+function spScopesToggleGroup(connId, key) {
+  const st = _spScopesViewState(connId);
+  if (st.open.has(key)) st.open.delete(key);
+  else st.open.add(key);
+  _spScopesRerender(connId);
+}
+
+function spScopesFilterChanged(connId) {
+  const el = document.getElementById(`sp-scopes-filter-${connId}`);
+  _spScopesViewState(connId).q = el ? el.value : "";
+  _spScopesRerender(connId);
+}
+
+function _spScopesRerender(connId) {
+  const host = document.getElementById(`sp-scopes-list-${connId}`);
+  const scopes = _spScopesCache[connId] || [];
+  if (!host) return;
+  host.innerHTML = _spScopesListHtml(connId, scopes, _spScopeUniformColumns(scopes));
 }
 
 function _spAccessBadge(s) {
@@ -815,12 +1057,17 @@ function _spAnonymizeBadge(s) {
     : `<span class="ds-badge badge-warn">Requested</span>`;
 }
 
-function _spScopeTableRowHtml(connId, s) {
+function _spScopeTableRowHtml(connId, s, uniform, opts) {
   const id = s.source_scope_id || "";
   const rowKey = `${connId}::${id}`;
-  return `
-  <tr>
-    <td><button type="button" class="ds-sp-scope-row" onclick="openSpWizardForConnection('${_esc(connId)}', { highlightScopeId: '${_esc(id)}' })">${_esc(s.display_path || id)}</button></td>
+  uniform = uniform || {};
+  // Inside a group the parent folder is already the heading above the table,
+  // so repeating it on every row buries the one part that differs. Filtered
+  // and flat lists keep the full path — there is no heading to read it from.
+  const showFull = !opts || opts.showFullPath !== false;
+  const name = showFull ? (s.display_path || id) : _spScopeLeafName(s);
+  const nameTitle = showFull ? "" : ` title="${_esc(s.display_path || id)}"`;
+  const sinceCell = uniform.since ? "" : `
     <td>
       <span class="sp-scope-since-view" id="sp-scope-since-view-${_esc(rowKey)}">
         ${_spScopeMinModifiedBadge(s)}
@@ -837,10 +1084,14 @@ function _spScopeTableRowHtml(connId, s) {
         <button type="button" class="btn btn-sm btn-primary" onclick="saveSpScopeSince('${_esc(connId)}', '${_esc(id)}')">Save</button>
         <button type="button" class="btn btn-sm btn-secondary" onclick="toggleSpScopeSinceEdit('${_esc(connId)}', '${_esc(id)}')">Cancel</button>
       </span>
-    </td>
+    </td>`;
+  return `
+  <tr>
+    <td><button type="button" class="ds-sp-scope-row"${nameTitle} onclick="openSpWizardForConnection('${_esc(connId)}', { highlightScopeId: '${_esc(id)}' })">${_esc(name)}</button></td>
+    ${sinceCell}
     <td>${s.collection ? `<a href="/library/${_esc(s.collection.slug)}">${_esc(s.collection.name)}</a>` : `<span class="ds-badge badge-unset">no collection yet</span>`}</td>
-    <td>${_spAccessBadge(s)}</td>
-    <td>${_spAnonymizeBadge(s)}</td>
+    ${uniform.access ? "" : `<td>${_spAccessBadge(s)}</td>`}
+    ${uniform.anonymize ? "" : `<td>${_spAnonymizeBadge(s)}</td>`}
     <td><button type="button" class="btn btn-sm btn-secondary" onclick="openSpWizardForConnection('${_esc(connId)}', { highlightScopeId: '${_esc(id)}' })">Edit folder&hellip;</button></td>
   </tr>`;
 }
@@ -1274,12 +1525,12 @@ function _spSettingsPanelHtml(row) {
     <div class="ds-src__fact">
       <span class="ds-src__fact-k">Name</span>
       <span class="ds-src__fact-v">${_esc(row.name || "")}</span>
-      <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleSpRenameRow('${id}')">Rename</button></span>
+      <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Rename</button></span>
     </div>
-    <div class="ds-rotate-row" id="sp-rename-row-${id}">
-      <input type="text" id="sp-rename-input-${id}" value="${_esc(row.name || "")}">
-      <button type="button" class="btn btn-primary" onclick="saveSpRename('${id}')">Save</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleSpRenameRow('${id}')">Cancel</button>
+    <div class="ds-rotate-row" id="rename-row-${id}">
+      <input type="text" id="rename-input-${id}" value="${_esc(row.name || "")}">
+      <button type="button" class="btn btn-primary" onclick="saveRename('${id}')">Save</button>
+      <button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Cancel</button>
     </div>
     <div class="ds-src__fact">
       <span class="ds-src__fact-k">${isSecretAuth ? "Client secret" : "Credential"}</span>
@@ -1385,35 +1636,48 @@ function _spSettingsPanelHtml(row) {
   </details>`;
 }
 
-function toggleSpRenameRow(id) {
-  const rowEl = document.getElementById(`sp-rename-row-${id}`);
+/* Generic rename affordance — SharePoint's own inline rename row (§2.1),
+   generalized so ANY connection with a stored name can be renamed, not
+   just SharePoint's. A half-finished Keboola connection left at its
+   generated "Untitled project <epoch>" name used to be reachable only
+   through Delete; this is the same UI pattern reused rather than
+   duplicated per source type — one function set, one `rename-row-${id}` /
+   `rename-input-${id}` DOM id pair, wired from both the SharePoint
+   Settings panel and the generic card's own Name fact. */
+function toggleRenameRow(id) {
+  const rowEl = document.getElementById(`rename-row-${id}`);
   if (!rowEl) return;
   setSourceOpen(id, true);
   rowEl.classList.toggle("show");
   if (rowEl.classList.contains("show")) {
-    const input = document.getElementById(`sp-rename-input-${id}`);
+    const input = document.getElementById(`rename-input-${id}`);
     if (input) input.focus();
   }
 }
 
 /* Overflow menu's `Rename…` (§2.1) — opens the Settings panel (a native
-   `<details>`, collapsed by default) and its inline rename row together,
-   rather than duplicating the form. */
-function openSpSettingsRename(id) {
+   `<details>`, collapsed by default) when the row has one (SharePoint),
+   and its inline rename row together, rather than duplicating the form.
+   A generic (non-SharePoint) row has no Settings `<details>` to open, so
+   the querySelector below simply finds none and this falls through to
+   toggling the rename row alone. */
+function openSettingsRename(id) {
   setSourceOpen(id, true);
   const details = document.querySelector(`#ds-conn-${id} .ds-src__panel--settings`);
   if (details) details.open = true;
-  const rowEl = document.getElementById(`sp-rename-row-${id}`);
+  const rowEl = document.getElementById(`rename-row-${id}`);
   if (rowEl && !rowEl.classList.contains("show")) rowEl.classList.add("show");
-  const input = document.getElementById(`sp-rename-input-${id}`);
+  const input = document.getElementById(`rename-input-${id}`);
   if (input) input.focus();
 }
 
 /* `PUT /api/admin/source-connections/{id}` — a bare `{name}` body carries
    forward every other field (config, confirmed scopes, extraction schedule
-   state) unchanged, same contract `agnes admin connection rename` uses. */
-async function saveSpRename(id) {
-  const input = document.getElementById(`sp-rename-input-${id}`);
+   state) unchanged, same contract `agnes admin connection rename` uses.
+   Generic across source types: the endpoint itself never distinguished
+   SharePoint from any other connection. */
+async function saveRename(id) {
+  const input = document.getElementById(`rename-input-${id}`);
   if (!input) return;
   const name = input.value.trim();
   if (!name) {
@@ -1430,7 +1694,7 @@ async function saveSpRename(id) {
     const body = await r.json().catch(() => ({}));
     if (r.ok) {
       showToast("Connection renamed.", true);
-      const rowEl = document.getElementById(`sp-rename-row-${id}`);
+      const rowEl = document.getElementById(`rename-row-${id}`);
       if (rowEl) rowEl.classList.remove("show");
       await loadConnections();
     } else {
@@ -1782,6 +2046,16 @@ function _connectionCardHtml(row) {
     ? _sharepointFactsHtml(row)
     : `
     <div class="ds-src__fact">
+      <span class="ds-src__fact-k">Name</span>
+      <span class="ds-src__fact-v">${name}</span>
+      <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Rename</button></span>
+    </div>
+    <div class="ds-rotate-row" id="rename-row-${id}">
+      <input type="text" id="rename-input-${id}" value="${_esc(row.name || "")}">
+      <button type="button" class="btn btn-primary" onclick="saveRename('${id}')">Save</button>
+      <button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Cancel</button>
+    </div>
+    <div class="ds-src__fact">
       <span class="ds-src__fact-k" title="Where Agnes reads this project's storage token from.">Storage token</span>
       <span class="ds-src__fact-v">${_secretBadgeHtml(row)}</span>
       <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleRotate('${id}')">Rotate</button></span>
@@ -1840,6 +2114,11 @@ function _connectionCardHtml(row) {
 
 async function loadConnections() {
   const list = document.getElementById("ds-conn-list");
+  // The package builder loads this script for the wizard (#2516) but has no
+  // connections list to populate — every caller below awaits this, so
+  // returning early here (rather than only guarding the call site) is what
+  // keeps all of them from dereferencing a null `list`.
+  if (!list) return;
   try {
     // No `?source_type=` filter. This list is EVERY source — the page used to
     // ask for Keboola alone while its own Add drawer registered BigQuery
@@ -3370,12 +3649,32 @@ async function toggleBrowse(id) {
   }
 }
 
+/* One list for the native select and its branded twin — they must offer the
+   same three modes in the same order, or the paper theme's overlay button
+   would write a value the select never had. */
+const _DEFAULT_TABLE_MODE = "materialized";
+const _MODE_OPTIONS = [
+  { value: "materialized", label: "materialized" },
+  { value: "local", label: "local" },
+  { value: "remote", label: "live" },
+];
+
 /* Buckets render CLOSED. On a real project this list is dozens of buckets and
    hundreds of tables; open, it is a wall nobody can navigate, and the one
    thing an admin always knows is which bucket they want. The exception is a
    single-bucket project, where a closed accordion is a click that asks
-   nothing. */
-function _renderBucketPicker(connId, buckets) {
+   nothing.
+
+   `defaultMode` is the per-row query_mode a row starts on, and both call
+   sites take the same one today. Issue #2572 asked for the wizard's step 2
+   to start on `remote` (live) so a first connection copies nothing to the
+   server until asked; that is held back until Keboola `remote` works for a
+   row attributed to a NAMED connection, which is what the wizard registers.
+   It does not: `_create_remote_attach_table` hard-codes the single `kbc`
+   alias to the instance-wide `KEBOOLA_STORAGE_TOKEN` and the finish-time
+   sync selects `list_local()`, so such a row gets no view and no credential.
+   The argument is here so that fix has one line to change. */
+function _renderBucketPicker(connId, buckets, defaultMode = _DEFAULT_TABLE_MODE) {
   if (!buckets.length) {
     return `<div class="ds-empty">No buckets/tables visible to this token.</div>`;
   }
@@ -3415,12 +3714,9 @@ function _renderBucketPicker(connId, buckets) {
         <span class="ds-table-rows">${(t.rows ?? 0).toLocaleString()} rows</span>
         <span class="ds-table-mode-wrap" title="materialized = scheduled copy on the server (DuckDB extension); local = Storage API direct extract, supports incremental sync; live = every query goes to Keboola Storage, nothing syncs">
           <select id="${modeId}" class="ds-table-mode ds-dropdown-native" data-kb-mode aria-label="How ${_esc(t.name)} is served">
-            <option value="materialized" selected>materialized</option>
-            <option value="local">local</option>
-            <option value="remote">live</option>
+            ${_MODE_OPTIONS.map((o) => `<option value="${o.value}"${o.value === defaultMode ? " selected" : ""}>${o.label}</option>`).join("")}
           </select>
-          ${_dropdownMarkupHtml(`${modeId}-dd`, modeId, `How ${t.name} is served`,
-            [{ value: "materialized", label: "materialized" }, { value: "local", label: "local" }, { value: "remote", label: "live" }], "materialized")}
+          ${_dropdownMarkupHtml(`${modeId}-dd`, modeId, `How ${t.name} is served`, _MODE_OPTIONS, defaultMode)}
         </span>
         <span class="ds-table-status" id="ds-tstatus-${connId}-${bi}-${ti}"></span>
       </div>`;
@@ -3710,8 +4006,16 @@ async function registerSelected(connId, errElId) {
         }),
       });
       if (r.ok || r.status === 201) {
-        statusEl.textContent = "✓ registered";
-        statusEl.className = "ds-table-status ok";
+        // TCRD-277 item 2: the ticket's own defect is Keboola-shaped — a
+        // fresh instance registering a keboola table with no keboola
+        // connection configured answers `registered_unverified`, not
+        // `registered`. This picker is the surface an admin actually hits
+        // that scenario on, so it gets the distinct badge, not a silent
+        // fallthrough to the verified "✓ registered" style.
+        const rb = await r.json().catch(() => ({}));
+        const unverified = rb && rb.status === "registered_unverified";
+        statusEl.textContent = unverified ? "✓ registered (unverified)" : "✓ registered";
+        statusEl.className = "ds-table-status " + (unverified ? "warn" : "ok");
         cb.disabled = true;
         if (modeSel) modeSel.disabled = true;
         if (nameInput) nameInput.disabled = true;
@@ -3830,6 +4134,9 @@ function _setWizStep(step) {
   // and the CTA count only recomputes on a live step-3 render — so entering
   // the step is the moment the label must catch up.
   if (step === 3) _updateBundleCta();
+  // Step 3's refusal shares the sticky foot with step 2's — it must not
+  // still be on screen two steps later.
+  if (step !== 3) _setBundleError("");
   // Each step starts at its own top. The drawer's BODY is the scroll
   // container (its head, steps strip and actions row never scroll), so
   // this is the element to reset — the panel itself does not scroll.
@@ -3917,6 +4224,12 @@ function _updateSfAuthUI() {
    2026-08-26-derived-connection-model.md). */
 let _sfConnId = null;
 
+/* The `auth_type` the loaded row actually carries, or null when there is no
+   row yet (a new connection, where no credential is stored under either
+   mode). Compared against the dropdown at save time — see the guard in
+   `_saveSnowflakeAndContinue`. */
+let _sfStoredAuthType = null;
+
 /* The connection's own vault slot (`kind="storage"`) holds ONE secret at a
    time — whichever auth_type is active. Both the password and key-pair
    badges below read the SAME status: there is nothing to tell apart, unlike
@@ -3936,12 +4249,39 @@ async function _loadSfConfigAndStatus() {
       document.getElementById("ds-sf-database").value = sf.database || "";
       document.getElementById("ds-sf-warehouse").value = sf.warehouse || "";
       document.getElementById("ds-sf-role").value = sf.role || "";
-      document.getElementById("ds-sf-auth-type").value = sf.auth_type || "password";
+      /* An EXISTING row keeps whatever it actually says, and an absent
+         `auth_type` on one IS password — that is how every resolver reads it
+         (connectors/snowflake/settings.py, src/connection_specs.py), so
+         defaulting it to key_pair here would misreport a live password
+         connection and rotate its credential into the wrong slot. With no row
+         at all this is a NEW connection, which defaults to key_pair with the
+         template (#2438). */
+      document.getElementById("ds-sf-auth-type").value = row ? sf.auth_type || "password" : "key_pair";
       _updateSfAuthUI();
+      /* The STORED mode, remembered so the save can tell a mode SWITCH from
+         an edit within one mode. The connection's single storage slot holds
+         whichever credential the stored mode uses, so after a switch the
+         stored secret is the OTHER mode's — see `_sfStoredAuthType`'s use in
+         the save guard. */
+      _sfStoredAuthType = row ? sf.auth_type || "password" : null;
       const hasSecret = !!(row && row.has_secret);
+      /* Both modes read the SAME `has_secret`, because the row has one
+         storage slot and the API cannot say which kind of credential is in
+         it. That is fine for rendering a badge and NOT fine as a
+         save-time guard on its own — hence the mode-switch check below. */
       _sfCredStatus = {
         password: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
         key: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
+        /* The passphrase has its OWN slot, so unlike the two above this is
+           not a guess from a shared flag. It carries THREE states, not two:
+           the slot exists-and-is-EMPTY to mean "this key is not encrypted",
+           which is what suppresses the instance-wide fallback. Reading mere
+           row existence showed a stored passphrase for an unencrypted key
+           and warned that rotating would clear one that does not exist
+           (Devin Review on #2438's PR, twice: first that the field was
+           never read at all, then that reading it as a boolean lost the
+           third state). */
+        passphrase: { state: (row && row.passphrase_state) || "absent" },
       };
       _sfConfigLoaded = true;
     } catch (e) {
@@ -3950,6 +4290,43 @@ async function _loadSfConfigAndStatus() {
   }
   _renderSfCredStatus(hostPassword, "password");
   _renderSfCredStatus(hostKey, "key");
+  _renderSfPassphraseStatus();
+}
+
+/* The passphrase gets its own renderer rather than a third `kind` in
+   `_renderSfCredStatus`: that one's empty state is a warning ("nothing can
+   query until it's stored"), which is wrong for a field that is optional by
+   design — an unencrypted key legitimately has none. The states this has to
+   tell apart are "this connection stores one", "one is typed and will
+   replace it", and "none stored", and only the last is ordinary. */
+function _renderSfPassphraseStatus() {
+  const host = document.getElementById("ds-sfcred-passphrase");
+  if (!host) return;
+  const state = (_sfCredStatus && _sfCredStatus.passphrase && _sfCredStatus.passphrase.state) || "absent";
+  const stored = state === "set";
+  const typed = document.getElementById("ds-sf-key-passphrase").value.length > 0;
+  const newKey = document.getElementById("ds-sf-private-key").value.trim().length > 0;
+  if (typed) {
+    host.innerHTML = `<span class="ds-badge badge-vault">passphrase · ready to save</span>`;
+  } else if (state === "unencrypted") {
+    /* The slot exists and is empty: this connection has RECORDED that its
+       key is not encrypted, which is a different thing from having said
+       nothing (that would let the instance-wide passphrase apply). Saying
+       "none stored" here would invite the operator to fix a non-problem. */
+    host.innerHTML = `<span class="ds-badge badge-vault">key recorded as not encrypted</span>`;
+  } else if (stored && newKey) {
+    /* The case the operator most needs told: the stored passphrase belongs
+       to the OLD key, and saving the new one with this box empty records
+       the new key as unencrypted. */
+    host.innerHTML = `<span class="ds-badge badge-unset">passphrase · stored</span>
+       <span style="font-size:12px; color:var(--ds-accent-warn-ink);">Saving the new key with this box empty
+       will clear it — re-enter the passphrase if the new key is encrypted.</span>`;
+  } else if (stored) {
+    host.innerHTML = `<span class="ds-badge badge-vault">passphrase · vault</span>`;
+  } else {
+    host.innerHTML = `<span class="ds-badge badge-unset">none stored</span>
+       <span style="font-size:12px; color:var(--ds-text-muted);">Leave empty if the key is not encrypted.</span>`;
+  }
 }
 
 function _renderSfCredStatus(host, kind) {
@@ -3969,13 +4346,26 @@ function _renderSfCredStatus(host, kind) {
   }
 }
 
-/* D2.3: the passphrase (key-pair auth only) has no slot on the connection
-   row's own vault — that slot holds ONE secret (the password OR the private
-   key, whichever `auth_type` is active) — so it keeps going through the
-   generic named-secret vault under its well-known default name, the same
-   fallback `connectors.snowflake.settings._resolve_secret` reads when the
-   row's `config` does not carry a custom `private_key_passphrase_env`. */
-const _SF_PASSPHRASE_ENV_DEFAULT = "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE";
+/* The passphrase (key-pair auth only) goes to this connection's OWN
+   `kind="passphrase"` vault slot — a third slot alongside `storage` (which
+   holds ONE secret: the password OR the private key, whichever `auth_type`
+   is active) and `master`, keyed `"{id}:passphrase"` the same way
+   `kind="master"` is.
+
+   It used to go to the single instance-global
+   `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` datasource secret. That is the bug
+   #2438 names: the private key was already per-connection, so adding a
+   second key-pair connection with a differently-encrypted key overwrote the
+   first one's passphrase, and the first connection then failed to decrypt
+   its key at attach time with nothing warning anyone — the symptom arrived
+   later as a sync/query PEM error. A per-connection ENV NAME could not fix
+   it (the name would have to clear three separate exact-membership
+   allowlists); a per-connection vault slot needs none of them.
+
+   `connectors.snowflake.settings._resolve_row_passphrase` reads the slot
+   first and still falls back to that named secret, so a connection saved
+   before this slot existed — or an instance that sets the passphrase in the
+   environment — keeps resolving unchanged. */
 
 /* Shared by the Snowflake and Databricks "also sync semantic views" opt-ins
    — the same shape as Keboola's own opt-in above, generalized to any
@@ -4051,6 +4441,45 @@ async function _connectSemanticSource(adapter, label, connectionId) {
   }
 }
 
+/* Put `auth_type` back after a credential write failed on a mode switch.
+   Best-effort and never throws: the caller is already reporting a failure,
+   and a rollback that fails must not replace that message with its own —
+   it appends instead, because "the mode is still switched and the
+   credential is the old one" is the state an operator has to be told about
+   explicitly. Sends `confirm_connection_change` because the repoint guard
+   would otherwise 409 on exactly the leaf being restored. */
+async function _rollbackSfAuthType(rollbackTo, config) {
+  if (!rollbackTo || !_sfConnId) return;
+  try {
+    const r = await fetch(`${API_CONNECTIONS}/${_sfConnId}`, {
+      method: "PUT", credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        config: { ...config, auth_type: rollbackTo },
+        // A BODY field on this route (the query-param spelling is the
+        // DELETE's), and required: the repoint guard would otherwise 409 on
+        // exactly the leaf being restored.
+        confirm_connection_change: true,
+      }),
+    });
+    if (r.ok) {
+      document.getElementById("ds-sf-auth-type").value = rollbackTo;
+      _updateSfAuthUI();
+      return;
+    }
+  } catch (e) {
+    // fall through to the banner below
+  }
+  const err = document.getElementById("ds-wizard-error");
+  if (err) {
+    err.textContent =
+      `Could not restore auth_type=${rollbackTo} after the failed credential save — this connection now ` +
+      "says it uses the other authentication method than the credential it holds, and will fail every " +
+      "query until you re-save it.";
+    err.style.display = "block";
+  }
+}
+
 async function _saveSnowflakeAndContinue() {
   const err = document.getElementById("ds-wizard-error");
   const account = document.getElementById("ds-sf-account").value.trim();
@@ -4067,15 +4496,31 @@ async function _saveSnowflakeAndContinue() {
     err.style.display = "block";
     return;
   }
+  /* A stored credential only counts for the mode it was stored UNDER.
+     `has_secret` is one flag for one slot and both modes read it, so
+     switching the dropdown on a connection that already has a credential
+     used to satisfy the guard with no new one typed: the save then wrote
+     `auth_type=key_pair` while the slot still held the PASSWORD, and the
+     resolver handed that password to the key-pair path as a private key
+     (and symmetrically the other way). Requiring the new credential on a
+     switch is what keeps `auth_type` and the slot's contents describing the
+     same thing (Copilot on #2438's PR). */
+  const modeSwitched = _sfStoredAuthType !== null && _sfStoredAuthType !== authType;
   if (authType === "password") {
-    if ((!_sfCredStatus || !_sfCredStatus.password || !_sfCredStatus.password.has_value) && !password) {
-      err.textContent = "Snowflake password is required.";
+    const stored = !modeSwitched && _sfCredStatus && _sfCredStatus.password && _sfCredStatus.password.has_value;
+    if (!stored && !password) {
+      err.textContent = modeSwitched
+        ? "Switching to password authentication needs the password — the stored credential is the private key."
+        : "Snowflake password is required.";
       err.style.display = "block";
       return;
     }
   } else {
-    if ((!_sfCredStatus || !_sfCredStatus.key || !_sfCredStatus.key.has_value) && !privateKey) {
-      err.textContent = "Snowflake private key is required.";
+    const stored = !modeSwitched && _sfCredStatus && _sfCredStatus.key && _sfCredStatus.key.has_value;
+    if (!stored && !privateKey) {
+      err.textContent = modeSwitched
+        ? "Switching to key-pair authentication needs the private key — the stored credential is the password."
+        : "Snowflake private key is required.";
       err.style.display = "block";
       return;
     }
@@ -4099,13 +4544,38 @@ async function _saveSnowflakeAndContinue() {
     if (!saved.ok) throw new Error(window.apiDetailText(saved.data.detail, `connection save failed (${saved.status})`));
     _sfConnId = saved.data.id;
     if (!_sfCredStatus) _sfCredStatus = { password: { source: "unset", has_value: false }, key: { source: "unset", has_value: false } };
+
+    /* On a MODE SWITCH the config PUT above has already committed the new
+       `auth_type`, while the storage slot still holds the OTHER mode's
+       credential — so any failure between here and the credential write
+       leaves the two disagreeing, and the resolver then parses a password
+       as a PEM (or the reverse) (Devin Review on #2438's PR).
+       `_rollbackSfAuthType` puts `auth_type` back so the connection keeps
+       working on what it already had.
+
+       Reordering cannot fix this, which is why it is a compensating write
+       rather than a swap: credential-first would make a credential failure
+       safe but move the breakage onto the config PUT — including the
+       operator CANCELLING its 409 blast-radius confirmation, which would
+       then strand a PEM in a slot the row still calls a password. The only
+       complete fix is one endpoint that writes config and credential
+       together; that is a design change, not this PR. */
+    const rollbackTo = modeSwitched ? _sfStoredAuthType : null;
     if (authType === "password" && password) {
       const rp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: password, kind: "storage" }),
       });
-      if (!rp.ok) throw new Error("password secret save failed");
+      if (!rp.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
+        throw new Error(
+          "password save failed" +
+          (rollbackTo
+            ? " — the authentication mode was put back to key-pair, so the connection keeps working on its stored key."
+            : ".")
+        );
+      }
       _sfCredStatus.password = { source: "vault", has_value: true };
       // Clear before redrawing: the badge reads "ready to save" off a
       // non-empty input, so rendering first shows a stored credential as
@@ -4114,24 +4584,98 @@ async function _saveSnowflakeAndContinue() {
       _renderSfCredStatus(null, "password");
     }
     if (authType === "key_pair" && privateKey) {
+      /* Key rotation is two writes — the passphrase and the key itself —
+         and the vault has no transaction spanning them, so the ORDER is
+         what decides how a half-done rotation looks.
+
+         Passphrase FIRST, and abort before touching the key if it fails
+         (Devin Review on #2438's PR). Key-first left the new key in the
+         storage slot beside the OLD passphrase whenever the second write
+         failed, which cannot decrypt and needs a repair the wizard never
+         reported. Passphrase-first leaves both CREDENTIAL slots untouched
+         instead, so the connection still authenticates with the key and
+         passphrase it already had.
+
+         Note what that does NOT cover: the config PUT above has already
+         landed, so a coordinate the operator changed in the same submit is
+         saved. The message says exactly that rather than "nothing was
+         changed", which was wrong for that case (Devin Review, later round
+         — an error message that overstates the rollback is worse than
+         none).
+
+         The remaining exposure — the KEY write failing after the passphrase
+         landed — is the pre-existing one, and the catch below names the
+         state instead of leaving the operator to infer it.
+
+         The passphrase belongs to THIS key, which is why it is written
+         whenever a new key is: an admin who re-opens the wizard to fix a
+         coordinate types neither field, and must not lose the passphrase of
+         the key still in place. A blank writes an EMPTY passphrase rather
+         than DELETEing the slot — empty says "this key is not encrypted",
+         absent says "this connection has no opinion" and lets the legacy
+         instance-wide SNOWFLAKE_PRIVATE_KEY_PASSPHRASE apply, which on an
+         instance that has one set would hand the stale global value to the
+         new unencrypted key (Copilot + Devin Review on the PR). */
+      const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
+        method: "PUT", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
+      });
+      if (!rpp.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
+        throw new Error(
+          "passphrase save failed — the credential was not touched, so the connection still " +
+          "authenticates with its previous credential." +
+          (rollbackTo
+            ? " The authentication mode was put back to password."
+            : " Any coordinate you changed in this submit was already saved.")
+        );
+      }
+      document.getElementById("ds-sf-key-passphrase").value = "";
       const rk = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: privateKey, kind: "storage" }),
       });
-      if (!rk.ok) throw new Error("private key secret save failed");
+      if (!rk.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
+        throw new Error(
+          rollbackTo
+            ? "private key save failed — the authentication mode was put back to password, so the " +
+              "connection keeps working on its stored password. Re-try the switch with the key to hand."
+            : "private key save failed AFTER its passphrase was stored — the connection now holds " +
+              "the previous key with the new passphrase and cannot decrypt it. Re-save the key, " +
+              "or re-enter the previous key with its own passphrase."
+        );
+      }
       _sfCredStatus.key = { source: "vault", has_value: true };
       document.getElementById("ds-sf-private-key").value = "";
       _renderSfCredStatus(null, "key");
-    }
-    if (authType === "key_pair" && passphrase) {
-      const rpp = await fetch(`/api/admin/datasource-secrets/${encodeURIComponent(_SF_PASSPHRASE_ENV_DEFAULT)}`, {
+    } else if (authType === "key_pair" && passphrase) {
+      /* No new key, but a passphrase typed on its own — the admin is fixing
+         a wrong passphrase for the key already stored. Guarded on a typed
+         value, unlike the branch above: with no new key AND no passphrase
+         there is nothing to say, and writing an empty one here would clear
+         the passphrase of a key that is still in place. */
+      const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value: passphrase }),
+        body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
       });
       if (!rpp.ok) throw new Error("passphrase secret save failed");
       document.getElementById("ds-sf-key-passphrase").value = "";
+    }
+    /* The save succeeded, so the slot now holds THIS mode's credential —
+       record it, or a second save in the same wizard session would still
+       read as a switch and demand a credential that is already stored. */
+    _sfStoredAuthType = authType;
+    if (authType === "key_pair" && (privateKey || passphrase)) {
+      /* Whatever the two branches above wrote, the slot now reflects the
+         passphrase box as it was submitted — and an empty box submitted
+         WITH a new key wrote the empty slot, i.e. "not encrypted", not
+         "nothing stored". */
+      _sfCredStatus.passphrase = { state: passphrase.length > 0 ? "set" : privateKey ? "unencrypted" : "absent" };
+      _renderSfPassphraseStatus();
     }
     _sfConfigLoaded = true;
     _setWizStep(2);
@@ -4280,17 +4824,34 @@ async function _saveDatabricksAndContinue() {
       _renderDbxCredStatus();
     }
     _dbxConfigLoaded = true;
-    // Unlike Snowflake/Keboola, this flow closes the wizard and navigates
-    // away immediately — there is no banner left to append to, and a
-    // fire-and-forget call here would be cancelled by the navigation before
-    // it completes. Awaited so it actually runs; still non-fatal for the
-    // connection itself (no `throw` — host/warehouse/token are saved either
-    // way), but NOT silent: a failure here used to be discarded and the
-    // navigation ran regardless, so a checked box, no error and no semantic
-    // layer was an indistinguishable outcome from success. This is the only
-    // moment the message has somewhere to land, so on failure the wizard
-    // stays put and says so, with the onward link the navigation would have
-    // taken.
+    // TCRD-277 item 1/3: the connection row and credential are saved at this
+    // point, but neither proves the workspace is actually reachable — a
+    // typo'd host, a deleted warehouse or a revoked token were previously
+    // indistinguishable from success at the only moment the admin is still
+    // looking at the form (they used to find out later, as an unexplained
+    // failed sync). Probe before declaring victory — the same warehouse-
+    // state-then-`SELECT 1` check `POST .../test` runs server-side
+    // (connectors/databricks/discovery.py) — and stay on step 1 with the
+    // reason on a failure: advancing to a table-browse step for a
+    // connection that cannot be reached would just move the same failure
+    // one click later.
+    let probe;
+    try {
+      const pr = await fetch(`${API_CONNECTIONS}/${_dbxConnId}/test`, { method: "POST", credentials: "include" });
+      probe = await pr.json().catch(() => ({}));
+    } catch (e) {
+      probe = { ok: false, error: "connection test request failed" };
+    }
+    if (!probe.ok) {
+      err.textContent = "Connection saved, but the test failed: " + (probe.error || probe.detail || "unknown error");
+      err.style.display = "block";
+      return;
+    }
+    // The semantic-layer opt-in still blocks the step advance on failure
+    // (unlike Snowflake's non-blocking append below) — preserved from
+    // before this fix: a failed semantic-layer connect is worth stopping
+    // for, with the onward link, since it means the connection itself is
+    // fine but one more piece of setup did not complete.
     if (document.getElementById("ds-new-semantic-databricks").checked) {
       const result = await _connectSemanticSource("databricks_metric_views", "Databricks semantics", _dbxConnId);
       if (!result.ok) {
@@ -4300,12 +4861,180 @@ async function _saveDatabricksAndContinue() {
         return;
       }
     }
-    closeWizard();
-    window.location.href = "/admin/tables";
+    // Databricks admins used to never reach steps 2-4 (table browse, bundle,
+    // share) — this closed the wizard and navigated to /admin/tables
+    // instead. Matches the Snowflake branch: advance on a passing probe.
+    _setWizStep(2);
+    _renderDbxRowsEditor(probe);
   } catch (e) {
     err.textContent = "Could not save Databricks settings: " + (e.message || e);
     err.style.display = "block";
   }
+}
+
+/* ── Step 2 (Databricks): manual rows editor ──────────────────────────────
+   Databricks has no catalog/schema browser wired up yet (unlike Keboola's
+   bucket picker or Snowflake's information_schema listing) — each filled
+   row registers as a MATERIALIZED table (schema/catalog.schema + table
+   name), server-generating the full-table-dump SQL, the same contract
+   `_validate_databricks_register_payload` (app/api/admin.py) enforces;
+   custom SQL / semantic views keep their full editor on /admin/tables. */
+
+function _renderDbxRowsEditor(probe) {
+  const body = document.getElementById("ds-wizard-tables-body");
+  const waitNote = probe && probe.wait
+    ? ` <span style="color:var(--ds-accent-warn-ink)">${_esc(
+        probe.detail || `warehouse is ${(probe.state || "starting").toLowerCase()} — the first query will wait for it.`
+      )}</span>`
+    : "";
+  document.getElementById("ds-wizard-connected-banner").innerHTML =
+    "Name the Databricks tables to register — schema (or catalog.schema) and table, one per row." + waitNote;
+  body.innerHTML = `
+    <div id="ds-dbxrows">
+      ${_dbxRowHtml()}${_dbxRowHtml()}${_dbxRowHtml()}
+    </div>
+    <button type="button" class="btn btn-secondary" id="ds-dbxrow-add">＋ Add another table</button>
+    <div class="ds-browse-error" id="ds-dbx-rows-error" style="display:block; margin-top:8px;"></div>`;
+  body.querySelector("#ds-dbxrow-add").addEventListener("click", () => {
+    body.querySelector("#ds-dbxrows").insertAdjacentHTML("beforeend", _dbxRowHtml());
+  });
+}
+
+function _dbxRowHtml() {
+  return `
+  <div class="ds-dbxrow">
+    <input type="text" data-dbx-schema placeholder="schema (e.g. sales, or catalog.schema)" autocomplete="off" spellcheck="false">
+    <input type="text" data-dbx-table placeholder="table (e.g. orders)" autocomplete="off" spellcheck="false">
+    <span class="ds-table-status"></span>
+  </div>`;
+}
+
+async function _registerDbxRows() {
+  const filled = [...document.querySelectorAll("#ds-dbxrows .ds-dbxrow")]
+    .map((row) => ({
+      row,
+      schema: row.querySelector("[data-dbx-schema]").value.trim(),
+      table: row.querySelector("[data-dbx-table]").value.trim(),
+      statusEl: row.querySelector(".ds-table-status"),
+    }))
+    .filter((r) => r.schema || r.table);
+  // Same seen-set the Snowflake editor uses. Two rows naming the same
+  // schema + table derive the same registry id: the first POST registers,
+  // the second comes back 409, and a matching 409 counts as registered —
+  // so the same table id was handed to the bundle board twice. Keyed on the
+  // normalized coordinates, so "orders" in two DIFFERENT schemas (or
+  // catalogs) stays two distinct tables.
+  const seen = new Set();
+  const rows = filled.filter((r) => {
+    const key = `${r.schema.toLowerCase()}.${r.table.toLowerCase()}`;
+    if (seen.has(key)) {
+      // Say so on the row rather than leaving it blank — a silently
+      // skipped row reads as one the wizard forgot.
+      r.statusEl.textContent = "· same table as an earlier row";
+      r.statusEl.className = "ds-table-status";
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+  const errEl = document.getElementById("ds-dbx-rows-error");
+  errEl.textContent = "";
+  if (!rows.length) {
+    errEl.textContent = "Fill in at least one schema + table row.";
+    return { ok: [], failed: 0 };
+  }
+  const registered = [];
+  let failed = 0;
+  // Lazily fetched (once) the first time a 409 needs it — the common case
+  // (no collision) never pays for it.
+  let existingRegistry = null;
+  for (const r of rows) {
+    if (!r.schema || !r.table) {
+      r.statusEl.textContent = "✗ needs both schema and table";
+      r.statusEl.className = "ds-table-status fail";
+      failed++;
+      continue;
+    }
+    r.statusEl.textContent = "registering…";
+    r.statusEl.className = "ds-table-status";
+    // Same derivation as the Snowflake row editor (`_registerSfRows`):
+    // schema + table, not table alone. `r.table` alone let "orders" in two
+    // different schemas collide on the same registry id — the second POST
+    // came back 409, and (before this fix) 409 was treated as unconditional
+    // success, silently re-bundling the FIRST schema's table under the
+    // second row's status.
+    let name = (r.schema + "_" + r.table).toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+    if (!name) name = "dbx_" + Math.random().toString(36).slice(2, 7);
+    if (/^\d/.test(name)) name = "_" + name;
+    try {
+      const resp = await fetch(API_REGISTER_TABLE, {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          source_type: "databricks",
+          bucket: r.schema,
+          source_table: r.table,
+          query_mode: "materialized",
+          connection_id: _dbxConnId,
+          description: "Added via the Add-data wizard",
+        }),
+      });
+      if (resp.status === 409) {
+        // A 409 on the derived id is not by itself proof this row is
+        // covered — a stale or hand-typed row can collide on the same id
+        // while pointing at a different schema/table/connection. Only
+        // count the row as "already registered" when the EXISTING
+        // registry row's own source coordinates match this row's;
+        // otherwise it's a genuine conflict and must surface as an error,
+        // never a silent success.
+        if (existingRegistry === null) {
+          existingRegistry = await fetch("/api/admin/registry", { credentials: "include" })
+            .then((rr) => (rr.ok ? rr.json() : []))
+            .then((body) => (Array.isArray(body) ? body : Array.isArray(body && body.tables) ? body.tables : []))
+            .catch(() => []);
+        }
+        const existing = (existingRegistry || []).find((t) => t.id === name);
+        const matches =
+          existing &&
+          (existing.bucket || "") === r.schema &&
+          (existing.source_table || "") === r.table &&
+          (existing.connection_id || "") === (_dbxConnId || "");
+        if (matches) {
+          r.statusEl.textContent = "already registered";
+          r.statusEl.className = "ds-table-status ok";
+          registered.push({ id: name, name: r.table, bucket: r.schema });
+        } else {
+          r.statusEl.textContent = "✗ id '" + name + "' is already registered to a different table";
+          r.statusEl.className = "ds-table-status fail";
+          failed++;
+        }
+      } else if (resp.ok || resp.status === 201 || resp.status === 202) {
+        const b = await resp.json().catch(() => ({}));
+        // TCRD-277 item 2: `register-table` answers `registered_unverified`
+        // instead of a plain `registered` when no `source_connections` row
+        // of this source_type exists at all — read it through rather than
+        // silently falling through to the verified style, in case this
+        // wizard's own connection was removed between the probe above and
+        // this call.
+        const unverified = b && b.status === "registered_unverified";
+        r.statusEl.textContent = unverified ? "✓ registered (unverified)" : "✓ registered";
+        r.statusEl.className = "ds-table-status " + (unverified ? "warn" : "ok");
+        registered.push({ id: name, name: r.table, bucket: r.schema });
+      } else {
+        const b = await resp.json().catch(() => ({}));
+        r.statusEl.textContent = "✗ " + _registerErrorText(b);
+        r.statusEl.className = "ds-table-status fail";
+        failed++;
+      }
+    } catch (e) {
+      r.statusEl.textContent = "✗ request failed";
+      r.statusEl.className = "ds-table-status fail";
+      failed++;
+    }
+  }
+  await refreshSourcePipelines();
+  return { ok: registered, failed };
 }
 
 /* `connector` preselects step 1's picker. A card's "Add tables…" knows which
@@ -4322,6 +5051,7 @@ function openWizard(connector) {
   _bqCredStatus = null;
   _sfCredStatus = null;
   _sfConnId = null;
+  _sfStoredAuthType = null;
   _sfConfigLoaded = false;
   _dbxCredStatus = null;
   _dbxConnId = null;
@@ -4337,7 +5067,8 @@ function openWizard(connector) {
   document.getElementById("ds-new-semantic-databricks").checked = false;
   document.getElementById("ds-sf-account").value = "";
   document.getElementById("ds-sf-user").value = "";
-  document.getElementById("ds-sf-auth-type").value = "password";
+  // New-connection default, same as the template's own `selected` (#2438).
+  document.getElementById("ds-sf-auth-type").value = "key_pair";
   _updateSfAuthUI();
   document.getElementById("ds-sf-password").value = "";
   document.getElementById("ds-sf-private-key").value = "";
@@ -4682,7 +5413,17 @@ async function _loadWizardTables(connId) {
 async function finishWizard() {
   await closeWizard();
   if (_wizardSource === "snowflake") {
-    window.location.reload();
+    // Strip ?add=1 first: a plain reload() keeps the query string, and
+    // `?add=1` re-enters this same deep link on load — reopening an empty
+    // wizard on top of the page an admin just finished adding a source to.
+    const url = new URL(window.location.href);
+    const hadAddParam = url.searchParams.has("add");
+    url.searchParams.delete("add");
+    if (hadAddParam) {
+      window.location.replace(url.toString());
+    } else {
+      window.location.reload();
+    }
   }
 }
 
@@ -5126,6 +5867,7 @@ async function _registerSfRows() {
 async function _registerStepTwo() {
   if (_wizardSource === "bigquery") return _registerBqRows();
   if (_wizardSource === "snowflake") return _registerSfRows();
+  if (_wizardSource === "databricks") return _registerDbxRows();
   if (!_wizardConnId) return { ok: [], failed: 0 };
   // Step 2's own error line — the browse panel's sits on the page behind the
   // drawer, and `#ds-wizard-error` belongs to the connect step's pane.
@@ -5137,11 +5879,22 @@ async function _registerStepTwo() {
    split by bucket) are one-click STARTING POINTS, not modes — everything is
    editable after: tick tables → move bar, inline rename, ＋ New package, and
    a warn-styled "Leave out" tray whose tables land in the standing
-   unpackaged tray on /admin/data-packages rather than vanishing. */
+   unpackaged tray on /admin/data-packages rather than vanishing.
+
+   The board OPENS on the `"none"` seed (#2572): every registered table
+   unpackaged, no tray. Bundling every table of a just-connected project into
+   one package was the old opening state, and since the package also needed
+   no name to be created, two clicks shipped the whole project as "New
+   package". Making a package is now something the admin does, not something
+   they undo. */
 
 function _seedBoard(kind) {
   _wizardTrayIdSeq = 0;
-  if (kind === "bucket") {
+  if (kind === "none") {
+    // Nothing bundled: the tables sit in the holding tray, which is also
+    // where "Leave out" puts them — one place for "not in a package".
+    _wizardBoard = { trays: [], out: _wizardTables.slice() };
+  } else if (kind === "bucket") {
     const byBucket = new Map();
     for (const t of _wizardTables) {
       if (!byBucket.has(t.bucket)) byBucket.set(t.bucket, []);
@@ -5163,7 +5916,11 @@ function _seedBoard(kind) {
     _wizardBoard = {
       trays: [{
         id: "t" + (++_wizardTrayIdSeq),
-        name: (conn && conn.name) ? conn.name : "New package",
+        // No placeholder name: a package the admin never named is exactly
+        // the "New package" holding every table that #2572 is about. The
+        // connection's own name is a real suggestion; anything else is the
+        // admin's to type before Finish will run.
+        name: (conn && conn.name) ? conn.name : "",
         tables: _wizardTables.slice(),
       }],
       out: [],
@@ -5179,19 +5936,29 @@ function _seedBoard(kind) {
    the registry would be a lie. Renames, merges and splits belong to
    /admin/data-packages from that point on — which the lede already says. */
 function _renderBoard() {
+  // The holding tray means two different things and must not look like one.
+  // Before any package exists it is simply "not sorted yet" — the state the
+  // board OPENS in (#2572), which a warn-toned "Leave out" would read as a
+  // decision the admin never made. Once a package is on the board, leaving a
+  // table here IS the decision, and the warn tone is earned.
+  const nothingPackagedYet = !_wizardBoard.trays.length;
   const trayHtml = (tray, out) => `
-    <div class="ds-btray ${out ? "out" : ""}${tray.committed ? " is-created" : ""}" data-tray="${tray.id}">
+    <div class="ds-btray ${out ? (nothingPackagedYet ? "unpacked" : "out") : ""}${tray.committed ? " is-created" : ""}" data-tray="${tray.id}">
       <div class="ds-btray-hd">
         ${out
-          ? '<b style="font-size:13px;">Leave out</b>'
-          : `<input class="ds-tray-name" value="${_esc(tray.name)}" aria-label="Package name"${tray.committed || tray.existing ? " readonly" : ""}>`}
+          ? `<b style="font-size:13px;">${nothingPackagedYet ? "Not in a package yet" : "Leave out"}</b>`
+          : `<input class="ds-tray-name${tray.name.trim() ? "" : " is-unnamed"}" value="${_esc(tray.name)}"
+                 placeholder="Name this package…" aria-label="Package name"
+                 ${tray.committed || tray.existing ? " readonly" : ""}>`}
         <span class="cnt">${tray.tables.length} table${tray.tables.length === 1 ? "" : "s"}</span>
         ${tray.committed
           ? `<span class="ds-tray-created" title="${tray.existing ? "Added — the package already had its own tables and sharing." : "Already created — rename, merge or split it on Data packages."}">✓ ${tray.existing ? "added" : "created"}</span>`
           : tray.existing
             ? '<span class="ds-tray-exist" title="This package already exists — Finish adds these tables to it and changes nothing else about it. Its name is edited on the package’s own page.">→ adds to existing</span>'
             : ""}
-        ${out ? '<span class="cnt" style="margin-left:auto; font-weight:500;">they wait in the unpackaged tray — nobody can pull them until packaged</span>' : ""}
+        ${out ? `<span class="cnt" style="margin-left:auto; font-weight:500;">${nothingPackagedYet
+          ? "tick tables and choose ＋ New package — nobody can pull a table until it is in one"
+          : "they wait in the unpackaged tray — nobody can pull them until packaged"}</span>` : ""}
       </div>
       ${tray.tables.map((t) => `
         <div class="ds-btray-row">
@@ -5231,8 +5998,13 @@ function _updateMovebar() {
   document.getElementById("ds-movebar-targets").innerHTML =
     // Created packages are not move targets: the package already exists with
     // the tables it was created from, and this board can no longer add to it.
+    // A tray that has not been named yet is still a real target — it just
+    // has nothing to print. Without a stand-in LABEL (never a name: the
+    // package must still be named before Finish will create it, #2572) the
+    // move bar shows a blank button the admin cannot read.
     _wizardBoard.trays.filter((t) => !t.committed)
-      .map((t) => `<button type="button" class="btn btn-secondary" data-wmove="${t.id}">${_esc(t.name)}</button>`).join("") +
+      .map((t) => `<button type="button" class="btn btn-secondary" data-wmove="${t.id}">${
+        t.name.trim() ? _esc(t.name) : "<i>Unnamed package</i>"}</button>`).join("") +
     '<button type="button" class="btn btn-secondary" data-wmove="out">Leave out</button>' +
     '<button type="button" class="btn btn-secondary" data-wmove="__new">＋ New package</button>';
 }
@@ -5246,7 +6018,9 @@ function _moveSelected(target) {
   }
   _wizardBoard.out = _wizardBoard.out.filter((t) => (sel.has(t.id) ? (moved.push(t), false) : true));
   if (target === "__new") {
-    _wizardBoard.trays.push({ id: "t" + (++_wizardTrayIdSeq), name: "New package", tables: moved });
+    // Unnamed on purpose (#2572) — Finish refuses a nameless package, and
+    // the focus below puts the cursor in the field that is now blocking it.
+    _wizardBoard.trays.push({ id: "t" + (++_wizardTrayIdSeq), name: "", tables: moved });
   } else if (target === "out") {
     _wizardBoard.out.push(...moved);
   } else {
@@ -5254,6 +6028,39 @@ function _moveSelected(target) {
     if (tray) tray.tables.push(...moved);
   }
   _renderBoard();
+  if (target === "__new") _focusLastTrayName();
+}
+
+/* A package that has just come into existence on the board has no name yet,
+   and the one thing to do next is type one. Shared by both ways of making
+   one: the move bar's ＋ New package and the step's own button. */
+function _focusLastTrayName() {
+  const names = document.querySelectorAll(".ds-tray-name:not([readonly])");
+  const last = names[names.length - 1];
+  if (last) { last.focus(); last.select(); }
+}
+
+/* Trays this Finish would CREATE (not attach-only, not already committed)
+   that still have no name. A package is named or it is not created — the
+   whole of #2572 is what an unnamed one turned into. */
+const _unnamedPendingTrays = () =>
+  _wizardBoard.trays.filter((t) => t.tables.length && !t.committed && !t.existing && !t.name.trim());
+
+/* The create button's `disabled` is no longer a lock, because
+   `_updateBundleCta` writes it too — and the rename handler calls that on
+   every keystroke, including while `_createPackagesAndContinue` is awaiting
+   its POSTs. Typing in a tray name mid-flight would hand the button back and
+   a second click would re-enter the loop over the SAME trays (`committed` is
+   only stamped once a response lands), creating the package twice: once
+   under its slug, once under the 409 suffix. So the in-flight state is its
+   own flag, and the CTA never enables against it. */
+let _bundleInFlight = false;
+
+function _setBundleError(msg) {
+  const el = document.getElementById("ds-bundle-error");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.style.display = msg ? "block" : "none";
 }
 
 function _updateBundleCta() {
@@ -5262,6 +6069,16 @@ function _updateBundleCta() {
   const creates = pending.filter((t) => !t.existing).length;
   const adds = pending.filter((t) => t.existing).length;
   const btn = document.getElementById("ds-wizard-bundle-btn");
+  // Refused before it is pressed, and the button says which thing is
+  // missing — a disabled primary with no explanation is the failure mode
+  // this page already learned once (see the step-2 error in the foot).
+  const unnamed = _unnamedPendingTrays().length;
+  btn.disabled = _bundleInFlight || unnamed > 0;
+  btn.title = unnamed ? "Every package needs a name before it can be created." : "";
+  if (unnamed) {
+    btn.textContent = `Name ${unnamed === 1 ? "the package" : `all ${unnamed} packages`} to continue`;
+    return;
+  }
   if (!pending.length && _wizardPackages.length) {
     // Stepped back into a Bundle whose packages already exist and were not
     // changed — the button is a way forward, not a second creation.
@@ -5284,6 +6101,22 @@ const _slugify = (name) =>
 
 async function _createPackagesAndContinue() {
   const btn = document.getElementById("ds-wizard-bundle-btn");
+  // Belt as well as braces: the CTA above is already disabled while a
+  // to-be-created package has no name, but the button is not the only way a
+  // caller can get here, and "New package" as a real package name is the
+  // defect (#2572) — refuse it at the only place that writes one.
+  // Re-entry guard, not just a disabled button: see `_bundleInFlight`.
+  if (_bundleInFlight) return;
+  const unnamed = _unnamedPendingTrays();
+  if (unnamed.length) {
+    _setBundleError(unnamed.length === 1
+      ? "Name the package before creating it."
+      : `${unnamed.length} packages still need a name.`);
+    _focusFirstUnnamedTray(unnamed[0].id);
+    return;
+  }
+  _setBundleError("");
+  _bundleInFlight = true;
   btn.disabled = true;
   try {
     // Only trays that are not already packages — re-entering this step from
@@ -5312,7 +6145,7 @@ async function _createPackagesAndContinue() {
       let resp = await fetch("/api/admin/data-packages", {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: tray.name.trim() || "Package", slug }),
+        body: JSON.stringify({ name: tray.name.trim(), slug }),
       });
       if (resp.status === 409) {
         // slug_exists — suffix and retry once rather than failing the flow.
@@ -5320,7 +6153,7 @@ async function _createPackagesAndContinue() {
         resp = await fetch("/api/admin/data-packages", {
           method: "POST", credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: tray.name.trim() || "Package", slug }),
+          body: JSON.stringify({ name: tray.name.trim(), slug }),
         });
       }
       if (!resp.ok) {
@@ -5346,11 +6179,22 @@ async function _createPackagesAndContinue() {
     _setWizStep(4);
     await _renderShareStep();
   } finally {
+    // Clear the flag BEFORE the CTA recomputes — it reads the flag.
+    _bundleInFlight = false;
     btn.disabled = false;
+    // …and then let the CTA have the last word: on the failure path the
+    // admin is still on step 3, where an unnamed tray must keep the button
+    // shut rather than have this `finally` hand it back.
+    _updateBundleCta();
     // In `finally`: a tray that failed halfway still created the packages
     // before it, and the Feeds cell behind the drawer is stale either way.
     await refreshSourcePipelines();
   }
+}
+
+function _focusFirstUnnamedTray(trayId) {
+  const el = document.querySelector(`.ds-btray[data-tray="${trayId}"] .ds-tray-name`);
+  if (el) { el.focus(); el.scrollIntoView({ block: "center" }); }
 }
 
 /* ── Step 4: share — one card per created package, same grant rows as the
@@ -5524,7 +6368,9 @@ function isSourceOpen(id) {
   return !!body && !body.hidden;
 }
 
-document.getElementById("ds-conn-list").addEventListener("click", (e) => {
+// The package builder loads this script for the wizard (#2516) but renders
+// no connections list of its own — guarded rather than assumed present.
+document.getElementById("ds-conn-list")?.addEventListener("click", (e) => {
   const caret = e.target.closest("[data-disclose]");
   if (caret) {
     setSourceOpen(caret.dataset.disclose, !isSourceOpen(caret.dataset.disclose));
@@ -5577,23 +6423,32 @@ function _sourceMenuItems(row) {
   // Facts/Access panels, Settings › Legacy tools / Credential).
   if (row.source_type === "sharepoint") {
     return `
-    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); openSpSettingsRename('${id}')">Rename…</button>
+    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); openSettingsRename('${id}')">Rename…</button>
     <button type="button" class="apg-menu__item" role="menuitem" data-role="test" onclick="closeSourceMenu(); testSpConn('${id}')">Test connection</button>
     <a class="apg-menu__item" role="menuitem" href="/admin/extraction" onclick="closeSourceMenu()">Open fleet view</a>
     <div class="apg-menu__sep"></div>
     <button type="button" class="apg-menu__item apg-menu__item--danger" role="menuitem" onclick="closeSourceMenu(); deleteConn('${id}')">Delete source</button>`;
   }
   const isDefault = row.is_default === true || row.is_default === 1;
+  const isKeboola = row.source_type === "keboola";
   const hasMaster = row.has_master_secret === true;
+  const hasStorageToken = row.has_secret === true;
   const chatOn = row.has_chat_tools === true;
+  // Rotate storage token / Semantic-layer token / Make default project are
+  // Keboola-only concepts (a Storage API token, a Metastore master token, a
+  // multi-project default) — pruned here the same way SharePoint's branch
+  // above prunes its own menu, so a Snowflake/Databricks/BigQuery/Jira/local
+  // row does not offer an action it cannot honor.
   return `
     <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleBrowse('${id}')">Add tables…</button>
+    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleRenameRow('${id}')">Rename…</button>
     <button type="button" class="apg-menu__item" role="menuitem" data-role="test" onclick="closeSourceMenu(); testConn('${id}')">Test connection</button>
     <div class="apg-menu__sep"></div>
-    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleRotate('${id}')">Rotate storage token</button>
+    ${isKeboola ? `
+    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleRotate('${id}')">${hasStorageToken ? "Rotate storage token" : "Set token"}</button>
     <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleMasterToken('${id}')">Semantic-layer token <span class="note">${hasMaster ? "set" : "not set"}</span></button>
-    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleChatTools('${id}', ${chatOn ? "true" : "false"})">${chatOn ? "Turn off chat tools" : "Turn on chat tools"} <span class="note">${chatOn ? "on" : "off"}</span></button>
-    ${isDefault ? "" : `
+    <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); toggleChatTools('${id}', ${chatOn ? "true" : "false"})">${chatOn ? "Turn off chat tools" : "Turn on chat tools"} <span class="note">${chatOn ? "on" : "off"}</span></button>` : ""}
+    ${(isDefault || !isKeboola) ? "" : `
     <div class="apg-menu__sep"></div>
     <button type="button" class="apg-menu__item" role="menuitem" onclick="closeSourceMenu(); setDefaultConn('${id}')">Make default project</button>`}
     <div class="apg-menu__sep"></div>
@@ -5635,14 +6490,25 @@ window.addEventListener("resize", closeSourceMenu);
 
 /* ── Event wiring ────────────────────────────────────────────────────────── */
 
-document.getElementById("ds-add-btn").addEventListener("click", () => openWizard());
+// "+ Add source" lives on the connections list only — the package builder
+// opens the same wizard overlay from its own button instead (#2516).
+document.getElementById("ds-add-btn")?.addEventListener("click", () => openWizard());
 document.getElementById("ds-wizard-close").addEventListener("click", closeWizard);
 document.getElementById("ds-wizard-cancel").addEventListener("click", closeWizard);
 
 // Step 1: the connector picker swaps the connect form. SharePoint runs its
 // own drawer (own 3-step flow, own endpoints) rather than a form inside this
-// one — picking it closes this wizard and opens that one instead.
+// one — picking it closes this wizard and opens that one instead. That
+// drawer's own markup (`#sp-wizard-overlay` and everything inside it) is
+// only rendered on /admin/data-sources, so the package builder disables the
+// tile instead of opening a wizard `openSpWizard()` cannot initialise (#2516).
+const _spWizardAvailable = !!document.getElementById("sp-wizard-overlay");
 document.querySelectorAll("[data-wsrc]").forEach((opt) => {
+  if (opt.dataset.wsrc === "sharepoint" && !_spWizardAvailable) {
+    opt.disabled = true;
+    opt.title = "Connecting SharePoint from here isn't available yet — use \"+ Add source\" on Data sources.";
+    return;
+  }
   opt.addEventListener("click", () => {
     if (opt.dataset.wsrc === "sharepoint") {
       closeWizard();
@@ -5672,7 +6538,11 @@ document.getElementById("ds-wizard-connect-btn").addEventListener("click", () =>
 });
 
 // Update the Snowflake credential status badges as the admin types.
-document.getElementById("ds-sf-auth-type").addEventListener("change", () => { _updateSfAuthUI(); _renderSfCredStatus(null, "password"); _renderSfCredStatus(null, "key"); });
+document.getElementById("ds-sf-auth-type").addEventListener("change", () => { _updateSfAuthUI(); _renderSfCredStatus(null, "password"); _renderSfCredStatus(null, "key"); _renderSfPassphraseStatus(); });
+/* The passphrase badge depends on BOTH boxes — typing a new key is what
+   turns "stored" into "about to be cleared" — so both drive it. */
+document.getElementById("ds-sf-key-passphrase").addEventListener("input", _renderSfPassphraseStatus);
+document.getElementById("ds-sf-private-key").addEventListener("input", _renderSfPassphraseStatus);
 document.getElementById("ds-sf-password").addEventListener("input", () => _renderSfCredStatus(null, "password"));
 document.getElementById("ds-sf-private-key").addEventListener("input", () => _renderSfCredStatus(null, "key"));
 
@@ -5732,19 +6602,19 @@ document.getElementById("ds-wizard-register-btn").addEventListener("click", asyn
     }
     if (!_wizardBoard) {
       _wizardTables = result.ok;
-      _seedBoard("one");
+      // Nothing bundled to start with (#2572) — "One package" and "Split by
+      // bucket" are one click away and are now a choice, not the state the
+      // admin has to notice and undo.
+      _seedBoard("none");
     } else {
       // Stepped back to add more tables. The board the admin already arranged
-      // survives; only what is genuinely new joins it, in a tray of its own so
-      // it is obvious what just arrived.
+      // survives; only what is genuinely new joins it — unpackaged, like
+      // every other table arrives, rather than silently joining whichever
+      // package happened to be open.
       const known = new Set([..._wizardBoard.trays.flatMap((t) => t.tables), ..._wizardBoard.out].map((t) => t.id));
       const fresh = result.ok.filter((t) => !known.has(t.id));
       _wizardTables = [..._wizardTables, ...fresh];
-      if (fresh.length) {
-        const open = _wizardBoard.trays.find((t) => !t.committed);
-        if (open) open.tables.push(...fresh);
-        else _wizardBoard.trays.push({ id: "t" + (++_wizardTrayIdSeq), name: "New package", tables: fresh });
-      }
+      if (fresh.length) _wizardBoard.out.push(...fresh);
       _renderBoard();
     }
     _setWizStep(3);
@@ -5776,11 +6646,9 @@ document.getElementById("ds-wizard-step-bundle").addEventListener("click", (e) =
   const mv = e.target.closest("[data-wmove]");
   if (mv) { _moveSelected(mv.dataset.wmove); return; }
   if (e.target.closest("#ds-new-tray-btn")) {
-    _wizardBoard.trays.push({ id: "t" + (++_wizardTrayIdSeq), name: "New package", tables: [] });
+    _wizardBoard.trays.push({ id: "t" + (++_wizardTrayIdSeq), name: "", tables: [] });
     _renderBoard();
-    const names = document.querySelectorAll(".ds-tray-name");
-    const last = names[names.length - 1];
-    if (last) { last.focus(); last.select(); }
+    _focusLastTrayName();
   }
 });
 document.getElementById("ds-wizard-step-bundle").addEventListener("change", (e) => {
@@ -5830,6 +6698,11 @@ document.getElementById("ds-wizard-step-bundle").addEventListener("input", (e) =
   if (e.target.classList.contains("ds-tray-name")) {
     const tray = _wizardBoard.trays.find((t) => t.id === e.target.closest(".ds-btray").dataset.tray);
     if (tray) tray.name = e.target.value;
+    // Not a re-render — that would take the cursor out of the field being
+    // typed in. Only the two things the name controls are refreshed.
+    e.target.classList.toggle("is-unnamed", !e.target.value.trim());
+    if (e.target.value.trim()) _setBundleError("");
+    _updateBundleCta();
   }
 });
 

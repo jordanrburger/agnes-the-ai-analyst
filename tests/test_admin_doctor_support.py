@@ -9,7 +9,9 @@ things the feature exists for:
 - **redacted** — secret *values* must never appear anywhere in the body,
   only presence booleans;
 - degradations are loud — `retrieval.mode == "lexical_only"` carries a
-  non-ok verdict instead of hiding in a field nobody reads (#898).
+  non-ok verdict instead of hiding in a field nobody reads (#898), and the
+  support mirror's own configuration is reported rather than being the one
+  thing a support bundle structurally could not show (#2666).
 
 Design: docs/superpowers/specs/2026-08-23-support-bundle-doctor-design.md.
 """
@@ -44,7 +46,7 @@ class TestSupportDoctorAuth:
 class TestSupportDoctorShape:
     def test_all_sections_present(self, seeded_app):
         report = _run(seeded_app["client"], seeded_app["admin_token"])
-        for key in ("build", "schema", "retrieval", "sync", "disk", "process", "secrets"):
+        for key in ("build", "schema", "retrieval", "sync", "disk", "process", "support_mirror", "secrets"):
             assert key in report, f"section {key!r} missing: {sorted(report)}"
 
     def test_build_section_carries_version_fields(self, seeded_app):
@@ -243,3 +245,270 @@ class TestSupportDoctorRedaction:
         assert secrets["SENDGRID_API_KEY"] is False
         for value in secrets.values():
             assert isinstance(value, bool)
+
+
+class TestSupportMirrorSection:
+    """The section that did not exist while the thing it reports was broken.
+
+    On the instance in #2655 an operator ran `agnes doctor` and attached a
+    bundle in which every section was green and none of them was about the
+    mirror. `secrets` alone cannot answer it: it reads `os.environ` only, so
+    it misses values configured under `support:` in `instance.yaml`, and its
+    booleans call a secret under the length floor present while the sender
+    treats it as unset.
+    """
+
+    URL = "https://intake.example.com/x1"
+    SECRET = "s" * 40
+
+    @staticmethod
+    def _clean(monkeypatch):
+        for name in (
+            "AGNES_SUPPORT_INTAKE_URL",
+            "AGNES_SUPPORT_INTAKE_SECRET",
+            "AGNES_SUPPORT_PUSH_SECRET",
+            "AGNES_SUPPORT_CUTOVER_AT",
+        ):
+            monkeypatch.delenv(name, raising=False)
+
+    def _section(self, seeded_app):
+        return _run(seeded_app["client"], seeded_app["admin_token"])["support_mirror"]
+
+    def test_nothing_configured_reads_as_untouched(self, seeded_app, monkeypatch):
+        self._clean(monkeypatch)
+        section = self._section(seeded_app)
+        assert section["status"] == "info"
+        assert section["inbound_configured"] is False
+
+    def test_fully_configured_reports_an_empty_gap(self, seeded_app, monkeypatch):
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", self.URL)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", self.SECRET)
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
+        section = self._section(seeded_app)
+        assert section["status"] == "ok"
+        assert section["outbound_gap"] == []
+
+    def test_a_half_configured_mirror_names_what_is_missing(self, seeded_app, monkeypatch):
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", self.URL)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", self.SECRET)
+        section = self._section(seeded_app)
+        assert section["status"] == "warning"
+        assert [item["variable"] for item in section["outbound_gap"]] == ["AGNES_SUPPORT_CUTOVER_AT"]
+        assert section["outbound_gap"][0]["why"]
+
+    def test_a_short_secret_is_present_in_secrets_and_still_named_in_the_gap(self, seeded_app, monkeypatch):
+        """Presence AND shape — the state a boolean alone cannot express.
+
+        `secrets` says the variable is set, because it is; the gap says the
+        sender refuses it, because it does. Either half on its own sends the
+        operator to the wrong place.
+        """
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", self.URL)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "short")
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        assert report["secrets"]["AGNES_SUPPORT_INTAKE_SECRET"] is True
+        gap = report["support_mirror"]["outbound_gap"]
+        assert [item["variable"] for item in gap] == ["AGNES_SUPPORT_INTAKE_SECRET"]
+
+    def test_an_http_url_is_named_in_the_gap(self, seeded_app, monkeypatch):
+        """The bundle an operator attaches must show a scheme typo too."""
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "http://intake.example.com/x1")
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", self.SECRET)
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
+        section = self._section(seeded_app)
+        assert section["status"] == "warning"
+        assert [item["variable"] for item in section["outbound_gap"]] == ["AGNES_SUPPORT_INTAKE_URL"]
+
+    def test_the_two_support_secrets_are_reported_by_presence(self, seeded_app, monkeypatch):
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", self.SECRET)
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is True
+        assert report["secrets"]["AGNES_SUPPORT_INTAKE_SECRET"] is False
+        assert report["support_mirror"]["inbound_configured"] is True
+
+    def test_a_vault_held_secret_is_present_and_its_source_is_named(self, seeded_app, monkeypatch):
+        """env > vault: a secret only the vault holds must not read as absent
+        in `secrets`, and `secret_sources` says where each one comes from."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("support/push_secret", self.SECRET)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("support/push_secret")
+            _reset_ephemeral_key_for_tests()
+        assert self.SECRET not in str(report)
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is True
+        assert report["secrets"]["AGNES_SUPPORT_INTAKE_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"] == {
+            "AGNES_SUPPORT_INTAKE_SECRET": "unset",
+            "AGNES_SUPPORT_PUSH_SECRET": "vault",
+        }
+        assert report["support_mirror"]["inbound_configured"] is True
+
+    def test_an_undecryptable_vault_row_reads_vault_as_the_admin_card_does(self, seeded_app, monkeypatch):
+        """After a vault-key change the row still exists but will not decrypt.
+        The admin card calls it an unusable vault row; the bundle (and so
+        `agnes doctor`) must name the same source, not `unset`, while still
+        not counting it as present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("support/push_secret", self.SECRET)
+            monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+            _reset_ephemeral_key_for_tests()
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+            card = seeded_app["client"].get(
+                "/api/admin/support-secrets",
+                headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            )
+        finally:
+            system_secrets_repo().delete("support/push_secret")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"]["AGNES_SUPPORT_PUSH_SECRET"] == "vault"
+        card_row = {row["name"]: row for row in card.json()["secrets"]}["AGNES_SUPPORT_PUSH_SECRET"]
+        assert (card_row["source"], card_row["usable"]) == ("vault", False)
+
+    def test_a_vault_held_slack_token_is_present_too(self, seeded_app, monkeypatch):
+        """The Slack tokens resolve env > vault as well, and read the same
+        way: a token only the vault holds is not absent."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SLACK_BOT_TOKEN", "xoxb-" + "t" * 30)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SLACK_BOT_TOKEN"] is True
+        assert "xoxb-" + "t" * 30 not in str(report)
+
+    def test_an_undecryptable_vault_row_is_not_present(self, seeded_app, monkeypatch):
+        """After an AGNES_VAULT_KEY change the row still exists, but its
+        reader gets None, so the bundle must not call it present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SLACK_BOT_TOKEN", "xoxb-" + "t" * 30)
+            monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+            _reset_ephemeral_key_for_tests()
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("SLACK_BOT_TOKEN")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SLACK_BOT_TOKEN"] is False
+
+    def test_a_vault_row_for_an_env_only_name_is_not_present(self, seeded_app, monkeypatch):
+        """SMTP_PASSWORD is read from the environment only, so a vault row of
+        that name is nothing its reader would use and must not read present."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("SMTP_PASSWORD", "p" * 40)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("SMTP_PASSWORD")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["SMTP_PASSWORD"] is False
+
+    def test_a_support_row_under_the_variable_name_is_not_present(self, seeded_app, monkeypatch):
+        """The support secrets live under ``support/<name>``; a row keyed by
+        the variable name is not what the resolver reads."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import system_secrets_repo
+
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            system_secrets_repo().upsert("AGNES_SUPPORT_PUSH_SECRET", self.SECRET)
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        finally:
+            system_secrets_repo().delete("AGNES_SUPPORT_PUSH_SECRET")
+            _reset_ephemeral_key_for_tests()
+        assert report["secrets"]["AGNES_SUPPORT_PUSH_SECRET"] is False
+        assert report["support_mirror"]["secret_sources"]["AGNES_SUPPORT_PUSH_SECRET"] == "unset"
+
+    def test_the_bundle_and_the_deploy_gate_grade_the_same_instance_alike(self, seeded_app, monkeypatch):
+        """One verdict, two surfaces. They had no shared owner before, and a
+        bundle that said "fine" over a deploy gate that said "half-set" is
+        the same class of disagreement this whole PR is about."""
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", self.URL)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", self.SECRET)
+        section = self._section(seeded_app)
+        doctor = (
+            seeded_app["client"]
+            .post("/api/admin/doctor/new-instance", headers=_auth(seeded_app["admin_token"]), json={})
+            .json()
+        )
+        row = next(c for c in doctor["checks"] if c["name"] == "support-mirror")
+        assert section["status"] == row["status"] == "warning"
+
+    def test_no_support_secret_value_reaches_the_body(self, seeded_app, monkeypatch):
+        """The redaction posture is the same one the rest of the bundle keeps
+        — and this section carries prose, which is the shape that could leak
+        one by accident."""
+        sentinel = "AGNES-SUPPORT-SENTINEL-NEVER-IN-OUTPUT-1234567890"
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", sentinel)
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", sentinel)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", f"https://intake.example.com/{sentinel}")
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", sentinel)
+        resp = seeded_app["client"].get("/api/admin/doctor/support", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200
+        assert sentinel not in resp.text
+
+    def test_a_crashing_collector_reports_itself_here_too(self, seeded_app):
+        with patch("app.support_config.outbound_status", side_effect=RuntimeError("config exploded")):
+            report = _run(seeded_app["client"], seeded_app["admin_token"])
+        assert report["support_mirror"]["status"] == "error"
+        assert "config exploded" in report["support_mirror"]["detail"]
+
+    def test_a_degraded_mirror_is_loud_in_the_section_status_itself(self, seeded_app, monkeypatch):
+        """A consumer scanning section statuses for a non-ok - the obvious
+        way to write a health rollup, and what `retrieval` already invites -
+        must not read a green bundle on a half-configured mirror (#898)."""
+        self._clean(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", self.URL)
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        assert report["support_mirror"]["status"] == "warning"
+        assert report["support_mirror"]["status"] != "ok"

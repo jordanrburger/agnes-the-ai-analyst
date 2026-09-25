@@ -53,16 +53,28 @@ variable "prod_instance" {
     # apply: the provider's own default is false, and a module that never
     # declares the attribute hands the provider that default every time.
     deletion_protection = optional(bool, false)
-    image_tag           = optional(string, "stable")
-    upgrade_mode        = optional(string, "auto")
+    # "rapid" = every main merge; "daily" = promoted once a day (docs/RELEASING.md).
+    # Older names still move with them: "stable" (the default) for rapid, "standard" for daily.
+    image_tag    = optional(string, "stable")
+    upgrade_mode = optional(string, "auto")
     # Standard 5-field cron expression consumed by startup-script.sh.tpl's
     # crontab install line. Default matches the historical fixed cadence —
     # override to reduce upgrade-triggered blips on a customer-facing
     # instance (e.g. a nightly window) while dev/staging instances stay on fast
     # iteration.
     upgrade_schedule = optional(string, "*/5 * * * *")
-    tls_mode         = optional(string, "caddy")
-    domain           = optional(string, "")
+    # Upper bound (seconds) on how long agnes-auto-upgrade may defer a
+    # pending recreate because a sync / data-refresh is in flight. Null (the
+    # default) keeps the unbounded wait every instance has had until now:
+    # the upgrade lands only once the box is idle, which is what a
+    # production instance wants. `"0"` disables the defer outright — the
+    # right setting for a dev VM, where an interrupted refresh is re-run by
+    # the scheduler and a deploy that waits hours on it is the real cost.
+    # A string (not a number) so "" can mean "write no env line at all",
+    # the same shape chat_provider uses.
+    upgrade_max_defer_seconds = optional(string, "")
+    tls_mode                  = optional(string, "caddy")
+    domain                    = optional(string, "")
     # Hostname being migrated AWAY from. When set, Caddy serves it alongside
     # `domain` and 308s every request onto `domain` (see the Caddyfile's
     # second site block), so old bookmarks / `agnes` CLI configs / MCP
@@ -92,21 +104,6 @@ variable "prod_instance" {
     # to the VM from it any more — drop the line from your root when convenient.
     ui_layout = optional(string, "")
     theme     = optional(string, "")
-    # Experience preset (app >= 0.83.1). `redesign` flips the app-side
-    # DEFAULTS of the coupled knobs (theme -> paper, features.
-    # stack_auto_membership -> on); any per-knob setting — the `theme` field
-    # above, or instance.yaml — still wins, so don't set both this and
-    # `theme` unless you mean to pin a divergence. Chrome layout is NO LONGER
-    # part of the coupling: the rail is unconditional.
-    # First-boot seed only (D1, 2026-08): a non-empty value is written into
-    # instance.yaml's `instance.experience` the FIRST time this VM boots
-    # (never on a later apply/recreate) — the admin UI
-    # (`/admin/server-config`) owns it from day 2 onward. Empty (the default)
-    # seeds nothing, so the instance keeps whatever `instance.experience`
-    # already says in instance.yaml, or the app's `redesign` default.
-    #   experience: "" | "redesign" (app default)
-    # `classic` is RETIRED and rejected below — same reasoning as ui_layout.
-    experience = optional(string, "")
     # Container memory caps written to /opt/agnes/.env and read by
     # docker-compose.yml (mem_limit: $${AGNES_APP_MEM_LIMIT:-4g}). "auto"
     # (the default, TCRD-296) defers sizing to the box the startup script
@@ -153,6 +150,10 @@ variable "prod_instance" {
     #      the session cookie then rides to every unrelated host under it)
     # Use `apps.<this VM's domain>`, never `apps.<registrable domain>`.
     data_apps_subdomain_base = optional(string, "")
+    # Artifacts reader host for THIS VM (needs the module-wide
+    # `artifacts_enabled`). Empty on prod falls back to the module-wide
+    # `artifacts_host`; see that variable. Must differ from `domain`.
+    artifacts_host = optional(string, "")
     # Opt-in embedded kai-agent turn engine on this VM (app >= the /api/kai
     # host wiring, app/api/kai.py). Per-VM (like dispatcher_enabled) so a
     # dev-first rollout doesn't touch prod. Brings up the engine + its own
@@ -161,6 +162,44 @@ variable "prod_instance" {
     # of the shared-secret pair come from one Secret Manager secret, so they
     # cannot drift. Requires the module-level kai_agent_* variables.
     kai_agent_enabled = optional(bool, false)
+    # Where this VM's engine runs its chat sandboxes: "e2b" (E2B microVMs, the
+    # engine's own default) or "docker" — containers of the module-level
+    # `kai_sandbox_image` on THIS VM, driven through the apps-runner sidecar's
+    # E2B-compatible gateway (docs/cloud-chat.md → "Sandbox backend: E2B or
+    # local Docker"). Per-VM so a dev-first rollout never moves prod. "docker"
+    # requires kai_agent_enabled and kai_sandbox_image (plan-time check in
+    # main.tf), brings up the apps-runner sidecar (`--profile apps`) and mints
+    # the shared gateway key into both the engine env and the app .env. Chats
+    # that already have an E2B sandbox keep it; only NEW chats follow this.
+    kai_sandbox_backend = optional(string, "e2b")
+    # Whether this VM runs the local sandbox GATEWAY (sidecar, key, engine
+    # SANDBOX_KEBOOLA_* URLs) — separate from which backend NEW chats get.
+    # null (default) = follows kai_sandbox_backend. The engine pins every chat
+    # to the backend it started on, so to roll the default back to "e2b"
+    # without stranding chats whose sandbox is a local container, set
+    # kai_sandbox_backend = "e2b" AND kai_sandbox_gateway_enabled = true, and
+    # drop the gateway only once those chats are gone. "docker" with an
+    # explicit false is refused at plan time.
+    kai_sandbox_gateway_enabled = optional(bool)
+    # How many pre-started sandbox containers the gateway keeps ready, so a
+    # chat's first turn adopts one (a rename) instead of paying for a container
+    # start plus envd's TLS boot — measured on a dev VM at 592 ms -> 45 ms.
+    # 0 (default) = off, the same default the Kubernetes operator's pool has.
+    # Each spare holds its full per-sandbox memory ceiling whether or not
+    # anyone chats, so this is a sizing decision: N spares reserve N times that
+    # ceiling on top of the live sandboxes. Inert without the gateway.
+    #
+    # Lands on VM RECREATE only, like every other startup-script-owned value:
+    # it reaches the VM through metadata_startup_script, which the lifecycle
+    # block below excludes from updates, and nothing rewrites /opt/agnes/.env
+    # between boots. Changing it on a running VM does nothing until an apply
+    # with -replace on that instance.
+    kai_sandbox_warm_pool = optional(number, 0)
+    # Per-VM engine image override (full ref, immutable tag); "" = the
+    # module-level kai_agent_image. Lets one VM run a newer engine build than
+    # the rest — e.g. a build that has the sandbox-backend selector — without
+    # moving every VM in the deployment at once.
+    kai_agent_image = optional(string, "")
     # Engine container resource ceilings, written to /opt/agnes/.env like
     # app_mem_limit above — per-VM TF fields and not .env hand-edits, because
     # the startup script rewrites .env from scratch on every boot and a
@@ -216,6 +255,17 @@ variable "prod_instance" {
     # Empty = this VM's name, which is what an operator filters on anyway
     # (until now the line was absent and the logs said `unknown`).
     deployment_env = optional(string, "")
+    # Per-VM additions to the module-wide `runtime_secret_env`, merged over
+    # it for THIS VM only. Same shape and rules; startup-script-owned, so it
+    # lands on VM recreate rather than on apply.
+    #
+    # It scopes which VM gets the .env LINE, not which VM may read the
+    # secret: every VM in this module call shares one SA (see the OAuth note
+    # in main.tf), so the grant is fleet-wide either way and a per-VM SA
+    # refactor is tracked separately. Every destination env var must be
+    # distinct across this map, the module-wide one and the multiline one —
+    # they share one .env namespace and a collision is refused at plan time.
+    runtime_secret_env = optional(map(string), {})
     # Opt-in extraction lane on this VM: a Redis coordination backend + the
     # `extraction-worker` compose service (AGNES_ROLE=worker), which makes the
     # deployment role-split. Per-VM (like dispatcher_enabled) and OFF by
@@ -321,19 +371,33 @@ variable "prod_instance" {
     # contract. Keep values generic here — nothing customer-specific belongs in
     # a module default or example (use example.com / <your-brand> placeholders).
     #
+    #   display_name -> instance.name      (deployment display name: page titles,
+    #                                       email subjects, and the /login <h1> +
+    #                                       <title> an install agent reads to verify
+    #                                       operator identity before trusting the
+    #                                       instance — #2329. Left unset, the app
+    #                                       falls back to the generic "AI Harness"
+    #                                       default, which the new-instance doctor's
+    #                                       branding check now flags as an error
+    #                                       rather than skipping. Named `display_name`
+    #                                       rather than `name` because this object
+    #                                       type already has a `name` attribute — the
+    #                                       VM's own identity, an unrelated value.)
     #   logo_svg    -> instance.logo_svg   (inline <svg> for header + /login brand slot)
     #   brand       -> instance.brand      (product name in analyst-facing copy)
     #   brand_short -> instance.brand_short (short form used mid-sentence)
     #   subtitle    -> instance.subtitle   (tagline shown under the instance name)
-    #   copyright   -> instance.copyright  (footer credit, rendered "Deployed by <this>")
+    #   copyright   -> instance.copyright  (footer credit, rendered "Deployed by <this>";
+    #                                       also the /login "Operated by <this>" line)
     #   favicon     -> instance.favicon    (favicon href — static path, data: URI, or
     #                                       absolute URL; see get_instance_favicon())
-    logo_svg    = optional(string, "")
-    brand       = optional(string, "")
-    brand_short = optional(string, "")
-    subtitle    = optional(string, "")
-    copyright   = optional(string, "")
-    favicon     = optional(string, "")
+    display_name = optional(string, "")
+    logo_svg     = optional(string, "")
+    brand        = optional(string, "")
+    brand_short  = optional(string, "")
+    subtitle     = optional(string, "")
+    copyright    = optional(string, "")
+    favicon      = optional(string, "")
 
     # theme_colors -> the top-level `theme:` block in instance.yaml. Known color
     # keys recolor the design-system --ds-* tokens (primary -> --ds-primary,
@@ -341,8 +405,8 @@ variable "prod_instance" {
     # text_primary / text_secondary -> --ds-text-primary / --ds-text-secondary,
     # success / warning / error -> --ds-accent-{success,warn,danger}-ink); see
     # THEME_CSS_VAR_MAP in app/instance_config.py. font_primary / radius stay
-    # legacy-only (no single --ds-* equivalent) and font_url is a stylesheet URL,
-    # not a CSS variable. Values are free-form CSS (hex, rgba(), font stacks) —
+    # legacy-only (no single --ds-* equivalent). Values are free-form CSS (hex,
+    # rgba(), font stacks) —
     # only the keys you set are written. This generic recolor is independent of
     # the named `theme` preset above and composes with it: a preset picks the
     # base palette, theme_colors overrides individual tokens on top.
@@ -359,7 +423,6 @@ variable "prod_instance" {
       warning        = optional(string)
       error          = optional(string)
       font_primary   = optional(string)
-      font_url       = optional(string)
       radius         = optional(string)
     }), {})
 
@@ -405,11 +468,6 @@ variable "prod_instance" {
     error_message = "prod_instance.theme must be \"\", \"blue\", \"navy\", \"dark\", \"auto\" or \"paper\"."
   }
 
-  # Same silent-fallback hazard: the app resolves an unrecognised preset
-  # value to `redesign` without a word (see get_experience / the `experience`
-  # entry in app/switches.py), so a typo here would look applied and do
-  # nothing. Catch it at plan time. `classic` is retired for the same reason
-  # `topnav` is above — it names a behavior the app no longer has.
   # The app resolves an unknown chat.provider by REFUSING the ChatManager at
   # boot (app/main.py provider allowlist) — loud, but only at runtime on the
   # VM. Catch the typo (and the engine-less kai-agent pin, which would refuse
@@ -425,11 +483,6 @@ variable "prod_instance" {
   }
 
   validation {
-    condition     = contains(["", "redesign"], var.prod_instance.experience)
-    error_message = "prod_instance.experience must be \"\" or \"redesign\". The \"classic\" experience was retired (Wave 0, 2026-08) — remove the line."
-  }
-
-  validation {
     condition     = var.prod_instance.otlp_headers_secret == "" || var.prod_instance.otlp_endpoint != ""
     error_message = "prod_instance.otlp_headers_secret is set but otlp_endpoint is empty — the headers are the collector's credential and mean nothing without a collector to send to."
   }
@@ -442,6 +495,16 @@ variable "prod_instance" {
   validation {
     condition     = var.prod_instance.extraction_worker_replicas >= 1 && var.prod_instance.extraction_worker_replicas <= 32
     error_message = "prod_instance.extraction_worker_replicas must be between 1 and 32."
+  }
+
+  # The host script writes whatever string is given straight into an env line
+  # (see startup-script.sh.tpl) and treats anything that doesn't parse as a
+  # non-negative integer as "unbounded defer" — the opposite of what a typo
+  # here usually means to convey. Catch it at plan time instead (Devin Review
+  # on #2453).
+  validation {
+    condition     = var.prod_instance.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", var.prod_instance.upgrade_max_defer_seconds))
+    error_message = "prod_instance.upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
   }
 
   validation {
@@ -469,10 +532,15 @@ variable "dev_instances" {
     # silently drops attributes absent from the type during conversion, so a
     # caller's `data_disk_gb = 60` never reached the merge with dev_defaults
     # and every dev VM was stuck at the default. Same defaults as
-    # dev_defaults in main.tf. Growing `data_disk_gb` is an in-place GCE
-    # resize (no VM change); the filesystem still needs an online
-    # `resize2fs` on the VM afterwards — the startup script only formats a
-    # fresh disk. Shrinking is refused by GCE.
+    # dev_defaults in main.tf. Growing `data_disk_gb` is an in-place resize
+    # and leaves the VM running. The startup script grows the filesystem onto
+    # the bigger device, but only at boot, and this resource ignores
+    # `metadata_startup_script` changes — so a VM provisioned before that
+    # script version needs a replacement (`-replace`) to pick it up. On a
+    # running VM, `resize2fs /dev/disk/by-id/google-data` claims the space
+    # immediately and without an outage. A smaller value is not an in-place
+    # shrink: the provider plans a replacement of `google_compute_disk.data`,
+    # which destroys the instance's state.
     disk_size_gb = optional(number, 30)
     data_disk_gb = optional(number, 20)
     image_tag    = optional(string, "dev")
@@ -494,9 +562,6 @@ variable "dev_instances" {
     # type, so a bare entry in a caller's list would never reach the module.
     ui_layout = optional(string, "")
     theme     = optional(string, "")
-    # Experience preset — see prod_instance.experience (one-line redesign
-    # adoption; per-knob settings win; reaches the VM on creation/recreate).
-    experience = optional(string, "")
     # Role label used by per-VM OAuth secret naming
     # (var.oauth_secret_name_template `{role}` placeholder), VM tagging in
     # downstream cron/log filters, and dev_defaults selection. Defaults to
@@ -520,9 +585,19 @@ variable "dev_instances" {
     # Per-VM app origin base — see prod_instance for the DNS/TLS prerequisites
     # and the session-cookie widening this value drives.
     data_apps_subdomain_base = optional(string, "")
+    # Per-VM Artifacts reader host — see prod_instance. A dev VM does NOT
+    # inherit the module-wide `artifacts_host`; empty = Artifacts off here.
+    artifacts_host = optional(string, "")
     # Per-VM embedded kai-agent turn engine — see prod_instance for the
     # rationale. Same "must be on the type" rule as the fields above.
     kai_agent_enabled = optional(bool, false)
+    # Engine sandbox backend + per-VM engine image override — see
+    # prod_instance for the contract; same defaults, same "must be on the
+    # type" rule.
+    kai_sandbox_backend         = optional(string, "e2b")
+    kai_sandbox_gateway_enabled = optional(bool)
+    kai_sandbox_warm_pool       = optional(number, 0)
+    kai_agent_image             = optional(string, "")
     # Engine resource ceilings — see prod_instance; same defaults, same
     # "must be on the type" rule.
     kai_agent_mem_limit    = optional(string, "2g")
@@ -541,6 +616,10 @@ variable "dev_instances" {
     otlp_headers_secret  = optional(string, "")
     otlp_capture_content = optional(bool, false)
     deployment_env       = optional(string, "")
+    # Per-VM additions to the module-wide `runtime_secret_env` — see
+    # prod_instance for the full contract (and for why this scopes the .env
+    # line, not read access); same default, same "must be on the type" rule.
+    runtime_secret_env = optional(map(string), {})
     # Opt-in extraction lane (Redis coordination + extraction-worker) — see
     # prod_instance for the full contract; same defaults ("auto" mem limit),
     # OFF by default so a module bump alone never moves existing VMs.
@@ -556,19 +635,24 @@ variable "dev_instances" {
     chat_provider = optional(string, "")
     # See prod_instance for the rationale; same default.
     upgrade_schedule = optional(string, "*/5 * * * *")
+    # See prod_instance for the rationale; same default ("" = unbounded,
+    # today's behavior). Must be on the type or Terraform drops it silently.
+    upgrade_max_defer_seconds = optional(string, "")
 
     # Vendor-neutral per-instance branding — see prod_instance for the full
     # contract (seeded into /data/state/instance.yaml on FIRST boot; unset =
     # byte-for-byte identical file; the app reads them back via
     # app/instance_config.py). MUST be declared on this object type: Terraform
     # silently drops attributes absent from the type, so a bare entry in a
-    # caller's dev_instances list would never reach the module.
-    logo_svg    = optional(string, "")
-    brand       = optional(string, "")
-    brand_short = optional(string, "")
-    subtitle    = optional(string, "")
-    copyright   = optional(string, "")
-    favicon     = optional(string, "")
+    # caller's dev_instances list would never reach the module. `display_name`
+    # (not `name` — this object type's `name` is already the VM's own identity).
+    display_name = optional(string, "")
+    logo_svg     = optional(string, "")
+    brand        = optional(string, "")
+    brand_short  = optional(string, "")
+    subtitle     = optional(string, "")
+    copyright    = optional(string, "")
+    favicon      = optional(string, "")
     theme_colors = optional(object({
       primary        = optional(string)
       primary_dark   = optional(string)
@@ -582,7 +666,6 @@ variable "dev_instances" {
       warning        = optional(string)
       error          = optional(string)
       font_primary   = optional(string)
-      font_url       = optional(string)
       radius         = optional(string)
     }), {})
     custom_scripts = optional(list(object({
@@ -620,14 +703,6 @@ variable "dev_instances" {
     error_message = "each dev_instances[].theme must be \"\", \"blue\", \"navy\", \"dark\", \"auto\" or \"paper\"."
   }
 
-  # Same silent-fallback hazard as prod_instance.experience above, and the
-  # same retirement of "classic".
-  validation {
-    condition = alltrue([
-      for i in var.dev_instances : contains(["", "redesign"], i.experience)
-    ])
-    error_message = "each dev_instances[].experience must be \"\" or \"redesign\". The \"classic\" experience was retired (Wave 0, 2026-08) — remove the line."
-  }
 
   # Same plan-time guards as prod_instance.chat_provider — see there.
   validation {
@@ -659,6 +734,15 @@ variable "dev_instances" {
       for i in var.dev_instances : i.extraction_worker_replicas >= 1 && i.extraction_worker_replicas <= 32
     ])
     error_message = "each dev_instances[].extraction_worker_replicas must be between 1 and 32."
+  }
+
+  # Same plan-time guard as prod_instance.upgrade_max_defer_seconds — see
+  # there.
+  validation {
+    condition = alltrue([
+      for i in var.dev_instances : i.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", i.upgrade_max_defer_seconds))
+    ])
+    error_message = "each dev_instances[].upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
   }
 
   validation {
@@ -750,6 +834,99 @@ variable "keboola_stack_url" {
   description = "Keboola Stack URL (used when data_source = keboola)."
   type        = string
   default     = ""
+
+  # This value is written into `/opt/agnes/.env`, which the startup script
+  # later runs through `set -a; . .env` before `docker compose up` — and
+  # `pin_keboola_endpoints` additionally interpolates it into
+  # `config_endpoint_locks`. Either path would execute `$(...)` or a backtick
+  # as root during VM startup, so the same alphabet guard the two #2515
+  # inputs carry applies here: validating only those two left this one as the
+  # way around them (Devin Review on PR #2647).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:/-]*$", var.keboola_stack_url))
+    error_message = "keboola_stack_url may contain only letters, digits and . _ : / - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
+}
+
+variable "pin_keboola_endpoints" {
+  description = <<-EOT
+    Pin the Keboola credential endpoints — `data_source.keboola.stack_url`,
+    `auth.keboola.stack_url`, `auth.keboola.oauth_host` — to
+    `keboola_stack_url` via AGNES_CONFIG_ENDPOINT_LOCKS (#2515). Those fields
+    are where the Storage token and the OAuth client secret are SENT, and
+    they are editable in /admin/server-config — so an admin could otherwise
+    redirect a credential they never see in clear. Pinned means: this value is
+    what the runtime uses, the admin panel renders the field read-only, and a
+    save touching it is refused (409).
+
+    OFF by default, and deliberately so. It asserts that ONE stack URL serves
+    this whole instance: both the data source and the auth provider, AND every
+    `source_connections` row of that type. Neither is a guarantee — an
+    instance whose `auth.keboola.*` points elsewhere would have its sign-in
+    re-pointed, and on a deployment that genuinely spans stacks (the registry
+    provisions one connection per Keboola project and they need not share a
+    stack) a connection on another stack stops resolving, loudly, rather than
+    being redirected. Turn it on per instance once you have confirmed the
+    single-stack assumption holds — the app-side default is "nothing pinned",
+    so until then behaviour is unchanged. A no-op unless `keboola_stack_url`
+    is set.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "config_endpoint_locks" {
+  description = <<-EOT
+    Extra AGNES_CONFIG_ENDPOINT_LOCKS entries, comma-separated
+    `<dotted.key.path>=<value>` (#2515), merged with whatever
+    `pin_keboola_endpoints` contributes. This is the escape hatch for
+    everything that convenience flag does not cover: `data_source.databricks.
+    host`, or a deployment whose auth stack differs from its data stack.
+
+    Only these five paths are lockable — `auth.keboola.stack_url`,
+    `auth.keboola.oauth_host`, `data_source.keboola.stack_url`,
+    `data_source.databricks.host`, `support.intake_url`. Anything else is
+    dropped by the app with a warning naming the path.
+  EOT
+  type        = string
+  default     = ""
+
+  # The rendered startup script writes this into `/opt/agnes/.env`, which the
+  # same script later runs through `set -a; . .env` before `docker compose up`
+  # — so a value carrying `$(...)`, a backtick or a quote would execute as
+  # root during VM startup (Devin Review on PR #2636). The legal alphabet of a
+  # `<dotted.key.path>=<https url>` list has no shell metacharacter in it, so
+  # the value is held to that alphabet here, at the one place a human types
+  # it, rather than escaped somewhere downstream.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:/=,@%~+-]*$", var.config_endpoint_locks))
+    error_message = "config_endpoint_locks may contain only letters, digits and . _ : / = , @ % ~ + - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
+}
+
+variable "llm_base_url_host_allowlist" {
+  description = <<-EOT
+    Hosts an `ai.provider: openai_compat` endpoint may be pointed at
+    (comma-separated `host[:port]`) — AGNES_LLM_BASE_URL_HOST_ALLOWLIST
+    (#2515). The resolved `ai.api_key` is sent there as a bearer token and
+    `ai.base_url` is admin-editable, so the destination is pinned by the
+    deployment rather than by whoever can reach the config editor.
+
+    DEFAULT-CLOSED on the app side: empty allows nothing. An instance on the
+    shipped `ai.provider: anthropic` never reads `base_url`, so leaving this
+    empty is correct for it; set it only when running a LiteLLM/vLLM/
+    OpenRouter endpoint.
+  EOT
+  type        = string
+  default     = ""
+
+  # Same reason as `config_endpoint_locks` above: this reaches a sourced
+  # `.env`, and a comma-separated `host[:port]` list (bracketed for IPv6) has
+  # no shell metacharacter in its alphabet.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:,\\[\\]-]*$", var.llm_base_url_host_allowlist))
+    error_message = "llm_base_url_host_allowlist may contain only letters, digits and . _ : , [ ] - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "image_repo" {
@@ -768,6 +945,113 @@ variable "image_repo" {
   EOT
   type        = string
   default     = "ghcr.io/keboola/agnes-the-ai-analyst"
+}
+
+# The value is written unquoted into /opt/agnes/.env, which bash sources and
+# docker compose interpolates, so the validation admits nothing beyond a
+# lowercase Docker reference, [host[:port]/]path[:tag]@sha256:<digest>.
+# Terraform 1.7 validations cannot share a local: keep the two copies of each
+# pattern identical (tests/test_third_party_image_pins.py).
+variable "caddy_image" {
+  description = <<-EOT
+    Digest-pinned image reference for the Caddy reverse proxy (the `caddy`
+    compose service), e.g. "<registry>/caddy@sha256:<digest>". Empty (the
+    default) keeps the compose files' own `caddy:2-alpine`.
+
+    When set, written into /opt/agnes/.env as AGNES_CADDY_IMAGE, which docker
+    compose interpolates at boot and on every agnes-auto-upgrade tick. Like
+    every startup-script input it reaches an existing VM on its next recreate.
+    Must end in an `@sha256:` digest, optionally after a `:tag`. A tag-only
+    reference is refused: agnes-auto-upgrade pulls a moved tag but does not
+    recreate the container for it, so a tag would not be a pin.
+
+    The image must run as root: the module pre-creates the host /data/caddy
+    that backs the container's /data as 0700 root:root, so a Caddy running as
+    any other uid cannot write its certificate store.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.caddy_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.caddy_image))
+    error_message = "caddy_image must be empty or a lowercase Docker image reference, [host[:port]/]path[:tag]@sha256:<64 hex> (e.g. registry.example/caddy@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
+  }
+
+  validation {
+    condition     = var.caddy_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.caddy_image))
+    error_message = "caddy_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
+  }
+}
+
+variable "boot_image" {
+  description = <<-EOT
+    The Compute Engine image the VM's boot disk is created from, as
+    "<project>/<image>" or "<project>/<family>". The default keeps the
+    Ubuntu 24.04 LTS family, which the provider resolves when the VM is
+    created and does not follow afterwards. An exact image pins the operating
+    system; changing it replaces the VM.
+  EOT
+  type        = string
+  default     = "ubuntu-os-cloud/ubuntu-2404-lts-amd64"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.boot_image))
+    error_message = "boot_image must be \"<project>/<image or family>\", for example \"ubuntu-os-cloud/ubuntu-2404-noble-amd64-v20260918\"."
+  }
+}
+
+variable "postgres_image" {
+  description = <<-EOT
+    Digest-pinned image reference for every Postgres side-car the module
+    runs — the app-state `postgres` service and, where enabled,
+    `kai-agent-pg` and `dispatcher-pg` — e.g.
+    "<registry>/postgres@sha256:<digest>". Empty (the default) keeps
+    `postgres:16-alpine`.
+
+    The digest must be of the Alpine variant of the official `postgres`
+    image, or of an image with the same `postgres` user (uid 70) and the
+    same entrypoint, at the major version the instance already runs. The
+    module creates and owns the data directories of the `postgres`,
+    `dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image
+    whose `postgres` user has another uid (the Debian variants use 999)
+    cannot open them, and Postgres does not start on a data directory from
+    another major version.
+
+    When set, written into /opt/agnes/.env as AGNES_POSTGRES_IMAGE, which
+    docker compose interpolates at boot and on every agnes-auto-upgrade tick.
+    Like every startup-script input it reaches an existing VM on its next
+    recreate. Must end in an `@sha256:` digest, optionally after a `:tag`. A
+    tag-only reference is refused: agnes-auto-upgrade pulls a moved tag but
+    does not recreate the container for it, so a tag would not be a pin. The
+    repository's last path component must be exactly `postgres` (refused at
+    plan time otherwise): the opt-in Datadog check and its monitoring-role
+    bootstrap recognise the side-cars by that image name.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.postgres_image))
+    error_message = "postgres_image must be empty or a lowercase Docker image reference, [host[:port]/]path[:tag]@sha256:<64 hex> (e.g. registry.example/postgres@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
+  }
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.postgres_image))
+    error_message = "postgres_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
+  }
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("(^|/)postgres([:@][^/]*)?$", var.postgres_image))
+    error_message = "postgres_image must name a repository whose last path component is exactly postgres (e.g. registry.example/mirror/postgres@sha256:<digest>): the Datadog Postgres check and its monitoring-role bootstrap recognise the side-cars by that image name, so any other name silently loses database monitoring."
+  }
 }
 
 variable "compose_ref" {
@@ -820,6 +1104,52 @@ variable "runtime_secret_env_multiline" {
   description = "Like `runtime_secret_env`, for MULTILINE secret values — e.g. the SharePoint combined cert+key PEM under SHAREPOINT_CERT_PRIVATE_KEY. The startup script base64-encodes the fetched value so it rides /opt/agnes/.env as a single line; the app decodes it on read (connectors/sharepoint/settings resolves either form). Store the secret in Secret Manager as the RAW value (the module does the encoding). Do not map the same secret name here and in `runtime_secret_env` — the module suppresses the duplicate IAM binding, but the two .env lines would fight."
   type        = map(string)
   default     = {}
+}
+
+variable "artifacts_enabled" {
+  description = <<-EOT
+    Provision the Artifacts feature's infrastructure for this customer:
+    a dedicated GCS bucket (versioned, uniform access, 30-day soft delete,
+    noncurrent versions purged after 30 days), an HMAC key on the VM
+    service account for S3-compatible access, and the two Secret Manager
+    secrets holding that key pair — auto-injected into every VM's
+    /opt/agnes/.env as AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY /
+    _SECRET_KEY through the existing `runtime_secret_env` mechanism.
+
+    On every VM that resolves a reader host (prod: `artifacts_host` below
+    or its own `prod_instance.artifacts_host`; a dev VM: only its own
+    `artifacts_host`) the startup script also turns the feature on:
+    AGNES_ARTIFACTS_ENABLED, AGNES_ARTIFACTS_HOST (read by the app AND by
+    the shipped Caddyfile's reader-host site block, which then gets its own
+    Let's Encrypt certificate) and the object-store settings, with a
+    per-VM prefix `agnes/artifacts/<vm name>` so instances sharing this
+    bucket never share object keys. No instance.yaml edit is needed. What
+    stays manual: a DNS record for each reader host pointing at that VM's
+    IP (this module manages no DNS; see docs/artifacts.md). The startup
+    script is ignore_changes on existing VMs — see the `-replace` note on
+    google_compute_instance.vm.
+
+    Off by default so existing customer-instance roots see no diff.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "artifacts_host" {
+  description = <<-EOT
+    Artifacts reader hostname for the PROD VM (e.g.
+    hub.agnes.example.com), written into its .env as AGNES_ARTIFACTS_HOST.
+    Module-wide by position only: it applies to prod, never to a dev VM
+    (two VMs claiming one hostname cannot both be reached) — a dev VM sets
+    its own `dev_instances[].artifacts_host`. A non-empty
+    `prod_instance.artifacts_host` wins over this. When
+    `artifacts_enabled = true`, at least one VM must resolve a host.
+  EOT
+  type        = string
+  default     = ""
+  # The "required when artifacts_enabled" rule lives as a lifecycle
+  # precondition on google_storage_bucket.artifacts (main.tf): a variable
+  # validation block may only reference the variable itself.
 }
 
 variable "firewall_ssh_source_ranges" {
@@ -1075,6 +1405,23 @@ variable "kai_agent_e2b_key_secret" {
   default     = ""
 }
 
+variable "kai_sandbox_image" {
+  description = <<-EOT
+    Full image ref (with tag) of the kai sandbox image — the container the
+    engine's chat sandboxes run in when an instance sets
+    `kai_sandbox_backend = "docker"` (envd + the Agent SDK runtime; built from
+    the operator's kai-sandbox-image repository and mirrored into a registry
+    the VM can pull from). Pin an immutable tag. Pulled at boot by the startup
+    script (same registry-auth posture as kai_agent_image) and on first use by
+    the apps-runner sidecar; the gateway only ever runs exactly this ref.
+
+    Required when any instance selects the docker sandbox backend; ignored
+    otherwise.
+  EOT
+  type        = string
+  default     = ""
+}
+
 variable "kai_agent_env" {
   description = <<-EOT
     Extra environment for the engine container, written verbatim into its env
@@ -1084,7 +1431,7 @@ variable "kai_agent_env" {
     dispatcher_policies. NON-SENSITIVE values only: the map lands in Terraform
     state and on the VM in plaintext.
 
-    The module derives HOST_MODULE/HOST_JWT_*/HOST_BROKER_LLM_URL/
+    The module derives HOST_MODULE/HOST_JWT_*/HOST_BROKER_LLM_URL/HOST_BROKER_GIT_URL/
     HOST_BROKER_TICKET_URL/HOST_WORKSPACE_URL/POSTGRES_URL/E2B_API_KEY; the
     engine additionally requires from this map at minimum:
       HOST_AGENT_IDENTITY  — the agent's persona line (host copy)

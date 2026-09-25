@@ -406,6 +406,292 @@ def test_existing_dry_run_helper_still_callable():
 
 
 # ---------------------------------------------------------------------------
+# String literals and comments must not be mistaken for a bare table-name
+# reference. The SQL reaching ``rewrite_bare_names`` is ENGINE dialect —
+# BigQuery GoogleSQL on this path, not DuckDB — so masking follows BigQuery's
+# lexical rules: backslash escapes (also inside ``r'…'``), triple-quoted and
+# r/b-prefixed literals, ``"…"`` as a string, and ``--`` / ``#`` /
+# non-nesting ``/* */`` comments.
+# ---------------------------------------------------------------------------
+
+
+def _bq_rewrite(sql: str, name_to_target: dict) -> str:
+    from src.remote_engines import rewrite_bare_names
+
+    return rewrite_bare_names(sql, name_to_target, dialect="bigquery")
+
+
+class TestLiteralAndCommentMaskingInBareNameRewrite:
+    def test_ticket_repro_literal_preserved_from_rewrite(self):
+        """Exact repro: a string literal whose VALUE equals a registered
+        table name must stay a literal; only the real `FROM` reference is
+        rewritten."""
+        out = _bq_rewrite(
+            "SELECT 'unit_economics' AS tag FROM unit_economics",
+            {"unit_economics": "`p.d.unit_economics`"},
+        )
+        assert out == "SELECT 'unit_economics' AS tag FROM `p.d.unit_economics`"
+
+    def test_literal_in_where_equality_not_rewritten(self):
+        out = _bq_rewrite(
+            "SELECT * FROM t WHERE x = 'orders'",
+            {"orders": "`p.d.orders`", "t": "`p.d.t`"},
+        )
+        assert out == "SELECT * FROM `p.d.t` WHERE x = 'orders'"
+
+    def test_literal_in_in_list_not_rewritten(self):
+        out = _bq_rewrite(
+            "SELECT * FROM t WHERE x IN ('orders','other')",
+            {"orders": "`p.d.orders`", "t": "`p.d.t`"},
+        )
+        assert out == "SELECT * FROM `p.d.t` WHERE x IN ('orders','other')"
+
+    def test_literal_in_like_pattern_not_rewritten(self):
+        out = _bq_rewrite(
+            "SELECT * FROM t WHERE x LIKE '%orders%'",
+            {"orders": "`p.d.orders`", "t": "`p.d.t`"},
+        )
+        assert out == "SELECT * FROM `p.d.t` WHERE x LIKE '%orders%'"
+
+    def test_backslash_escaped_quotes_do_not_desync_the_scan(self):
+        """BigQuery reads ``\\'`` inside ``'…'`` as an escaped quote. A
+        DuckDB-rules lexer closes each literal early, blanks the real
+        ``FROM orders`` between them, and leaves that reference bare."""
+        out = _bq_rewrite(
+            r"SELECT * FROM unit_economics WHERE a = 'it\'s' AND b IN (SELECT id FROM orders WHERE n = 'don\'t')",
+            {"orders": "`p.d.orders`", "unit_economics": "`p.d.ue`"},
+        )
+        assert out == (
+            r"SELECT * FROM `p.d.ue` WHERE a = 'it\'s' AND b IN (SELECT id FROM `p.d.orders` WHERE n = 'don\'t')"
+        )
+
+    def test_backslash_escape_inside_raw_literal_does_not_terminate_it(self):
+        """A BigQuery raw string turns off escape PROCESSING, but ``\\'``
+        still cannot end it: ``r'orders\\'s tag'`` is one literal."""
+        out = _bq_rewrite(r"SELECT r'orders\'s tag' AS tag FROM orders", {"orders": "`p.d.orders`"})
+        assert out == r"SELECT r'orders\'s tag' AS tag FROM `p.d.orders`"
+
+    def test_triple_quoted_literal_with_name_and_quote_not_rewritten(self):
+        out = _bq_rewrite("SELECT '''orders aren't here''' AS tag FROM orders", {"orders": "`p.d.orders`"})
+        assert out == "SELECT '''orders aren't here''' AS tag FROM `p.d.orders`"
+
+    def test_triple_double_quoted_literal_not_rewritten(self):
+        out = _bq_rewrite('SELECT """the "orders" table""" AS tag FROM orders', {"orders": "`p.d.orders`"})
+        assert out == 'SELECT """the "orders" table""" AS tag FROM `p.d.orders`'
+
+    def test_double_quoted_string_not_rewritten(self):
+        """``"…"`` is a string literal in BigQuery, not an identifier."""
+        out = _bq_rewrite(
+            'SELECT * FROM unit_economics WHERE source = "unit_economics"',
+            {"unit_economics": "`p.d.unit_economics`"},
+        )
+        assert out == 'SELECT * FROM `p.d.unit_economics` WHERE source = "unit_economics"'
+
+    def test_prefixed_literals_not_rewritten_and_prefix_is_not_a_name(self):
+        """``b'…'`` / ``RB"…"`` are literals, and the prefix letter itself is
+        not a reference to a table that happens to be named ``b``."""
+        out = _bq_rewrite(
+            "SELECT b'orders' AS x, RB\"orders\" AS y FROM b JOIN orders ON TRUE",
+            {"orders": "`p.d.orders`", "b": "`p.d.b`"},
+        )
+        assert out == "SELECT b'orders' AS x, RB\"orders\" AS y FROM `p.d.b` JOIN `p.d.orders` ON TRUE"
+
+    def test_name_inside_line_comment_not_rewritten(self):
+        out = _bq_rewrite(
+            "SELECT * FROM t -- references orders somewhere\n",
+            {"orders": "`p.d.orders`", "t": "`p.d.t`"},
+        )
+        assert out == "SELECT * FROM `p.d.t` -- references orders somewhere\n"
+
+    def test_name_inside_hash_comment_not_rewritten(self):
+        out = _bq_rewrite(
+            "SELECT * FROM t # references orders somewhere\nWHERE 1 = 1",
+            {"orders": "`p.d.orders`", "t": "`p.d.t`"},
+        )
+        assert out == "SELECT * FROM `p.d.t` # references orders somewhere\nWHERE 1 = 1"
+
+    def test_name_inside_block_comment_not_rewritten(self):
+        out = _bq_rewrite(
+            "SELECT * FROM t /* references orders */",
+            {"orders": "`p.d.orders`", "t": "`p.d.t`"},
+        )
+        assert out == "SELECT * FROM `p.d.t` /* references orders */"
+
+    def test_block_comments_do_not_nest(self):
+        """BigQuery closes a block comment at the FIRST ``*/``. A nesting
+        scanner would read this statement as one unterminated comment."""
+        out = _bq_rewrite(
+            "SELECT * /* a /* b */ FROM orders WHERE tag = 'orders'",
+            {"orders": "`p.d.orders`"},
+        )
+        assert out == "SELECT * /* a /* b */ FROM `p.d.orders` WHERE tag = 'orders'"
+
+    def test_comment_marker_inside_literal_does_not_desync_scan(self):
+        """A `--`/`/*`/`#` sequence that is DATA (inside a literal) must not
+        be read as opening a real comment and swallowing the rest of the
+        statement."""
+        out = _bq_rewrite(
+            "SELECT '-- not a comment /* also not */ # nor this' AS tag FROM orders",
+            {"orders": "`p.d.orders`"},
+        )
+        assert out == "SELECT '-- not a comment /* also not */ # nor this' AS tag FROM `p.d.orders`"
+
+    def test_line_comment_ends_at_carriage_return(self):
+        """GoogleSQL's line-comment grammar is ``[^\r\n]*`` -- a bare ``\r``
+        ends it too, not just ``\n``. A scanner that only stops at ``\n``
+        keeps swallowing and leaves the real ``FROM orders`` commented out."""
+        out = _bq_rewrite(
+            "SELECT 1 -- c\rFROM orders",
+            {"orders": "`p.d.orders`"},
+        )
+        assert out == "SELECT 1 -- c\rFROM `p.d.orders`"
+
+    def test_hash_comment_ends_at_carriage_return(self):
+        out = _bq_rewrite(
+            "SELECT 1 # c\rFROM orders",
+            {"orders": "`p.d.orders`"},
+        )
+        assert out == "SELECT 1 # c\rFROM `p.d.orders`"
+
+    def test_unterminated_span_falls_back_to_backtick_only_masking(self):
+        """Fail safe: masking an unclosed span "to end of string" would
+        silently rewrite LESS. The rewriter falls back to masking backticked
+        segments only, so every real reference is still rewritten and a
+        user-supplied path stays untouched (#201)."""
+        out = _bq_rewrite(
+            "SELECT 'oops FROM orders JOIN `p.d.orders` ON TRUE",
+            {"orders": "`p.d.orders`"},
+        )
+        assert out == "SELECT 'oops FROM `p.d.orders` JOIN `p.d.orders` ON TRUE"
+
+    def test_bq_rewriter_masks_with_the_bigquery_dialect(self):
+        """`_rewrite_bq_table_refs_to_native` must select the BigQuery rules:
+        ``"…"`` and ``#`` are only a string and a comment in that dialect."""
+        from app.api.query import _rewrite_bq_table_refs_to_native
+
+        out = _rewrite_bq_table_refs_to_native('SELECT "ue" AS tag FROM ue # ue', [("ue", "fin", "ue_tbl")], "prj")
+        assert out == 'SELECT "ue" AS tag FROM `prj.fin.ue_tbl` # ue'
+
+    def test_ticket_repro_through_bq_dry_run_helper(self, seeded_registry, monkeypatch):
+        from app.api.query import _rewrite_user_sql_for_bigquery_query
+
+        _register_bq_remote(
+            seeded_registry, table_id="bq.fin.unit_economics", name="unit_economics", bucket="fin", source_table="ue"
+        )
+        _set_bq_project(monkeypatch, "test-prj")
+
+        rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
+            "SELECT 'unit_economics' AS tag FROM unit_economics",
+            seeded_registry,
+        )
+        assert did_rewrite is True
+        assert "SELECT 'unit_economics' AS tag" in rewritten
+        assert "`test-prj.fin.ue`" in rewritten
+
+
+class TestEngineDialectMasker:
+    @pytest.mark.parametrize("dialect", ["bigquery", "databricks"])
+    def test_masking_preserves_length_and_offsets(self, dialect):
+        from src.sql_masking import mask_engine_sql
+
+        sql = "SELECT 'a\\'b' AS x, \"y\" AS z FROM `p.d.t` /* c */ -- d\nJOIN orders ON TRUE"
+        masked = mask_engine_sql(sql, dialect=dialect)
+        assert len(masked) == len(sql)
+        assert masked.index("JOIN orders ON TRUE") == sql.index("JOIN orders ON TRUE")
+        assert masked.strip().split() == ["SELECT", "AS", "x,", "AS", "z", "FROM", "JOIN", "orders", "ON", "TRUE"]
+
+    @pytest.mark.parametrize("dialect", ["bigquery", "databricks"])
+    def test_line_comment_ends_at_bare_carriage_return(self, dialect):
+        """Both GoogleSQL and Spark SQL end a ``--`` line comment at the
+        first ``\r`` OR ``\n`` (``[^\r\n]*`` / ``~[\r\n]``)."""
+        from src.sql_masking import mask_engine_sql
+
+        masked = mask_engine_sql("SELECT 1 -- c\rFROM orders", dialect=dialect)
+        assert "FROM orders" in masked
+
+    def test_hash_comment_ends_at_bare_carriage_return_bigquery(self):
+        from src.sql_masking import mask_engine_sql
+
+        masked = mask_engine_sql("SELECT 1 # c\rFROM orders", dialect="bigquery")
+        assert "FROM orders" in masked
+
+    @pytest.mark.parametrize("sql", ["SELECT 'a", 'SELECT "a', "SELECT `a", "SELECT /* a", "SELECT '''a''"])
+    def test_unterminated_span_raises(self, sql):
+        from src.sql_masking import UnterminatedSqlLiteralError, mask_engine_sql
+
+        with pytest.raises(UnterminatedSqlLiteralError):
+            mask_engine_sql(sql, dialect="bigquery")
+
+
+# ---------------------------------------------------------------------------
+# The keyword-named-table anchor must see literals and backticked paths.
+# Only COMMENTS may be blanked on the copy it reads: with ``FROM `p.d.t```
+# blanked, ``FROM `p.d.t` LEFT`` reads as ``FROM <spaces> left`` and anchors.
+# ---------------------------------------------------------------------------
+
+
+class TestKeywordAnchorSeesLiteralsAndBackticks:
+    @pytest.mark.parametrize(
+        "name,sql",
+        [
+            ("left", "SELECT * FROM `p.d.t` LEFT JOIN `p.d.u` USING(id)"),
+            ("limit", "SELECT * FROM `p.d.t` LIMIT 10"),
+            ("sample", "SELECT id, 'n/a' sample FROM t"),
+        ],
+    )
+    def test_keyword_after_backtick_path_or_literal_is_not_anchored(self, name, sql):
+        from app.api.query import _rewrite_bq_table_refs_to_native
+
+        assert _rewrite_bq_table_refs_to_native(sql, [(name, "sales", f"{name}_tbl")], "proj") == sql
+
+    def test_keyword_named_tables_still_anchor_across_comments(self):
+        from app.api.query import _rewrite_bq_table_refs_to_native
+
+        out = _rewrite_bq_table_refs_to_native(
+            "SELECT * FROM # note\norder JOIN /* c */ limit ON TRUE ORDER BY 1 LIMIT 5",
+            [("order", "s", "order_t"), ("limit", "s", "limit_t")],
+            "proj",
+        )
+        assert out == "SELECT * FROM # note\n`proj.s.order_t` JOIN /* c */ `proj.s.limit_t` ON TRUE ORDER BY 1 LIMIT 5"
+
+
+# ---------------------------------------------------------------------------
+# Regression pins that must keep passing after the masking change.
+# ---------------------------------------------------------------------------
+
+
+class TestExistingHazardsStillGuardedAfterMaskingChange:
+    def test_backtick_full_path_segment_not_rewritten(self):
+        """Issue #201: a bare name equal to the final segment of a
+        user-supplied backtick-quoted path must not be rewritten."""
+        sql = "SELECT * FROM `my-project.dataset.unit_economics`"
+        out = _bq_rewrite(sql, {"unit_economics": "`p.d.unit_economics`"})
+        assert out == sql
+
+    def test_keyword_named_table_with_order_by_still_works(self):
+        """Issue #1322."""
+        out = _bq_rewrite(
+            "SELECT x FROM order ORDER BY x",
+            {"order": "`p.d.orders_raw`"},
+        )
+        assert out == "SELECT x FROM `p.d.orders_raw` ORDER BY x"
+
+    def test_project_id_contains_registered_name_no_cross_contamination(self):
+        """Repro: project `my-ue-project`, registered names `orders` + `ue` —
+        rewriting `orders` must not let the next match fire INSIDE the
+        freshly-inserted backticked text."""
+        out = _bq_rewrite(
+            "SELECT * FROM orders JOIN ue ON TRUE",
+            {"orders": "`my-ue-project.fin.orders`", "ue": "`my-ue-project.fin.ue`"},
+        )
+        assert out == "SELECT * FROM `my-ue-project.fin.orders` JOIN `my-ue-project.fin.ue` ON TRUE"
+
+    def test_bare_names_are_case_insensitive(self):
+        out = _bq_rewrite("SELECT * FROM ORDERS", {"orders": "`p.d.orders`"})
+        assert out == "SELECT * FROM `p.d.orders`"
+
+
+# ---------------------------------------------------------------------------
 # End-to-end: the /api/query handler must invoke the rewriter and execute
 # the rewritten SQL (not the original) when there's a BQ-remote table.
 # ---------------------------------------------------------------------------

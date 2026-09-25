@@ -84,7 +84,7 @@ def _install(entity_id: str, user_id: str) -> None:
 
 def _row(text: str, title: str) -> str | None:
     """The one table row whose data-title is ``title``."""
-    m = re.search(r'<tr class="lib-row[^"]*"[^>]*data-title="' + re.escape(title) + r'".*?</tr>', text, re.S)
+    m = re.search(r'<tr class="lib-row[^"]*"[^>]*data-title="' + re.escape(title) + r'".*?</tr>', text, re.DOTALL)
     return m.group(0) if m else None
 
 
@@ -463,6 +463,49 @@ def test_org_marker_is_not_gated_by_the_unverified_flag(seeded_app, monkeypatch)
     assert "ds-trust--org" in row
 
 
+# ---------------------------------------------------------------------------
+# Sharing badge — an organization-published item offers no doomed
+# "make private" action
+# ---------------------------------------------------------------------------
+
+
+def test_org_published_owned_entity_offers_no_make_private_control(seeded_app):
+    """`PUT /api/store/entities/{id}` rejects `access=private` on an
+    organization-published entity with 409
+    `private_entity_cannot_be_org_published` — so the owner's Sharing badge
+    must not wire up the `makeSkillPrivate` action (`data-share-info`) that
+    would only ever land on that error. It still renders as a badge, just a
+    non-actionable one that explains why, consistent with how a "Shared
+    with you" row is read-only elsewhere on this page."""
+    eid = _entity(owner="analyst1", owner_name="analyst1", etype="skill", name="Org Owned Skill", status="approved")
+    _set_publisher_kind(eid, "organization")
+
+    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    row = _row(text, "Org Owned Skill")
+    assert row, "the caller's own approved org-published skill must appear in their Library"
+    assert f'data-share-info="{eid}"' not in row, "an org-published row must not wire the doomed make-private action"
+    assert "makeSkillPrivate" not in row
+    # Still explains itself rather than going silent: same muted badge
+    # family (`--fixed`) as the other non-actionable Sharing states, with a
+    # tooltip naming the reason instead of a generic post-click error.
+    assert "lib-vis--fixed" in row
+    assert "change publisher attribution first" in row.lower()
+
+
+def test_org_published_unowned_entity_keeps_shared_with_you_reading(seeded_app):
+    """Someone else's org-published item is unaffected: it still reads as
+    the ordinary read-only 'Shared with you' state, not the new
+    owner-only explanation."""
+    eid = _entity(owner="admin", owner_name="admin", etype="skill", name="Org Someone Elses", status="approved")
+    _set_publisher_kind(eid, "organization")
+
+    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    row = _row(text, "Org Someone Elses")
+    assert row, "an approved org-published skill must appear in every eligible Library"
+    assert f'data-share-info="{eid}"' not in row
+    assert "makeSkillPrivate" not in row
+
+
 class TestLibraryDraftsBand:
     """Unfinished builder drafts are surfaced on /library.
 
@@ -569,6 +612,89 @@ def test_row_publishes_its_real_sharing_label_for_the_card_to_print(seeded_app):
     private = _row(text, "Kept Back")
     assert private
     assert 'data-sharing="Private"' in private
+
+
+# ---------------------------------------------------------------------------
+# TEAG-128 — a `resource_grants` share on a store entity must repaint the
+# Library badge/ownership too, not just the sharing dialog's own response.
+# `PUT /api/sharing/store_entity/{id}` writes the grant and never touches
+# `visibility_status` — a separate question, review approval rather than
+# sharing — so the Library used to keep reading "Private"/"In review" off
+# `visibility_status` alone on every reload after a share.
+# ---------------------------------------------------------------------------
+
+
+def test_owner_badge_and_ownership_follow_an_everyone_grant(seeded_app):
+    """Share a private (hidden) skill with Everyone via the real sharing
+    endpoint, then re-read /library — the badge must follow the grant."""
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
+    eid = _entity(owner="analyst1", owner_name="analyst1", etype="skill", name="Shared Draft Skill", status="hidden")
+    c = seeded_app["client"]
+    auth = _auth(seeded_app["analyst_token"])
+
+    put = c.put(f"/api/sharing/store_entity/{eid}", json={"group_ids": [EVERYONE_TARGET_ID]}, headers=auth)
+    assert put.status_code == 200, put.text
+    assert put.json()["visibility"] == "workspace"  # the write path is right
+
+    page = c.get("/library", headers=auth).text
+    row = _row(page, "Shared Draft Skill")
+    assert row, "owner's own row missing"
+    assert 'data-visibility="workspace"' in row, row[:400]
+    assert 'data-sharing="Everyone"' in row
+    assert 'data-ownership="shared_by_me"' in row
+
+
+def test_owner_badge_and_ownership_follow_a_one_group_grant(seeded_app):
+    """Same as above, but shared with a SPECIFIC group rather than Everyone —
+    the badge must read 'Specific groups', not fall back to 'Private'."""
+    from src.db import get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    eid = _entity(owner="analyst1", owner_name="analyst1", etype="skill", name="Group Shared Skill", status="hidden")
+    conn = get_system_db()
+    try:
+        gid = UserGroupsRepository(conn).create(name=f"owner-grant-{eid}")["id"]
+        UserGroupMembersRepository(conn).add_member("analyst1", gid, source="admin")
+        ResourceGrantsRepository(conn).create(group_id=gid, resource_type="store_entity", resource_id=eid)
+    finally:
+        conn.close()
+
+    page = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    row = _row(page, "Group Shared Skill")
+    assert row, "owner's own row missing"
+    assert 'data-visibility="shared"' in row, row[:400]
+    assert 'data-sharing="Specific groups"' in row
+    assert 'data-ownership="shared_by_me"' in row
+
+
+def test_recipient_of_a_group_scoped_grant_is_not_told_everyone(seeded_app):
+    """A private entity shared with ONE group must not render on the
+    recipient's Library as 'Everyone' / 'Shared with everyone' — 628f8c45d
+    already lists the row through the grant, but it hard-coded the
+    everyone-scoped wording for every grant, one-group included."""
+    from src.db import get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    eid = _entity(owner="viewer1", owner_name="viewer1", etype="skill", name="Group Only Skill", status="hidden")
+    conn = get_system_db()
+    try:
+        gid = UserGroupsRepository(conn).create(name=f"grp-{eid}")["id"]
+        UserGroupMembersRepository(conn).add_member("analyst1", gid, source="admin")
+        ResourceGrantsRepository(conn).create(group_id=gid, resource_type="store_entity", resource_id=eid)
+    finally:
+        conn.close()
+
+    page = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    row = _row(page, "Group Only Skill")
+    assert row, "granted row missing (628f8c45d should list it)"
+    assert 'data-visibility="shared"' in row, row[:400]
+    assert 'data-ownership="shared_with_me"' in row
+    assert "Shared with everyone" not in row
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,34 @@
+{# Install Claude Code — the official installer, one command per OS.
+
+   Shared by the "Don't have an AI agent yet?" pre-step of the agent picker
+   and by step 1 of the legacy manual guide on the same page, so the two never
+   drift. Set `cc_id_prefix` before including: the copy buttons target ids
+   and the partial appears twice on the not-onboarded /home. The default
+   prefix reproduces the legacy ids (`install-cmd-claude-unix`). The page-wide
+   `.os-tab` and `.copy-btn` handlers in home_not_onboarded.html wire both
+   copies. #}
+{% set cc_id_prefix = cc_id_prefix if cc_id_prefix is defined and cc_id_prefix else 'install' %}
+<div class="os-tabs" role="tablist" aria-label="Operating system">
+    <button type="button" role="tab" class="os-tab is-active"
+            data-os-tab="unix" aria-selected="true">macOS / Linux</button>
+    <button type="button" role="tab" class="os-tab"
+            data-os-tab="windows" aria-selected="false">Windows (PowerShell)</button>
+</div>
+<div class="install-cmd" role="tabpanel" data-os-panel="unix">
+    <span class="multiline" id="{{ cc_id_prefix }}-cmd-claude-unix">curl -fsSL https://claude.ai/install.sh | bash</span>
+    <button class="copy-btn" data-copy-target="{{ cc_id_prefix }}-cmd-claude-unix">Copy</button>
+</div>
+<div class="install-cmd" role="tabpanel" data-os-panel="windows" hidden>
+    <span class="multiline" id="{{ cc_id_prefix }}-cmd-claude-windows">irm https://claude.ai/install.ps1 | iex</span>
+    <button class="copy-btn" data-copy-target="{{ cc_id_prefix }}-cmd-claude-windows">Copy</button>
+</div>
+<p class="step-lede" style="margin-top: 14px;">
+    Once it finishes, verify with <code>claude --version</code>, then sign in with
+    <code>claude</code> (one-time OAuth in your browser) &mdash; type <code>/exit</code>
+    when you're signed in to come back to the terminal.
+    See <em>command not found</em>? Close and reopen the terminal, then try again &mdash;
+    the installer can't refresh an already-open window.
+    Don't have a Claude license yet?
+    <a href="/setup-advanced#claude-plan">Here's how to get one</a>
+    (Pro&nbsp;/&nbsp;Max&nbsp;5×&nbsp;/&nbsp;Max&nbsp;20×&nbsp;/&nbsp;Enterprise &mdash; Enterprise is the option for Finance and Legal).
+</p>

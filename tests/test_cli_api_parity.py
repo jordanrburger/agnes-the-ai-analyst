@@ -26,6 +26,15 @@ We deliberately exclude ``audit_log.created_at`` / ``data_packages.created_at``
 from comparison — wall-clock columns flicker between two adjacent writes. We
 DO compare row counts, schema, and content columns. Audit rows are matched
 by ``(action, target)`` pairs since exact wall-clock differs.
+
+PG-only routes are out of scope for this suite. ``parity_env`` snapshots
+deltas via ``src.db.get_system_db()`` against ``seeded_app``'s DuckDB
+app-state backend, so a route backed by a Postgres-only repository (A3
+PG-first ratchet) answers a typed ``501`` here rather than writing anything
+to compare — there is nothing for a DuckDB-side snapshot to see. This is why
+neither ``/api/semantic-feedback`` nor the issue-reporting routes
+(``/api/issues*``, ``/api/admin/issues*`` — issue reporting step 1) have a
+parity class in this file: both are PG-only by design, not by omission.
 """
 
 from __future__ import annotations
@@ -349,6 +358,7 @@ def parity_env(seeded_app, monkeypatch):
             "cli.commands.admin_marketplace",
             "cli.commands.admin_mcp",
             "cli.commands.admin_connection",
+            "cli.commands.admin_support",
             "cli.commands.mcp",
             "cli.commands.collections",
         ],
@@ -521,7 +531,7 @@ class TestStackListParity:
 
 
 class TestStackArtefactAddRemoveParity:
-    """``POST/DELETE /api/stack/artefacts/{id}`` ↔ ``agnes stack artefacts add/remove``.
+    """``POST/DELETE /api/stack/artefacts/{id}`` ↔ ``agnes stack collections add/remove``.
 
     Artifacts are NOT resource_grants-gated like data_package/memory_domain
     above — permission is ownership (``file_corpora.created_by``), so the
@@ -559,7 +569,7 @@ class TestStackArtefactAddRemoveParity:
         conn.close()
 
         with _admin_auth_swap(parity_env, parity_env["analyst_token"]):
-            parity_env["run_cli"](["stack", "artefacts", "add", corpus_id])
+            parity_env["run_cli"](["stack", "collections", "add", corpus_id])
 
         conn = get_system_db()
         delta_cli = _snapshot_table(
@@ -601,7 +611,7 @@ class TestStackArtefactAddRemoveParity:
         conn.close()
 
         with _admin_auth_swap(parity_env, parity_env["analyst_token"]):
-            parity_env["run_cli"](["stack", "artefacts", "remove", corpus_id])
+            parity_env["run_cli"](["stack", "collections", "remove", corpus_id])
 
         conn = get_system_db()
         delta_cli = _snapshot_table(
@@ -1880,6 +1890,84 @@ class TestKeboolaChatToolsParity:
         assert delta_api == delta_cli == (None, None, [])
 
 
+class TestSupportSecretParity:
+    """``PUT/DELETE /api/admin/support-secrets/{name}`` ↔
+    ``agnes admin support-secret set|clear``.
+
+    Both paths must leave the same decrypted vault value (compared through
+    the repository, since two Fernet encryptions of one value differ) and
+    the same audit line.
+    """
+
+    NAME = "AGNES_SUPPORT_PUSH_SECRET"
+    VAULT_KEY = "support/push_secret"
+    VALUE = "parity-support-secret-" + "x" * 20
+
+    @pytest.fixture(autouse=True)
+    def _stable_vault_key(self, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.delenv(self.NAME, raising=False)
+        _reset_ephemeral_key_for_tests()
+        yield
+        _reset_ephemeral_key_for_tests()
+
+    def _snapshot(self) -> tuple:
+        from src.repositories import system_secrets_repo
+
+        conn = get_system_db()
+        audit = _snapshot_audit_actions(conn, prefix="support.secret.")
+        conn.close()
+        return system_secrets_repo().get(self.VAULT_KEY), audit
+
+    def _reset(self):
+        from src.repositories import system_secrets_repo
+
+        system_secrets_repo().delete(self.VAULT_KEY)
+        conn = get_system_db()
+        conn.execute("DELETE FROM audit_log WHERE action LIKE 'support.secret.%'")
+        conn.close()
+
+    def test_set_parity(self, parity_env):
+        self._reset()
+        r = parity_env["client"].put(
+            f"/api/admin/support-secrets/{self.NAME}",
+            json={"value": self.VALUE},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        parity_env["run_cli"](["admin", "support-secret", "set", self.NAME], input=self.VALUE + "\n")
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == self.VALUE
+
+    def test_clear_parity(self, parity_env):
+        from src.repositories import system_secrets_repo
+
+        self._reset()
+        system_secrets_repo().upsert(self.VAULT_KEY, self.VALUE)
+        r = parity_env["client"].delete(
+            f"/api/admin/support-secrets/{self.NAME}", headers=_auth(parity_env["admin_token"])
+        )
+        assert r.status_code == 204, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        system_secrets_repo().upsert(self.VAULT_KEY, self.VALUE)
+        parity_env["run_cli"](["admin", "support-secret", "clear", self.NAME, "--yes"])
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] is None
+
+
 class TestMCPSourceBulkGrantParity:
     """``POST/DELETE /api/admin/mcp-sources/{id}/grants`` ↔
     ``agnes admin mcp source grant [--revoke]``.
@@ -2121,8 +2209,7 @@ class TestMarketplacePluginDisableParity:
         )
         audit = _snapshot_table(
             conn,
-            "SELECT action, resource, params FROM audit_log "
-            "WHERE action LIKE 'marketplace.plugin.%' ORDER BY id",
+            "SELECT action, resource, params FROM audit_log WHERE action LIKE 'marketplace.plugin.%' ORDER BY id",
         )
         return (state, grants, audit)
 
@@ -2162,8 +2249,7 @@ class TestMarketplacePluginDisableParity:
             self._seed()
             conn = get_system_db()
             conn.execute(
-                "UPDATE marketplace_plugins SET admin_disabled = TRUE "
-                "WHERE marketplace_id = ? AND name = ?",
+                "UPDATE marketplace_plugins SET admin_disabled = TRUE WHERE marketplace_id = ? AND name = ?",
                 [self.MKT, self.PLUGIN],
             )
             _reset_audit_log(conn)

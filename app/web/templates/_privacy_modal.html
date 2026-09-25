@@ -1,0 +1,85 @@
+{#
+  In-app dismissible popup for the privacy content — opened by any
+  `[data-open-modal="privacy-modal"]` trigger (see _footer.html, base_login.html).
+
+  Only included where the built-in page applies. When the operator has set
+  `instance.privacy_policy_url`, the trigger link points straight at that
+  external document instead (target="_blank", no modal — that's a
+  third-party document, it should never be framed) — so callers guard the
+  include with `{% raw %}{% if not config.PRIVACY_POLICY_URL %}{% endraw %}`
+  rather than this partial guarding itself, to avoid shipping dead modal
+  markup on instances that will never trigger it.
+
+  The open/close/Escape/backdrop-click/focus-trap script is the same small
+  pattern every other page-local modal in this app hand-rolls (see e.g.
+  admin_tokens.html), just generalized to open-by-id instead of one
+  confirm dialog — there is no shared helper for this yet (modal.js is a
+  text-only confirm/alert/prompt API, see its own docstring).
+
+  `aria-labelledby` points at the "Where your data goes" heading itself
+  (`#pv-title`, set in _privacy_content.html), not a wrapper around the
+  whole policy — otherwise a screen reader announces the entire policy
+  text as the dialog's name instead of just its title.
+#}
+<div class="modal-backdrop" id="privacy-modal" role="dialog" aria-modal="true" aria-labelledby="pv-title">
+  <div class="modal-card modal-card--wide">
+    <button type="button" class="modal-card__close" data-close-modal="privacy-modal" aria-label="Close">&times;</button>
+    {% include "_privacy_content.html" %}
+  </div>
+</div>
+<script>
+(function () {
+  if (window.__agnesPrivacyModalWired) return;  // safe even if included twice on one page
+  window.__agnesPrivacyModalWired = true;
+
+  var prevFocus = null;
+  function openModal(id) {
+    var m = document.getElementById(id);
+    if (!m) return;
+    prevFocus = document.activeElement;
+    m.classList.add("is-open");
+    var closeBtn = m.querySelector("[data-close-modal]");
+    if (closeBtn) setTimeout(function () { closeBtn.focus(); }, 10);
+  }
+  function closeModal(id) {
+    var m = document.getElementById(id);
+    if (!m) return;
+    m.classList.remove("is-open");
+    if (prevFocus && typeof prevFocus.focus === "function") {
+      try { prevFocus.focus(); } catch (e) {}
+    }
+    prevFocus = null;
+  }
+
+  document.querySelectorAll('[data-open-modal="privacy-modal"]').forEach(function (el) {
+    el.addEventListener("click", function (e) {
+      e.preventDefault();
+      openModal("privacy-modal");
+    });
+  });
+  document.querySelectorAll("[data-close-modal]").forEach(function (el) {
+    el.addEventListener("click", function () { closeModal(el.dataset.closeModal); });
+  });
+  document.querySelectorAll(".modal-backdrop").forEach(function (el) {
+    el.addEventListener("click", function (e) { if (e.target === el) closeModal(el.id); });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      document.querySelectorAll(".modal-backdrop.is-open").forEach(function (m) { closeModal(m.id); });
+      return;
+    }
+    if (e.key !== "Tab") return;
+    var open = document.querySelector(".modal-backdrop.is-open");
+    if (!open) return;
+    var focusables = open.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+    if (!focusables.length) return;
+    var first = focusables[0];
+    var last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault(); first.focus();
+    }
+  });
+})();
+</script>

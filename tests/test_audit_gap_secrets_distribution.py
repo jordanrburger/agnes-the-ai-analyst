@@ -287,7 +287,19 @@ class TestDatasourceAndSlackSecretReads:
 
 
 class TestInstanceConfigureAndServerConfigReads:
-    def test_configure_writes_only_changed_key_names(self, seeded_app, admin_user):
+    def test_configure_writes_only_changed_key_names(self, monkeypatch, seeded_app, admin_user):
+        # `/api/admin/configure` also seeds an `ai:` block — and reports "ai"
+        # as a changed key — when ANTHROPIC_API_KEY / LLM_API_KEY is in the
+        # PROCESS env (app/api/admin.py, "Seed an ai: block on first-time
+        # setup"). That is process-global state this test does not set, and
+        # something in the same xdist worker can leave it behind: at least one
+        # code path assigns it with a bare `os.environ[...] =`
+        # (app/chat/runner.py's broker dummy), which no monkeypatch reverts.
+        # Without these two lines the expected key set depends on which worker
+        # ran this test and what ran before it — a flake that fires on any
+        # change to the test distribution and points at the wrong diff.
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
         c = seeded_app["client"]
         resp = c.post(
             "/api/admin/configure",

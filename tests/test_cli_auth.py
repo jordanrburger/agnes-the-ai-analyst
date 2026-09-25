@@ -1,10 +1,12 @@
 """Tests for agnes auth login/logout/whoami commands."""
 
 import json
-import pytest
-from unittest.mock import patch, MagicMock
+from datetime import UTC
+from unittest.mock import MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
+
 from cli.main import app
 
 runner = CliRunner()
@@ -189,13 +191,12 @@ class TestAuthLogin:
         """The --password path persists too — one behavior on both doors."""
         monkeypatch.delenv("AGNES_SERVER", raising=False)
         resp = _make_response(200, {"access_token": "tokP", "email": "bob@example.com"})
-        with patch("cli.commands.auth.api_post", return_value=resp):
-            with patch("cli.commands.auth.save_token"):
-                result = runner.invoke(
-                    app,
-                    ["auth", "login", "--password", "--server", "https://pw.example.com"],
-                    input="bob@example.com\nhunter2\n",
-                )
+        with patch("cli.commands.auth.api_post", return_value=resp), patch("cli.commands.auth.save_token"):
+            result = runner.invoke(
+                app,
+                ["auth", "login", "--password", "--server", "https://pw.example.com"],
+                input="bob@example.com\nhunter2\n",
+            )
         assert result.exit_code == 0, result.output
 
         import yaml
@@ -215,6 +216,96 @@ class TestAuthLogin:
                     result = runner.invoke(app, ["auth", "login", "--no-browser"])
         assert result.exit_code == 0, result.output
         assert mock_capture.call_args[0][0] == "https://saved.example.com"
+
+
+class TestExchangeCliAuthCode:
+    """`exchange_cli_auth_code` / `browser_login` — the shared helpers
+    `agnes auth login`, `agnes onboard --setup-code` and
+    `agnes init --setup-code` all funnel through, so they never duplicate
+    the request shape or the storage call."""
+
+    def test_exchange_success_persists_token_and_returns_payload(self, monkeypatch):
+        from cli.commands import auth as auth_mod
+
+        exch = _make_response(
+            200,
+            {"token": "tok-abc", "email": "alice@example.com", "expires_at": "2026-12-01 00:00:00+00:00"},
+        )
+        with patch("cli.commands.auth.api_post", return_value=exch) as mock_post:
+            with patch("cli.commands.auth.save_token") as mock_save:
+                data = auth_mod.exchange_cli_auth_code(
+                    "setup-code-xyz",
+                    server_url="https://agnes.example.com",
+                    token_name="onboard myhost",
+                )
+        assert data["token"] == "tok-abc"
+        assert data["email"] == "alice@example.com"
+        mock_save.assert_called_once_with("tok-abc", "alice@example.com")
+        assert mock_post.call_args[0][0] == "/cli/auth/exchange"
+        assert mock_post.call_args[1]["json"] == {"code": "setup-code-xyz", "name": "onboard myhost"}
+
+    def test_exchange_targets_the_given_server_not_the_saved_default(self, monkeypatch):
+        """Regression: on a fresh machine (no config, no AGNES_SERVER) the
+        exchange must go to ``server_url`` — `api_post` resolves its base URL
+        from AGNES_SERVER / saved config / localhost:8000, so the helper has
+        to export the caller's server first, exactly like `_require_server`
+        does for ``agnes auth login``."""
+        import os
+
+        from cli.commands import auth as auth_mod
+
+        monkeypatch.delenv("AGNES_SERVER", raising=False)
+        seen: dict[str, str | None] = {}
+
+        def fake_post(path, **kwargs):
+            seen["server"] = os.environ.get("AGNES_SERVER")
+            return _make_response(200, {"token": "tok", "email": "a@example.com", "expires_at": "x"})
+
+        with patch("cli.commands.auth.api_post", side_effect=fake_post):
+            with patch("cli.commands.auth.save_token"):
+                auth_mod.exchange_cli_auth_code("code-1", server_url="http://127.0.0.1:9000/", token_name="n")
+        assert seen["server"] == "http://127.0.0.1:9000"
+
+    def test_exchange_rejected_code_raises_with_status_code(self, monkeypatch):
+        from cli.commands import auth as auth_mod
+
+        exch = _make_response(400, {"detail": "code invalid or expired"})
+        with patch("cli.commands.auth.api_post", return_value=exch):
+            with patch("cli.commands.auth.save_token") as mock_save:
+                with pytest.raises(auth_mod.ExchangeCodeError) as exc_info:
+                    auth_mod.exchange_cli_auth_code("bad-code", server_url="https://agnes.example.com", token_name="n")
+        assert exc_info.value.status_code == 400
+        assert "invalid or expired" in str(exc_info.value)
+        mock_save.assert_not_called()
+
+    def test_exchange_connection_failure_has_no_status_code(self, monkeypatch):
+        from cli.commands import auth as auth_mod
+
+        with patch("cli.commands.auth.api_post", side_effect=RuntimeError("refused")):
+            with pytest.raises(auth_mod.ExchangeCodeError) as exc_info:
+                auth_mod.exchange_cli_auth_code("c", server_url="https://agnes.example.com", token_name="n")
+        assert exc_info.value.status_code is None
+
+    def test_browser_login_success_returns_exchange_payload(self, monkeypatch):
+        from cli.commands import auth as auth_mod
+
+        exch = _make_response(200, {"token": "tok", "email": "bob@example.com", "expires_at": None})
+        with patch("cli.lib.loopback.capture_code_via_browser", return_value="code-1"):
+            with patch("cli.commands.auth.api_post", return_value=exch):
+                with patch("cli.commands.auth.save_token"):
+                    data = auth_mod.browser_login("https://agnes.example.com", no_browser=True)
+        assert data["email"] == "bob@example.com"
+
+    def test_browser_login_rejected_code_exits_1(self, monkeypatch):
+        import typer
+
+        from cli.commands import auth as auth_mod
+
+        exch = _make_response(400, {"detail": "code invalid or expired"})
+        with patch("cli.lib.loopback.capture_code_via_browser", return_value="code-1"):
+            with patch("cli.commands.auth.api_post", return_value=exch):
+                with pytest.raises(typer.Exit):
+                    auth_mod.browser_login("https://agnes.example.com", no_browser=True)
 
 
 class TestAuthLogout:
@@ -413,11 +504,13 @@ class TestAuthImportToken:
 
 class TestAuthWhoami:
     def test_whoami_no_token(self):
-        """Whoami exits when no token is stored."""
+        """Whoami exits when no token is stored, via the shared
+        `not_signed_in` typed error (task-9 review I-3)."""
         with patch("cli.commands.auth.get_token", return_value=None):
             result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 1
-        assert "Not logged in" in result.output
+        assert "Not signed in" in result.output
+        assert "agnes auth login" in result.output
 
     def test_whoami_sandbox_reports_brokered_identity(self, monkeypatch):
         """In a chat sandbox (AGNES_SESSION_ID set, no token by design) whoami
@@ -466,6 +559,17 @@ class TestAuthWhoami:
         assert "Not logged in" not in result.output
         assert "brokered session identity" in result.output
 
+    @staticmethod
+    def _mock_unreachable_server():
+        """task-7-review I-6: these legacy-decode tests exercise the
+        OFFLINE fallback (`GET /api/me` never answers), so `_fetch_me` must
+        be mocked to fail deterministically — never left to make a real,
+        unmocked HTTP call to `http://localhost:8000` that only "worked" by
+        luck (nothing listening there on the reviewer's/CI's machine)."""
+        import httpx
+
+        return patch("cli.commands.auth._fetch_me", side_effect=httpx.ConnectError("connection refused"))
+
     def test_whoami_valid_token(self):
         """Whoami decodes JWT and shows user info. v19: no role claim."""
         import jwt as pyjwt
@@ -477,23 +581,27 @@ class TestAuthWhoami:
         )
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "alice@example.com" in result.output
 
     def test_whoami_invalid_token(self):
         """Whoami with garbled token exits with error."""
-        with patch("cli.commands.auth.get_token", return_value="not.a.jwt"):
-            result = runner.invoke(app, ["auth", "whoami"])
+        with patch("cli.commands.auth.get_token", return_value="not.a.jwt"), self._mock_unreachable_server():
+            with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                result = runner.invoke(app, ["auth", "whoami"])
         # May succeed or fail depending on jwt decode — either way no traceback
         assert result.exit_code in (0, 1)
 
     def test_whoami_shows_token_expiry(self):
         """Whoami surfaces the token's `exp` claim (#477)."""
-        import jwt as pyjwt
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        exp = datetime.now(timezone.utc) + timedelta(days=10)
+        import jwt as pyjwt
+
+        exp = datetime.now(UTC) + timedelta(days=10)
         token = pyjwt.encode(
             {"email": "alice@example.com", "exp": int(exp.timestamp())},
             "secret",
@@ -501,7 +609,9 @@ class TestAuthWhoami:
         )
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "Token:" in result.output
         assert "valid until" in result.output
@@ -513,7 +623,9 @@ class TestAuthWhoami:
         token = pyjwt.encode({"email": "alice@example.com"}, "secret", algorithm="HS256")
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "expiry unknown" in result.output
 
@@ -521,6 +633,7 @@ class TestAuthWhoami:
 def test_da_login_sends_password(monkeypatch):
     import httpx
     from typer.testing import CliRunner
+
     from cli.commands import auth as auth_mod
 
     captured = {}
@@ -554,8 +667,9 @@ def test_da_login_sends_password(monkeypatch):
 def test_da_auth_token_create_calls_api(monkeypatch):
     import httpx
     from typer.testing import CliRunner
-    from cli.commands.auth import auth_app
+
     from cli.commands import tokens as tok_mod
+    from cli.commands.auth import auth_app
 
     captured = {}
 

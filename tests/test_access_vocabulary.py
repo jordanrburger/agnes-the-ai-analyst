@@ -1219,9 +1219,19 @@ class TestInheritedRowsCollapseToOneLine:
     def test_it_is_not_a_row_the_column_header_heads(self):
         """#2257 item 3. It is a sentence — no kind, no tier, nothing to
         revoke — so on a group that holds nothing else the four column labels
-        headed a band label and nothing more."""
+        headed a band label and nothing more.
+
+        `danglingRows` joined the second argument in TCRD-268 and does not
+        weaken this: a dangling grant IS a row, filling all four columns
+        (kind, id, state, Revoke), so a group whose only holding is an
+        orphaned grant wants the header. `inheritedLine` — the sentence this
+        class is about — is what must stay out, which is why the argument is
+        `setElsewhereRows` and not `setElsewhere` (that one has the sentence
+        concatenated onto it).
+        """
         src = self._source()
-        assert "const colhd = holdingHeadsRows(changeHere, setElsewhereRows) ?" in src
+        assert "const colhd = holdingHeadsRows(changeHere, setElsewhereRows + danglingRows) ?" in src
+        assert "holdingHeadsRows(changeHere, setElsewhere)" not in src
 
     def test_the_everyone_entry_never_shows_it(self):
         """Zero by construction: `grantsFor` returns only direct rows for the

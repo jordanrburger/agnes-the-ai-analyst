@@ -1,3 +1,20 @@
+    <!-- Client diagnostics ring buffer — window.onerror / unhandledrejection /
+         a fetch() wrapper recording non-2xx responses, last 20 entries kept
+         in memory only. Loaded FIRST and non-deferred so it is installed
+         before any later script (including the rest of this file) can throw
+         or fetch — a handler wired after the fact misses everything that
+         already happened. Feeds the "Report a problem" dialog's auto-
+         attached context (issue_report.js); nothing is sent anywhere until
+         that dialog submits. See app/web/static/js/client_diag.js.
+
+         Gated on `can_report_issue` for the same reason the dialog is: on an
+         instance where reporting is unavailable (DuckDB app-state backend)
+         there is nothing that could ever read the buffer, so wrapping every
+         `fetch` on every page would be instrumentation with no consumer
+         (#2402). The flag comes from `_chrome_ctx`; a page
+         rendered without it simply does not load the script, which is the
+         same outcome as the dialog not rendering. -->
+    {% if can_report_issue %}<script src="{{ static_url('js/client_diag.js') }}"></script>{% endif %}
     <!-- Cache-buster URLs for /static assets that a plain <script src> or
          hardcoded fetch() can't run through static_url() (external file, or
          a lazy runtime fetch/import) — so VersionedStaticFiles' immutable
@@ -9,6 +26,38 @@
       window._agLucideSpriteUrl = "{{ static_url('vendor/lucide-sprite.svg') }}";
       window._agMermaidUrl = "{{ static_url('vendor/mermaid.min.js') }}";
       window._agTourUrl = "{{ static_url('js/tour.js') }}";
+      // html-to-image (1.11.11, ~19 KB) — same lazy-load contract as mermaid
+      // above: only fetched by issue_report.js when a report includes a
+      // screenshot, so a caller who never files one never pays for it.
+      window._agHtmlToImageUrl = "{{ static_url('vendor/html-to-image.min.js') }}";
+      {# The onboarding kill switch (features.onboarding_enabled), read by
+         tour.js's entry points and chat_onboarding.js's checklist. Stamped
+         HERE because this partial is included from both base.html and
+         base_ds.html, so every page carries it — tour.js is imported from
+         four places (chat_onboarding.js, agents.html, skills.html, and
+         base_ds.html's resume boot) and a flag missing on any one of them
+         would leave that page's tour running after the operator turned
+         onboarding off. Absent (an unrendered page, a test fixture) is
+         treated as ON by the readers, so the switch can only ever be an
+         explicit `false`. #}
+      window._agOnboardingEnabled = {{ onboarding_enabled() | tojson }};
+      {# The instance's short brand, read by tour.js's `brandShort()` for the
+         popover header and the final step's "Take {brand} to my tools"
+         (#2596). Stamped HERE for both reasons the switch above is: this
+         partial is included from base.html AND base_ds.html, so every page
+         carries it, and it is a classic non-deferred script rather than a
+         module. Stamping it in base_ds.html alone left the three pages still
+         extending base.html (the catalog detail views) with the global
+         undefined — and the rail's checklist can launch the tour from any of
+         them, so a white-labelled instance still read "Agnes is showing you
+         around" there: the very bug #2596 fixes, surviving on three pages.
+         Unlike chat_onboarding.js, tour.js has no server-rendered element to
+         read a `data-brand-short` off, so this global is its only seam. #}
+      window._agBrandShort = {{ instance_brand_short | default('Agnes', true) | tojson }};
+      {# Which rail the welcome tour is describing: under `named_browse_destinations`
+         the Library holds only files, outputs and collections, and two of the
+         tour's cards say so (tour.js reads this once, at module load). #}
+      window._agNamedDestinations = {{ (named_browse_destinations | default(false)) | tojson }};
     </script>
     <!-- Lucide sprite loader (#1503) — injects vendor/lucide-sprite.svg inline
          so `ds.icon()` / `iconEl()` can use SAME-DOCUMENT <use href="#name">
@@ -58,6 +107,13 @@
          event handlers (click/change/keydown/DOMContentLoaded) — never at
          top-level parse time — by which point the globals are defined. -->
     <script src="{{ static_url('js/modal.js') }}"></script>
+    <!-- "Report a problem" dialog (#issue-dialog, rendered from
+         _issue_dialog.html when can_report_issue). Deferred — the dialog is
+         opened from a click, never at parse time — and a no-op on any page
+         where the partial did not render (DuckDB app-state backend, or a
+         base.html page that never includes it). See
+         app/web/static/js/issue_report.js. -->
+    <script src="{{ static_url('js/issue_report.js') }}" defer></script>
     <!-- Shared confirm-and-retry for the connection-repoint 409. Loaded here,
          not per page, because all four surfaces that write a data_source
          connection need it and only one of them owns a dialog. Depends on
@@ -421,6 +477,9 @@
           {% endif %}
           { label: 'Flea submissions',            hint: 'admin · g r',  href: '/admin/store/submissions' },
           { label: 'Prompts',                     hint: 'admin',        href: '/admin/prompts' },
+          {% if can_report_issue %}
+          { label: 'Issue reports',               hint: 'admin',        href: '/admin/issues' },
+          {% endif %}
           { label: '— User-facing —',             hint: 'separator',    href: null },
           { label: 'Catalog',                     hint: 'user',         href: '/catalog' },
           { label: 'Catalog · Browse',            hint: 'user',         href: '/catalog#browse' },
@@ -430,6 +489,10 @@
           { label: 'Memory mining (my consent)',  hint: 'privacy',      href: '/me/memory-mining' },
           { label: 'Marketplace',                 hint: 'user',         href: '/marketplace' },
           { label: 'Activity (mine)',             hint: 'user',         href: '/me/activity' },
+          { label: 'What\u2019s new',                  hint: 'user',         href: '/whats-new' },
+          {% if can_report_issue %}
+          { label: 'My reports',                  hint: 'user',         href: '/me/issues' },
+          {% endif %}
           {% if can_agent_profiles %}
           { label: 'My agents',                   hint: 'user',         href: '/agents' },
           {% endif %}

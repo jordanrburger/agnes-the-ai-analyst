@@ -4,9 +4,9 @@
    Recipes all render through this one macro so the look stays identical
    everywhere. Styles: static/css/catalog_card.css (.cc-* prefix).
 
-   A matching JS twin — renderCatalogCard() in catalog_unified.html —
-   emits the SAME DOM for the client-hydrated kinds (plugins, recipes).
-   Keep the two in lockstep.
+   The JS twin that emitted the same DOM for client-hydrated kinds was
+   retired with the browse shells that loaded it; kind_glyph() below is
+   still live, and its client-side transcription is static/js/kind_glyph.js.
 
    `c` contract (all keys optional unless noted):
      kind        'data'|'plugins'|'memory'|'recipes'  (required)
@@ -115,6 +115,15 @@
        content reaches. It is marked in neutral ink instead, which is also
        what keeps it legible beside a coloured kind in a mixed row. #}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M16 20v-1.6a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="7.5" r="3.5" stroke="currentColor" stroke-width="1.6"/><path d="M16.5 4.4a3.5 3.5 0 0 1 0 6.7M21 20v-1.6a4 4 0 0 0-3-3.87" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  {%- elif kind == 'agent_template' -%}
+    {# An agent TEMPLATE — a role written down for others to build their own
+       agent from (the Library kind behind /skills?type=agent). A sheet with a
+       small robot face on it: the DOCUMENT that describes an agent, not the
+       agent. It used to share the 'agent' robot below, so the Library's
+       Agent-templates band, the rail's Agents link and the chat's agent
+       picker all wore one mark for two different things (TCRD-282). The
+       noun stays "Agent template"; the mark is what tells them apart. #}
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l4 4v14H6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 3v4h4" stroke="currentColor" stroke-width="1.6"/><rect x="8.5" y="12" width="7" height="5" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M12 10.2V12M11 14.5h.01M13.5 14.5h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="9.4" r="0.9" fill="currentColor"/></svg>
   {%- elif kind == 'agent' -%}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M12 4v4M8.5 13h.01M15.5 13h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="4" r="1.2" fill="currentColor"/></svg>
   {%- else -%}

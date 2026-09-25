@@ -1,0 +1,376 @@
+"""Analyst-corpus driver — facet extraction over Claude Code session JSONL.
+
+A ``SessionProcessor`` on the existing session-pipeline framework, so it
+inherits the per-``(processor, session_file)`` state row, content-hash
+idempotency, ``version``-bump backfill and scheduler cadence unchanged. The
+only thing this module owns is the JSONL -> ``ConversationRecord`` mapping;
+every facet decision lives in ``src/session_analysis``, shared with the chat
+driver.
+
+Two caches sit in front of the LLM and they answer different questions. The
+framework's own file-hash state answers "did this FILE change"; the
+``conversation_end`` check here answers "did this CONVERSATION change". Both
+are needed: a resumed session rewrites the file without necessarily adding a
+turn, and the expensive call is worth skipping in that case.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from connectors.llm.base import StructuredExtractor
+from connectors.llm.exceptions import LLMTimeoutError
+from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
+from services.session_pipeline.lib import parse_jsonl
+from src.session_analysis.extract import extract_facets
+from src.session_analysis.llm_model import extractor_model
+from src.session_analysis.prompt import clip_transcript
+from src.session_analysis.record import ConversationRecord, Message, already_extracted
+
+logger = logging.getLogger(__name__)
+
+#: Non-conversational JSONL event types that must never become a `Message`.
+#: Canonical copy lives in `services/session_processors/usage_lib.py`
+#: (`_SKIP_TYPES`) — defined again here rather than imported so this module
+#: doesn't take on usage_lib's unrelated `src.repositories` import for one
+#: frozenset. Keep the two lists in sync; both describe the same JSONL wire
+#: format.
+#: Filename prefix the runner gives exported CHAT sessions. Same constant
+#: as `services/session_processors/usage.py::_CHAT_SESSION_PREFIX`.
+_CHAT_SESSION_PREFIX = "chat-"
+
+#: Legacy top-level tool-result event type (see `usage_lib.py`). Newer
+#: sessions carry the same information as an inline `tool_result` block.
+_LEGACY_TOOL_RESULT_TYPE = "tool_use_result"
+
+_SKIP_TYPES = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
+
+#: Upper bound on one ``extract_facets`` call's wall clock, passed as
+#: ``timeout_s``. Inside a budgeted runner tick the call gets what is LEFT of
+#: the tick (``TICK_DEADLINE``) if that is smaller, so the last session of a
+#: tick cannot run two minutes past it; outside a budgeted tick (the one-shot
+#: path) this cap is the only lever. Matches
+#: ``src.anonymization_ner.DEFAULT_TIMEOUT_S``, the existing convention for
+#: an LLM call with no caller-side deadline of its own.
+_LLM_CALL_TIMEOUT_S = 120.0
+
+#: Below this much remaining tick budget the call is not started at all: the
+#: runner is about to stop visiting candidates anyway, and a five-second LLM
+#: call is a paid failure, not an answer. The raise leaves the session
+#: unprocessed, so the next tick picks it up first thing.
+_MIN_CALL_TIMEOUT_S = 5.0
+
+
+def _call_budget() -> float:
+    deadline = TICK_DEADLINE.get()
+    if deadline is None:
+        return _LLM_CALL_TIMEOUT_S
+    remaining = deadline - time.monotonic()
+    if remaining < _MIN_CALL_TIMEOUT_S:
+        raise LLMTimeoutError(
+            f"facets: {remaining:.1f}s of the tick budget left, below the {_MIN_CALL_TIMEOUT_S:.0f}s floor; "
+            "the session is retried next tick"
+        )
+    return min(_LLM_CALL_TIMEOUT_S, remaining)
+
+
+def _content_text(content: Any) -> str:
+    """Flatten Claude Code's content shapes to text.
+
+    ``content`` is a string on user turns and a list of typed blocks on
+    assistant turns. Non-text blocks (tool_use, thinking) contribute nothing
+    to the transcript the model classifies.
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                parts.append(str(block.get("text", "")))
+            elif isinstance(block, str):
+                parts.append(block)
+        return "\n".join(parts)
+    return ""
+
+
+def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
+    """Map parsed session JSONL onto the shared input contract."""
+    from datetime import datetime
+
+    messages: list[Message] = []
+    tool_names: list[str] = []
+    tool_errors = 0
+    user_turns = 0
+    timestamps: list[datetime] = []
+    model: str | None = None
+
+    for turn in turns:
+        # Claude Code session files interleave non-conversational events
+        # (progress ticks, system banners, ...) with real messages. These
+        # never become a `Message` — including one never reached this far
+        # before, `message_count` and `last_message_role` were arbitrary on
+        # any real session, and reconcile.py's Rule 3 read whatever role a
+        # `progress`/`system` event happened to fall back to.
+        if str(turn.get("type") or "") in _SKIP_TYPES:
+            continue
+
+        raw_ts = turn.get("timestamp")
+        if isinstance(raw_ts, str):
+            try:
+                timestamps.append(datetime.fromisoformat(raw_ts.replace("Z", "+00:00")))
+            except ValueError:
+                pass
+
+        # Older Claude Code JSONL stores a tool result as a TOP-LEVEL
+        # `tool_use_result` event rather than an inline block in a user
+        # message — `usage_lib.py` documents and handles both shapes. Without
+        # this branch such an event became an empty message whose role was
+        # the literal string "tool_use_result", so `last_message_role` never
+        # equalled "tool" (Rule 3, abrupt termination, stayed dead on those
+        # sessions) and its `is_error` flag was never counted.
+        if str(turn.get("type") or "") == _LEGACY_TOOL_RESULT_TYPE:
+            messages.append(Message(role="tool", content=""))
+            if turn.get("is_error"):
+                tool_errors += 1
+            continue
+
+        msg = turn.get("message") or {}
+        content = msg.get("content")
+        content_blocks = content if isinstance(content, list) else []
+        text = _content_text(content)
+        raw_role = str(msg.get("role") or turn.get("type") or "")
+
+        has_tool_result = any(
+            isinstance(block, dict) and block.get("type") == "tool_result" for block in content_blocks
+        )
+        # Per this repo's documented JSONL shape, a tool_result block rides
+        # INSIDE a user-role message — it is Claude Code reporting a tool's
+        # output back, not the human typing. Tag that turn "tool" (matching
+        # what deterministic.py's assistant_responded_after_last_tool checks
+        # for) and keep it out of turn_count, so Rule 3 (abrupt termination)
+        # and Rule 4 (long-engaged) see genuine back-and-forth rather than
+        # tool volume. A message that ALSO carries real user text (the
+        # shape allows it even if Claude Code itself doesn't produce it) is
+        # still a genuine turn: the human typed something, so it counts as
+        # "user" and that text stays in the transcript.
+        #
+        # There is deliberately no `role in {"tool", "tool_result"}` branch
+        # beside this one: no shape this pipeline reads sets `message.role`
+        # to either, so it could only ever be dead code pretending to be a
+        # supported case.
+        if raw_role == "user" and has_tool_result and not text.strip():
+            role = "tool"
+        else:
+            role = raw_role
+            if role == "user":
+                user_turns += 1
+
+        if not model and isinstance(msg, dict) and msg.get("model"):
+            model = str(msg["model"])
+
+        if role:
+            messages.append(Message(role=role, content=text))
+
+        for block in content_blocks:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                tool_names.append(str(block.get("name") or "unknown"))
+            if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
+                tool_errors += 1
+
+    transcript = clip_transcript("\n".join(f"{m.role}: {m.content}" for m in messages if m.content))
+
+    return ConversationRecord(
+        source="analyst",
+        thread_id=thread_id,
+        conversation_start=min(timestamps) if timestamps else None,
+        conversation_end=max(timestamps) if timestamps else None,
+        transcript=transcript,
+        messages=tuple(messages),
+        turn_count=user_turns,
+        message_count=len(messages),
+        tool_call_count=len(tool_names),
+        tool_names=tuple(tool_names),
+        tool_error_count=tool_errors,
+        # The JSONL carries no run-status field; absence of evidence is not
+        # an error, so this stays clean and the LLM verdict decides.
+        last_run_status=None,
+        error_types=(),
+        # No thumbs on this corpus. None, never 0 — 0 would read as neutral
+        # feedback that was never given.
+        explicit_feedback_rating=None,
+        total_tokens=None,
+        total_cost=None,
+        primary_model=model,
+        # No agent run behind a laptop session, so nothing can report what
+        # became of its work.
+        external_outcome_rating=None,
+    )
+
+
+class FacetsProcessor:
+    """Extract facets for one analyst session per call."""
+
+    name = "facets"
+    #: Hourly. Facet extraction is not time-critical and each tick can cost
+    #: real money, so it runs far less often than the cheap local processors.
+    #: Declared for the contract's sake; the cadence that actually fires is
+    #: the scheduler's ``SCHEDULER_SESSION_FACETS_INTERVAL`` row, whose
+    #: default (3600s) mirrors this value.
+    cadence_minutes = 60
+    #: Bump ONLY with a deliberate prompt change — it reprocesses everything.
+    version = 1
+
+    def __init__(
+        self,
+        extractor: StructuredExtractor,
+        *,
+        model: str,
+        repo_factory: Callable[[], Any],
+        max_sessions_per_run: int | None = None,
+    ) -> None:
+        self._extractor = extractor
+        self._model = model
+        self._repo_factory = repo_factory
+        #: Read by ``/api/admin/run-session-processor`` (via ``getattr``, so
+        #: no other processor has to declare it) and passed to the runner as
+        #: its attempt cap for this tick. This is how
+        #: ``session_analysis.max_conversations_per_run`` — documented as
+        #: "per scheduler tick, per corpus" — reaches the ANALYST corpus;
+        #: without it the analyst side was bounded only by the generic
+        #: ``SESSION_PROCESSOR_MAX_PER_RUN`` env default and an operator
+        #: lowering the YAML knob to cap a backfill was silently ignored.
+        #: The endpoint takes the TIGHTER of the two, so the platform-wide
+        #: protective ceiling still applies.
+        self.max_sessions_per_run = max_sessions_per_run
+
+    def process_session(
+        self,
+        session_path: Path,
+        username: str,
+        session_key: str,
+        conn: duckdb.DuckDBPyConnection,
+        **kwargs: object,
+    ) -> ProcessorResult:
+        # ``**kwargs`` is load-bearing, not defensive padding: the runner calls
+        # every processor with ``user_id=resolved_uid`` (see
+        # ``services/session_pipeline/runner.py``), and a processor that does
+        # not consume that context still has to ACCEPT it. Without this, every
+        # analyst session raises TypeError before extraction, the runner leaves
+        # the state row unwritten, and each tick retries the same files forever
+        # while producing no facets. ``verification.py`` carries the same
+        # parameter for the same reason.
+        turns = parse_jsonl(session_path)
+        if not turns:
+            return ProcessorResult(items_count=0)
+
+        thread_id = next((str(t["sessionId"]) for t in turns if t.get("sessionId")), session_key)
+
+        # Chat sessions are NOT this driver's corpus, even though they share a
+        # directory. `run_processor` exports recently-active chat sessions as
+        # `<user_id>/chat-<chat_id>.jsonl` before every scan
+        # (`_sweep_chat_session_exports`); without a guard the same
+        # conversation is extracted twice — here as source="analyst" and by
+        # `app/worker/kinds_session_facets.py` as source="chat". The key is
+        # (source, thread_id), so the rows do not collide: both persist,
+        # double-billing the LLM and double-counting the conversation in every
+        # aggregate.
+        #
+        # The test is the export's own SIGNATURE, not its filename. The
+        # exporter names the file after the chat id AND writes that same id as
+        # every turn's `sessionId` (`app/chat/session_export.py::
+        # messages_to_turns`), so `chat-<sessionId>.jsonl` identifies a file
+        # this instance generated. Keying on the `chat-` prefix alone would be
+        # a naming convention masquerading as provenance, and the upload API
+        # accepts any safe filename — an analyst who uploaded
+        # `chat-quarterly-review.jsonl` would silently never get facets.
+        #
+        # The chat driver keeps this corpus because it sees strictly more:
+        # feedback verdicts (Rule 1), real token costs, and recorded error
+        # status from the llm_calls ledger, none of which survives the export.
+        if session_key.rsplit("/", 1)[-1] == f"{_CHAT_SESSION_PREFIX}{thread_id}.jsonl":
+            return ProcessorResult(items_count=0)
+
+        record = record_from_turns(turns, thread_id=thread_id)
+
+        repo = self._repo_factory()
+        # (conversation_end, prompt_version) — the version half is what makes a
+        # deliberate prompt change actually reprocess. Without it a `version`
+        # bump re-offers every file and then skips every one of them.
+        # One row, not the whole corpus: the runner calls this once per
+        # session, so `get_cache_keys` here would re-read every stored
+        # analyst key per candidate.
+        cached = repo.get_cache_key("analyst", thread_id)
+        if already_extracted(cached, record.conversation_end):
+            logger.debug("facets: %s unchanged, skipping", thread_id)
+            return ProcessorResult(items_count=0)
+
+        # A raise here is deliberate: the runner will NOT mark the session
+        # processed, so a transient LLM failure retries on the next tick.
+        facets = extract_facets(record, self._extractor, model=self._model, timeout_s=_call_budget())
+        if not repo.upsert(facets.to_row()):
+            # See SessionFacetsRepositoryPg.upsert: a concurrent pass already
+            # stored a newer extraction of this conversation. The stored row
+            # wins; this session still counts as processed.
+            logger.info(
+                "session-facets: kept a newer stored row for analyst/%s, discarding this one",
+                record.thread_id,
+            )
+        return ProcessorResult(items_count=1)
+
+
+def build_facets_processor() -> FacetsProcessor:
+    """Construct from instance config + env. Raises when the feature is off
+    or the LLM is unconfigured — the registry catches that and simply omits
+    the processor, exactly as it does for verification."""
+    from app.instance_config import get_session_analysis_config
+    from connectors.llm import create_extractor_from_env_or_config
+    from src.repositories import session_facets_repo
+
+    cfg = get_session_analysis_config()
+    if cfg is None:
+        raise RuntimeError("session_analysis is disabled")
+    if "analyst" not in cfg["corpora"]:
+        raise RuntimeError("session_analysis: analyst corpus not enabled")
+
+    try:
+        from app.instance_config import load_instance_config
+
+        try:
+            instance_config = load_instance_config()
+        except (ValueError, FileNotFoundError):
+            instance_config = {}
+        ai_config = instance_config.get("ai") if instance_config else None
+        if cfg["model"] and ai_config:
+            ai_config = {**ai_config, "model": cfg["model"]}
+    except Exception:
+        ai_config = None
+
+    extractor = create_extractor_from_env_or_config(ai_config)
+    # Read the model back OFF THE EXTRACTOR, never off cfg. When there is no
+    # `ai:` block, `create_extractor_from_env_or_config` falls back to an
+    # env-credential extractor pinned to its own DEFAULT_MODEL and silently
+    # ignores `session_analysis.model` — trusting cfg here would stamp every
+    # `session_facets` row (and the llm_calls provenance beside it) with a
+    # model that never ran, which is worse than the pin not applying.
+    model = extractor_model(extractor) or cfg["model"] or "unknown"
+    if cfg["model"] and model != cfg["model"]:
+        logger.warning(
+            "session_analysis.model=%r could not be applied: no `ai:` block in "
+            "instance.yaml, so the LLM was built from environment credentials "
+            "on %r. Add an `ai:` block to pin the model.",
+            cfg["model"],
+            model,
+        )
+    return FacetsProcessor(
+        extractor=extractor,
+        model=model,
+        repo_factory=session_facets_repo,
+        max_sessions_per_run=cfg["max_conversations_per_run"],
+    )

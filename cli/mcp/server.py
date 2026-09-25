@@ -32,13 +32,13 @@ tool sandbox, which blocks outbound HTTP. Credentials are read from
 
 from __future__ import annotations
 
-from typing import Literal
-
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from mcp.server.fastmcp import FastMCP
 
+from cli import issue_status_filter
 from cli.client import api_get
 from cli.config import get_server_url, get_token
 from cli.query_hints import missing_table, remote_table_hint
@@ -51,6 +51,7 @@ from src.mcp_tooling import (
     progressive_tool,
 )
 from src.remote_engines import strip_one_trailing_semicolon
+from src.sql_masking import terminate_subquery_body
 
 mcp = FastMCP(
     "Agnes",
@@ -81,9 +82,18 @@ def _mcp_error(context: str, exc: V2ClientError) -> str:
 
 @tool(read_only=True)
 def server_info() -> dict:
-    """Return the configured Agnes server URL and your account email.
+    """Return the configured Agnes server URL and whether you are an admin.
 
     Useful as a quick connectivity check at the start of a session.
+
+    ``is_admin`` comes from ``GET /api/me/effective-access`` and is absent
+    (not ``False``) when that read did not succeed — "we could not tell" and
+    "you are not an admin" are different answers.
+
+    No ``user_email``: this read ``/api/me``, a path the server does not
+    serve, so the field was never populated in practice. The streamable twin
+    in ``app/api/mcp/foundation_tools.py`` carried the same dead read and is
+    fixed the same way.
     """
     server_url = get_server_url()
     token = get_token()
@@ -94,10 +104,9 @@ def server_info() -> dict:
             info["health"] = resp.json()
     except Exception:
         info["health"] = "unreachable"
-    # Resolve email from /api/me if available
     try:
-        me = api_get_json("/api/me")
-        info["user_email"] = me.get("email", "")
+        me = api_get_json("/api/me/effective-access")
+        info["is_admin"] = bool(me.get("is_admin"))
     except Exception:
         pass
     return info
@@ -168,13 +177,36 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     if q:
         params["q"] = q
     try:
-        return api_get_json(f"/api/collections/{collection_id}", **params)
+        # TWO calls, exactly like the HTTP foundation server's sibling — the
+        # detail endpoint for the metadata, `/files` for the page. Sending
+        # `limit`/`offset`/`q` to `GET /api/collections/{id}` instead looked
+        # equivalent and passed every parity guard (the signatures match),
+        # but that endpoint declares none of those parameters, so FastAPI
+        # dropped all three silently: `q="Riveron"` came back as the
+        # endpoint's own unfiltered 25-file preview, and an agent reading
+        # `files` concluded the collection held no such file. Observed live.
+        detail = api_get_json(f"/api/collections/{collection_id}")
+        page = api_get_json(f"/api/collections/{collection_id}/files", **params)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collection_get", exc)) from exc
 
+    files = page.get("files", [])
+    total = page.get("total", len(files))
+    # The offset the SERVER used, not the one asked for — it clamps a
+    # negative or out-of-range value, and deriving `truncated` from the
+    # requested one then reports more pages than exist (see the HTTP
+    # sibling and tests/test_mcp_tool_parity.py).
+    effective_offset = page.get("offset", offset)
+    detail["files"] = files
+    detail["files_total"] = total
+    detail["files_truncated"] = total > (effective_offset + len(files))
+    detail["files_limit"] = page.get("limit", limit)
+    detail["files_offset"] = effective_offset
+    return detail
+
 
 @tool(read_only=True)
-def collections_search(query: str, k: int = 10, collection_id: str = "") -> dict:
+def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
     """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
     Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
@@ -184,7 +216,7 @@ def collections_search(query: str, k: int = 10, collection_id: str = "") -> dict
     ``hybrid`` (lexical + semantic) or ``lexical_only`` — the degraded mode
     when the server has no embedding model installed.
 
-    Behaviours that make a reasonable query miss — search the
+    Behaviors that make a reasonable query miss — search the
     document's TEXT first:
 
     * **file names are a fallback, not an index.** The words inside a
@@ -205,9 +237,11 @@ def collections_search(query: str, k: int = 10, collection_id: str = "") -> dict
     Long passages are shortened to fit the tool output budget rather than
     failing the call. When the response carries ``truncated: true``, each hit
     whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-    ``…``) — never summarise a prefix as the whole passage. Read the document
-    in full with ``collection_file_read(collection_id=<corpus_id>,
-    file_id=<file_id>)`` (a chunk hit carries both), or narrow the query /
+    ``…``) — never summarize a prefix as the whole passage. Read the document
+    with ``collection_file_read(collection_id=<corpus_id>,
+    file_id=<file_id>)`` (a chunk hit carries both) — that returns the
+    document's FIRST page; follow its ``next_offset`` with ``offset=``
+    until it is null, as its own docstring says — or narrow the query /
     lower ``k``; ``truncated_note`` says exactly what was cut.
 
     A large collection set (#2151) can ALSO set ``truncated: true`` for a
@@ -219,10 +253,42 @@ def collections_search(query: str, k: int = 10, collection_id: str = "") -> dict
     corpus by (e.g. only common words) is refused outright rather than
     silently ranking an arbitrary slice; the tool call raises with the
     server's ``search_query_too_broad`` detail in that case.
+
+    The response also carries ``truncated_source`` — ``body`` (passages
+    matched more than one request can rank: your query really is broad),
+    ``filename`` (only file NAMES overflowed, which says nothing about
+    the query) or ``both``. Branch on that field, not on the prose.
+
+    **Narrowing to a folder.** ``path_prefix`` restricts the search to files
+    whose path starts with it — the right move for follow-on work, where a
+    crawled bucket is ONE collection holding every client's documents and
+    ``collection_id`` cannot separate them. Resolve the folder first
+    (``collection_get(collection_id=…, q="<client>")``, or the fact graph),
+    then search inside it: one client's document should not have to out-rank
+    thousands of chunks of everyone else's invoices. Prefixes match
+    literally and are case-sensitive; pass the ``path`` a file listing
+    showed you, cut at the folder boundary (e.g. ``"00_Customers/Acme/"``).
+
+    A refused search (``search_query_too_broad``) carries a ``reason``:
+    ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
+    means the candidate limit filled before anything matched, so the search
+    read only PART of the documents in scope — that is not evidence the
+    document is absent, and the fix is a narrower scope
+    (``path_prefix``/``collection_id``) or a more distinctive term, not a
+    retry.
+
+    Args:
+        query: Natural-language or keyword query.
+        k: Max results (default 10).
+        collection_id: Optional ``col_...`` id to restrict the search.
+        path_prefix: Optional folder path prefix to restrict the search
+            (e.g. ``"00_Customers/Acme/"``). Empty string means no filter.
     """
     params: dict = {"q": query, "k": k}
     if collection_id:
         params["corpus_id"] = collection_id
+    if path_prefix:
+        params["path_prefix"] = path_prefix
     try:
         return compact_search_results(api_get_json("/api/collections/search", **params), "collections_search")
     except V2ClientError as exc:
@@ -260,9 +326,11 @@ def knowledge_search(query: str, k: int = 10) -> dict:
     Long passages are shortened to fit the tool output budget rather than
     failing the call. When the response carries ``truncated: true``, each hit
     whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-    ``…``) — never summarise a prefix as the whole passage. Read the document
-    in full with ``collection_file_read(collection_id=<corpus_id>,
-    file_id=<file_id>)`` (a chunk hit carries both), or narrow the query /
+    ``…``) — never summarize a prefix as the whole passage. Read the document
+    with ``collection_file_read(collection_id=<corpus_id>,
+    file_id=<file_id>)`` (a chunk hit carries both) — that returns the
+    document's FIRST page; follow its ``next_offset`` with ``offset=``
+    until it is null, as its own docstring says — or narrow the query /
     lower ``k``; ``truncated_note`` says exactly what was cut.
     """
     try:
@@ -302,33 +370,45 @@ def knowledge_search(query: str, k: int = 10) -> dict:
 
 
 @tool(read_only=True)
-def collection_file_read(collection_id: str, file_id: str) -> dict:
+def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> dict:
     """Read one file's text straight, without guessing search terms.
 
     Use this when you know WHICH file you want — "what is in this
-    document?", "summarise this upload". ``collections_search`` is for when
-    you do not: it needs words that appear in the body, and it cannot
-    enumerate a collection (see its own note).
+    document?", "summarize this upload". `collections_search` is for
+    when you do not: it needs words that appear in the body, and it
+    cannot enumerate a collection (see its own note).
 
-    Returns ``kind`` plus, for readable files, ``text`` and ``truncated``.
-    The server caps the text (~20k characters), so ``truncated: true`` means
-    you are holding a PREFIX — do not summarise it as the whole document;
-    fall back to ``collections_search`` with a distinctive term to reach the
-    rest. Read ``text`` regardless of ``kind``: ``kind`` describes how a
-    BROWSER would show the file (``text`` / ``pdf`` / ``image``), and a PDF
-    comes back ``kind="pdf"`` while still carrying its ingested text. When
-    ``text`` is empty, ``reason`` says why (still ingesting, rejected, or
-    nothing extractable) — relay that rather than reporting an access error.
+    Returns ``kind`` plus, for readable files, ``text``, ``truncated``,
+    ``offset``, ``next_offset`` and ``total_chars``. One call returns
+    at most ~20k characters — a page, so a single read can never flood
+    the context window. ``truncated: true`` means you are holding a
+    PREFIX: do not summarize it as the whole document. To continue,
+    call again with ``offset=next_offset`` and keep going until
+    ``next_offset`` is null; ``total_chars`` says up front how many
+    pages that is, so decide whether the whole file is worth reading
+    before you page (a 200k-character file is ten calls). ``truncated:
+    true`` with ``next_offset: null`` means a very large plain-text
+    file continues past what the server reads of it — the rest is
+    reachable only through ``collections_search`` with a distinctive
+    term. Read ``text`` regardless of ``kind``: ``kind`` describes how
+    a BROWSER would show the file (``text`` / ``pdf`` / ``image``), and
+    a PDF comes back ``kind="pdf"`` while still carrying its ingested
+    text. When ``text`` is empty, ``reason`` says why (still ingesting,
+    rejected, or nothing extractable) — relay that rather than
+    reporting an access error.
 
-    Do not loop this over a whole collection: reading many files to answer
-    one question is what retrieval is for.
+    Do not loop this over a whole collection: reading many files to
+    answer one question is what retrieval is for. Paging through the
+    ONE file you were asked about is what ``offset`` exists for.
 
     Args:
         collection_id: Collection id from ``collections_list`` (``col_...``).
         file_id: File id from ``collection_get`` (``cf_...``).
+        offset: Character offset to read from — ``0`` (the default) for
+            the start, the previous response's ``next_offset`` to continue.
     """
     try:
-        return api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview")
+        return api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", offset=offset)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collection_file_read", exc)) from exc
 
@@ -387,7 +467,7 @@ def describe(table_id: str, rows: int = 5) -> dict:
     writing a query. ``sample.row_scope`` is present when this table has an
     access policy applied — the rows are YOUR scoped slice, not the whole
     table. When present, state that qualification in your answer; never
-    present a count or aggregate over the sample as an organisation-wide
+    present a count or aggregate over the sample as an organization-wide
     figure.
     """
     rows = min(max(1, rows), 50)
@@ -426,7 +506,7 @@ def query(sql: str, limit: int = 1000) -> dict:
     ``row_scope`` is present when a table this query touched has an access
     policy applied — the result is YOUR scoped slice, not the whole table.
     When present, state that qualification in your answer; never present an
-    aggregate over the result as an organisation-wide figure.
+    aggregate over the result as an organization-wide figure.
 
     ``semantic_validation`` is present only when the server's semantic layer
     has something to say about the statement — an error-severity constraint
@@ -496,7 +576,21 @@ def query_local(sql: str, limit: int = 1000) -> dict:
         # A trailing `;` is legal at the top level and fatal inside this wrap.
         # Same one-character rule the four server-side embed sites apply; the
         # shared helper is why this one no longer drifts from them.
-        wrapped = f"SELECT * FROM ({strip_one_trailing_semicolon(sql)}) AS _q LIMIT {limit}"
+        # `terminate_subquery_body` guards a trailing line comment (left
+        # behind once the `;` is stripped) from swallowing the closing paren.
+        # Known gap, deliberately left as-is: this path runs on the analyst's
+        # laptop with no comment-aware SELECT-only validator in front of it,
+        # so `SELECT 1; -- generated;` still has its inert comment `;`
+        # stripped and its real terminator embedded — DuckDB then raises a
+        # ParserException, loudly, rather than running anything unintended.
+        # Closing it needs a DuckDB-dialect comment masker that a CLI-only
+        # install can import; the one that exists is the security guard's
+        # lexer in `app/api/query.py`, a server module (FastAPI et al.) the
+        # analyst's install does not carry. Lifting that lexer into
+        # `src/sql_masking.py` is the fix, and it is a move of
+        # security-critical code that belongs in its own change.
+        body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
+        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {limit}"
         try:
             result = conn.execute(wrapped)
             columns = [d[0] for d in result.description]
@@ -652,6 +746,13 @@ def pull(skip_materialize: bool = False) -> dict:
         # stops resolving, and an MCP caller has no other way to learn why
         # (#1129 review).
         "snapshot_views_blocked": list(getattr(result, "snapshot_views_blocked", []) or []),
+        # #2536 (follow-up to #1979) — same reasoning as `snapshot_views_blocked`
+        # above: an MCP caller has no other way to learn that a
+        # policied table was auto-fetched (or declined for exceeding the
+        # cost cap) than through this response (Devin review, PR #2618,
+        # round 2 finding 2).
+        "access_policy_auto_snapshots": list(getattr(result, "access_policy_auto_snapshots", []) or []),
+        "access_policy_auto_snapshot_skipped": list(getattr(result, "access_policy_auto_snapshot_skipped", []) or []),
         "errors": result.errors,
         # `PullResult.duration_s` is the wall-clock duration of the call.
         # Was historically referenced here as `result.elapsed_s` with a
@@ -661,6 +762,105 @@ def pull(skip_materialize: bool = False) -> dict:
         # to `duration_s` to match `PullResult` + `--json` output.
         "duration_s": round(result.duration_s, 1),
     }
+
+
+# ── issue reports ────────────────────────────────────────────────────────────
+#
+# Same four tools as the HTTP foundation surface (app/api/mcp/
+# foundation_tools.py) — a caller connected through the sandboxed stdio
+# `agnes mcp` server can still file and follow a report without leaving
+# chat. The admin-only trio (issue_queue_list/issue_reply/issue_resolve)
+# stays HTTP-only: the admin queue is not something the sandboxed chat
+# agent needs, and #1707 Block 6 already closed this tool set to what
+# genuinely needs a local process. `cli.v2_client.api_post_json`/
+# `api_get_json` now carry a `headers=` kwarg (merged over the default
+# Authorization header, never replacing it), so every call below sends
+# `X-Agnes-Client: mcp` — the same signal the HTTP transport sends — and a
+# report filed this way lands with `source_surface="mcp"` server-side.
+_ISSUE_HEADERS = {"X-Agnes-Client": "mcp"}
+
+
+def _issue_ref(issue_id: str) -> str:
+    """Normalize `#42` / `42` / `iss_…` into a safe URL path segment — the
+    `#` these tools document starts a URI fragment and would truncate the
+    path (#2402)."""
+    from urllib.parse import quote
+
+    return quote(str(issue_id).strip().lstrip("#"), safe="")
+
+
+@tool(read_only=False, idempotent=False)
+def report_issue(
+    title: str,
+    body: str | None = None,
+    page_url: str | None = None,
+    context: dict | None = None,
+) -> dict:
+    """Report a problem to this Agnes instance.
+
+    Same tool as the server's `report_issue`; the report goes to the same queue.
+    """
+    payload = {
+        k: v for k, v in {"title": title, "body": body, "page_url": page_url, "context": context}.items() if v is not None
+    }
+    try:
+        return api_post_json("/api/issues", payload, headers=_ISSUE_HEADERS)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("report_issue", exc)) from exc
+
+
+@tool(read_only=True)
+def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -> dict:
+    """List your own issue reports.
+
+    status: active (not resolved, the default) | open | awaiting_customer |
+    resolved | all. ``awaiting_customer`` is set by the support tracker and
+    means the reporter is the one being waited on.
+
+    Same tool as the server's `list_my_issues`.
+    """
+    # Two tokens rather than a nested retry. This server talks to whichever
+    # instance the CLI is pointed at, so it meets the same version skew
+    # `cli/issue_status_filter` describes: an instance too old for `active`
+    # refuses a token the caller never chose, and only that token is retried.
+    for token in (status, issue_status_filter.FALLBACK):
+        try:
+            return api_get_json("/api/issues/mine", status=token, limit=limit, headers=_ISSUE_HEADERS)
+        except V2ClientError as exc:
+            retryable = token == issue_status_filter.DEFAULT and issue_status_filter.refuses_the_token(
+                exc.status_code, exc.body
+            )
+            if not retryable:
+                raise ValueError(_mcp_error("list_my_issues", exc)) from exc
+    raise AssertionError("unreachable: the loop returns or raises")
+
+
+@tool(read_only=True)
+def get_issue(issue_id: str) -> dict:
+    """One issue report and its comments (own report, or any report if admin).
+
+    Args:
+        issue_id: The issue id (``iss_…``), its number (``42``/``#42``), or the
+                support tracker's key (``TEAG-123``, case-insensitive).
+
+    Same tool as the server's `get_issue`.
+    """
+    try:
+        return api_get_json(f"/api/issues/{_issue_ref(issue_id)}", headers=_ISSUE_HEADERS)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("get_issue", exc)) from exc
+
+
+@tool(read_only=False)
+def issue_comment(issue_id: str, body: str) -> dict:
+    """Add a comment to an issue report you filed (or, as admin, any report).
+
+    Same tool as the server's `issue_comment`.
+    """
+    try:
+        return api_post_json(f"/api/issues/{_issue_ref(issue_id)}/comments", {"body": body}, headers=_ISSUE_HEADERS)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("issue_comment", exc)) from exc
 
 
 # ── hosted data apps ─────────────────────────────────────────────────────────
@@ -706,10 +906,14 @@ def data_apps_list(kind: Literal["", "hosted", "linked"] = "") -> dict:
               lists both.
 
     Mirrors ``GET /api/data-apps[?kind=]`` and ``agnes app list [--linked]``.
+    Returns a friendly ``data_apps_disabled`` payload (not an error) if data
+    apps are disabled on this instance, like the render-directive tools below.
     """
     try:
         return api_get_json("/api/data-apps", **({"kind": kind} if kind else {}))
     except V2ClientError as exc:
+        if _is_data_apps_disabled(exc):
+            return _data_apps_disabled_payload()
         raise ValueError(_mcp_error("data_apps_list", exc)) from exc
 
 
@@ -965,7 +1169,9 @@ def data_app_share_get(slug: str) -> dict:
 #: than let it derive to one, matching the HTTP foundation tool's explicit
 #: title (test_stdio_and_http_agree_on_shared_tool_behaviour).
 @tool(read_only=False, idempotent=True, title="Update Data App Sharing")
-def data_app_share(slug: str, groups: list[str] | None = None, everyone: bool = False) -> dict:
+def data_app_share(
+    slug: str, groups: list[str] | None = None, everyone: bool = False, confirm_broad_share: bool = False
+) -> dict:
     """Set which groups a hosted data app is shared with — app owner or Admin only.
 
     Sets the DESIRED END STATE: replaces the whole audience list rather than
@@ -978,24 +1184,37 @@ def data_app_share(slug: str, groups: list[str] | None = None, everyone: bool = 
                   ``data_app_share_get``'s ``available_groups``. Empty/omitted
                   (default) shares with no named group.
         everyone: Share with the whole workspace in addition to ``groups``.
+        confirm_broad_share: Required when sharing broadly (any group, or
+                  ``everyone``) on an app with declared data packages
+                  (``data_app_get``'s ``data_package_ids``) still in
+                  ``owner`` data identity — every viewer would otherwise see
+                  the OWNER's own row-level slice, not their own. Without
+                  it that combination raises a
+                  ``broad_share_needs_confirmation`` error and nothing is
+                  shared. Never set this without asking the user first.
 
     Returns the same shape as ``data_app_share_get``. Mirrors
     ``PUT /api/sharing/data_app/{slug}`` and ``agnes app share <slug>
-    --group ... [--everyone] [--private]``.
+    --group ... [--everyone] [--private] [--confirm-broad-share]``.
     """
     try:
         available = _get_share_groups()
         group_ids = _resolve_share_group_ids(groups or [], available)
         if everyone and "everyone" not in group_ids:
             group_ids.append("everyone")
-        state = api_put_json(f"/api/sharing/data_app/{slug}", {"group_ids": group_ids})
+        state = api_put_json(
+            f"/api/sharing/data_app/{slug}",
+            {"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_share({slug})", exc)) from exc
     return _share_state_dict(state, available)
 
 
 @tool(read_only=False, idempotent=True)
-def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewer"]) -> dict:
+def data_app_set_data_identity(
+    slug: str, data_identity: Literal["owner", "viewer"], confirm_broad_share: bool = False
+) -> dict:
     """Set which identity a hosted data app's own data calls run as — app owner or Admin only.
 
     ``"owner"`` (today's default) runs the app's server-side data calls as its
@@ -1004,8 +1223,13 @@ def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewe
     the creator. Redeploys the app when it's already running.
 
     Args:
-        slug:          The app's slug.
-        data_identity: ``"owner"`` or ``"viewer"``.
+        slug:                The app's slug.
+        data_identity:       ``"owner"`` or ``"viewer"``.
+        confirm_broad_share: Required (``True``) if setting ``"owner"`` would
+                              leave an ALREADY broadly-shared app with data
+                              packages declared — raises a
+                              ``broad_share_needs_confirmation`` error
+                              otherwise (issue #2554).
 
     Returns the updated app dict plus
     ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``. Mirrors
@@ -1014,9 +1238,198 @@ def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewe
     instance raises a ``requires_postgres_backend`` error.
     """
     try:
-        return api_patch_json(f"/api/data-apps/{slug}", {"data_identity": data_identity})
+        return api_patch_json(
+            f"/api/data-apps/{slug}",
+            {"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_set_data_identity({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_set_data_package_ids(slug: str, package_ids: list[str], confirm_broad_share: bool = False) -> dict:
+    """Declare which data package(s) a LINKED data app is built on — app owner or Admin only.
+
+    Purely declarative metadata (issue #2554): it does not narrow what the
+    app itself can read and nothing enforces it. **Linked apps only** — a
+    hosted app declares this in its own repo's ``agnes-config/tables.json``
+    instead, applied automatically on every deploy; calling this on a
+    hosted app raises a ``hosted_app_data_package_ids_via_deploy`` error.
+
+    Args:
+        slug:                The LINKED app's slug.
+        package_ids:         The full desired list of ``data_packages.id``
+                              values (replaces whatever was declared before;
+                              ``[]`` clears it).
+        confirm_broad_share: Required (``True``) if declaring a non-empty
+                              ``package_ids`` would leave an ALREADY
+                              broadly-shared, ``owner``-identity app with
+                              packages declared — raises a
+                              ``broad_share_needs_confirmation`` error
+                              otherwise (issue #2554).
+
+    Returns the updated app dict. Mirrors ``PATCH /api/data-apps/{slug}``
+    and ``agnes app set-data-packages``. Postgres-backed instances only (A3
+    PG-first ratchet) — a DuckDB-backed instance raises a
+    ``requires_postgres_backend`` error.
+    """
+    try:
+        return api_patch_json(
+            f"/api/data-apps/{slug}",
+            {"data_package_ids": package_ids, "confirm_broad_share": confirm_broad_share},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_set_data_package_ids({slug})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_tables_list(slug: str) -> dict:
+    """List an app-owned table's declarations (row/size/part counts, no row content).
+
+    Owner/Admin, or the app's own ``data-app:<slug>`` service token.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"tables": [...]}``. Mirrors ``GET /api/data-apps/{slug}/tables``
+    and ``agnes app tables list``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{slug}/tables")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_tables_list({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_table_declare(
+    slug: str,
+    table: str,
+    columns: list[dict],
+    primary_key: list[str] | None = None,
+    description: str | None = None,
+) -> dict:
+    """Declare a new app-owned table, or additively evolve an existing one.
+
+    Evolution is additive-only — a type change or a column removal fails with
+    ``schema_incompatible`` rather than being silently applied. Owner/Admin,
+    or the app's own ``data-app:<slug>`` service token.
+
+    Args:
+        slug:        The app's slug.
+        table:       Table name (``[a-z][a-z0-9_]*``, starts with a letter).
+        columns:     ``[{"name": "q1", "type": "VARCHAR"}, ...]``.
+        primary_key: Optional list of column names.
+        description: Optional table description; pass "" to clear a stored one, omit to keep it.
+
+    Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``.
+    Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
+    ``agnes app tables declare``.
+    """
+    payload: dict = {"columns": columns}
+    if primary_key is not None:
+        payload["primary_key"] = primary_key
+    # `None` = omitted (keep the stored description); an explicit "" clears it —
+    # the same absent-vs-empty contract as the REST body and the service.
+    if description is not None:
+        payload["description"] = description
+    try:
+        return api_put_json(f"/api/data-apps/{slug}/tables/{table}", payload)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_table_declare({slug}, {table})", exc)) from exc
+
+
+@tool(read_only=False)
+def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_key: str | None = None) -> dict:
+    """Append a batch of rows to a declared app-owned table.
+
+    Every value must be a scalar (string, number, boolean, or null) — never a
+    nested object/array. Owner/Admin, or the app's own ``data-app:<slug>``
+    service token.
+
+    Args:
+        slug:  The app's slug.
+        table: The declared table's name.
+        rows:  ``[{"col": "value", ...}, ...]``.
+        idempotency_key: Optional client-chosen key (per table) that makes the
+            call safe to retry — the same key replays the earlier write
+            (``"replayed": true``) instead of appending again.
+
+    Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors
+    ``POST /api/data-apps/{slug}/tables/{table}/rows`` and
+    ``agnes app tables append``.
+    """
+    body: dict = {"rows": rows}
+    if idempotency_key is not None:
+        body["idempotency_key"] = idempotency_key
+    try:
+        return api_post_json(f"/api/data-apps/{slug}/tables/{table}/rows", body)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_table_append({slug}, {table})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True)
+def data_app_table_delete(slug: str, table: str) -> dict:
+    """Delete a declared app-owned table — parquet, registry row, and declaration all removed.
+
+    Owner/Admin only — the app's own service token is refused
+    (``403 service_token_cannot_delete``).
+
+    Args:
+        slug:  The app's slug.
+        table: The declared table's name.
+
+    Returns ``{"status": "deleted"}``. Mirrors
+    ``DELETE /api/data-apps/{slug}/tables/{table}`` and ``agnes app tables delete``.
+    """
+    try:
+        api_delete(f"/api/data-apps/{slug}/tables/{table}")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_table_delete({slug}, {table})", exc)) from exc
+    return {"status": "deleted"}
+
+
+#: App states the proxy already serves, i.e. the ones a preview iframe can be
+#: pointed straight at. A COPY of ``app.api.data_apps.REACHABLE_STATES``: this
+#: module also runs on an analyst's laptop and must not import the server side
+#: (duckdb, the repositories) — the same reason
+#: ``_dynamic_passthrough.passthrough_annotations`` is a copy rather than an
+#: import. ``tests/test_data_apps_preview.py`` pins the two to the same set.
+_PREVIEW_SERVED_STATES = frozenset({"running", "sleeping", "deploying"})
+
+
+def _live_preview_url(slug: str) -> str | dict | None:
+    """``/apps/<slug>/`` when the proxy would already serve this app, the
+    ``data_apps_disabled`` payload when the feature is off, else ``None``
+    (open the placeholder instead).
+
+    Keyed on the app's STATE, not on the serialized ``reachable`` flag: that
+    one also requires ``hosted_serving_possible()``, a gate the preview iframe
+    is exempt from because it carries a per-app ``data-app-preview:<slug>``
+    token. An instance with no ``subdomain_base`` previews fine.
+
+    ``data_apps_disabled`` is reported, not swallowed. It used to fall into
+    the soft-fail below, which was only harmless while the caller always made
+    a SECOND call carrying a ``url`` — that one hits the grant endpoint and
+    surfaces the refusal. The one-call flow this lookup exists to enable
+    removes that second chance, so absorbing the 404 here would leave the pane
+    spinning on "Setting up your app…" with nothing to recover from — caught
+    in review on this PR.
+
+    Everything else fails soft: a slug this caller cannot read, any other HTTP
+    error, or a body with no usable ``state`` returns ``None`` — i.e. the
+    placeholder pane this call opened before the lookup existed. The lookup
+    can make the preview better, never worse.
+    """
+    try:
+        row = api_get_json(f"/api/data-apps/{slug}")
+    except V2ClientError as exc:
+        return _data_apps_disabled_payload() if _is_data_apps_disabled(exc) else None
+    except Exception:
+        return None
+    if not isinstance(row, dict):
+        return None
+    state = str(row.get("state") or "")
+    return f"/apps/{slug}/" if state in _PREVIEW_SERVED_STATES else None
 
 
 @tool(read_only=False)
@@ -1027,19 +1440,32 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     value verbatim into a directive the web chat frontend switches on (outside
     the web chat, e.g. a local terminal, the directive is inert).
 
-    Call this TWICE per preview cycle: first with an empty ``url`` (the default)
-    the moment a scaffold/dev deploy is kicked off — this opens a placeholder
-    pane immediately, before the app is reachable. Once the dev deploy is
-    healthy (poll ``data_app_get`` in short steps), call again with the real
-    ``url`` (typically ``/apps/<slug>/``) to swap the pane to the live app — the
-    second call mints a short-TTL scoped preview grant
+    To show an app that ALREADY EXISTS, call this ONCE with just the ``slug``.
+    An app the proxy serves (``running``/``sleeping``/``deploying``) goes
+    straight to the live pane: this resolves ``/apps/<slug>/`` itself and mints
+    a short-TTL scoped preview grant
     (``POST /api/data-apps/{slug}/preview-grant``) so the iframe loads without a
     cross-origin login.
 
+    **Never withhold this call while polling ``data_app_get`` for ``running``.**
+    A ``sleeping`` app is woken ONLY by an inbound request to the proxy, so that
+    poll waits on a state change that only the iframe it is gating can cause,
+    and the pane spins forever. The iframe's own load IS the wake: the proxy
+    answers a sleeping app with the holding page, whose JS polls ``/readiness``
+    and reloads.
+
+    Two calls are for AUTHORING, where the app does not exist yet. There the
+    first call (empty ``url``, the moment a scaffold/dev deploy is kicked off)
+    opens a placeholder pane immediately; once the dev deploy is healthy, call
+    again with the real ``url`` to swap the pane to the live app. An app that is
+    not up yet (``created``/``stopped``/``error``, or a slug this caller cannot
+    read) opens that same placeholder.
+
     Args:
         slug: The (draft or prod) app's slug.
-        url:  Empty (default) for the placeholder call; the app's URL (e.g.
-              ``/apps/<slug>/``) to swap to the live pane.
+        url:  Leave empty (default) and this resolves it — the live URL for an
+              app the proxy already serves, else a placeholder. Pass it
+              explicitly to force one; an explicit ``url`` always wins.
 
     Returns ``{"render": "data_app_preview", "slug", "url"}`` — ``url`` is
     ``null`` on the placeholder call. The live-URL call mints the scoped preview
@@ -1050,6 +1476,15 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     ``data_apps_disabled`` payload (not an error) if data apps are disabled on
     this instance.
     """
+    if not url:
+        # An app the proxy already serves needs no placeholder handshake, and
+        # waiting for one DEADLOCKS on a sleeping app — see `_live_preview_url`.
+        # Resolved here so the fix holds whatever cadence the caller was told;
+        # failing soft keeps the placeholder.
+        resolved = _live_preview_url(slug)
+        if isinstance(resolved, dict):
+            return resolved  # data_apps_disabled — say so, don't spin
+        url = resolved or ""
     if not url:
         return {"render": "data_app_preview", "slug": slug, "url": None}
     try:

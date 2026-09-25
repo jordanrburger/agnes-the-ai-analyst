@@ -556,6 +556,49 @@ def test_anthropic_proxy_api_key_mode_injects_x_api_key(broker_app, monkeypatch)
     assert "authorization" not in h
 
 
+def test_anthropic_proxy_never_asks_upstream_for_an_encoding_it_cannot_decode(broker_app, monkeypatch):
+    """The in-sandbox SDK asks for Brotli; this forward must not pass that on.
+
+    The proxy strips `content-encoding` from the response
+    (`_FORWARDED_RESPONSE_HEADERS`) and hands the caller `resp.content`
+    verbatim, so whatever it forwards has to be DECODED — and httpx decodes
+    only what its own decoder table covers, which in this image is gzip and
+    deflate. Forwarding the SDK's `br` therefore left every non-streaming
+    completion opaque to the sandbox AND to `parse_usage`, so a real billed
+    call reached the `llm_calls` ledger as 0 tokens / $0.00.
+    """
+    import app.api.broker as broker_mod
+
+    # httpx's own table — the point of the assertion is the RELATION between
+    # what we ask for and what this client can decode, not one literal value.
+    from httpx._decoders import SUPPORTED_DECODERS
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static-KEY")
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _HeaderCapturingClient)
+    _HeaderCapturingClient._captured = {}
+    tok = ticket_repo().mint("chat_accept_encoding", "main", ttl_seconds=60)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=broker_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.post(
+                "/api/broker/anthropic/v1/messages",
+                headers={"Authorization": f"Bearer {tok}", "accept-encoding": "br, gzip, deflate"},
+                content=b'{"model":"x"}',
+            )
+
+    r = asyncio.run(_run())
+    assert r.status_code == 200
+    captured = _HeaderCapturingClient._captured
+    # Exactly ONE Accept-Encoding leaves here: a surviving lowercase copy of
+    # the caller's would ride out beside ours as a second header of the same
+    # name, and the provider would honour whichever it read first.
+    assert [k for k in captured if k.lower() == "accept-encoding"] == ["Accept-Encoding"]
+    asked = {t.strip().lower() for t in _lower_keys(captured)["accept-encoding"].split(",")}
+    assert "br" not in asked
+    assert asked <= set(SUPPORTED_DECODERS), f"asked upstream for an encoding httpx cannot decode: {asked}"
+
+
 def test_anthropic_proxy_workload_identity_injects_bearer_not_key(broker_app, monkeypatch):
     """AC-2: workload_identity mode injects a federated Bearer token + the oauth
     beta header, and sends NO static x-api-key."""
@@ -1742,7 +1785,10 @@ def test_anthropic_sse_upstream_closed_even_when_stream_breaks(broker_app, monke
 
     asyncio.run(_run())
     assert calls.get("resp_closed") is True, "upstream response must close when the stream breaks"
-    assert calls.get("client_closed") is True, "per-request client must close when the stream breaks"
+    # The client is the process-wide keep-alive pool (``_upstream_client``):
+    # closing the RESPONSE returns its connection; closing the client would
+    # break every other call in flight.
+    assert calls.get("client_closed") is None, "the shared upstream client must stay open"
 
 
 def test_anthropic_sse_stream_records_agent_usage(broker_app, broker_agent_session, monkeypatch):
@@ -2387,3 +2433,188 @@ def test_agent_session_feeds_both_ledger_and_turn_counters(
     assert len(llm_usage_repo().list_for_agent(ctx["agent_id"])) == 1
     drained = drain_turn_usage(ctx["session_id"])
     assert drained is not None and drained["input_tokens"] == 11
+
+
+# ---------------------------------------------------------------------------
+# Completion timing: every session-bound 2xx completion records its wall time
+# (request start → stream end) and time-to-first-byte on the session's turn
+# counters (app/chat/turn_usage.py), next to the token usage above. Tokens
+# alone said what a turn cost, never how long the model took — and the
+# observability KPIs had no measured LLM latency at all.
+# ---------------------------------------------------------------------------
+
+
+def test_sse_completion_records_duration_and_ttfb(broker_app, e2e_env, _fresh_turn_counters, monkeypatch):
+    import app.api.broker as broker_mod
+    from app.chat.turn_usage import drain_turn_timing
+
+    session_id, tok = _agentless_session_ticket()
+    real_cls = httpx.AsyncClient
+
+    class _SlowSSEClient(_StreamShimMixin):
+        def __init__(self, *a, **k):
+            self._real = real_cls(*a, **k) if "transport" in k else None
+
+        async def __aenter__(self):
+            return await self._real.__aenter__() if self._real else self
+
+        async def __aexit__(self, *a):
+            return await self._real.__aexit__(*a) if self._real else False
+
+        async def send(self, req, stream=False):
+            class _R:
+                status_code = 200
+                headers = {"content-type": "text/event-stream"}
+
+                async def aiter_bytes(self):
+                    await asyncio.sleep(0.03)  # the model "thinking" before its first byte
+                    yield b"event: message_start\n\n"
+                    await asyncio.sleep(0.03)  # ...and streaming after it
+                    yield b"event: message_stop\n\n"
+
+                async def aclose(self):
+                    pass
+
+            return _R()
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _SlowSSEClient)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static")
+
+    async def _run():
+        transport = httpx.ASGITransport(app=broker_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.post(
+                "/api/broker/anthropic/v1/messages",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={"model": "claude-sonnet-5", "messages": [], "stream": True},
+            )
+
+    r = asyncio.run(_run())
+    assert r.status_code == 200, r.text
+    timing = drain_turn_timing(session_id)
+    assert timing is not None, "a streamed completion must leave its timing on the turn counters"
+    assert timing["llm_calls"] == 1
+    # Whole stream: both sleeps. First byte: only the first one.
+    assert timing["llm_duration_ms"] >= 50, timing
+    assert 20 <= timing["llm_ttfb_ms"] < timing["llm_duration_ms"], timing
+
+
+def test_buffered_completion_records_duration_and_ttfb(broker_app, e2e_env, _fresh_turn_counters, monkeypatch):
+    """The non-stream (JSON) completion path records the same two figures;
+    for a buffered reply the first byte is the response head, so ttfb can
+    never exceed the duration."""
+    import json as _json
+
+    import app.api.broker as broker_mod
+    from app.chat.turn_usage import drain_turn_timing
+
+    session_id, tok = _agentless_session_ticket()
+    _StubResponseClient.status_code = 200
+    _StubResponseClient.body = _json.dumps(
+        {"id": "m1", "model": "claude-sonnet-5", "usage": {"input_tokens": 1, "output_tokens": 1}}
+    ).encode()
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _StubResponseClient)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static")
+
+    async def _run():
+        transport = httpx.ASGITransport(app=broker_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.post(
+                "/api/broker/anthropic/v1/messages",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={"model": "claude-sonnet-5", "messages": []},
+            )
+
+    r = asyncio.run(_run())
+    assert r.status_code == 200, r.text
+    timing = drain_turn_timing(session_id)
+    assert timing is not None
+    assert timing["llm_calls"] == 1
+    assert 0 <= timing["llm_ttfb_ms"] <= timing["llm_duration_ms"]
+
+
+def test_failed_completion_records_no_timing(broker_app, e2e_env, _fresh_turn_counters, monkeypatch):
+    """An upstream error is not a completion: no tokens, no timing — the
+    per-turn LLM latency must describe answers, not refusals."""
+    import app.api.broker as broker_mod
+    from app.chat.turn_usage import drain_turn_timing
+
+    session_id, tok = _agentless_session_ticket()
+    _StubResponseClient.status_code = 500
+    _StubResponseClient.body = b'{"error":{"type":"api_error","message":"boom"}}'
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _StubResponseClient)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static")
+
+    async def _run():
+        transport = httpx.ASGITransport(app=broker_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.post(
+                "/api/broker/anthropic/v1/messages",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={"model": "claude-sonnet-5", "messages": []},
+            )
+
+    r = asyncio.run(_run())
+    assert r.status_code == 500
+    assert drain_turn_timing(session_id) is None
+
+
+def test_a_stream_that_never_finishes_records_no_completion_timing(
+    broker_app, e2e_env, _fresh_turn_counters, monkeypatch
+):
+    """A stream cut short — the upstream dropping, or the client walking
+    away — is not a completion: counting its truncated wall time as one
+    would pull every latency average toward whatever aborted it."""
+    import app.api.broker as broker_mod
+    from app.chat.turn_usage import drain_turn_timing
+
+    session_id, tok = _agentless_session_ticket()
+    real_cls = httpx.AsyncClient
+
+    class _BreakingSSEClient(_StreamShimMixin):
+        def __init__(self, *a, **k):
+            self._real = real_cls(*a, **k) if "transport" in k else None
+
+        async def __aenter__(self):
+            return await self._real.__aenter__() if self._real else self
+
+        async def __aexit__(self, *a):
+            return await self._real.__aexit__(*a) if self._real else False
+
+        async def send(self, req, stream=False):
+            class _R:
+                status_code = 200
+                headers = {"content-type": "text/event-stream"}
+
+                async def aiter_bytes(self):
+                    yield b"event: message_start\n\n"
+                    raise RuntimeError("simulated upstream drop mid-stream")
+
+                async def aclose(self):
+                    pass
+
+            return _R()
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _BreakingSSEClient)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-static")
+
+    async def _run():
+        transport = httpx.ASGITransport(app=broker_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            try:
+                await c.post(
+                    "/api/broker/anthropic/v1/messages",
+                    headers={"Authorization": f"Bearer {tok}"},
+                    json={"model": "claude-sonnet-5", "messages": [], "stream": True},
+                )
+            except Exception:
+                pass  # the mid-stream break propagates through the ASGI transport — expected
+
+    asyncio.run(_run())
+    assert drain_turn_timing(session_id) is None

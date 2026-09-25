@@ -31,6 +31,7 @@ from typing import Any
 
 from src.remote_engines import strip_one_trailing_semicolon
 from src.sql_ident import quote_ident
+from src.sql_masking import terminate_subquery_body
 
 logger = logging.getLogger(__name__)
 
@@ -337,6 +338,144 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "edges_skipped_missing_endpoint": "Edges not written because their src/dst fact was gone by INSERT time — a race between concurrent extraction passes, never a producer mistake.",
         },
     ),
+    # Postgres-only, same reasoning as `agnes_turns` above: `issue_reports` /
+    # `issue_comments` (issue reporting, step 1) landed after the A3 freeze
+    # (Alembic revision 0114, no `src/db.py` ladder step), so they exist on
+    # Postgres alone.
+    InternalTable(
+        registry_id="agnes_issues",
+        source_table="issue_reports",
+        filter_column="created_by",
+        filter_kind="user_id",
+        display_name="My issue reports",
+        description=(
+            "Problems, wrong answers, missing things and questions reported through "
+            "'Report a problem', `agnes issue report` or the report_issue tool. "
+            "Own rows only — a reporter sees the issues they filed; admins see all. "
+            "Inside a chat sandbox this table is empty by design — an agent's "
+            "restricted identity matches no reporter; use the report_issue / "
+            "list_my_issues tools there instead. "
+            "Server-side only (Postgres backend); not synced by agnes pull."
+        ),
+        column_descriptions={
+            "id": "Issue id (iss_…); every command also accepts the number.",
+            "number": "Human id shown as #N.",
+            "title": "One-line summary as typed by the reporter.",
+            "body": "What happened, as typed by the reporter (may be empty).",
+            "kind": (
+                "Legacy classification, effectively always 'bug': no reporting surface offers a "
+                "picker any more, so nothing sets it except a programmatic caller. Use "
+                "external_category for what a report actually is."
+            ),
+            "external_key": (
+                "The support tracker's own key (e.g. the ticket id), set once the outbound filing "
+                "lands. NULL means no ticket exists yet — never assume one from the row alone."
+            ),
+            "external_category": (
+                "How the support tracker classified it at triage. NULL = no verdict yet: filed "
+                "but not triaged, or older than the tracker sending categories at all. It is not "
+                "a default, so do not substitute one."
+            ),
+            "status": (
+                "open | awaiting_customer | resolved. awaiting_customer is set by the support "
+                "tracker and means support is waiting on the reporter, not the other way round; "
+                "it is not resolved, so count it with open when asking what is outstanding."
+            ),
+            "created_by": "Reporter's user id (the row filter).",
+            "created_by_email": "Reporter's email for display.",
+            "source_surface": "web | cli | mcp — where the report was filed from.",
+            "page_url": "Page the reporter was on (web) or the URL they passed (cli/mcp).",
+            "context_json": "Auto-captured context as JSON text: app version, commit, browser, chat session id, recent client errors.",
+            "screenshot_path": "Relative path of the PNG when one was attached; fetch it via GET /api/issues/{id}/screenshot.",
+            "created_at": "When it was filed.",
+            "updated_at": "Last change of any field.",
+            "last_activity_at": "Last comment or status change — the column to sort by for 'what is new'.",
+            "resolved_at": "When an admin resolved it.",
+            "resolved_by": "Admin who resolved it.",
+            "resolution_note": "What the admin wrote when resolving.",
+            "webhook_delivered_at": "When the operator webhook accepted the summary; NULL means not configured or delivery failed.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_issue_comments",
+        source_table="issue_comments",
+        filter_column="issue_owner_id",
+        filter_kind="user_id",
+        display_name="Comments on my issue reports",
+        description=(
+            "Public replies on issue reports — by the reporter or an admin. Own rows only: "
+            "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
+            "a reporter sees every comment on the issues they filed; admins see all. "
+            "Server-side only (Postgres backend); not synced by agnes pull."
+        ),
+        column_descriptions={
+            "id": "Comment id (isc_…).",
+            "issue_id": "The issue this comment belongs to (join to agnes_issues.id).",
+            "issue_owner_id": "Reporter's user id, copied from the issue (the row filter).",
+            "author_id": "Who wrote it (user id).",
+            "author_email": "Who wrote it (email).",
+            "author_kind": (
+                "reporter | admin | support. reporter filed the issue; admin is another user "
+                "of this instance; support wrote it on the external support tracker and it "
+                "was synced in (those rows have no author_id or author_email)."
+            ),
+            "body": "The comment text.",
+            "created_at": "When it was written.",
+        },
+    ),
+    # Postgres-only, same reasoning as `agnes_turns`/`agnes_extraction_runs`/
+    # `agnes_facts_ingest_runs` above: `llm_calls` landed after the A3 freeze
+    # (Alembic revision 0117, no `src/db.py` ladder step), so it exists on
+    # Postgres alone.
+    InternalTable(
+        registry_id="agnes_llm_calls",
+        source_table="llm_calls",
+        filter_column="user_id",
+        filter_kind="user_id",
+        display_name="Agnes LLM calls",
+        description=(
+            "One row per LLM call across every workload — chat, agent API, "
+            "builders, extraction, corporate memory and the rest — with the "
+            "four token kinds, the USD cost as priced at write time and the "
+            "ids that join it to a chat turn, a worker job or an exported "
+            "trace. Your own rows only (admins see all). Postgres-backed "
+            "instances only. Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "id": "Call id (uuid).",
+            "created_at": "When the call ended (when the row was written).",
+            "kind": "completion (chat broker forward) or generation (server-side trace_generation call).",
+            "workload": "Coarse kind of work: chat, agent_api, builder, extraction, corporate_memory, knowledge, semantic_layer, anonymization, ocr, vision, auto_title, readiness, store_guardrails, verification.",
+            "purpose": "Fine-grained call-site label, e.g. entity_builder_turn, facts_extraction, digest, tagger.",
+            "session_id": "Chat session id, when the call happened inside one.",
+            "turn_id": "Chat turn id (same id chat_messages.turn_id and usage_turns.turn_uuid carry), when known.",
+            "user_id": "Canonical caller id (users.id); the row-level filter keys on this. Never an email.",
+            "agent_id": "Owning agent profile id, when the call ran under one.",
+            "job_id": "Worker job id, when the call ran inside a background job.",
+            "subject_id": "What the call is about: an entity id for a builder, a document id for extraction, a session id for auto-title.",
+            "trace_id": "Exported span's trace id (hex), when OTLP export is on. NULL when export is off.",
+            "span_id": "Exported span's own id (hex), when OTLP export is on. NULL when export is off.",
+            "provider": "LLM SDK provider, e.g. anthropic, openai.",
+            "upstream": "Upstream label the broker forwarded to, or the provider name for a server-side generation.",
+            "model_requested": "Model the caller asked for.",
+            "model_response": "Model the provider actually reported serving, when different from model_requested (e.g. an alias resolved).",
+            "input_tokens": "Uncached input tokens for this call.",
+            "output_tokens": "Output tokens for this call.",
+            "cache_read_tokens": "Prompt-cache READ tokens (input served from cache; billed far below input_tokens).",
+            "cache_creation_tokens": "Prompt-cache WRITE tokens (input written into cache; billed above input_tokens).",
+            "cost_usd": "USD cost as priced at write time (src.llm_pricing), using priced_as's rates.",
+            "priced_as": "The rates this row was priced with: {price_key, input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok, batch_multiplier}. price_key='default' means the model was unknown and priced at the most expensive general-purpose tier.",
+            "latency_ms": "Call duration in milliseconds, when measured.",
+            "status": "ok or error.",
+            "error_type": "Error classification, when status=error.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "prompt_chars": "Character length of the prompt content, when captured.",
+            "completion_chars": "Character length of the completion content, when captured.",
+            "stop_reason": "Model's own stop/finish reason, when reported.",
+            "stream_complete": "Whether a streamed completion reached its terminal event, when known.",
+            "response_truncated": "True when this row's usage was recovered from bounded head/tail buffers after an oversized stream overflowed the full-body mirror — tokens and cost are still real, only the content summary was cut short.",
+        },
+    ),
 )
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
@@ -594,7 +733,7 @@ def find_internal_refs(sql: str) -> list[str]:
 _PG_MATERIALIZE_ROW_CAP = 1_000_000
 
 
-def _select_list_with_json_as_text(source_table: str, physical_columns: "list[str] | None") -> str:
+def _select_list_with_json_as_text(source_table: str, physical_columns: list[str] | None) -> str:
     """Column list for ``SELECT <list> FROM source_table`` that casts every
     JSON-family column (per the SQLAlchemy model's declared type) to text.
 
@@ -667,7 +806,7 @@ def _materialized_internal_duckdb(refs, user, is_admin):
     because the filter is applied during materialisation, a user CTE that
     shadows an ``agnes_*`` alias still reads only the caller's rows.
     """
-    import pandas as pd  # noqa: F401 — referenced by name in the DuckDB scan
+    import pandas as pd
 
     from src.db import _open_duckdb
     from src.db_pg import get_engine
@@ -782,8 +921,15 @@ def execute_internal_query(
     is_admin: bool,
     sql: str,
     limit: int = 1000,
+    timeout_s: float | None = None,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
+
+    ``timeout_s`` arms the same wall-clock deadline the analytics path uses
+    (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
+    cursor: past it the statement raises ``duckdb.InterruptException``.
+    Interrupting the cursor, not the connection, matters on the admin path,
+    where the connection is the shared system-DuckDB singleton.
 
     Approach: wrap the user SQL in a CTE prefix that defines one
     ``agnes_*`` alias per referenced internal table, each scoped to the
@@ -814,6 +960,14 @@ def execute_internal_query(
     # The SELECT-only guard upstream (_assert_select_only) tolerates one
     # trailing semicolon, but it would terminate the CTE-wrapped subquery
     # below early; strip the same single trailing semicolon here.
+    # Raw (not comment-aware) is enough HERE, and only here: the single
+    # caller is `/api/query`'s `execute_query`, which already normalized the
+    # real terminator away against a comments-masked copy before routing an
+    # internal-source statement to this function. What reaches this strip is
+    # therefore at most a `;` left inside a trailing comment, where removing
+    # it changes comment text and nothing else. This stays as a second,
+    # defensive pass rather than being deleted — the wrap below must never
+    # embed a terminator, whatever a future caller hands in.
     sql = strip_one_trailing_semicolon(sql)
 
     refs = find_internal_refs(sql)
@@ -866,7 +1020,9 @@ def execute_internal_query(
         # so the boundary is the materialisation, not this CTE.
         cte_parts.append(f"{table.registry_id} AS (SELECT * FROM {table.source_table} {where_clause})")
     cte_prefix = "WITH " + ", ".join(cte_parts)
-    wrapped = f"{cte_prefix} SELECT * FROM ({sql}) AS _agnes_user_query"
+    # `terminate_subquery_body` guards a trailing line comment (left behind
+    # once the `;` above is stripped) from swallowing the closing paren.
+    wrapped = f"{cte_prefix} SELECT * FROM ({terminate_subquery_body(sql)}) AS _agnes_user_query"
 
     if pg:
         conn, _close = _materialized_internal_duckdb(refs, user, is_admin)
@@ -893,12 +1049,17 @@ def execute_internal_query(
             if _close is not None:
                 _close()
 
+    from src.query_deadline import arm_query_deadline
+
+    deadline = arm_query_deadline(cursor, timeout_s)
     try:
         rows = cursor.execute(wrapped).fetchmany(limit + 1)
         cols = [d[0] for d in cursor.description] if cursor.description else []
         truncated = len(rows) > limit
         return cols, rows[:limit], truncated
     finally:
+        if deadline is not None:
+            deadline.cancel()
         try:
             _cleanup()
         except Exception:

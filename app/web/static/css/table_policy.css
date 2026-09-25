@@ -1,0 +1,117 @@
+/* The per-table "what does Agnes actually show them" list, rendered by
+   js/components/table_policy.js on the three surfaces that read an
+   effective-access payload: /admin/access (person lens), /admin/users/<id>
+   and /me/profile.
+
+   One stylesheet for one renderer — the alternative is the same rows wearing
+   three page-local prefixes (`ax-` / `ud-` / `pf-`) and drifting apart.
+   Colour comes from the shared status vocabulary (--ds-accent-*), so a
+   re-tint stays a one-token edit and both themes ride it. */
+
+.tpol {
+  margin-top: 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+  overflow: hidden;
+}
+
+.tpol__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ds-text-primary);
+}
+
+/* The finding, next to the heading rather than under the rows: it is the
+   reason the section was opened, so it reads before the list does. */
+.tpol__sum {
+  font-weight: 400;
+  color: var(--ds-text-secondary);
+}
+
+.tpol__rows { margin: 0; padding: 0; list-style: none; }
+
+.tpol__row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--ds-border);
+  font-size: 12px;
+}
+.tpol__rows > .tpol__row:first-child { border-top: 0; }
+
+/* The id and its reason share the left column, so the chip stays on the
+   right whether or not the row carries an explanation. */
+.tpol__what {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* A table id is an identifier, so it is set as one — the same rule the
+   dangling-grant row on /admin/access follows for a package id. */
+.tpol__id {
+  overflow-wrap: anywhere;
+  font-family: var(--ds-font-mono);
+  color: var(--ds-text-primary);
+}
+
+/* Why this row says what it does. Only the rows that carry a finding get
+   one; a native `title=` tooltip is where this used to live, which is to
+   say nowhere a keyboard or a phone could reach it. */
+.tpol__why {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ds-text-secondary);
+}
+
+.tpol__state {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: var(--ds-radius-pill);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.tpol__state--ok {
+  background: var(--ds-accent-success-bg);
+  color: var(--ds-accent-success-ink);
+}
+.tpol__state--info {
+  background: var(--ds-accent-info-bg);
+  color: var(--ds-accent-info-ink);
+}
+.tpol__state--warn {
+  background: var(--ds-accent-warn-bg);
+  color: var(--ds-accent-warn-ink);
+}
+.tpol__state--no {
+  background: var(--ds-accent-danger-bg);
+  color: var(--ds-accent-danger-ink);
+}
+
+/* The one verdict that repeats, glossed once under the rows instead of
+   restated on each of them. */
+.tpol__gloss {
+  padding: 7px 12px;
+  border-top: 1px solid var(--ds-border);
+  font-size: 11px;
+  color: var(--ds-text-secondary);
+}
+
+.tpol__more {
+  padding: 7px 12px;
+  border-top: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
+  font-size: 11px;
+  color: var(--ds-text-secondary);
+}

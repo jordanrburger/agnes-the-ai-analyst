@@ -241,3 +241,72 @@ def test_turns_with_no_model_still_count_in_the_totals(repo):
     totals = repo.totals_for_user("u1", None)
     assert totals["input_tokens"] == 7
     assert [r["model"] for r in totals["by_model"]] == [None]
+
+
+def test_totals_by_model_for_users_groups_per_user_and_model(repo):
+    """The bulk read the adoption leaderboard prices a whole page from.
+
+    It is the twin of ``totals_for_user``'s ``by_model``, and the figure it
+    feeds is a dollar amount an admin reads next to a token count — so the
+    grouping, the id filter and the window all have to be exactly what the
+    single-user read does, only for many users at once.
+    """
+    now = datetime(2026, 8, 31, 12, 0, tzinfo=timezone.utc)
+    since = now - timedelta(days=30)
+    repo.insert_batch(
+        [
+            # One user, two models, two turns on one of them — the case that
+            # makes the grain matter: a session's single `primary_model`
+            # cannot express this, the ledger can.
+            _turn(user_id="u-a", turn_uuid="a1", model="m1", input_tokens=10, occurred_at=now),
+            _turn(user_id="u-a", turn_uuid="a2", model="m1", input_tokens=5, occurred_at=now),
+            _turn(user_id="u-a", turn_uuid="a3", model="m2", input_tokens=7, occurred_at=now),
+            _turn(user_id="u-b", turn_uuid="b1", model="m1", input_tokens=100, occurred_at=now),
+            # Out of window, a user nobody asked about, and a turn whose model
+            # was never recorded — the last one still counts, under `None`.
+            _turn(
+                user_id="u-a", turn_uuid="a-old", model="m1", input_tokens=999, occurred_at=since - timedelta(days=1)
+            ),
+            _turn(user_id="u-c", turn_uuid="c1", model="m1", input_tokens=555, occurred_at=now),
+            _turn(user_id="u-a", turn_uuid="a-nomodel", model=None, input_tokens=3, occurred_at=now),
+        ]
+    )
+
+    rows = repo.totals_by_model_for_users(since, ["u-a", "u-b"])
+    got = {(r["user_id"], r["model"]): (r["input_tokens"], r["turns"]) for r in rows}
+
+    assert got[("u-a", "m1")] == (15, 2), "two turns on one model fold into one row"
+    assert got[("u-a", "m2")] == (7, 1), "a second model is its own row — prices differ per model"
+    assert got[("u-a", None)] == (3, 1), "a turn with no recorded model still counts, under None"
+    assert got[("u-b", "m1")] == (100, 1)
+    assert ("u-c", "m1") not in got, "a user outside the requested ids must not appear"
+    assert 999 not in [tokens for tokens, _turns in got.values()], "a turn outside the window must not count"
+
+
+def test_totals_by_model_for_users_matches_the_single_user_read(repo):
+    """Two spellings of one question must not answer it differently — the
+    leaderboard uses the bulk read and the drill-down the single-user one, and
+    the same user in the same window has to cost the same on both."""
+    # Relative to the clock, not a fixed date: the single-user read windows on
+    # ``now() - since_days``, so a hard-coded timestamp would drop out of the
+    # window once it is 30 days old and the comparison would go vacuous.
+    now = datetime.now(timezone.utc) - timedelta(days=1)
+    repo.insert_batch(
+        [
+            _turn(user_id="u-a", turn_uuid="a1", model="m1", input_tokens=10, output_tokens=1, occurred_at=now),
+            _turn(user_id="u-a", turn_uuid="a2", model="m2", input_tokens=7, output_tokens=2, occurred_at=now),
+        ]
+    )
+
+    single = {m["model"]: m for m in repo.totals_for_user("u-a", 30)["by_model"]}
+    bulk = {r["model"]: r for r in repo.totals_by_model_for_users(now - timedelta(days=30), ["u-a"])}
+
+    assert set(single) == set(bulk)
+    for model, one in single.items():
+        for column in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "turns"):
+            assert bulk[model][column] == one[column], f"{model}.{column} disagrees between the two reads"
+
+
+def test_totals_by_model_for_users_is_empty_for_no_ids(repo):
+    """An empty page must not turn into an unfiltered scan of the table."""
+    assert repo.totals_by_model_for_users(datetime.now(timezone.utc) - timedelta(days=30), []) == []
