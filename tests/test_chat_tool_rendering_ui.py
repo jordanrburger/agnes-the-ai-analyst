@@ -1290,7 +1290,10 @@ def test_history_renders_parts_in_order_with_nothing_hoisted():
     assert "if (!formatToolCall(tc)) continue;" in fn
     # The primary article is whichever text bubble comes first, and a
     # tool-only row still gets one — appended LAST so cards keep their spots.
-    assert "if (primary === null) pushTextBubble(m.content)" in fn
+    # An interrupted (TEAG-215) row pushes it empty: the notice below already
+    # renders m.content via chatErrorCopy, and pushing it here too would
+    # double the same sentence onto the row.
+    assert 'if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content)' in fn
 
 
 def test_a_tool_first_turn_reloads_card_before_prose():
