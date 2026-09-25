@@ -58,9 +58,7 @@ OTHER = {"id": "user_other", "email": "other@test.com", "is_admin": False}
 
 
 class _FakeEntry:
-    def __init__(
-        self, name: str, is_dir: bool = False, size: int | None = None, mtime: int | None = None
-    ) -> None:
+    def __init__(self, name: str, is_dir: bool = False, size: int | None = None, mtime: int | None = None) -> None:
         self.name = name
         self.type = "DIR" if is_dir else "FILE"
         #: The sidecar reports a size AND an mtime on every listing entry (both
@@ -1072,6 +1070,17 @@ def _seed_artifact(repo: _FakeArtifactsRepo, store: _FakeStore, name: str, data:
 def _dead_engine(request: httpx.Request) -> httpx.Response:
     """Every engine route 404s — the sandbox this chat ran in is long gone."""
     return httpx.Response(404)
+
+
+def test_saved_copy_lookup_prefers_the_newest_row(monkeypatch) -> None:
+    from app.api import chat_session_files as m
+
+    rows = [
+        {"filename": "deck.pptx", "object_key": "k/old", "created_at": "2026-09-01T00:00:00Z", "id": 1},
+        {"filename": "deck.pptx", "object_key": "k/new", "created_at": "2026-09-02T00:00:00Z", "id": 2},
+    ]
+    monkeypatch.setattr(m, "_harvested_rows", lambda chat_id: rows)
+    assert m._harvested_row_for_path("chat_x", "outputs/deck.pptx")["object_key"] == "k/new"
 
 
 def test_a_harvested_file_is_still_listed_after_the_sandbox_is_gone(

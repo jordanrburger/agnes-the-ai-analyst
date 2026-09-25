@@ -4143,6 +4143,12 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/next-actions/accept
 - /api/chat/sessions/{chat_id}/next-actions/memory
 - /api/chat/sessions/{chat_id}/files
+- /api/chat/sessions/{chat_id}/files/deck — `GET`. Renders a session-workspace
+  `.pptx` to per-slide PNGs for the chat deck preview pane, or reports the
+  render's progress; poll again with the returned `key` to skip re-reading
+  the file.
+- /api/chat/sessions/{chat_id}/files/deck/slide — `GET`. One rendered slide
+  PNG for a `key` the caller already resolved through `.../files/deck`.
 - /api/chat/sessions/{chat_id}/files/download
 - /api/chat/sessions/{chat_id}/files/preview
 - /api/chat/sessions/{chat_id}/files/publish

@@ -1319,6 +1319,10 @@ READ_POSTURE: dict[str, str] = {
     # browser, which is the same egress `…/download` records.
     "GET /api/chat/sessions/{chat_id}/files/preview": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/files/raw": "chat.session_file.download",
+    # A rendering of what /files/preview already returns as text, to the
+    # file's owner: the same disclosure, so the same posture.
+    "GET /api/chat/sessions/{chat_id}/files/deck": "exempt:self",
+    "GET /api/chat/sessions/{chat_id}/files/deck/slide": "exempt:self",
     # -- app.api.claude_md --
     "GET /api/admin/workspace-prompt-template": "exempt:ui_support",
     "GET /api/welcome": "exempt:ui_support",
