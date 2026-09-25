@@ -141,6 +141,34 @@ Key differences vs Pattern A:
 discipline. When the OSS app needs a new TF resource (a new secret, an
 extra firewall rule), you have to mirror the change manually.
 
+### Pattern C — the Keboola-operated fleet (`keboola/agnes-fleet`)
+
+The instances Keboola runs are not one infra repo per customer but one
+private fleet repository, `keboola/agnes-fleet`. It owns, per instance, one
+`instances/<slug>.tfvars` naming a release (`releases/`) and a platform
+(`platforms/`); merging a pull request that changes that file is how an
+instance is created, upgraded, moved between release channels or deleted.
+Fleet-wide secrets live in its GitHub Actions secrets. Its `docs/` holds the
+fleet architecture, its own decision log (`docs/decisions/`) and runbooks —
+including `docs/runbooks/unmanaged/` for the deployments still released by
+hand outside the fleet, with a matching agent skill.
+
+What this means for work in *this* repo:
+
+- This repo ships the image and `infra/modules/customer-instance/`; the fleet
+  decides which instance runs which of them. Releasing to an instance,
+  changing one instance's configuration, or rotating a fleet secret is fleet
+  work, not a change here.
+- A change to `infra/modules/customer-instance/`, the VM startup script, the
+  release channels or the image's boot-time contract reaches every fleet
+  instance. Check the fleet's consumer side (its `platforms/` and
+  `docs/architecture.md`) before changing them.
+- The fleet repository is private. An agent without access stops and asks for
+  it rather than guessing how an instance is deployed.
+
+See also [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md)
+§9 for where fleet configuration enters an instance.
+
 ## Tier 3 — Curated marketplace repo(s)
 
 **Optional.** Without one, analysts see only the bundled Agnes skills/agents.
