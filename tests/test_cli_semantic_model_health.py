@@ -43,6 +43,7 @@ def _health_body(**overrides) -> dict:
         "metrics_missing_description": [],
         "duplicate_metric_names": [],
         "metrics_missing_relationships": [],
+        "metrics_fail_to_execute": [],
         "coverage_summary": {"missing_count": 0, "partial_count": 0},
         "mutes": [],
     }
@@ -73,9 +74,7 @@ def test_an_orphaned_metric_binding_is_reported_with_the_missing_table_name():
 
 
 def test_orphaned_columns_are_reported_with_the_table_id_and_count():
-    body = _health_body(
-        orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 12}]
-    )
+    body = _health_body(orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 12}])
     with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
         result = runner.invoke(app, ["admin", "semantic", "health"])
     assert result.exit_code == 0
@@ -83,10 +82,22 @@ def test_orphaned_columns_are_reported_with_the_table_id_and_count():
     assert "12" in result.output
 
 
-def test_json_flag_passes_the_key_through_verbatim():
+def test_a_metric_that_fails_to_execute_is_reported_with_its_error():
     body = _health_body(
-        orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 3}]
+        metrics_fail_to_execute=[
+            {"metric_id": "met1", "name": "revenue", "error": 'Binder Error: Referenced table "FCT_REVENUE" not found'}
+        ]
     )
+    with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["admin", "semantic", "health"])
+    assert result.exit_code == 0
+    assert "revenue" in result.output
+    assert "FCT_REVENUE" in result.output
+    assert "No sync failures, disconnected models, or invalid documents." not in result.output
+
+
+def test_json_flag_passes_the_key_through_verbatim():
+    body = _health_body(orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 3}])
     with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
         result = runner.invoke(app, ["admin", "semantic", "health", "--json"])
     assert result.exit_code == 0
