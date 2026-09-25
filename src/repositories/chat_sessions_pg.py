@@ -55,6 +55,9 @@ def _row_to_session(row) -> ChatSession:
         # "not a builder session", not raise.
         profile=row.get("profile"),
         profile_subject_id=row.get("profile_subject_id"),
+        # Migration 0167; `.get` for the same one-revision-behind reason.
+        # NULL / absent = unknown depth, which the delegation guard refuses.
+        delegation_depth=row.get("delegation_depth"),
     )
 
 
@@ -80,6 +83,7 @@ class ChatSessionPgRepository:
         session_id: Optional[str] = None,
         profile: Optional[str] = None,
         profile_subject_id: Optional[str] = None,
+        delegation_depth: int = 0,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id — see the DuckDB sibling's
         docstring for why an external turn engine needs it. Omitted ⇒
@@ -87,7 +91,11 @@ class ChatSessionPgRepository:
 
         ``profile``/``profile_subject_id`` (0145) mark a builder conversation
         and what it is building, so the rail can leave it out and the builder
-        can find it again. The DuckDB sibling accepts and drops them."""
+        can find it again. The DuckDB sibling accepts and drops them.
+
+        ``delegation_depth`` (0167) is the depth-1 delegation guard's durable
+        input: 1 for a delegate-target session, 0 otherwise. Written here, at
+        creation, so every later rebuild of the session reads it back."""
         chat_id = session_id or _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
@@ -96,10 +104,10 @@ class ChatSessionPgRepository:
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
-                    "profile, profile_subject_id) "
+                    "profile, profile_subject_id, delegation_depth) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
-                    ":profile, :profile_subject_id)"
+                    ":profile, :profile_subject_id, :delegation_depth)"
                 ),
                 {
                     "id": chat_id,
@@ -112,6 +120,7 @@ class ChatSessionPgRepository:
                     "agent_id": agent_id,
                     "profile": profile,
                     "profile_subject_id": profile_subject_id,
+                    "delegation_depth": delegation_depth,
                 },
             )
         fetched = self.get_session(chat_id)

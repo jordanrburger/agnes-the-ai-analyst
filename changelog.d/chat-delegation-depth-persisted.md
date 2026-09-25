@@ -1,0 +1,3 @@
+### Fixed
+
+- **Agent delegation stays one hop deep across restarts.** An agent you were delegated to could delegate again once its conversation was resumed after a server restart, deploy or hand-over between servers, because the "delegated" mark was kept only in memory. The mark is now stored with the conversation and read back every time it resumes. Conversations with an agent over the agent API that were started before this release, and on instances still on the legacy DuckDB app-state backend any conversation the running server did not start itself, can no longer delegate: when Agnes cannot tell whether a conversation was itself delegated, it refuses rather than risk a second hop.

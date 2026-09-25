@@ -733,10 +733,12 @@ class LiveSession:
     #: the per-turn bookkeeping when the next turn is delivered.
     last_turn_outcome: str | None = None
     #: Track C7 (@delegation MVP) — depth-1 guard. 0 for an ordinary,
-    #: user-driven session; set to 1 by ``ChatManager.handle_delegation``
-    #: (via ``_pending_child_delegation_depth`` / ``_spawn_live``) for a
-    #: session THIS process spawned as a delegate target, so that a
-    #: delegate-target session can never itself delegate further.
+    #: user-driven session; 1 for a session ``ChatManager.handle_delegation``
+    #: created as a delegate target, so that a delegate-target session can
+    #: never itself delegate further. Every construction site derives it
+    #: from the session row via ``ChatManager._delegation_depth_of`` — never
+    #: a spawn-time default — so a rebuild (restart, resume, takeover)
+    #: cannot reset a child to 0.
     delegation_depth: int = 0
     #: The agent profile this session runs as (``chat_sessions.agent_id``),
     #: or ``None`` for a session with no agent. Read by
@@ -1179,17 +1181,15 @@ class ChatManager:
         # while still making a genuine re-delivery of the same submit a no-op.
         # Process-local by design — see send_user_message's docstring.
         self._accepted_msg_ids: OrderedDict[tuple[str, str], None] = OrderedDict()
-        # Track C7 (@delegation MVP): chat_id -> delegation_depth for a
-        # child session `handle_delegation` has just created via
-        # `create_session` but not yet `attach()`ed. Consumed (popped) by
-        # `_spawn_live` when it constructs that child's LiveSession — see
-        # `handle_delegation`'s docstring for why the depth cannot simply be
-        # a `create_session` kwarg (attach()'s spawn happens on a SEPARATE
-        # call, after this dict is populated). In-memory / per-process only,
-        # matching `pending_approvals`/`turn_in_flight` — acceptable for an
-        # MVP where a delegation is resolved entirely within one gateway's
-        # process.
-        self._pending_child_delegation_depth: dict[str, int] = {}
+        # Track C7 (@delegation MVP): chat_id -> delegation_depth for the
+        # sessions this process created on a backend that does not persist
+        # `chat_sessions.delegation_depth` (the frozen DuckDB app-state
+        # backend, A3). The durable column is the source of truth; this is
+        # only its in-process stand-in there, so a session this process did
+        # not create has an UNKNOWN depth and `_delegation_depth_of` refuses
+        # it delegation (fail closed). One small entry per session created
+        # in the process's lifetime; DuckDB app-state is single-process.
+        self._unpersisted_delegation_depth: dict[str, int] = {}
         # #2268: in-flight turn-end artifact harvest per chat_id. One at a
         # time per session (a turn ending while the previous harvest still
         # runs is skipped, not queued — see _schedule_artifact_harvest), and
@@ -1857,6 +1857,7 @@ class ChatManager:
         agent_id: str | None = None,
         preview_skill: dict | None = None,
         profile_context: str | None = None,
+        delegation_depth: int = 0,
     ) -> ChatSession:
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
@@ -1931,7 +1932,12 @@ class ChatManager:
             # from the thing it builds, across a reload and a restart (0145).
             profile=profile,
             profile_subject_id=profile_subject_id,
+            # Track C7: the depth-1 delegation guard's input. Persisted so a
+            # rebuilt LiveSession reads it back (`_delegation_depth_of`).
+            delegation_depth=delegation_depth,
         )
+        if created.delegation_depth is None:
+            self._unpersisted_delegation_depth[created.id] = delegation_depth
         if profile is not None:
             self._session_profiles[created.id] = profile
             if profile_context:
@@ -2789,10 +2795,9 @@ class ChatManager:
                 session_dir=session_dir,
                 active_since=_t.monotonic(),
                 agent_id=session.agent_id,
-                # Track C7: consume this chat_id's pending delegation depth
-                # tag, if `handle_delegation` set one before calling
-                # attach() — 0 (an ordinary session) otherwise.
-                delegation_depth=self._pending_child_delegation_depth.pop(chat_id, 0),
+                # Track C7: from the row, never a default — see
+                # `_delegation_depth_of`.
+                delegation_depth=self._delegation_depth_of(session),
             )
             self._live[chat_id] = live
             await self._claim_routing_lease(chat_id)
@@ -3245,6 +3250,21 @@ class ChatManager:
             self._close_turn(live, {"type": "done"}, reason="session_paused")
         self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(UTC))
 
+    def _delegation_depth_of(self, session: ChatSession) -> int:
+        """The depth-1 delegation guard's input for ``session``, derived from
+        durable state on every LiveSession construction (Track C7).
+
+        The row's ``delegation_depth`` when the backend persists it; else the
+        value this process recorded when it created the session (the frozen
+        DuckDB backend); else unknown — a session this process did not create
+        on a backend that cannot say, or a Postgres row that predates the
+        column and could be a delegate child. Unknown fails CLOSED: it is
+        treated as already at the limit, so such a session may not delegate.
+        """
+        if session.delegation_depth is not None:
+            return session.delegation_depth
+        return self._unpersisted_delegation_depth.get(session.id, _MAX_DELEGATION_DEPTH)
+
     def _is_current_protocol(self, session: ChatSession) -> bool:
         """True when ``session``'s runner is safe to reconnect via
         ``provider.resume()`` rather than force-respawned (AC-G-resume-legacy).
@@ -3441,6 +3461,7 @@ class ChatManager:
             active_since=_t.monotonic(),
             participant_emails=emails,
             agent_id=session.agent_id,
+            delegation_depth=self._delegation_depth_of(session),
         )
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
@@ -3650,6 +3671,7 @@ class ChatManager:
             participant_emails=emails,
             session_dir=session_dir,
             agent_id=session.agent_id,
+            delegation_depth=self._delegation_depth_of(session),
         )
         self._live[chat_id] = live
         await self._claim_routing_lease(chat_id)
@@ -6110,11 +6132,13 @@ class ChatManager:
         has. See ``tests/test_agent_delegation.py`` for the guard test
         (both backends).
 
-        Depth-1: a child session spawned by THIS method is tagged
-        ``delegation_depth = live.delegation_depth + 1`` before it is ever
-        attached (``_pending_child_delegation_depth`` / ``_spawn_live``) —
-        a delegation request against THAT session is refused before any
-        RBAC/budget work runs, so B can never itself delegate to a C.
+        Depth-1: a child session spawned by THIS method is created with
+        ``delegation_depth = live.delegation_depth + 1`` stored on its row
+        (``chat_sessions.delegation_depth``), before it is ever attached;
+        every LiveSession built for it — first spawn, resume, restart,
+        takeover — reads it back (``_delegation_depth_of``). A delegation
+        request against THAT session is refused before any RBAC/budget work
+        runs, so B can never itself delegate to a C.
 
         One-delegate-per-turn: ``live.delegated_this_turn`` is set the
         moment a request clears the depth guard (regardless of whether the
@@ -6195,7 +6219,15 @@ class ChatManager:
             }
 
         try:
-            child = await self.create_session(user_email=caller_email, surface=Surface.API, agent_id=target["id"])
+            # The child's depth is written on its row at creation, before it
+            # is ever attached, so every later rebuild of it — this process
+            # or another, after a restart or a takeover — reads it back.
+            child = await self.create_session(
+                user_email=caller_email,
+                surface=Surface.API,
+                agent_id=target["id"],
+                delegation_depth=live.delegation_depth + 1,
+            )
         except ConcurrencyCapHit:
             return {
                 "status": "degraded",
@@ -6205,29 +6237,20 @@ class ChatManager:
                 "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
             }
 
-        # Tag the CHILD's depth before it is ever attached/spawned — read
-        # (and consumed) by _spawn_live when it constructs the LiveSession.
-        # Popped in `finally` too, defensively: if attach() never reaches
-        # _spawn_live (e.g. it fails earlier in its lock/decision tree),
-        # nothing must be left behind for a later, unrelated chat_id reuse.
-        self._pending_child_delegation_depth[child.id] = live.delegation_depth + 1
 
         from app.chat.headless import HeadlessSink, _wait_for_sink
 
         sink = HeadlessSink()
-        try:
-            await self.attach(child.id, sink, is_primary=True)
-            await self.send_user_message(child.id, message, sender_email=caller_email)
-            timed_out = await _wait_for_sink(
-                self,
-                child.id,
-                sink,
-                _DELEGATION_TIMEOUT_S,
-                agent_id=target["id"],
-                owner_user_id=caller_user_id,
-            )
-        finally:
-            self._pending_child_delegation_depth.pop(child.id, None)
+        await self.attach(child.id, sink, is_primary=True)
+        await self.send_user_message(child.id, message, sender_email=caller_email)
+        timed_out = await _wait_for_sink(
+            self,
+            child.id,
+            sink,
+            _DELEGATION_TIMEOUT_S,
+            agent_id=target["id"],
+            owner_user_id=caller_user_id,
+        )
 
         answer = sink.answer
         write_audit(
