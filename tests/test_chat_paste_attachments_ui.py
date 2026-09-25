@@ -74,6 +74,9 @@ let _uploadStatus = 200;
 let _uploadDetail = "nope";
 let _uploadDeliveryWarning = null;
 let _overlayOpen = false;
+// The sliced IIFE reads this module-level variable (TEAG-213) to decide
+// whether to send chat_id — null here is the "brand-new chat" case.
+let currentChatId = null;
 
 // Stand-ins for chat_errors.js's real requestErrorCopy/requestErrorTone
 // (covered on their own in tests/test_chat_upstream_rate_limit_copy.py).
@@ -422,8 +425,14 @@ def test_clipboard_carrying_text_too_keeps_the_text():
     """Copying an image WITH its caption must not eat the caption — the files
     attach and the default paste still runs."""
     out = _run("""
-      const prevented = paste([png], "the caption");
-      console.log(JSON.stringify({ prevented, calls: calls.length }));
+      (async () => {
+        const prevented = paste([png], "the caption");
+        // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
+        // an extra microtask hop the synchronous read below would otherwise
+        // beat, seeing `calls` still empty (Devin Review round 4 on #2869).
+        await ChatAttachments.settle(ChatAttachments.take());
+        console.log(JSON.stringify({ prevented, calls: calls.length }));
+      })();
     """)
     assert out["prevented"] is False
     assert out["calls"] == 1
@@ -656,16 +665,22 @@ def test_a_co_drive_session_refuses_the_paste_instead_of_half_doing_it():
     workspace (SR-6). The upload would succeed and the path would then be
     unopenable — so the paste is refused with a reason, not accepted."""
     out = _run("""
-      ChatAttachments.setCoDrive(true);
-      paste([png]);
-      const during = calls.length;
-      ChatAttachments.setCoDrive(false);
-      paste([png]);
-      console.log(JSON.stringify({
-        during,
-        after: calls.length,
-        said: toasts.map((t) => t[0]).join(" "),
-      }));
+      (async () => {
+        ChatAttachments.setCoDrive(true);
+        paste([png]);
+        const during = calls.length;
+        ChatAttachments.setCoDrive(false);
+        paste([png]);
+        // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
+        // an extra microtask hop the synchronous read below would otherwise
+        // beat, seeing `calls` still empty (Devin Review round 4 on #2869).
+        await ChatAttachments.settle(ChatAttachments.take());
+        console.log(JSON.stringify({
+          during,
+          after: calls.length,
+          said: toasts.map((t) => t[0]).join(" "),
+        }));
+      })();
     """)
     assert out["during"] == 0
     assert out["after"] == 1, "leaving co-drive must restore the paste path"
@@ -961,16 +976,22 @@ def test_a_web_image_that_does_deliver_bytes_is_attached():
 
 def test_drop_in_a_co_drive_session_is_refused_with_the_same_reason_as_paste():
     out = _run("""
-      ChatAttachments.setCoDrive(true);
-      drag("drop", [png]);
-      const during = calls.length;
-      ChatAttachments.setCoDrive(false);
-      drag("drop", [png]);
-      console.log(JSON.stringify({
-        during,
-        after: calls.length,
-        said: toasts.map((t) => t[0]).join(" "),
-      }));
+      (async () => {
+        ChatAttachments.setCoDrive(true);
+        drag("drop", [png]);
+        const during = calls.length;
+        ChatAttachments.setCoDrive(false);
+        drag("drop", [png]);
+        // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
+        // an extra microtask hop the synchronous read below would otherwise
+        // beat, seeing `calls` still empty (Devin Review round 4 on #2869).
+        await ChatAttachments.settle(ChatAttachments.take());
+        console.log(JSON.stringify({
+          during,
+          after: calls.length,
+          said: toasts.map((t) => t[0]).join(" "),
+        }));
+      })();
     """)
     assert out["during"] == 0
     assert out["after"] == 1

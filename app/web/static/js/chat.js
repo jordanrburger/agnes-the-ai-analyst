@@ -10866,6 +10866,9 @@ const ChatAttachments = (() => {
       // where the sanitized name (not the OS's) is bound to the upload.
       fd.append("file", item.file, item.uploadName);
       fd.append("kind", item.kind);
+      // `chat_id` is required server-side (TEAG-212 scopes every upload to
+      // one chat) — `_resolveChatId` above already creates one when none
+      // exists yet, so this is never actually empty in practice.
       fd.append("chat_id", chatId || "");
       const res = await fetch("/api/chat/uploads", {
         method: "POST",
@@ -11732,6 +11735,8 @@ if (_recoveredDraftAttachments.length) {
         // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _dataFile, uploadName);
         fd.append("kind", "data");
+        // `chat_id` is required server-side (TEAG-212) — `_ensureUploadChatId`
+        // above already creates one when none exists yet.
         fd.append("chat_id", chatId || "");
         if (dataRegisterCb && dataRegisterCb.checked) {
           fd.append("register_as_table", "true");
@@ -12062,6 +12067,8 @@ if (_recoveredDraftAttachments.length) {
         // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _mediaFile, uploadName);
         fd.append("kind", kind);
+        // `chat_id` is required server-side (TEAG-212) — `_ensureUploadChatId`
+        // above already creates one when none exists yet.
         fd.append("chat_id", chatId || "");
 
         const res = await fetch("/api/chat/uploads", {
