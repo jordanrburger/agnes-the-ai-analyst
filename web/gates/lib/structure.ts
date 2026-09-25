@@ -88,8 +88,16 @@ export async function extractStructure(
         // A form control's own text is its value or options, never its name: it is named by its
         // `<label>`, else its placeholder, the way a reader identifies it.
         if (isField(el)) {
+          // A `<label>` that wraps its control also holds the control's own text (a select's
+          // options), so the same field would be named "Kind" by `for=` and "Kind AllLocal" when
+          // wrapped. Only the label's own text names it.
+          const labelText = (label: HTMLLabelElement): string => {
+            const copy = label.cloneNode(true) as HTMLElement
+            copy.querySelectorAll('input, select, textarea, button').forEach((c) => c.remove())
+            return copy.textContent ?? ''
+          }
           const label = Array.from((el as HTMLInputElement).labels ?? [])
-            .map((l) => l.textContent ?? '')
+            .map(labelText)
             .join(' ')
             .replace(/\s+/g, ' ')
             .trim()

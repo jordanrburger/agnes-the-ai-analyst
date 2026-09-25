@@ -9,6 +9,19 @@ const manifest = loadManifest()
 const STRUCTURE_DIR = resolve(OUTPUT_DIR, 'structure')
 mkdirSync(STRUCTURE_DIR, { recursive: true })
 
+test.describe('structure: extraction', () => {
+  test('a field is named by its label alone, wrapped or linked by `for`', async ({ page }) => {
+    await page.setContent(`
+      <div id="wrapped"><label>Kind <select><option>All</option><option>Local</option></select></label></div>
+      <div id="linked"><label for="k">Kind</label><select id="k"><option>All</option><option>Local</option></select></div>
+    `)
+    const wrapped = await extractStructure(page, '#wrapped', [])
+    const linked = await extractStructure(page, '#linked', [])
+    expect(wrapped.actions).toEqual([{ role: 'field', name: 'Kind', kind: 'select' }])
+    expect(linked.actions).toEqual(wrapped.actions)
+  })
+})
+
 test.describe('structure: React page matches its Jinja mirror', () => {
   const pairs = loadSpaRoutes().filter((r) => r.spa)
   // `test.skip(condition, reason)` only takes effect against a test IT RUNS INSIDE — with
