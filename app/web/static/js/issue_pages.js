@@ -1105,10 +1105,9 @@
     var href = uploadUrl(issueId, u.id);
     var name = u.filename || "attachment";
     if (u.removed) return removedFileNode(name);
-    var file =
-      INLINE_MEDIA_TYPES[String(u.media_type || "").toLowerCase()] === 1
-        ? el("img", { className: "iss-upload-img", attrs: { src: href, alt: name } })
-        : el("a", { className: "iss-upload-link", text: name, attrs: { href: href, download: name } });
+    var file = isInlineImage(u.media_type)
+      ? el("img", { className: "iss-upload-img", attrs: { src: href, alt: name } })
+      : el("a", { className: "iss-upload-link", text: name, attrs: { href: href, download: name } });
     if (!u.deletable) return file;
     var item = el("span", { className: "iss-upload" });
     item.appendChild(file);
@@ -1191,6 +1190,14 @@
       card.appendChild(strip);
     }
     strip.appendChild(uploadNode(issueId, upload));
+  }
+
+  // Whether a file is drawn as a picture: in the strip under a sent comment,
+  // on the ticket, and so in the preview before it is sent. One test for all
+  // three, because a file previewed as a picture and then shown as a link
+  // would have the reporter looking at something support never sees.
+  function isInlineImage(mediaType) {
+    return INLINE_MEDIA_TYPES[String(mediaType || "").toLowerCase()] === 1;
   }
 
   function uploadUrl(issueId, uploadId) {
@@ -1300,6 +1307,7 @@
   }
 
   function clearPendingUploads() {
+    pendingUploads.forEach(releasePreview);
     pendingUploads = [];
     var input = document.getElementById("iss-attach-input");
     // The input keeps its own FileList, and a picker that still holds
@@ -1337,6 +1345,36 @@
   function dropPendingUpload(entry) {
     var at = pendingUploads.indexOf(entry);
     if (at >= 0) pendingUploads.splice(at, 1);
+    releasePreview(entry);
+  }
+
+  // A picture of a file that has not been sent yet, made once per entry from
+  // the file itself: a `blob:` URL on this page's own origin, so drawing it
+  // sends nothing anywhere. Null when the browser cannot make one, and then
+  // the chip names the file, which is all any chip did before previews.
+  function previewUrl(entry) {
+    if (entry.previewUrl === undefined) {
+      entry.previewUrl = null;
+      try {
+        if (window.URL && window.URL.createObjectURL) entry.previewUrl = window.URL.createObjectURL(entry.file);
+      } catch (e) {
+        // No preview; the name still says what is attached.
+      }
+    }
+    return entry.previewUrl;
+  }
+
+  // Let go of the picture when its entry leaves the list. A `blob:` URL keeps
+  // the whole file in memory until it is revoked, and five screenshots held
+  // for the life of the tab is worth one call to avoid.
+  function releasePreview(entry) {
+    if (!entry.previewUrl) return;
+    try {
+      window.URL.revokeObjectURL(entry.previewUrl);
+    } catch (e) {
+      // Nothing to do: the page keeps working either way.
+    }
+    entry.previewUrl = null;
   }
 
   // What the × does: drop the entry AND stop it if it is already in the air.
@@ -1356,47 +1394,67 @@
     dropPendingUpload(entry);
   }
 
-  // One chip per picked file: its name, its state, and the controls that
-  // state earns. Built with `createElement` like everything else here — the
-  // name came off a person's own filesystem.
+  // One chip per picked file, directly under the words, which is where the
+  // thread and the ticket both put a comment's files. Built with
+  // `createElement` like everything else here: the name came off a person's
+  // own filesystem.
   function renderChips() {
     var box = document.getElementById("iss-attach-chips");
     if (!box) return;
     box.textContent = "";
     pendingUploads.forEach(function (entry) {
-      var chip = el("div", { className: "iss-chip" + (entry.state === "error" ? " iss-chip--error" : "") });
-      chip.appendChild(el("span", { className: "iss-chip-name", text: entry.file.name }));
-      if (entry.state === "uploading") {
-        chip.appendChild(el("span", { text: "uploading…" }));
-      } else if (entry.state === "error") {
-        chip.appendChild(el("span", { text: entry.error || "upload failed" }));
-        // Only an entry that already OWNS a comment can be retried, and the
-        // retry goes back to that comment. Posting again would file the file
-        // under a different comment than the words it was picked for.
-        if (entry.commentId) {
-          var retry = el("button", {
-            className: "iss-chip-retry",
-            text: "Retry",
-            attrs: { type: "button", "aria-label": "Retry " + entry.file.name },
-          });
-          retry.addEventListener("click", function () {
-            uploadBatch([entry]);
-          });
-          chip.appendChild(retry);
-        }
-      }
-      var drop = el("button", {
-        className: "iss-chip-drop",
-        text: "×",
-        attrs: { type: "button", "aria-label": "Remove " + entry.file.name },
-      });
-      drop.addEventListener("click", function () {
-        cancelPendingUpload(entry);
-        renderChips();
-      });
-      chip.appendChild(drop);
-      box.appendChild(chip);
+      box.appendChild(chipNode(entry));
     });
+  }
+
+  // A picked file as it will look once sent: a picture when it will be drawn
+  // as one, otherwise a chip naming it. Then its state, and the controls that
+  // state earns.
+  //
+  // The picture is a preview UNDER the text, never a placeholder written into
+  // it. The reporter's words are sent as they typed them and the files always
+  // follow, on both sides, so a marker in the text would show them a position
+  // the file cannot take, and would reach support as literal text.
+  function chipNode(entry) {
+    var picture = isInlineImage(entry.file.type) ? previewUrl(entry) : null;
+    var chip = el("div", {
+      className: "iss-chip" + (picture ? " iss-chip--image" : "") + (entry.state === "error" ? " iss-chip--error" : ""),
+    });
+    if (picture) {
+      chip.appendChild(el("img", { className: "iss-chip-preview", attrs: { src: picture, alt: entry.file.name } }));
+    }
+    var bar = picture ? chip.appendChild(el("div", { className: "iss-chip-bar" })) : chip;
+    bar.appendChild(el("span", { className: "iss-chip-name", text: entry.file.name }));
+    if (entry.state === "uploading") {
+      bar.appendChild(el("span", { text: "uploading…" }));
+    } else if (entry.state === "error") {
+      bar.appendChild(el("span", { text: entry.error || "upload failed" }));
+      // Only an entry that already OWNS a comment can be retried, and the
+      // retry goes back to that comment. Posting again would file the file
+      // under a different comment than the words it was picked for.
+      if (entry.commentId) {
+        var retry = el("button", {
+          className: "iss-chip-retry",
+          text: "Retry",
+          attrs: { type: "button", "aria-label": "Retry " + entry.file.name },
+        });
+        retry.addEventListener("click", function () {
+          uploadBatch([entry]);
+        });
+        bar.appendChild(retry);
+      }
+    }
+    var drop = el("button", {
+      className: "iss-chip-drop",
+      text: "×",
+      attrs: { type: "button", "aria-label": "Remove " + entry.file.name },
+    });
+    drop.addEventListener("click", function () {
+      cancelPendingUpload(entry);
+      renderChips();
+    });
+    bar.appendChild(drop);
+    return chip;
   }
 
   // POST one file. The body is the file itself and the metadata rides the
@@ -1508,12 +1566,6 @@
     var generation = detailGeneration;
     var box = document.getElementById("iss-comment-body");
     var body = (commentValue(box) || "").trim();
-    if (!body) {
-      focusCommentBox();
-      return;
-    }
-    var btn = document.getElementById("iss-comment-submit");
-    btn.disabled = true;
     // The files THIS comment will carry, pinned before the request goes out.
     //
     // Drafts only, never `pendingUploads.length`: a chip left over from an
@@ -1523,6 +1575,14 @@
     // server's `le=5`, which refuses the whole comment with a 422 —
     // a reporter unable to post at all until they clear stale chips by hand.
     var drafts = draftUploads();
+    // A file on its own is a message: a reply that is only a PDF. What is
+    // refused is a Post with neither, and the server refuses it too.
+    if (!body && !drafts.length) {
+      focusCommentBox();
+      return;
+    }
+    var btn = document.getElementById("iss-comment-submit");
+    btn.disabled = true;
     // `attachment_count` is what stops the sender mirroring this comment
     // before its files exist. The server holds the send for it (bounded), so
     // a number that over-promises costs support a short delay and a number

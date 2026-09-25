@@ -241,6 +241,51 @@ class TestTheLimits:
         assert too_many.status_code == 422, too_many.text
 
 
+class TestACommentThatIsOnlyFiles:
+    """A reporter answering with nothing but a PDF: the file is the message.
+
+    What announces the file is ``attachment_count``, the same field the send
+    queue already reads, because the files arrive on later requests and this
+    route never sees them."""
+
+    def _post(self, c, tok, issue_id, **payload):
+        return c.post(f"/api/issues/{issue_id}/comments", json=payload, headers=_auth(tok))
+
+    def test_no_text_is_accepted_when_a_file_is_announced(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        for body in ("", "   \n\t"):
+            r = self._post(c, tok, row["id"], body=body, attachment_count=1)
+            assert r.status_code == 201, r.text
+            # Stored empty, not as the whitespace that arrived: nothing
+            # downstream should hold a body that looks like words and is not.
+            assert r.json()["body"] == ""
+
+    def test_no_text_and_no_file_is_still_refused(self, state_backend, seeded_app_both):
+        """The CLI and MCP callers send ``{body}`` alone; for them nothing
+        changes."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        for payload in ({"body": ""}, {"body": "  "}, {"body": "", "attachment_count": 0}):
+            r = self._post(c, tok, row["id"], **payload)
+            assert r.status_code == 400, (payload, r.text)
+            assert r.json()["detail"]["error"] == "missing_body"
+
+    def test_the_thread_carries_it_with_its_file(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        comment = self._post(c, tok, row["id"], body="", attachment_count=1).json()
+        assert _upload(c, tok, row["id"], comment["id"], name="invoice.pdf", media="application/pdf").status_code == 201
+
+        (only,) = c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"]
+        assert only["body"] == ""
+        assert [u["filename"] for u in only["uploads"]] == ["invoice.pdf"]
+
+
 class TestWhoMayAttach:
     def test_an_admin_may_attach_to_their_own_reply(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         """The rule is ``_owned_or_admin``, NOT ``put_screenshot``'s

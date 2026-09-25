@@ -57,7 +57,15 @@ def _render_uploads(comment: dict) -> dict | None:
         + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
         + "".join(
             _function_source(name)
-            for name in ("el", "uploadUrl", "removedFileNode", "uploadDeleteButton", "uploadNode", "renderUploads")
+            for name in (
+                "el",
+                "isInlineImage",
+                "uploadUrl",
+                "removedFileNode",
+                "uploadDeleteButton",
+                "uploadNode",
+                "renderUploads",
+            )
         )
         + "\nvar out = renderUploads("
         + json.dumps(comment)
@@ -381,7 +389,14 @@ def _run_uploads(script_body: str, responses: list[dict]) -> dict:
         + "}\n"
         + "".join(
             _function_source(name)
-            for name in ("draftUploads", "dropPendingUpload", "cancelPendingUpload", "claimUploads", "uploadBatch")
+            for name in (
+                "draftUploads",
+                "releasePreview",
+                "dropPendingUpload",
+                "cancelPendingUpload",
+                "claimUploads",
+                "uploadBatch",
+            )
         )
         + "\n(async function () {\n"
         + script_body
@@ -518,3 +533,199 @@ def test_cancelling_an_in_flight_file_discards_its_answer():
     assert out["onComment"] == 0, "a declined file must not reach the comment"
     assert out["appended"] == 0, "nor the card"
     assert out["left"] == []
+
+
+# ── The composer: what the reporter sees before they post ─────────────────
+#
+# Reported on a live instance: the picked files showed only as a list of
+# names under the box, and it was not obvious an image was attached. Each
+# picked file now shows as it will once sent, directly under the words.
+
+
+_URL_STUB = """
+var MINTED = [];
+var REVOKED = [];
+globalThis.window = {
+  URL: {
+    createObjectURL: function (file) { MINTED.push(file.name); return "blob:local/" + file.name; },
+    revokeObjectURL: function (url) { REVOKED.push(url); },
+  },
+};
+"""
+
+
+def _run_chips(script_body: str) -> dict:
+    """Drive the SHIPPED chip builder and its preview helpers in node."""
+    script = (
+        DOM_SHIM
+        + _URL_STUB
+        + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
+        + "var pendingUploads = [];\n"
+        + "function uploadBatch() {}\n"
+        + "function renderChips() {}\n"
+        + "".join(
+            _function_source(name)
+            for name in (
+                "el",
+                "isInlineImage",
+                "previewUrl",
+                "releasePreview",
+                "dropPendingUpload",
+                "cancelPendingUpload",
+                "chipNode",
+            )
+        )
+        + "\nvar out = (function () {\n"
+        + script_body
+        + "\n})();\nprocess.stdout.write(JSON.stringify(out));\n"
+    )
+    return json.loads(_node_run(script))
+
+
+def _entry(name: str, media: str, **over) -> str:
+    fields = {"file": {"name": name, "type": media}, "state": "queued", "error": "", "commentId": None, **over}
+    return json.dumps(fields)
+
+
+def test_a_picked_image_previews_as_the_picture_it_will_be():
+    out = _run_chips(f"return tree(chipNode({_entry('console.png', 'image/png')}));")
+    (img,) = elements(out, "img")
+    assert img["attrs"]["src"] == "blob:local/console.png", "drawn from the file itself, before any upload"
+    assert img["attrs"]["alt"] == "console.png"
+    assert "iss-chip--image" in out["attrs"]["class"]
+    assert "console.png" in text_of(out), "the name stays readable beside the picture"
+
+
+def test_a_picked_non_image_is_a_chip_naming_it_and_never_a_picture():
+    """The same split the strip and the ticket make: what previews as a
+    picture here is what is drawn as one after sending."""
+    for name, media in (("invoice.pdf", "application/pdf"), ("logo.svg", "image/svg+xml"), ("x.bin", "")):
+        out = _run_chips(f"return {{ chip: tree(chipNode({_entry(name, media)})), minted: MINTED }};")
+        assert not elements(out["chip"], "img"), name
+        assert out["minted"] == [], "no blob is made for a file that will not be drawn"
+        assert text_of(out["chip"]).startswith(name)
+
+
+def test_the_preview_follows_the_strips_allowlist():
+    """Parity by construction: both call `isInlineImage`, so a type added to
+    the table previews and renders alike."""
+    from app.api.issues import _INLINE_MEDIA_TYPES
+
+    for media in sorted(_INLINE_MEDIA_TYPES):
+        out = _run_chips(f"return tree(chipNode({_entry('f', media)}));")
+        assert elements(out, "img"), media
+
+
+def test_a_preview_is_made_once_and_released_when_the_file_leaves():
+    """A `blob:` URL pins the whole file in memory until it is revoked."""
+    out = _run_chips(
+        f"""
+  var entry = {_entry("shot.png", "image/png")};
+  pendingUploads.push(entry);
+  chipNode(entry);
+  chipNode(entry);
+  var mintedBefore = MINTED.length;
+  cancelPendingUpload(entry);
+  return {{ minted: mintedBefore, revoked: REVOKED, left: pendingUploads.length }};
+"""
+    )
+    assert out["minted"] == 1, "a repaint reuses the preview rather than minting another"
+    assert out["revoked"] == ["blob:local/shot.png"]
+    assert out["left"] == 0
+
+
+def test_a_landed_file_releases_its_preview_too():
+    """`uploadBatch` drops a landed entry with `dropPendingUpload`, and the
+    strip then draws it from the server."""
+    out = _run_chips(
+        f"""
+  var entry = {_entry("shot.png", "image/png")};
+  pendingUploads.push(entry);
+  chipNode(entry);
+  dropPendingUpload(entry);
+  return {{ revoked: REVOKED }};
+"""
+    )
+    assert out["revoked"] == ["blob:local/shot.png"]
+
+
+def test_without_blob_urls_the_chip_still_names_the_file():
+    out = _run_chips(f"window.URL = undefined;\nreturn tree(chipNode({_entry('shot.png', 'image/png')}));")
+    assert not elements(out, "img")
+    assert text_of(out).startswith("shot.png")
+
+
+def test_a_failed_image_keeps_its_retry_beside_the_preview():
+    out = _run_chips(
+        f"return tree(chipNode({_entry('shot.png', 'image/png', state='error', error='boom', commentId='isc_1')}));"
+    )
+    assert "iss-chip--error" in out["attrs"]["class"]
+    assert [b["attrs"]["class"] for b in elements(out, "button")] == ["iss-chip-retry", "iss-chip-drop"]
+    assert "boom" in text_of(out)
+
+
+def test_a_hostile_filename_in_the_composer_is_text():
+    hostile = "<img src=x onerror=alert(1)>.pdf"
+    out = _run_chips(f"return tree(chipNode({_entry(hostile, 'application/pdf')}));")
+    assert not elements(out, "img")
+    assert text_of(out).startswith(hostile)
+
+
+def test_the_files_sit_between_the_words_and_the_post_button():
+    """Where the thread and the ticket put a comment's files, so the preview
+    shows the reporter the order support gets."""
+    html = DRAWER.read_text(encoding="utf-8")
+    reply = html[html.index('<div class="iss-reply">') :]
+    assert reply.index('id="iss-comment-body"') < reply.index('id="iss-attach-chips"')
+    assert reply.index('id="iss-attach-chips"') < reply.index("iss-comment-submit")
+
+
+def test_an_empty_file_box_takes_no_space():
+    css = (ROOT / "app" / "web" / "static" / "css" / "issue_pages.css").read_text(encoding="utf-8")
+    assert ".iss-chips:empty {\n  display: none;\n}" in css
+
+
+# ── Posting only a file ───────────────────────────────────────────────────
+
+
+def _run_submit(text: str, drafts: int) -> dict:
+    """Drive the SHIPPED `submitComment` up to the request it sends."""
+    script = (
+        DOM_SHIM
+        + "var currentDetailId = 'iss_1';\n"
+        + "var detailGeneration = 1;\n"
+        + "var SENT = [];\n"
+        + "var FOCUSED = 0;\n"
+        + "var BUTTON = { disabled: false };\n"
+        + "document.getElementById = function (id) { return id === 'iss-comment-submit' ? BUTTON : {}; };\n"
+        + f"function commentValue() {{ return {json.dumps(text)}; }}\n"
+        + "function focusCommentBox() { FOCUSED += 1; }\n"
+        + "function postJson(url, payload) { SENT.push({ url: url, payload: payload }); return new Promise(function () {}); }\n"
+        + "var pendingUploads = [];\n"
+        + f"for (var i = 0; i < {drafts}; i++) pendingUploads.push({{ file: {{ name: 'f' + i }}, commentId: null }});\n"
+        + _function_source("draftUploads")
+        + _function_source("submitComment")
+        + "\nsubmitComment();\n"
+        + "process.stdout.write(JSON.stringify({ sent: SENT, focused: FOCUSED, disabled: BUTTON.disabled }));\n"
+    )
+    return json.loads(_node_run(script))
+
+
+def test_a_file_with_no_words_is_posted():
+    """A reply that is only a PDF. The server accepts a blank body when
+    `attachment_count` announces a file, and the sender holds it for that
+    file, so the number is what makes an empty body a message."""
+    out = _run_submit("   ", drafts=1)
+    assert [s["payload"] for s in out["sent"]] == [{"body": "", "attachment_count": 1}]
+    assert out["disabled"] is True, "the button holds until the answer, as for any post"
+
+
+def test_neither_words_nor_a_file_posts_nothing():
+    out = _run_submit("", drafts=0)
+    assert out["sent"] == []
+    assert out["focused"] == 1, "the box is focused instead, as before"
+
+
+def test_words_without_a_file_post_as_before():
+    out = _run_submit("more detail", drafts=0)
+    assert [s["payload"] for s in out["sent"]] == [{"body": "more detail", "attachment_count": 0}]
