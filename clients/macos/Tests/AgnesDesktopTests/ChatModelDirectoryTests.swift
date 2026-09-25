@@ -170,6 +170,41 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertEqual(model.conversations.first?.id, "other", "server rows keep the server's order")
   }
 
+  /// Devin review on #2488: a row an earlier listing returned is server
+  /// state, so a later listing that omits it (archived, deleted) removes it.
+  func testAConversationTheServerNoLongerListsIsDropped() async {
+    cli.sessions = [ConversationRow(id: "s1", agentID: "a1"), ConversationRow(id: "s2", agentID: "a1")]
+    await model.refreshConversations()
+    cli.sessions = [ConversationRow(id: "s1", agentID: "a1")]
+
+    await model.refreshConversations()
+
+    XCTAssertEqual(model.conversations.map(\.id), ["s1"])
+  }
+
+  func testAnAgentTheServerNoLongerListsIsDropped() async {
+    cli.agents = [AgentRow(id: "a1", slug: "bot", name: "Bot"), AgentRow(id: "a2", slug: "old", name: "Old")]
+    await model.refreshAgents()
+    cli.agents = [AgentRow(id: "a1", slug: "bot", name: "Bot")]
+
+    await model.refreshAgents()
+
+    XCTAssertEqual(model.agents.map(\.id), ["a1"])
+  }
+
+  /// A locally adopted row is kept only until a listing confirms it; from
+  /// then on it is an ordinary server row and a later omission removes it.
+  func testAnAdoptedRowOnceListedIsDroppedWhenALaterListingOmitsIt() async {
+    await connect(emptySession)
+    cli.sessions = [ConversationRow(id: "s1", agentID: "a1")]
+    await model.refreshConversations()
+    cli.sessions = [ConversationRow(id: "other", agentID: "a2")]
+
+    await model.refreshConversations()
+
+    XCTAssertEqual(model.conversations.map(\.id), ["other"])
+  }
+
   func testAListingCrossedByATransitionIsReissuedOnceWithFreshResults() async {
     cli.sessions = [ConversationRow(id: "before", agentID: "a1")]
     cli.blockNextListChatSessions()

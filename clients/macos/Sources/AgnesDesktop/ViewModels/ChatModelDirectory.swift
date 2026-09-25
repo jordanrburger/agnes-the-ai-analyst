@@ -71,7 +71,9 @@ extension ChatModel {
           attempt += 1
           continue
         }
-        conversations = Self.mergedByID(existing: conversations, fresh: rows)
+        conversations = Self.mergedByID(
+          existing: conversations, fresh: rows, keeping: pendingConversationIDs)
+        pendingConversationIDs.subtract(rows.map(\.id))
         conversationsError = nil
         return
       } catch {
@@ -100,7 +102,8 @@ extension ChatModel {
           attempt += 1
           continue
         }
-        agents = Self.mergedByID(existing: agents, fresh: rows)
+        // No agent row is ever created locally, so the listing is the list.
+        agents = rows
         agentsError = nil
         return
       } catch {
@@ -115,12 +118,15 @@ extension ChatModel {
     }
   }
 
-  /// Server rows keep the server's order; any row known only locally (not
-  /// yet reflected in a listing that has not caught up) is appended after
-  /// them rather than dropped.
-  static func mergedByID<T: Identifiable>(existing: [T], fresh: [T]) -> [T] {
+  /// Server rows keep the server's order and replace every earlier server
+  /// row, so one the server stopped listing (archived, deleted) disappears.
+  /// Only a row in `pendingIDs` — inserted locally and not yet seen in any
+  /// listing — is appended after them rather than dropped.
+  static func mergedByID<T: Identifiable>(
+    existing: [T], fresh: [T], keeping pendingIDs: Set<T.ID>
+  ) -> [T] {
     let freshIDs = Set(fresh.map(\.id))
-    return fresh + existing.filter { !freshIDs.contains($0.id) }
+    return fresh + existing.filter { pendingIDs.contains($0.id) && !freshIDs.contains($0.id) }
   }
 
   /// `SESSION.agent_slug` is null on resume; the agent comes from `agent_id`.

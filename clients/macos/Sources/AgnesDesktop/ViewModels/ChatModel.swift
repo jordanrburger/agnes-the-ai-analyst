@@ -119,6 +119,11 @@ public final class ChatModel: ObservableObject {
   /// list`), so termination can cancel them and wait for their children.
   var directoryListings: [UUID: Task<Void, Never>] = [:]
   private var sendTexts: [String: String] = [:]
+  /// Conversation rows this model inserted itself (from SESSION, FATAL or
+  /// CLI_EXIT) that no listing has returned yet. Only these survive a
+  /// listing that omits them; once a listing includes one it is an ordinary
+  /// server row, and a later omission (archived, deleted) removes it.
+  var pendingConversationIDs: Set<String> = []
 
   private enum Transition: Equatable {
     case new(agentSlug: String)
@@ -519,6 +524,7 @@ public final class ChatModel: ObservableObject {
     if !conversations.contains(where: { $0.id == info.sessionID }) {
       conversations.insert(
         ConversationRow(id: info.sessionID, agentID: info.agentID), at: 0)
+      pendingConversationIDs.insert(info.sessionID)
     }
     applyHistory(info.messages, historyTruncated: info.historyTruncated, key: info.sessionID)
   }
@@ -708,6 +714,7 @@ public final class ChatModel: ObservableObject {
       appendActivity("Fatal: \(fatal.code) — \(fatal.message)", raw: fatal.body, key: key)
       if let sessionID = fatal.sessionID, !conversations.contains(where: { $0.id == sessionID }) {
         conversations.insert(ConversationRow(id: sessionID), at: 0)
+        pendingConversationIDs.insert(sessionID)
       }
       // The spec lists FATAL among the records that satisfy the malformed
       // watchdog; the fatal golden also carries a TURN_END right after it
@@ -719,6 +726,7 @@ public final class ChatModel: ObservableObject {
     case .cliExit(let reason, let exitCode, let sessionID):
       if let sessionID, !conversations.contains(where: { $0.id == sessionID }) {
         conversations.insert(ConversationRow(id: sessionID), at: 0)
+        pendingConversationIDs.insert(sessionID)
       }
       reconcileDisconnection(
         summary: "The CLI exited (\(reason), status \(exitCode)).",
