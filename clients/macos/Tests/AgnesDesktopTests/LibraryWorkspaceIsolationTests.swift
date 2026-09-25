@@ -167,4 +167,53 @@ final class LibraryWorkspaceIsolationTests: XCTestCase {
     XCTAssertEqual(library.presentedRow?.id, "web")
     XCTAssertEqual(library.detail?.detailId, "web", "the older answer must not replace the newer")
   }
+
+  // MARK: - C4: a superseded "Load more"
+
+
+  func testARefreshOverlappingLoadMoreDoesNotDisablePaging() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResultsQueue = [
+      .success(try Self.model(rowIDs: ["crm"], nextCursor: "page-2")),  // refresh
+      .success(try Self.model(rowIDs: ["stale"], nextCursor: nil)),  // superseded loadMore
+      .success(try Self.model(rowIDs: ["crm"], nextCursor: "page-2")),  // overlapping refresh
+      .success(try Self.model(rowIDs: ["web"], nextCursor: nil)),  // the next loadMore
+    ]
+    let library = LibraryBrowseModel(cli: cli)
+    await library.refresh(executable: executable)
+
+    cli.blockNextLibraryList()
+    async let superseded: Void = library.loadMore(executable: executable)
+    await cli.waitUntilLibraryListIsBlocked()
+    await library.refresh(executable: executable)
+    cli.resumeLibraryList()
+    await superseded
+
+    XCTAssertFalse(library.isLoadingMore, "a superseded page fetch must not leave the spinner on")
+    await library.loadMore(executable: executable)
+    XCTAssertEqual(library.currentTab?.sections.first?.rows.map(\.id), ["crm", "web"])
+    XCTAssertFalse(library.hasMoreRows)
+  }
+
+  func testAChatsRefreshOverlappingLoadMoreDoesNotDisablePaging() async {
+    let cli = ChatTestCLI()
+    cli.setSessions([ConversationRow(id: "s1")], forScope: .active)
+    cli.queueNextCursor("page-2")
+    let chats = ChatsBrowseModel(cli: cli)
+    await chats.refresh(executable: executable)
+    XCTAssertTrue(chats.hasMoreRows)
+
+    cli.blockNextListChatSessions()
+    async let superseded: Void = chats.loadMore(executable: executable)
+    await cli.waitUntilListChatSessionsIsBlocked()
+    cli.queueNextCursor("page-2")
+    await chats.refresh(executable: executable)
+    cli.resumeListChatSessions()
+    await superseded
+
+    XCTAssertFalse(chats.isLoadingMore, "a superseded page fetch must not leave the spinner on")
+    let callsBefore = cli.listChatSessionsCallCount
+    await chats.loadMore(executable: executable)
+    XCTAssertEqual(cli.listChatSessionsCallCount, callsBefore + 1, "Load more must work again")
+  }
 }

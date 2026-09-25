@@ -50,6 +50,12 @@ public final class ChatsBrowseModel: ObservableObject {
   /// `invalidate()` bumps it too so an in-flight call from before a
   /// workspace switch can never land under the new one.
   private var latestRefreshSequence = 0
+  /// External review C4: which `loadMore()` owns `isLoadingMore`. A
+  /// refresh supersedes an in-flight page fetch; it hands the flag back at
+  /// once (bumping this), and the superseded fetch, no longer the owner,
+  /// leaves it alone — before, it never cleared the flag at all, and Load
+  /// more stayed disabled until the app restarted.
+  private var loadMoreOwner = 0
 
   public init(cli: any AgnesCLIProviding = AgnesCLIClient()) {
     self.cli = cli
@@ -93,6 +99,7 @@ public final class ChatsBrowseModel: ObservableObject {
   public func refresh(executable: URL) async {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence
+    releaseLoadMore()
     let requestedShowsArchived = showsArchived
     let scope: ChatSessionScope = requestedShowsArchived ? .archived : .active
     isLoading = true
@@ -126,8 +133,10 @@ public final class ChatsBrowseModel: ObservableObject {
     let sequence = latestRefreshSequence
     let requestedShowsArchived = showsArchived
     let scope: ChatSessionScope = requestedShowsArchived ? .archived : .active
+    loadMoreOwner += 1
+    let owner = loadMoreOwner
     isLoadingMore = true
-    defer { if sequence == latestRefreshSequence { isLoadingMore = false } }
+    defer { if owner == loadMoreOwner { isLoadingMore = false } }
     do {
       let page = try await cli.listChatSessionsPage(
         executable: executable, scope: scope, limit: Self.pageSize, cursor: cursor)
@@ -225,8 +234,14 @@ public final class ChatsBrowseModel: ObservableObject {
     }
   }
 
+  private func releaseLoadMore() {
+    loadMoreOwner += 1
+    isLoadingMore = false
+  }
+
   public func invalidate() {
     latestRefreshSequence += 1
+    releaseLoadMore()
     rows = []
     nextCursor = nil
     errorMessage = nil

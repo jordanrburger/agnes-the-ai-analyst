@@ -65,6 +65,12 @@ public final class LibraryBrowseModel: ObservableObject {
   /// one requested, so an overlapping refresh's stale answer is discarded
   /// instead of racing the newer one for the last write.
   private var latestRefreshSequence = 0
+  /// External review C4: which `loadMore()` owns `isLoadingMore`. A
+  /// refresh supersedes an in-flight page fetch; it hands the flag back at
+  /// once (bumping this), and the superseded fetch, no longer the owner,
+  /// leaves it alone — before, it never cleared the flag at all, and Load
+  /// more stayed disabled until the app restarted.
+  private var loadMoreOwner = 0
   /// Review fix round 1, Important 6: the section list last seen from a
   /// response with no `kind` filter applied, per tab — what the Filter
   /// menu's kind toggles render from, so applying one kind filter cannot
@@ -158,6 +164,7 @@ public final class LibraryBrowseModel: ObservableObject {
   public func refresh(executable: URL) async {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence
+    releaseLoadMore()
     let requestedFilters = filters
     let requestedTab = selectedTabKey
     isLoading = true
@@ -196,8 +203,10 @@ public final class LibraryBrowseModel: ObservableObject {
     let sequence = latestRefreshSequence
     var pageQuery = query()
     pageQuery.cursor = cursor
+    loadMoreOwner += 1
+    let owner = loadMoreOwner
     isLoadingMore = true
-    defer { if sequence == latestRefreshSequence { isLoadingMore = false } }
+    defer { if owner == loadMoreOwner { isLoadingMore = false } }
     do {
       let page = try await cli.libraryList(executable: executable, query: pageQuery)
       guard sequence == latestRefreshSequence, let current = model else { return }
@@ -370,8 +379,14 @@ public final class LibraryBrowseModel: ObservableObject {
   /// sequence so an in-flight `refresh` from before a workspace switch is
   /// discarded as superseded when it lands, rather than publishing the OLD
   /// workspace's list under the new one (spec 3.9).
+  private func releaseLoadMore() {
+    loadMoreOwner += 1
+    isLoadingMore = false
+  }
+
   public func invalidate() {
     latestRefreshSequence += 1
+    releaseLoadMore()
     workspaceEpoch += 1
     latestDetailRequest += 1
     // The previous workspace's in-flight mutation no longer owns the lock.

@@ -61,3 +61,6 @@
   remove or upload still running when the workspace changes no longer edits
   or reports errors into the next workspace's Library, and clicking two
   Library items quickly always shows the one clicked last.
+- **"Load more" no longer gets stuck.** A refresh landing while Library or
+  Chats was loading the next page left "Load more" disabled for the rest of
+  the session.
