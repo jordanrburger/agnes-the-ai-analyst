@@ -501,6 +501,57 @@ def test_data_mode_is_three_plain_language_choices(web_client, owner_headers, fa
     assert 'id="pd-review-approve"' not in text
 
 
+def _viewer_card(text: str) -> str:
+    return text.split('data-mode-card="viewer"', 1)[1].split("</fieldset>", 1)[0]
+
+
+def test_viewer_mode_tells_an_unapproved_author_which_group_grants_it(
+    web_client, owner_headers, fake_service, monkeypatch
+):
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda _uid: False)
+    pub = _make_pub(fake_service, "Unapproved doc")
+    card = _viewer_card(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
+    assert "Only members of the “Artifact live-data authors” group and Admins can choose this" in card
+    assert "Ask an admin to add you." in card
+    # Disabled rather than failing with 403 on save; no admin link for a non-admin.
+    assert 'value="viewer" disabled' in card
+    assert "Manage group" not in card
+
+
+def test_viewer_mode_stays_selectable_when_already_on_for_an_unapproved_manager(
+    web_client, owner_headers, fake_service, monkeypatch
+):
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda _uid: False)
+    pub = _make_pub(fake_service, "Already viewer doc")
+    fake_service.repo.update_settings(pub["id"], data_mode="viewer")
+    card = _viewer_card(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
+    assert "disabled" not in card.split(">", 2)[1]
+    assert "checked" in card
+
+
+def test_viewer_mode_confirms_an_approved_author(web_client, owner_headers, fake_service, monkeypatch):
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda _uid: True)
+    pub = _make_pub(fake_service, "Approved doc")
+    card = _viewer_card(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
+    assert "You can choose this — you're in the “Artifact live-data authors” group." in card
+    assert 'value="viewer" disabled' not in card
+
+
+def test_viewer_mode_gives_an_admin_the_group_link(web_client, fake_service, seeded_app, monkeypatch):
+    monkeypatch.setattr("src.artifacts.viewer_authors.authors_group_id", lambda: "grp-authors")
+    pub = _make_pub(fake_service, "Admin viewer doc", actor_id="admin1")
+    admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    card = _viewer_card(web_client.get(f"/artifacts/{pub['id']}", headers=admin).text)
+    assert "You're an Admin, so you can always choose this." in card
+    assert 'href="/admin/access?group=grp-authors"' in card
+
+
+def test_viewer_mode_hint_is_absent_for_a_plain_reader(web_client, viewer_headers, fake_service):
+    pub = _make_pub(fake_service, "Reader doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="pd-data-viewer-authors"' not in text
+
+
 def test_data_panel_explains_a_missing_backing_account(web_client, owner_headers, fake_service, monkeypatch):
     monkeypatch.setattr("app.web.router._artifact_backing_accounts", list)
     pub = _make_pub(fake_service, "No-account doc")

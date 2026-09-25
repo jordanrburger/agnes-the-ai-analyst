@@ -883,10 +883,10 @@ variable "config_endpoint_locks" {
     everything that convenience flag does not cover: `data_source.databricks.
     host`, or a deployment whose auth stack differs from its data stack.
 
-    Only these four paths are lockable — `auth.keboola.stack_url`,
+    Only these five paths are lockable — `auth.keboola.stack_url`,
     `auth.keboola.oauth_host`, `data_source.keboola.stack_url`,
-    `data_source.databricks.host`. Anything else is dropped by the app with a
-    warning naming the path.
+    `data_source.databricks.host`, `support.intake_url`. Anything else is
+    dropped by the app with a warning naming the path.
   EOT
   type        = string
   default     = ""
@@ -1115,6 +1115,12 @@ variable "artifacts_enabled" {
     secrets holding that key pair — auto-injected into every VM's
     /opt/agnes/.env as AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY /
     _SECRET_KEY through the existing `runtime_secret_env` mechanism.
+
+    Prerequisite: the Terraform deploy service account needs
+    `storage.hmacKeys.create` to create the HMAC key — grant
+    `roles/storage.hmacKeyAdmin` on the project (`roles/storage.admin` does
+    not include it; scripts/bootstrap-gcp.sh grants it). Without it the
+    apply fails with `Error 403: ... storage.hmacKeys.create access`.
 
     On every VM that resolves a reader host (prod: `artifacts_host` below
     or its own `prod_instance.artifacts_host`; a dev VM: only its own
