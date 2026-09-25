@@ -47,6 +47,8 @@ FakeSocket.OPEN = 1;
 global.WebSocket = FakeSocket;
 global.fetch = async () => ({ ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/api/chat/sessions/s1/stream?ticket=t' }) });
 const tick = () => new Promise((r) => setTimeout(r, 0));
+// The two options every caller must pass; a test that cares overrides them.
+const P = (o) => BuilderPreview(Object.assign({ resolveLabel: 'Resolving…', onHandBack: () => {} }, o));
 """
 
 
@@ -58,7 +60,7 @@ def test_a_turn_stopped_before_its_first_token_unlocks_the_pane():
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '', sessionExtras: () => ({ profile: 'agent-builder' }) });
+  const p = P({ resolveSlug: () => '', sessionExtras: () => ({ profile: 'agent-builder' }) });
   const sent = p.send('hello');
   await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
@@ -80,7 +82,7 @@ def test_done_does_not_unlock_under_a_reply_still_being_processed():
         r"""
 (async () => {
   let finish;
-  const p = BuilderPreview({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }) });
+  const p = P({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }) });
   const sent = p.send('hello'); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
   ws.frame({ type: 'assistant_message', content: 'raw reply' });
@@ -100,7 +102,7 @@ def test_a_socket_that_dies_before_opening_fails_the_send_and_clears_the_session
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '', noun: 'The assistant' });
+  const p = P({ resolveSlug: () => '', noun: 'The assistant' });
   let rejected = null;
   const sent = p.send('hello').catch((e) => { rejected = { message: e.message, kind: e.kind }; });
   await tick(); await tick();
@@ -122,7 +124,7 @@ def test_tool_call_and_question_frames_reach_the_page():
         r"""
 (async () => {
   const calls = [];
-  const p = BuilderPreview({ resolveSlug: () => '', onToolCall: (f) => calls.push(f.tool) });
+  const p = P({ resolveSlug: () => '', onToolCall: (f) => calls.push(f.tool) });
   const sent = p.send('hello'); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
   ws.frame({ type: 'tool_call', tool: 'MCP_HOST_AGENT_BUILDER_PROPOSE', args: { patch: { name: 'X' } } });
@@ -143,7 +145,7 @@ def test_a_socket_dropped_under_a_parked_card_retires_the_card():
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '', noun: 'The assistant' });
+  const p = P({ resolveSlug: () => '', noun: 'The assistant' });
   const sent = p.send('hello'); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
   ws.frame({ type: 'question_request', request_id: 'q1', questions: [{ question: 'Who?', options: [{ label: 'A' }] }] });
@@ -166,7 +168,7 @@ def test_a_reply_still_processing_when_the_service_is_reset_touches_the_new_stat
         r"""
 (async () => {
   let finish; let updates = 0;
-  const p = BuilderPreview({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }), onUpdate: () => { updates++; } });
+  const p = P({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }), onUpdate: () => { updates++; } });
   const sent = p.send('hello'); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
   ws.frame({ type: 'assistant_message', content: 'old reply' });
@@ -194,7 +196,7 @@ def test_a_queued_frame_from_the_old_socket_cannot_touch_the_new_state():
         r"""
 (async () => {
   let finish;
-  const p = BuilderPreview({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }) });
+  const p = P({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }) });
   const sent = p.send('hello'); await tick(); await tick();
   const old = SOCKETS[0]; old.open(); await sent; await tick();
   old.frame({ type: 'assistant_message', content: 'old reply' });
@@ -215,11 +217,13 @@ def test_a_queued_frame_from_the_old_socket_cannot_touch_the_new_state():
 
 def test_reset_while_connecting_settles_the_pending_send():
     """A send made while the socket was still connecting must not hang
-    forever when the builder is reset underneath it."""
+    forever when the builder is reset underneath it. A reset mid-turn stops
+    the turn first (spec §5), and before a socket is open that fails the
+    pending open as `stopped` — the author's own doing, not an error."""
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '' });
+  const p = P({ resolveSlug: () => '' });
   let settled = null;
   const sent = p.send('hello').then(() => { settled = 'resolved'; }, (e) => { settled = e.kind; });
   await tick(); await tick();            // session created, socket connecting (never opened)
@@ -229,7 +233,7 @@ def test_reset_while_connecting_settles_the_pending_send():
 })();
 """
     )
-    assert out["settled"] == "cancelled"
+    assert out["settled"] == "stopped"
     assert out["newBusy"] is False
 
 
@@ -243,7 +247,7 @@ def test_reset_during_the_session_post_cancels_the_open_and_leaves_the_new_state
 (async () => {
   let resolveFetch;
   global.fetch = () => new Promise((r) => { resolveFetch = r; });
-  const p = BuilderPreview({ resolveSlug: () => '' });
+  const p = P({ resolveSlug: () => '' });
   let settled = null;
   const sent = p.send('hello').then(() => { settled = 'resolved'; }, (e) => { settled = e.kind; });
   await tick(); await tick();            // resolveSlug done, session POST pending
@@ -255,7 +259,7 @@ def test_reset_during_the_session_post_cancels_the_open_and_leaves_the_new_state
 })();
 """
     )
-    assert out["settled"] == "cancelled"
+    assert out["settled"] == "stopped"
     assert out["socketsOpened"] == 0, "a late session response must not open a socket into the new state"
     assert out["newSession"] is None and out["newSocket"] is None
     assert out["newBusy"] is False and out["newErr"] is None
@@ -274,7 +278,7 @@ def test_a_dropped_socket_reconnects_the_same_session_with_a_fresh_ticket():
     if (/\/ticket$/.test(url)) return { ok: true, status: 201, json: async () => ({ ticket: 't2', ws_url: '/api/chat/sessions/s1/stream?ticket=t2' }) };
     return { ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/api/chat/sessions/s1/stream?ticket=t1' }) };
   };
-  const p = BuilderPreview({ resolveSlug: () => '' });
+  const p = P({ resolveSlug: () => '' });
   const sent = p.send('hello'); await tick(); await tick();
   const ws1 = SOCKETS[0]; ws1.open(); await sent; await tick();
   ws1.onclose();                              // dropped after opening
@@ -300,7 +304,7 @@ def test_a_session_the_server_no_longer_has_is_replaced_by_a_fresh_one():
     if (/\/ticket$/.test(url)) return { ok: false, status: 404, json: async () => ({ detail: 'gone' }) };
     n += 1; return { ok: true, status: 201, json: async () => ({ id: 's' + n, ws_url: '/api/chat/sessions/s' + n + '/stream?ticket=t' }) };
   };
-  const p = BuilderPreview({ resolveSlug: () => '' });
+  const p = P({ resolveSlug: () => '' });
   const sent = p.send('hello'); await tick(); await tick();
   SOCKETS[0].open(); await sent; await tick();
   SOCKETS[0].onclose();
@@ -322,7 +326,7 @@ def test_send_without_extras_sends_the_frame_it_always_did_plus_a_submit_id():
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '' });
+  const p = P({ resolveSlug: () => '' });
   const sent = p.send('hello'); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
   ws.frame({ type: 'assistant_message', content: 'hi' }); await tick();
@@ -341,7 +345,7 @@ def test_send_with_a_selection_puts_it_on_the_user_msg_frame():
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '' });
+  const p = P({ resolveSlug: () => '' });
   const sel = { exact: 'US revenue', prefix: 'the ', suffix: ' bar' };
   const sent = p.send('why so high?', { selection: sel }); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
@@ -364,7 +368,7 @@ def test_send_with_a_selection_puts_it_on_the_user_msg_frame():
 
 _REFUSAL_PAGE = r"""
 const REFUSED = [];
-const p = BuilderPreview({ resolveSlug: () => '', onRefused: (text, extra) => REFUSED.push([text, extra || null]) });
+const p = P({ resolveSlug: () => '', onRefused: (text, extra) => REFUSED.push([text, extra || null]) });
 const sel = { exact: 'US revenue', prefix: '', suffix: '' };
 const sent = p.send('why so high?', { selection: sel }); await tick(); await tick();
 const ws = SOCKETS[0]; ws.open(); await sent; await tick();
@@ -452,7 +456,7 @@ def test_a_companion_access_refusal_reads_as_a_closed_conversation():
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '', noun: 'The companion' });
+  const p = P({ resolveSlug: () => '', noun: 'The companion' });
   const sent = p.send('hello'); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
   ws.frame({ type: 'user_message_nack', client_msg_id: null, reason: 'companion_access' });
@@ -477,7 +481,7 @@ def test_a_seat_reporting_a_turn_in_flight_paints_the_working_state_until_the_an
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '', sessionKey: () => 'k' });
+  const p = P({ resolveSlug: () => '', sessionKey: () => 'k' });
   p.adopt({ id: 'old1' });
   global.fetch = async (url) => ({ ok: true, status: 201, json: async () => ({ ws_url: '/api/chat/sessions/old1/stream?ticket=t2' }) });
   const connected = p.connect();
@@ -510,7 +514,7 @@ def test_a_seat_reporting_no_turn_leaves_an_idle_pane_idle():
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '', sessionKey: () => 'k' });
+  const p = P({ resolveSlug: () => '', sessionKey: () => 'k' });
   p.adopt({ id: 'old1' });
   global.fetch = async () => ({ ok: true, status: 201, json: async () => ({ ws_url: '/api/chat/sessions/old1/stream?ticket=t2' }) });
   const connected = p.connect(); await tick(); await tick(); await tick();
@@ -533,7 +537,7 @@ def test_a_refusal_names_its_kind_beside_the_copy():
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '' });
+  const p = P({ resolveSlug: () => '' });
   const sent = p.send('hello'); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
   ws.frame({ type: 'user_message_nack', reason: 'companion_access' });
@@ -556,7 +560,7 @@ def test_an_assistant_frame_keeps_its_sources_on_the_message():
     out = _run(
         r"""
 (async () => {
-  const p = BuilderPreview({ resolveSlug: () => '', sessionExtras: () => ({ profile: 'artifact-companion' }) });
+  const p = P({ resolveSlug: () => '', sessionExtras: () => ({ profile: 'artifact-companion' }) });
   const sent = p.send('hello');
   await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
@@ -591,7 +595,7 @@ def test_a_late_nack_for_an_earlier_submit_does_not_retract_the_current_one():
         r"""
 (async () => {
   const REFUSED = [];
-  const p = BuilderPreview({ resolveSlug: () => '', onRefused: (t) => REFUSED.push(t) });
+  const p = P({ resolveSlug: () => '', onRefused: (t) => REFUSED.push(t) });
   const sent = p.send('first'); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
   const idA = ws.sent[0].client_msg_id;
@@ -611,3 +615,361 @@ def test_a_late_nack_for_an_earlier_submit_does_not_retract_the_current_one():
     assert out["afterStale"] == {"shown": ["first", "ok", "second"], "refused": [], "pending": True}
     assert out["afterOwn"] == {"shown": ["first", "ok"], "refused": ["second"]}
     assert out["noId"] == {"shown": ["first", "ok"], "refused": ["second", "third"]}
+
+
+# ── Phases (spec §2) ──────────────────────────────────────────────────────
+# `phase` is the one "something is happening" field; these pin the table in
+# the spec row by row, because each row is a sentence the author reads while
+# waiting and a regression here is the "I thought it was broken" report.
+
+_TRACE = r"""
+const kinds = [];
+const trace = (p) => () => {
+  const k = p.state.phase ? p.state.phase.kind : null;
+  if (kinds[kinds.length - 1] !== k) kinds.push(k);
+};
+"""
+
+
+def test_a_fresh_session_walks_every_phase_in_order():
+    out = _run(
+        _TRACE
+        + r"""
+(async () => {
+  let p; p = P({ resolveSlug: () => '', onUpdate: () => trace(p)() });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0];
+  const pendingBeforeOpen = p.state.msgs.map((m) => [m.text, !!m.pending]);
+  ws.open(); await sent; await tick();
+  const sentOnOpen = ws.sent.some((f) => f.type === 'user_msg');
+  const pendingAfterOpen = p.state.msgs[0].pending;
+  const labelWhileStarting = BuilderPreview.phaseLabel(p.state.phase);
+  ws.frame({ type: 'ready' });
+  ws.frame({ type: 'token', text: 'Hi' });
+  ws.frame({ type: 'assistant_message', content: 'Hi there' });
+  ws.frame({ type: 'done' });
+  console.log(JSON.stringify({ kinds, pendingBeforeOpen, sentOnOpen, pendingAfterOpen, labelWhileStarting,
+    busy: p.state.busy, msgs: p.state.msgs.map((m) => m.text) }));
+})();
+"""
+    )
+    assert out["kinds"] == ["resolving", "opening", "starting", "thinking", None]
+    assert out["pendingBeforeOpen"] == [["hello", True]], "the message shows the moment Send is pressed"
+    assert out["sentOnOpen"] and out["pendingAfterOpen"] is False, "on the socket = no longer pending"
+    assert out["labelWhileStarting"] == "Starting the agent…"
+    assert out["busy"] is False and out["msgs"] == ["hello", "Hi there"]
+
+
+def test_a_reused_session_goes_straight_to_thinking():
+    out = _run(
+        _TRACE
+        + r"""
+(async () => {
+  let p; p = P({ resolveSlug: () => '', onUpdate: () => trace(p)() });
+  const sent = p.send('one'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' }); ws.frame({ type: 'done' });
+  kinds.length = 0;
+  const sent2 = p.send('two'); await tick(); await tick(); await sent2;
+  console.log(JSON.stringify({ kinds, sockets: SOCKETS.length }));
+})();
+"""
+    )
+    assert out["kinds"] == ["resolving", "thinking"], "nothing to open or start on a live socket"
+    assert out["sockets"] == 1
+
+
+def test_an_error_mid_phase_ends_the_phase_and_names_the_reason():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  const before = p.state.phase.kind;
+  ws.frame({ type: 'error', kind: 'runner_not_ready', message: '' });
+  console.log(JSON.stringify({ before, phase: p.state.phase, busy: p.state.busy, err: p.state.err }));
+})();
+"""
+    )
+    assert out["before"] == "starting"
+    assert out["phase"] is None and out["busy"] is False
+    assert "did not start in time" in out["err"]
+
+
+def test_a_second_ready_during_a_tool_does_not_regress_it():
+    """The manager broadcasts `ready` again after a mid-turn re-spawn. `ready`
+    ends `starting` and nothing else."""
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_query' });
+  ws.frame({ type: 'ready' });
+  const during = { kind: p.state.phase.kind, label: BuilderPreview.phaseLabel(p.state.phase) };
+  ws.frame({ type: 'tool_result' });
+  const after = p.state.phase.kind;
+  ws.frame({ type: 'tool_call', tool: 'Bash' });
+  const second = BuilderPreview.phaseLabel(p.state.phase);
+  ws.frame({ type: 'token', text: 'x' });
+  console.log(JSON.stringify({ during, after, second, afterToken: p.state.phase.kind }));
+})();
+"""
+    )
+    assert out["during"] == {"kind": "tool", "label": "Running agnes_query…"}
+    assert out["after"] == "thinking"
+    assert out["second"] == "Running Bash…", "the label follows the tool that is running now"
+    assert out["afterToken"] == "thinking", "the next token also ends a tool"
+
+
+def test_the_resolving_label_is_the_pages_and_is_required():
+    out = _run(
+        r"""
+(async () => {
+  let threw = null;
+  try { BuilderPreview({ resolveSlug: () => '', onHandBack: () => {} }); } catch (e) { threw = e.message; }
+  let threwHandBack = null;
+  try { BuilderPreview({ resolveSlug: () => '', resolveLabel: 'x' }); } catch (e) { threwHandBack = e.message; }
+  const p = BuilderPreview({ resolveSlug: () => new Promise(() => {}), resolveLabel: 'Saving configuration…', onHandBack: () => {} });
+  p.send('hello');
+  console.log(JSON.stringify({ threw, threwHandBack, label: BuilderPreview.phaseLabel(p.state.phase),
+    labels: ['opening', 'starting', 'thinking'].map((k) => BuilderPreview.phaseLabel({ kind: k })),
+    idle: BuilderPreview.phaseLabel(null) }));
+})();
+"""
+    )
+    assert out["threw"] and "resolveLabel" in out["threw"]
+    assert out["threwHandBack"] and "onHandBack" in out["threwHandBack"]
+    assert out["label"] == "Saving configuration…"
+    assert out["labels"] == ["Opening a session…", "Starting the agent…", "Thinking…"]
+    assert out["idle"] == ""
+
+
+def test_an_open_that_fails_removes_the_pending_row_and_hands_the_text_back():
+    out = _run(
+        r"""
+(async () => {
+  global.fetch = async () => ({ ok: false, status: 500, json: async () => ({ detail: { hint: 'engine down' } }) });
+  const handed = [];
+  const p = P({ resolveSlug: () => '', onHandBack: (t) => handed.push(t) });
+  let rejected = null;
+  await p.send('hello').catch((e) => { rejected = e.message; });
+  await tick();
+  console.log(JSON.stringify({ handed, rejected, msgs: p.state.msgs, busy: p.state.busy, err: p.state.err }));
+})();
+"""
+    )
+    assert out["handed"] == ["hello"]
+    assert out["msgs"] == [], "a message that never got there must not sit above the error"
+    assert out["rejected"] == "engine down" and out["err"] == "engine down"
+    assert out["busy"] is False
+
+
+def test_stop_while_opening_fails_the_send_and_hands_the_text_back():
+    """A slow first start is the complaint this pane was built around, and it
+    is exactly when there is no socket to send `cancel` on."""
+    out = _run(
+        r"""
+(async () => {
+  let resolveFetch;
+  global.fetch = () => new Promise((r) => { resolveFetch = r; });
+  const handed = [];
+  const p = P({ resolveSlug: () => '', onHandBack: (t) => handed.push(t) });
+  let settled = null;
+  const sent = p.send('hello').then(() => { settled = 'resolved'; }, (e) => { settled = e.kind; });
+  await tick(); await tick();
+  const phase = p.state.phase.kind;
+  const stopped = p.cancel();
+  resolveFetch({ ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/late' }) });
+  await sent; await tick(); await tick();
+  console.log(JSON.stringify({ phase, stopped, settled, handed, msgs: p.state.msgs, busy: p.state.busy,
+    err: p.state.err, sockets: SOCKETS.length }));
+})();
+"""
+    )
+    assert out["phase"] == "opening"
+    assert out["stopped"] is True and out["settled"] == "stopped"
+    assert out["handed"] == ["hello"] and out["msgs"] == []
+    assert out["busy"] is False and out["err"] is None, "a deliberate stop is not an error"
+    assert out["sockets"] == 0, "the stopped open must not connect late"
+
+
+def test_reset_mid_turn_sends_cancel_before_it_closes():
+    """The server does not cancel a turn when its last socket detaches — it
+    lingers, then pauses — so a Restart that only closed would leave the old
+    turn running with nobody watching."""
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0];
+  ws.close = function () { this.closedAfter = this.sent.map((f) => f.type); this.readyState = 3; };
+  ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  p.reset();
+  console.log(JSON.stringify({ closedAfter: ws.closedAfter, busy: p.state.busy, msgs: p.state.msgs }));
+})();
+"""
+    )
+    assert out["closedAfter"] == ["user_msg", "cancel"], "the cancel frame must go out before the close"
+    assert out["busy"] is False and out["msgs"] == []
+
+
+def test_reset_when_idle_sends_no_cancel():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' }); ws.frame({ type: 'done' });
+  p.reset();
+  console.log(JSON.stringify({ sent: ws.sent.map((f) => f.type) }));
+})();
+"""
+    )
+    assert out["sent"] == ["user_msg"]
+
+
+def test_on_session_says_whether_the_session_is_fresh():
+    """/agents snapshots the configuration a preview started with only when a
+    session is actually opened — a re-ticketed one keeps its snapshot, and a
+    reconnect that finds its session gone opens a fresh one like any other."""
+    out = _run(
+        r"""
+(async () => {
+  let n = 0, ticketOk = true;
+  global.fetch = async (url) => {
+    if (/\/ticket$/.test(url)) {
+      return ticketOk ? { ok: true, status: 201, json: async () => ({ ws_url: '/api/chat/sessions/s1/stream?ticket=t2' }) }
+                      : { ok: false, status: 404, json: async () => ({}) };
+    }
+    n += 1; return { ok: true, status: 201, json: async () => ({ id: 's' + n, ws_url: '/api/chat/sessions/s' + n + '/stream?ticket=t' }) };
+  };
+  const seen = [];
+  const p = P({ resolveSlug: () => '', onSession: (s, o) => seen.push([s.id, o.fresh]) });
+  const s1 = p.send('a'); await tick(); await tick(); SOCKETS[0].open(); await s1;
+  SOCKETS[0].frame({ type: 'done' }); SOCKETS[0].onclose();
+  const s2 = p.send('b'); await tick(); await tick(); await tick(); SOCKETS[1].open(); await s2;
+  SOCKETS[1].frame({ type: 'done' }); SOCKETS[1].onclose(); ticketOk = false;
+  const s3 = p.send('c'); await tick(); await tick(); await tick(); await tick(); SOCKETS[2].open(); await s3;
+  console.log(JSON.stringify({ seen }));
+})();
+"""
+    )
+    assert out["seen"] == [["s1", True], ["s1", False], ["s2", True]]
+
+
+# ── Restart archives; reset does not ──────────────────────────────────────
+# A restarted preview left live held a slot in the per-user concurrency cap
+# until its idle timeout, and the fourth start in half an hour was refused.
+
+_FETCH_LOG = r"""
+const CALLS = [];
+global.fetch = async (url, init) => {
+  CALLS.push(((init && init.method) || 'GET') + ' ' + url);
+  if (init && init.method === 'DELETE') return { ok: true, status: 200, json: async () => ({}) };
+  return { ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/api/chat/sessions/s1/stream?ticket=t' }) };
+};
+"""
+
+
+def test_restart_stops_the_turn_closes_and_archives_the_old_session():
+    out = _run(
+        _FETCH_LOG
+        + r"""
+(async () => {
+  let updates = 0;
+  const p = P({ resolveSlug: () => '', onUpdate: () => { updates++; } });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0];
+  ws.close = function () { this.closedAfter = this.sent.map((f) => f.type); this.readyState = 3; };
+  ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  const before = updates;
+  p.restart(); await tick();
+  console.log(JSON.stringify({ closedAfter: ws.closedAfter, calls: CALLS, repainted: updates > before,
+    session: p.state.session, msgs: p.state.msgs, busy: p.state.busy }));
+})();
+"""
+    )
+    assert out["closedAfter"] == ["user_msg", "cancel"], "the turn is stopped before the socket goes"
+    assert out["calls"][-1] == "DELETE /api/chat/sessions/s1"
+    assert out["repainted"] and out["session"] is None and out["msgs"] == [] and out["busy"] is False
+
+
+def test_restart_with_no_session_archives_nothing():
+    out = _run(
+        _FETCH_LOG
+        + r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  p.restart(); await tick();
+  console.log(JSON.stringify({ calls: CALLS }));
+})();
+"""
+    )
+    assert out["calls"] == []
+
+
+def test_a_failed_archive_does_not_block_the_restart():
+    out = _run(
+        r"""
+(async () => {
+  global.fetch = async (url, init) => {
+    if (init && init.method === 'DELETE') throw new TypeError('Failed to fetch');
+    return { ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/x' }) };
+  };
+  const warned = []; console.warn = (...a) => warned.push(a[0]);
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick(); SOCKETS[0].open(); await sent;
+  SOCKETS[0].frame({ type: 'done' });
+  p.restart(); await tick(); await tick();
+  console.log(JSON.stringify({ warned: warned.length, session: p.state.session }));
+})();
+"""
+    )
+    assert out["warned"] == 1 and out["session"] is None
+
+
+def test_reset_never_archives():
+    """The builder conversation resets on an agent switch and re-adopts its
+    session later — archiving there would throw away a conversation."""
+    out = _run(
+        _FETCH_LOG
+        + r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  SOCKETS[0].open(); await sent; await tick();
+  p.reset(); await tick();
+  console.log(JSON.stringify({ calls: CALLS }));
+})();
+"""
+    )
+    assert not any(c.startswith("DELETE") for c in out["calls"])
+
+
+def test_a_concurrency_refusal_reads_as_a_sentence_not_the_log_line():
+    """The cap's `hint` is written for a log and names the user by email."""
+    out = _run(
+        r"""
+(async () => {
+  global.fetch = async () => ({ ok: false, status: 429, json: async () => ({ detail: {
+    kind: 'concurrency_cap', hint: 'user a@example.com has 3 active sessions; cap = 3', open: 3, cap: 3, sessions: ['x'] } }) });
+  const p = P({ resolveSlug: () => '' });
+  let rejected = null;
+  await p.send('hello').catch((e) => { rejected = { message: e.message, kind: e.kind, status: e.status }; });
+  console.log(JSON.stringify({ rejected, err: p.state.err }));
+})();
+"""
+    )
+    assert out["err"] == (
+        "Too many conversations are open right now (3 of 3). Close one in chat, or try the preview again in a moment."
+    )
+    assert "@" not in out["err"] and "example.com" not in out["rejected"]["message"]
+    assert out["rejected"]["kind"] == "concurrency_cap" and out["rejected"]["status"] == 429

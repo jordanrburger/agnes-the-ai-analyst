@@ -22,13 +22,19 @@ What is pinned here:
 - an engine failure is translated, not pasted — ``kai_integration_not_
   configured`` in a chat bubble reads as a broken page rather than as
   "an admin has not set this up";
-- model output reaches the DOM as text, never as HTML (this page has no
-  sanitizer — see the security playbook on ``innerHTML``).
+- model output reaches the DOM only through the app's one markdown
+  sanitizer (``AgnesMarkdown.render``), and the owner's own words only
+  through ``esc`` (see the security playbook on ``innerHTML``);
+- Stop on the Preview stops the preview, Restart starts it over, and the
+  stale banner compares exactly the fields that reach the persona.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -99,15 +105,29 @@ class TestPreviewRunsARealTurn:
 class TestPreviewDoesNotPromiseWhatItCannotDo:
     def test_the_composer_is_disabled_until_the_agent_has_a_name(self, markup):
         """An un-named draft has no slug worth previewing. The composer is
-        rendered disabled with the reason as its placeholder rather than
-        accepting a message that would go nowhere."""
-        block = re.search(r"function previewPaneHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
-        assert block, "previewPaneHtml not found"
+        rendered LOCKED — disabled, with the reason as its placeholder — rather
+        than accepting a message that would go nowhere."""
+        block = re.search(r"function previewPaneParts\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert block, "previewPaneParts not found"
         body = block.group(1)
-        assert "Start by defining your agent." in body
-        # The empty-state branch passes busy=true, which is what disables both
-        # the textarea and the send button in composerHtml.
-        assert re.search(r"composerHtml\('preview', '', 'Start by defining your agent\.', true\)", body)
+        assert "(a.name || '').trim()" in body
+        assert "{ text: 'Start by defining your agent.', placeholder: 'Start by defining your agent.' }" in body
+        # ...and what `locked` actually draws: a disabled textarea, a disabled
+        # Send, and no Stop showing (no `data-busy`).
+        out = _shell_node(
+            r"""
+const parts = BuilderShell.previewPane({ pv: blankPv(), id: 'ag-pv-conv', icon: '', emptyText: 'x',
+  greeting: 'Hi', noteText: 'n', stale: false, placeholder: 'Ask A…',
+  locked: { text: 'Start by defining your agent.', placeholder: 'Start by defining your agent.' } });
+console.log(JSON.stringify(parts));
+"""
+        )
+        comp = out["composerHtml"]
+        assert re.search(r'<textarea[^>]*placeholder="Start by defining your agent\."[^>]* disabled', comp)
+        assert re.search(r'<button type="button" class="ag-send" data-ag-send="preview" disabled', comp)
+        assert "data-busy" not in comp
+        assert "Start by defining your agent." in out["transcriptHtml"]
+        assert "Hi" not in out["transcriptHtml"], "no greeting from an agent that does not exist yet"
 
     def test_a_recognised_engine_error_is_translated_not_pasted(self, preview_js):
         """Internal kinds pasted verbatim read as a broken page and send the
@@ -135,7 +155,7 @@ class TestPreviewDoesNotPromiseWhatItCannotDo:
         assert "who + ' could not answer: ' + detail" in preview_js, (
             "the unrecognised case must put the engine's own words on screen"
         )
-        assert "errorCopy(frame.message, frame.kind, opts.noun)" in preview_js, (
+        assert "errorCopy(frame.message, frame.kind, opts.noun, frame)" in preview_js, (
             "several error frames carry the useful half in `kind` and an empty "
             "`message`, so both have to reach errorCopy"
         )
@@ -148,8 +168,9 @@ class TestPreviewDoesNotPromiseWhatItCannotDo:
         assert "did not start in time" in preview_js
 
     def test_model_output_is_escaped_into_the_dom(self, shell_js):
-        """Assistant text goes through `esc()`, never raw innerHTML — neither
-        builder page has a sanitizer and the answer is model output.
+        """Assistant text reaches the DOM only through `AgnesMarkdown.render`
+        — the app's one markdown sanitizer, shared with /chat — and the
+        owner's own text only through `esc()`. Never raw.
 
         Follows the renderer into builder_shell.js. This is the assertion that
         must NOT be allowed to quietly stop testing anything: it is the reason
@@ -157,8 +178,28 @@ class TestPreviewDoesNotPromiseWhatItCannotDo:
         block = re.search(r"function message\(m\) \{(.*?)\n  \}", shell_js, re.DOTALL)
         assert block, "BuilderShell.message not found"
         body = block.group(1)
-        assert "esc(m.text)" in body
-        assert body.count("m.text") == body.count("esc(m.text)"), "an unescaped m.text reaches the DOM"
+        assert body.count("m.text") == body.count("esc(m.text)") + body.count("window.AgnesMarkdown.render(m.text)"), (
+            "an m.text reaches the DOM through neither the escaper nor the sanitizer"
+        )
+        user = body[: body.index("var md")]
+        assert "esc(m.text)" in user and "AgnesMarkdown" not in user, "the owner's rows are escaped text, always"
+        assert "(md ? window.AgnesMarkdown.render(m.text) : esc(m.text))" in body
+        # ...and executed: a user row flagged markdown is still escaped; an
+        # assistant row reaches the DOM through the sanitizer and nothing else.
+        out = _shell_node(
+            r"""
+console.log(JSON.stringify({
+  user: BuilderShell.message({ role: 'user', text: '<img src=x onerror=alert(1)>', markdown: true }),
+  md: BuilderShell.message({ role: 'assistant', text: '<b>x</b>', markdown: true }),
+  plain: BuilderShell.message({ role: 'assistant', text: '<b>x</b>' }),
+  calls: RENDERED,
+}));
+"""
+        )
+        assert "&lt;img" in out["user"] and "<img" not in out["user"]
+        assert out["calls"] == ["<b>x</b>"], "only the markdown assistant row goes through the sanitizer"
+        assert "SANITIZED(<b>x</b>)" in out["md"] and "msg-body" in out["md"]
+        assert "&lt;b&gt;x&lt;/b&gt;" in out["plain"] and "msg-body" not in out["plain"]
 
     def test_the_shell_escaper_is_the_pages_escaper(self, markup):
         """One escaper across both builder pages — a page keeping its own copy
@@ -173,3 +214,199 @@ class TestPreviewDoesNotPromiseWhatItCannotDo:
         """The old card had to disclaim being a chat. This one has the opposite
         duty: say that messages here are a real, billable session."""
         assert "A real session with this agent" in markup
+
+
+# ── The builder behaviour spec (docs/superpowers/specs/2026-09-25-agent-
+#    builder-preview-pane-design.md), pinned on this page ──
+
+SHELL = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "components" / "builder_shell.js"
+PREVIEW = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "components" / "builder_preview.js"
+
+_SHELL_HARNESS = r"""
+global.window = global;
+global.document = { addEventListener() {} };
+const RENDERED = [];
+global.AgnesMarkdown = { render: (t) => { RENDERED.push(t); return 'SANITIZED(' + t + ')'; } };
+const blankPv = () => ({ session: null, msgs: [], phase: null, busy: false, err: null, stream: '', draft: '' });
+"""
+
+
+def _shell_node(body: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = (
+        _SHELL_HARNESS + SHELL.read_text(encoding="utf-8") + "\n" + PREVIEW.read_text(encoding="utf-8") + "\n" + body
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+class TestThePreviewIsTheSharedView:
+    def test_the_page_renders_the_shells_preview_view(self, markup):
+        """One preview view for /agents and /skills — the pane is not hand-rolled here."""
+        assert "BuilderShell.previewPane({" in markup
+        assert "function previewPaneHtml" not in markup
+
+    def test_the_resolving_phase_says_the_configuration_is_being_saved(self, markup):
+        block = re.search(r"var preview = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
+        assert block and "resolveLabel: 'Saving configuration…'," in block.group(1)
+
+    def test_a_message_that_never_got_there_comes_back(self, markup):
+        block = re.search(r"var preview = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
+        assert "onHandBack: function (text) { handBack('preview', text); }," in block.group(1)
+        hb = re.search(r"function handBack\(kind, text\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert hb, "handBack not found"
+        # Into an empty composer as is; ahead of what was typed since, otherwise.
+        assert "var v = typed.trim() ? text + '\\n\\n' + typed : text;" in hb.group(1)
+
+
+class TestStopAndRestart:
+    def test_stop_on_the_preview_reaches_the_preview(self, markup):
+        """It used to fall through to `BuilderShell.abortTurn()`, the one-shot
+        fetch aborter, and do nothing at all."""
+        table = re.search(r"function paneFor\(kind\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert table, "paneFor not found"
+        assert "stop: function () { preview.cancel(); }," in table.group(1)
+        assert "stop: stopBuilderTurn," in table.group(1)
+        branch = re.search(r"t\.hasAttribute\('data-ag-stop'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        assert branch and "paneFor(stopKind).stop();" in branch.group(1)
+        assert "BuilderShell.abortTurn()" not in branch.group(1)
+
+    def test_enter_while_busy_does_nothing(self, markup):
+        block = re.search(r"function submitComposer\(kind\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert block and "if (!text || p.busy()) return;" in block.group(1)
+
+    def test_restart_is_wired_and_clears_the_snapshot(self, markup):
+        sel = re.search(r"var t = e\.target\.closest\('([^']*)'\)", markup)
+        assert sel and "[data-ag-restart]" in sel.group(1)
+        block = re.search(r"function restartPreview\(\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert block, "restartPreview not found"
+        body = block.group(1)
+        assert "preview.restart();" in body and "previewConfigKey = null;" in body
+        assert "confirm" not in body.lower(), "a preview conversation is disposable — no dialog"
+
+
+class TestTheStaleBanner:
+    def test_the_fingerprint_is_the_fields_that_reach_the_persona(self, markup):
+        block = re.search(r"function runtimeFingerprint\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert block, "runtimeFingerprint not found"
+        fields = set(re.findall(r"(\w+): a\.\w+", block.group(1)))
+        assert fields == {"slug", "instructions", "tone", "greeting", "knowledge", "plugins"}
+        # `role` describes the agent to the people choosing it and never
+        # reaches the model — by design, not by omission.
+        assert "role" not in fields
+
+    def test_the_snapshot_is_taken_when_a_session_opens_fresh(self, markup):
+        block = re.search(r"var preview = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
+        body = block.group(1)
+        assert "pendingConfigKey = runtimeFingerprint(a);" in body
+        assert "onSession: function (session, o) { if (o.fresh) previewConfigKey = pendingConfigKey; }," in body
+        reset = re.search(r"function resetBuilderPanes\(\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert "previewConfigKey = null;" in reset.group(1)
+
+    def test_the_banner_holds_the_note_lines_slot(self):
+        """Both sentences are always in the markup, so toggling the banner on
+        a keystroke never shifts the transcript."""
+        out = _shell_node(
+            r"""
+const pv = blankPv(); pv.session = { id: 's1' };
+const o = { pv, id: 'ag-pv-conv', icon: '', emptyText: 'x', greeting: '', noteText: 'A real session.',
+  placeholder: 'Ask…', locked: null };
+console.log(JSON.stringify({
+  fresh: BuilderShell.previewPane(Object.assign({ stale: false }, o)).noteHtml,
+  stale: BuilderShell.previewPane(Object.assign({ stale: true }, o)).noteHtml,
+}));
+"""
+        )
+        for note in (out["fresh"], out["stale"]):
+            assert "Configuration changed since this preview started." in note
+            assert "A real session." in note and 'data-ag-restart="preview"' in note
+            assert 'id="ag-pv-conv-note"' in note
+        assert "data-stale" in out["stale"] and "data-stale" not in out["fresh"]
+        assert "/chat?session=s1" in out["fresh"]
+        # The stale sentence keeps the way to the session it is warning about.
+        stale_half = out["stale"].split('class="ag-live-note-stale"')[1]
+        assert "/chat?session=s1" in stale_half and "Open in full chat" in stale_half
+
+
+class TestTheBusyRow:
+    def test_a_tool_after_streamed_text_keeps_its_label(self):
+        """A turn that writes a sentence and then runs a query must not look
+        idle while the query runs: the label sits under the text, and the text
+        is never hidden for it."""
+        out = _shell_node(
+            r"""
+const pv = blankPv();
+pv.session = { id: 's1' }; pv.busy = true; pv.stream = 'Let me **check**.';
+pv.phase = { kind: 'tool', tool: 'mcp__agnes__agnes_query' };
+const base = { id: 'c', icon: '', emptyText: 'x', greeting: '', noteText: 'n', stale: false, placeholder: 'p', locked: null };
+const withText = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
+pv.phase = { kind: 'thinking' };
+const thinking = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
+pv.stream = ''; pv.phase = { kind: 'tool', tool: 'Bash' };
+const noText = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
+console.log(JSON.stringify({ withText, thinking, noText }));
+"""
+        )
+        assert "SANITIZED(Let me **check**.)" in out["withText"]
+        assert '<span class="ag-msg-phase">Running agnes_query…</span>' in out["withText"]
+        assert "ag-msg-phase" not in out["thinking"], "only a running tool adds the status line"
+        assert "Running Bash…" in out["noText"] and "ag-msg-phase" not in out["noText"], (
+            "with nothing streamed yet the label is the row itself"
+        )
+
+
+class TestTheGreeting:
+    def test_an_empty_preview_shows_the_greeting_as_markdown(self):
+        out = _shell_node(
+            r"""
+const base = { id: 'c', icon: '', emptyText: 'Talk to A.', noteText: 'n', stale: false, placeholder: 'p', locked: null };
+console.log(JSON.stringify({
+  greeted: BuilderShell.previewPane(Object.assign({ pv: blankPv(), greeting: 'Hi **there**' }, base)).transcriptHtml,
+  blank: BuilderShell.previewPane(Object.assign({ pv: blankPv(), greeting: '  ' }, base)).transcriptHtml,
+}));
+"""
+        )
+        assert "SANITIZED(Hi **there**)" in out["greeted"]
+        assert "Talk to A." in out["blank"] and "SANITIZED" not in out["blank"]
+
+    def test_the_greeting_is_still_the_first_row_after_a_send(self):
+        """A greeting that asks a question must stay on screen when the user
+        answers it — otherwise "Nike" reads as a bare first turn, which is
+        exactly what the model is told it is not."""
+        out = _shell_node(
+            r"""
+const pv = blankPv();
+pv.session = { id: 's1' };
+pv.msgs = [{ role: 'user', text: 'Nike', pending: false }, { role: 'assistant', text: 'Got it.' }];
+const html = BuilderShell.previewPane({ pv, id: 'c', icon: '', emptyText: 'x', greeting: "What's the customer?",
+  noteText: 'n', stale: false, placeholder: 'p', locked: null }).transcriptHtml;
+console.log(JSON.stringify({ html }));
+"""
+        )
+        html = out["html"]
+        first = html.index("SANITIZED(What's the customer?)")
+        assert first < html.index("Nike") < html.index("SANITIZED(Got it.)")
+
+    def test_the_greeting_follows_the_session_it_opened(self, markup):
+        block = re.search(r"function previewGreeting\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert block and "JSON.parse(previewConfigKey).greeting" in block.group(1)
+        assert "greeting: previewGreeting(a)," in markup
+
+
+class TestTheFormSaysWhichFieldsTheAgentSees:
+    """Spec §8 — the same three sentences the builder assistant and the MCP
+    tool carry (pinned across all three elsewhere)."""
+
+    @pytest.mark.parametrize(
+        "label",
+        [
+            "Role <em>— one line, for people choosing the agent; the agent never sees it</em>",
+            "Tone <em>— how the agent speaks</em>",
+            "Greeting <em>— its first line; the agent knows it opened with it</em>",
+        ],
+    )
+    def test_the_label(self, markup, label):
+        assert label in markup

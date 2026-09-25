@@ -77,6 +77,8 @@
    one copy. What stays in the <style> below is this page's own: the type
    picker, the body editor, the card preview and the linter rows. #}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+{# `.msg-body` markdown typography, shared with /chat. #}
+<link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 <style>
   .sk-no-review {
     /* The builder's own gutter (`.ag-alerts`, builder.css), so the banner
@@ -474,6 +476,15 @@
 </style>
 {% endblock %}
 
+{# Where "back" and "Open in …" go: under `named_browse_destinations` the
+   Library no longer holds skills, plugins or agent templates — Marketplace
+   does, and `/library?new=` redirects there anyway — so the builder names
+   the page the reader will actually land on.
+   At top level, not inside a block: a `set` in one block is invisible to
+   every other, and `#sk-home` in `page_surface` rendered `null` — HOME.href
+   then threw and the builder painted nothing. #}
+{% set _sk_home = {'href': '/marketplace', 'label': 'Marketplace'} if named_browse_destinations | default(false)
+                  else {'href': '/library', 'label': 'Library'} %}
 {% block page_head %}
 {# The EMPTY STATE's header: back link, title, lede. The whole band retires the
    moment a type is chosen — the build head below ("Authoring skill / <name>")
@@ -482,12 +493,6 @@
    The back link is re-rendered at the top of the surface in that state, so it
    stays put visually while sitting in the same band as the heading it
    precedes. #}
-{# Where "back" and "Open in …" go: under `named_browse_destinations` the
-   Library no longer holds skills, plugins or agent templates — Marketplace
-   does, and `/library?new=` redirects there anyway — so the builder names
-   the page the reader will actually land on. #}
-{% set _sk_home = {'href': '/marketplace', 'label': 'Marketplace'} if named_browse_destinations | default(false)
-                  else {'href': '/library', 'label': 'Library'} %}
 <div id="sk-page-head">
   <a class="sk-back" href="{{ _sk_home.href }}">← {{ _sk_home.label }}</a>
   <div class="sk-head">
@@ -528,6 +533,10 @@
 {% block scripts %}
 {# NOT deferred: this page renders on boot, so BuilderShell has to exist
    before the script below runs. #}
+<script src="{{ static_url('vendor/marked.min.js') }}"></script>
+{# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
+   before the shell, which renders assistant rows through it. #}
+<script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
@@ -819,6 +828,9 @@
      Preview stays the card. */
   var preview = BuilderPreview({
     label: 'skills',
+    /* Nothing is saved here — a skill is materialized into the session, a
+       template points the scratch agent at the draft. */
+    resolveLabel: 'Preparing the preview…',
     /* A SKILL previews by being made invokable: the session is opened with
        the draft, the server writes it into that session's own workspace, and
        the agent can load it. Nothing is sent for a template — that runs as an
@@ -845,8 +857,24 @@
         return r.json();
       }).then(function (d) { return d.slug; });
     },
-    onUpdate: function () { renderLeftPane(); },
+    onHandBack: function (text) { handBack(text); },
+    onUpdate: function () { renderPreviewUpdate(); },
   });
+
+  /* A preview message that never reached its session comes back into the
+     composer — as it was into an empty one, ahead of whatever was typed
+     since otherwise, so neither is lost. */
+  function handBack(text) {
+    var box = view.querySelector('[data-ag-comp="preview"]');
+    var typed = box ? box.value : '';
+    var v = typed.trim() ? text + '\n\n' + typed : text;
+    preview.setDraft(v);
+    if (box) {
+      box.value = v;
+      box.style.height = 'auto';
+      box.style.height = Math.min(box.scrollHeight, 140) + 'px';
+    }
+  }
   /* A skill and an agent template can both be tried live, by different
      routes: a template BECOMES an agent (a scratch one, pointed at the
      draft), a skill is added TO one (materialized into the session's
@@ -1622,6 +1650,77 @@
     afterRender();
   }
 
+  /* The live preview: the shared preview view (BuilderShell.previewPane, the
+     same one /agents renders). A draft with no body has nothing to run yet,
+     so the composer is locked with the reason as its placeholder. No stale
+     banner here — this page opens a new session when the draft changes
+     (`sessionKey`), and no greeting, which is an agent's, not a draft's. */
+  function previewParts() {
+    return BuilderShell.previewPane({
+      pv: preview.state,
+      id: 'sk-pv-conv',
+      icon: ICONS[type],
+      emptyText: type === 'skill'
+        ? 'Ask for something this skill covers — it is loaded in this session.'
+        : 'Talk to it the way someone who installs it would.',
+      greeting: '',
+      noteText: type === 'skill'
+        ? 'A real session with this draft skill loaded, and nothing else changed. It exists here only.'
+        : 'A real session running this template as its brief. It has no data access of its own — ' +
+          'neither will anyone who installs it.',
+      stale: false,
+      placeholder: 'Ask it something…',
+      locked: (draft.body || '').trim() ? null : {
+        text: type === 'skill'
+          ? 'Write the skill on the right, then try invoking it here.'
+          : 'Write the role on the right, then talk to it here.',
+        placeholder: 'Write it first…',
+      },
+    });
+  }
+
+  /* A preview update — a token, a phase, a reply — redraws the transcript
+     and its note line and flips Send/Stop; the composer, and whatever is
+     being typed into it, is not rebuilt. Anything else (another tab, a
+     composer that is locked on screen) is the full pane render. */
+  function renderPreviewUpdate() {
+    if (builderTab !== 'preview' || !canPreviewLive()) return;
+    var box = view.querySelector('[data-ag-comp="preview"]');
+    if (!box || box.disabled) { renderLeftPane(); return; }
+    var parts = previewParts();
+    BuilderShell.renderTranscript(view, 'sk-pv-conv', parts.transcriptHtml);
+    BuilderShell.renderTranscript(view, 'sk-pv-conv-note', parts.noteHtml);
+    BuilderShell.setComposerBusy(view, 'preview', preview.state.busy);
+    var el = document.getElementById('sk-pv-conv');
+    if (el) el.scrollTop = el.scrollHeight;
+  }
+
+  /* Send what is in the composer. On the Preview, Enter or Send while a
+     turn is in flight does nothing — the text stays, and Stop in the same
+     corner is the answer; the box is cleared here because it is not rebuilt
+     on send. The Create turn re-renders its pane and guards itself. */
+  function submitComposer(text) {
+    if (builderTab !== 'preview') { sendBuilderTurn(text); return; }
+    if (preview.state.busy) return;
+    var box = view.querySelector('[data-ag-comp="preview"]');
+    if (box) { box.value = ''; box.style.height = 'auto'; }
+    preview.setDraft('');
+    // Render-only: a failed open is already on screen (the error, the
+    // message handed back), so the rejection is ignored on purpose.
+    preview.send(text).catch(function () { /* pane state already says what happened */ });
+  }
+
+  /* A fresh preview session. Works mid-turn (the turn is stopped before the
+     socket closes), archives the old session so it frees its concurrency
+     slot, asks nothing (a preview conversation is disposable), and keeps the
+     composer — and a message a mid-open restart just handed back into it. */
+  function restartPreview() {
+    var box = view.querySelector('[data-ag-comp="preview"]');
+    preview.restart();
+    if (box) preview.setDraft(box.value);
+    renderPreviewUpdate();
+  }
+
   /* Describe it, or look at it. Preview is still the card — a real
      "try it with this applied" needs the draft materialized into a session
      workspace, which is its own phase of the builder spec. */
@@ -1630,43 +1729,8 @@
       if (!canPreviewLive()) {
         return '<div class="sk-pvpane" id="sk-preview">' + previewHtml() + '</div>';
       }
-      var pv = preview.state;
-      var needs = type === 'skill'
-        ? 'Write the skill on the right, then try invoking it here.'
-        : 'Write the role on the right, then talk to it here.';
-      if (!(draft.body || '').trim()) {
-        return BuilderShell.conversationEmpty({
-            id: 'sk-pv-conv', icon: ICONS[type],
-            text: needs,
-          }) + BuilderShell.composer({
-            kind: 'preview', value: '', placeholder: 'Write it first…', busy: true,
-          });
-      }
-      var rows = pv.msgs.slice();
-      if (pv.stream) rows.push({ role: 'assistant', text: pv.stream });
-      var body = rows.length || pv.err || pv.busy
-        ? BuilderShell.conversation({ id: 'sk-pv-conv', rows: rows, busy: pv.busy, err: pv.err })
-        : BuilderShell.conversationEmpty({
-            id: 'sk-pv-conv', icon: ICONS[type],
-            text: type === 'skill'
-              ? 'Ask for something this skill covers — it is loaded in this session.'
-              : 'Talk to it the way someone who installs it would.',
-          });
-      /* Answers render as plain text — this page has no HTML sanitizer and an
-         engine answer is model output. The full chat page has the real
-         renderer, so link to the same session rather than reimplementing it. */
-      var full = pv.session
-        ? ' <a href="/chat?session=' + encodeURIComponent(pv.session.id) + '">Open in full chat →</a>'
-        : '';
-      return body +
-        '<p class="ag-live-note">' + (type === 'skill'
-          ? 'A real session with this draft skill loaded, and nothing else changed. It exists here only.'
-          : 'A real session running this template as its brief. It has no data access of its own — ' +
-            'neither will anyone who installs it.') + full + '</p>' +
-        BuilderShell.composer({
-          kind: 'preview', value: pv.draft,
-          placeholder: 'Ask it something…', busy: pv.busy,
-        });
+      var parts = previewParts();
+      return parts.transcriptHtml + parts.noteHtml + parts.composerHtml;
     }
     /* The opening line used to be a constant in the type table. It is the
        server's first turn now — generated from the empty draft and the first
@@ -1699,7 +1763,8 @@
         'dropped — from here and from what the assistant remembers. Your draft on the right is unaffected.</p>' : '') +
       BuilderShell.conversation({
         id: 'sk-conv',
-        rows: rows,
+        // Replies as markdown, the author's own rows as typed.
+        rows: BuilderShell.replies(rows),
         busy: convBusy,
         busyText: conv().length ? 'Thinking…' : 'Getting started…',
         about: aboutHtml(),
@@ -1730,13 +1795,11 @@
                   ? 'Tell me what to change \u2014 or attach a file to draft from\u2026'
                   : c.convPlaceholder)),
         // A composer that cannot reach a model cannot send — but it must
-        // stay READABLE: `disabled` is unselectable in Chrome, which made a
-        // restored message impossible to copy back out.
-        busy: convBusy,
-        // This composer's turn goes through BuilderShell.turn, so it can be
-        // aborted — see the `stoppable` note in the shell.
-        stoppable: true,
-        readOnly: llmUnavailable,
+        // stay READABLE (`readonly`, not `locked`): `disabled` is
+        // unselectable in Chrome, which made a restored message impossible to
+        // copy back out. While a turn runs Send becomes Stop — this turn goes
+        // through BuilderShell.turn, so it can be aborted.
+        state: convBusy ? 'busy' : (llmUnavailable ? 'readonly' : 'idle'),
         /* Starters belong to the empty state — before the author has said
            anything. Keying on "no chips from the last turn" put them back
            mid-conversation, so a nearly-finished skill could be offered
@@ -1755,7 +1818,7 @@
         chips: (convBusy || llmUnavailable || !startersApply()) ? [] : c.convStarters,
         prefillChips: true,
         /* The paperclip. Offered even with no model configured — the button
-           is disabled along with Send in that state (`readOnly`), and hiding
+           is disabled along with Send in that state (`readonly`), and hiding
            it instead would make the composer change shape depending on an
            instance setting nobody looking at it can see. */
         attach: {
@@ -2325,8 +2388,10 @@
        replacing only what follows left `aria-selected` on whichever tab was
        active at first paint — so Preview's pane rendered under a Create tab
        still styled as the selected one. The strip is cheap; rebuild it. */
-    pane.innerHTML = tabsHtml() + leftPaneHtml(cfg());
-    var el = document.getElementById('sk-conv');
+    /* Wholesale, so the composer is new — the author's caret goes back where
+       it was (a turn landing while they type the next message). */
+    BuilderShell.keepFocus(function () { pane.innerHTML = tabsHtml() + leftPaneHtml(cfg()); });
+    var el = document.getElementById('sk-conv') || document.getElementById('sk-pv-conv');
     if (el) el.scrollTop = el.scrollHeight;
     /* A proposal that has just arrived has to be somewhere the reader can
        act on it. Below ~900px the layout is one column and the whole page
@@ -2366,8 +2431,7 @@
   }
 
   /* One builder turn. The reply is inserted as TEXT (BuilderShell.message) —
-     the model's output is untrusted and neither builder page has a
-     sanitizer. Nothing is written server-side: the patch is merged into the
+     the model's output is untrusted. Nothing is written server-side: the patch is merged into the
      local draft and Save to Library stays the only thing that creates. */
   /* `text` empty means the builder opens the conversation itself: the server
      generates the opening from the empty draft and the first open slot, which
@@ -2983,9 +3047,12 @@
     /* The live preview belongs to ONE draft. Carrying its socket across a
        type switch would leave the author talking to the previous template
        under the new one's name — the same reason /agents resets its panes
-       when the open agent changes. */
-    preview.reset();
+       when the open agent changes. Restarted, not just reset: the old
+       session is archived so it stops holding a concurrency slot; nothing
+       picks a preview session up again. The tab first, so the repaint the
+       restart triggers is not a preview pane for a draft that is gone. */
     builderTab = 'create';
+    preview.restart();
     /* An offer belongs to one draft's conversation — carrying it across a
        type switch would put "replace the instructions?" over a panel whose
        instructions are a different item's. Same for the undo: it holds a
@@ -4491,7 +4558,7 @@
                              '[data-sk-groups],[data-sk-group],[data-sk-ungroup],' +
                              '[data-ag-pick-close],' +
                              '[data-ag-back],[data-ag-toggle-sec],[data-sk-noreview-dismiss],' +
-                             '[data-ag-tab],[data-ag-send],[data-ag-stop],[data-ag-chip],' +
+                             '[data-ag-tab],[data-ag-send],[data-ag-stop],[data-ag-restart],[data-ag-chip],' +
                              '[data-ag-attach],[data-ag-attach-rm],[data-sk-offer],[data-sk-diff],[data-sk-peek],' +
                              '#sk-check,#sk-save,#sk-draft,#sk-discard');
     if (!t) {
@@ -4647,16 +4714,23 @@
       renderLeftPane();
     }
     else if (t.hasAttribute('data-ag-stop')) {
-      // The shell rejects the in-flight promise with kind `stopped`; the
-      // catch below hands the message and the file back like any failure.
-      BuilderShell.abortTurn();
+      /* The preview's turn is a session's: `cancel` asks the engine to stop
+         (or, before the socket is open, fails the open and hands the message
+         back). The Create turn is a one-shot: the shell rejects the in-flight
+         promise with kind `stopped`; the catch below hands the message and
+         the file back like any failure. */
+      if (t.getAttribute('data-ag-stop') === 'preview') preview.cancel();
+      else BuilderShell.abortTurn();
+    }
+    else if (t.hasAttribute('data-ag-restart')) {
+      restartPreview();
     }
     else if (t.hasAttribute('data-ag-send')) {
       var box = view.querySelector('[data-ag-comp]');
       var text = box ? box.value.trim() : '';
       // A file with nothing typed is a complete request on the Create tab.
       if (!text && !(builderTab === 'create' && pendingFile())) return;
-      if (builderTab === 'preview') preview.send(text); else sendBuilderTurn(text);
+      submitComposer(text);
     }
     else if (t.hasAttribute('data-ag-chip')) {
       /* PRE-FILLS the composer; it does not send.
@@ -4982,7 +5056,7 @@
     var text = e.target.value.trim();
     // Same rule as the Send button: an attached file is a complete request.
     if (!text && !(builderTab === 'create' && pendingFile())) return;
-    if (builderTab === 'preview') preview.send(text); else sendBuilderTurn(text);
+    submitComposer(text);
   });
 
   /* The conversation's own file input. Separate from `#sk-file-input` (the

@@ -144,8 +144,15 @@ class TestEachLimitGetsItsOwnSentence:
         assert "limit" in copy.lower() and "could not answer" not in copy
 
     def test_the_conversation_cap_says_to_close_one(self):
+        # The preview-pane sentence (TEAG-208) — it can name the open/cap
+        # counts when the structured refusal carries them (pinned in
+        # test_builder_preview_frames.py); without them it still says to
+        # close one, and never echoes the log-line hint.
         copy = _copy("user x has 3 active sessions; cap = 3", "concurrency_cap")
-        assert copy == "You have too many conversations running at once. Close one (or wait a minute) and try again."
+        assert copy == (
+            "Too many conversations are open right now. Close one in chat, or try the preview again in a moment."
+        )
+        assert "user x" not in copy
         assert _copy("concurrency_cap", "") == copy
 
     def test_a_broker_connectivity_failure_reads_as_a_restart(self):

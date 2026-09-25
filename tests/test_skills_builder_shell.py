@@ -289,10 +289,69 @@ class TestTheLivePreview:
         """Carrying the socket across would leave the author talking to the
         previous template under the new one's name."""
         block = re.search(r"function chooseType\(k\) \{(.*?)\n  \}", markup, re.S)
-        assert block and "preview.reset()" in block.group(1)
+        # Restarted, so the old session is archived and frees its concurrency
+        # slot — nothing ever re-adopts a preview session.
+        assert block and "preview.restart();" in block.group(1)
+        assert "preview.reset()" not in block.group(1)
+        assert block.group(1).index("builderTab = 'create';") < block.group(1).index("preview.restart();")
+
+    def test_the_preview_is_the_shared_view(self, markup):
+        """/agents and /skills rendered near-copies of one preview pane, so
+        every fix had to be made twice. Both render the shell's now."""
+        assert "BuilderShell.previewPane({" in markup
+        assert "resolveLabel: 'Preparing the preview…'," in markup
+        assert "onHandBack: function (text) { handBack(text); }," in markup
+
+    def test_a_preview_update_redraws_the_transcript_not_the_composer(self, markup):
+        """A streamed token used to rebuild the whole pane — tab strip,
+        transcript and the composer the author was typing in."""
+        block = re.search(r"function renderPreviewUpdate\(\) \{(.*?)\n  \}", markup, re.S)
+        assert block, "renderPreviewUpdate not found"
+        body = block.group(1)
+        assert "BuilderShell.renderTranscript(view, 'sk-pv-conv'," in body
+        assert "BuilderShell.setComposerBusy(view, 'preview'," in body
+        assert "onUpdate: function () { renderPreviewUpdate(); }," in markup
+
+    def test_restart_is_wired(self, markup):
+        sel = re.search(r"var t = e\.target\.closest\((.*?)\);", markup, re.S)
+        assert sel and "[data-ag-restart]" in sel.group(1)
+        assert "function restartPreview()" in markup
 
     def test_the_pane_says_the_template_has_no_data_access(self, markup):
         """The most important thing to know about a template preview: it runs
         with nothing, and so will whoever installs it. A preview that implied
         otherwise would flatter the template."""
         assert "no data access of its own" in markup
+
+
+class TestTheRenderedPageKnowsWhereHomeIs:
+    """`HOME` is read from `#sk-home` at boot, and `HOME.href` is the first
+    thing the builder dereferences. The `set` behind it sat inside
+    `{% block page_head %}` while the tag reading it sat in `page_surface` —
+    Jinja block scope rendered it `null`, the script threw, and /skills
+    painted nothing at all. Rendered, not grepped: the bug was in scoping."""
+
+    @pytest.mark.parametrize("path", ["/skills", "/skills?type=skill"])
+    def test_sk_home_is_an_object_with_a_destination(self, seeded_app, path):
+        import json
+
+        resp = seeded_app["client"].get(path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
+        assert resp.status_code == 200, resp.text
+        tag = re.search(r'<script type="application/json" id="sk-home">(.*?)</script>', resp.text, re.S)
+        assert tag, "#sk-home is not rendered"
+        home = json.loads(tag.group(1))
+        assert isinstance(home, dict), f"#sk-home rendered {tag.group(1)!r}"
+        assert home.get("href") and home.get("label")
+
+
+@pytest.mark.parametrize("page", [SKILLS, AGENTS], ids=lambda p: p.name)
+def test_every_preview_send_handles_its_rejection(page):
+    """`send()` rejects when the session cannot be opened. The pane already
+    shows why, so a render-only caller ignores it — but deliberately, with a
+    catch, never as an unhandled rejection in the console on every failure."""
+    text = page.read_text(encoding="utf-8")
+    calls = [m.end() for m in re.finditer(r"\bpreview\.send\(", text)]
+    assert calls, f"{page.name}: no preview.send( call — re-point this guard"
+    for end in calls:
+        rest = text[end : end + 200]
+        assert re.match(r"[^;]*?\)\.catch\(function", rest), f"{page.name}: preview.send( without a .catch"

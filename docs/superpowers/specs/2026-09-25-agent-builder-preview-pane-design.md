@@ -47,16 +47,22 @@ below has the alternatives.
 
 ### 1. Greeting
 
-- An empty preview (no messages, no stream, no error) whose agent has a
-  non-empty `greeting` shows one assistant row rendering it. It is rendered
-  client-side, never sent, and never part of the preview's message list —
-  the same rule main chat applies (`chat.js`, `loadAndRenderHistory`).
+- A preview whose agent has a non-empty `greeting` opens with one assistant
+  row rendering it, and that row leads the transcript for the whole
+  conversation — it must not vanish the moment the user replies to it, or a
+  greeting that asked a question leaves a bare answer on screen. It is
+  rendered client-side, never sent, and never part of the preview's message
+  list — the same rule main chat applies (`chat.js`,
+  `loadAndRenderHistory`, which appends to the DOM and keeps it).
+- Before a session exists the row tracks the greeting field live (a DOM
+  swap on input, no re-render — the caret stays in the configuration
+  field). When a session is opened fresh, the page snapshots the greeting
+  it was opened with, beside the stale-configuration snapshot (§6), and the
+  row shows that snapshot for the rest of the conversation: what is on
+  screen is what the model was told it said.
 - An empty greeting shows the existing empty state ("Talk to *name* the way
   your team will.").
-- It shows again after every Restart.
-- Editing the greeting while the preview is empty updates the row in place
-  (a DOM text swap, no re-render — the caret stays in the configuration
-  field).
+- Restart clears the snapshot, so the current greeting shows again.
 - **The model is told it greeted.** Today neither main chat nor the preview
   does this: a greeting of "What's the customer's company name?" followed by
   the user's "Nike" reaches the model as a bare first turn it cannot
@@ -76,7 +82,10 @@ below has the alternatives.
 The socket service has one field for "something is happening": `phase`,
 `null` or `{kind, tool?}`. `busy` is derived from it (`phase !== null`), and
 the former `processing` flag is a phase kind. The busy row's text is the
-phase label, or the streamed text once tokens arrive.
+phase label until tokens arrive, then the streamed text; during a `tool`
+phase the label ("Running *tool*…") stays visible as a muted status line
+under the streamed text, so a tool called after prose has streamed is still
+announced — streamed text is never hidden to make room for a label.
 
 | kind | label | starts | ends |
 |---|---|---|---|
@@ -154,6 +163,11 @@ phase label, or the streamed text once tokens arrive.
   the socket exists as well: during `resolving` or `opening` it fails the
   pending open, and the pending user row is handed back as on any other open
   failure.
+- An open refused by the server is explained the way an engine error is:
+  through the same copy table, keyed on the response's `kind`. A refusal for
+  too many open conversations names the count ("3 of 3") and what to do;
+  the server's `hint` line, which carries the user's address and is written
+  for a log, never reaches the screen.
 
 ### 5. Restart
 
@@ -161,11 +175,21 @@ phase label, or the streamed text once tokens arrive.
   beside "Open in full chat →", whenever a session or any message exists.
 - It works mid-turn: cancel, then reset. The server does not cancel a turn
   when its last socket detaches (`detach_sink` lingers, then pauses), so the
-  cancel frame is sent first and the close follows it.
+  cancel frame is sent first and the close follows it. A socket that closes
+  milliseconds after a frame is a normal client event; the WebSocket route
+  treats the resulting `RuntimeError` from a receive on an already
+  disconnected socket as the disconnect it is, not as an error to log.
 - No confirmation. A preview conversation is disposable, and a dialog in the
   edit→test loop is the friction the report is about.
-- The abandoned session is not deleted; it remains in the chat rail's
-  history and "Open in full chat" keeps working on it.
+- The abandoned session is archived (`DELETE /api/chat/sessions/{id}`,
+  which is archive, not erasure): its sandbox is torn down, so it stops
+  counting toward the per-user session cap — without this, three Restarts
+  in a row filled `concurrency_per_user` and the fourth preview start was
+  refused — and any turn still running ends with it. Its transcript is kept
+  and exported; it leaves the chat rail, which a throwaway preview
+  conversation should. A preview worth keeping is opened in full chat
+  before the restart. A failed archive never blocks the restart (the slot
+  then lingers until the idle timeout, as before).
 - After Restart the transcript is empty, the greeting shows again, and the
   stale banner is gone.
 
@@ -186,7 +210,8 @@ phase label, or the streamed text once tokens arrive.
   snapshot, the note line reads "Configuration changed since this preview
   started. Restart preview" — in the same slot, at the same height, so a
   keystroke in the configuration never shifts the transcript. The control
-  in that line is the Restart control.
+  in that line is the Restart control, and "Open in full chat →" stays
+  beside it: the banner replaces the sentence, not the session's link.
 - The comparison is against the working copy, not the saved row: every send
   saves anyway, and "changed since the preview started" is true either way.
 - Sending while stale keeps the current session — the persona the
@@ -231,7 +256,7 @@ The same three sentences go, in prose, into the builder-assistant glossary
 the agent on cards and pickers — the agent never sees it. `tone` is one of
 concise, friendly, formal, playful and is passed to the agent. `greeting` is
 the agent's first line to its users; the agent is told it opened with it.")
-and into the MCP `agent_update` tool's field description
+and into the MCP `agent_builder_propose` tool's field description
 (`app/api/mcp/foundation_tools.py`), so the web form, the builder assistant
 and the MCP tool cannot disagree about what a field is for. A contract test
 pins the three sentences to the three places.
@@ -303,7 +328,7 @@ Automated:
   greeting; the test enumerates `Surface`. The tone line is present on every
   surface with the stored value; `role` never appears in the persona.
 - A contract test pins the §8 field sentences to the form, the
-  builder-assistant glossary and the MCP `agent_update` description.
+  builder-assistant glossary and the MCP `agent_builder_propose` description.
 - The existing pins are rewritten, not deleted:
   `test_agents_preview_is_a_live_chat.py`'s escape test now asserts assistant
   text reaches the DOM only through `AgnesMarkdown.render` and user text only
@@ -322,8 +347,10 @@ test shows that:
    "Thinking…" → streamed markdown; the final reply renders headings, lists,
    a table and code as HTML. (The manager's `ready` is engine-independent,
    so the `starting` → `thinking` step is visible on the stub.)
-3. Send `interleaved`: "Running *tool*…" appears on `tool_call` and changes
-   with the second tool.
+3. Send `wall` (tools before any text): "Running *tool*…" is the busy row
+   and changes with each tool. Send `interleaved` (text first): the streamed
+   text stays and the "Running *tool*…" status line appears under it on each
+   `tool_call`.
 4. Mid-stream: typing keeps the caret and the text to the end of the turn;
    Enter does nothing; Stop stops (the cancel frame reaches the server);
    Restart mid-turn sends the cancel before the close, clears the
