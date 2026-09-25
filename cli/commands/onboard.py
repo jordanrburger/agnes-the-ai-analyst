@@ -835,10 +835,12 @@ def _render_summary(
         typer.echo('  Set one up: ask in the next Claude Code session (e.g. "set up Jira"),')
         typer.echo("  or read the steps yourself with: agnes tools show <slug>")
 
-    typer.echo("")
-    typer.echo(_handoff_text(workspace, overall, rows))
+    # The tip goes BEFORE the handoff: the handoff (fresh session, or how to
+    # repair a degraded setup) must stay the last thing the user reads.
     typer.echo("")
     typer.echo("Tip: enable tab completion with `agnes --install-completion` (restart your shell afterwards).")
+    typer.echo("")
+    typer.echo(_handoff_text(workspace, overall, rows))
 
 
 # --------------------------------------------------------------------------- #
