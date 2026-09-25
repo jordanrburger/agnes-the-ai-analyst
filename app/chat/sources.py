@@ -93,8 +93,22 @@ _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 #: this every line in such a block silently failed to match, so a real block
 #: with real claims parsed as `declared=True, claims=[]` — on the wire and in
 #: the UI, indistinguishable from an answer that named nothing at all (#2495).
-_CLAIM_RE = re.compile(
-    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE
+#:
+#: This is the HEAD of a claim line only, up to and including the colon; the ref
+#: is the rest of the line, stripped in `parse_claims`. The pattern used to end
+#: in `(.+?)\s*$`, which is quadratic on a claim with a long run of spaces
+#: inside it (40,000 spaces took 3 s, and the cost quadruples per doubling):
+#: the lazy body and the whitespace after it can both take a space, so every
+#: position of the run is tried against every space left. The text is the
+#: model's and whoever writes the prompt steers it, `verdict()` walks it on
+#: every history read, and `re` holds the GIL for the whole match. What is left
+#: has no such overlap: each run of whitespace or digits is followed by a
+#: character that cannot be part of it, so nothing is ever given back twice. It
+#: stays a regex only because `IGNORECASE` reads `İ` and `ı` as `i` (and `ſ` as
+#: `s`) in the kind words, which `str.casefold` does not (security playbook,
+#: section 5).
+_CLAIM_HEAD_RE = re.compile(
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:", re.IGNORECASE
 )
 
 #: Claim kinds that name something the agent should have touched, and can
@@ -159,7 +173,14 @@ _MIN_DERIVED_NEEDLE = 4
 #: error. Spaces on both sides are required, so the hyphen inside `4-week` or
 #: `Week-2-Deliverable.pdf` is not a separator; a pipe is not one either,
 #: because `Q3 | Q4 review.pdf` is a filename this parser already accepts.
-_DESCRIPTION_SEP_RE = re.compile(r"\s+[—–-]{1,2}\s+")
+#:
+#: One character of context on each side, not a run of whitespace: the pattern
+#: used to be `\s+[—–-]{1,2}\s+`, and a `\s+` that is followed by something that
+#: is not there is quadratic on a long run of spaces inside the name (every
+#: position of the run tries every space left). `verdict()` applies this to
+#: model output on every history read (security playbook, section 5). Every
+#: piece here is bounded, so the work per position is too.
+_DESCRIPTION_SEP_RE = re.compile(r"(?<=\s)[—–-]{1,2}(?=\s)")
 
 #: Runs of anything that is not a letter or a digit, for :func:`_normalize`.
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
@@ -402,11 +423,11 @@ def parse_claims(block_body: str) -> list[SourceClaim]:
     seen: set[tuple[str, str]] = set()
     out: list[SourceClaim] = []
     for line in block_body.splitlines():
-        m = _CLAIM_RE.match(line)
+        m = _CLAIM_HEAD_RE.match(line)
         if not m:
             continue
         kind = m.group(1).lower()
-        ref = m.group(2).strip()
+        ref = line[m.end() :].strip()
         # Strip the backticks a model reaches for out of markdown habit; the
         # ref is compared against tool-call text, where it appears bare.
         ref = ref.strip("`").strip()
@@ -473,6 +494,14 @@ def _normalize(text: str) -> str:
     return _NON_ALNUM_RE.sub("_", text.lower())
 
 
+def _description_head(ref: str) -> str:
+    """``ref`` up to the first description separator, stripped: the document's name
+    without the model's own gloss on it (``Foo.pptx — 4-week assessment`` -> ``Foo.pptx``).
+    The whole ref, stripped, when there is no separator."""
+    sep = _DESCRIPTION_SEP_RE.search(ref)
+    return (ref[: sep.start()] if sep else ref).strip()
+
+
 def _document_needles(ref: str) -> list[str]:
     """Every spelling of ``ref`` we accept as naming the same document.
 
@@ -489,7 +518,7 @@ def _document_needles(ref: str) -> list[str]:
     answer actually wrote is returned whatever its length.
     """
     cands = {ref}
-    head = _DESCRIPTION_SEP_RE.split(ref, 1)[0].strip()
+    head = _description_head(ref)
     if head:
         cands.add(head)
     # `list()` is load-bearing, not a stray cast PERF101 can drop: the loop

@@ -6,7 +6,6 @@ for structured output: json_schema -> json_object -> prompt-based JSON.
 
 import json
 import logging
-import re
 import time
 from typing import Any
 from urllib.parse import urlparse
@@ -46,8 +45,31 @@ MAX_RETRIES = 3
 INITIAL_BACKOFF_SECONDS = 2
 BACKOFF_MULTIPLIER = 2
 
-# Regex to strip markdown code fences and extract JSON
-_JSON_FENCE_PATTERN = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL)
+#: A markdown code fence, opening or closing (```json ... ``` or plain ``` ... ```).
+_FENCE = "```"
+
+
+def _fenced_body(text: str) -> str | None:
+    """The stripped contents of the first fenced code block in ``text``, or ``None``.
+
+    An optional lowercase ``json`` language tag right after the opening fence is not part
+    of the contents, and an opening fence that is never closed is not a block.
+
+    Found with two ``str.find`` calls, not a ``(.*?)`` regex: that pattern is cubic on
+    exactly the input this has to survive (an unclosed fence followed by 3,200 spaces took
+    seven seconds), the text is the model's and whoever writes the prompt steers it, and
+    ``re`` holds the GIL for the whole match, so a thread does not save the caller.
+    """
+    opening = text.find(_FENCE)
+    if opening == -1:
+        return None
+    body_start = opening + len(_FENCE)
+    closing = text.find(_FENCE, body_start)
+    if closing == -1:
+        return None
+    if text.startswith("json", body_start):
+        body_start += len("json")
+    return text[body_start:closing].strip()
 
 
 def _sanitize_url(url: str) -> str:
@@ -77,10 +99,10 @@ def _extract_json_from_text(text: str) -> dict:
         pass
 
     # Try stripping markdown code fences
-    fence_match = _JSON_FENCE_PATTERN.search(stripped)
-    if fence_match:
+    fenced = _fenced_body(stripped)
+    if fenced is not None:
         try:
-            return json.loads(fence_match.group(1).strip())
+            return json.loads(fenced)
         except json.JSONDecodeError:
             pass
 

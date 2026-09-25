@@ -12,6 +12,10 @@ path is one case; the ways it can be wrong are the rest.
 
 from __future__ import annotations
 
+import random
+import re
+import time
+
 import pytest
 
 from app.chat.sources import (
@@ -302,9 +306,12 @@ class TestTheBlockLocatorIsLinear:
 
         # Compare the COMPILED patterns, not the source text — the module
         # comment quotes the old pattern to explain why it went.
-        assert not any("(.*?)" in getattr(v, "pattern", "") for v in vars(sources).values() if hasattr(v, "pattern")), (
-            "a non-greedy body pattern is back"
-        )
+        assert not any(
+            lazy in getattr(v, "pattern", "")
+            for v in vars(sources).values()
+            if hasattr(v, "pattern")
+            for lazy in ("(.*?)", "(.+?)")
+        ), "a non-greedy body pattern is back"
         src = inspect.getsource(sources)
         assert "_OPEN_RE" in src and "content.find(_CLOSE" in src
 
@@ -344,6 +351,264 @@ class TestTheBlockLocatorIsLinear:
         out = strip_block(two)
         assert "```sources" not in out
         assert "a" in out and "b" in out
+
+
+_N = 100_000
+_SPACES = " " * _N
+
+#: One hostile line per unbounded piece of the claim pattern: a run of whitespace or digits
+#: in each position a claim line has one. `(line, the ref it must yield, or None)`. The first
+#: is the one the old pattern went quadratic on; the rest are linear for it too, and are here
+#: so that whoever next touches the pattern cannot make ANY of the runs ambiguous unnoticed.
+_HOSTILE_CLAIM_LINES = {
+    "spaces inside the ref": ("table: a" + _SPACES + "b", "a" + _SPACES + "b"),
+    "tabs and spaces inside the ref": ("table: a" + " \t" * (_N // 2) + "b", "a" + " \t" * (_N // 2) + "b"),
+    "spaces before the kind": (_SPACES + "table: a", "a"),
+    "spaces and then no claim": (_SPACES + "x", None),
+    "spaces after a bullet": ("- " + _SPACES + "table: a", "a"),
+    "spaces after a bullet and then no claim": ("- " + _SPACES + "x", None),
+    "digits before a list marker": ("1" * _N + ". table: a", "a"),
+    "digits and no list marker": ("1" * _N, None),
+    "spaces before the colon": ("table" + _SPACES + ": a", "a"),
+    "spaces before a colon that is not there": ("table" + _SPACES + "x", None),
+    "spaces after the colon": ("table:" + _SPACES + "a", "a"),
+    "nothing but spaces after the colon": ("table:" + _SPACES, None),
+    "spaces at the end": ("table: a" + _SPACES, "a"),
+}
+
+#: The same for the ref of a `document:` claim, which `verdict()` then looks for a description
+#: separator in (`a.pdf — the roadmap`). The old separator pattern, `\s+[—–-]{1,2}\s+`, was
+#: quadratic on a run of whitespace that is NOT followed by one.
+_HOSTILE_DOCUMENT_REFS = {
+    "spaces inside the name": "a" + _SPACES + "b",
+    "spaces and then a dash run too long to separate": "a" + _SPACES + "---" + "b",
+    "spaces and then a dash with nothing after it": "a" + _SPACES + "-b",
+    "tabs and spaces": "a" + " \t" * (_N // 2) + "b",
+}
+
+
+class TestClaimParsingIsLinear:
+    """`parse_claims` runs, through `verdict()`, on every assistant message of every history
+    read, over model output: text whoever writes the prompt steers. `re` holds the GIL for a
+    whole match, so a worker thread does not save the event loop (security playbook,
+    section 5).
+
+    `_CLAIM_RE` ended in `(.+?)\\s*$`, so a long run of spaces INSIDE a claim made it
+    quadratic (40,000 spaces: 3 s, and it quadruples per doubling). Neither that tail nor
+    `_DESCRIPTION_SEP_RE`, which `verdict()` applies to a `document:` ref next, needs a
+    regex: the tail is a `str.strip`, and the separator is found without a whitespace run
+    in the pattern.
+    """
+
+    @pytest.mark.parametrize("case", sorted(_HOSTILE_CLAIM_LINES))
+    def test_a_long_run_in_any_position_of_a_claim_line_stays_linear(self, case):
+        line, expected_ref = _HOSTILE_CLAIM_LINES[case]
+
+        started = time.monotonic()
+        claims = parse_claims(line)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{case}: {elapsed:.1f} s"
+        assert [c.ref for c in claims] == ([] if expected_ref is None else [expected_ref])
+
+    @pytest.mark.parametrize("ref", sorted(_HOSTILE_DOCUMENT_REFS))
+    def test_verdict_stays_linear_on_a_document_ref_with_a_long_run_of_whitespace(self, ref):
+        answer = _answer("document: " + _HOSTILE_DOCUMENT_REFS[ref])
+
+        started = time.monotonic()
+        v = verdict(answer, TOOL_CALLS)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{ref}: {elapsed:.1f} s"
+        assert [c.kind for c in v.claims] == ["document"]
+
+
+_OLD_CLAIM_RE = re.compile(
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE
+)
+_OLD_DESCRIPTION_SEP_RE = re.compile(r"\s+[—–-]{1,2}\s+")
+
+
+def _old_parse_claims(block_body):
+    """`parse_claims` as it was while `_CLAIM_RE` still ended in `(.+?)\\s*$`. Kept HERE, as
+    the oracle the replacement is compared with; only the regex is the old part, the rest of
+    the loop and `_split_assumption` are the module's own."""
+    from app.chat.sources import _split_assumption
+
+    seen: set[tuple[str, str]] = set()
+    out: list[SourceClaim] = []
+    for line in block_body.splitlines():
+        m = _OLD_CLAIM_RE.match(line)
+        if not m:
+            continue
+        kind = m.group(1).lower()
+        ref = m.group(2).strip()
+        ref = ref.strip("`").strip()
+        origin = why = None
+        if kind == "assumption":
+            ref, origin, why = _split_assumption(ref)
+        if not ref:
+            continue
+        key = (kind, ref)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(SourceClaim(kind=kind, ref=ref, origin=origin, why=why))
+    return out
+
+
+def _old_description_head(ref):
+    return _OLD_DESCRIPTION_SEP_RE.split(ref, 1)[0].strip()
+
+
+_CLAIM_EDGE_CASES = [
+    "",
+    "table",
+    "table:",
+    "table: ",
+    "table:\t",
+    "table:\n",
+    "table: \n",
+    "table:\n\n",
+    "table: a",
+    "table: a ",
+    "table: a b",
+    "table: a   b",
+    "table: a\t \tb  ",
+    "TABLE: a",
+    "Table :a",
+    "table : a",
+    "table :\ta",
+    "  table: a",
+    "\ttable: a",
+    "- table: a",
+    "-table: a",
+    "*  metric: x",
+    "+ document: x.pdf",
+    "• glossary: t",
+    "1. table: a",
+    "12) metric: b",
+    "1.table: a",
+    "1 . table: a",
+    "a. table: a",
+    "-- table: a",
+    "- - table: a",
+    " -  table: a ",
+    "metrİc: a",  # `re.IGNORECASE` reads `İ` and `ı` as `i`, and `ſ` as `s`; `str.casefold` does not
+    "metrıc: a",
+    "gloſſary: a",
+    "assumpt\u0131on: a",
+    "assumption: a | origin: user | why: b",
+    "assumption: | origin: user",
+    "document: a — b",
+    "table: `a`",
+    "table: ``",
+    "table: ` `",
+    "table:a:b",
+    "table: a: b",
+    "tables: a",
+    "xtable: a",
+    "table : a",
+    "table:\xa0a",
+    "table:\x1ca",
+    "table: a\rmetric: b",
+    "table: a\r\nmetric: b",
+    "table: a\x0bmetric: b",
+    "table: a\x0cmetric: b",
+    "table: a\x1cmetric: b",
+    "table: a\x85metric: b",
+    "table: a metric: b",
+    "table: a metric: b",
+    "table: a\n\nmetric: b\n",
+    "\n\ntable: a",
+    " \n table: a",
+    "table: a\ntable: a\ntable:  a ",
+]
+
+_KINDS = ["table", "TABLE", "Table", "metric", "glossary", "document", "assumption", "metrİc", "metrıc"]
+_KINDS += ["gloſſary", "tables", "xtable", "tab", ""]
+_MARKERS = ["", "", "- ", "* ", "+ ", "• ", "1. ", "12) ", "1.", "-", "a. ", " - ", "1 . "]
+_PADS = ["", "", " ", "\t", " ", "  \t", "\xa0"]
+_VALUES = ["a", "a b", "a  b", "`a`", "``", " ", "  ", "a | origin: user", "a | why: b | origin: data", "a — b"]
+_VALUES += ["a - b", "a -- b", "a --- b", "x/y.pdf", "|", "", "a b", "\xa0", "a\x1cb", "a\tb"]
+_SEPARATORS = ["\n", "\n", "\r\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " ", "\n\n"]
+_SOUP = ["table", "TABLE", "metric", "İ", "ı", "ſ", ":", " ", "\t", "\n", "\r", "-", "*", "+", "•"]
+_SOUP += ["1", "12", ".", ")", "`", "|", " ", "\xa0", "\x1c", "\x85", " ", "a", "b", "origin:", "why:"]
+
+
+def _claim_line(rng):
+    def pad():
+        return rng.choice(_PADS)
+
+    return pad() + rng.choice(_MARKERS) + rng.choice(_KINDS) + pad() + ":" + pad() + rng.choice(_VALUES) + pad()
+
+
+def _claim_block(rng):
+    parts = [_claim_line(rng)]
+    for _ in range(rng.randint(0, 3)):
+        parts += [rng.choice(_SEPARATORS), _claim_line(rng)]
+    return "".join(parts)
+
+
+class TestClaimParsingReadsABlockExactlyAsTheRegexDid:
+    """Removing the `(.+?)\\s*$` tail from the pattern was a change of algorithm, not of
+    behaviour, so the OLD pattern is the oracle: the edge cases above, and 10,000 seeded
+    blocks over the characters that matter (list markers, the kind words and their
+    `IGNORECASE` look-alikes, every kind of whitespace `\\s` and `str.strip` agree on, and
+    every line separator `str.splitlines` knows)."""
+
+    def test_parse_claims_gives_the_claims_the_regex_did(self):
+        rng = random.Random(2894)
+        structured = [_claim_block(rng) for _ in range(6_000)]
+        soup = ["".join(rng.choice(_SOUP) for _ in range(rng.randint(0, 14))) for _ in range(4_000)]
+
+        with_claims = 0
+        for block in _CLAIM_EDGE_CASES + structured + soup:
+            expected = _old_parse_claims(block)
+            with_claims += bool(expected)
+            assert parse_claims(block) == expected, repr(block)
+        assert with_claims > 3_000, "the generator stopped producing claims; the comparison proves little"
+
+    def test_a_document_ref_is_cut_at_its_description_exactly_as_the_regex_did(self):
+        from app.chat import sources
+
+        edge = [
+            "",
+            " ",
+            "a",
+            "a - b",
+            "a  -  b",
+            "a -- b",
+            "a --- b",
+            "a - - b",
+            "a—b",
+            "a — b",
+            "a – b",
+            "a —- b",
+            "a -— b",
+            "- a",
+            " - a",
+            "-  a - b",
+            "a -",
+            "a - ",
+            "a\t-\tb",
+            "a - b",
+            "a\n-\nb",
+            "a - b - c",
+            "a -b",
+            "a- b",
+            "a---b",
+            " --- ",
+            "a  ---  b - c",
+            "Q3 | Q4 review.pdf",
+            "Foo.pptx — 4-week assessment, week 1",
+            "week-2 - notes",
+        ]
+        alphabet = [" ", " ", "\t", "\n", " ", "\xa0", "-", "-", "–", "—", "a", "b", "|", ".", "/"]
+        rng = random.Random(2895)
+        fuzz = ["".join(rng.choice(alphabet) for _ in range(rng.randint(0, 10))) for _ in range(20_000)]
+        for ref in edge + fuzz:
+            assert sources._description_head(ref) == _old_description_head(ref), repr(ref)
 
 
 class TestAnAssumptionSaysWhereItCameFromAndWhy:
