@@ -125,7 +125,7 @@ final class TerminationCoordinatorTests: XCTestCase {
     XCTAssertEqual(runner.shutdownCalls().count, 1)
   }
 
-  /// Round 1, Important 1: `applicationShouldTerminate` can land while a
+  /// `applicationShouldTerminate` can land while a
   /// transition's `launch()` has not yet assigned `self.controller` (the
   /// window between `openNew`/`select` being called and the child's `HELLO`/
   /// `SESSION` arriving). Termination must wait for that in-flight launch to
@@ -165,7 +165,7 @@ final class TerminationCoordinatorTests: XCTestCase {
       "the child launched while termination was already pending must still be shut down")
   }
 
-  /// Fix round 1, Critical 1: a switch REQUESTED after termination has
+  /// A switch REQUESTED after termination has
   /// already begun — not merely one already under way when termination
   /// starts — must never spawn a child. Before the fix, `beginTermination`
   /// only enqueued a `Task { await chat.disconnect(...) }`; it did not touch
@@ -240,7 +240,7 @@ final class TerminationCoordinatorTests: XCTestCase {
     await switched
   }
 
-  /// Round 1, Important 1: termination requested while a conversation switch
+  /// Termination requested while a conversation switch
   /// is already under way must not let that switch's own `launch()` spawn a
   /// brand new child after shutdown has begun. Before the fix, `disconnect()`
   /// read `self.controller` directly without waiting for the in-flight
@@ -297,7 +297,7 @@ final class TerminationCoordinatorTests: XCTestCase {
     await switched
   }
 
-  /// Task 8 Minor 6: `lastOutcome` must carry `.forced` through, unmodified,
+  /// `lastOutcome` must carry `.forced` through, unmodified,
   /// when the shutdown gate itself reports it.
   func testLastOutcomeIsForcedWhenTheGateEscalated() async {
     let runner = FakeChatSessionRunner()
@@ -315,7 +315,7 @@ final class TerminationCoordinatorTests: XCTestCase {
     XCTAssertEqual(coordinator.lastOutcome, .forced)
   }
 
-  /// Task 8 Minor 6: same, for `.remoteExecutionUnknown` — the outcome a
+  /// Same, for `.remoteExecutionUnknown` — the outcome a
   /// turn left unresolved through the escalation reports.
   func testLastOutcomeIsRemoteExecutionUnknownWhenTheGateReportsIt() async {
     let runner = FakeChatSessionRunner()
@@ -333,7 +333,7 @@ final class TerminationCoordinatorTests: XCTestCase {
     XCTAssertEqual(coordinator.lastOutcome, .remoteExecutionUnknown)
   }
 
-  /// Final review, finding 5: the coordinator's own deadline must bound the
+  /// The coordinator's own deadline must bound the
   /// whole quit even when the shutdown gate itself never returns in time —
   /// replying exactly once, with `.forced` recorded, rather than hanging
   /// past its bound (an 8s literal equal to the spec's per-step sum would
@@ -377,7 +377,7 @@ final class TerminationCoordinatorTests: XCTestCase {
     XCTAssertEqual(replies, [true])
   }
 
-  /// Re-review round 2, Important 2: termination requested while a launch is
+  /// Termination requested while a launch is
   /// mid-startup (the child never sends `HELLO`/`SESSION`, and never exits
   /// on its own) must still reply — bounded by `ChatSessionController.
   /// defaultStartupTimeout` (10s) plus the launch's own bounded reap of the

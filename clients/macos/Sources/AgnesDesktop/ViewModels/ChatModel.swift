@@ -35,15 +35,15 @@ public final class ChatModel: ObservableObject {
 
   // Live-connection state.
   @Published public private(set) var turn: TurnState = .idle
-  // `internal(set)`, not `private(set)`: `ChatModelDirectory.swift` (Task 6)
+  // `internal(set)`, not `private(set)`: `ChatModelDirectory.swift`
   // reserves the upload/history slots, and `private` means file scope.
   @Published public internal(set) var pending = PendingCommands()
   @Published public private(set) var isConnected = false
   @Published public private(set) var isTransitioning = false
   @Published public private(set) var connectionError: String?
   @Published public private(set) var sessionInfo: ChatSessionInfo?
-  // `internal(set)` for the same reason as `pending` above: `ChatModelDirectory.swift`
-  // (Task 6), in another file, writes it. Split in two (round 1, Finding 6):
+  // `internal(set)` for the same reason as `pending` above: `ChatModelDirectory.swift`,
+  // in another file, writes it. Split in two:
   // `conversations` and `agents` are refreshed independently, and sharing one
   // field let a successful agents refresh erase a sessions-refresh failure
   // the user still needed to see.
@@ -52,7 +52,7 @@ public final class ChatModel: ObservableObject {
   @Published public var isAgentPickerPresented = false
 
   public private(set) var connectionGeneration = 0
-  /// Round 1, Finding 2 (ruling): `conversations`/`agents` are retained,
+  /// `conversations`/`agents` are retained,
   /// process-independent state, so they must not be invalidated by
   /// `connectionGeneration` — a conversation switch would then silently
   /// discard (and never re-issue) a listing that was already in flight. This
@@ -69,7 +69,7 @@ public final class ChatModel: ObservableObject {
   /// observes it. `ChatView` used to allocate its own `ChatMarkdownCache()` in
   /// a stored property, which SwiftUI's `View` struct re-runs on every body
   /// evaluation — so the cap, the eviction and the whole point of the cache
-  /// were dead in production (final review, finding 1). `ChatModel` already
+  /// were dead in production. `ChatModel` already
   /// owns transcript identity for the screen's life, so it owns this too.
   let markdownCache = ChatMarkdownCache()
 
@@ -88,7 +88,7 @@ public final class ChatModel: ObservableObject {
   /// (`applyTurnEnd`), so it never survives into an unrelated later turn.
   private var turnAgentItemID: String?
   private var isShuttingDown = false
-  /// Fix round 1, Critical 1: unlike `isShuttingDown` (reset by `disconnect`'s
+  /// Unlike `isShuttingDown` (reset by `disconnect`'s
   /// `defer` so `handleExecutablePathChanged()` can keep using the model
   /// afterward), this never resets once set. `beginTerminating()` latches it
   /// synchronously, before `TerminationCoordinator.beginTermination` does
@@ -98,7 +98,7 @@ public final class ChatModel: ObservableObject {
   /// `transitionTask`) and spawn a child after termination has already
   /// replied. See `transition(_:)` and `launch(_:)`.
   ///
-  /// Not `private` (final review, finding 3): `ChatModelDirectory.swift`, in
+  /// Not `private`: `ChatModelDirectory.swift`, in
   /// another file, must refuse `refreshConversations()`/`refreshAgents()` —
   /// and the `Task {}` `reconcileDisconnection` spawns to call the former —
   /// once termination has begun, or a `CLI_EXIT` arriving in the shutdown
@@ -141,7 +141,7 @@ public final class ChatModel: ObservableObject {
     self.executableLocator = executableLocator
   }
 
-  /// Ruling 7: a non-empty invalid override is an error, never a silent
+  /// A non-empty invalid override is an error, never a silent
   /// fallthrough to whatever else happens to be on `PATH`.
   ///
   /// `nonisolated`: it touches no actor-isolated state, and the stored
@@ -173,7 +173,7 @@ public final class ChatModel: ObservableObject {
     states[key] ?? ConversationState()
   }
 
-  /// The shared part of the command gate (round 1, Finding 4): the
+  /// The shared part of the command gate: the
   /// connection must be alive, past startup (`isConnected` flips only on
   /// `SESSION`, but `self.controller` is assigned before that — checking
   /// `controller != nil` alone would admit a command issued mid-startup),
@@ -205,8 +205,7 @@ public final class ChatModel: ObservableObject {
 
   /// One named reason `canSend` is currently `false` — `nil` exactly when
   /// `canSend` is `true`. Mirrors `canSend`'s own gate order so the composer
-  /// can show *why* Send is disabled instead of a dead control (round 1,
-  /// Important 5).
+  /// can show *why* Send is disabled instead of a dead control.
   public var sendBlockedReason: String? {
     guard controller != nil, isConnected, !isShuttingDown, !isTerminating else {
       return SendBlockedReason.notConnected
@@ -229,7 +228,7 @@ public final class ChatModel: ObservableObject {
   /// draft is about to be replaced (`sendSuggestion` is `setDraft` then
   /// `send()`), so its emptiness is not a gate — everything else `canSend`
   /// checks still applies, reached through the same shared `canIssueCommand`
-  /// gate rather than re-typing it (round 1, Important 3).
+  /// gate rather than re-typing it.
   public var canSendSuggestions: Bool {
     guard canIssueCommand else { return false }
     let state = currentState
@@ -268,7 +267,7 @@ public final class ChatModel: ObservableObject {
   /// a burst now awaits the same `Task`, so no `await` returns before the
   /// whole coalesced loop (every `detach()`/`launch()` pair it ran) has
   /// finished. `isTransitioning` remains published for the UI.
-  /// Fix round 1, Critical 1: latched synchronously by
+  /// Latched synchronously by
   /// `TerminationCoordinator.beginTermination` before it does anything else
   /// (including creating the `Task` that calls `disconnect`). Once set, no
   /// later switch request may start a new child — checked here so a switch
@@ -344,7 +343,7 @@ public final class ChatModel: ObservableObject {
   /// surfaced on the right conversation's transcript rather than silently
   /// discarded along with `pending`.
   private func clearLiveState(key: String) {
-    // Round 1, Important 1: a delta buffered inside the current throttle
+    // A delta buffered inside the current throttle
     // window must be settled into `key`'s transcript before anything else
     // resets — otherwise the tail of a still-streaming answer silently
     // disappears on detach/disconnect, and a leftover scheduled flush can
@@ -399,12 +398,12 @@ public final class ChatModel: ObservableObject {
   }
 
   private func launch(_ request: Transition) async {
-    // Round 1, Important 1: a queued transition must not start a child
+    // A queued transition must not start a child
     // after shutdown has begun — `disconnect()` sets `isShuttingDown` before
     // awaiting this task, so a `launch(_:)` that has not yet reached this
     // line has nothing else guaranteeing it won't spawn an orphan.
     //
-    // Fix round 1, Critical 1: `isShuttingDown` alone is not enough —
+    // `isShuttingDown` alone is not enough —
     // `disconnect()` resets it in a `defer` on return, and it can finish
     // (and the coordinator can already have replied `true`) before a switch
     // requested just beforehand ever reaches this guard. `isTerminating`
@@ -451,7 +450,7 @@ public final class ChatModel: ObservableObject {
       connectionError = error.message
       // No controller was ever created, so there is no evidence to lose —
       // an empty placeholder left at a synthesized `"new:<UUID>"` key would
-      // otherwise survive forever (Minor 6: each retry mints a fresh UUID).
+      // otherwise survive forever (each retry mints a fresh UUID).
       pruneIfEmpty(key)
       return
     }
@@ -483,7 +482,7 @@ public final class ChatModel: ObservableObject {
       sessionInfo = info
       adopt(info, key: key)
     case .failed(let message):
-      // Binding ruling: the controller's own reap after a failed startup is
+      // The controller's own reap after a failed startup is
       // fire-and-forget (see `ChatSessionController`'s doc comment), so it
       // proves a shutdown was requested but not that the child has actually
       // exited. The transition coordinator is exactly the caller the spec
@@ -544,11 +543,11 @@ public final class ChatModel: ObservableObject {
       ? NextActionsTrailer.parse(message.content)
       : NextActionsTrailer.Result(text: message.content, actions: [])
     let kind: TranscriptItem.Kind
-    // Re-review round 2, Minor 9: the spec calls a non-standard history role
+    // The spec calls a non-standard history role
     // "rendered as inspectable entries" — carrying the original message
     // payload onto the item is what makes that literally true, now that
     // `TranscriptItem.raw` is a `JSONValue?` a view can format lazily
-    // (finding 4) instead of a pre-formatted string this method would have
+    // instead of a pre-formatted string this method would have
     // had to build eagerly.
     var raw: JSONValue?
     switch message.role {
@@ -626,7 +625,7 @@ public final class ChatModel: ObservableObject {
   /// `handleExecutablePathChanged()` below (Settings changing the CLI path
   /// while connected).
   ///
-  /// Round 1, Important 1: `isShuttingDown` is set, and any in-flight
+  /// `isShuttingDown` is set, and any in-flight
   /// `transitionTask` awaited, BEFORE the `controller` guard below — not
   /// after. `transition()` runs `detach()` then `launch(next)` on the
   /// MainActor with real suspension points in between (each an actor hop
@@ -654,7 +653,7 @@ public final class ChatModel: ObservableObject {
     await captureRetention(from: controller, key: conversationKey)
     self.controller = nil
     isConnected = false
-    // Minor 16: `detach()` already reset the live-turn fields on its own
+    // `detach()` already reset the live-turn fields on its own
     // teardown path; `disconnect` must too, or the model keeps reporting a
     // running turn (and a live watchdog) against a controller that is
     // already `nil`.
@@ -665,7 +664,7 @@ public final class ChatModel: ObservableObject {
     return outcome
   }
 
-  /// Round 1, Important 2 (ruling): called by Settings when the configured
+  /// Called by Settings when the configured
   /// Agnes CLI path changes while a conversation is connected. The live
   /// child was launched from the OLD executable, so leaving it running would
   /// silently contradict what Settings now shows as selected — this
@@ -857,8 +856,8 @@ public final class ChatModel: ObservableObject {
       // the safer default — the user item is the one guaranteed to exist for
       // every turn, so it must always carry the tag on its own; whether a
       // rendered row should suppress a tag it can see already shown on its
-      // paired bubble is a display decision for Task 7, not a data decision
-      // for this model.
+      // paired bubble is a display decision the view makes, not a data
+      // decision for this model.
       if !tags.isEmpty {
         mutate(key) { state in
           if let index = state.items.firstIndex(where: { $0.id == end.opID }) {
@@ -866,7 +865,7 @@ public final class ChatModel: ObservableObject {
           }
         }
       }
-      // Round 1, Critical 1: a clean finish means the turn's items are now
+      // A clean finish means the turn's items are now
       // persisted server-side. Marking them here — rather than leaving that
       // to a later history fetch — is what lets `applyHistory`'s
       // reconciliation replace them with the server's own rows instead of
@@ -1001,7 +1000,7 @@ public final class ChatModel: ObservableObject {
     clearLiveState(key: key)
     mutate(key) { $0.lastDisconnection = summary }
     if sawCLIExit { isConnected = false }
-    // Final review, finding 3: a `CLI_EXIT` landing while
+    // A `CLI_EXIT` landing while
     // `TerminationCoordinator` is already inside its bounded shutdown wait
     // must not spawn `agnes chat sessions` — that child can outlive
     // `reply(true)`. `refreshConversations()` guards this itself too, but
@@ -1042,7 +1041,7 @@ public final class ChatModel: ObservableObject {
   /// for; `clearLiveState` clears both together on teardown, so a task that
   /// wakes after the conversation has since switched finds a mismatch and
   /// does nothing instead of misapplying stale text to the wrong
-  /// conversation's items (round 1, Important 1). Belt-and-suspenders on top
+  /// conversation's items. Belt-and-suspenders on top
   /// of `flushTask?.cancel()`, which alone cannot stop a task already past
   /// its `Task.sleep` when teardown runs.
   private var deltaBufferKey: String?
@@ -1080,8 +1079,7 @@ public final class ChatModel: ObservableObject {
   /// it, finalizing a turn, disconnecting, tearing down), so no delta is ever
   /// lost to the timer. Cancels any still-pending scheduled flush: after this
   /// call the buffer is empty, so a woken timer task would only no-op, and a
-  /// redundant wake is worth removing rather than merely tolerating (round 1,
-  /// Minor 3).
+  /// redundant wake is worth removing rather than merely tolerating.
   func flushDeltas(key: String) {
     guard !deltaBuffer.isEmpty else { return }
     let pendingDeltas = deltaBuffer
@@ -1128,15 +1126,15 @@ public final class ChatModel: ObservableObject {
     openAgentItemID = nil
   }
 
-  /// Round 1, Finding 12: the one place an activity item's id is minted.
+  /// The one place an activity item's id is minted.
   static func activityID() -> String { "activity-\(UUID().uuidString)" }
 
-  /// `internal`, not `private` (round 1, Finding 15): `ChatModelDirectory.swift`
+  /// `internal`, not `private`: `ChatModelDirectory.swift`
   /// reuses this instead of hand-rolling its own copy of the same
   /// `TranscriptItem(kind: .activity, …)` shape — the same reasoning already
   /// applied to `pending` and `conversationsError`/`agentsError` above.
   func appendActivity(_ text: String, raw: JSONValue?, key: String? = nil) {
-    // Round 1 (final review, finding 4): the raw payload is stored as-is,
+    // The raw payload is stored as-is,
     // never pretty-printed here. `JSONValue.prettyPrinted`'s own doc comment
     // says this is never done on arrival; formatting a `HELLO.limits.
     // event_payload_bytes`-sized (up to 4 MiB) payload synchronously, on the
@@ -1164,7 +1162,7 @@ public final class ChatModel: ObservableObject {
     states[key] = state
   }
 
-  /// Round 1, Critical 1: flips an item from "local, unresolved" to
+  /// Flips an item from "local, unresolved" to
   /// "persisted server-side" in place, clearing `isUnconfirmed` at the same
   /// time — a clean finish is proof positive, not merely "no longer flagged
   /// suspicious", so leaving a stale `true` behind would be its own lie.

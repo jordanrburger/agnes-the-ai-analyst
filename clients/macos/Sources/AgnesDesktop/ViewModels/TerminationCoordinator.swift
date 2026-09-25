@@ -22,7 +22,7 @@ final class TerminationCoordinator {
   /// accounts for its own worst case in full.
   static let deadlineMargin: TimeInterval = 2
 
-  /// Re-review round 2, Important 2: a single deadline for the WHOLE quit,
+  /// A single deadline for the WHOLE quit,
   /// not just `ChatShutdownGate`'s own escalation. `chat.disconnect(_:)`
   /// first awaits any in-flight `transitionTask` before running its own
   /// shutdown, and that task can itself be a `detach()` (one full graceful
@@ -56,19 +56,19 @@ final class TerminationCoordinator {
     guard !started else { return }
     started = true
 
-    // Fix round 1, Critical 1: latch `chat`'s terminal flag synchronously,
+    // Latch `chat`'s terminal flag synchronously,
     // before anything below suspends — including before the `Task {}` is
     // even created. A conversation switch requested any time after this
     // line, however that request is scheduled relative to the `Task` below,
     // is guaranteed to observe the latch and refuse to spawn a child.
     chat.beginTerminating()
-    // Same latch pattern, on the one-shot runs side (Task 9 deferred
-    // Important): a run requested after termination has begun must never
-    // spawn, whichever of `beginTerminating()`/the `Task` below runs first.
+    // Same latch pattern, on the one-shot runs side: a run requested after
+    // termination has begun must never spawn, whichever of
+    // `beginTerminating()`/the `Task` below runs first.
     runs.beginTerminating()
 
     Task {
-      // Re-review round 2, Important 1 + 2: the transition join, `disconnect`,
+      // The transition join, `disconnect`,
       // AND the one-shot run's own cancellation now share ONE clock — moving
       // `await runCancellation` inside `raceWithDeadline`'s operation closure
       // (rather than awaiting it separately afterward, unbounded) is what
@@ -101,7 +101,7 @@ final class TerminationCoordinator {
     seconds: TimeInterval,
     operation: @escaping @Sendable () async -> ShutdownOutcome
   ) async -> ShutdownOutcome {
-    // Re-review round 2, Minor 3: reuses `ChatSessionRunner`'s
+    // Reuses `ChatSessionRunner`'s
     // `ResumeOnceBox` (widened to module visibility for exactly this) rather
     // than keeping a second, independently-maintained verbatim copy.
     let box = ResumeOnceBox<ShutdownOutcome>()

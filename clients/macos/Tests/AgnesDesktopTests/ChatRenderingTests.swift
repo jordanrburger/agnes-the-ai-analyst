@@ -28,12 +28,12 @@ final class ChatRenderingTests: XCTestCase {
     XCTAssertEqual(count, 2)
   }
 
-  /// Final review, finding 1: `ChatView` used to hold `private let cache =
+  /// `ChatView` used to hold `private let cache =
   /// ChatMarkdownCache()` — a stored property re-initialized every time the
   /// value-type `View` is constructed, which SwiftUI does on every body
   /// re-evaluation of the parent. Two `ChatView`s built over the same model
   /// must resolve to the identical cache actor, not two fresh ones, or the
-  /// cap and `retainOnly` eviction Task 7 introduced are dead code.
+  /// cap and `retainOnly` eviction are dead code.
   @MainActor
   func testTwoChatViewsOverTheSameModelShareOneMarkdownCache() {
     let model = ChatModel(
@@ -63,7 +63,7 @@ final class ChatRenderingTests: XCTestCase {
     XCTAssertTrue(throttle.shouldPublish(now: start.addingTimeInterval(0.04)))
   }
 
-  // MARK: round 1, Minor 3 — a publish outside `shouldPublish` must still count
+  // MARK: a publish outside `shouldPublish` must still count
 
   func testMarkPublishedResetsTheWindowSoTheVeryNextDeltaDoesNotAlsoPublish() {
     var throttle = TranscriptPublishThrottle()
@@ -81,7 +81,7 @@ final class ChatRenderingTests: XCTestCase {
       "a delta right after a recorded publish must wait for the next window")
   }
 
-  // MARK: round 1, Important 2 — the Markdown cache is bounded
+  // MARK: the Markdown cache is bounded
 
   func testTheCacheEvictsTheOldestEntryOnceTheCapIsReached() async {
     let cache = ChatMarkdownCache()

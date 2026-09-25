@@ -70,7 +70,7 @@ final class ChatModelTests: XCTestCase {
   }
 
   /// Like `waitForRecords`, but deliberately does NOT await a pending
-  /// throttled flush — used by the round 1 teardown tests, which exist
+  /// throttled flush — used by the teardown tests, which exist
   /// specifically to prove that tearing down the connection (not the 30 Hz
   /// timer) is what settles a delta still sitting in the buffer.
   private func waitUntilAppliedRecordCountOnly(
@@ -239,7 +239,7 @@ final class ChatModelTests: XCTestCase {
     XCTAssertNotNil(activity.last?.raw)
   }
 
-  /// Final review, finding 4: `appendActivity` must retain the payload
+  /// `appendActivity` must retain the payload
   /// exactly as decoded, never a pretty-printed `String` computed on arrival.
   /// Comparing against the `JSONValue` built straight from the wire text (not
   /// against any formatted string) is what would catch a regression back to
@@ -706,7 +706,7 @@ final class ChatModelTests: XCTestCase {
     // race, since `transition()` cannot cancel network I/O already in
     // flight. Exactly how many real connection attempts a given burst costs
     // before settling on the final coalesced target is an implementation
-    // detail this test does not pin down (Minor 8) — answer every attempt,
+    // detail this test does not pin down — answer every attempt,
     // in order, always as "C", until the coordinator stops asking for more.
     for attempt in 1...3 {
       await runner.waitUntilStartCount(atLeast: attempt)
@@ -850,7 +850,7 @@ final class ChatModelTests: XCTestCase {
     XCTAssertFalse(model.isConnected)
   }
 
-  /// Round 1, Important 2 (ruling): changing the CLI path in Settings while
+  /// Changing the CLI path in Settings while
   /// a conversation is connected must disconnect it gracefully (never kill a
   /// running turn) and leave a reconnect notice behind — the same
   /// `lastDisconnection` banner an unexpected drop already shows, complete
@@ -944,7 +944,7 @@ final class ChatModelTests: XCTestCase {
       1)
   }
 
-  // MARK: delta coalescing and teardown (round 1)
+  // MARK: delta coalescing and teardown
 
   func testSeveralDeltasWithinOneThrottleWindowPublishAsOneRevisionBump() async throws {
     await connect()

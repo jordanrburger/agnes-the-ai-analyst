@@ -26,7 +26,7 @@ struct SettingsView: View {
       .frame(maxWidth: .infinity, alignment: .topLeading)
     }
     .background(AgnesTheme.canvas)
-    // Round 1, Important 2 (ruling): a path change while Chat is connected
+    // A path change while Chat is connected
     // must not leave the live child silently running the old executable —
     // disconnect it and let the Chat screen's own reconnect banner explain
     // why.

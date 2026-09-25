@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Layout constants for the app's single window (Round 1, Minor 9): `mainWindowID`
+/// Layout constants for the app's single window: `mainWindowID`
 /// in particular is the one string a future `openWindow(id:)` call must match
 /// exactly, so it is named rather than repeated as a literal.
 enum AgnesWindowMetrics {
@@ -16,7 +16,7 @@ enum AgnesWindowMetrics {
 final class AgnesApplicationDelegate: NSObject, NSApplicationDelegate {
   var coordinator: TerminationCoordinator?
 
-  /// Round 1, Minor 7: `NSApplication.shared.reply` is hard-wired in
+  /// `NSApplication.shared.reply` is hard-wired in
   /// production but untestable, so `applicationShouldTerminate` is routed
   /// through this seam instead of calling it directly — a test can swap it
   /// out and assert on both the `.terminateNow` (no coordinator) and
@@ -52,7 +52,7 @@ struct AgnesDesktopApp: App {
       ContentView(model: model, chat: chat)
         .frame(minWidth: AgnesWindowMetrics.minWidth, minHeight: AgnesWindowMetrics.minHeight)
         .onAppear {
-          // Round 1, Minor 8: `onAppear` is not one-shot (SwiftUI may fire it
+          // `onAppear` is not one-shot (SwiftUI may fire it
           // again, e.g. on window re-creation), so guard against silently
           // replacing a coordinator that already has state (`started`,
           // `replyCount`) accumulated.

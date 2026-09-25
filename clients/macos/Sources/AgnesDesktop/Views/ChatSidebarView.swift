@@ -38,8 +38,8 @@ struct ChatSidebarView: View {
       // `List(rows, selection:)` isn't used here: with a constant binding it
       // can never own selection, and every row is a plain-styled `Button`,
       // so `List` also draws no selection chrome of its own — the open
-      // conversation would look identical to every other row (round 1,
-      // Minor 1). The row's own background does that job instead.
+      // conversation would look identical to every other row. The row's
+      // own background does that job instead.
       List(rows) { row in
         let isSelected = row.id == model.selectedConversationID
         Button {
@@ -48,7 +48,7 @@ struct ChatSidebarView: View {
           VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
               // `pinned` is `nil` when the listing row did not carry the
-              // field (Task 6 Finding 10) — a missing value never shows as
+              // field — a missing value never shows as
               // "not pinned", it simply shows nothing.
               if row.pinned == true { Image(systemName: "pin.fill").font(.caption2) }
               Text(row.displayTitle)

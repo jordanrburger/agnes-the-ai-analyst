@@ -3,7 +3,7 @@ import XCTest
 
 @testable import AgnesDesktop
 
-/// Round 1, Minor 7: `applicationShouldTerminate`'s two branches — no
+/// `applicationShouldTerminate`'s two branches — no
 /// coordinator yet (`.terminateNow`) and a coordinator present
 /// (`.terminateLater`, deferring to `replySink`) — were previously
 /// untestable because `NSApplication.shared.reply` is hard-wired. The

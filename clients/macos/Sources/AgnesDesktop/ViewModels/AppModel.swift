@@ -462,8 +462,8 @@ final class AppModel: ObservableObject {
 
   /// Latched synchronously by `TerminationCoordinator.beginTermination`,
   /// mirroring `ChatModel.beginTerminating()` — a one-shot run requested
-  /// after termination has begun must never spawn (Task 9 deferred
-  /// Important), regardless of how `submitRun()`'s caller is scheduled
+  /// after termination has begun must never spawn, regardless of how
+  /// `submitRun()`'s caller is scheduled
   /// relative to the coordinator's own `Task`.
   private var isTerminating = false
 
@@ -472,12 +472,12 @@ final class AppModel: ObservableObject {
   }
 
   /// Cancels an in-flight one-shot run and awaits its own task's completion
-  /// rather than firing the cancel and moving on (Task 8 Minor 12, paired
-  /// with `beginTerminating()` above): without the `await`, `runTask` could
+  /// rather than firing the cancel and moving on — paired
+  /// with `beginTerminating()` above: without the `await`, `runTask` could
   /// still be talking to the CLI process after `applicationShouldTerminate`
   /// has already replied `true`. `cli.cancel`/`cancelAll` (implemented by
   /// `SystemAgnesCLIProcessRunner`) now escalate SIGINT to bounded SIGTERM
-  /// then SIGKILL on their own (re-review round 2, Important 1) — a run
+  /// then SIGKILL on their own — a run
   /// whose CLI ignores SIGINT no longer hangs this `await` (and therefore
   /// the whole quit) forever. `TerminationCoordinator` additionally bounds
   /// this whole call under its own single deadline, so even a bug in that
@@ -610,12 +610,12 @@ final class AppModel: ObservableObject {
   }
 
   private func refreshAgentUsage(for slug: String, executable: URL) async {
-    // Re-review round 2, Important 1: `submitRun()`'s own `runTask` tail
+    // `submitRun()`'s own `runTask` tail
     // calls this unconditionally once the run finishes — a run that
     // finishes normally (not cancelled) after `beginTerminating()` latched
     // would otherwise still spawn a fresh `agnes agent usage` child inside
-    // the shutdown window, the same class of orphan finding 3 closed on the
-    // chat side.
+    // the shutdown window, the same class of orphan the quit path already
+    // closes on the chat side.
     guard !isTerminating else { return }
     guard !isLoadingAgentUsage else { return }
     isLoadingAgentUsage = true

@@ -3,7 +3,7 @@ import SwiftUI
 struct ChatView: View {
   @ObservedObject var model: ChatModel
 
-  /// Round 1 (final review, finding 1): a plain stored property here was
+  /// A plain stored property here was
   /// reinitialized on every `ChatView(model:)` construction — which SwiftUI
   /// does on every body re-evaluation of the parent — so the cap, the
   /// eviction and the whole point of `ChatMarkdownCache` were dead in

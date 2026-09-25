@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ChatComposerView: View {
   @ObservedObject var model: ChatModel
-  /// Round 1, Important 4: the upload is no longer immediate — the panel
+  /// The upload is no longer immediate — the panel
   /// only stages a URL, and the kind/table-name row below confirms it.
   @State private var pendingUploadURL: URL?
   @State private var uploadKind: ChatUploadKind = .data
@@ -46,7 +46,7 @@ struct ChatComposerView: View {
           Image(systemName: "plus.circle")
         }
         .buttonStyle(.plain)
-        // Round 1, Important 5: gated on `canIssueCommand` too — without it,
+        // Gated on `canIssueCommand` too — without it,
         // the `+` button stayed enabled while disconnected, opened the modal
         // panel, and the upload then silently no-op'd inside the model. A
         // disabled control is a better failure than that.
@@ -82,7 +82,7 @@ struct ChatComposerView: View {
         }
       }
 
-      // Round 1, Important 5: a disabled Send used to give no reason at all
+      // A disabled Send used to give no reason at all
       // — read-only and fatal already had banners, so "not connected" and "a
       // turn is still running" were exactly the unexplained common cases.
       if let reason = model.sendBlockedReason {
@@ -101,7 +101,7 @@ struct ChatComposerView: View {
       Text(url.lastPathComponent)
         .font(.caption2)
         .lineLimit(1)
-      // Round 1, Important 4: the spec calls for a user-changeable kind — the
+      // The spec calls for a user-changeable kind — the
       // panel only infers a starting value (`ChatUploadKind.inferred`).
       Picker("Kind", selection: $uploadKind) {
         ForEach(ChatUploadKind.allCases, id: \.self) { kind in

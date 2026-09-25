@@ -4,16 +4,16 @@ import Foundation
 /// actor. A 30 Hz publish rate bounds how often the UI redraws; it does not
 /// bound how expensive one parse is, which is what this cache exists for.
 ///
-/// `internal`, not `public` (round 1, Minor 2): nothing outside this module
+/// `internal`, not `public`: nothing outside this module
 /// consumes this type or the ones it returns, so the earlier `public` was
 /// only a side effect of a compiler error, not a decision.
 actor ChatMarkdownCache {
   /// Caps memory: a parsed block tree can be larger than its source text
   /// (tables, code blocks especially). Oldest-inserted evicts first: simpler
   /// than true LRU, and enough for a screen that shows one conversation's
-  /// transcript at a time. (Final review, Minor 6: the earlier per-id
+  /// transcript at a time. (The earlier per-id
   /// `forget(id:)` was dead code with no caller since `retainOnly(_:)`
-  /// replaced it in round 1 — removed.)
+  /// replaced it — removed.)
   static let maxEntries = 512
 
   private var cache: [String: (revision: Int, blocks: [AgentMarkdownBlock])] = [:]
@@ -43,7 +43,7 @@ actor ChatMarkdownCache {
   /// transcript when the visible conversation's item list changes (a
   /// conversation switch, or a teardown that settles/clears items), so the
   /// cache does not go on holding parsed blocks for a conversation the
-  /// screen no longer shows (round 1, Important 2 ruling).
+  /// screen no longer shows.
   func retainOnly(_ visibleIDs: Set<String>) {
     guard !cache.isEmpty else { return }
     insertionOrder.removeAll { id in
@@ -93,8 +93,7 @@ struct TranscriptPublishThrottle {
   /// synchronous branch — the timer-driven flush in `ChatModel.appendDelta`
   /// bypasses `shouldPublish` entirely, and without this the throttle's
   /// notion of "last publish" goes stale, letting the very next delta publish
-  /// again immediately and doubling the effective rate to ~60 Hz (round 1,
-  /// Minor 3).
+  /// again immediately and doubling the effective rate to ~60 Hz.
   mutating func markPublished(now: Date = Date()) {
     self.last = now
   }
@@ -103,7 +102,7 @@ struct TranscriptPublishThrottle {
 /// The named tag vocabulary `ChatModel` attaches to a `TranscriptItem` and the
 /// chat views render as capsules. Every call site that appends or compares one
 /// of these strings goes through this enum instead of spelling it out by hand
-/// (carried over from Task 5 Minor 4: no string literals for tags).
+/// (no string literals for tags).
 enum TranscriptTag {
   /// `TURN_END.stream_complete == false`: the answer may not be the whole one.
   static let possiblyIncomplete = "possibly incomplete"
@@ -121,7 +120,7 @@ enum TranscriptTag {
   static func recordsDropped(_ count: Int) -> String { "\(count) records dropped" }
 
   /// The human-facing text for a tag capsule — most tags already read fine
-  /// verbatim, but a couple are wire identifiers (round 1, Minor 7): the
+  /// verbatim, but a couple are wire identifiers: the
   /// stored value stays the wire form (tests and other tags compare against
   /// it), only the rendered text changes.
   static func displayName(for tag: String) -> String {
@@ -134,7 +133,7 @@ enum TranscriptTag {
 }
 
 /// One short, named reason per `canSend`/`canIssueCommand` gate — shown under
-/// a disabled Send button and as its `.help()` text (round 1, Important 5).
+/// a disabled Send button and as its `.help()` text.
 /// No inline literals at the call site: `ChatModel.sendBlockedReason` returns
 /// one of these constants, never a string it assembles itself.
 enum SendBlockedReason {

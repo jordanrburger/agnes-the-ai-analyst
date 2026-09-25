@@ -68,7 +68,7 @@ case "descendant-holds-pipe":
   // This process exits normally, but a descendant it spawns inherits fd 1/2
   // and keeps them open — the runner's read end must never see EOF from
   // this alone. Exercises the spec's "a descendant holding the pipe" case
-  // (final review, finding 2): `.processExited` must still arrive, bounded
+  // `.processExited` must still arrive, bounded
   // by the runner's own post-exit drain timer, not by this descendant ever
   // closing anything. `fork()` is unavailable when Foundation is linked (the
   // runtime is not fork-safe past that point) — spawning `/bin/sleep`

@@ -46,7 +46,7 @@ final class ChatModelDirectoryTests: XCTestCase {
     while model.appliedRecordCount < count, Date() < deadline {
       try? await Task.sleep(nanoseconds: 1_000_000)
     }
-    // Round 1, Finding 7: without this, a test whose assertion happens to
+    // Without this, a test whose assertion happens to
     // also hold for the pre-record state passes vacuously when the record
     // never arrives at all.
     XCTAssertGreaterThanOrEqual(
@@ -100,7 +100,7 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertFalse(model.conversations[1].isResumable, "agent_id null is not resumable here")
   }
 
-  /// Final review, finding 3: a `CLI_EXIT` landing while termination has
+  /// A `CLI_EXIT` landing while termination has
   /// already begun must not spawn `agnes chat sessions` — that child could
   /// outlive `TerminationCoordinator`'s `reply(true)`.
   func testACLIExitDuringTerminationSpawnsNoListingRefresh() async {
@@ -243,7 +243,7 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertEqual(
       items[1].text, "Here is the summary", "the persisted trailer is lifted on resume too")
     XCTAssertEqual(items[1].actions, ["Show the top rows", "Chart it by month"])
-    // Re-review round 2, Minor 9: a non-standard role must carry its raw
+    // A non-standard role must carry its raw
     // payload, or "rendered as inspectable entries" (the spec's own wording)
     // is not actually true — there would be nothing to inspect.
     XCTAssertNotNil(items[3].raw, "a non-standard history role must be inspectable")
@@ -309,7 +309,7 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertEqual(items.last?.id, opID, "never deduplicated by text")
   }
 
-  // MARK: reconciliation (round 1, Critical 1)
+  // MARK: reconciliation
 
   func testACleanTurnEndMarksBothItemsPersistedSoAFollowingHistoryRefreshNeverDuplicates() async {
     await connect(emptySession)
@@ -447,7 +447,7 @@ final class ChatModelDirectoryTests: XCTestCase {
       "a snapshot of persisted messages proves nothing about execution")
   }
 
-  // MARK: command gate (round 1, Important 4)
+  // MARK: command gate
 
   func testUploadIsRefusedAfterFatal() async {
     await connect(emptySession)
@@ -607,7 +607,7 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertEqual(model.currentState.draft, draftBefore, "removing a chip does not touch the draft")
   }
 
-  // MARK: dropped-pending surfacing (round 1, Important 5 / Finding 14)
+  // MARK: dropped-pending surfacing
 
   func testATeardownAbandonsAPendingHistoryRequestWithAVisibleNote() async {
     await connect(emptySession)

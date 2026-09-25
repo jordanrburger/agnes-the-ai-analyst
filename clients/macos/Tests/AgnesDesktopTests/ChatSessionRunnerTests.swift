@@ -146,7 +146,7 @@ final class ChatSessionRunnerTests: XCTestCase {
     }
   }
 
-  /// Final review, finding 2: a descendant of the direct child can inherit
+  /// A descendant of the direct child can inherit
   /// fd 1/2 and keep them open after the direct child itself has exited —
   /// `.processExited` must still be delivered, bounded by
   /// `ChatRunnerState.postExitDrainTimeout`, rather than the stream hanging
@@ -161,7 +161,7 @@ final class ChatSessionRunnerTests: XCTestCase {
     let records = await collect(connection, upToTimeout: 10)
     let elapsed = Date().timeIntervalSince(start)
 
-    // Re-review round 2, Minor 4: pin the mechanism, not just the outcome —
+    // Pin the mechanism, not just the outcome —
     // without this, the test would pass unchanged even if the fake's
     // descendant failed to hold the pipe open at all (an immediate natural
     // EOF also produces the same three records, just in milliseconds

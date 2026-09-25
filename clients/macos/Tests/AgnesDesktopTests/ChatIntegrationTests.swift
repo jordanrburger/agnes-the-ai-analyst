@@ -9,7 +9,7 @@ import XCTest
 ///     AGNES_DESKTOP_INTEGRATION=1 swift test --package-path clients/macos \
 ///       --disable-sandbox --filter ChatIntegrationTests
 ///
-/// Fix round 1 / Important 5 (ruling): the turn is driven through
+/// The turn is driven through
 /// `ChatSessionController` — the production single consumer of
 /// `ChatConnection.records` — rather than iterating `ChatSessionRunner`'s
 /// stream directly. Every record the controller forwards is captured by
@@ -33,12 +33,12 @@ final class ChatIntegrationTests: XCTestCase {
   private static let serverStopGraceSeconds: TimeInterval = 3
   /// Matches `spawn()`'s baked-in defaults in `tests/chat_jsonl_fake_server.py`
   /// so this harness exercises the same child environment the Python
-  /// integration suite does (fix round 1 / Minor 7).
+  /// integration suite does.
   private static let hardExitSeconds = 2
   private static let stdinPollSeconds = 0.05
 
   override func tearDown() async throws {
-    // Fix round 1 / Important 2: every path out of the test method — pass,
+    // Every path out of the test method — pass,
     // fail, thrown error, or skip after the child was created — reaches
     // `tearDown`, so shutting the CLI down here (rather than only at the end
     // of the happy path) is what actually guarantees no orphan survives.
@@ -47,7 +47,7 @@ final class ChatIntegrationTests: XCTestCase {
     }
     controller = nil
 
-    // Fix round 1 / Minor 8: close stdin first and give the fake server its
+    // Close stdin first and give the fake server its
     // documented grace window to run `_serve_standalone`'s own `finally:
     // fake.stop()` on a clean EOF, before falling back to SIGTERM — a signal
     // arrives before Python unwinds into that `finally` and would otherwise
@@ -128,7 +128,7 @@ final class ChatIntegrationTests: XCTestCase {
       controller.session, "SESSION was never recorded despite a successful startup")
     XCTAssertEqual(session.state, "active")
 
-    // Fix round 1 / Important 1 + 6: no unbounded `for await` over the raw
+    // No unbounded `for await` over the raw
     // record stream. Each step below is raced against a named, enforced
     // deadline; a CLI that never emits TURN_END fails the test with a clear
     // message instead of hanging.
@@ -143,7 +143,7 @@ final class ChatIntegrationTests: XCTestCase {
       return XCTFail("no TURN_END for op t1 within \(Self.turnEndTimeout)s")
     }
 
-    // Fix round 1 / Important 9 (minor, promoted): correlate TURN_END with
+    // Correlate TURN_END with
     // the op id that was actually sent, not merely "some TURN_END arrived".
     XCTAssertEqual(turnEnd.opID, "t1")
     XCTAssertEqual(turnEnd.outcome, .finished)
@@ -178,7 +178,7 @@ final class ChatIntegrationTests: XCTestCase {
     }
     XCTAssertEqual(turnEnds.count, 1)
 
-    // Fix round 1 / Important 4: assert the deltas the CLI actually streamed
+    // Assert the deltas the CLI actually streamed
     // ("po", "ng"), not only the `TEXT_MESSAGE_END` payload the fake put on
     // the wire — a CLI that dropped every delta would still pass on that
     // alone.
@@ -277,7 +277,7 @@ final class ChatIntegrationTests: XCTestCase {
     return true
   }
 
-  /// Fix round 1 / Important 3: a real, enforced deadline via
+  /// A real, enforced deadline via
   /// `raceAsyncWithTimeout` (not a decorative `Date()` check between blocking
   /// reads), and a harness failure — the process exiting before printing a
   /// line, or the deadline expiring — is reported as `XCTFail`/a thrown
@@ -411,7 +411,7 @@ private final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
 /// detached consumer task whose exact timing this test must not assume),
 /// plus a bounded-by-caller wait for one op's `TURN_END`.
 ///
-/// Fix round 1 / Important 5: this is what lets the test drive the real CLI
+/// This is what lets the test drive the real CLI
 /// through the controller — the production single consumer of
 /// `ChatConnection.records` — instead of iterating the runner's stream
 /// itself, while still reacting to individual records (`SESSION` to send,
@@ -459,8 +459,7 @@ private final class RecordSink: @unchecked Sendable {
 
 /// Detects the fake server's one-line URL (or an early EOF) off a pipe fed by
 /// a `readabilityHandler`, without blocking the reading thread on
-/// `availableData` the way a plain polling loop would (fix round 1 /
-/// Important 3).
+/// `availableData` the way a plain polling loop would.
 private final class LineReader: @unchecked Sendable {
   enum Outcome: Sendable {
     case line(Data)

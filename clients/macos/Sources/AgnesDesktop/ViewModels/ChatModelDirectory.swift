@@ -5,7 +5,7 @@ extension ChatModel {
 
   /// Refreshed on screen entry, after every `CLI_EXIT`, and on demand.
   ///
-  /// Round 1, Finding 2 (ruling): stamped with `directoryEpoch`, not
+  /// Stamped with `directoryEpoch`, not
   /// `connectionGeneration` — `conversations` is retained, process-independent
   /// state, so a conversation switch must not discard a listing that was
   /// already in flight. A listing whose epoch moved while it was in flight is
@@ -35,7 +35,7 @@ extension ChatModel {
     for listing in listings { await listing.value }
   }
 
-  /// Runs one listing as a tracked task. Final review, finding 3: a listing
+  /// Runs one listing as a tracked task. A listing
   /// refused mid-shutdown must never spawn a child that can outlive
   /// `TerminationCoordinator`'s `reply(true)`. The caller's own cancellation
   /// (a view going away) is forwarded to the tracked task.
@@ -145,7 +145,7 @@ extension ChatModel {
       appendActivity("History refresh not sent: no active connection.", raw: nil, key: conversationKey)
       return
     }
-    // Round 1, Finding 4: shares `send()`'s connection-liveness gate — a
+    // Shares `send()`'s connection-liveness gate — a
     // history request must not be admitted mid-startup, mid-shutdown, or
     // after `FATAL`. `executionMayContinue` is deliberately not part of
     // `canIssueCommand`: "Refresh history" is one of the uncertainty
@@ -171,14 +171,14 @@ extension ChatModel {
 
   func applyHistoryResult(_ result: JSONValue, key: String) {
     guard let info = ChatRecordDecoder.decodeHistoryResult(result) else { return }
-    // Round 1, Finding 8: `decodeHistoryResult` happily decodes a `result`
+    // `decodeHistoryResult` happily decodes a `result`
     // object with no `messages` field at all into `messages: []`, which
     // would otherwise wipe every persisted row and the truncation marker.
     guard result["messages"]?.arrayValue != nil else {
       appendActivity("History result carried no messages.", raw: result, key: key)
       return
     }
-    // Round 1, Finding 3: `decodeSession` defaults a missing/null `state` to
+    // `decodeSession` defaults a missing/null `state` to
     // `"active"`, so applying `info.isArchived` unconditionally would clear a
     // legitimate read-only flag whenever the CLI sends `"state": null`. Apply
     // it only when the field is actually present — the presence check, not
@@ -194,7 +194,7 @@ extension ChatModel {
   /// stay in the transcript, flagged unconfirmed, never deduplicated by text
   /// — two identical questions are two questions.
   ///
-  /// Round 1, Finding 9: the surviving remainder keeps every item's original
+  /// The surviving remainder keeps every item's original
   /// relative order — an activity row (a tool call, a refusal, an
   /// "abandoned" notice) interleaved with a still-local user/agent item must
   /// stay interleaved with it, not hoisted in front of every local item.
@@ -225,7 +225,7 @@ extension ChatModel {
       appendActivity("Upload not sent: no active connection.", raw: nil, key: conversationKey)
       return
     }
-    // Round 1, Finding 4: without this, an upload could be admitted mid-startup
+    // Without this, an upload could be admitted mid-startup
     // (`self.controller` is assigned before `SESSION` arrives), during
     // `disconnect()`'s shutdown window, or after `FATAL` — the last of which
     // is the dangerous case, since `side_effects: possible` means a file can

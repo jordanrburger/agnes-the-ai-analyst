@@ -106,8 +106,8 @@ struct CodeBlock: View {
 }
 
 /// Formats a `TranscriptItem`'s raw payload lazily, off the main actor, the
-/// first time this view actually appears — not when the record landed
-/// (final review, finding 4). `TranscriptItem.raw` stores the payload
+/// first time this view actually appears — not when the record landed.
+/// `TranscriptItem.raw` stores the payload
 /// untouched; this is the one place `JSONValue.prettyPrinted` gets called for
 /// it, and only once per item (the result is cached in `@State`).
 struct LazyRawJSONView: View {

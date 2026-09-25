@@ -195,9 +195,9 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
 }
 
 /// A CLI double that answers nothing beyond the two chat discovery methods
-/// Task 6 needs. Every other call is unreachable from these tests.
+/// the chat model needs. Every other call is unreachable from these tests.
 ///
-/// `@unchecked Sendable`: round 1 (Finding 16) replaced the previous
+/// `@unchecked Sendable`: this replaced the previous
 /// "configured before the model ever calls in" argument — which stopped
 /// being true once a test needed to mutate `sessions` *while* a call is
 /// in flight (see `blockNextListChatSessions()`) — with the same

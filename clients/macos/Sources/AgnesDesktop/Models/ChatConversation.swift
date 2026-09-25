@@ -8,7 +8,7 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
   public var surface: String?
   public var lastMessageAt: String?
   /// `nil` when the listing row did not carry this field — never coerced to
-  /// `0`/`false`, which would read as a real, known value (Task 6 Finding 10).
+  /// `0`/`false`, which would read as a real, known value.
   public var messageCount: Int?
   public var pinned: Bool?
 
@@ -77,13 +77,13 @@ public struct TranscriptItem: Identifiable, Equatable, Sendable {
   public var tags: [String] = []
   /// The raw payload, stored as-received. Never pretty-printed here — a
   /// view that wants to show it formats lazily, off the main actor, when the
-  /// item is actually expanded (final review, finding 4).
+  /// item is actually expanded.
   public var raw: JSONValue?
   /// Bumped on every text change; the Markdown cache keys on (id, revision).
   public var revision: Int = 0
   /// `text.utf8.count`, maintained wherever an open item's `text` changes
   /// (`ChatModel.flushDeltas`) rather than recomputed by a view on every body
-  /// evaluation (round 1, Minor 6). Only meaningful while `isOpen` — a closed
+  /// evaluation. Only meaningful while `isOpen` — a closed
   /// item is never render-policy-gated on size, so a stale value there is
   /// harmless.
   public var byteCount: Int = 0
@@ -124,7 +124,7 @@ public struct ConversationState: Equatable {
   public var items: [TranscriptItem] = []
   public var draft: String = ""
   public var attachments: [ChatAttachment] = []
-  /// Ruling 11: set on an uncertain `TURN_END`, on detach with a turn running,
+  /// Set on an uncertain `TURN_END`, on detach with a turn running,
   /// and on process death with a turn in flight. Never cleared by a history
   /// refresh or by a best-effort cancel.
   public var executionMayContinue = false

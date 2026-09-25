@@ -38,7 +38,7 @@ struct ChatTranscriptView: View {
           proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
         }
       }
-      // Round 1, Important 2 (ruling): the cache also evicts by visibility,
+      // The cache also evicts by visibility,
       // not only by its entry cap — a conversation switch (or a teardown
       // that settles items into a different key) drops every cached parse
       // that does not belong to what is now on screen.
@@ -66,7 +66,7 @@ struct ChatTranscriptView: View {
   /// A non-standard history role (e.g. `tool`, `system`): rendered as a
   /// plain bubble plus the same raw-payload disclosure `.activity` rows get,
   /// so it is genuinely "inspectable" rather than a bubble with no way to
-  /// see the message it came from (re-review round 2, Minor 9).
+  /// see the message it came from.
   private func noteRow(_ item: TranscriptItem) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       bubble(item, alignment: .leading, background: AgnesTheme.surfaceMuted)
@@ -168,7 +168,7 @@ private struct CachedMarkdown: View {
 
   var body: some View {
     Group {
-      // Round 1, Minor 8: `AgentMarkdownView(blocks: [])` on first mount
+      // `AgentMarkdownView(blocks: [])` on first mount
       // rendered nothing at all — every agent bubble flashed empty for one
       // frame, even when the cache already held the parse (e.g. scrolling a
       // long, already-loaded transcript). Plain, unstyled text is present

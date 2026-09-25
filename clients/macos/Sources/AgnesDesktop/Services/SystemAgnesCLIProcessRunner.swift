@@ -6,7 +6,7 @@ import Foundation
 /// ignores an earlier signal must still be forced to exit on a bounded
 /// timer, or `AppModel.cancelForTermination()`'s `await runTask?.value` (and
 /// the whole quit, since `TerminationCoordinator` awaits that) can hang on a
-/// misbehaving CLI process indefinitely (re-review round 2, Important 1).
+/// misbehaving CLI process indefinitely.
 enum AgentRunShutdownEnvelope {
   static let sigintWait: TimeInterval = 2
   static let terminateWait: TimeInterval = 2
@@ -38,7 +38,7 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
   /// test pass identically before and after the fix. Counting the actual
   /// call is what lets a test tell "the pre-launch branch wires into
   /// escalation" apart from "the child happened to die from the first
-  /// signal anyway" (re-review round 3).
+  /// signal anyway".
   private var escalationCount = 0
 
   func escalationCountForTesting() -> Int { lock.withLock { escalationCount } }
@@ -109,7 +109,7 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
       do {
         try process.run()
         if lock.withLock({ activeProcesses[requestID]?.cancelRequested == true }) {
-          // Re-review round 3: a cancel recorded in `pendingCancellationIDs`
+          // A cancel recorded in `pendingCancellationIDs`
           // before `Process.run()` (the caller cancelled before the child
           // even launched) must escalate exactly like the other two call
           // sites (`cancel(requestID:)`, `cancelAll()`) — a bare

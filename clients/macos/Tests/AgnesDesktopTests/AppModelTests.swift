@@ -20,7 +20,7 @@ final class AppModelTests: XCTestCase {
     super.tearDown()
   }
 
-  /// Round 1, Minor 11: the navigation wiring itself had no test — a future
+  /// The navigation wiring itself had no test — a future
   /// edit could silently drop `.chat` as the first case or change the
   /// default destination without any suite catching it.
   func testChatIsTheFirstDestinationAndTheDefaultSelection() {
@@ -296,7 +296,7 @@ final class AppModelTests: XCTestCase {
     XCTAssertNotNil(model.marketplaceDetail)
   }
 
-  /// Task 9 deferred Important: the same latch pattern `ChatModel.
+  /// The same latch pattern `ChatModel.
   /// beginTerminating()` uses, applied to `AppModel` — a one-shot run
   /// requested after termination has begun must never spawn.
   func testSubmitRunIsRefusedAfterTerminationBegins() async throws {
@@ -317,7 +317,7 @@ final class AppModelTests: XCTestCase {
     XCTAssertNil(cli.capturedRunInvocation(), "a run requested after termination began must never spawn")
   }
 
-  /// Task 8 Minor 12 (paired with the latch above): cancelling a one-shot
+  /// Paired with the latch above: cancelling a one-shot
   /// run for termination must await the run task's own completion rather
   /// than firing the cancel and returning immediately.
   func testCancelForTerminationAwaitsTheRunTaskRatherThanFiringAndForgetting() async throws {
@@ -341,7 +341,7 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(model.runs.first?.state, .stopped)
   }
 
-  /// Re-review round 2, Important 1: `submitRun()`'s own `runTask` tail
+  /// `submitRun()`'s own `runTask` tail
   /// unconditionally calls `refreshAgentUsage(for:executable:)` once a run
   /// finishes — including a run that finishes *normally* (not cancelled)
   /// after termination has already begun. That call must be refused by the
