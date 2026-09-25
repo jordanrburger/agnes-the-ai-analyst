@@ -94,7 +94,17 @@
      light swatch (not a `--ds-*` token, which would go dark in dark mode and
      make a black brand mark disappear) is the standard "third-party logo
      badge" treatment — npm, the GitHub Marketplace and the Slack App
-     Directory all do the same thing. */
+     Directory all do the same thing.
+
+     The SVGs themselves (static/icons/mcp/*.svg) are Simple Icons' CC0
+     marks with each brand's own hex baked into `fill` (not `currentColor` —
+     an <img>-loaded SVG can't pick that up anyway), so they render in their
+     real brand color rather than flat black. A brand with no file here
+     falls back to the initials monogram below, either because Simple Icons
+     doesn't carry it or — Heroku, Slack, Tableau, Power BI, AWS — because
+     the rightsholder had it removed from Simple Icons' current release;
+     that's a legal call, not a gap to "fix" by pulling the mark from
+     somewhere else. */
   .mcp-icon-slot.mcp-icon-swatch { background: white; border: 1px solid var(--ds-border); }
   .mcp-icon-slot--row.mcp-icon-swatch img { width: 16px; height: 16px; }
   .mcp-icon-slot--card.mcp-icon-swatch img,
@@ -104,6 +114,18 @@
     font-weight: 700; font-size: 11px; letter-spacing: 0.02em;
   }
   .mcp-icon-slot--card.mcp-mono, .mcp-icon-slot--lg.mcp-mono { font-size: 13px; }
+  /* A varied, deterministic tint (assigned in JS via monoHueClass) for entries
+     with no vendor mark file yet, instead of every one of them reading as the
+     same flat gray "missing" placeholder. Reuses the categorical --ds-kind-*
+     tokens rather than introducing new colors (design-system contract: no raw
+     hex outside design-tokens.css). */
+  .mcp-icon-slot.mcp-mono--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data); }
+  .mcp-icon-slot.mcp-mono--plugin  { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin); }
+  .mcp-icon-slot.mcp-mono--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory); }
+  .mcp-icon-slot.mcp-mono--library { background: var(--ds-kind-library-soft); color: var(--ds-kind-library); }
+  .mcp-icon-slot.mcp-mono--recipe  { background: var(--ds-kind-recipe-soft);  color: var(--ds-kind-recipe); }
+  .mcp-icon-slot.mcp-mono--skill   { background: var(--ds-kind-skill-soft);   color: var(--ds-kind-skill); }
+  .mcp-icon-slot.mcp-mono--agent   { background: var(--ds-kind-agent-soft);   color: var(--ds-kind-agent); }
 
   /* ── Connected sources table ─────────────────────────────────────── */
   .mcp-source-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -349,6 +371,28 @@
           </div>
         </div>
       </div>
+      {# 74 entries came back in the catalog data file's own (arbitrary,
+         historical) order — no relevance signal exists to rank them by, so
+         "meaningful order" means a sort control, same as /library's grid-view
+         sort <select> (FilterToolbar's built-in `sort`, not a bespoke one). #}
+      <div class="fbar-select" id="mcp-sortwrap">
+        <select id="mcp-sort" aria-label="Sort the MCP catalog" class="ds-dropdown-native">
+          <option value="name_asc">Name A–Z</option>
+          <option value="name_desc">Name Z–A</option>
+          <option value="category_asc">Category A–Z</option>
+          <option value="category_desc">Category Z–A</option>
+        </select>
+        {{ ds.dropdown(
+          id='mcp-sort-dd', target='mcp-sort',
+          aria_label='Sort the MCP catalog', selected='name_asc',
+          options=[
+            {'value': 'name_asc', 'label': 'Name A–Z'},
+            {'value': 'name_desc', 'label': 'Name Z–A'},
+            {'value': 'category_asc', 'label': 'Category A–Z'},
+            {'value': 'category_desc', 'label': 'Category Z–A'},
+          ],
+        ) }}
+      </div>
       <a class="cc-btn cc-btn--primary mcp-add-btn" href="/admin/mcp-sources/new">+ Add custom MCP</a>
     </div>
     <div class="fbar-chips" id="mcp-chips" hidden></div>
@@ -483,6 +527,19 @@ function initials(name) {
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
   return (words[0][0] + words[1][0]).toUpperCase();
 }
+// Not every catalog entry has a real vendor mark yet (a brand with no SVG in
+// static/icons/mcp/, or one deliberately left out — see the catalog-icons
+// changelog note). Those fall back to an initials monogram, and a flat gray
+// monogram on ~20 cards out of 74 read as "broken" next to the real logos
+// (UX review). Reusing the existing --ds-kind-* categorical tokens (already
+// dark-mode-safe, no new raw hex) gives each one a stable, distinct tint
+// instead — same idea as a Slack/Google Calendar colored-initial avatar.
+const MONO_HUES = ["data", "plugin", "memory", "library", "recipe", "skill", "agent"];
+function monoHueClass(seed) {
+  let h = 0;
+  for (const ch of String(seed)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `mcp-mono--${MONO_HUES[h % MONO_HUES.length]}`;
+}
 function hydrateIconSlots(root) {
   (root || document).querySelectorAll(".mcp-icon-slot[data-hydrate]").forEach(slot => {
     slot.removeAttribute("data-hydrate");
@@ -494,13 +551,13 @@ function hydrateIconSlots(root) {
       img.src = `/static/icons/mcp/${encodeURIComponent(slug)}.svg`;
       img.onerror = () => {
         slot.classList.remove("mcp-icon-swatch");
-        slot.classList.add("mcp-mono");
+        slot.classList.add("mcp-mono", monoHueClass(slug || name));
         slot.textContent = initials(name);
       };
       slot.classList.add("mcp-icon-swatch");
       slot.appendChild(img);
     } else {
-      slot.classList.add("mcp-mono");
+      slot.classList.add("mcp-mono", monoHueClass(name));
       slot.textContent = initials(name);
     }
   });
@@ -756,14 +813,19 @@ function buildCategoryMenu() {
 
 function renderCatalogGrid() {
   const grid = document.getElementById("mcp-catalog-grid");
+  // "Connect" is deliberately the neutral `.cc-btn`, not `.cc-btn--primary` —
+  // with ~70 cards on screen, a primary-filled button on every one of them
+  // competed with "+ Add custom MCP" (the toolbar's real primary) and gave
+  // the grid no single focal action at all (UX review). "Connected" stays a
+  // muted success state, not a CTA, so it's unaffected.
   grid.innerHTML = allCatalog.map(e => {
     const action = e.connected
       ? `<a class="cc-btn cc-btn--instack" href="/admin/mcp-sources/${encodeURIComponent(e.connected_source_id)}">
            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> Connected
          </a>`
-      : `<button type="button" class="cc-btn cc-btn--primary" data-connect-slug="${esc(e.slug)}">Connect</button>`;
+      : `<button type="button" class="cc-btn" data-connect-slug="${esc(e.slug)}">Connect</button>`;
     return `
-      <article class="cc-card" data-search="${esc((e.name + " " + e.description).toLowerCase())}" data-category="${esc(e.category)}">
+      <article class="cc-card" data-search="${esc((e.name + " " + e.description).toLowerCase())}" data-category="${esc(e.category)}" data-name="${esc(e.name)}">
         <div class="cc-head">
           ${iconSlotHtml("mcp-icon-slot--card", e.slug, e.name)}
           <div class="cc-titlewrap">
@@ -800,6 +862,14 @@ async function loadCatalog() {
     if (!r.ok) throw new Error("HTTP " + r.status);
     const data = await r.json();
     allCatalog = Array.isArray(data.entries) ? data.entries : [];
+    // The catalog data file's entries have no server-side order worth
+    // keeping (see the sort control above), and FilterToolbar only re-sorts
+    // in response to the control changing — it deliberately trusts the
+    // server to have rendered rows in whatever order the sort <select>'s
+    // default option already claims (true on /library, false here). Without
+    // this, the page loaded showing "Name A–Z" selected over cards that
+    // were not actually in that order until touched (UX review).
+    allCatalog.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     document.getElementById("mcp-catalog-search").placeholder = allCatalog.length
       ? `Search ${allCatalog.length} MCP servers…`
       : "Search the catalog…";
@@ -816,11 +886,22 @@ async function loadCatalog() {
         search: { el: "#mcp-catalog-search", attr: "data-search" },
         facets: [{ key: "category", attr: "data-category", label: "Category" }],
         filterBtn: "#mcp-filter-btn", menu: "#mcp-filter-menu", chips: "#mcp-chips",
+        // The catalog data file's entries have no inherent order worth
+        // keeping (no popularity/recency signal exists to rank them by), so
+        // this is the ONLY order control for the page — unlike /library's
+        // sort, which yields to sortable column headers in table view.
+        sort: { el: "#mcp-sort", keys: { name: "data-name", category: "data-category" } },
         count: { el: "#mcp-result-line", noun: "server" },
         noResults: "#mcp-catalog-empty",
       });
     } else {
       catalogToolbar.refresh();
+      // refresh() re-applies search/filter but never sort — renderCatalogGrid()
+      // just rebuilt every card from scratch (fresh nodes, back in the
+      // pre-sorted-by-name default order), which would silently discard
+      // whatever order the admin actually had selected. Re-asserting the
+      // select's OWN current value re-sorts the new cards to match it.
+      catalogToolbar.setSort(document.getElementById("mcp-sort").value);
     }
   } catch (e) {
     loading.textContent = "Failed to load catalog: " + e.message;
