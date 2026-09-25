@@ -2754,3 +2754,97 @@ class TestAclMapSiteGroup:
             )
         assert result.exit_code == 1
         assert "connection_not_found" in result.output
+
+    @staticmethod
+    def _invoke_rejected(stored_map, group_ids, *args):
+        """Run ``acl map-site-group conn1 ...`` against a stored map while the PATCH answers
+        ``400 invalid_group_id`` for ``group_ids`` (the shape ``set_acl_site_group_map`` returns)."""
+        detail = {"error": "invalid_group_id", "group_ids": group_ids}
+        with (
+            patch(
+                "cli.commands.admin_sharepoint.api_get",
+                return_value=_resp(200, {"config": {"acl_site_group_map": stored_map}}),
+            ),
+            patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(400, {"detail": detail})),
+        ):
+            return runner.invoke(app, ["admin", "sharepoint", "acl", "map-site-group", "conn1", *args])
+
+    def test_a_stale_entry_is_named_with_the_command_that_drops_it(self):
+        """The endpoint re-validates the WHOLE map, so an entry mapped to an Agnes group that has since
+        been deleted fails every later call. The bare error code never said which entry."""
+        result = self._invoke_rejected(
+            {"Owners": ["gone-1"]}, ["gone-1"], "--site-group", "Members", "--group", "grp-y"
+        )
+
+        assert result.exit_code == 1
+        assert "Error (400): invalid_group_id" in result.output
+        assert "Owners" in result.output and "gone-1" in result.output
+        assert "map-site-group conn1 --site-group Owners --unmap" in result.output
+        assert "grp-y" not in result.output, "the group the caller passed is fine and must not be blamed"
+
+    def test_a_mistyped_group_is_blamed_on_the_flag_not_on_a_stored_mapping(self):
+        result = self._invoke_rejected({}, ["typo"], "--site-group", "Members", "--group", "typo")
+
+        assert result.exit_code == 1
+        assert "--group" in result.output and "typo" in result.output
+        assert "agnes admin group list" in result.output
+        assert "--unmap" not in result.output, "nothing stored is stale here, so do not advise dropping a mapping"
+
+    def test_a_stale_entry_is_named_while_unmapping_a_different_site_group(self):
+        """Unmapping one site group still sends the rest of the map, stale entry included."""
+        result = self._invoke_rejected(
+            {"Owners": ["gone-1"], "Members": ["grp-m"]}, ["gone-1"], "--site-group", "Members", "--unmap"
+        )
+
+        assert result.exit_code == 1
+        assert "--site-group Owners --unmap" in result.output
+        assert "grp-m" not in result.output
+
+    def test_a_site_group_name_with_spaces_is_quoted_in_the_suggested_command(self):
+        result = self._invoke_rejected(
+            {"Team Site Members": ["gone-1"]}, ["gone-1"], "--site-group", "Owners", "--group", "grp-o"
+        )
+
+        assert "--site-group 'Team Site Members' --unmap" in result.output
+
+    def test_an_id_the_map_does_not_hold_is_still_reported(self):
+        """Another admin changed the map between this command's read and its PATCH."""
+        result = self._invoke_rejected({}, ["elsewhere"], "--site-group", "Members", "--group", "grp-a")
+
+        assert result.exit_code == 1
+        assert "elsewhere" in result.output
+
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            ({"detail": "boom"}, "Error (400): boom\n"),
+            ({"detail": {"error": "invalid_group_id"}}, "Error (400): invalid_group_id\n"),
+            ({"detail": {"error": "something_else", "group_ids": ["x"]}}, "Error (400): something_else\n"),
+        ],
+        ids=["plain-detail", "no-group-ids", "another-error"],
+    )
+    def test_any_other_rejection_prints_the_error_alone(self, body, expected):
+        with (
+            patch(
+                "cli.commands.admin_sharepoint.api_get",
+                return_value=_resp(200, {"config": {"acl_site_group_map": {"Owners": ["x"]}}}),
+            ),
+            patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(400, body)),
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "sharepoint",
+                    "acl",
+                    "map-site-group",
+                    "conn1",
+                    "--site-group",
+                    "Members",
+                    "--group",
+                    "grp-a",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert result.output == expected
