@@ -96,23 +96,22 @@ are adding one). Otherwise the Jinja recipe above applies unchanged.
 - What must survive the move is the page's behaviour, not its pixels: every
   record and field, action, permission, URL and keyboard path of the legacy
   page. The look is meant to change where pages of one kind converge.
-- Compose the page from the archetype in `web/src/patterns/` that fits it
-  (`IndexPage`, `DetailPage`, `FormPage` — ADR-FE-6 in
-  `docs/superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`
-  §7.3). Where the archetype lays something out differently from the legacy
-  page, the archetype wins. Do not hand-roll a one-off layout for a page an
-  archetype covers; if it does not fit, extend the archetype.
-- Until the archetype for a page exists, copy the legacy page's text, ids and
-  class names verbatim and reuse its extracted stylesheet
-  (`app/web/static/css/<page>.css`, listed in the route entry's
-  `stylesheets`). This is how the knowledge-digests pilot is built, because
-  `IndexPage` is extracted from it. `tests/test_design_system_contract.py`
-  applies to that CSS.
+- The direction is that pages of one kind (index, detail, form) converge on one
+  shared layout instead of each keeping its own. Nothing to import yet: there is
+  no `web/src/patterns/` module and no archetype contract in the spec — the
+  first pages are what such patterns get extracted FROM. Until one exists and is
+  written down, do not invent a one-off layout either.
+- So the rule today is the one in `docs/frontend-spa.md` step 4: copy the legacy
+  page's text, ids, class names and DOM order verbatim and reuse its extracted
+  stylesheet (`app/web/static/css/<page>.css`, listed in the route entry's
+  `stylesheets`). This is how the knowledge-digests pilot is built.
+  `tests/test_design_system_contract.py` applies to that CSS.
 - Data goes through `web/src/api/client.ts` (typed by `schema.d.ts`). A route
   without a `response_model` types as `unknown`: add the model server-side
   first, never cast around it.
-- Every flipped page keeps its Jinja twin at `/_legacy<path>`. The parity gates
-  that diff the two are a separate change; until they land, every entry stays
-  `spa: false`.
+- Every flipped page keeps its Jinja twin at `/_legacy<path>`, and
+  `web/gates/parity.spec.ts` + `web/gates/a11y.spec.ts` diff the two. Both skip
+  while no entry is `spa: true`, so the flip is what turns them on — land it
+  only with `frontend-gates` green.
 - Anchors: `app/web/spa.py`, `web/spa-routes.json`,
   `web/src/routes/__root.tsx`, `docs/frontend-spa.md`.

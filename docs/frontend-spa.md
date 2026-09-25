@@ -12,9 +12,11 @@ Agnes serves two kinds of HTML page from the same FastAPI process:
 
 The rule that makes gradual migration safe: **a flipped page keeps its Jinja
 twin at `/_legacy<path>`**, permanently, so the two renders can be compared
-side by side. The parity and accessibility gates that diff them automatically
-are a separate change and are not in the repo yet; until they are, every route
-entry stays `spa: false` and React ships unflipped.
+side by side. The gates that diff them are already in the repo —
+`web/gates/parity.spec.ts` (pixels) and `web/gates/a11y.spec.ts` (axe
+violations) walk every `spa: true` entry against its `/_legacy` twin — and both
+skip while no entry is flipped. So the flip is what turns them on; today every
+entry is still `spa: false` and React ships unflipped.
 
 ## Layout
 
@@ -46,21 +48,30 @@ entry stays `spa: false` and React ships unflipped.
 5. **Add the `/_legacy` mirror** to `app/web/router.py` (stack
    `@router.get("/_legacy<path>")` above the existing decorator) and declare
    `GET /_legacy<path>` in `src/audit_posture.py`.
-6. **Flip** `"spa": true` — only once the parity gates exist and are green.
-   Re-point the server-rendered assertions in the page test to
-   `/_legacy<path>` and add a shell test in the same change.
+6. **Flip** `"spa": true` — the flip is what makes the parity and a11y gates
+   run on this page, so land it only with the `frontend-gates` workflow green
+   on the flipped entry. Re-point the server-rendered assertions in the page
+   test to `/_legacy<path>` and add a shell test in the same change.
 
 ## Dev loop
 
 ```bash
 pnpm --dir web install          # once
 pnpm --dir web dev              # Vite on :5173
-AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload
+LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload
 pnpm --dir web check            # lint + format + typecheck + test + build — what CI runs
 ```
 
-With `AGNES_SPA_DEV_SERVER` set the shell loads the bundle from Vite (HMR)
-instead of the manifest. Unset, it serves the last `pnpm build`.
+`LOCAL_DEV_MODE=1` is not optional: `dev_server_from_env` (`app/web/spa.py`)
+reads `AGNES_SPA_DEV_SERVER` only in dev mode, because a deployed instance has
+no Vite server to point at and the variable is an origin an operator could be
+talked into setting. With both set the shell loads the bundle from Vite (HMR);
+with the dev server unset it serves the last `pnpm build`.
+
+Only a `spa: true` entry gets a shell handler — a `spa: false` path is still the
+Jinja page, and every entry in the repo is `spa: false` today. To see a React
+page at its own URL locally, flip its entry in your working copy and restart
+uvicorn; `web/spa-routes.json` is read once at import.
 
 ## Gotchas
 

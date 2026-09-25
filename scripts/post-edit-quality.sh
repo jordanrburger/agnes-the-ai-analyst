@@ -32,7 +32,13 @@ case "$FILE_PATH" in
     *.py) KIND=py ;;
     */app/web/templates/*.html|app/web/templates/*.html) KIND=ui ;;
     */app/web/static/css/*.css|app/web/static/css/*.css) KIND=ui ;;
-    */web/src/*.ts|*/web/src/*.tsx|*/web/gates/*.ts|*/web/*.ts) KIND=ts ;;
+    # Each pattern needs its repository-relative twin: the hook is also invoked
+    # with a path like `web/src/main.tsx`, which no `*/web/...` pattern matches
+    # (the leading `*` requires at least a `/`). The template/CSS lines above
+    # already pair them; these did not, so relative TypeScript edits silently
+    # skipped eslint and prettier.
+    */web/src/*.ts|web/src/*.ts|*/web/src/*.tsx|web/src/*.tsx) KIND=ts ;;
+    */web/gates/*.ts|web/gates/*.ts|*/web/*.ts|web/*.ts) KIND=ts ;;
     *) exit 0 ;;
 esac
 [ -f "$FILE_PATH" ] || exit 0
