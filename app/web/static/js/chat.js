@@ -10809,6 +10809,10 @@ const ChatAttachments = (() => {
       // where the sanitized name (not the OS's) is bound to the upload.
       fd.append("file", item.file, item.uploadName);
       fd.append("kind", item.kind);
+      // A brand-new chat has no id yet — omitted, never sent as "null" — so
+      // the server's mid-conversation delivery warning (TEAG-213) can never
+      // fire for a conversation that hasn't started.
+      if (currentChatId) fd.append("chat_id", currentChatId);
       const res = await fetch("/api/chat/uploads", {
         method: "POST",
         body: fd,
@@ -11632,6 +11636,10 @@ if (_recoveredDraftAttachments.length) {
           const tname = (dataTableNameIn && dataTableNameIn.value.trim()) || "";
           if (tname) fd.append("table_name", tname);
         }
+        // A brand-new chat has no id yet — omitted, never sent as "null" — so
+        // the server's mid-conversation delivery warning (TEAG-213) can never
+        // fire for a conversation that hasn't started.
+        if (currentChatId) fd.append("chat_id", currentChatId);
 
         const res = await fetch("/api/chat/uploads", {
           method: "POST", body: fd, credentials: "same-origin",
@@ -11951,6 +11959,10 @@ if (_recoveredDraftAttachments.length) {
         // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _mediaFile, uploadName);
         fd.append("kind", kind);
+        // A brand-new chat has no id yet — omitted, never sent as "null" — so
+        // the server's mid-conversation delivery warning (TEAG-213) can never
+        // fire for a conversation that hasn't started.
+        if (currentChatId) fd.append("chat_id", currentChatId);
 
         const res = await fetch("/api/chat/uploads", {
           method: "POST", body: fd, credentials: "same-origin",
