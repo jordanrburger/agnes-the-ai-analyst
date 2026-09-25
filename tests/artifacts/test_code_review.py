@@ -197,6 +197,70 @@ def test_model_unknown_holds_for_an_admin_never_approves(env, monkeypatch):
     assert cr.viewer_hold(pub, 1, repo=svc.repo)["error"] == "code_review_needs_admin"
 
 
+# -- the model's reasoning ----------------------------------------------------------
+
+
+def test_the_schema_asks_for_an_assessment_but_does_not_require_it():
+    # Asked for (so the model supplies it), never required: it explains a
+    # verdict, it never decides one, so its absence must not fail a check.
+    assert "assessment" in cr.REVIEW_SCHEMA["properties"]
+    assert "assessment" not in cr.REVIEW_SCHEMA["required"]
+    assert "assessment" in cr.SYSTEM_PROMPT
+
+
+def test_an_approval_shows_the_models_reasoning(env, monkeypatch):
+    svc, _jobs, _notes = env
+    why = "The rows are written into a table with textContent and nothing sends them anywhere."
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "assessment": why, "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
+    assert svc.repo.get_version(pub["id"], 1)["code_review_note"] == why
+    assert cr.status(pub, 1, repo=svc.repo)["note"] == why
+
+
+def test_a_rejection_shows_the_models_reasoning_instead_of_the_fixed_phrase(env, monkeypatch):
+    svc, _jobs, _notes = env
+    why = "The rows are joined into a URL and assigned to location.href."
+    _model(monkeypatch, _FakeModel({"verdict": "reject", "assessment": why, "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "flagged"
+    assert svc.repo.get_version(pub["id"], 1)["code_review_note"] == why
+
+
+@pytest.mark.parametrize(
+    ("verdict", "state", "fallback"),
+    [
+        ("approve", "approved", None),
+        ("reject", "flagged", "the model found a way for reader data to leave the page"),
+        ("unknown", "needs_admin", "the model could not decide; an admin reviews this version"),
+    ],
+)
+def test_without_an_assessment_the_note_is_what_it_was_before(env, monkeypatch, verdict, state, fallback):
+    svc, _jobs, _notes = env
+    _model(monkeypatch, _FakeModel({"verdict": verdict, "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == state
+    assert svc.repo.get_version(pub["id"], 1)["code_review_note"] == fallback
+
+
+@pytest.mark.parametrize("bad", [None, 42, ["a"], {"x": 1}])
+def test_a_malformed_assessment_is_ignored_not_a_failed_check(env, monkeypatch, bad):
+    svc, _jobs, _notes = env
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "assessment": bad, "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
+    assert svc.repo.get_version(pub["id"], 1)["code_review_note"] is None
+
+
+def test_a_long_assessment_is_clipped(env, monkeypatch):
+    svc, _jobs, _notes = env
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "assessment": "x" * 5000, "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    note = svc.repo.get_version(pub["id"], 1)["code_review_note"]
+    assert len(note) <= cr._MAX_FIELD and note.endswith("…")
+
+
 @pytest.mark.parametrize("answer", [None, "approve", {"verdict": "yes", "findings": []}, {"verdict": "approve"}])
 def test_garbage_from_the_model_is_an_error_not_an_approval(env, monkeypatch, answer):
     svc, _jobs, _notes = env
