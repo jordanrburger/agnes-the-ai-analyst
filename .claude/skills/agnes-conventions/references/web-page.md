@@ -93,10 +93,21 @@ are adding one). Otherwise the Jinja recipe above applies unchanged.
 
 - The shell (`app/web/spa.py`) owns auth, flags, chrome, CSRF and the bootstrap
   JSON. The React route owns everything inside `#agnes-spa`.
-- Copy the legacy page's text, ids and class names verbatim; reuse its
-  extracted stylesheet (`app/web/static/css/<page>.css`, listed in the route
-  entry's `stylesheets`). Do not invent new visual treatment —
-  `tests/test_design_system_contract.py` still applies to that CSS.
+- What must survive the move is the page's behaviour, not its pixels: every
+  record and field, action, permission, URL and keyboard path of the legacy
+  page. The look is meant to change where pages of one kind converge.
+- Compose the page from the archetype in `web/src/patterns/` that fits it
+  (`IndexPage`, `DetailPage`, `FormPage` — ADR-FE-6 in
+  `docs/superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`
+  §7.3). Where the archetype lays something out differently from the legacy
+  page, the archetype wins. Do not hand-roll a one-off layout for a page an
+  archetype covers; if it does not fit, extend the archetype.
+- Until the archetype for a page exists, copy the legacy page's text, ids and
+  class names verbatim and reuse its extracted stylesheet
+  (`app/web/static/css/<page>.css`, listed in the route entry's
+  `stylesheets`). This is how the knowledge-digests pilot is built, because
+  `IndexPage` is extracted from it. `tests/test_design_system_contract.py`
+  applies to that CSS.
 - Data goes through `web/src/api/client.ts` (typed by `schema.d.ts`). A route
   without a `response_model` types as `unknown`: add the model server-side
   first, never cast around it.
