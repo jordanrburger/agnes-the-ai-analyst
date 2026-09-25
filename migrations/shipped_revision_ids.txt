@@ -215,5 +215,8 @@
 0161_artifact_comments_unified
 0162_artifact_code_review
 0163_artifact_code_review_reruns
+0164_chat_upload_visibility
 0164_sched_response_format
+0165_merge_chatuploads_schedresp
 0165_graph_vocabulary_rename
+0166_merge_upload_graphrename

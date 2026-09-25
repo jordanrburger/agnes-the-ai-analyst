@@ -3106,6 +3106,16 @@ class TestAgentSessionAnswerRoutesSmoke:
 
 
 KNOWN_UNTESTED = {
+    # Chat-upload cross-chat attach (TEAG-212): GET needs a real caller with
+    # uploads to be meaningful (not parameter-free for this sweep in spirit —
+    # an empty list is a valid but uninteresting 200); POST needs a path
+    # param (upload_id). Both behaviorally covered in
+    # tests/test_chat_uploads_attach_endpoint.py (own-uploads listing, RBAC:
+    # cannot attach another user's upload or attach into another user's
+    # chat, unknown upload/chat 404s) and the repository semantics in
+    # tests/db_pg/test_chat_uploads_pg.py.
+    "GET /api/chat/uploads",
+    "POST /api/chat/uploads/{upload_id}/attach",
     # Admin agent governance (TCRD-282): both admin-gated, both need an agent
     # id, both behaviorally covered in tests/test_admin_agents_page.py (admin
     # gate, default-agent refusal, PAT revocation, grant cleanup, audit row).

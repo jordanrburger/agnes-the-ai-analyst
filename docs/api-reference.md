@@ -4211,7 +4211,11 @@ field ever being non-empty.
 - /api/chat/suggestions
 - /api/chat/status/ticket — `POST`, mints the one-shot ticket for the per-user
   session status WebSocket (`WS /api/chat/status/stream`, see `docs/architecture.md`)
-- /api/chat/uploads
+- /api/chat/uploads — `POST` records the owning chat (`chat_id`, required)
+  so delivery is scoped to it (TEAG-212); `GET` lists the caller's own
+  uploads across every one of their own chats
+- /api/chat/uploads/{upload_id}/attach — `POST`, widens an existing upload's
+  visibility into another of the caller's own chats (no file copy)
 - /api/chat/{session_id}/fork
 - /api/chat/{session_id}/invite
 - /api/chat/{session_id}/join-ticket
