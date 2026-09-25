@@ -169,6 +169,11 @@ def backfill(engine: Engine, *, dry_run: bool = False) -> int:
         )
     refs = {**refs, **unreferenced}
 
+    # Not `chat_uploads_repo()`: that factory resolves the APP's configured
+    # backend from its own environment, but this script is handed its OWN
+    # `engine` (by `main()`, or a test's), which the caller may deliberately
+    # point elsewhere. Constructing the PG repo directly against the engine
+    # actually supplied is correct here, not a factory bypass to fix.
     repo = ChatUploadsPgRepository(engine)
     written = 0
     for (owner_email, filename), chat_ids in sorted(refs.items()):
