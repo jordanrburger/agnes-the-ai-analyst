@@ -319,7 +319,8 @@ def _auth_failure_line(steps: list[dict]) -> Optional[str]:
     An expired PAT fails every authenticated step at once; listing them one
     by one ("workspace error · marketplace error · data pull error · …")
     overflows the line and never names the fix. Failures the credential
-    does not explain lead the line instead of hiding behind the advice."""
+    does not explain follow the remedy, collapsed to a count when naming
+    them would push the remedy — the one thing to act on — off the line."""
     expired = any(_token_expired(s) for s in steps)
     if not expired and not any(_is_auth_failure(s) for s in steps):
         return None
@@ -336,7 +337,14 @@ def _auth_failure_line(steps: list[dict]) -> Optional[str]:
                 independent.append(phrase)
     head = "token expired" if expired else "sign-in rejected"
     tail = f", {failing} step{'s' if failing != 1 else ''} failing" if failing else ""
-    return "Agnes: " + " · ".join([*independent, f"{head}{tail} — run agnes auth login"])
+    line = f"Agnes: {head}{tail} — run agnes auth login"
+    if not independent:
+        return line
+    named = " · ".join([line, *independent])
+    if len(named) <= _MAX_SUMMARY_LEN:
+        return named
+    n = len(independent)
+    return f"{line} · +{n} other error{'s' if n != 1 else ''}"
 
 
 def _truncate(line: str, max_len: int) -> str:
@@ -395,9 +403,12 @@ def _update_summary_line_safe(workspace: Path, session_id: str) -> Optional[str]
 # The status bar is easy to miss, so a synchronous SessionStart hook
 # (`agnes statusline --session-start`, installed by cli/lib/hooks.py next to
 # the detached `agnes update`) hands the problems to Claude as
-# `additionalContext` and asks it to tell the user. It reads the report of the
-# PREVIOUS run — the one starting alongside it is still in flight — which is
-# fine for what it is for: a failure that persists across sessions.
+# `additionalContext` and asks it to tell the user. It reads the most recent
+# FINISHED report: usually the previous session's, since the update starting
+# alongside it is still in flight, occasionally this session's own when that
+# update wins the race. Either is right for what it is for — a failure that
+# persists — and the token's expiry is re-read live, since the report can be
+# days old.
 #
 # News never goes here, only problems: context in every session is paid for
 # in every session. And a token renewed since that report (`agnes auth login`
@@ -481,7 +492,19 @@ def _session_start_context(workspace: Path) -> Optional[str]:
         if phrase and _is_problem(step, phrase):
             problems.append(step)
     if problems and _token_renewed_since(entry.get("ts")):
-        problems = [s for s in problems if s.get("stage") != "token" and not _is_auth_failure(s)]
+        report_had_auth_trouble = any(_token_expired(s) or _is_auth_failure(s) for s in problems)
+        # A bad credential fails every step that uses it, and most of them
+        # record only an exit code (`check exit=1`, `exit_code=1`). Once the
+        # user has signed in again, those are explained, not outstanding.
+        problems = [
+            s
+            for s in problems
+            if s.get("stage") != "token"
+            and not _is_auth_failure(s)
+            and not (report_had_auth_trouble and s.get("stage") in _CREDENTIAL_STAGES)
+        ]
+    else:
+        problems = _with_live_token_state(problems)
     if not problems:
         return None
 
@@ -517,6 +540,28 @@ def _session_start_context(workspace: Path) -> Optional[str]:
     else:
         lines.append(f"Renew: the user runs {login} before it expires.")
     return "\n".join(lines)
+
+
+def _with_live_token_state(problems: list[dict]) -> list[dict]:
+    """Re-read the stored token's expiry now: the report can be days old.
+
+    A report that said "renew-soon, 1 day left" on Monday is wrong about a
+    session opened on Wednesday — the token is dead and nothing syncs.
+    The stored token decides; without one the report stands."""
+    try:
+        from cli.config import get_token
+        from cli.token_status import days_remaining, format_status_line
+
+        token = get_token()
+        if not token:
+            return problems
+        left = days_remaining(token)
+    except Exception:
+        return problems
+    if left is None or left > 0:
+        return problems
+    live = {"stage": "token", "status": "expired", "detail": format_status_line(token)}
+    return [live, *(s for s in problems if s.get("stage") != "token")]
 
 
 def _update_report_workspace() -> Path:

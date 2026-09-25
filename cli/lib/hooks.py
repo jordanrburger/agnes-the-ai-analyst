@@ -224,8 +224,9 @@ def install_claude_hooks(workspace: Path) -> None:
     #
     # The second entry is synchronous on purpose — its stdout IS the product:
     # Claude Code reads the hook JSON and adds `additionalContext` to the
-    # session. It reports problems from the previous update run (the one
-    # above is still in flight) and prints nothing when there are none.
+    # session. It reports problems from the most recent finished update run
+    # (usually the previous session's — the one above is normally still in
+    # flight) and prints nothing when there are none.
     # stdin is left attached: it carries the SessionStart payload.
     _replace_or_add(
         "SessionStart",

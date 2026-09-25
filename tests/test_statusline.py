@@ -514,13 +514,17 @@ def test_session_start_drops_auth_findings_after_relogin(tmp_path, monkeypatch):
     # in again would be wrong. A failure unrelated to auth still gets through.
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
     monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
-    _write_update_log(tmp_path, _entry(steps=_EXPIRED_RUN))
+    _write_update_log(
+        tmp_path,
+        _entry(steps=[*_EXPIRED_RUN, {"stage": "config", "status": "error", "detail": "cannot access config dir"}]),
+    )
     ctx = json.loads(_session_start(monkeypatch, token=_jwt(90), written="after"))["hookSpecificOutput"][
         "additionalContext"
     ]
     assert "- token:" not in ctx
     assert "- workspace:" not in ctx  # its detail was a 401
-    assert "- marketplace:" in ctx
+    assert "- marketplace:" not in ctx  # exit-code failure of a credential step
+    assert "- config:" in ctx
     assert "agnes auth login" not in ctx
     assert "agnes update" in ctx
 
@@ -676,9 +680,27 @@ def test_statusline_auth_line_keeps_failures_login_cannot_fix(tmp_path, monkeypa
         ),
     )
     line = _render()
-    assert line.startswith("Agnes: CLI update failed · token expired, 1 step failing")
-    assert "agnes auth login" in line
+    assert line == "Agnes: token expired, 1 step failing — run agnes auth login · CLI update failed"
     assert len(line) <= 80
+
+
+def test_statusline_auth_remedy_survives_many_independent_failures(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(
+            steps=[
+                {"stage": "cli", "status": "error", "detail": "install failed; rolled back to current"},
+                {"stage": "config", "status": "error", "detail": "cannot access config dir"},
+                {"stage": "env", "status": "error", "detail": "OSError"},
+                {"stage": "token", "status": "expired", "detail": "expired 2 days ago (2026-07-05)"},
+                {"stage": "pull", "status": "error", "detail": "exit_code=1"},
+            ]
+        ),
+    )
+    line = _render()
+    assert line == "Agnes: token expired, 1 step failing — run agnes auth login · +3 other errors"
+    assert not line.endswith("…")
 
 
 def test_statusline_command_never_probes_the_server(monkeypatch):
@@ -798,3 +820,51 @@ def test_statusline_private_marker_takes_precedence_over_changelog_hint(tmp_path
     assert result.exit_code == 0
     assert "agnes-private" in result.output
     assert "agnes changelog" not in result.output
+
+
+def test_session_start_relogin_also_clears_exit_code_only_credential_failures(tmp_path, monkeypatch):
+    # An expired token fails marketplace/pull with bare exit codes, not 401s.
+    # After a fresh sign-in they are explained; a failure the credential
+    # cannot explain (the CLI install) still gets through.
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    _write_update_log(
+        tmp_path,
+        _entry(steps=[*_EXPIRED_RUN, {"stage": "cli", "status": "error", "detail": "install failed; rolled back"}]),
+    )
+    ctx = json.loads(_session_start(monkeypatch, token=_jwt(90), written="after"))["hookSpecificOutput"][
+        "additionalContext"
+    ]
+    for stage in ("token", "workspace", "marketplace", "pull", "push"):
+        assert f"- {stage}:" not in ctx, stage
+    assert "- cli:" in ctx
+
+
+def test_session_start_relogin_keeps_credential_stage_errors_without_auth_trouble(tmp_path, monkeypatch):
+    # No sign-in problem in the report: a pull failure is not "explained" by
+    # a later login and must stay.
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    _write_update_log(tmp_path, _entry(steps=[{"stage": "pull", "status": "error", "detail": "disk full"}]))
+    ctx = json.loads(_session_start(monkeypatch, token=_jwt(90), written="after"))["hookSpecificOutput"][
+        "additionalContext"
+    ]
+    assert "- pull:" in ctx
+
+
+def test_session_start_rereads_token_expiry_the_report_predates(tmp_path, monkeypatch):
+    # Monday's report: "renew-soon, 1 day". Wednesday's session: the token is
+    # dead, so this is a sync failure with the login remedy, not a warning.
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    _write_update_log(
+        tmp_path,
+        _entry(steps=[{"stage": "token", "status": "renew-soon", "detail": "valid until 2026-07-08 (1 day)"}]),
+    )
+    ctx = json.loads(_session_start(monkeypatch, token=_jwt(-1), written="before"))["hookSpecificOutput"][
+        "additionalContext"
+    ]
+    assert "sync still works" not in ctx
+    assert "sync is failing" in ctx
+    assert "- token: expired" in ctx
+    assert "agnes auth login" in ctx
