@@ -1,0 +1,2 @@
+### Added
+- **`agnes changelog` shows what's new in this Agnes instance from the terminal.** Backed by a new `GET /api/whats-new` endpoint (the same parse the `/whats-new` web page reads), with `--limit`, `--since <version>` and `--json`. After a CLI self-upgrade, the next `agnes update` or `agnes statusline` render prints a one-line pointer (`agnes changelog --since <old version>`) so an upgrade is never silent.
