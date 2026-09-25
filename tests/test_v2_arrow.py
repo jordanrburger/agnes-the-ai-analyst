@@ -93,3 +93,16 @@ class TestCappedSerialization:
         assert truncated is True
         assert rows == parse_ipc_bytes(body).num_rows
         assert len(pulled) <= 5
+
+    def test_rows_written_matches_the_stream_at_every_cap(self):
+        """The per-row average is rounded down, so a budget just under a
+        batch's size can compute a `keep` larger than the batch -- the slice
+        clamps, and the count must follow the slice, not `keep`. Sweep every
+        cap across the batch boundary so that case is always hit."""
+        from app.api.v2_arrow import arrow_to_ipc_bytes_capped
+
+        batch = pa.record_batch({"s": ["a"] * 6 + ["xxx"] * 4})  # nbytes 58: avg 5, keep 11 fits under 58
+        full = len(arrow_to_ipc_bytes_capped(pa.table(batch), 10**6)[0])
+        for cap in range(1, full + 64):
+            body, _, rows = arrow_to_ipc_bytes_capped(pa.table(batch), cap)
+            assert rows == parse_ipc_bytes(body).num_rows, cap

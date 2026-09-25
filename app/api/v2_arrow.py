@@ -74,8 +74,10 @@ def arrow_to_ipc_bytes_capped(
                     avg = max(1, batch.nbytes // batch.num_rows)
                     keep = budget // avg
                     if keep > 0:
-                        writer.write_batch(batch.slice(0, keep))
-                        rows += keep
+                        # slice() clamps to the batch; count what was written.
+                        sliced = batch.slice(0, keep)
+                        writer.write_batch(sliced)
+                        rows += sliced.num_rows
                     break
                 writer.write_batch(batch)
                 rows += batch.num_rows
