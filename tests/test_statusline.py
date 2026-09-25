@@ -760,6 +760,7 @@ def test_user_scope_session_start_survives_null_hooks(tmp_path, monkeypatch):
         ("*", "clear", True),
         ("start.*", "startup", False),  # a real regex is never compiled: assume it does not fire
         ("(a+)+$", "startup", False),
+        ("startup |resume", "startup", False),  # whitespace is part of the pattern
     ],
 )
 def test_user_scope_session_start_honours_the_project_matcher(tmp_path, monkeypatch, matcher, source, covered):

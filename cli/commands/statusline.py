@@ -651,7 +651,10 @@ def _matcher_selects(matcher: object, source: object) -> bool:
         return True
     if not isinstance(matcher, str) or not isinstance(source, str):
         return False
-    return source in (part.strip() for part in matcher.split("|"))
+    # Exact alternatives, whitespace included: Claude Code matches the pattern
+    # as a regex, so `startup |resume` does not select `startup`, and trimming
+    # would claim coverage for a project hook that never runs.
+    return source in matcher.split("|")
 
 
 def _session_dir(payload: dict) -> Path:
