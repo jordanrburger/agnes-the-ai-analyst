@@ -10661,6 +10661,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/support-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Support Secrets
+         * @description Presence/source status for the two support secrets. Never a value.
+         *
+         *     ``usable`` is whether the resolved value clears the length floor: an
+         *     environment value shorter than it reports ``source: env`` and
+         *     ``usable: false``, which is the state an operator otherwise cannot see.
+         *     A vault row that cannot be decrypted reports ``source: vault``,
+         *     ``usable: false``.
+         */
+        get: operations["list_support_secrets_api_admin_support_secrets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/support-secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Support Secret
+         * @description Store (or rotate) the vault secret for ``name``. Write-only.
+         *
+         *     The value is stripped, as the resolver strips it, and refused under
+         *     :data:`support_config.MIN_SECRET_LENGTH`: stored, it would read as unset
+         *     and switch the feature off without a word, which is worse than a 400.
+         *
+         *     Under an environment override the value is still stored, so an operator
+         *     can stage it before removing the variable and the mirror never goes
+         *     without a credential in between. The answer says so: ``active: false``,
+         *     ``source: env``. Storing is not a rotation until that variable is gone.
+         */
+        put: operations["set_support_secret_api_admin_support_secrets__name__put"];
+        post?: never;
+        /**
+         * Delete Support Secret
+         * @description Drop the vault row for ``name``. Resolution falls back to env / unset.
+         */
+        delete: operations["delete_support_secret_api_admin_support_secrets__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/ask": {
         parameters: {
             query?: never;
@@ -25016,6 +25075,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/whats-new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whats New Page
+         * @description Product changelog of the running build, read from the bundled
+         *     ``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the
+         *     admin-authored news surface is on, its published version is pinned on top
+         *     so there is one "what's new" destination, not two.
+         */
+        get: operations["whats_new_page_whats_new_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -27703,6 +27785,10 @@ export interface components {
             name: string;
             /** Prompt */
             prompt: string;
+            /** Response Format */
+            response_format?: {
+                [key: string]: unknown;
+            } | null;
             /** Schedule */
             schedule: string;
         };
@@ -31316,9 +31402,10 @@ export interface components {
          *
          *     Only the sections listed in `_EDITABLE_SECTIONS` are accepted; anything
          *     else is rejected with 400. `confirm_danger` must be true if the patch
-         *     touches any danger-zone section (auth.*, server.*), and
-         *     `confirm_connection_change` must be true to repoint a data source that
-         *     already has registrations.
+         *     touches a danger-zone section (auth.*, server.*) or changes one of the
+         *     raw-markup fields in `_DANGER_FIELDS` (`instance`: logo_svg, logo_mark_svg,
+         *     support, overview, custom_scripts), and `confirm_connection_change` must
+         *     be true to repoint a data source that already has registrations.
          */
         ServerConfigUpdateRequest: {
             /**
@@ -31329,7 +31416,7 @@ export interface components {
             confirm_connection_change: boolean;
             /**
              * Confirm Danger
-             * @description Must be true to apply changes touching auth.* or server.*
+             * @description Must be true to apply changes touching auth.* or server.*, or changing one of the raw-markup instance fields listed as danger_fields on GET
              * @default false
              */
             confirm_danger: boolean;
@@ -31950,6 +32037,49 @@ export interface components {
             /** Summary */
             summary?: string | null;
         };
+        /** SupportSecretBody */
+        SupportSecretBody: {
+            /** Value */
+            value: string;
+        };
+        /**
+         * SupportSecretStatus
+         * @description One support secret's presence and source. Never its value.
+         */
+        SupportSecretStatus: {
+            /** Has Value */
+            has_value: boolean;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Usable */
+            usable: boolean;
+        };
+        /**
+         * SupportSecretWriteResult
+         * @description What a PUT answers: whether the stored value is the one now in use.
+         */
+        SupportSecretWriteResult: {
+            /** Active */
+            active: boolean;
+            /** Detail */
+            detail: string;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+        };
+        /**
+         * SupportSecretsStatus
+         * @description What ``GET /api/admin/support-secrets`` answers.
+         */
+        SupportSecretsStatus: {
+            /** Min Length */
+            min_length: number;
+            /** Secrets */
+            secrets: components["schemas"]["SupportSecretStatus"][];
+        };
         /** SyncSettingsUpdate */
         SyncSettingsUpdate: {
             /** Datasets */
@@ -32538,6 +32668,10 @@ export interface components {
             name?: string | null;
             /** Prompt */
             prompt?: string | null;
+            /** Response Format */
+            response_format?: {
+                [key: string]: unknown;
+            } | null;
             /** Schedule */
             schedule?: string | null;
         };
@@ -51762,6 +51896,147 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_support_secrets_api_admin_support_secrets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSecretsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_support_secret_api_admin_support_secrets__name__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSecretWriteResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_support_secret_api_admin_support_secrets__name__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -78425,6 +78700,39 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    whats_new_page_whats_new_get: {
+        parameters: {
+            query?: {
+                page?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
             /** @description Validation Error */

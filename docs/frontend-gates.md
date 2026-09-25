@@ -283,8 +283,8 @@ kinds, and each entry says which it is:
 
 ## The accessibility allowlist only shrinks
 
-`web/gates/a11y-allowlist.json` is the recorded baseline — 573 findings
-across 65 pages, as of the last re-record. Those two numbers move with every
+`web/gates/a11y-allowlist.json` is the recorded baseline — 582 findings
+across 66 pages, as of the last re-record. Those two numbers move with every
 recording pass, so read them from the file rather than from here when it
 matters:
 
@@ -331,16 +331,16 @@ What the baseline is made of:
 
 | Cause | Entries |
 |---|---|
-| The paper theme's muted text token (the `#64748b`–`#888888` slate greys at 4.0–4.4:1 on near-white) | 303 |
-| The theme's primary `#0284c7` (4.1:1 on white) on button fills and links | 195 |
+| The paper theme's muted text token (the `#64748b`–`#888888` slate greys at 4.0–4.4:1 on near-white) | 308 |
+| The theme's primary `#0284c7` (4.1:1 on white) on button fills and links | 199 |
 | Semantic status colours (success/warning/danger) just under 4.5:1 on their tinted grounds | 42 |
 | Third-party CodeMirror internals | 18 |
 | Scrollable regions with no keyboard focus target | 11 |
 | Everything else — the shared nav rail's icon-only user-menu button, one link distinguished by colour alone, one `role="tablist"` whose children are plain buttons, one deliberately nested control inside a `<summary>` | 4 |
 
 Nearly all of it is three design-token decisions and one third-party
-widget, not 573 page bugs: change the contrast of the primary, muted and
-status tokens once and the allowlist loses 540-odd entries in a single
+widget, not 582 page bugs: change the contrast of the primary, muted and
+status tokens once and the allowlist loses 549-odd entries in a single
 commit.
 
 ## Adding a page
