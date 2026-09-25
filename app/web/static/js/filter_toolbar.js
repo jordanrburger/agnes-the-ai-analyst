@@ -480,6 +480,12 @@
     //    It narrows the OPTIONS, never the rows: checking a hidden-by-search box
     //    is impossible anyway, and the field is scoped to one popover, so the
     //    toolbar's own search box keeps its single meaning (search the list).
+    //
+    //    A miss is marked with its own class, never with `hidden`: `hidden` on
+    //    an option belongs to the PAGE, which uses it to withdraw a value that
+    //    would return nothing under the current narrowing (the Library's
+    //    per-option counts). Sharing the attribute meant clearing this field
+    //    un-hid every one of those dead ends — each a click to an empty page.
     var CAT_SEARCH_MIN = 10;
 
     function setupCatSearch(cat) {
@@ -524,8 +530,8 @@
         var shown = 0;
         entries.forEach(function (e) {
           var hit = !q || e.text.indexOf(q) !== -1;
-          e.el.hidden = !hit;
-          if (hit) shown++;
+          e.el.classList.toggle('fbar-menu__opt--miss', !hit);
+          if (hit && !e.el.hidden) shown++;
         });
         none.hidden = shown !== 0;
         // The popover just changed height, and it is placed against the viewport

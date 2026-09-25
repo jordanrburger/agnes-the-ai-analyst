@@ -16,3 +16,8 @@
   documents `category` as a filter, but curated plugins never reached the Tags
   facet (only skills and plugins built in Agnes did). Their cards now carry the
   category as a tag pill, and the Tags filter matches them.
+- **Searching inside a long Filter-menu category no longer brings back dead
+  options.** A category with more than ten options has a search field; typing
+  in it and clearing it used to re-show every option the page had withdrawn
+  because it would match nothing under the current search, so a click on one
+  led to an empty list. The field now marks its own misses separately.
