@@ -94,6 +94,17 @@ if [ "$KIND" = "ts" ]; then
     # Advisory, like mypy: tsc has no single-file mode that still sees the
     # project's types, so this is the whole project, trimmed to the first hits.
     pnpm --dir web exec tsc --noEmit 2>&1 | head -10 || true
+    # Advisory nudge toward the archetype patterns: a route file that grew its
+    # own table or page-header markup instead of composing web/src/patterns/
+    # is exactly what the archetype guard test catches, but this nudge is
+    # cheaper than waiting for that test to fail. Never blocks.
+    case "$FILE_PATH" in
+        */web/src/routes/*|web/src/routes/*)
+            if grep -qE '<table|page-header|modal-backdrop|data-table-wrap' "$FILE_PATH"; then
+                echo "post-edit: route file has table/header/modal markup -- compose an archetype from web/src/patterns/ instead (see .claude/rules/frontend-patterns.md)" >&2
+            fi
+            ;;
+    esac
     [ "$FAILED" -ne 0 ] && exit 2
     exit 0
 fi

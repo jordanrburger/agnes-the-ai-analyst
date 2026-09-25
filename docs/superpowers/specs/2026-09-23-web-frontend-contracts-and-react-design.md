@@ -190,6 +190,13 @@ guide with no component* — the guide exists (`design-system.md`) and the
 inventory is what agents built beside it; *one generic `Page` with every
 option* — it moves the reinvention into props. See §7.3 and the inventory.
 
+**Amendment (2026-09-25).** The first archetype, `IndexPage`, emits the app's
+existing design-system class vocabulary (`page-header`, `data-table`,
+`modal-card`) rather than `@keboola/design` React components: every other page
+and the shared chrome already render that vocabulary, the pilot only imports
+`@keboola/design` as CSS, and swapping the markup underneath is itself a
+pattern-only change ADR-FE-6 wants done once per archetype, not deferred.
+
 **ADR-FE-7 — A self-contained new widget may be a React island inside a
 page that is still Jinja.**
 ADR-FE-5 keeps a change to an unmigrated page in Jinja. The exception is a
@@ -527,6 +534,13 @@ Docker on the critical path of every PR.
   the legacy pixel diff, and `selftest` compares two renders of the current
   head; both change in the same PR that adds the structural gate below, and
   not before it, so a page is never left with neither gate.
+  **Deviation (2026-09-25):** recording a React PNG baseline is deferred —
+  `selftest` keeps comparing two live renders rather than one render against a
+  committed baseline, because a baseline recorded on a developer's machine
+  never matches CI's Linux font rasterisation, and recording one in CI needs
+  an artifact-to-commit loop that does not exist yet. "A page is never left
+  with neither gate" still holds: the structural gate below lands in the
+  same PR that demotes the legacy pixel diff to a review aid.
 - **Structural parity** at the flip (ADR-FE-6, §7.3) — *planned, lands with
   the `IndexPage` extraction*: the same seeded records and fields as text, an
   action inventory by accessible name, the page's role tests against the React

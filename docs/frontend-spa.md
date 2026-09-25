@@ -42,9 +42,15 @@ entry is still `spa: false` and React ships unflipped.
    `app/web/static/css/<page>.css`, link it from the Jinja template and list
    it in `stylesheets`. Run `tests/test_design_system_contract.py` — the
    extracted CSS is now subject to the raw-hex guard.
-4. **Write the React page** under `web/src/features/<page>/` and the file
-   route under `web/src/routes/`. Copy text, ids, classes and DOM order from
-   the Jinja template; reuse the page CSS. Component tests with vitest.
+4. **Compose the route from an archetype** in `web/src/patterns/`
+   (`IndexPage`, `DetailPage`, `FormPage`) — a route file is data hooks plus
+   one archetype, never hand-built layout (`.claude/rules/frontend-patterns.md`).
+   Page-specific parts (columns, forms, API calls) live under
+   `web/src/features/<page>/`. The archetype guard
+   (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
+   not one of `ARCHETYPES`, unless it is allowlisted in
+   `web/src/patterns/bespoke.json` with a reason. Component tests with
+   vitest.
 5. **Add the `/_legacy` mirror** to `app/web/router.py` (stack
    `@router.get("/_legacy<path>")` above the existing decorator) and declare
    `GET /_legacy<path>` in `src/audit_posture.py`.
