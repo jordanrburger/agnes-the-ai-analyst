@@ -793,7 +793,17 @@ class WorkdirManager:
         # those resources are not in the intersection. Analysts use
         # `agnes catalog` for discovery, which is intersection-gated. The
         # static "# Co-drive session" header is always safe.
-        (root / "CLAUDE.md").write_text("# Co-drive session\n", encoding="utf-8")
+        #
+        # TEAG-221: PERIOD_BOUND_RAILS carries no owner-scoped data (no
+        # template variables at all, unlike the rendered workspace prompt),
+        # so it is safe to append here — without it, a co-drive question
+        # about an open-ended period ("this year", "YTD") had no instruction
+        # telling the model to bound it to today rather than the calendar
+        # period's nominal end, the same gap the rest of this change closes
+        # for the default/persona/override paths.
+        from app.chat.agent_profile import PERIOD_BOUND_RAILS
+
+        (root / "CLAUDE.md").write_text("# Co-drive session\n" + PERIOD_BOUND_RAILS, encoding="utf-8")
         allowed = intersection.get("marketplace_plugin", frozenset())
         src_root = self._bundled_template_dir / ".claude" / "skills"
         if src_root.exists():
