@@ -12511,7 +12511,7 @@ if (_recoveredDraftAttachments.length) {
     renderFileList(chatId, files, truncated, supported);
     updateFilesBadge(files.length);
     _filesSessionId = chatId;
-    _knownOutputs = new Set(files.filter(isDeliverable).map((f) => f.path));
+    _knownOutputs = knownFrom(files);
     _baselineKnown = true;
   }
 
@@ -12578,7 +12578,7 @@ if (_recoveredDraftAttachments.length) {
   // Anything else only moves the count on the button.
 
   const OUTPUTS_PREFIX = "outputs/";
-  let _knownOutputs = new Set();
+  let _knownOutputs = new Map();
   // Two different questions, and conflating them was a bug: `_filesSessionId`
   // is which conversation the drawer is BOUND to (claimed synchronously, so
   // the badge/row reset can happen before the listing round-trip), while
@@ -12595,6 +12595,13 @@ if (_recoveredDraftAttachments.length) {
 
   function isDeliverable(f) {
     return typeof f.path === "string" && f.path.startsWith(OUTPUTS_PREFIX);
+  }
+
+  // The deliverables seen so far, each path mapped to its `modified_at`. A
+  // deck the agent saves again keeps its path, and only the stamp moving says
+  // its slides changed.
+  function knownFrom(files) {
+    return new Map(files.filter(isDeliverable).map((f) => [f.path, f.modified_at]));
   }
 
   // The baseline is established when the conversation OPENS. Deriving it
@@ -12622,7 +12629,7 @@ if (_recoveredDraftAttachments.length) {
     // conversation's count and rows, whose links carry the old chat id.
     const seq = ++_filesSeq;
     _filesSessionId = chatId;
-    _knownOutputs = new Set();
+    _knownOutputs = new Map();
     _baselineKnown = false;
     updateFilesBadge(0);
     if (drawerOpen() && filesListEl) {
@@ -12633,7 +12640,7 @@ if (_recoveredDraftAttachments.length) {
     // A newer switch (or a turn-end baseline) landed while this was in
     // flight — that one owns the state now.
     if (!ok || seq !== _filesSeq || currentChatId !== chatId) return;
-    _knownOutputs = new Set(files.filter(isDeliverable).map((f) => f.path));
+    _knownOutputs = knownFrom(files);
     _baselineKnown = true;
     updateFilesBadge(files.length);
     if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
@@ -12657,7 +12664,7 @@ if (_recoveredDraftAttachments.length) {
       // exists to avoid — and would stop this branch from retrying.
       if (!seed.ok || seq !== _filesSeq || currentChatId !== chatId) return;
       _filesSessionId = chatId;
-      _knownOutputs = new Set(seed.files.filter(isDeliverable).map((f) => f.path));
+      _knownOutputs = knownFrom(seed.files);
       _baselineKnown = true;
       updateFilesBadge(seed.files.length);
       return;
@@ -12669,10 +12676,17 @@ if (_recoveredDraftAttachments.length) {
     // same files as fresh.
     if (!ok || seq !== _filesSeq || currentChatId !== chatId) return;
     updateFilesBadge(files.length);
-    const fresh = files.filter(isDeliverable).filter((f) => !_knownOutputs.has(f.path));
-    _knownOutputs = new Set(files.filter(isDeliverable).map((f) => f.path));
+    const deliverables = files.filter(isDeliverable);
+    const fresh = deliverables.filter((f) => !_knownOutputs.has(f.path));
+    // A deck saved again under its old path is not fresh (its chip is already
+    // on the answer that first made it), but its slides changed, so it is
+    // shown again.
+    const rewritten = deliverables.filter(
+      (f) => isDeck(f) && _knownOutputs.has(f.path) && _knownOutputs.get(f.path) !== f.modified_at,
+    );
+    _knownOutputs = knownFrom(files);
     if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
-    if (!fresh.length) return;
+    if (!fresh.length && !rewritten.length) return;
     // The file belongs to the turn that made it, so it is delivered THERE —
     // as a chip on the answer, beside the sentence naming it — rather than by
     // throwing a panel over the conversation. The drawer stays reachable from
@@ -12681,7 +12695,7 @@ if (_recoveredDraftAttachments.length) {
     renderFileChips(chatId, fresh);
     // A deck the turn just wrote is shown, not only mentioned — unless the
     // user closed the pane in this chat (the island ignores `auto` then).
-    const newestDeck = fresh.filter(isDeck).pop();
+    const newestDeck = [...rewritten, ...fresh.filter(isDeck)].pop();
     if (newestDeck) openDeckPreview(chatId, newestDeck, true);
   });
 

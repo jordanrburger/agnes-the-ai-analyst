@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -282,5 +282,35 @@ describe('DeckPreviewIsland', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('leaves focus in the composer on an automatic open', async () => {
+    const composer = document.createElement('textarea')
+    document.body.appendChild(composer)
+    try {
+      renderIsland()
+      composer.focus()
+      open({ chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx', auto: true })
+      await screen.findByRole('img', { name: 'Slide 1 of 3' })
+      expect(composer).toHaveFocus()
+    } finally {
+      composer.remove()
+    }
+  })
+
+  it('re-fetches without the key when a slide image is gone, keeping the place', async () => {
+    const user = userEvent.setup()
+    renderIsland()
+    open()
+    await screen.findByRole('img', { name: 'Slide 1 of 3' })
+    await user.click(screen.getByRole('button', { name: 'Next slide' }))
+    fireEvent.error(screen.getByRole('img', { name: 'Slide 2 of 3' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1]).toBe('/api/chat/sessions/c1/files/deck?path=outputs%2Fq3.pptx')
+    expect(await screen.findByRole('img', { name: 'Slide 2 of 3' })).toBeInTheDocument()
+    // Throttled: a second failure right away does not fetch again.
+    fireEvent.error(screen.getByRole('img', { name: 'Slide 2 of 3' }))
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    expect(calls).toHaveLength(2)
   })
 })

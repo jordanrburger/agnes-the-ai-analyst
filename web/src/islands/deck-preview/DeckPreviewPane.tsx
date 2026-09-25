@@ -7,7 +7,13 @@ type Props = {
   deck: DeckPreview | undefined
   error: Error | null
   onClose: () => void
+  /** A slide image failed to load: the server's cache no longer holds it. */
+  onSlideMissing: () => void
 }
+
+/** At most one reload per this long, so a slide that keeps failing cannot
+ *  loop the fetch and re-render. */
+export const SLIDE_RELOAD_THROTTLE_MS = 30_000
 
 declare global {
   interface Window {
@@ -15,7 +21,7 @@ declare global {
   }
 }
 
-export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
+export function DeckPreviewPane({ target, deck, error, onClose, onSlideMissing }: Props) {
   const [current, setCurrent] = useState(0)
   // Expanded = the pane covers the whole browser viewport, so a slide is read
   // at the size of the screen instead of the side column's. Full screen (the
@@ -30,13 +36,31 @@ export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
   // drops them, so only that case hides the slides.
   const gone = error instanceof DeckGoneError
   const slides = !gone && deck?.status === 'ready' ? deck.slides : []
+  // Back to slide 1 only for different content. A reload of the same deck
+  // passes through `undefined` while it fetches and must keep the place.
+  const shownKey = useRef<string | undefined>(undefined)
   useEffect(() => {
+    if (!deck?.key || deck.key === shownKey.current) return
+    shownKey.current = deck.key
     setCurrent(0)
   }, [deck?.key])
   useEffect(() => {
     setExpanded(false)
-    heading.current?.focus()
   }, [target.path])
+  // An automatic open (a turn just saved the deck) leaves focus where the user
+  // is, which may be the composer mid-sentence. Only an explicit open moves it.
+  useEffect(() => {
+    if (!target.auto) heading.current?.focus()
+  }, [target.path, target.auto])
+  // The cache can evict an open deck to make room for others while the pane
+  // still holds its slide URLs, which then 404. A fresh fetch re-renders it.
+  const lastReload = useRef(0)
+  const slideMissing = () => {
+    const now = Date.now()
+    if (now - lastReload.current < SLIDE_RELOAD_THROTTLE_MS) return
+    lastReload.current = now
+    onSlideMissing()
+  }
   useEffect(() => {
     const sync = () => setFullscreen(document.fullscreenElement === pane.current)
     document.addEventListener('fullscreenchange', sync)
@@ -175,6 +199,7 @@ export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
                 width={slide.width}
                 height={slide.height}
                 alt={`Slide ${slide.index} of ${slides.length}`}
+                onError={slideMissing}
               />
             </figure>
             <nav className="deck-pane__nav" aria-label="Slides">
@@ -203,6 +228,7 @@ export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
                         loading="lazy"
                         width={s.width}
                         height={s.height}
+                        onError={slideMissing}
                       />
                     </button>
                   </li>

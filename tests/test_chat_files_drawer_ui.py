@@ -140,7 +140,11 @@ async function fetchSessionFiles(chatId, { quiet = false } = {}) {
     return { files: [], truncated: false, supported: true, ok: false };
   }
   return {
-    files: paths.map((p) => ({ path: p, name: p.split("/").pop(), size_bytes: 1 })),
+    // A listing entry is a path, or an object when a test needs `modified_at`.
+    files: paths.map((p) => {
+      const f = typeof p === "string" ? { path: p } : p;
+      return { name: f.path.split("/").pop(), size_bytes: 1, ...f };
+    }),
     truncated: false,
     supported: true,
     ok: true,
@@ -538,3 +542,30 @@ def test_a_long_filename_can_ellipsize_inside_its_chip():
         "the chip needs min-width: 0 too, or max-width: 100% loses to its "
         "content-based minimum and it overflows the message bubble"
     )
+
+
+def test_a_deck_saved_again_under_its_path_is_shown_again():
+    """A deck the agent rewrites keeps its path, so it is not fresh and gets no
+    second chip, but its slides changed: the pane opens on it. A deck the turn
+    left alone stays shut."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        _nextFiles = () => [
+          { path: "outputs/report.pptx", modified_at: "t1" },
+          { path: "outputs/other.pptx", modified_at: "t1" },
+        ];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        await fire("agnes:turn-end");
+        const untouched = deckOpens.length;
+        _nextFiles = () => [
+          { path: "outputs/report.pptx", modified_at: "t2" },
+          { path: "outputs/other.pptx", modified_at: "t1" },
+        ];
+        await fire("agnes:turn-end");
+        process.stdout.write(JSON.stringify({ untouched, deckOpens, chipped }));
+        """
+    )
+    assert res["untouched"] == 0, "a turn that rewrote nothing must not open the pane"
+    assert res["deckOpens"] == [["c1", "outputs/report.pptx", True]]
+    assert res["chipped"] == [], "a rewritten deck already has its chip on an earlier answer"

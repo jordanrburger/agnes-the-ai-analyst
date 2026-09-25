@@ -77,5 +77,15 @@ export function DeckPreviewIsland({ mount, api }: { mount: HTMLElement; api: Dec
   }
 
   if (!target) return null
-  return <DeckPreviewPane target={target} deck={deck.data} error={deck.error} onClose={close} />
+  return (
+    <DeckPreviewPane
+      target={target}
+      deck={deck.data}
+      error={deck.error}
+      onClose={close}
+      // A new revision fetches without the old key, so the server re-reads the
+      // file and renders it again if the cache dropped it.
+      onSlideMissing={() => setRevision((r) => r + 1)}
+    />
+  )
 }
