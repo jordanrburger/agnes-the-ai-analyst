@@ -152,10 +152,15 @@ def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path):
         # Mount 1: session dir -> /work. Mount 2: the user's workspace at the
         # SAME absolute path the manager sees, so the session dir's symlinks
         # (.claude, CLAUDE.md, snapshots, ...) resolve inside the container.
+        # Mount 3: the per-chat-filtered uploads overlay — always present,
+        # even with no filtered uploads directory prepared (round 6 on
+        # #2869), so the whole-workspace mount above never exposes the
+        # unfiltered shared uploads pool.
         ws = tmp_path / "users" / "a@b.com" / "workspace"
         assert spec["mounts"] == [
             {"source": str(sdir), "target": "/work", "mode": "rw"},
             {"source": str(ws), "target": str(ws), "mode": "rw"},
+            {"source": str(sdir / "uploads"), "target": str(ws / "uploads"), "mode": "ro"},
         ]
         assert handle.sandbox_id == name
 
@@ -183,6 +188,34 @@ def test_uploads_dir_is_overlaid_on_top_of_the_workspace_mount(tmp_path: Path):
             "target": str(ws / "uploads"),
             "mode": "ro",
         }
+
+    asyncio.run(_run())
+
+
+def test_a_missing_filtered_uploads_dir_still_gets_an_empty_overlay(tmp_path: Path):
+    """If the session's own filtered `uploads/` was never created (the
+    session wasn't prepared through `prepare_session_dir`, or the sync
+    failed), falling through here would leave the whole-workspace mount
+    above exposing every upload the user has ever made, unfiltered — the
+    exact leak the overlay exists to close (Devin Review round 6 on
+    #2869). An empty overlay must still be mounted rather than none at
+    all."""
+
+    async def _run():
+        sdir = _session_dir(tmp_path)
+        ws = tmp_path / "users" / "a@b.com" / "workspace"
+        # Deliberately no `sdir / "uploads"` directory.
+
+        client = _fake_client()
+        prov = _provider(client)
+        await prov.spawn(workdir=sdir, env=dict(ENV), argv=list(ARGV))
+        _, spec = client.up.await_args.args
+        assert spec["mounts"][-1] == {
+            "source": str(sdir / "uploads"),
+            "target": str(ws / "uploads"),
+            "mode": "ro",
+        }
+        assert (sdir / "uploads").is_dir()
 
     asyncio.run(_run())
 

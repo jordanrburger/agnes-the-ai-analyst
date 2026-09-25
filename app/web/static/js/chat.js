@@ -11302,6 +11302,13 @@ const ChatAttachments = (() => {
     _chatId = next;
   }
 
+  /** The chat the strip currently believes it belongs to (TEAG-212) — lets a
+   *  caller with an in-flight async request (the picker's attach) tell a
+   *  stale completion from a current one before inserting a chip. */
+  function getChatId() {
+    return _chatId;
+  }
+
   /** Told how to get (creating one if needed) a chat_id when none exists yet
    *  (TEAG-212) — the page wires this to its own session-creation flow once,
    *  at boot; see `_resolveChatId`'s own comment for why this is a hook
@@ -11363,6 +11370,7 @@ const ChatAttachments = (() => {
     settle,
     setCoDrive,
     setChatId,
+    getChatId,
     setChatIdResolver,
     refuseIfCoDrive,
     refuseIfFull,
@@ -12204,6 +12212,10 @@ if (_recoveredDraftAttachments.length) {
     // would read as "it worked" while `restore()` — built for putting an
     // already-capped batch BACK after a failed send, not for adding a new
     // item — silently grew the strip past MAX_ITEMS (#2869).
+    // A co-drive sandbox never mounts the personal workspace this endpoint
+    // widens visibility into — the same refusal the paste/drop/dialog paths
+    // already show (Devin Review round 6 on #2869).
+    if (ChatAttachments.refuseIfCoDrive()) return;
     if (ChatAttachments.refuseIfFull()) return;
     clearDialogError(existingErrorEl);
     btn.disabled = true;
@@ -12228,6 +12240,27 @@ if (_recoveredDraftAttachments.length) {
         return;
       }
       const data = await res.json();
+      // The reader may have switched chats while this request was in
+      // flight — the server already widened visibility onto the chat
+      // CAPTURED above, not whatever chat is open now, so inserting a chip
+      // here would name a file the now-current chat's sandbox was never
+      // granted (Devin Review round 6 on #2869). The file is still
+      // attached where it was asked to be; the reader can attach it again
+      // from the picker if that's the conversation they meant.
+      if (ChatAttachments.getChatId() !== chatId) {
+        showToast(`${data.filename} was attached to the other conversation, not this one.`, "warn");
+        closeOverlay(EXISTING_OVERLAY);
+        return;
+      }
+      // A reused file rides neither an engine turn nor a fresh-sandbox
+      // tarball build — both only ever run for a NEW upload — so one too
+      // big for the per-turn cap has no delivery channel into an
+      // already-running engine sandbox at all (#2869, round 6). Toasted
+      // now, same as a fresh oversized upload's dialog success, since
+      // `warningShown` below starts true.
+      if (data.delivery_warning) {
+        showToast(data.delivery_warning, "warn", { durationMs: 9000 });
+      }
       // Drop it straight in as a ready chip — the file is already on disk
       // (the flat per-user uploads directory), so there is nothing to
       // upload; only the visibility just changed server-side.
@@ -12241,7 +12274,7 @@ if (_recoveredDraftAttachments.length) {
           promise: null,
           previewUrl: null,
           error: null,
-          deliveryWarning: null,
+          deliveryWarning: data.delivery_warning || null,
           warningShown: true,
         },
       ]);

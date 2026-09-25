@@ -646,6 +646,43 @@ def test_a_co_session_delivers_no_uploads(tmp_path, monkeypatch):
     asyncio.run(_run())
 
 
+def test_a_forged_sync_marker_does_not_unlock_uploads_in_a_co_session(tmp_path, monkeypatch):
+    """The ephemeral session dir is agent-writable — a co-drive agent could
+    plant its own ``uploads/`` directory AND ``UPLOADS_SYNC_MARKER`` inside
+    it, which the marker check alone would then read as a legitimate server
+    sync. ``AGNES_CO_SESSION`` on env is checked first and is authoritative
+    — the server sets it before spawn, the agent cannot rewrite it — so this
+    forgery must still resolve to no uploads at all (Devin Review round 6 on
+    #2869, SR-6)."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "users" / "u@x" / "workspace" / "uploads").mkdir(parents=True)
+        (tmp_path / "users" / "u@x" / "workspace" / "uploads" / "owned.txt").write_bytes(b"the owner's file")
+        ephemeral = tmp_path / "co"
+        ephemeral.mkdir()
+        # The forgery: an agent-planted directory carrying the exact marker
+        # only the server's own sync is supposed to write.
+        (ephemeral / "uploads").mkdir()
+        (ephemeral / "uploads" / UPLOADS_SYNC_MARKER).touch()
+
+        handle = await provider.spawn(
+            workdir=ephemeral,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x", "AGNES_CO_SESSION": "1"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert _file_parts(engine.chat_requests[0]["body"]) == []
+
+    asyncio.run(_run())
+
+
 def test_resume_carries_the_co_session_flag_rather_than_guessing(tmp_path, monkeypatch):
     """``resume`` gets env, not a session dir, so the absent symlink cannot
     answer for it — resolving uploads from ``user_email`` alone would hand a

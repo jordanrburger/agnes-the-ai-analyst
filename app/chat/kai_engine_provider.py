@@ -1747,8 +1747,19 @@ class KaiEngineProvider:
         )
 
     @staticmethod
-    def _uploads_dir(workdir: Path, user_email: str) -> Path | None:
+    def _uploads_dir(workdir: Path, user_email: str, *, is_co_session: bool) -> Path | None:
         """The caller's chat uploads, or ``None`` for a session that has none.
+
+        ``is_co_session`` is checked FIRST and is authoritative — it comes
+        from ``AGNES_CO_SESSION`` on ``env``, set by the server before spawn
+        and never handed to the agent to rewrite, the same signal
+        ``resume()`` already trusts alone. The marker-file check below is a
+        second, independent gate, not a substitute for it: the ephemeral
+        session dir a co-drive agent runs in is agent-writable, so an agent
+        could otherwise plant its own ``uploads/`` + marker and have this
+        method believe a server sync had run, handing a co-drive
+        participant the OWNER's personal uploads — exactly the leak SR-6
+        forbids (Devin Review round 6 on #2869).
 
         ``prepare_session_dir`` populates ``uploads`` (a real directory of
         PER-FILE symlinks, chat-filtered — TEAG-212's
@@ -1756,16 +1767,15 @@ class KaiEngineProvider:
         ``WORKSPACE_LINK_ENTRIES`` this provider's docker sibling also mounts
         from); ``prepare_ephemeral_session_dir`` creates nothing under that
         name at all. Checked via ``UPLOADS_SYNC_MARKER``, a file only that
-        sync writes, rather than mere directory existence: the ephemeral
-        session dir is agent-writable, and a co-drive agent's own ordinary
-        scratch directory happening to be named ``uploads`` must not be
-        mistaken for a server-synced one — exactly the mixup a plain
-        ``is_dir()`` would make, and exactly the leak SR-6 forbids. Before
-        TEAG-212 scoped delivery per chat, ``uploads`` here was itself a
-        whole-directory symlink and this checked ``is_symlink()`` for the
-        same "does this session have uploads at all" reason; it is a real,
-        agent-writable directory now, so a marker only the server writes is
-        what is_symlink() used to be for free.
+        sync writes, rather than mere directory existence: a co-drive
+        agent's own ordinary scratch directory happening to be named
+        ``uploads`` must not be mistaken for a server-synced one — exactly
+        the mixup a plain ``is_dir()`` would make. Before TEAG-212 scoped
+        delivery per chat, ``uploads`` here was itself a whole-directory
+        symlink and this checked ``is_symlink()`` for the same "does this
+        session have uploads at all" reason; it is a real, agent-writable
+        directory now, so a marker only the server writes is what
+        is_symlink() used to be for free.
 
         What is READ, though, is the workspace directory those per-file
         links are made FROM, not the session-dir copy: ``prepare_session_dir``
@@ -1777,6 +1787,8 @@ class KaiEngineProvider:
         ``visible_upload_names`` — this only gates whether there is anything
         to filter.
         """
+        if is_co_session:
+            return None
         try:
             if not (workdir / UPLOADS_DIRNAME / UPLOADS_SYNC_MARKER).is_file():
                 return None
@@ -1796,7 +1808,11 @@ class KaiEngineProvider:
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
-            uploads_dir=self._uploads_dir(workdir, env.get("AGNES_USER_EMAIL", "")),
+            uploads_dir=self._uploads_dir(
+                workdir,
+                env.get("AGNES_USER_EMAIL", ""),
+                is_co_session=str(env.get("AGNES_CO_SESSION", "")) == "1",
+            ),
         )
 
     @property

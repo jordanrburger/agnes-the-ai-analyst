@@ -110,11 +110,18 @@ const plusMenu = null;
 const SAY = {};
 
 let _refuseFull = false;
+let _refuseCoDrive = false;
+// `_attachExisting` reads this (TEAG-212, round 6) to notice a chat switch
+// that happened while its attach request was in flight — a real switch
+// calls `setChatId`, but the picker's own harness has no real strip, so a
+// test flips this directly instead.
+let _stripChatId = "chat-current";
 const ChatAttachments = {
   uploadName: (f) => f.name,
   restore(items) { restoreCalls.push(...items); },
-  refuseIfCoDrive: () => false,
+  refuseIfCoDrive: () => _refuseCoDrive,
   refuseIfFull: () => _refuseFull,
+  getChatId: () => _stripChatId,
   _pure: { kindFor: (name) => (/\\.(png|jpe?g|gif|webp|svg)$/i.test(name) ? "image" : "document") },
 };
 
@@ -237,6 +244,93 @@ def test_picking_an_upload_attaches_it_and_drops_a_ready_chip():
     assert out["restored"] == [{"uploadName": "deck.pptx", "path": "uploads/deck.pptx", "status": "ready"}]
     assert any(k == "ok" for _, k in out["toasts"])
     assert out["overlayHidden"] is True, "a successful attach closes the picker"
+
+
+def test_an_oversized_attach_carries_its_delivery_warning_to_the_chip():
+    """A reused file rides neither an engine turn nor a fresh-sandbox
+    tarball build, so the server's `delivery_warning` on the attach
+    response is the reader's only notice (Devin Review round 6 on
+    #2869)."""
+    out = _run("""
+      (async () => {
+        _listBody = [
+          { id: "cup_1", filename: "big.csv", owner_chat_id: "chat-other",
+            visible_chat_ids: ["chat-other"], created_at: null },
+        ];
+        await _loadExistingUploads();
+        const row = els["chat-existing-list"].kids[0];
+        const useBtn = row.kids[1];
+        _attachBody = {
+          id: "cup_1", filename: "big.csv", visible_chat_ids: ["chat-other", "chat-current"],
+          delivery_warning: "This file is larger than 640 KB and can't reach this conversation's running sandbox — start a new conversation to use it.",
+        };
+        await _attachExisting(_listBody[0], useBtn);
+        console.log(JSON.stringify({
+          restored: restoreCalls.map((c) => ({ deliveryWarning: c.deliveryWarning, warningShown: c.warningShown })),
+          toasts,
+        }));
+      })();
+    """)
+    assert out["restored"] == [
+        {
+            "deliveryWarning": "This file is larger than 640 KB and can't reach this conversation's running sandbox — start a new conversation to use it.",
+            "warningShown": True,
+        }
+    ]
+    assert any(k == "warn" for _, k in out["toasts"])
+
+
+def test_a_co_drive_session_refuses_the_attach_instead_of_half_doing_it():
+    """A co-drive sandbox never mounts the personal workspace this endpoint
+    widens visibility into (SR-6) — the same refusal the paste/drop/dialog
+    paths already show (Devin Review round 6 on #2869)."""
+    out = _run("""
+      (async () => {
+        _refuseCoDrive = true;
+        _listBody = [
+          { id: "cup_1", filename: "deck.pptx", owner_chat_id: "chat-other",
+            visible_chat_ids: ["chat-other"], created_at: null },
+        ];
+        await _loadExistingUploads();
+        const row = els["chat-existing-list"].kids[0];
+        const useBtn = row.kids[1];
+        await _attachExisting(_listBody[0], useBtn);
+        console.log(JSON.stringify({
+          restored: restoreCalls.length,
+          overlayHidden: overlay.hidden,
+        }));
+      })();
+    """)
+    assert out["restored"] == 0
+    assert out["overlayHidden"] is False, "the picker stays open on a refusal"
+
+
+def test_switching_chats_mid_attach_does_not_drop_a_chip_into_the_new_one():
+    """The server widens visibility onto the chat CAPTURED when the request
+    was made, not whatever chat is open once it resolves — a late
+    completion inserting a chip here would name a file the now-current
+    chat's sandbox was never granted (Devin Review round 6 on #2869)."""
+    out = _run("""
+      (async () => {
+        _listBody = [
+          { id: "cup_1", filename: "deck.pptx", owner_chat_id: "chat-other",
+            visible_chat_ids: ["chat-other"], created_at: null },
+        ];
+        await _loadExistingUploads();
+        const row = els["chat-existing-list"].kids[0];
+        const useBtn = row.kids[1];
+        _attachBody = { id: "cup_1", filename: "deck.pptx", visible_chat_ids: ["chat-other", "chat-current"] };
+        // The reader switches conversations while the attach is in flight.
+        _stripChatId = "chat-elsewhere";
+        await _attachExisting(_listBody[0], useBtn);
+        console.log(JSON.stringify({
+          restored: restoreCalls.length,
+          toasts,
+        }));
+      })();
+    """)
+    assert out["restored"] == 0
+    assert any("other conversation" in t for t, _ in out["toasts"])
 
 
 # ---------------------------------------------------------------------------

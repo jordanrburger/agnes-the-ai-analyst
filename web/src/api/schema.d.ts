@@ -26509,6 +26509,8 @@ export interface components {
         };
         /** AttachUploadResponse */
         AttachUploadResponse: {
+            /** Delivery Warning */
+            delivery_warning?: string | null;
             /** Filename */
             filename: string;
             /** Id */

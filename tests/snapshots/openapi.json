@@ -5122,6 +5122,17 @@
       },
       "AttachUploadResponse": {
         "properties": {
+          "delivery_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Warning"
+          },
           "filename": {
             "title": "Filename",
             "type": "string"

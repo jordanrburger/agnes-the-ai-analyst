@@ -175,6 +175,31 @@ class TestAttach:
         resp = client.post(f"/api/chat/uploads/{row.id}/attach", json={"chat_id": "chat-2"})
         assert resp.status_code == 200, resp.text
         assert set(resp.json()["visible_chat_ids"]) == {"chat-1", "chat-2"}
+        assert resp.json()["delivery_warning"] is None
+
+    def test_attaching_an_oversized_file_into_a_live_engine_chat_warns(self, data_dir, repo, monkeypatch):
+        """A reused file rides neither an engine turn nor a fresh-sandbox
+        tarball build — both only ever run for a NEW upload — so one too big
+        for the per-turn cap has no delivery channel into an already-running
+        engine sandbox at all, the same gap a fresh oversized upload already
+        warns about (#2869, round 6)."""
+        from app.chat import routing
+        from app.chat.config import ChatConfig
+        from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+        from app.coordination.factory import reset_coordination_for_tests
+
+        reset_coordination_for_tests()
+        row = repo.record_upload(owner_email=TEST_USER["email"], chat_id="chat-1", filename="big.csv")
+        _write_upload(data_dir, TEST_USER["email"], "big.csv", content=b"x" * (MAX_TURN_UPLOAD_BYTES + 1))
+        app, repos_module = _make_app(data_dir=data_dir, repo=repo, sessions={"chat-2": TEST_USER["email"]})
+        app.state.chat_config = ChatConfig(provider="kai-agent")
+        assert routing.claim_session("chat-2", "gw-test", ttl_s=60) is True
+        client = _client(app, monkeypatch, repos_module, repo)
+
+        resp = client.post(f"/api/chat/uploads/{row.id}/attach", json={"chat_id": "chat-2"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["delivery_warning"], f"expected a delivery_warning, got: {resp.json()}"
+        reset_coordination_for_tests()
 
     def test_cannot_attach_another_users_upload(self, data_dir, repo, monkeypatch):
         row = repo.record_upload(owner_email=OTHER_USER["email"], chat_id="chat-1", filename="secret.pdf")

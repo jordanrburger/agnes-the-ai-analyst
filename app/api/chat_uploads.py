@@ -790,6 +790,7 @@ class AttachUploadResponse(BaseModel):
     id: str
     filename: str
     visible_chat_ids: list[str]
+    delivery_warning: str | None = None
 
 
 def _require_own_chat_or_404(request: Request, user: dict, chat_id: str) -> None:
@@ -882,11 +883,8 @@ async def attach_chat_upload(
     # manual delete) — widening visibility for it would hand the picker a
     # ready chip no sandbox can ever read (#2869, round 5). Checked before
     # the write below, not after, so a missing file never costs a mutation.
-    if (
-        row is None
-        or row["owner_email"] != user["email"]
-        or not (user_uploads_dir(user["email"]) / row["filename"]).is_file()
-    ):
+    upload_path = user_uploads_dir(user["email"]) / row["filename"] if row is not None else None
+    if row is None or row["owner_email"] != user["email"] or upload_path is None or not upload_path.is_file():
         raise HTTPException(status_code=404, detail="upload not found")
 
     updated = repo.attach(owner_email=user["email"], upload_id=upload_id, chat_id=body.chat_id)
@@ -899,8 +897,15 @@ async def attach_chat_upload(
         upload_id,
         body.chat_id,
     )
+    # An attached file never rides a turn or a fresh-sandbox tarball build —
+    # both only ever run for a NEW upload — so a file too big for the
+    # per-turn cap has no delivery channel at all into an already-running
+    # engine sandbox, the same gap a fresh oversized upload already warns
+    # about (#2869, round 6).
+    delivery_warning = await _mid_conversation_delivery_warning(request, upload_path.stat().st_size, body.chat_id)
     return AttachUploadResponse(
         id=updated["id"],
         filename=updated["filename"],
         visible_chat_ids=list(updated["visible_chat_ids"]),
+        delivery_warning=delivery_warning,
     )

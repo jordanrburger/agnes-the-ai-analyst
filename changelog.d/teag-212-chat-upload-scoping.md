@@ -7,7 +7,9 @@
   into; reuse it in another chat with the new "attach an existing upload"
   action (`POST /api/chat/uploads/{upload_id}/attach`, and the file picker in
   the upload dialogs). `GET /api/chat/uploads` lists your own uploads across
-  every one of your chats as candidates for that action.
+  every one of your chats as candidates for that action. Attaching a reused
+  file too large for a live sandbox to take right now warns the same way an
+  oversized fresh upload already does.
 
 ### Internal
 - `POST /api/chat/uploads` now requires a `chat_id` field, recorded in a new
@@ -24,3 +26,7 @@
   respawned (a reconnect, an idle-TTL recycle, or a manual restart);
   restarting existing chat sandbox containers after this deploy closes that
   gap immediately rather than waiting for it to happen on its own.
+- The docker provider now always mounts a per-chat-filtered `uploads/`
+  overlay, even when the session's own filtered directory was never
+  prepared, instead of falling through to the whole, unfiltered workspace
+  mount underneath it in that case.

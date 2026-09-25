@@ -520,14 +520,23 @@ class DockerSandboxProvider:
         # session's own per-chat-filtered `uploads/` (see
         # WorkdirManager._sync_visible_uploads) on top of the unfiltered one
         # the workspace mount just exposed.
-        if (workdir / UPLOADS_DIRNAME).is_dir():
-            mounts.append(
-                {
-                    "source": str(workdir / UPLOADS_DIRNAME),
-                    "target": str(workspace / UPLOADS_DIRNAME),
-                    "mode": "ro",
-                }
-            )
+        # Unconditional, not "if it exists": `prepare_session_dir` always
+        # creates this directory, so its absence means the session was never
+        # prepared through that path — and falling through in that case
+        # would leave the whole-workspace mount above exposing every upload
+        # the user has ever made, the exact leak this overlay exists to
+        # close (Devin Review round 6 on #2869). An empty directory still
+        # overlays and hides the real one; nothing is worse than mounting it
+        # unfiltered.
+        filtered_uploads = workdir / UPLOADS_DIRNAME
+        filtered_uploads.mkdir(parents=True, exist_ok=True)
+        mounts.append(
+            {
+                "source": str(filtered_uploads),
+                "target": str(workspace / UPLOADS_DIRNAME),
+                "mode": "ro",
+            }
+        )
         return mounts
 
     def _stage_runner(self, workdir: Path) -> None:
