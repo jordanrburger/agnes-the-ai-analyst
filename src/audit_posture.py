@@ -930,6 +930,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /api/admin/mcp-tools": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
+    "GET /api/admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
     # -- app.api.admin_reports --
     "GET /api/admin/reports/marketplace-digest": "reports.marketplace_digest",
     # -- app.api.admin_session_analysis --

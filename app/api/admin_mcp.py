@@ -361,6 +361,15 @@ class AddGrantRequest(BaseModel):
     allow_mutating: bool | None = None
 
 
+class ToolGrantResponse(BaseModel):
+    group_id: str
+    allow_mutating: bool
+
+
+class ToolGrantsListResponse(BaseModel):
+    grants: list[ToolGrantResponse]
+
+
 # ---------------------------------------------------------------------------
 # Request / response models — outbound OAuth client (2026-07-30 spec §2)
 # ---------------------------------------------------------------------------
@@ -2535,6 +2544,26 @@ async def remove_mcp_source_grant(
         f"mcp_source:{source_id}",
         {"group_id": group_id, "removed": removed},
     )
+
+
+@router.get("/mcp-tools/{tool_id}/grants", response_model=ToolGrantsListResponse)
+async def list_mcp_tool_grants(
+    tool_id: str,
+    user: dict = Depends(require_admin),
+):
+    """Which groups already hold a grant on this tool.
+
+    Read-only counterpart of the POST/DELETE below; the grants page
+    (admin_mcp_tool_grants.html) fetches this to check the boxes for groups
+    already granted. Its own error handling treats a 404 here as "no grants
+    yet" (a real state on a fresh tool) — this route existing at all is
+    what keeps that read from silently meaning the same thing for every
+    tool regardless of its actual grants (#2828 follow-up).
+    """
+    repo = tool_registry_repo()
+    if not repo.get(tool_id):
+        raise HTTPException(status_code=404, detail="mcp_tool_not_found")
+    return {"grants": repo.grant_rows_for_tool(tool_id)}
 
 
 @router.post("/mcp-tools/{tool_id}/grants")

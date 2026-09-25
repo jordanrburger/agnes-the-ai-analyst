@@ -3833,6 +3833,10 @@ KNOWN_UNTESTED = {
     "GET /api/admin/mcp-catalog",
     "GET /api/admin/mcp-tools",
     "GET /api/admin/mcp-tools/{tool_id}",
+    # Per-tool grants read — behavioral coverage in
+    # test_admin_mcp_tool_grants_api.py (grant/revoke reflected, 404 on an
+    # unknown tool).
+    "GET /api/admin/mcp-tools/{tool_id}/grants",
     "POST /api/admin/mcp-sources",
     "POST /api/admin/mcp-sources/{source_id}/classify",
     "POST /api/admin/mcp-sources/{source_id}/introspect",

@@ -13302,6 +13302,40 @@
         "title": "TokenResponse",
         "type": "object"
       },
+      "ToolGrantResponse": {
+        "properties": {
+          "allow_mutating": {
+            "title": "Allow Mutating",
+            "type": "boolean"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "allow_mutating"
+        ],
+        "title": "ToolGrantResponse",
+        "type": "object"
+      },
+      "ToolGrantsListResponse": {
+        "properties": {
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/ToolGrantResponse"
+            },
+            "title": "Grants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "grants"
+        ],
+        "title": "ToolGrantsListResponse",
+        "type": "object"
+      },
       "UpdateAgentRequest": {
         "properties": {
           "connections_mode": {
@@ -26971,6 +27005,69 @@
       }
     },
     "/api/admin/mcp-tools/{tool_id}/grants": {
+      "get": {
+        "description": "Which groups already hold a grant on this tool.\n\nRead-only counterpart of the POST/DELETE below; the grants page\n(admin_mcp_tool_grants.html) fetches this to check the boxes for groups\nalready granted. Its own error handling treats a 404 here as \"no grants\nyet\" (a real state on a fresh tool) \u2014 this route existing at all is\nwhat keeps that read from silently meaning the same thing for every\ntool regardless of its actual grants (#2828 follow-up).",
+        "operationId": "list_mcp_tool_grants_api_admin_mcp_tools__tool_id__grants_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "title": "Tool Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolGrantsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mcp Tool Grants",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
       "post": {
         "description": "Grant a user group access to the tool. Idempotent; re-POSTing an\nexisting grant with an explicit ``allow_mutating`` updates the flag in\nplace (the flag is part of the grant, so the re-POST is the edit path),\nwhile omitting it leaves an existing grant's flag untouched.",
         "operationId": "add_mcp_tool_grant_api_admin_mcp_tools__tool_id__grants_post",

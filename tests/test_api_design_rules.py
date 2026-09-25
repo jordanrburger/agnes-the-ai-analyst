@@ -321,6 +321,11 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/api/admin/initial-workspace",
         # Saved-view upsert — ON CONFLICT updates existing name rather than creating
         "/api/admin/observability/views",
+        # Tool-grant upsert — idempotent; re-POSTing an existing grant updates
+        # its allow_mutating flag in place rather than creating a new row. The
+        # GET on this path (added alongside the grants page's own read) is
+        # what makes the heuristic see a "collection" here at all.
+        "/api/admin/mcp-tools/{tool_id}/grants",
         # Skill contribution — admin web-form page POST that re-renders HTML (200)
         # and upserts the pasted skill into the contributed marketplace; not a
         # JSON resource create. GET on the same path renders the form.
