@@ -155,11 +155,20 @@ class _Handler(BaseHTTPRequestHandler):
         # Fix round 1, M1: `/api/library` only — NOT `startswith`, which used
         # to also swallow `GET /api/library/{kind}/{id}` (`library show`) and
         # `/api/library/{kind}/{id}/membership`, silently answering both with
-        # the list envelope instead of a 404 that would tell the next author
-        # to add a route. Nothing exercises those sub-paths yet, so they fall
-        # through to the generic 404 below.
+        # the list envelope. Each sub-path has its own route below.
         if self.path == "/api/library" or self.path.startswith("/api/library?"):
             return self._json(200, s.script["library"])
+        if path.startswith("/api/library/files/"):
+            # `agnes library upload` reads its new row back through here
+            # (`app/api/library.py`'s files route: the same `{row, detail,
+            # access}` envelope `library show` prints).
+            return self._json(200, s.library_envelope(s.script["upload_row"]))
+        if path.startswith("/api/library/"):
+            kind, _, item_id = path[len("/api/library/") :].partition("/")
+            row = s.library_row(kind, item_id)
+            if row is None:
+                return self._json(404, {"detail": "not_found"})
+            return self._json(200, s.library_envelope(row))
         if self.path == "/api/knowledge/search" or self.path.startswith("/api/knowledge/search?"):
             return self._json(200, s.script["search"])
         self._json(404, {"detail": "no route"})
@@ -168,6 +177,8 @@ class _Handler(BaseHTTPRequestHandler):
         _current_path.value = self.path
         s: FakeAgnes = self.server.fake  # type: ignore[attr-defined]
         s.requests.append(("DELETE", self.path, {}))
+        if self.path.startswith("/api/library/") and self.path.endswith("/membership"):
+            return self._library_membership(s, member=False)
         if s.script.get("delete_hold") is not None:
             s.script["delete_hold"].wait(30)
         self.send_response(s.script["delete_status"])
@@ -211,7 +222,30 @@ class _Handler(BaseHTTPRequestHandler):
             if s.script.get("upload_hold") is not None:
                 s.script["upload_hold"].wait(30)
             return self._json(s.script["upload_status"], s.script["upload_body"])
+        if self.path.startswith("/api/library/") and self.path.endswith("/membership"):
+            return self._library_membership(s, member=True)
+        # `agnes library upload`: `POST /api/collections` then
+        # `POST /api/collections/{id}/files` (`cli/commands/library.py`).
+        if self.path == "/api/collections":
+            row = s.script["upload_row"]
+            return self._json(201, {"id": row["id"], "name": body.get("name")})
+        if self.path.startswith("/api/collections/") and self.path.endswith("/files"):
+            return self._json(200, {"files": []})
         self._json(404, {"detail": "no route"})
+
+    def _library_membership(self, s: FakeAgnes, *, member: bool) -> None:
+        """`POST|DELETE /api/library/{kind}/{id}/membership` — answers
+        `{"row": ...}` (201 on a real add), the shape `app/api/library.py`'s
+        add/remove routes return and `agnes library add|remove --json`
+        echoes."""
+        kind, _, rest = self.path[len("/api/library/") :].partition("/")
+        item_id = rest[: -len("/membership")]
+        row = s.library_row(kind, item_id)
+        if row is None:
+            return self._json(404, {"detail": "not_found"})
+        row = json.loads(json.dumps(row))
+        row["access"]["member"] = member
+        return self._json(201 if member else 200, {"row": row})
 
     def _stream_turn(self, s: FakeAgnes) -> None:
         turn = s.script["turns"].pop(0)
@@ -499,9 +533,50 @@ class FakeAgnes:
             # cursor (None for the first page) -> envelope; None disables paging
             "artifacts_pages": None,
         }
+        # The row `agnes library upload` creates and reads back.
+        self.script["upload_row"] = {
+            "kind": "files",
+            "id": "col_1",
+            "key": "files:col_1",
+            "name": "notes",
+            "description": None,
+            "owner": {"kind": "me", "label": "You", "name": None, "is_me": True},
+            "sharing": {"kind": "private", "label": "Private"},
+            "access": {
+                "member": True,
+                "requirement": "none",
+                "label": None,
+                "actions": {
+                    "add": {"available": False, "reason": "already_member", "label": None},
+                    "remove": {"available": True, "reason": None, "label": None},
+                },
+            },
+            "detail_path": None,
+        }
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
         self.url = ""
+
+    def library_row(self, kind: str, item_id: str) -> dict | None:
+        """The Library row with this wire `kind` + `id`, from the scripted list."""
+        for tab in self.script["library"]["tabs"]:
+            for section in tab["sections"]:
+                for row in section["rows"]:
+                    if row["kind"] == kind and row["id"] == item_id:
+                        return row
+        return None
+
+    @staticmethod
+    def library_envelope(row: dict) -> dict:
+        """`GET /api/library/{kind}/{id}`'s `{row, detail, access}` envelope.
+        `detail` mirrors the real builders' OBJECT lists
+        (`app/api/stack_views.py::package_detail_payload`'s table rows)."""
+        detail: dict = {"id": row["id"], "name": row["name"]}
+        if row["kind"] == "data_package":
+            detail["tables"] = [{"id": "t_1", "name": "orders", "sync_state": "ok", "last_synced_at": None}]
+        if row["kind"] == "files":
+            detail["files"] = []
+        return {"row": row, "detail": detail, "access": row["access"]}
 
     def start(self) -> Self:
         self._server = _Server(("127.0.0.1", 0), _Handler)

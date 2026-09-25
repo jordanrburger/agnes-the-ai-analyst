@@ -122,7 +122,7 @@ final class CLIArgumentTests: XCTestCase {
       runner.invocations,
       [
         ["chat", "sessions", "pin", "s1", "--json"],
-        ["chat", "sessions", "rename", "s1", "Renamed", "--json"],
+        ["chat", "sessions", "rename", "--json", "--", "s1", "Renamed"],
         ["chat", "sessions", "archive", "s1", "--json"],
         ["chat", "sessions", "delete", "s1", "--permanent", "--json"],
       ])
@@ -339,7 +339,7 @@ final class CLIArgumentTests: XCTestCase {
       },
       Case(
         name: "renameConversation",
-        expected: ["chat", "sessions", "rename", "s1", "New title", "--json"]
+        expected: ["chat", "sessions", "rename", "--json", "--", "s1", "New title"]
       ) {
         _ = try await $0.renameConversation(
           executable: executable, conversationID: "s1", title: "New title")
@@ -367,7 +367,7 @@ final class CLIArgumentTests: XCTestCase {
       Case(name: "agentCards", expected: ["agent", "list", "--json"]) {
         _ = try await $0.agentCards(executable: executable)
       },
-      Case(name: "search", expected: ["search", "term", "--limit", "10", "--json"]) {
+      Case(name: "search", expected: ["search", "--limit", "10", "--json", "--", "term"]) {
         _ = try await $0.search(executable: executable, term: "term", limit: 10)
       },
     ]

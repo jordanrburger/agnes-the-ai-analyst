@@ -221,7 +221,12 @@ if !allArguments.isEmpty {
 
   case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
     && args.count >= 3 && args[2] == "rename":
-    printLine(minimalConversationRowJSON(id: args[3], title: args.count > 4 ? args[4] : nil))
+    // `chat sessions rename --json -- <id> <title>`: the id and title are the
+    // two positionals after `--`.
+    let positionals = Array(args.drop(while: { $0 != "--" }).dropFirst())
+    printLine(
+      minimalConversationRowJSON(
+        id: positionals.first ?? "", title: positionals.count > 1 ? positionals[1] : nil))
     exit(0)
 
   case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"

@@ -428,9 +428,11 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   public func renameConversation(executable: URL, conversationID: String, title: String) async throws
     -> ConversationRow
   {
+    // `--` ends option parsing: the title is free user text, and Click reads
+    // a title like "-draft" as an unknown option ("No such option: -d").
     let output = try await run(
       executable: executable,
-      arguments: ["chat", "sessions", "rename", conversationID, title, "--json"])
+      arguments: ["chat", "sessions", "rename", "--json", "--", conversationID, title])
     return try AgnesCLIOutputParser.parseConversationRow(output.standardOutput)
   }
 
@@ -459,8 +461,15 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
 
   public func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse {
     precondition(limit > 0, "search(limit:) must be positive, got \(limit)")
+    // Options first, then `--`, then the term. `agnes search` is a Typer
+    // callback group (`cli/commands/search.py`, `invoke_without_command`),
+    // and a Click group stops parsing at its first positional: the old
+    // `search <term> --limit N --json` left QUERY unset and failed with
+    // "Missing argument 'QUERY'" on the real CLI. `--` also keeps a term that
+    // starts with "-" from being read as an option.
     let output = try await run(
-      executable: executable, arguments: ["search", term, "--limit", String(limit), "--json"])
+      executable: executable,
+      arguments: ["search", "--limit", String(limit), "--json", "--", term])
     return try AgnesCLIOutputParser.parseSearch(output.standardOutput)
   }
 

@@ -8,6 +8,16 @@ extension KeyedDecodingContainer {
     (try? decodeIfPresent(T.self, forKey: key)).flatMap { $0 } ?? fallback
   }
 
+  /// A detail list the server sends as OBJECTS (`{"name": …}` — a plugin's
+  /// `InnerItemSummary`/`CommandEntry`/`McpEntry`, a data package's table
+  /// rows), or, in older hand-authored fixtures, as plain strings. Decoding
+  /// it straight as `[String]` silently yielded `[]` against the real
+  /// `agnes library show --json`, hiding every skill, command and table.
+  /// An element with neither a string value nor a `name`/`id` is dropped.
+  func names(_ key: Key) -> [String] {
+    (value(key, default: [NamedListElement]())).compactMap(\.name)
+  }
+
   /// Deferred wave, B1 (Task 1 Minors 1/2): an identity-bearing field
   /// (`Identifiable.id`, or a `key` used as one) must never silently
   /// default to `""` on absence or blank — that collapses distinct rows
@@ -354,19 +364,22 @@ public struct LibraryDetail: Decodable, Equatable, Sendable {
       version = try? c.decodeIfPresent(String.self, forKey: .version)
       tagline = try? c.decodeIfPresent(String.self, forKey: .tagline)
       useCases = c.value(.useCases, default: [])
-      skills = c.value(.skills, default: [])
-      agents = c.value(.agents, default: [])
-      commands = c.value(.commands, default: [])
-      mcpServers = c.value(.mcpServers, default: [])
-      tables = c.value(.tables, default: [])
+      skills = c.names(.skills)
+      agents = c.names(.agents)
+      commands = c.names(.commands)
+      // The real curated-plugin payload names the list `mcps`
+      // (`PluginDetailResponse.mcps`); `mcp_servers` is the spec's name.
+      let mcps = c.names(.mcps)
+      mcpServers = mcps.isEmpty ? c.names(.mcpServers) : mcps
+      tables = c.names(.tables)
       state = try? c.decodeIfPresent(String.self, forKey: .state)
       url = try? c.decodeIfPresent(String.self, forKey: .url)
       syncState = try? c.decodeIfPresent(String.self, forKey: .syncState)
     }
 
     enum CodingKeys: String, CodingKey {
-      case version, tagline, useCases, skills, agents, commands, mcpServers, tables, state, url
-      case syncState
+      case version, tagline, useCases, skills, agents, commands, mcpServers, mcps, tables, state
+      case url, syncState
     }
 
     private init() {
@@ -569,4 +582,23 @@ extension LibraryModel {
       generatedFor: generatedFor, definitions: definitions, counts: counts, tabs: tabs,
       nextCursor: cursor)
   }
+}
+
+/// One element of a detail list: a bare string, or an object whose `name`
+/// (falling back to `id`) is what the detail sheet lists.
+struct NamedListElement: Decodable {
+  let name: String?
+
+  init(from decoder: Decoder) throws {
+    if let text = try? decoder.singleValueContainer().decode(String.self) {
+      name = text
+      return
+    }
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let candidate =
+      (try? c.decodeIfPresent(String.self, forKey: .name)) ?? (try? c.decodeIfPresent(String.self, forKey: .id))
+    name = candidate.flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
+  }
+
+  enum CodingKeys: String, CodingKey { case name, id }
 }

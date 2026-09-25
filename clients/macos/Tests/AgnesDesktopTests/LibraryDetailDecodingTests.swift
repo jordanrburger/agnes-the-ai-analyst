@@ -1,0 +1,60 @@
+import XCTest
+
+@testable import AgnesDesktop
+
+/// `agnes library show --json` echoes `GET /api/library/{kind}/{id}`
+/// verbatim: `{row, detail, access}` where `detail` is the kind's own detail
+/// builder output (`app/api/library.py::_DETAIL_BUILDERS`). Those builders
+/// return OBJECT lists — a plugin's `skills`/`agents` are
+/// `InnerItemSummary`, `commands` are `CommandEntry`, MCP servers arrive as
+/// `mcps` of `McpEntry`, and a data package's `tables` are
+/// `{"id", "name", "sync_state", …}` rows — never plain strings.
+final class LibraryDetailDecodingTests: XCTestCase {
+  func testAPluginDetailFromTheRealServerKeepsItsInnerItems() throws {
+    let body = #"""
+      {"row": {"kind": "plugin", "id": "m/p", "key": "plugin:m/p", "name": "Plug",
+               "description": "d", "detail_path": "/marketplace/m/p"},
+       "detail": {"version": "1.2.0",
+                  "skills": [{"name": "summarize", "description": "x"}],
+                  "agents": [{"name": "reviewer"}],
+                  "commands": [{"name": "run", "description": null}],
+                  "mcps": [{"name": "github", "type": "http"}]},
+       "access": {"member": false, "requirement": "available", "label": null,
+                  "actions": {"add": {"available": true, "reason": null, "label": null},
+                              "remove": {"available": false, "reason": "not_member", "label": null}}}}
+      """#
+    let detail = try AgnesCLIOutputParser.parseLibraryDetail(body)
+    XCTAssertEqual(detail.version, "1.2.0")
+    XCTAssertEqual(detail.skills, ["summarize"])
+    XCTAssertEqual(detail.agents, ["reviewer"])
+    XCTAssertEqual(detail.commands, ["run"])
+    XCTAssertEqual(detail.mcpServers, ["github"])
+  }
+
+  func testADataPackageDetailFromTheRealServerKeepsItsTables() throws {
+    let body = #"""
+      {"row": {"kind": "data_package", "id": "dp_1", "name": "CRM"},
+       "detail": {"id": "dp_1", "slug": "crm", "name": "CRM",
+                  "tables": [{"id": "t_1", "name": "orders", "sync_state": "ok",
+                              "last_synced_at": null}],
+                  "related_tools": []},
+       "access": {"member": true, "requirement": "none", "label": null,
+                  "actions": {"add": {"available": false, "reason": "already_member", "label": null},
+                              "remove": {"available": true, "reason": null, "label": null}}}}
+      """#
+    let detail = try AgnesCLIOutputParser.parseLibraryDetail(body)
+    XCTAssertEqual(detail.tables, ["orders"])
+  }
+
+  /// The hand-authored string-list shape older fixtures use keeps decoding.
+  func testPlainStringListsStillDecode() throws {
+    let body = #"""
+      {"row": {"kind": "plugin", "id": "p", "name": "P"},
+       "detail": {"skills": ["a"], "mcp_servers": ["s"], "tables": ["t"]}}
+      """#
+    let detail = try AgnesCLIOutputParser.parseLibraryDetail(body)
+    XCTAssertEqual(detail.skills, ["a"])
+    XCTAssertEqual(detail.mcpServers, ["s"])
+    XCTAssertEqual(detail.tables, ["t"])
+  }
+}
