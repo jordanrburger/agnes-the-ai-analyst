@@ -494,10 +494,11 @@ def _support_mirror_gap() -> list[tuple[str, str]]:
 
     Unreadable config or app state answers "nothing to say" rather than
     guessing: this is a notice, and a notice nobody can act on is worse than
-    silence. Read live for the same reason the two helpers above are, though
-    not the same mechanism: ``support`` is not an editable /admin/server-config
-    section, but ``instance.yaml`` is re-read when the file changes on disk,
-    so a reload can clear this notice without a restart.
+    silence. Read live for the same reason the two helpers above are:
+    ``support`` is an editable /admin/server-config section, ``instance.yaml``
+    is re-read when the file changes on disk, and the secrets are read from
+    the vault on every call, so a save can clear this notice without a
+    restart.
     """
     try:
         from app import support_config
@@ -505,8 +506,9 @@ def _support_mirror_gap() -> list[tuple[str, str]]:
 
         gap = support_config.outbound_gap()
         # Short-circuited, so an instance whose mirror works never pays for
-        # the read: the cheap, database-free question is asked first and only
-        # its answer can make the second one matter.
+        # the read: the cheap question (config plus, at most, one vault row
+        # per secret) is asked first and only its answer can make the second
+        # one matter.
         #
         # The cutover goes in because a report older than a configured one is
         # excluded for ever — naming variables whose repair could not drain
@@ -2088,6 +2090,39 @@ async def news_page(
         news=news,
     )
     return templates.TemplateResponse(request, "news.html", ctx)
+
+
+@router.get("/whats-new", response_class=HTMLResponse)
+async def whats_new_page(
+    request: Request,
+    page: int = 1,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Product changelog of the running build, read from the bundled
+    ``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the
+    admin-authored news surface is on, its published version is pinned on top
+    so there is one "what's new" destination, not two."""
+    from app import whats_new
+
+    versions, total_pages = whats_new.page(page)
+    running = os.environ.get("AGNES_VERSION", "dev")
+    news = news_template_repo().get_current_published() if get_news_enabled() and page <= 1 else None
+    ctx = _build_context(
+        request,
+        user=user,
+        conn=conn,
+        is_admin=is_user_admin(user["id"], conn),
+        versions=versions,
+        page_no=min(max(1, page), total_pages),
+        total_pages=total_pages,
+        news=news,
+        running_version=whats_new.base_version(running),
+        running_build=running.partition("+")[2],
+        has_build=bool(versions) and versions[0].is_build,
+        preview=whats_new.PREVIEW_ENTRIES,
+    )
+    return templates.TemplateResponse(request, "whats_new.html", ctx)
 
 
 @router.get("/admin/news", response_class=HTMLResponse)

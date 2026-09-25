@@ -20,7 +20,8 @@ instance:
                                      # product name + running build — it never
                                      # invents an attribution.
   # privacy_policy_url: "https://example.com/legal/privacy"
-                                     # Your organization's own privacy policy. When set, /privacy
+                                     # Your organization's own privacy policy (an http(s) URL or a
+                                     # relative path). When set, /privacy
                                      # redirects there instead of rendering the built-in page.
                                      # Agnes is self-hosted, so YOU are the data controller — the
                                      # built-in page can only describe what the software does.
@@ -58,7 +59,9 @@ instance:
                                      # above still win. Env override: AGNES_BRAND_FILE.
                                      # Unset → the bundled look, byte-for-byte as today.
                                      # See docs/branding.md.
-  # workspace_dir: "FoundryAI"       # Filesystem-safe folder name for the analyst's local
+  # workspace_dir: "FoundryAI"       # Filesystem-safe folder name (ASCII letters, digits, . _ - only: the
+                                     # install guide prints it unquoted in shell commands, and a space
+                                     # or parenthesis is not safe there) for the analyst's local
                                      # workspace (~/<workspace_dir>). When unset, derived from
                                      # `brand` by stripping non-alphanumerics ("Foundry AI" ->
                                      # "FoundryAI"). Set explicitly only if you want a folder
@@ -660,7 +663,8 @@ theme:
   # background: "#F5F7FA"           # Page background
   # surface: "#FFFFFF"              # Card/panel background
   # border: "#E5E7EB"              # Borders and dividers
-  # font_primary: "'Inter', system-ui, sans-serif"
+  # font_primary: "Inter, system-ui, sans-serif"   # No quotes: the value is written into a <style> block,
+                                  # where an escaped quote (&#39;) would end the declaration.
   # radius: "6px"                   # Border radius (cards, buttons, inputs)
   # success: "#10B77F"
   # warning: "#F59F0A"
@@ -668,10 +672,11 @@ theme:
 
 # --- Data source ---
 #
-# PINNING A CREDENTIAL ENDPOINT (#2515). Four of the URL fields below and
-# under `auth:` are where a server-held credential is SENT — the Keboola
-# Storage token, the Keboola OAuth client secret, the Databricks PAT — and
-# they are editable in /admin/server-config, so an admin could otherwise
+# PINNING A CREDENTIAL ENDPOINT (#2515). Five URL fields — four below and
+# under `auth:`, plus `support.intake_url` — are where a server-held
+# credential is SENT: the Keboola Storage token, the Keboola OAuth client
+# secret, the Databricks PAT and the support intake secret. They are
+# editable in /admin/server-config, so an admin could otherwise
 # point one at a host they control and collect a secret this file only ever
 # shows as `${VAR}`. Where the value is a fact about the deployment rather
 # than a knob, pin it from the environment:
@@ -679,12 +684,13 @@ theme:
 #   AGNES_CONFIG_ENDPOINT_LOCKS="data_source.keboola.stack_url=https://connection.example.com,\
 #                                auth.keboola.stack_url=https://connection.example.com,\
 #                                auth.keboola.oauth_host=https://connection.example.com,\
-#                                data_source.databricks.host=https://dbc-xxxx.cloud.databricks.com"
+#                                data_source.databricks.host=https://dbc-xxxx.cloud.databricks.com,\
+#                                support.intake_url=https://intake.example.com/agnes"
 #
 # A pinned leaf wins over anything in this file or the admin overlay, the
 # editor renders it read-only ("Set by deployment (Terraform)") and refuses a
 # save that touches it (409 field_locked_by_deployment). OPT-IN — those are
-# the only four lockable paths, and an instance that sets nothing behaves
+# the only five lockable paths, and an instance that sets nothing behaves
 # exactly as it did before. The pin follows the endpoint rather than the
 # file: a `source_connections` row (/admin/connections) whose `stack_url` /
 # `host` contradicts it is refused on save, and any attempt to reach an
@@ -858,22 +864,28 @@ issues:
 # absent — no outbound job is registered and POST /api/support/changes
 # answers 503. Requires the Postgres app-state backend.
 #
-# THE TWO SECRETS ARE ENVIRONMENT-ONLY and are deliberately not read from
-# this file, because this overlay is admin-writable at runtime through
-# /admin/server-config. Set them in .env:
+# The keys below are editable in /admin/server-config (section "Support
+# mirror") and read on every send, so a save needs no restart.
+#
+# THE TWO SECRETS ARE NEVER READ FROM THIS FILE. Each resolves from the
+# environment first, then from the encrypted server vault, which an admin
+# sets write-only (no endpoint ever returns the value) in the "Support mirror
+# secrets" card of /admin/server-config, with
+# `agnes admin support-secret set <NAME>`, or via
+# PUT /api/admin/support-secrets/{name}. The vault survives a host that
+# rewrites its env file on boot; an environment value always wins over it.
 #
 #   AGNES_SUPPORT_INTAKE_SECRET   authenticates THIS instance TO the tracker
 #                                 (outbound; sent as a bearer token)
 #   AGNES_SUPPORT_PUSH_SECRET     authenticates the TRACKER to this instance
 #                                 (inbound; checked by /api/support/changes)
 #
-# They are different credentials in opposite directions — never reuse one for
-# both. Writing ${AGNES_SUPPORT_PUSH_SECRET} as a value below also works, but
-# only because config/loader.py resolves it from the environment first.
+# They are different credentials in opposite directions - never reuse one for
+# both. A secret key written under `support:` here is ignored.
 #
 # BOTH MUST BE AT LEAST 32 CHARACTERS. A shorter one is treated as unset —
 # the feature stays off and the endpoint answers 503 — with a warning naming
-# the variable. The inbound receiver can rewrite the status and the whole
+# the variable. The vault write refuses a shorter value outright. The inbound receiver can rewrite the status and the whole
 # comment thread of every report on the instance and is not rate-limited, so
 # a hand-typed secret is a brute-forceable path into every reporter's
 # conversation. Generate them with:
@@ -894,6 +906,8 @@ issues:
 #   retry_interval: 900            # Seconds between retry-worker runs. Delivery is
 #                                  # immediate (a background task on the write), so
 #                                  # this only picks up what failed. Default 900.
+#                                  # Whole minutes: a multiple of 60 (the
+#                                  # scheduler rounds anything else up).
 #                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
 
 # --- Jira integration (optional) ---

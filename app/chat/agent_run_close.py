@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Optional
+from collections.abc import Callable
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,25 @@ def measured_cost_usd(agent_id: Optional[str], session_id: Optional[str]) -> Opt
         return None
 
 
+def close_run_with_outcome_fallback(close: Callable[..., Any], *args: Any, outcome: Any = None, **kwargs: Any) -> Any:
+    """Close a run, and never let its OUTCOME be the reason it stays open.
+
+    The outcome is the one column written from a model's output, and a value the
+    JSON column cannot take (Postgres rejects a NUL inside a string) fails the
+    whole UPDATE — and with it the terminal status, leaving a FINISHED run
+    parked non-terminal forever. A failed close that carried an outcome is
+    therefore retried once without it: the run is terminal, and its answer is
+    still in the summary and the session.
+    """
+    try:
+        return close(*args, outcome=outcome, **kwargs)
+    except Exception:
+        if outcome is None:
+            raise
+        logger.warning("could not store an outcome while closing an agent run; closing it without", exc_info=True)
+        return close(*args, outcome=None, **kwargs)
+
+
 def close_agent_run_for_job(
     job: dict, status: str, *, result: Optional[dict] = None, error: Optional[str] = None
 ) -> None:
@@ -122,9 +142,13 @@ def close_agent_run_for_job(
     un-finalize a job whose outcome is already durably persisted.
 
     ``result`` is the handler's own return value (``{answer, session_id,
-    usage, timed_out}``) rather than something re-read from the job row: at
-    the worker's success site it is in hand, and the local ``job`` dict
-    predates ``complete()`` merging it into ``payload_json``.
+    usage, timed_out}``, plus ``parsed`` when ``response_format`` was
+    requested and validated) rather than something re-read from the job
+    row: at the worker's success site it is in hand, and the local ``job``
+    dict predates ``complete()`` merging it into ``payload_json``.
+    ``result["parsed"]``, when present, is what lands in
+    ``agent_runs.outcome_json`` — the durable state a LATER scheduled run
+    of the same agent can read back.
     """
     if job.get("kind") != "agent_response":
         return
@@ -196,6 +220,29 @@ def close_agent_run_for_job(
             error_code = str(turn_error.get("kind") or "turn_failed")
             error_message = str(turn_error.get("message") or error_code)
 
+        # V1b Task 7 / C13 follow-up: `_run_agent_response`
+        # (app/worker/kinds.py) already validated the final answer against
+        # `payload_json["response_format"]` and, on success, folded the
+        # parsed object into its OWN result as `result["parsed"]` — this
+        # reads that back rather than calling `validate()` a second time,
+        # since the background handler is the only place the final answer
+        # is known and it already did the work. A schema-validation FAILURE
+        # never reaches this function with a `"parsed"` key at all (the
+        # handler raised instead of returning one — see the
+        # `parse_schema_validation_error` branch above, which recovers
+        # `session_id`/`usage`/`answer` but never a validated `parsed`
+        # shape), so `result.get("parsed")` is already `None` there. Gating
+        # on `run_status == "succeeded"` makes that explicit rather than
+        # relying on it as an accident of control flow. It sits AFTER the
+        # failure reclassifications above (a wait_exhausted or turn-error
+        # run is `failed` and must not carry an outcome) but BEFORE the
+        # unattended-denial demotion below: `needs_attention` flags a run
+        # that COMPLETED with an answer, and that validated answer is real.
+        # A validated JSON `null` answer arrives as `parsed=None` and, like
+        # an absent outcome, records nothing (documented in
+        # docs/api-reference.md).
+        outcome = result.get("parsed") if run_status == "succeeded" else None
+
         # A still-`succeeded` run whose turn auto-denied a tool call nobody
         # was there to approve is flagged rather than closed clean — see
         # `src.agent_runs.unattended_denial_outcome`. Never touches a run
@@ -206,11 +253,13 @@ def close_agent_run_for_job(
         run_status, attention_reason = unattended_denial_outcome(result, run_status)
 
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
-        repo.close_by_job_id(
+        close_run_with_outcome_fallback(
+            repo.close_by_job_id,
             job["id"],
             run_status,
             summary=summarize_answer(result.get("answer")),
             session_id=session_id,
+            outcome=outcome,
             attention_reason=attention_reason,
             error_code=error_code,
             error_message=error_message,

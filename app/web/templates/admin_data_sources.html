@@ -23,7 +23,8 @@
      eyebrow reading "Sources", which spent three lines of chrome saying the
      word the highlighted tab was already saying. #}
   {% set page_hero_title = "Data" %}
-  {% set page_hero_subtitle = "Where the tables come from — the Keboola, BigQuery, Snowflake, Databricks, Jira, local/CSV and SharePoint sources " ~ (instance_brand or 'Agnes') ~ " pulls from, what it registered, and how those tables reach people. Looking to connect an MCP server instead? See <a href=\"/admin/mcp-sources\">MCP sources</a> — the tools an agent calls at runtime." %}
+  {# Block form: `_page_hero.html` renders the subtitle with `| safe`, so the brand must be escaped by the block. #}
+  {% set page_hero_subtitle %}Where the tables come from — the Keboola, BigQuery, Snowflake, Databricks, Jira, local/CSV and SharePoint sources {{ instance_brand or 'Agnes' }} pulls from, what it registered, and how those tables reach people. Looking to connect an MCP server instead? See <a href="/admin/mcp-sources">MCP sources</a> — the tools an agent calls at runtime.{% endset %}
   {% set page_hero_plain = True %}
   {% include "_page_hero.html" %}
   {% include "_admin_tabs.html" %}

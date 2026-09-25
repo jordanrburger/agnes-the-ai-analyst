@@ -23,6 +23,7 @@ import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from app import support_config
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
@@ -239,6 +240,68 @@ def _normalize_primary_key(v):
     return v
 
 
+# Values that reach a page, or a shell command the page tells someone to paste, in a way HTML autoescape
+# cannot make safe: an `href` (autoescape leaves the SCHEME alone), a `<style>` declaration (a `<style>`
+# element does not decode entities, so the `;` of an escaped quote ends the declaration) and a folder
+# name spliced into `mkdir -p ~/<name>` (autoescape is not shell quoting). Each is held to the predicate
+# its resolver applies at render time, so what the editor accepts is what the page will actually use.
+#
+# Only a value the patch CHANGES is checked. The editor resends every leaf it holds, and a stored value
+# that predates the check (an old privacy link, a font stack with quotes) must not turn every unrelated
+# save into a 422; the resolvers already refuse to render it. Not danger fields: an ordinary value is
+# nothing to confirm, an unusable one is something to refuse.
+def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse a NEW value for ``instance.privacy_policy_url``, ``instance.workspace_dir`` or a ``theme.*``
+    colour, font or radius that its page cannot use safely. ``before`` is the stored config the patch is
+    merged into; a value equal to the stored one, blank or ``null`` is never refused.
+    """
+    from app.instance_config import (
+        THEME_CSS_VAR_MAP,
+        clean_css_value,
+        is_safe_link_href,
+        is_safe_workspace_dir_name,
+    )
+
+    def changed_value(section: str, key: str) -> Any:
+        """The patched value of ``section.key``, or ``None`` when absent, blank or the stored one."""
+        patch = sections.get(section)
+        if not isinstance(patch, dict) or key not in patch:
+            return None
+        value = patch[key]
+        stored_section = before.get(section)
+        stored = stored_section.get(key) if isinstance(stored_section, dict) else None
+        if value is None or value == "" or value == stored:
+            return None
+        return value
+
+    value = changed_value("instance", "privacy_policy_url")
+    if value is not None:
+        if not isinstance(value, str):
+            raise HTTPException(status_code=422, detail="instance.privacy_policy_url must be a string")
+        if value.strip() and not is_safe_link_href(value.strip()):
+            raise HTTPException(
+                status_code=422,
+                detail="instance.privacy_policy_url must be an http(s) URL or a relative path",
+            )
+
+    value = changed_value("instance", "workspace_dir")
+    folder = value.strip() if isinstance(value, str) else value
+    if value is not None and (not isinstance(folder, str) or (folder and not is_safe_workspace_dir_name(folder))):
+        raise HTTPException(
+            status_code=422,
+            detail="instance.workspace_dir must be a plain folder name: ASCII letters, digits, '.', '_' and '-'",
+        )
+
+    for key in THEME_CSS_VAR_MAP:
+        value = changed_value("theme", key)
+        if value is not None and clean_css_value(value) is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"theme.{key} holds characters that could end its CSS declaration "
+                "(a semicolon, quote, ampersand, brace, angle bracket, @, backslash, comment, url( or expression()",
+            )
+
+
 # Patches to these section paths must pass _validate_url_not_private. The
 # tuple is `(section, *intermediate_keys, leaf_key)` — same SSRF gate the
 # /configure wizard applies to keboola_url, so an admin can't sneak
@@ -264,6 +327,14 @@ _URL_BEARING_FIELDS: tuple[tuple[str, ...], ...] = (
     ("marketplace", "curators_url"),
     ("auth", "keboola", "stack_url"),
     ("auth", "keboola", "oauth_host"),
+    # Deliberately NOT ("support", "intake_url"). Its save-time check is the
+    # structural `support_config.intake_url_is_usable` (https + host, no DNS,
+    # in `_validate_support_section`), and the private-address refusal stays
+    # where it already is, at send time in `src/net/ssrf_safe_client`. This
+    # gate would resolve the host on every save of the section (the panel
+    # posts every leaf, so even a retry_interval change), and it honors the
+    # SSRF allowlist, which the send path does not: a host it let through
+    # would then be refused on every send, silently.
 )
 
 
@@ -843,6 +914,194 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
         )
 
 
+#: ``support.<key>`` -> the ``AGNES_SUPPORT_*`` variable that overrides it,
+#: owned by ``support_config`` (a non-blank env value wins there). Also the
+#: closed set of keys the editor may write under ``support``.
+_SUPPORT_ENV_LOCKS: dict[str, str] = support_config.SETTING_ENV_NAMES
+
+#: The two secret keys an older recipe may have left under ``support:``.
+#: Never written by the editor; see ``_validate_support_section``.
+_SUPPORT_SECRET_KEYS = frozenset({"intake_secret", "push_secret"})
+
+#: Floor and step for ``support.retry_interval``: the scheduler's minute
+#: resolution, so a value below a minute, or between two, would be stored and
+#: never honored.
+_SUPPORT_RETRY_INTERVAL_MIN = support_config.RETRY_INTERVAL_STEP_SECONDS
+
+
+def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse what ``support_config`` would ignore or refuse at read time.
+
+    * **Only the three non-secret keys.** The two shared secrets are read
+      from the environment or the vault and never from ``instance.yaml``,
+      so a secret typed here would be stored in cleartext and then ignored.
+      The 422 points at where they do go. Any other key is refused too:
+      nothing reads it.
+    * **Env-lock honesty** (409 ``field_locked_by_deployment``, the
+      ``extraction`` shape): a leaf a non-blank ``AGNES_SUPPORT_*`` variable
+      overrides would be saved and never read.
+    * **Values the resolver would silently drop**: an intake URL the sender
+      refuses (not https, or no host), a cutover that does not parse, a
+      retry interval that is not a whole number of seconds >= 60. Each of
+      those reads as "unset" at runtime, so the save is the only moment the
+      admin who made the typo is still looking. A retry interval that is
+      not a multiple of 60 is refused too: the scheduler rounds it up to
+      whole minutes, so it would be stored and never honored. An empty value clears the
+      key and is always accepted.
+    """
+    patch = sections.get("support")
+    if not isinstance(patch, dict):
+        return
+
+    def _blank(value: Any) -> bool:
+        return value is None or (isinstance(value, str) and not value.strip())
+
+    # A blank value is let through: it stores nothing usable, and refusing it
+    # would leave an admin no way to blank a legacy key an older
+    # `${AGNES_SUPPORT_*}` recipe put in the overlay.
+    secrets = sorted(k for k in patch if k in _SUPPORT_SECRET_KEYS and not _blank(patch[k]))
+    if secrets:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"support.{secrets[0]} is not stored in instance.yaml. Set "
+                f"{', '.join(support_config.SECRET_NAMES)} in the server environment or in the "
+                "vault (PUT /api/admin/support-secrets/{name}, `agnes admin support-secret set`)."
+            ),
+        )
+    unknown = sorted(k for k in patch if k not in _SUPPORT_ENV_LOCKS.keys() | _SUPPORT_SECRET_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown support key(s): {', '.join(unknown)}. Editable: {', '.join(_SUPPORT_ENV_LOCKS)}",
+        )
+
+    for key, env_var in _SUPPORT_ENV_LOCKS.items():
+        if key in patch and support_config.env_override(env_var) is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "field_locked_by_deployment",
+                    "section": "support",
+                    "field": key,
+                    "env_var": env_var,
+                    "message": (
+                        f"support.{key} is set by deployment (Terraform) via {env_var} and cannot "
+                        "be changed here; remove the env var on the deployment side first."
+                    ),
+                },
+            )
+
+    url = patch.get("intake_url")
+    if not _blank(url) and (not isinstance(url, str) or not support_config.intake_url_is_usable(url.strip())):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"support.intake_url must be an https URL with a host (the intake secret travels on it), got {url!r}"
+            ),
+        )
+
+    cutover = patch.get("cutover_at")
+    if not _blank(cutover):
+        try:
+            support_config.parse_cutover(cutover)
+        except (AttributeError, TypeError, ValueError):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "support.cutover_at must be an ISO-8601 date or timestamp "
+                    f"(e.g. 2026-10-01 or 2026-10-01T00:00:00Z), got {cutover!r}"
+                ),
+            ) from None
+
+    interval = patch.get("retry_interval")
+    if not _blank(interval) and (
+        not isinstance(interval, int)
+        or isinstance(interval, bool)
+        or interval < _SUPPORT_RETRY_INTERVAL_MIN
+        or interval % _SUPPORT_RETRY_INTERVAL_MIN
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"support.retry_interval must be a whole number of minutes in seconds (a multiple "
+                f"of {_SUPPORT_RETRY_INTERVAL_MIN}, at least {_SUPPORT_RETRY_INTERVAL_MIN}): the "
+                f"scheduler runs on whole minutes, got {interval!r}"
+            ),
+        )
+
+
+def _resolve_support_defaults(fields: dict[str, Any]) -> None:
+    """Render each ``support`` leaf's in-force value as its default.
+
+    ``collectSection`` posts every rendered leaf, so the registry literal
+    would overwrite a static-only value on the next save of any sibling: a
+    blank ``intake_url`` would switch the mirror off, and a 900 would replace
+    the operator's retry cadence. Each value is read with the parser the
+    runtime uses, and one the runtime cannot use renders blank, so posting it
+    back never fails the save validator.
+    """
+    from app.instance_config import get_value
+
+    support = fields["support"]
+    url = str(get_value("support", "intake_url", default="") or "").strip()
+    support["intake_url"]["default"] = url if support_config.intake_url_is_usable(url) else ""
+    cutover = str(get_value("support", "cutover_at", default="") or "").strip()
+    try:
+        support_config.parse_cutover(cutover)
+    except ValueError:
+        cutover = ""
+    support["cutover_at"]["default"] = cutover
+    support["retry_interval"]["default"] = support_config.retry_interval_seconds()
+
+
+def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
+    """Show the value an ``AGNES_SUPPORT_*`` variable pins, not the
+    ``instance.yaml`` value under it, for GET /server-config.
+
+    The panel's locked branch renders the SECTION value, so without this a
+    pinned intake URL would render the stale file value under a "locked"
+    badge: the admin told the instance mirrors to a host it does not use.
+    None of the three is a secret.
+    """
+    support = sections.get("support")
+    if not isinstance(support, dict):
+        return
+    for key, env_var in _SUPPORT_ENV_LOCKS.items():
+        pinned = support_config.env_override(env_var)
+        if key == "intake_url" and support_config.pinned_intake_url():
+            pinned = support_config.pinned_intake_url()
+        if pinned is not None:
+            support[key] = pinned
+
+
+def _apply_support_env_locks(fields: dict[str, Any]) -> None:
+    """Mark the ``support`` leaves an ``AGNES_SUPPORT_*`` variable pins, so the
+    panel renders them read-only with the value actually in force.
+
+    Same ``env_var``/``env_locked`` contract as
+    :func:`_apply_extraction_env_locks`, computed per request to match what
+    :func:`_validate_support_section` checks on write. The rendered
+    ``default`` becomes the env value: none of the three is a secret, and
+    showing the stale ``instance.yaml`` value under a read-only label would
+    tell the admin the instance mirrors somewhere it does not.
+    """
+    support = fields.get("support")
+    if not isinstance(support, dict):
+        return
+    for key, env_var in _SUPPORT_ENV_LOCKS.items():
+        spec = support.get(key)
+        if not isinstance(spec, dict):
+            continue
+        if key == "intake_url" and support_config.pinned_intake_url():
+            continue
+        spec["env_var"] = env_var
+        pinned = support_config.env_override(env_var)
+        spec["env_locked"] = pinned is not None
+        if pinned is not None:
+            spec["default"] = pinned
+
+
 def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
     """Validate the chat section patch when present.
 
@@ -1342,6 +1601,11 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # derive it from: `producer.command`/`.module`/`.env_passthrough`,
     # `schedule` and `timeout_s` (see `_KNOWN_FIELDS['extraction']`).
     "extraction",
+    # `support` carries the outbound issue-report mirror's non-secret
+    # settings (`intake_url`, `cutover_at`, `retry_interval`). Its two shared
+    # secrets are never written here: `_validate_support_section` refuses
+    # them and they live in the vault (`/api/admin/support-secrets`).
+    "support",
 )
 
 _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
@@ -1354,6 +1618,92 @@ _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
 # the audit entry can flag the change as high-risk and the UI can surface
 # the right warning copy.
 _DANGER_SECTIONS: tuple[str, ...] = ("auth", "server")
+
+# Field-level danger: a section that is mostly harmless branding/config but
+# carries a few leaves that are raw markup BY DESIGN — trusted-operator HTML/JS
+# rendered unescaped (`| safe`) into pages other people see:
+#   logo_svg / logo_mark_svg  the brand slot (`_app_rail.html`, `login.html`,
+#                             `chat.html`); logo_svg is on the pre-auth /login
+#   support / overview        the /home welcome hero (`_home_hero_intro.html`);
+#                             support is also on the /privacy page
+#   custom_scripts            `base.html`'s head/body injection points
+# All of them apply live, with no restart — the least-friction, widest-reach
+# write surface in this whole editor. The rest of `instance` (name, subtitle,
+# theme, favicon, ...) is plain text an admin edits routinely, so gating the
+# WHOLE section the way auth/server are gated would put a confirmation dialog
+# in front of a harmless rename. Keyed off the specific leaves instead, and
+# enforced by VALUE CHANGE (see `_danger_fields_touched`), not mere presence
+# in the patch — the editor always resends every leaf of the section it's
+# saving, so a presence check alone would trip on every future save of an
+# instance that has ever had a custom logo.
+#
+# A leaf that is NOT meant to be markup but reaches a page in a way autoescape
+# cannot make safe is a bug in its SINK, not something to confirm:
+# `instance.brand` (it was spliced into a hero subtitle) is escaped in the
+# templates; `instance.privacy_policy_url` (an `href`), `theme.*` (a CSS
+# declaration) and `instance.workspace_dir` (a pasted shell command) are held
+# to what their resolvers will render — see `_validate_sink_values_in_patch`.
+# `instance.custom_preamble` (text prepended to the install prompt) is
+# deliberately outside this gate: it is not markup, and the welcome-template,
+# prompts and workspace-prompt endpoints replace the whole prompt with no
+# confirmation, so gating one leaf would leave the class open.
+#
+# The confirmation belongs to THIS endpoint (the server-config editor and
+# `agnes admin config apply`); other admin endpoints that write rendered
+# content, such as the welcome template and the prompt endpoints, are separate
+# and are not gated by it.
+#
+# `tests/test_instance_leaf_escaping.py` renders every text leaf as a markup
+# canary and fails when one that is not listed here comes out unescaped.
+_DANGER_FIELDS: dict[str, tuple[str, ...]] = {
+    "instance": ("logo_svg", "logo_mark_svg", "support", "overview", "custom_scripts"),
+}
+
+
+def _is_meaningfully_set(value: Any) -> bool:
+    """False for "nothing here" — ``None``, ``""``, ``[]``, ``{}``.
+
+    The editor resends every leaf of the section it's saving, including an
+    unset field's rendered-blank default (an empty string for a text input,
+    an empty array for a never-populated `custom_scripts` list) — so
+    ``None -> ""`` is not a value change an operator introduced, it's the
+    field being sent at all. Only a save that puts a real, non-empty payload
+    in one of these leaves is the thing worth a confirmation click; clearing
+    one back out removes risk rather than adding it, so that isn't flagged
+    either.
+    """
+    return value not in (None, "", [], {})
+
+
+def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -> list[str]:
+    """Dotted ``section.field`` paths from ``_DANGER_FIELDS`` whose patch
+    value is a real, non-empty payload that differs from what's currently
+    stored.
+
+    A field absent from the patch was never "touched" — its section wasn't
+    necessarily even part of this save in a way that reaches this field. A
+    field present but unchanged, or resent at its blank default (see
+    ``_is_meaningfully_set``), is not "touched" either — only a save that
+    actually introduces or changes a non-empty dangerous payload should
+    cost the operator a confirmation click.
+    """
+    touched: list[str] = []
+    for section, fields in _DANGER_FIELDS.items():
+        patch = sections.get(section)
+        if not isinstance(patch, dict):
+            continue
+        current_section = current.get(section)
+        if not isinstance(current_section, dict):
+            current_section = {}
+        for field in fields:
+            if field not in patch:
+                continue
+            new_value = patch[field]
+            if not _is_meaningfully_set(new_value):
+                continue
+            if new_value != current_section.get(field):
+                touched.append(f"{section}.{field}")
+    return touched
 
 
 # --- Honest restart_required ------------------------------------------------
@@ -1403,6 +1753,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "email": "restart",  # conservative: the actual SMTP send path (app/auth/providers/email.py, password.py) reads SMTP_HOST/SMTP_USER/SMTP_PASSWORD straight from os.environ, never from get_value("email", ...) — a save here was not observed to change behavior at all, live or restart; "restart" is the non-overclaiming answer
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
+    "support": "restart",  # partial: `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), so a save reaches the next report immediately; but the scheduler decides ONCE at start whether the `support-sync` retry row exists and at what cadence (services/scheduler/__main__.py::_support_sync_schedule from build_jobs()), so a save that first makes the tracker reachable, or that changes `retry_interval`, leaves failed sends unretried (or retried at the old cadence) until the scheduler restarts. Same reasoning as `session_analysis`
     "corporate_memory": "restart",  # partial: most keys (distribution_mode/approval_mode/sources.*) are read fresh via get_corporate_memory_config() per page render, but corporate_memory.confidence is applied ONCE at startup via services/corporate_memory/confidence.configure() (app/main.py) — conservative for the whole section, same reasoning as auth
 }
 
@@ -1704,6 +2055,40 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a table that already carries one stays protected — and the "
                 "distribution interlock stays enforced — regardless of this "
                 "flag's later state. New feature — off by default."
+            ),
+        },
+    },
+    # The outbound issue-report mirror (app/support_config.py). Non-secret
+    # keys only: the two shared secrets resolve env > vault and are managed
+    # through /api/admin/support-secrets, never through this editor.
+    "support": {
+        "intake_url": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The support tracker's https intake endpoint this instance POSTs reports and "
+                "replies to. Empty = nothing is sent. Read on every send, so a save reaches the "
+                "next report without a restart. Overridden by AGNES_SUPPORT_INTAKE_URL."
+            ),
+        },
+        "cutover_at": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "ISO-8601 date or timestamp (naive = UTC). Reports filed before it are never "
+                "mirrored; empty = no report is mirrored at all. Overridden by "
+                "AGNES_SUPPORT_CUTOVER_AT."
+            ),
+        },
+        "retry_interval": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "Seconds between retries of sends that did not complete, minutes-granular: a "
+                "multiple of 60, min 60, default 900. "
+                "The retry job is registered when the scheduler starts, so a change here, or "
+                "turning the mirror on for the first time, is retried on the new footing only "
+                "after a scheduler restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
         },
     },
@@ -3961,9 +4346,10 @@ class ServerConfigUpdateRequest(BaseModel):
 
     Only the sections listed in `_EDITABLE_SECTIONS` are accepted; anything
     else is rejected with 400. `confirm_danger` must be true if the patch
-    touches any danger-zone section (auth.*, server.*), and
-    `confirm_connection_change` must be true to repoint a data source that
-    already has registrations.
+    touches a danger-zone section (auth.*, server.*) or changes one of the
+    raw-markup fields in `_DANGER_FIELDS` (`instance`: logo_svg, logo_mark_svg,
+    support, overview, custom_scripts), and `confirm_connection_change` must
+    be true to repoint a data source that already has registrations.
     """
 
     sections: dict[str, dict[str, Any]] = Field(
@@ -3972,7 +4358,10 @@ class ServerConfigUpdateRequest(BaseModel):
     )
     confirm_danger: bool = Field(
         default=False,
-        description="Must be true to apply changes touching auth.* or server.*",
+        description=(
+            "Must be true to apply changes touching auth.* or server.*, or changing one "
+            "of the raw-markup instance fields listed as danger_fields on GET"
+        ),
     )
     confirm_connection_change: bool = Field(
         default=False,
@@ -4086,6 +4475,7 @@ def _known_fields_resolved() -> dict:
     from app.instance_config import get_nav_style
 
     fields["instance"]["nav_style"]["default"] = get_nav_style()
+    _resolve_support_defaults(fields)
     # Env-lock honesty (T3): mark the extraction leaves a deploy-time env var
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
@@ -4094,6 +4484,8 @@ def _known_fields_resolved() -> dict:
     # these live in `auth`/`data_source`, so they get their own cross-section
     # pass rather than riding the `extraction`-scoped one above.
     _apply_endpoint_env_locks(fields)
+    # And for the `support` leaves an AGNES_SUPPORT_* variable overrides.
+    _apply_support_env_locks(fields)
     return fields
 
 
@@ -4305,6 +4697,7 @@ async def get_server_config(
     # deploy-time env var currently pins, not whatever instance.yaml happens
     # to hold underneath it — see `_apply_extraction_env_overrides`.
     _apply_extraction_env_overrides(sections)
+    _apply_support_env_overrides(sections)
     log_safe(
         user_id=user.get("id"),
         action="server_config.read",
@@ -4315,6 +4708,7 @@ async def get_server_config(
         "sections": sections,
         "editable_sections": list(_EDITABLE_SECTIONS),
         "danger_sections": list(_DANGER_SECTIONS),
+        "danger_fields": {section: list(fields) for section, fields in _DANGER_FIELDS.items()},
         "secret_key_patterns": list(_SECRET_KEY_PATTERNS),
         # Known-but-optional fields per section so the UI can render
         # placeholders for fields the operator hasn't set yet (Phase J).
@@ -4558,6 +4952,14 @@ async def update_server_config(
     # sentinel, leaving the stored name untouched).
     _validate_secret_env_names_in_patch(scrubbed_sections)
 
+    # support.*: only the non-secret keys, the env-lock refusal, and the
+    # values support_config would otherwise read as unset without a word.
+    # On the SCRUBBED sections for the same reason as the check above: a
+    # client round-tripping a GET payload whose static config carried a
+    # masked `support.push_secret` must not be refused for a sentinel it
+    # never typed.
+    _validate_support_section(scrubbed_sections)
+
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their
     # disjoint patches, and the second os.replace would silently drop the
@@ -4576,6 +4978,20 @@ async def update_server_config(
         # we acquired the lock.
         reset_cache()
         before = _load_current_instance_yaml()
+
+        # Field-level danger gate, INSIDE the lock and before any write, on the
+        # SAME snapshot the merge below and the audit diff are computed from — a
+        # pre-lock read could disagree with them under a concurrent save, and the
+        # audit row's `danger_fields` would then contradict its own `diff`.
+        danger_fields = _danger_fields_touched(before, request.sections)
+        if danger_fields and not request.confirm_danger:
+            raise HTTPException(
+                status_code=400,
+                detail=f"field(s) {', '.join(danger_fields)} require confirm_danger=true",
+            )
+
+        # Same snapshot, same lock: only a value this save CHANGES is held to the sink rules.
+        _validate_sink_values_in_patch(before, request.sections)
 
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the
@@ -4638,6 +5054,7 @@ async def update_server_config(
         params={
             "sections": sorted(request.sections.keys()),
             "danger_sections": danger_touched,
+            "danger_fields": danger_fields,
             "diff": diff,
             "diff_count": len(diff),
         },
@@ -4655,6 +5072,9 @@ async def update_server_config(
         "sections_effect": sections_effect,
         "sections_updated": sorted(request.sections.keys()),
         "diff_count": len(diff),
+        # The gated leaves this save treated as CHANGED (also in the audit row): a clearing or a resend of the
+        # stored value is not one, which a client's own diff cannot tell.
+        "danger_fields": danger_fields,
     }
 
 
