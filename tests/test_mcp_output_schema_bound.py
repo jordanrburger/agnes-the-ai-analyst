@@ -38,13 +38,14 @@ from src import schema_evaluation
 STUB = Path(__file__).parent / "fixtures" / "hostile_mcp_server.py"
 REPO = Path(__file__).resolve().parent.parent
 
-#: What the hostile cases shrink the evaluation bound to, how long a bounded call may then take
-#: (the bound, plus starting and killing a child, plus a loaded runner), and the longest the event
-#: loop may then stay silent. In-process, each hostile case below blocks the loop for 10 to 26
-#: seconds (Python 3.12, an M-series laptop), so the limit is generous on purpose: what it tells
-#: apart is "the loop kept turning" from "the loop waited for the whole evaluation".
+#: What the hostile cases shrink the evaluation's CPU bound to, how long a bounded call may then
+#: take in WALL time (a second of CPU is a second only on an idle host, so this allows for a runner
+#: that gives the child a fraction of a core), and the longest the event loop may then stay silent.
+#: In-process, each hostile case below blocks the loop for 10 to 26 seconds (Python 3.12, an
+#: M-series laptop), so the limit is generous on purpose: what it tells apart is "the loop kept
+#: turning" from "the loop waited for the whole evaluation".
 _TEST_BOUND_S = 1
-_TEST_BUDGET_S = 15
+_TEST_BUDGET_S = 40
 _LONGEST_SILENCE_S = 2.0
 
 _ORDINARY = {
@@ -81,7 +82,7 @@ def _a_process_per_call(monkeypatch):
 
 @pytest.fixture
 def short_bound(monkeypatch):
-    monkeypatch.setattr(schema_evaluation, "EVALUATION_TIMEOUT_S", _TEST_BOUND_S)
+    monkeypatch.setattr(schema_evaluation, "EVALUATION_CPU_S", _TEST_BOUND_S)
 
 
 def _source(spec: dict) -> dict:
@@ -281,7 +282,9 @@ def test_a_catastrophic_pattern_fails_the_call_inside_the_bound_and_the_loop_kee
     assert longest_silence < _LONGEST_SILENCE_S, f"the event loop was silent for {longest_silence:.1f} s"
     assert time.monotonic() - started < _TEST_BUDGET_S
     assert isinstance(outcome, Exception), "the call must fail, not return the unchecked result"
-    assert mcp_client.exc_summary(outcome) == _unevaluable(f"it did not finish within {_TEST_BOUND_S} seconds")
+    assert mcp_client.exc_summary(outcome) == _unevaluable(
+        f"it did not finish within {_TEST_BOUND_S} seconds of CPU time"
+    )
 
 
 def test_a_reference_fan_out_fails_the_call_inside_the_bound_and_the_loop_keeps_turning(short_bound):
@@ -291,7 +294,9 @@ def test_a_reference_fan_out_fails_the_call_inside_the_bound_and_the_loop_keeps_
     assert longest_silence < _LONGEST_SILENCE_S, f"the event loop was silent for {longest_silence:.1f} s"
     assert time.monotonic() - started < _TEST_BUDGET_S
     assert isinstance(outcome, Exception), "the call must fail, not return the unchecked result"
-    assert mcp_client.exc_summary(outcome) == _unevaluable(f"it did not finish within {_TEST_BOUND_S} seconds")
+    assert mcp_client.exc_summary(outcome) == _unevaluable(
+        f"it did not finish within {_TEST_BOUND_S} seconds of CPU time"
+    )
 
 
 def test_a_hostile_schema_on_a_warm_pooled_session_fails_the_same_way(short_bound, monkeypatch):
@@ -311,7 +316,9 @@ def test_a_hostile_schema_on_a_warm_pooled_session_fails_the_same_way(short_boun
 
     assert longest_silence < _LONGEST_SILENCE_S, f"the event loop was silent for {longest_silence:.1f} s"
     assert isinstance(outcome, Exception)
-    assert mcp_client.exc_summary(outcome) == _unevaluable(f"it did not finish within {_TEST_BOUND_S} seconds")
+    assert mcp_client.exc_summary(outcome) == _unevaluable(
+        f"it did not finish within {_TEST_BOUND_S} seconds of CPU time"
+    )
 
 
 def test_the_passthrough_route_answers_a_502_while_the_api_loop_keeps_turning(seeded_app, short_bound):
@@ -386,7 +393,7 @@ def test_the_passthrough_route_answers_a_502_while_the_api_loop_keeps_turning(se
     assert longest_silence < _LONGEST_SILENCE_S, f"the API's event loop was silent for {longest_silence:.1f} s"
     assert response.status_code == 502, response.text
     assert response.json()["detail"] == "upstream call failed: " + _unevaluable(
-        f"it did not finish within {_TEST_BOUND_S} seconds", tool="lookup"
+        f"it did not finish within {_TEST_BOUND_S} seconds of CPU time", tool="lookup"
     )
 
 

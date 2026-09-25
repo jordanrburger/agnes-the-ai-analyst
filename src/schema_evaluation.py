@@ -7,8 +7,9 @@ thread survives ``^(a+)+$`` against a near-match; it follows ``$ref`` chains and
 while the process grows by hundreds of megabytes a second; and, given the chance, it answers a
 ``$ref`` that is a URL with a blocking HTTP GET and reads a ``file:`` one. A schema that is not
 ours is therefore handed to ``src/_schema_eval_worker.py`` in a child process
-(``src/_subprocess_runner.py``) that is killed after :data:`EVALUATION_TIMEOUT_S`, caps its own
-memory, and can reach nothing but the two values it was given.
+(``src/_subprocess_runner.py``) that is held to :data:`EVALUATION_CPU_S` seconds of CPU time (a bound
+that does not move with the host's load, unlike the wall clock, which is only a backstop),
+caps its own memory, and can reach nothing but the two values it was given.
 
 Two callers go through here, and each phrases the outcome in its own words:
 
@@ -36,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import signal
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -45,16 +47,24 @@ from src._subprocess_runner import SubprocessJobError, run_subprocess_job
 
 logger = logging.getLogger(__name__)
 
-#: How long ONE schema may take to be evaluated against ONE value, in seconds. A real schema takes
-#: milliseconds; what costs is the child's start (0.06 s on an idle laptop, 0.25 s in a small
-#: Linux container) and the value, at 0.2 to 0.3 s per megabyte of JSON. So this allows a value of
-#: roughly 15 MB on an idle host (measured, Linux, 2 CPUs: 16 MB just fits, 21 MB does not) but only
-#: a few MB while every CPU is busy, because the bound is wall-clock and the child then shares the
-#: CPUs (2.6 MB took 1.3 to 4.1 s beside one normal-priority spinner per CPU, 5.2 MB was refused). A
-#: big value under ``uniqueItems`` is quadratic (3,000 objects took 4 s). A backstop against a schema
-#: written to run forever, not a tuning knob, and not a promise about how big a legitimate value may
-#: be. A bound on the child's CPU time, with this as the wall-clock backstop, would not move with load.
-EVALUATION_TIMEOUT_S = 5
+#: How much CPU ONE evaluation may use, in seconds: the bound that decides. What a hostile schema
+#: burns is CPU, and what a legitimate value needs is CPU (the child's start, 0.06 s on an idle
+#: laptop and 0.25 s in a small Linux container, and 0.2 to 0.3 s per megabyte of JSON), and neither
+#: changes when the host is busy, which a wall-clock bound does not survive: measured on Linux with 2
+#: CPUs, 2.6 MB took 0.7 s idle and 4.1 s beside one busy process per CPU, and 5.2 MB was refused. So
+#: this is the size of value that can be checked, whatever the load: roughly 19 MB of JSON on the
+#: machine that was measured (an arm64 Linux VM: 16 MB used 3.5 CPU seconds, 23 MB used 6.4), less on
+#: a slower CPU. A big value under ``uniqueItems`` is quadratic (3,000 objects took 4 s). What a
+#: hostile upstream may burn per call is this many seconds of one core. A backstop against a schema
+#: written to run forever, not a tuning knob, and not a promise about how big a legitimate value may be.
+EVALUATION_CPU_S = 5
+
+#: How long ONE evaluation may take on the wall clock, in seconds: only a backstop for a child that
+#: is starved rather than busy (it uses no CPU while it waits for one), so it leaves room for a host
+#: several times too busy to give it a core (measured: 3x to 5x with one busy process per CPU). A
+#: child that burns its CPU seconds never gets this far, but on a busy host it holds its pool slot
+#: for a multiple of them (a hostile pattern held it 18 to 20 s with every CPU busy, 6 s idle).
+EVALUATION_WALL_CLOCK_S = 30
 
 _EVALUATOR_MODULE = "src._schema_eval_worker"
 
@@ -119,14 +129,17 @@ def evaluate(instance: Any, schema: Any) -> Verdict:
         try:
             reply = run_subprocess_job(
                 _EVALUATOR_MODULE,
-                {"instance": instance, "schema": schema},
-                timeout_sec=EVALUATION_TIMEOUT_S,
+                {"instance": instance, "schema": schema, "cpu_seconds": EVALUATION_CPU_S},
+                timeout_sec=EVALUATION_WALL_CLOCK_S,
             )
             break
         except SubprocessJobError as exc:
             if exc.exit_code is None:  # the runner's only exit_code=None failure is the wall-clock timeout
-                logger.warning("schema evaluation exceeded %ss and was killed", EVALUATION_TIMEOUT_S)
-                return Verdict("unevaluable", f"it did not finish within {EVALUATION_TIMEOUT_S} seconds")
+                logger.warning("schema evaluation outlasted %ss of wall clock and was killed", EVALUATION_WALL_CLOCK_S)
+                return Verdict("unevaluable", f"it did not finish within {EVALUATION_WALL_CLOCK_S} seconds")
+            if exc.exit_code == -signal.SIGXCPU:  # the kernel stopped it at its CPU limit: the evaluation itself
+                logger.warning("schema evaluation used its %s CPU seconds and was stopped", EVALUATION_CPU_S)
+                return Verdict("unevaluable", f"it did not finish within {EVALUATION_CPU_S} seconds of CPU time")
             logger.warning(
                 "schema evaluator failed (attempt %d of %d): %s (stderr tail: %r)",
                 attempt + 1,
