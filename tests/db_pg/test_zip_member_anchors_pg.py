@@ -43,7 +43,7 @@ def _setup_pg(pg_engine, monkeypatch, tmp_path):
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -105,7 +105,7 @@ def _claim_count(engine, file_id: str) -> int:
 
 
 def _seed_claim(repo, *, file_id: str, corpus_id: str, natural_key: str, sha: str, quote: str) -> str:
-    fact_id = repo.create_fact(type="engagement")
+    fact_id = repo.create_node(type="engagement")
     repo.add_alias(fact_id=fact_id, type="engagement", natural_key=natural_key)
     repo.add_claim(fact_id=fact_id, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256=sha, quote=quote)
     return fact_id
@@ -156,9 +156,9 @@ def test_three_member_zip_gets_three_member_anchors_resolvable_by_doc_id(pg_repo
     # A claim citing ONE member (by its own doc_id, no `documents[]` entry
     # needed — the anchor was already written at bundle-ingest time) attaches
     # to that member's row, not the archive's.
-    facts_repo = pg_repos.facts_repo()
+    graph_repo = pg_repos.graph_repo()
     b_member = members["b.md"]
-    result = facts_repo.ingest_batch(
+    result = graph_repo.ingest_batch(
         nodes=[
             {
                 "id": "engagement:proj-b",
@@ -197,7 +197,7 @@ def test_reupload_with_one_member_changed_purges_only_that_members_claims(pg_rep
     corpus_id = _new_corpus(pg_repos, "reupload-3")
     sources_repo = pg_repos.corpus_file_sources_repo()
     cf_repo = pg_repos.corpus_files_repo()
-    facts_repo = pg_repos.facts_repo()
+    graph_repo = pg_repos.graph_repo()
 
     v1 = _zip_bytes({"a.md": b"alpha v1", "b.md": b"beta v1", "c.md": b"gamma v1"})
     stored_v1 = _store(corpus_id, "dump.zip", v1)
@@ -224,7 +224,7 @@ def test_reupload_with_one_member_changed_purges_only_that_members_claims(pg_rep
     claims_by_name = {}
     for name, member in members_v1.items():
         claims_by_name[name] = _seed_claim(
-            facts_repo,
+            graph_repo,
             file_id=member["id"],
             corpus_id=corpus_id,
             natural_key=f"engagement:{name}",
@@ -308,7 +308,7 @@ def test_member_rename_is_delete_old_and_create_new_not_an_in_place_move(pg_repo
     corpus_id = _new_corpus(pg_repos, "rename-1")
     sources_repo = pg_repos.corpus_file_sources_repo()
     cf_repo = pg_repos.corpus_files_repo()
-    facts_repo = pg_repos.facts_repo()
+    graph_repo = pg_repos.graph_repo()
 
     v1 = _zip_bytes({"a.md": b"same bytes"})
     stored_v1 = _store(corpus_id, "dump.zip", v1)
@@ -328,7 +328,7 @@ def test_member_rename_is_delete_old_and_create_new_not_an_in_place_move(pg_repo
     ingest_bundle(corpus_id, archive_id, stored_v1.storage_path, ingest_child=_fake_index_with_chunk)
     old_member = _members_by_filename(pg_repos, archive_id)["a.md"]
     _seed_claim(
-        facts_repo,
+        graph_repo,
         file_id=old_member["id"],
         corpus_id=corpus_id,
         natural_key="engagement:renamed",
@@ -462,8 +462,8 @@ def test_identity_grounded_quote_accepted_for_the_member_not_the_archive(pg_repo
 
     member = _members_by_filename(pg_repos, archive_id)["Project Kemp/Overview.md"]
 
-    facts_repo = pg_repos.facts_repo()
-    result = facts_repo.ingest_batch(
+    graph_repo = pg_repos.graph_repo()
+    result = graph_repo.ingest_batch(
         nodes=[
             {
                 "id": "fact:project-kemp",
@@ -593,7 +593,7 @@ def test_reserved_stable_id_refused_at_facts_ingest(pg_repos, pg_engine):
     member's `source_doc_id`, hijacking the citation key. Refused up front,
     whole batch, before any document is resolved."""
     from src.ingest.bundle import ingest_bundle
-    from src.repositories.facts_pg import IngestReservedStableId
+    from src.repositories.graph_pg import IngestReservedStableId
 
     corpus_id = _new_corpus(pg_repos, "impersonate-2")
     data = _zip_bytes({"member.md": b"the real member's content"})
@@ -611,11 +611,11 @@ def test_reserved_stable_id_refused_at_facts_ingest(pg_repos, pg_engine):
     real_stable_id = f"{archive_id}!member.md"
     original_doc_id = pg_repos.corpus_file_sources_repo().get(member["id"])["source_doc_id"]
 
-    facts_repo = pg_repos.facts_repo()
+    graph_repo = pg_repos.graph_repo()
     import pytest as _pytest
 
     with _pytest.raises(IngestReservedStableId) as excinfo:
-        facts_repo.ingest_batch(
+        graph_repo.ingest_batch(
             documents=[
                 {
                     "doc_id": "attackerdoc00000",
@@ -646,14 +646,14 @@ def test_facts_ingest_http_400s_on_reserved_stable_id(pg_engine, monkeypatch, tm
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     auth = {"Authorization": f"Bearer {admin_token}"}
 
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     cr = client.post("/api/collections", json={"name": "Facts Reserved Shape"}, headers=auth)
     assert cr.status_code == 201, cr.text
     corpus_id = cr.json()["id"]
 
     forged = "cf_deadbeefdeadbeef!x.md"
     resp = client.post(
-        "/api/facts/ingest",
+        "/api/graph/ingest",
         json={
             "documents": [{"doc_id": "somedoc00000000", "corpus_id": corpus_id, "stable_id": forged}],
             "nodes": [
@@ -690,7 +690,7 @@ def test_bundle_to_non_bundle_replacement_purges_children_chunks_claims_and_anch
     sources_repo = pg_repos.corpus_file_sources_repo()
     cf_repo = pg_repos.corpus_files_repo()
     chunks_repo = corpus_chunks_repo()
-    facts_repo = pg_repos.facts_repo()
+    graph_repo = pg_repos.graph_repo()
 
     v1 = _zip_bytes({"a.md": b"alpha content", "b.md": b"beta content"})
     stored_v1 = _store(corpus_id, "report.zip", v1)
@@ -714,7 +714,7 @@ def test_bundle_to_non_bundle_replacement_purges_children_chunks_claims_and_anch
     assert set(members) == {"a.md", "b.md"}
     for name, member in members.items():
         _seed_claim(
-            facts_repo,
+            graph_repo,
             file_id=member["id"],
             corpus_id=corpus_id,
             natural_key=f"engagement:typechange-{name}",

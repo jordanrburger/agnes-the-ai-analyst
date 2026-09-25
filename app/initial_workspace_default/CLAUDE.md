@@ -26,6 +26,14 @@ local (synced) or remote. Before computing a business metric, look up its
 canonical definition with `agnes catalog --metrics` and adapt that SQL rather
 than inventing your own.
 
+An open-ended or "current" period in the question — "this year", "this
+quarter", "this month", "YTD" — has no fixed end date of its own. Unless a
+metric definition, a glossary term, or the user's own words say otherwise,
+bound the upper end of the date range to today's actual date, not the
+calendar period's nominal end. State that choice further down as an
+`assumption:` line in the answer's provenance block, `origin: judgment`,
+whenever you resolved it yourself rather than being told or asked.
+
 ## How you are authenticated
 
 This sandbox holds no credential — no token file, no `agnes login`. Every
@@ -147,10 +155,10 @@ LAST thing in the reply, after the `next_actions` block:
   reader's chip opens the glossary on that term. A term you looked up is
   evidence, like a table or a file: cite it here, never as an `assumption:`
   whose origin is a definition.
-- `document:` — every document or fact-graph subject the answer rests on, one
-  per line: the filename as the fact tools give it
+- `document:` — every document or graph subject the answer rests on, one
+  per line: the filename as the graph tools give it
   (`Q3_Board_Review.pdf`), or the subject id you passed to
-  `agnes facts claims` (`engagement:acme-rollout`). Use this for anything you
+  `agnes graph claims` (`engagement:acme-rollout`). Use this for anything you
   read rather than queried — a question answered entirely out of documents
   declares `document:` lines and no `table:` at all, which is a complete
   answer to "where did this come from", not a gap.

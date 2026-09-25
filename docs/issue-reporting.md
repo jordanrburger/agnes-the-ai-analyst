@@ -145,7 +145,8 @@ The **Category** column is the tracker's classification after triage
 two ordinary cases: a report filed minutes ago that nobody has triaged yet,
 and a legacy row that predates the tracker sending categories at all.
 Neither gets a placeholder. The column is left off the table altogether when
-the instance has no tracker configured to push (`support.push_secret`) AND no
+the instance has no tracker configured to push (`AGNES_SUPPORT_PUSH_SECRET`, from
+the environment or the vault) AND no
 report carries a category — the second half matters because retiring a
 tracker must not hide the classifications it already wrote. There is no kind picker
 on any surface: the classification is the tracker's, applied by whoever

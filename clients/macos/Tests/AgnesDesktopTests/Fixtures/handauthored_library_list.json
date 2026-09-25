@@ -1,0 +1,36 @@
+{
+  "generated_for": {"account_id": "u_1", "instance_id": "i_1", "credential": "stack_pat"},
+  "definitions": {"semantic_models": 3, "metrics": 78, "glossary_terms": 18, "browse_path": "/semantic-layer?tab=all_metrics"},
+  "counts": {"knowledge": 13, "capabilities": 17, "in_stack": 5},
+  "tabs": [
+    {"key": "knowledge", "label": "Knowledge", "sections": [
+      {"key": "data_package", "label": "Data packages", "lede": "Governed data you can query.", "total": 5,
+       "rows": [
+         {"key": "data_package:crm", "kind": "data_package", "id": "crm",
+          "backing": {"service": "stack", "type": "data_package"},
+          "name": "CRM - Customers, Contracts & Sales",
+          "description": "Accounts, contacts and closed revenue.",
+          "owner": {"kind": "workspace", "label": "Your workspace", "name": null, "is_me": false},
+          "sharing": {"kind": "shared_with_me", "label": "Shared with you"},
+          "access": {"member": true, "requirement": "required", "label": "Your agents use this",
+            "actions": {
+              "add": {"available": false, "reason": "already_member", "label": null},
+              "remove": {"available": false, "reason": "required_by_admin", "label": "Required by your admin"}
+            }},
+          "detail_path": "/library/crm",
+          "future_field_a_newer_server_adds": 42},
+         {"key": "data_package:web", "kind": "data_package", "id": "web",
+          "name": "Web sessions",
+          "owner": {"kind": "me", "label": "You", "name": "Ada", "is_me": true},
+          "sharing": {"kind": "private", "label": "Private"},
+          "access": {"member": false, "requirement": "available", "label": null,
+            "actions": {
+              "add": {"available": true, "reason": "not_member", "label": "Add to my agents"},
+              "remove": {"available": false, "reason": "not_member", "label": null}
+            }}}
+       ]}
+    ]},
+    {"key": "capabilities", "label": "Capabilities", "sections": []}
+  ],
+  "next_cursor": null
+}

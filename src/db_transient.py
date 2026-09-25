@@ -40,7 +40,7 @@ import sqlalchemy as sa
 #: Deliberately NOT the full SQLSTATE space — e.g. 57P03 (admin shutdown)
 #: is a deliberate operator action, not a hiccup, and is left to fail on the
 #: first attempt like any other. Mirrors the checked-by-code convention
-#: already used in ``src/repositories/facts_pg.py`` (``exc.orig.sqlstate ==
+#: already used in ``src/repositories/graph_pg.py`` (``exc.orig.sqlstate ==
 #: "23503"``) rather than string-matching the exception's message.
 _TRANSIENT_SQLSTATES = frozenset(
     {

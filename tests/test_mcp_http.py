@@ -9,8 +9,8 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -151,7 +151,7 @@ class TestAuthMiddleware:
     def test_query_param_token_still_yields_an_authorization_header(self, seeded_app, monkeypatch):
         """Every foundation tool gets its credential from `headers_fn()`, and
         the facts tools additionally resolve a caller out of it
-        (`_facts_caller`). Both would break for a `?token=`-authenticated SSE
+        (`_graph_caller`). Both would break for a `?token=`-authenticated SSE
         session if the middleware left that path without an Authorization
         header — so pin that it normalizes the query param into the same
         `_current_token` the header path sets, which is what `_headers()`
@@ -161,7 +161,7 @@ class TestAuthMiddleware:
         off (#1656)."""
         import asyncio
 
-        from app.api.mcp.foundation_tools import _facts_caller
+        from app.api.mcp.foundation_tools import _graph_caller
         from app.api.mcp_http import _AuthMiddleware, _headers
 
         monkeypatch.setenv("AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN", "true")
@@ -171,7 +171,7 @@ class TestAuthMiddleware:
 
         async def _inner_app(scope, receive, send):
             seen["headers"] = _headers()
-            seen["caller_id"] = (_facts_caller(_headers) or {}).get("id")
+            seen["caller_id"] = (_graph_caller(_headers) or {}).get("id")
 
         scope = {
             "type": "http",
@@ -443,21 +443,33 @@ class TestToolRegistration:
             # upload / delete are deliberately absent from this transport —
             # a rename is reversible and audited, a delete is neither.
             "collection_update",
-            # Fact graph over Collections — query surface (build order step
-            # 6). Triple-surface with POST /api/facts/search, POST
-            # /api/facts/neighbors, GET /api/facts/{subject_id}/claims, and
-            # `agnes facts search/neighbors/claims`.
+            # Node graph over Collections — query surface (build order step
+            # 6). Triple-surface with POST /api/graph/search, POST
+            # /api/graph/neighbors, GET /api/graph/{subject_id}/claims, and
+            # `agnes graph search/neighbors/claims`.
+            "graph_search",
+            "graph_neighbors",
+            "graph_edges",
+            "graph_claims",
+            # Node-type counts for the Library's Knowledge tab (TCRD-250).
+            # Triple-surface with GET /api/graph/type-map and
+            # `agnes graph type-map`.
+            "graph_type_map",
+            # Entity facets for the Library's filter menu (TCRD-250).
+            # Triple-surface with GET /api/graph/facets and
+            # `agnes graph facets`.
+            "graph_facets",
+            # Retired `fact_*` names, registered onto the same implementations
+            # so a caller that learned the old name still works. Hidden from
+            # `tools/list` unconditionally (see RETIRED_TOOL_ALIASES and
+            # test_retired_graph_tool_aliases_are_never_advertised), so they
+            # are part of the REGISTERED set without being advertised.
+            # Removed with the 0166 compatibility-view drop.
             "fact_search",
             "fact_neighbors",
             "fact_edges",
             "fact_claims",
-            # Node-type counts for the Library's Knowledge tab (TCRD-250).
-            # Triple-surface with GET /api/facts/type-map and
-            # `agnes facts type-map`.
             "fact_type_map",
-            # Entity facets for the Library's filter menu (TCRD-250).
-            # Triple-surface with GET /api/facts/facets and
-            # `agnes facts facets`.
             "fact_facets",
             # Config-surface introspection — an operator's Claude reads this
             # instance's live configurable surface (knobs + sources, registered
@@ -699,6 +711,68 @@ class TestToolRegistration:
             "agnes_data_app_refresh",
             "agnes_data_app_close",
             "agnes_data_app_credentials",
+            # Artifacts (spec 2026-09-15, plan Task 10) — self-contained
+            # HTML/Markdown documents at a stable reader-host link.
+            # Triple-surface with /api/artifacts* + /api/design-systems* +
+            # `agnes artifact …` / `agnes design-system …` (Task 9).
+            "artifact_create",
+            "artifact_update",
+            "artifact_get",
+            "artifact_list",
+            "artifact_tag",
+            "artifact_set_summary",
+            "artifact_suggest_summary",
+            "artifact_versions",
+            "artifact_diff",
+            "artifact_comments",
+            "artifact_comment",
+            "artifact_share",
+            "artifact_data",
+            "artifact_refresh",
+            "artifact_data_settings",
+            "artifact_reads",
+            "artifact_webhook_add",
+            "artifact_webhook_test",
+            "design_system_list",
+            "design_system_get",
+            "admin_artifacts_gc",
+            "admin_artifacts_audience",
+            "artifact_code_review",
+            "admin_artifacts_code_review",
+            # Wave 3 item 3: every Artifacts web-UI action on MCP too.
+            "artifact_settings",
+            "artifact_share_get",
+            "artifact_unshare",
+            "artifact_password",
+            "artifact_rotate_link",
+            "artifact_trash",
+            "artifact_restore",
+            "artifact_purge",
+            "artifact_version_delete",
+            "artifact_pin_head",
+            "artifact_comment_reply",
+            "artifact_comment_get",
+            "artifact_comment_status",
+            "artifact_comment_delete",
+            "artifact_webhook_list",
+            "artifact_webhook_remove",
+            "artifact_tag_list",
+            "design_system_create",
+            "design_system_version_add",
+            "design_system_fork",
+            "design_system_delete",
+            "design_system_import_examples",
+            "admin_artifacts_usage",
+            "admin_artifacts_transfer",
+            "artifact_webhook_test_url",
+            "artifact_watch_channel_add",
+            "artifact_watch_channel_list",
+            "artifact_watch_channel_update",
+            "artifact_watch_channel_remove",
+            "artifact_watch_channel_test",
+            "artifact_watch_add",
+            "artifact_watch_list",
+            "artifact_watch_remove",
         }
 
     def test_no_client_only_tools(self):
@@ -1955,8 +2029,8 @@ class TestSearchCompaction:
 # and `collection_get` measured 66k-480k char single-call results on a
 # production instance — all comfortably over the agent sandbox's real tool
 # output cap even though several already carried an explicit `limit`/`k`.
-# `fact_edges`/`fact_neighbors`/`fact_claims` are covered separately in
-# tests/db_pg/test_facts_mcp_output_budget_pg.py (they call `facts_repo()`
+# `graph_edges`/`graph_neighbors`/`graph_claims` are covered separately in
+# tests/db_pg/test_graph_mcp_output_budget_pg.py (they call `graph_repo()`
 # directly, not via a self-HTTP-call this module's mocking idiom can intercept).
 
 

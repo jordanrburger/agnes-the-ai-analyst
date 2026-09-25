@@ -3,6 +3,7 @@
 import logging
 import math
 import os
+import re
 from typing import Any
 
 from src.scheduler import parse_duration_minutes
@@ -587,6 +588,70 @@ def feature_enabled(*keys: str, env_var: str | None = None, default: bool = Fals
         if raw_env is not None:
             return coerce_flag_value(raw_env, default)
     return coerce_flag_value(get_value(*keys, default=default), default)
+
+
+#: Config keys and env vars the 2026-09-22 graph vocabulary alignment retired,
+#: mapped to what replaced them. Read-side only, honoured for ONE release so an
+#: `instance.yaml` or `.env` written against the old spelling keeps working
+#: through the upgrade instead of silently falling back to the default — which,
+#: for `graph.enabled`, means the whole graph going dark on an instance that
+#: had deliberately switched it on. Remove with the 0139 view drop.
+LEGACY_CONFIG_KEYS: dict[tuple[str, ...], tuple[str, ...]] = {
+    ("graph", "enabled"): ("facts", "enabled"),
+    ("graph", "visibility_mode"): ("facts", "visibility_mode"),
+    ("graph", "single_valued_edges"): ("facts", "single_valued_edges"),
+}
+LEGACY_ENV_VARS: dict[str, str] = {
+    "AGNES_GRAPH_ENABLED": "AGNES_FACTS_ENABLED",
+    "AGNES_GRAPH_VISIBILITY_MODE": "AGNES_FACTS_VISIBILITY_MODE",
+}
+
+_LEGACY_WARNED: set[str] = set()
+
+
+def _warn_legacy_once(what: str, replacement: str) -> None:
+    """Name a retired spelling once per process, never once per read."""
+    if what in _LEGACY_WARNED:
+        return
+    _LEGACY_WARNED.add(what)
+    logger.warning(
+        "Config %s is retired and stops being read after the next release; rename it to %s.",
+        what,
+        replacement,
+    )
+
+
+def get_value_with_legacy(*keys: str, default: Any = None) -> Any:
+    """:func:`get_value`, falling back to the pre-rename key when unset.
+
+    The current spelling always wins, so an operator who has migrated pays
+    nothing for the fallback and one who has not is warned by name.
+    """
+    value = get_value(*keys, default=None)
+    if value is not None:
+        return value
+    legacy = LEGACY_CONFIG_KEYS.get(tuple(keys))
+    if legacy:
+        value = get_value(*legacy, default=None)
+        if value is not None:
+            _warn_legacy_once(".".join(legacy), ".".join(keys))
+            return value
+    return default
+
+
+def feature_enabled_with_legacy(*keys: str, env_var: str | None = None, default: bool = False) -> bool:
+    """:func:`feature_enabled` over :func:`get_value_with_legacy`."""
+    if env_var:
+        raw_env = os.environ.get(env_var)
+        if raw_env is not None:
+            return coerce_flag_value(raw_env, default)
+        legacy_env = LEGACY_ENV_VARS.get(env_var)
+        if legacy_env:
+            raw_env = os.environ.get(legacy_env)
+            if raw_env is not None:
+                _warn_legacy_once(legacy_env, env_var)
+                return coerce_flag_value(raw_env, default)
+    return coerce_flag_value(get_value_with_legacy(*keys, default=default), default)
 
 
 # The switch registry moved to `app/switches.py` so that a switch's type,
@@ -1712,6 +1777,29 @@ def get_instance_brand() -> str:
     return value or "Agnes"
 
 
+# What a browser's URL parser drops before it looks for a scheme: tab and line breaks anywhere, and C0
+# controls plus space at either end. `java<TAB>script:` and `<0x01>javascript:` are `javascript:` to it.
+_URL_DROPPED = str.maketrans("", "", "\t\n\r")
+_URL_EDGE_CHARS = "".join(map(chr, range(0x21)))
+_URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*(?=:)")
+_SAFE_LINK_SCHEMES = frozenset({"http", "https"})
+
+
+def is_safe_link_href(value: str) -> bool:
+    """False for an ``href`` whose scheme would run or load something instead of opening a page.
+
+    The privacy policy link is an ``<a href>`` on the pre-auth /login page and in every footer.
+    Jinja autoescape keeps a quote from leaving the attribute but does nothing about the SCHEME, so
+    ``javascript:`` or ``data:`` would run on click. Allowed: ``http:``, ``https:`` and anything with no
+    scheme (a path, ``//host/path``, ``?q``, ``#anchor``), which inherits the page's own; ``mailto:`` is not,
+    because ``/privacy`` redirects to this value and a crawler cannot follow it. The value is read the way a
+    browser's URL parser reads it (see ``_URL_DROPPED``).
+    """
+    candidate = str(value or "").translate(_URL_DROPPED).strip(_URL_EDGE_CHARS)
+    match = _URL_SCHEME_RE.match(candidate)
+    return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
+
+
 def get_privacy_policy_url() -> str:
     """The operator's own privacy policy, when they have one.
 
@@ -1728,11 +1816,16 @@ def get_privacy_policy_url() -> str:
 
     Resolution: ``AGNES_PRIVACY_POLICY_URL`` env > ``instance.privacy_policy_url``
     YAML > ``""`` (render the built-in page).
+
+    A scheme other than ``http(s):`` (see :func:`is_safe_link_href`) resolves to ``""`` so the
+    built-in page renders instead of a link a browser should not follow. ``str()`` because YAML
+    can hand back a scalar that is not a string.
     """
     raw = os.environ.get("AGNES_PRIVACY_POLICY_URL")
     if raw is None:
         raw = get_value("instance", "privacy_policy_url", default="")
-    return (raw or "").strip()
+    value = str(raw or "").strip()
+    return value if is_safe_link_href(value) else ""
 
 
 def get_instance_brand_short() -> str:
@@ -2078,6 +2171,22 @@ def get_custom_scripts() -> list[dict]:
     return out
 
 
+_WORKSPACE_DIR_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def is_safe_workspace_dir_name(value: str) -> bool:
+    """True for a single-segment folder name that the install guide's UNQUOTED commands can carry.
+
+    The guide prints it inside ``mkdir -p ~/<name>``, ``cd ~/<name>`` and a ``yolo()`` function it tells the
+    analyst to append to ``~/.zshrc`` (a PowerShell profile on Windows), and HTML escaping is not shell
+    quoting. ASCII letters and digits, ``_``, ``.`` and ``-`` (the first is a letter or digit), and nothing
+    else: a space splits the word, a parenthesis is enough for zsh to run code (``.(e:cmd:)`` is a glob
+    qualifier), and the launcher word (``src.launcher_word``) keeps ASCII alphanumerics only, so a name
+    without one would leave the guide with a blank command.
+    """
+    return _WORKSPACE_DIR_NAME_RE.fullmatch(value) is not None
+
+
 def get_workspace_dir_name() -> str:
     """Filesystem-safe folder name for the analyst's local workspace
     (``~/<workspace_dir_name>``). Defaults to :func:`get_instance_brand`
@@ -2093,9 +2202,15 @@ def get_workspace_dir_name() -> str:
     raw = os.environ.get("AGNES_WORKSPACE_DIR_NAME")
     if raw is None:
         raw = get_value("instance", "workspace_dir", default="")
-    explicit = (raw or "").strip()
+    explicit = str(raw or "").strip()
     if explicit:
-        return explicit
+        if is_safe_workspace_dir_name(explicit):
+            return explicit
+        # It is pasted into a shell command by the install guide, so an unusable name is not honoured.
+        _warn_once(
+            "workspace_dir",
+            f"instance.workspace_dir={explicit!r} is not a plain folder name; using the derived one",
+        )
     import re
 
     derived = re.sub(r"[^A-Za-z0-9]", "", get_instance_brand())
@@ -2198,6 +2313,35 @@ THEME_CSS_VAR_MAP: dict[str, tuple[str, ...]] = {
 }
 
 
+# A denylist, not a CSS parser. It names what can END a declaration or open a new construct: `;` `{` `}`,
+# the tag, at-rule and escape starters `<` `>` `@` `\`, comments, and the two functions people reach for
+# to load or run something (`url(`, `expression(`). It ALSO names the three characters Jinja autoescape
+# turns into entities (`'` `"` `&` become `&#39;` `&#34;` `&amp;`): `_theme.html` writes the value inside a
+# <style> element, which does not decode entities, so the `;` of the entity ends the declaration and what
+# follows it becomes a declaration of its own. A quoted font family therefore never worked; write
+# `Inter, system-ui, sans-serif`. A value that stays inside the declaration (`image-set(...)`) is not this
+# check's business, and an allowlist strict enough to stop it would refuse harmless values too
+# (`calc(1px + 2px)`), where a false positive blocks every theme save.
+_UNSAFE_CSS_VALUE_RE = re.compile(r"""[;{}<>@\\'"&]|/\*|\burl\s*\(|\bexpression\s*\(|javascript:""", re.IGNORECASE)
+
+
+def clean_css_value(value: object) -> str | None:
+    """``value`` as it may be written into a ``--x: <value>;`` declaration, or ``None`` when it cannot be.
+
+    A trailing ``;`` (and the blanks around it) is dropped: it is a common copy-paste from a stylesheet, it
+    rendered as an empty declaration and worked, so it stays working. Anything that could end the declaration
+    early, or that autoescape would turn into an entity, makes the whole value unusable. A number is text.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return str(value)
+    if not isinstance(value, str):
+        return None
+    text = value.strip().rstrip("; \t\r\n")
+    return None if _UNSAFE_CSS_VALUE_RE.search(text) else text
+
+
 def get_theme_css_overrides() -> dict[str, str]:
     """CSS custom-property overrides for ``_theme.html``.
 
@@ -2227,8 +2371,22 @@ def get_theme_css_overrides() -> dict[str, str]:
     for key, value in theme.items():
         if not value or key == "font_url":
             continue
-        for css_var in THEME_CSS_VAR_MAP.get(key, ()):
-            overrides[css_var] = value
+        css_vars = THEME_CSS_VAR_MAP.get(key, ())
+        if not css_vars:
+            continue
+        cleaned = clean_css_value(value)
+        if cleaned is None:
+            # Already stored (before the write-time check existed) or set outside the editor. This runs on
+            # every page render, so it is reported once per key.
+            _warn_once(
+                f"theme.{key}",
+                f"theme.{key} ignored: it holds characters that could end its CSS declaration",
+            )
+            continue
+        if not cleaned:
+            continue
+        for css_var in css_vars:
+            overrides[css_var] = cleaned
     return overrides
 
 
@@ -2933,6 +3091,185 @@ def distribution_object_store_config() -> dict | None:
         "access_key": access_key,
         "secret_key": secret_key,
     }
+
+
+# --- Artifacts (spec docs/superpowers/specs/2026-09-15-publications- --
+# --- design.md, §16-17) ---------------------------------------------------
+
+_DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX = "agnes/artifacts"
+
+_ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
+    "max_html_bytes": 31457280,
+    "max_versions_per_day": 200,
+    "max_comments_per_hour": 100,
+    "max_live_versions": 50,
+    "max_concurrent_streams": 32,
+    "max_exports_per_hour": 20,
+    "diff_max_bytes": 2097152,
+    # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
+    # default a query's own `max_rows` is clamped to; the hard ceiling no
+    # setting can raise lives in `src/artifacts/queries.py`.
+    "max_rows_per_query": 5000,
+    "query_timeout_s": 60,
+    "max_result_bytes": 5242880,
+    "max_refreshes_per_day": 500,
+    # Floor under the author-set cadence: a document that could refresh every
+    # second would turn every reader's tab into a query generator.
+    "min_refresh_interval_s": 60,
+    "default_refresh_interval_s": 3600,
+    # Readership + change webhooks (wave 2 Task 5, spec §3).
+    "max_webhooks_per_artifact": 5,
+    "max_reads_listed": 200,
+    # Readers' watch channels (src/artifacts/watches.py): one user's reusable
+    # delivery targets. Watches themselves are uncapped beyond one per
+    # (artifact, channel) — the channel's digest window bounds the cost.
+    "max_watch_channels_per_user": 20,
+    # "Send test" to a URL that is not a webhook yet (an arbitrary URL, so
+    # capped per caller per hour).
+    "max_webhook_tests_per_hour": 20,
+}
+
+_ARTIFACTS_DS_LIMIT_DEFAULTS: dict = {
+    "max_bundle_bytes": 2097152,
+    "max_per_owner": 20,
+    "max_versions": 50,
+    "max_versions_per_day": 20,
+    "max_tokens": 5000,
+    "max_token_depth": 16,
+    "max_alias_depth": 32,
+    "max_components": 100,
+    "max_component_bytes": 65536,
+    "max_guidance_bytes": 262144,
+    "max_palette": 12,
+    "max_description_chars": 500,
+    "max_font_links": 4,
+    "font_hosts": ["fonts.googleapis.com"],
+}
+
+
+def _artifacts_section(*path: str, default=None):
+    """``artifacts.<path>`` from instance.yaml."""
+    return get_value("artifacts", *path, default=default)
+
+
+def _artifacts_env(name: str) -> str | None:
+    """``AGNES_ARTIFACTS_<name>`` from the environment."""
+    return os.environ.get(f"AGNES_ARTIFACTS_{name}")
+
+
+def _positive_int(value: Any, default: int) -> int:
+    """``value`` as an int >= 1, else ``default`` (a typo never becomes 0)."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return number if number >= 1 else default
+
+
+def artifacts_config() -> dict:
+    """``artifacts:`` block — the Artifacts feature (spec 2026-09-15).
+
+    ``enabled`` is the switch ``artifacts``; ``host`` is the dedicated
+    reader hostname (REQUIRED when enabled, see ``validate_artifacts``).
+    """
+    raw = dict(_artifacts_section(default={}) or {})
+    _summaries_raw = raw.get("summaries") if isinstance(raw.get("summaries"), dict) else {}
+    _code_review_raw = raw.get("code_review") if isinstance(raw.get("code_review"), dict) else {}
+    cfg = {
+        "enabled": bool(raw.get("enabled", False)),
+        "host": str(raw.get("host") or "").strip().lower().rstrip("."),
+        "external_access": str(raw.get("external_access") or "allow"),
+        "default_visibility": str(raw.get("default_visibility") or "instance"),
+        "reader_menu_default": bool(raw.get("reader_menu_default", True)),
+        "upload_grace_seconds": int(raw.get("upload_grace_seconds") or 900),
+        # Wave 3: ask the server-side LLM for a summary + keywords when a
+        # version is published without an author summary. Off by default —
+        # it sends the document's text to the instance's `ai:` provider.
+        "summaries_llm_enabled": coerce_flag_value(
+            (raw.get("summaries") or {}).get("llm_enabled") if isinstance(raw.get("summaries"), dict) else None,
+            default=False,
+        ),
+        # "Generate with AI" in the summary editor (on demand, independent
+        # of the switch above): per-user calls per minute and the whole-call
+        # model budget in seconds.
+        "summaries_suggest_per_minute": _positive_int(_summaries_raw.get("suggest_per_minute"), 10),
+        "summaries_suggest_timeout_seconds": _positive_int(_summaries_raw.get("suggest_timeout_seconds"), 60),
+        # The security review a version needs before `viewer`-mode data
+        # reaches its script (src/artifacts/code_review.py). ON by default:
+        # switched off (or with no server-side model), viewer data waits for
+        # an admin to approve each version. The deterministic scan runs
+        # either way. `model` overrides the `ai:` block's model for this job
+        # only; the timeout is the whole review's budget (all chunks).
+        "code_review_enabled": coerce_flag_value(_code_review_raw.get("enabled"), default=True),
+        "code_review_model": str(_code_review_raw.get("model") or "").strip() or None,
+        "code_review_timeout_seconds": _positive_int(_code_review_raw.get("timeout_seconds"), 120),
+        "code_review_max_input_chars": _positive_int(_code_review_raw.get("max_input_chars"), 200_000),
+        "code_review_chunk_chars": _positive_int(_code_review_raw.get("chunk_chars"), 60_000),
+        # An Editor's re-runs of a failed check (each is one model call):
+        # at most `rerun_limit` per version per `rerun_window_seconds`, and
+        # none within `error_cooldown_seconds` of the failure. Admins exempt.
+        "code_review_rerun_limit": _positive_int(_code_review_raw.get("rerun_limit"), 3),
+        "code_review_rerun_window_seconds": _positive_int(_code_review_raw.get("rerun_window_seconds"), 86_400),
+        "code_review_error_cooldown_seconds": _positive_int(_code_review_raw.get("error_cooldown_seconds"), 600),
+    }
+    env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
+    if env_code_review is not None:
+        cfg["code_review_enabled"] = coerce_flag_value(env_code_review, default=True)
+    env_summaries = _artifacts_env("SUMMARIES_LLM_ENABLED")
+    if env_summaries is not None:
+        cfg["summaries_llm_enabled"] = coerce_flag_value(env_summaries, default=False)
+    env_enabled = _artifacts_env("ENABLED")
+    if env_enabled is not None:
+        cfg["enabled"] = coerce_flag_value(env_enabled, default=False)
+    env_host = _artifacts_env("HOST")
+    if env_host is not None:
+        cfg["host"] = env_host.strip().lower().rstrip(".")
+    env_ext = _artifacts_env("EXTERNAL_ACCESS")
+    if env_ext in ("allow", "deny"):
+        cfg["external_access"] = env_ext
+    if cfg["external_access"] not in ("allow", "deny"):
+        cfg["external_access"] = "allow"
+    if cfg["default_visibility"] not in ("instance", "public"):
+        cfg["default_visibility"] = "instance"
+    return cfg
+
+
+def artifacts_object_store_config() -> dict | None:
+    """Resolved bucket config for artifact blobs, or ``None`` when no
+    bucket is configured. Same shape and ``*_env`` indirection as
+    ``distribution_object_store_config``; a separate namespace so the
+    artifact bucket can differ from the parquet-distribution one."""
+
+    def _v(name: str, default=None):
+        return _artifacts_env(f"OBJECT_STORE_{name.upper()}") or _artifacts_section(
+            "object_store", name, default=default
+        )
+
+    bucket = (_v("bucket") or "").strip()
+    if not bucket:
+        return None
+    access_key_env = _v("access_key_env")
+    secret_key_env = _v("secret_key_env")
+    return {
+        "bucket": bucket,
+        "endpoint_url": (_v("endpoint_url") or "").strip() or None,
+        "prefix": (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip()
+        or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX,
+        "region": (_v("region") or "").strip() or None,
+        "access_key": os.environ.get(access_key_env) if access_key_env else None,
+        "secret_key": os.environ.get(secret_key_env) if secret_key_env else None,
+    }
+
+
+def artifacts_limits() -> dict:
+    raw = dict(_artifacts_section("limits", default={}) or {})
+    out: dict = {k: int(raw.get(k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
+    ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
+    out["design_systems"] = {
+        k: (list(ds_raw.get(k, d)) if isinstance(d, list) else int(ds_raw.get(k, d)))
+        for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
+    }
+    return out
 
 
 #: The four per-feature SharePoint switches that `sharepoint.enabled` replaced.

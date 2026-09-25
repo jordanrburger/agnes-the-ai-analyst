@@ -159,11 +159,11 @@ __all__ = [
     "corpus_chunks_repo",
     "corpus_file_sources_repo",
     "corpus_file_events_repo",
-    # Fact graph over Collections
-    "facts_repo",
+    # Node graph over Collections
+    "graph_repo",
     "ontology_drafts_repo",
     "share_requests_repo",
-    "facts_ingest_runs_repo",
+    "graph_ingest_runs_repo",
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
@@ -212,7 +212,7 @@ __all__ = [
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
     "sharepoint_crawl_items_repo",
-    # Fact-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
+    # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
     "facts_llm_cache_repo",
     # SharePoint collection consolidation — Postgres-only
     "sharepoint_collection_consolidation_repo",
@@ -228,6 +228,16 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
+    # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
+    "artifacts_repo",
+    "artifact_comments_repo",
+    "design_systems_repo",
+    # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
+    "artifact_data_repo",
+    "artifact_reads_repo",
+    "artifact_webhooks_repo",
+    "artifact_user_tags_repo",
+    "artifact_watches_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
@@ -608,10 +618,10 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "corpus_file_events": {
         PG: ("src.repositories.corpus_file_events_pg", "CorpusFileEventsPgRepository"),
     },
-    # Fact graph over Collections (design doc §2 consequences) — PG-only,
+    # Node graph over Collections (design doc §2 consequences) — PG-only,
     # A3 ratchet: no DuckDB backend.
-    "facts": {
-        PG: ("src.repositories.facts_pg", "FactsPgRepository"),
+    "graph": {
+        PG: ("src.repositories.graph_pg", "GraphPgRepository"),
     },
     # Ontology builder draft state (fact-graph-over-Collections §13.2) —
     # PG-only, A3 ratchet: no DuckDB backend.
@@ -619,11 +629,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.ontology_drafts_pg", "OntologyDraftsPgRepository"),
     },
     # Persisted ingest run reports (design doc §7.2/§13.2) — PG-only, A3
-    # ratchet: no DuckDB backend. Separate repo/table from "facts" above so
+    # ratchet: no DuckDB backend. Separate repo/table from "graph" above so
     # a report-write failure is structurally never part of the ingest
     # transaction.
-    "facts_ingest_runs": {
-        PG: ("src.repositories.facts_ingest_runs_pg", "FactsIngestRunsPgRepository"),
+    "graph_ingest_runs": {
+        PG: ("src.repositories.graph_ingest_runs_pg", "GraphIngestRunsPgRepository"),
     },
     # The admin override for the fact-extraction prompt — PG-only, A3
     # ratchet: no DuckDB backend. Storage is a row in the SHARED
@@ -818,7 +828,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # collections into one) — POSTGRES-ONLY, A3 ratchet: the tables it
     # touches beyond the frozen file_corpora/corpus_files/corpus_chunks
     # pair (corpus_file_sources, corpus_file_events, claims,
-    # fact_alias_sources) are themselves PG-only, so the whole operation
+    # node_alias_sources) are themselves PG-only, so the whole operation
     # can never run on a DuckDB-backed instance.
     "sharepoint_collection_consolidation": {
         PG: (
@@ -853,6 +863,41 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # app-state table, no DuckDB backend.
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
+    },
+    # Artifacts — the artifact row, its versions, above-read grants,
+    # quota counters and the blob-deletion outbox
+    # (migration 0153_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
+    # app-state tables, no DuckDB backend.
+    "artifacts": {
+        PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
+    },
+    "artifact_comments": {
+        PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
+    },
+    "design_systems": {
+        PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
+    },
+    # Artifacts wave 2 — live-data snapshots, readership and change webhooks
+    # (migration 0154_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
+    # brand-new app-state tables, no DuckDB backend.
+    "artifact_data": {
+        PG: ("src.repositories.artifact_data_pg", "ArtifactDataPgRepository"),
+    },
+    "artifact_reads": {
+        PG: ("src.repositories.artifact_reads_pg", "ArtifactReadsPgRepository"),
+    },
+    "artifact_webhooks": {
+        PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
+    },
+    # Personal artifact tags (migration 0156_artifact_user_tags) —
+    # POSTGRES-ONLY, A3 ratchet: brand-new app-state table, no DuckDB backend.
+    "artifact_user_tags": {
+        PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
+    },
+    # Artifact watches (migration 0159_artifact_watches) — POSTGRES-ONLY,
+    # A3 ratchet: brand-new app-state table, no DuckDB backend.
+    "artifact_watches": {
+        PG: ("src.repositories.artifact_watches_pg", "ArtifactWatchesPgRepository"),
     },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
@@ -1228,11 +1273,11 @@ def corpus_file_events_repo() -> Any:
     return _build("corpus_file_events")
 
 
-def facts_repo() -> Any:
-    """Fact graph over Collections (facts/fact_aliases/edges/claims/
+def graph_repo() -> Any:
+    """Node graph over Collections (facts/node_aliases/edges/claims/
     corrections — design doc §2 consequences). PG-only — raises
     ``RequiresPostgresBackend`` on a DuckDB-backed instance."""
-    return _build("facts")
+    return _build("graph")
 
 
 def ontology_drafts_repo() -> Any:
@@ -1242,11 +1287,11 @@ def ontology_drafts_repo() -> Any:
     return _build("ontology_drafts")
 
 
-def facts_ingest_runs_repo() -> Any:
-    """Persisted run reports for ``POST /api/facts/ingest`` (design doc
+def graph_ingest_runs_repo() -> Any:
+    """Persisted run reports for ``POST /api/graph/ingest`` (design doc
     §7.2/§13.2 source card). PG-only — raises ``RequiresPostgresBackend``
     on a DuckDB-backed instance."""
-    return _build("facts_ingest_runs")
+    return _build("graph_ingest_runs")
 
 
 def facts_prompt_repo() -> Any:
@@ -1419,7 +1464,7 @@ def sharepoint_crawl_items_repo() -> Any:
     return _build("sharepoint_crawl_items")
 
 
-# Fact-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
+# Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
 # — POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed
 # instance; the sole caller, connectors.sharepoint.facts_extraction
 # ._resolve_llm_cache, catches that and runs the pass with caching off
@@ -1477,6 +1522,54 @@ def export_watermarks_repo() -> Any:
 # the app-wide 501 handler.
 def data_app_tables_repo() -> Any:
     return _build("data_app_tables")
+
+
+# Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; the
+# artifacts REST/reader/CLI/MCP surface lets that propagate to the
+# app-wide typed 501 handler.
+def artifacts_repo() -> Any:
+    """Artifacts metadata (PG-only)."""
+    return _build("artifacts")
+
+
+def artifact_comments_repo() -> Any:
+    """Artifact comment threads + replies (PG-only)."""
+    return _build("artifact_comments")
+
+
+def design_systems_repo() -> Any:
+    """Design systems + versions (PG-only)."""
+    return _build("design_systems")
+
+
+# Artifacts wave 2 (live data, readership, change webhooks) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; the artifacts
+# data/reads/webhooks surface lets that propagate to the app-wide typed 501
+# handler.
+def artifact_data_repo() -> Any:
+    """Stored live-data snapshots, one per (artifact, query) (PG-only)."""
+    return _build("artifact_data")
+
+
+def artifact_reads_repo() -> Any:
+    """Opt-in artifact readership rows (PG-only)."""
+    return _build("artifact_reads")
+
+
+def artifact_webhooks_repo() -> Any:
+    """Per-artifact change webhooks (PG-only)."""
+    return _build("artifact_webhooks")
+
+
+def artifact_user_tags_repo() -> Any:
+    """Private per-user artifact tags (PG-only)."""
+    return _build("artifact_user_tags")
+
+
+def artifact_watches_repo() -> Any:
+    """Readers' subscriptions to an artifact's changes (PG-only)."""
+    return _build("artifact_watches")
 
 
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises

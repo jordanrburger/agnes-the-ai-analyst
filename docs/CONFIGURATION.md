@@ -38,6 +38,57 @@ Most knobs resolve in this order — **first non-empty wins**:
 > shadows. Pin via env **or** manage via YAML, not both. (This is exactly why
 > the Terraform `home_route` knob below writes its env line *only* when set to a
 > non-empty value — see [Infra patterns](#infra-patterns-and-knob-reachability).)
+> The UI warns you only for the fields listed under
+> [Locked fields](#locked-fields). For every other env-pinned knob — the
+> feature switches included — the save succeeds and changes nothing; the
+> *Feature flags* table then shows the switch's source as `env`. The one
+> exception is `data_source.type`, where the saved value outranks `DATA_SOURCE`
+> (see the ownership map below), so the save does take effect.
+
+### Locked fields
+
+A locked field is rendered read-only with the name of the variable that pins
+it, and a save that touches it — even with the same value — is refused with
+`409 field_locked_by_deployment`. Only these fields
+are locked:
+
+| Field | Locked by | Notes |
+|---|---|---|
+| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
+| `support.intake_url`, `support.cutover_at`, `support.retry_interval` | the matching `AGNES_SUPPORT_*` variable, when non-blank | |
+| `extraction.facts.cache_user_turn` | `AGNES_EXTRACTION_FACTS_CACHE_USER_TURN`, when set (blank included) | also overrides a per-connection value |
+| `artifacts.summaries.llm_enabled` (`PUT /api/admin/artifacts/summaries`) | `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED`, when set (blank included) | |
+
+A field marked `editable: false` in the *Feature flags* table (a lock icon
+with a reason) is a different thing: the key is not offered by the UI at all,
+whatever the environment holds.
+
+**Credential-endpoint pins.** `AGNES_CONFIG_ENDPOINT_LOCKS` pins the host a
+server-held credential (Keboola Storage token, OAuth client secret, Databricks
+token, support intake secret) is sent to, so an admin cannot redirect a
+credential they never see in clear. It is off by default. Format: a
+comma-separated list of `<dotted.key.path>=<value>`, for example
+`data_source.keboola.stack_url=https://connection.example.com`. A pinned value:
+
+- replaces whatever `instance.yaml` holds for that field, for every reader —
+  a stale overlay value is ignored with a one-time warning;
+- is enforced where the credential is used: the Keboola and Databricks
+  clients refuse any other host, including one stored in a
+  `source_connections` row written before the pin, and the connection
+  registry refuses to store an off-pin row;
+- is refused as a change by `/admin/server-config` and by the `/configure`
+  wizard.
+
+Only the five paths above can be pinned; any other entry is dropped with a
+warning naming it. An entry given twice with **different** values is
+withdrawn, and the field becomes editable again with a warning — the values
+are compared as written, so `https://connection.example.com` and
+`https://connection.example.com/` count as different. On a
+Terraform-provisioned VM the variable is assembled from two module inputs:
+`pin_keboola_endpoints = true` pins the three Keboola paths to
+`keboola_stack_url`, and `config_endpoint_locks` appends free-form entries.
+Do not name a Keboola path in `config_endpoint_locks` while
+`pin_keboola_endpoints` is on.
 
 A few structural knobs (lists/objects that don't round-trip through env vars —
 `theme`, `custom_scripts`, …) are **YAML-only**; their rows show
@@ -151,7 +202,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Deployment display name (page titles, email subjects) | — | `instance.name` | `AI Harness`, or the instance brand if `instance.brand` is customized (#2596) | `get_instance_name()` |
 | Header subtitle | — | `instance.subtitle` | `""` | `get_instance_subtitle()` |
 | Operator credit in the page footer, rendered as "Deployed by {value}". Unset = the footer omits the line entirely (the product name + build on the left always render) | `AGNES_INSTANCE_COPYRIGHT` | `instance.copyright` | `""` (no attribution) | `get_instance_copyright()` |
-| The organization's own privacy policy URL. When set, the public, unauthenticated `/privacy` route redirects there instead of rendering the built-in page — Agnes is self-hosted, so the operator running the instance is the data controller, not the vendor | `AGNES_PRIVACY_POLICY_URL` | `instance.privacy_policy_url` | unset (built-in page renders) | `get_privacy_policy_url()` |
+| The organization's own privacy policy URL. When set, the public, unauthenticated `/privacy` route redirects there instead of rendering the built-in page — Agnes is self-hosted, so the operator running the instance is the data controller, not the vendor. An `http(s)` URL or a relative link; any other scheme (`javascript:`, `mailto:`, ...) is refused | `AGNES_PRIVACY_POLICY_URL` | `instance.privacy_policy_url` | unset (built-in page renders) | `get_privacy_policy_url()` |
 | Product brand string (hero copy, CTAs, setup script) | `AGNES_INSTANCE_BRAND` | `instance.brand` | `Agnes` | `get_instance_brand()` |
 | Short brand for mid-sentence body copy; when it differs from the full brand, the `/home` hero appends "Call me {short}." | `AGNES_INSTANCE_BRAND_SHORT` | `instance.brand_short` | derived (= `instance.brand`) | `get_instance_brand_short()` |
 | Inline `<svg>` logo for the header brand slot | `AGNES_INSTANCE_LOGO_SVG` | `instance.logo_svg` | `""` (text brand) | `get_instance_logo_svg()` |
@@ -166,7 +217,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Named browse destinations instead of a single Library: the rail draws Marketplace, Data Packages, Memory and Activity center as their own pages instead of Library bands / a hidden profile-menu page. `false` (default): the rail and `/library` render exactly as they do today. Wins over `rail_library_bands` when both are on | `AGNES_NAMED_BROWSE_DESTINATIONS` | `instance.named_browse_destinations` | `false` | `get_named_browse_destinations_enabled()` |
 | Opt-in leaderboard on the Activity center (`/me/activity`): ranks people by active days over the chosen period with per-team participation. Names colleagues, so `false` (default) renders no such section at all; the personal activity strip is unaffected. Never shows anyone's prompt text | `AGNES_ACTIVITY_LEADERBOARD` | `instance.activity_leaderboard` | `false` | `switch_value("activity_leaderboard")` |
 | Stack membership mode (auto-membership vs. the classic subscribe model); an explicit `false` still wins over the default | `AGNES_STACK_AUTO_MEMBERSHIP` | `features.stack_auto_membership` | `true` (explicit `false` still wins) | `get_stack_auto_membership()` |
-| Analyst workspace folder name (`~/<name>`) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
+| Analyst workspace folder name (`~/<name>`; ASCII letters, digits, `.`, `_` and `-` only, at most 64 — the install guide prints it unquoted in shell commands, so anything else is not used) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
 | The one word an analyst types to open that workspace — what `agnes init` installs as a launcher and what the install guide tells them to type. Derived, not configurable: the folder name stripped to lowercase alphanumerics, plus an `ai` suffix when the word would shadow a shell built-in or the `agnes`/`claude` binaries. Shared with the CLI via `src/launcher_word.py` | — (derived) | — (derived) | derived from the workspace folder name | `get_workspace_launcher_word()` |
 | Operator-injected HTML/JS blocks (analytics, widgets) | — | `instance.custom_scripts` | `[]` | `get_custom_scripts()` |
 | Hide individual `/login` feature cards (keys: `data`, `marketplace`, `mcp`, `memory`, `anywhere`; list or comma-string) | `AGNES_INSTANCE_HIDE_LOGIN_FEATURES` | `instance.hide_login_features` | `""` (nothing hidden) | `get_hidden_login_features()` |

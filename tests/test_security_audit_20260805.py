@@ -429,6 +429,22 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # (family regex, why this shape is not a SQL identifier). A hit is excused only
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
+    (
+        r'"\{html\.escape\([^)]*quote=True\)\}"',
+        "HTML attribute value escaped for the attribute context (artifacts page chrome), not a SQL identifier",
+    ),
+    (
+        r'src="\{frame_src\}"',
+        "artifacts review page: the iframe src is built from an html-escaped share id and an int version, not a SQL identifier",
+    ),
+    (
+        r'import mermaid from "\{',
+        "artifacts designkit: a JavaScript ES-module import specifier inside the generated starter page, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/tokens\.py:\d+:.*f\'"\{name\}"\'',
+        "artifacts tokens: a CSS font-family value quoted when it contains spaces (CSS grammar), not a SQL identifier",
+    ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (
         r"require_collection_access\(",

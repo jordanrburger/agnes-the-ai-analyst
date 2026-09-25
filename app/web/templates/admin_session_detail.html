@@ -6,9 +6,10 @@
 {% set page_hero_subtitle = "Per-session JSONL viewer." %}
 
 {% block head_extra %}
-{# The view filter uses the shared segmented control (`.fbar-seg`), the same
-   one /library, /stack and the admin pages render — not a bespoke copy. #}
-<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
+{# The viewer's JS lives in static/js/session_transcript_model.js (pure:
+   grouping, turns, waterfall maths, content classification — tested under
+   node) and static/js/session_transcript.js (DOM). This template is the
+   shell and the page CSS. #}
 <style>
 .obs-page { font: 14px/1.5 var(--font-sans, system-ui); color: var(--text-primary, #111827); }
 .obs-topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px;
@@ -64,25 +65,12 @@
                  font-size: 13px; line-height: 1.45; }
 .td-unverified b { font-weight: 600; }
 
-/* View filter. The control and its notice live OUTSIDE `.td-events`, so a
-   filtered view can never hide the thing announcing the filter. */
+/* Controls live OUTSIDE `.td-events`, so collapsing turns or hiding tool
+   calls can never hide the controls themselves. `display:flex` outranks the
+   UA sheet's `[hidden]{display:none}`, so honour the attribute explicitly. */
 .td-controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
   margin: 0 0 14px; }
-.td-filter-note { margin: 0; font-size: 12px; color: var(--ds-text-secondary);
-  display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-.td-filter-note b { color: var(--ds-text-primary); font-weight: 600; }
-/* `display:flex` above outranks the UA sheet's `[hidden]{display:none}`, so
-   these two need their own rule to honour the attribute. A global
-   `[hidden]{display:none!important}` in stack_card.css currently covers it,
-   but that is an unrelated stylesheet's safety net — verified by deleting it
-   at runtime, whereupon the controls leak onto the loading and error states.
-   Own it here, the way filter_toolbar.css does for each of its components. */
-.td-controls[hidden], .td-filter-note[hidden] { display: none; }
-.td-show-all { color: var(--ds-primary); background: none; border: 0; padding: 0;
-  font: inherit; font-size: 12px; cursor: pointer; }
-.td-show-all:hover { text-decoration: underline; }
-.td-events[data-view="conversation"] .td-event[data-group="tool"] { display: none; }
-.td-events[data-view="tools"] .td-event[data-group="text"] { display: none; }
+.td-controls[hidden] { display: none; }
 
 /* A call with no result, or a result with no call. Both are evidence (an
    interrupted session; a truncated JSONL), so both are stated in the card
@@ -95,6 +83,128 @@
 .td-event-body > .td-note + .td-section-label { margin-top: 12px; }
 .td-event-body > .td-pre + .td-section-label,
 .td-event-body > .td-pre + .td-note { margin-top: 12px; }
+/* ---- Turns ---- */
+.td-turn { border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface);
+  margin-bottom: 12px; overflow: hidden; }
+.td-turn.has-errors { border-color: var(--ds-accent-danger-line); }
+.td-turn-head { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: start;
+  padding: 10px 14px; background: var(--ds-surface-sunken); cursor: pointer; border: 0; width: 100%;
+  text-align: left; font: inherit; color: inherit; }
+.td-turn-title { font-weight: 600; color: var(--ds-primary); white-space: nowrap; }
+.td-turn-prompt, .td-turn-reply { margin: 0; font-size: 13px; overflow: hidden; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.td-turn-reply { grid-column: 2; color: var(--ds-text-secondary); }
+.td-turn-chips { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; font-size: 11px; }
+.td-chip { padding: 1px 8px; border-radius: var(--ds-radius-pill); background: var(--ds-surface);
+  border: 1px solid var(--ds-border); color: var(--ds-text-secondary); white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
+.td-chip.cost { color: var(--ds-accent-success-ink); border-color: var(--ds-accent-success-line); }
+.td-chip.td-turn-errors { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
+  border-color: var(--ds-accent-danger-line); }
+.td-turn-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.td-turn.is-collapsed .td-turn-body { display: none; }
+
+/* ---- Waterfall ---- */
+.td-wf { border: 1px solid var(--ds-border-light); border-radius: 8px; padding: 8px 10px; font-size: 11px; }
+.td-wf-axis, .td-wf-row { display: grid; grid-template-columns: minmax(80px, 180px) 1fr; gap: 8px;
+  align-items: center; }
+.td-wf-axis { color: var(--ds-text-muted); margin-bottom: 4px; }
+.td-wf-ticks { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.td-wf-row { cursor: pointer; padding: 2px 0; border: 0; background: none; font: inherit; color: inherit;
+  text-align: left; width: 100%; }
+.td-wf-row:hover { background: var(--ds-surface-sunken); }
+.td-wf-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--ds-font-mono); }
+.td-wf-track { position: relative; height: 12px; background: var(--ds-surface-sunken); border-radius: 3px; }
+.td-wf-bar { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; }
+.td-wf-bar.user { background: var(--ds-kind-agent); }
+.td-wf-bar.assistant { background: var(--ds-primary); }
+.td-wf-bar.tool { background: var(--ds-accent-warn-line); }
+.td-wf-bar.is-error { background: var(--ds-accent-danger-line); }
+.td-wf-note { font-style: italic; }
+
+/* ---- Session header extras ---- */
+.td-session-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; font-size: 11px; }
+.td-session-chips .td-chip { font-family: var(--ds-font-mono); }
+.td-timeline { display: flex; gap: 2px; height: 10px; margin: 10px 0 0; max-width: 640px; }
+.td-timeline[hidden] { display: none; }
+.td-timeline-seg { flex-basis: 0; min-width: 6px; border: 0; padding: 0; border-radius: 2px;
+  background: var(--ds-primary-light); cursor: pointer; }
+.td-timeline-seg.is-error { background: var(--ds-accent-danger-line); }
+
+/* ---- Readable content ---- */
+.td-block + .td-section-label, .td-block + .td-note { margin-top: 12px; }
+.td-block-tools { display: flex; gap: 10px; justify-content: flex-end; margin: 0 0 4px; }
+.td-block-tools button { background: none; border: 0; padding: 0; font-size: 11px;
+  color: var(--ds-primary); cursor: pointer; }
+/* pre-wrap: AgnesIssueMarkdown leaves soft line breaks as newline
+   characters and relies on its container to keep them, as the issue
+   thread's does. */
+.td-md { font-size: 13px; line-height: 1.55; max-height: 320px; overflow: auto; word-break: break-word;
+  white-space: pre-wrap; }
+.td-md h1, .td-md h2, .td-md h3, .td-md h4 { font-size: 14px; font-weight: 600; margin: 10px 0 4px; }
+.td-md h1 { font-size: 16px; }
+.td-md p { margin: 0 0 8px; }
+.td-md ul, .td-md ol { margin: 0 0 8px; padding-left: 22px; }
+.td-md ul { list-style: disc; }
+.td-md ol { list-style: decimal; }
+.td-md code { font-family: var(--ds-font-mono); font-size: 12px; background: var(--ds-surface-sunken);
+  padding: 0 4px; border-radius: 4px; }
+.td-md pre { background: var(--ds-code-bg); color: var(--ds-code-ink); padding: 8px 10px; border-radius: 6px;
+  overflow: auto; }
+.td-md pre code { background: none; padding: 0; color: inherit; }
+.td-md blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--ds-border);
+  color: var(--ds-text-secondary); }
+.td-md table { border-collapse: collapse; margin: 0 0 8px; }
+.td-md th, .td-md td { border: 1px solid var(--ds-border-light); padding: 3px 8px; }
+.td-md a { color: var(--ds-text-link); }
+.td-md > :first-child { margin-top: 0; }
+.td-md > :last-child { margin-bottom: 0; }
+.td-table-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--ds-border-light); border-radius: 6px; }
+.td-table { border-collapse: collapse; font-size: 12px; width: 100%; }
+.td-table th, .td-table td { border-bottom: 1px solid var(--ds-border-light); padding: 4px 8px;
+  text-align: left; vertical-align: top; white-space: nowrap; }
+.td-table th { background: var(--ds-surface-sunken); position: sticky; top: 0; }
+.td-table-note { font-size: 11px; color: var(--ds-text-muted); margin: 4px 0 0; }
+.td-json { font: 12px/1.5 var(--ds-font-mono); max-height: 320px; overflow: auto;
+  background: var(--ds-code-bg); color: var(--ds-code-ink); border-radius: 6px; padding: 8px 10px; }
+.td-json details { margin-left: 14px; }
+.td-json summary { cursor: pointer; margin-left: -14px; color: var(--ds-code-comment); }
+.td-json .k { color: var(--ds-code-keyword); }
+.td-json .s { color: var(--ds-code-string); white-space: pre-wrap; word-break: break-word; }
+.td-json .n { color: var(--ds-code-literal); }
+/* A CSV field inside a JSON tree renders as a table: give it the page's
+   surface, not the code block's dark ink, or its header disappears. */
+.td-json .td-table-wrap { background: var(--ds-surface); color: var(--ds-text-primary);
+  margin: 4px 0; font-family: var(--ds-font); }
+.td-event.expanded .td-md, .td-event.expanded .td-table-wrap,
+.td-event.expanded .td-json { max-height: none; }
+.td-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px;
+  font-size: 12px; margin: 0; }
+.td-fields dt { color: var(--ds-text-secondary); font-family: var(--ds-font-mono); }
+.td-fields dd { margin: 0; min-width: 0; word-break: break-word; }
+.td-out-error { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
+  border: 1px solid var(--ds-accent-danger-line); border-radius: 6px; }
+.td-event.is-error { border-left: 4px solid var(--ds-accent-danger-line); }
+
+/* ---- Attributes drawer ---- */
+.td-attrs { margin-top: 10px; font-size: 12px; }
+.td-attrs summary { cursor: pointer; color: var(--ds-text-secondary); }
+.td-attrs h4 { margin: 8px 0 2px; font-size: 10px; letter-spacing: 0.4px; text-transform: uppercase; }
+.td-attrs h4.meta { color: var(--ds-kind-agent); }
+.td-attrs h4.tokens { color: var(--ds-primary); }
+.td-attrs h4.model { color: var(--ds-accent-info-ink); }
+
+/* ---- Hide tool calls ---- */
+.td-run { display: flex; flex-direction: column; gap: 8px; }
+.td-run-pill { display: none; align-self: flex-start; border: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken); border-radius: var(--ds-radius-pill); padding: 2px 10px;
+  font-size: 12px; color: var(--ds-text-secondary); cursor: pointer; }
+.td-run-pill.has-errors { border-color: var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink);
+  background: var(--ds-accent-danger-bg); }
+.td-events[data-tools="hidden"] .td-run:not(.is-open) > .td-event { display: none; }
+.td-events[data-tools="hidden"] .td-run:not(.is-open) > .td-run-pill { display: inline-block; }
+.td-hide-tools { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; cursor: pointer; }
 </style>
 {% endblock %}
 
@@ -102,7 +212,7 @@
 {# Design-system component macros — the 2 header buttons (Next error +
    Download .jsonl) render via `ds.button` (auto-imported by base_ds).
    JS-rendered event cards stay page-local. #}
-<div class="obs-page">
+<div class="obs-page" id="td-root" data-username="{{ username }}" data-session-file="{{ session_file }}">
 
   <header class="obs-topbar">
     <div class="obs-topbar-left">
@@ -111,6 +221,8 @@
         &nbsp;·&nbsp; <code>{{ username }}/{{ session_file }}</code>
       </p>
       <div class="td-meta" id="td-meta"></div>
+      <div class="td-session-chips" id="td-session-chips"></div>
+      <div class="td-timeline" id="td-timeline" role="group" aria-label="Turns" hidden></div>
     </div>
     <div class="obs-topbar-right">
       {{ ds.button('↡ Next error', variant='secondary', size='sm',
@@ -122,504 +234,17 @@
   </header>
 
   <section class="td-controls" id="td-controls" hidden>
-    <div class="fbar-seg" role="group" aria-label="Filter transcript">
-      <button type="button" class="fbar-seg__btn is-active" data-view="all"
-              aria-pressed="true">All <span class="fbar-seg__n" id="td-n-all"></span></button>
-      <button type="button" class="fbar-seg__btn" data-view="conversation"
-              aria-pressed="false">Conversation <span class="fbar-seg__n" id="td-n-conversation"></span></button>
-      <button type="button" class="fbar-seg__btn" data-view="tools"
-              aria-pressed="false">Tools <span class="fbar-seg__n" id="td-n-tools"></span></button>
-    </div>
-    <p class="td-filter-note" id="td-filter-note" role="status" aria-live="polite" hidden></p>
+    <label class="td-hide-tools"><input type="checkbox" id="td-hide-tools"> Hide tool calls</label>
+    {{ ds.button('Collapse all', variant='secondary', size='sm', type='button', id='td-collapse-all') }}
+    {{ ds.button('Expand all', variant='secondary', size='sm', type='button', id='td-expand-all') }}
   </section>
 
-  <section class="td-events" id="td-events" data-view="all">
+  <section class="td-events" id="td-events" data-tools="shown">
     <div class="obs-empty" id="td-loading">Loading transcript…</div>
   </section>
 </div>
 
-<script>
-(function() {
-  const username = {{ username | tojson }};
-  const sessionFile = {{ session_file | tojson }};
-  const eventsRoot = document.getElementById('td-events');
-  const loading = document.getElementById('td-loading');
-  const metaRoot = document.getElementById('td-meta');
-  const nextErrBtn = document.getElementById('td-prev-err');
-  const controls = document.getElementById('td-controls');
-  const filterNote = document.getElementById('td-filter-note');
-  const segBtns = [...document.querySelectorAll('.fbar-seg__btn[data-view]')];
-  // Every ORIGINAL event index -> the card that now renders it. A merged
-  // result shares its call's card, which is what keeps #ev-N permalinks
-  // shared before this change resolving onto something.
-  const cardByIdx = new Map();
-  let cardCounts = { conversation: 0, tools: 0 };
-
-  function escapeHtml(s) {
-    if (s == null) return '';
-    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  }
-  function fmtTime(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
-    return d.toISOString().slice(11, 19) + 'Z';
-  }
-  function fmtDuration(s) {
-    if (s == null) return '—';
-    if (s < 60) return Math.round(s) + 's';
-    if (s < 3600) return Math.round(s / 60) + 'm';
-    return (s / 3600).toFixed(1) + 'h';
-  }
-  function fmtTokens(n) {
-    if (n == null) return '—';
-    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
-    return String(n);
-  }
-  function renderMeta(s, tokens, counts) {
-    // `tokens` and `counts` are computed server-side from the transcript's
-    // own turns (TCRD-222 pattern) — exact for the file being viewed,
-    // independent of the UsageProcessor's tick (and of pre-v10 summary rows
-    // whose tool_calls excluded MCP/subagent calls). tokens null = the JSONL
-    // carries no usage blocks; render an honest dash, never a zero.
-    const tokensHtml = tokens
-      ? '<div><b>Tokens:</b> ' + escapeHtml(fmtTokens(tokens.total))
-        + ' <span title="input / output / cache read / cache creation">('
-        + escapeHtml(fmtTokens(tokens.input)) + ' in / '
-        + escapeHtml(fmtTokens(tokens.output)) + ' out / '
-        + escapeHtml(fmtTokens((tokens.cache_read || 0) + (tokens.cache_creation || 0))) + ' cache)</span></div>'
-      : '<div><b>Tokens:</b> —</div>';
-    const calls = counts ? counts.tool_calls : (s ? s.tool_calls : null);
-    const errs = counts ? counts.tool_errors : (s ? s.tool_errors : null);
-    // The MCP slice explains an MCP-heavy total at a glance; omitted at 0.
-    const mcpNote = counts && counts.mcp_calls
-      ? ' <span title="MCP tool calls, included in the total">(' + escapeHtml(String(counts.mcp_calls)) + ' MCP)</span>'
-      : '';
-    const countsHtml =
-      '<div><b>Tool calls:</b> ' + escapeHtml(String(calls ?? '—')) + mcpNote + '</div>' +
-      '<div><b>Errors:</b> ' + escapeHtml(String(errs ?? '—')) + '</div>';
-    if (!s || !Object.keys(s).length) {
-      metaRoot.innerHTML = countsHtml + tokensHtml +
-        '<div><i>Summary not extracted yet (UsageProcessor hasn\'t run).</i></div>';
-      return;
-    }
-    // "Tool calls" totals every agent-initiated call — native tool_use +
-    // MCP tools + subagent dispatches — because `tool_errors` counts
-    // `is_error` across all of them. Rendering the native count alone made
-    // an MCP-heavy session read "Tool calls: 2, Errors: 15".
-    const nativeCalls = s.tool_calls;
-    const mcpCalls = s.mcp_calls ?? 0;
-    const subagentCalls = s.subagent_dispatches ?? 0;
-    const totalCalls = nativeCalls == null ? null : nativeCalls + mcpCalls + subagentCalls;
-    const parts = [(nativeCalls || 0) + ' native'];
-    if (mcpCalls) parts.push(mcpCalls + ' MCP');
-    if (subagentCalls) parts.push(subagentCalls + ' subagent');
-    const callsHtml = totalCalls == null
-      ? '<div><b>Tool calls:</b> —</div>'
-      : '<div><b>Tool calls:</b> ' + escapeHtml(String(totalCalls))
-        + (parts.length > 1
-            ? ' <span title="native tools · MCP tools · subagent dispatches">('
-              + escapeHtml(parts.join(' · ')) + ')</span>'
-            : '')
-        + '</div>';
-    const errorsHtml = '<div><b>Errors:</b> ' + escapeHtml(String(s.tool_errors ?? '—'))
-      + (totalCalls != null && s.tool_errors != null
-          ? ' <span title="errored results across all call kinds">of '
-            + escapeHtml(String(totalCalls)) + ' calls</span>'
-          : '')
-      + '</div>';
-    metaRoot.innerHTML =
-      '<div><b>Started:</b> ' + escapeHtml(s.started_at || '—') + '</div>' +
-      '<div><b>Active:</b> ' + escapeHtml(fmtDuration(s.active_seconds)) + '</div>' +
-      callsHtml +
-      errorsHtml +
-      '<div><b>Model:</b> ' + escapeHtml(s.primary_model || '—') + '</div>' +
-      tokensHtml +
-      activityLinkHtml(s);
-  }
-
-  function activityLinkHtml(s) {
-    // Cross-trail pivot: the same person's audit/sync/llm timeline around
-    // this session. Needs the summary's resolved users.id — absent for
-    // orphaned users or a not-yet-processed file, and the link with it.
-    if (!s || !s.user_id || !s.started_at) return '';
-    const started = new Date(s.started_at).getTime();
-    if (isNaN(started)) return '';
-    const minutesBack = (Date.now() - started) / 60000;
-    // Snap to the activity page's own window options so its range dropdown
-    // stays in sync with what the link asked for.
-    const windowMin = [60, 360, 1440, 10080, 43200].find(w => w >= minutesBack + 5) || 43200;
-    const href = '/admin/activity?user_id=' + encodeURIComponent(s.user_id) + '&window=' + windowMin;
-    return '<div><a class="td-activity-link" href="' + escapeHtml(href) + '">Activity timeline ↗</a></div>';
-  }
-
-  // ---- Grouping ----------------------------------------------------------
-  // The payload is a FLAT chronological event list, and a call is never
-  // adjacent to its answer: an assistant turn emits all of its tool_use
-  // blocks before any tool_result arrives (a turn with parallel calls reads
-  // call, call, result, result), and a text block can sit between them. One
-  // card per event therefore split every call from its output. So: group
-  // first, render second — one card per tool CALL, carrying its own result.
-  //
-  // Three shapes must survive the grouping, because each is evidence:
-  //   - a call with no result   -> the session was interrupted mid-call
-  //   - a result with no call   -> the JSONL was truncated before the call
-  //   - a duplicate result echo -> the first merges, later ones stand alone
-  // Nothing is ever dropped for lack of a partner.
-  function buildCards(events) {
-    const firstResultIdx = Object.create(null);
-    events.forEach((ev, i) => {
-      if (ev.kind === 'tool_result' && ev.tool_use_id && !(ev.tool_use_id in firstResultIdx)) {
-        firstResultIdx[ev.tool_use_id] = i;
-      }
-    });
-    const consumed = new Set();
-    const cards = [];
-    events.forEach((ev, i) => {
-      if (ev.kind === 'tool_use') {
-        const ri = ev.tool_use_id ? firstResultIdx[ev.tool_use_id] : undefined;
-        // Only a result that arrives AFTER the call can be this call's answer.
-        const merged = ri !== undefined && ri > i;
-        if (merged) consumed.add(ri);
-        cards.push({
-          group: 'tool', call: ev, callIdx: i,
-          result: merged ? events[ri] : null, resultIdx: merged ? ri : null, idx: null,
-        });
-      } else if (ev.kind === 'tool_result') {
-        // Already merged into its call above; its index resolves there too.
-        if (consumed.has(i)) return;
-        cards.push({ group: 'tool', call: null, callIdx: null, result: ev, resultIdx: i, idx: null });
-      } else {
-        cards.push({ group: 'text', ev: ev, callIdx: null, resultIdx: null, idx: i });
-      }
-    });
-    return cards;
-  }
-
-  function note(text) {
-    const el = document.createElement('p');
-    el.className = 'td-note';
-    el.textContent = text;
-    return el;
-  }
-
-  function section(body, label) {
-    const el = document.createElement('div');
-    el.className = 'td-section-label';
-    el.textContent = label;
-    body.appendChild(el);
-  }
-
-  function renderCard(card) {
-    // A card's identity is its FIRST event's index, so a merged card keeps
-    // the call's #ev-N and the result's index maps onto the same card.
-    const idx = card.group === 'text' ? card.idx
-              : (card.callIdx != null ? card.callIdx : card.resultIdx);
-    const head = card.group === 'text' ? card.ev : (card.call || card.result);
-    const errored = !!(card.result && card.result.is_error);
-
-    const el = document.createElement('div');
-    el.className = 'td-event';
-    el.dataset.group = card.group;
-    el.dataset.idx = idx;
-    el.id = 'ev-' + idx;
-    if (errored) el.classList.add('is-error');
-
-    const tuid = (card.call && card.call.tool_use_id) || (card.result && card.result.tool_use_id);
-    // Kept as the card's pairing key: several calls to the same tool in one
-    // turn stay distinguishable by id, never by name.
-    if (tuid) el.dataset.tuid = tuid;
-
-    let chips = '';
-    let headRight = '';
-    if (card.group === 'text') {
-      // A turn always carries a role today; if one ever doesn't, say
-      // "message" rather than assert a side it might not be on.
-      const role = head.role || 'user';
-      const label = head.role || 'message';
-      chips = '<span class="td-role-chip ' + escapeHtml(role) + '">' + escapeHtml(label) + '</span>';
-    } else {
-      // One card, so the chip says what HAPPENED rather than which JSONL
-      // block this came from; a second chip carries the state worth scanning.
-      chips = '<span class="td-role-chip tool_use">tool</span>';
-      if (errored) chips += '<span class="td-role-chip tool_result is-error">error</span>';
-      else if (card.call && !card.result) chips += '<span class="td-role-chip tool_use">no result</span>';
-      else if (!card.call) chips += '<span class="td-role-chip tool_result">orphan result</span>';
-      const name = (card.call && card.call.tool_name)
-                || (card.result && card.result.tool_name) || tuid || '';
-      headRight = '<span class="td-tool-name">' + escapeHtml(name) + '</span>';
-    }
-
-    // Measured call->result duration, now that both live on one card.
-    // Exported chat sessions stamp one time on the whole turn, so their delta
-    // is 0 — omitted, never rendered as "0.0s", which would read as a
-    // measurement rather than the absence of one.
-    let durHtml = '';
-    if (card.call && card.result) {
-      const delta = new Date(card.result.ts).getTime() - new Date(card.call.ts).getTime();
-      if (!isNaN(delta) && delta > 0) {
-        durHtml = '<span class="td-duration" title="Time between this call and its result">'
-                + escapeHtml(fmtCallDuration(delta)) + '</span>';
-      }
-    }
-
-    el.innerHTML =
-      '<div class="td-event-head">' +
-        chips + headRight + durHtml +
-        // The timestamp doubles as the card's permalink (#ev-N), so "look
-        // at event 42 in this session" is a shareable URL.
-        '<a class="td-ts" href="#ev-' + idx + '" title="Link to this event">' +
-          escapeHtml(fmtTime(head.ts) || '#') + '</a>' +
-      '</div>' +
-      '<div class="td-event-body" id="td-body-' + idx + '"></div>';
-
-    const body = el.querySelector('#td-body-' + idx);
-    if (card.group === 'text') {
-      const pre = document.createElement('pre');
-      pre.className = 'td-text';
-      pre.textContent = head.text || '';
-      body.appendChild(pre);
-    } else {
-      if (card.call) {
-        section(body, 'Input');
-        const pre = document.createElement('pre');
-        pre.className = 'td-pre';
-        pre.textContent = card.call.input == null ? '—' : JSON.stringify(card.call.input, null, 2);
-        body.appendChild(pre);
-      } else {
-        body.appendChild(note(
-          'Call not in this transcript — the JSONL begins after it, or was truncated.'));
-      }
-      if (card.result) {
-        section(body, card.result.is_error ? 'Tool output (ERROR)' : 'Tool output');
-        const pre = document.createElement('pre');
-        pre.className = 'td-pre';
-        pre.textContent = card.result.text || '—';
-        body.appendChild(pre);
-      } else {
-        body.appendChild(note(
-          'No result — the session ended before this call returned.'));
-      }
-    }
-
-    const toggle = document.createElement('button');
-    toggle.className = 'td-toggle';
-    toggle.type = 'button';
-    toggle.textContent = 'Expand';
-    toggle.setAttribute('aria-expanded', 'false');
-    toggle.setAttribute('aria-controls', 'td-body-' + idx);
-    toggle.addEventListener('click', () => {
-      el.classList.toggle('expanded');
-      const expanded = el.classList.contains('expanded');
-      toggle.textContent = expanded ? 'Collapse' : 'Expand';
-      toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    });
-    body.appendChild(toggle);
-
-    return el;
-  }
-
-  function flashCard(el, tokenName) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    // Element.animate() keyframes don't resolve CSS custom properties the
-    // way inline styles do — resolve the token to its computed color first.
-    const line = getComputedStyle(el).getPropertyValue(tokenName || '--ds-primary').trim();
-    el.animate(
-      [{ outline: `3px solid ${line}` }, { outline: '3px solid transparent' }],
-      { duration: 1500 }
-    );
-  }
-
-  function fmtCallDuration(ms) {
-    const s = ms / 1000;
-    if (s < 10) return s.toFixed(1) + 's';
-    if (s < 120) return Math.round(s) + 's';
-    return Math.round(s / 60) + 'm';
-  }
-
-  // ---- View filter ---------------------------------------------------------
-  // Three states. `all` is the default and what an unrecognised value falls
-  // back to. The choice rides in the QUERY STRING, not the hash — `#ev-N`
-  // permalinks already own the hash — so `?view=conversation#ev-42` is one
-  // shareable link that carries both.
-  const VIEWS = ['all', 'conversation', 'tools'];
-  let currentView = 'all';
-
-  function viewFromUrl() {
-    const v = new URLSearchParams(location.search).get('view');
-    return VIEWS.indexOf(v) >= 0 ? v : 'all';
-  }
-
-  // Does the CURRENT view hide this card? Answered from the view plus the
-  // card's group — the same question the stylesheet asks — rather than from
-  // layout (offsetParent), which also reports "hidden" for a card that is
-  // merely inside something not yet painted.
-  function isHidden(el) {
-    const g = el && el.dataset ? el.dataset.group : null;
-    return (currentView === 'conversation' && g === 'tool')
-        || (currentView === 'tools' && g === 'text');
-  }
-
-  // Navigating to a card the view hides must never scroll to nothing. Widen
-  // the view first, then flash — and because the segmented control's active
-  // state moves with it, the widening is visible rather than silent.
-  function revealCard(el, tokenName) {
-    if (isHidden(el)) setView('all');
-    flashCard(el, tokenName);
-  }
-
-  function renderFilterNote() {
-    filterNote.textContent = '';
-    if (currentView === 'all') { filterNote.hidden = true; return; }
-    const conversation = currentView === 'conversation';
-    const n = conversation ? cardCounts.tools : cardCounts.conversation;
-    const noun = conversation
-      ? (n === 1 ? 'tool card' : 'tool cards')
-      : (n === 1 ? 'conversation message' : 'conversation messages');
-    const span = document.createElement('span');
-    const label = document.createElement('b');
-    label.textContent = conversation ? 'Conversation only' : 'Tool activity only';
-    span.appendChild(label);
-    // Two things a filtered view owes the reader: what it is holding back,
-    // and that the header's tallies did NOT shrink to match — they are
-    // session totals, and under a filter they would otherwise read as a
-    // count of what is on screen.
-    span.appendChild(document.createTextNode(
-      ' — ' + n + ' ' + noun + ' hidden. The header counts cover the whole session.'));
-    filterNote.appendChild(span);
-    const showAll = document.createElement('button');
-    showAll.type = 'button';
-    showAll.className = 'td-show-all';
-    showAll.textContent = 'Show all';
-    showAll.addEventListener('click', () => setView('all'));
-    filterNote.appendChild(showAll);
-    filterNote.hidden = false;
-  }
-
-  function setView(view, opts) {
-    currentView = VIEWS.indexOf(view) >= 0 ? view : 'all';
-    eventsRoot.dataset.view = currentView;
-    segBtns.forEach(b => {
-      const on = b.dataset.view === currentView;
-      b.classList.toggle('is-active', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
-    renderFilterNote();
-    if (opts && opts.silent) return;
-    // replaceState, not pushState: flipping a filter is not a navigation, and
-    // stacking history entries would make Back mean "undo one filter click".
-    const url = new URL(location.href);
-    if (currentView === 'all') url.searchParams.delete('view');
-    else url.searchParams.set('view', currentView);
-    history.replaceState(null, '', url.toString());
-  }
-
-  segBtns.forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
-
-  fetch('/api/admin/sessions/' + encodeURIComponent(username) + '/' +
-        encodeURIComponent(sessionFile) + '/transcript', { credentials: 'same-origin' })
-    .then(r => r.json().then(body => ({ ok: r.ok, status: r.status, body })))
-    .then(({ ok, status, body }) => {
-      loading.remove();
-      if (!ok) {
-        // A non-2xx (typically 404) must never render as "an empty
-        // transcript" -- that read as "the session has nothing" when it
-        // actually meant "not exported yet" or "no such session", and an
-        // operator investigating a live incident couldn't tell the two
-        // apart. `detail` is either a plain string (legacy path-safety
-        // errors) or our structured {error, hint} body (chat-session
-        // freshness -- app/api/admin_sessions.py::transcript).
-        const detail = body && body.detail;
-        const message = (detail && typeof detail === 'object' && detail.hint)
-          || (typeof detail === 'string' ? detail : null)
-          || ('Failed to load transcript (HTTP ' + status + ')');
-        eventsRoot.innerHTML = '<div class="obs-empty">' + escapeHtml(message) + '</div>';
-        return;
-      }
-      const d = body;
-      renderMeta(d.summary, d.tokens, d.counts);
-      // The endpoint brings a chat export current before serving it, but it
-      // cannot always confirm that it managed to -- a session store that
-      // didn't answer leaves a real file on disk whose currency is unknown.
-      // We still show that file (during an incident it is often the only
-      // evidence there is), so the one thing we must not do is let it read
-      // as the whole conversation.
-      const fresh = d.freshness;
-      if (fresh && fresh.verified === false) {
-        const warn = document.createElement('div');
-        warn.className = 'td-unverified';
-        warn.id = 'td-unverified';
-        warn.innerHTML = '<span aria-hidden="true">\u26A0</span><span><b>Possibly incomplete.</b> ' +
-          escapeHtml(fresh.hint || 'This transcript could not be confirmed current.') + '</span>';
-        eventsRoot.appendChild(warn);
-      }
-      const events = d.events || [];
-      const cards = buildCards(events);
-      cardCounts = { conversation: 0, tools: 0 };
-      cards.forEach(card => {
-        const el = renderCard(card);
-        eventsRoot.appendChild(el);
-        if (card.group === 'text') cardCounts.conversation++; else cardCounts.tools++;
-        // Register EVERY original event index this card now speaks for,
-        // including that of a result merged into its call — otherwise a
-        // #ev-N link shared before this change would scroll to nothing.
-        [card.idx, card.callIdx, card.resultIdx].forEach(i => {
-          if (i != null) cardByIdx.set(i, el);
-        });
-      });
-      // Count error CARDS, not error events, so the button's number is
-      // exactly what it will cycle through.
-      const errorCount = cards.filter(c => c.result && c.result.is_error).length;
-      if (cards.length) {
-        document.getElementById('td-n-all').textContent = cards.length;
-        document.getElementById('td-n-conversation').textContent = cardCounts.conversation;
-        document.getElementById('td-n-tools').textContent = cardCounts.tools;
-        controls.hidden = false;
-      }
-      // Honour a filter carried in on the URL. Silent: reflecting the view we
-      // were just handed back into the address bar would be a no-op write.
-      setView(viewFromUrl(), { silent: true });
-      // Deep link: /admin/sessions/…#ev-12 scrolls to (and flashes) that
-      // card once the transcript has rendered — and again on every in-page
-      // permalink click. Resolved through cardByIdx rather than by element
-      // id, so an index whose card was merged away still lands somewhere.
-      const followHash = () => {
-        const m = /^#ev-(\d+)$/.exec(location.hash);
-        if (!m) return;
-        const target = cardByIdx.get(Number(m[1]));
-        if (target) revealCard(target);
-      };
-      followHash();
-      window.addEventListener('hashchange', followHash);
-      if (errorCount > 0) {
-        nextErrBtn.hidden = false;
-        nextErrBtn.textContent = '↡ Next error (' + errorCount + ')';
-        let cursor = -1;
-        nextErrBtn.addEventListener('click', () => {
-          const errs = [...eventsRoot.querySelectorAll('.td-event.is-error')];
-          if (!errs.length) return;
-          cursor = (cursor + 1) % errs.length;
-          // Errors are tool activity, so the conversation-only view hides
-          // every one of them. revealCard widens the view rather than
-          // scrolling to a card nobody can see.
-          revealCard(errs[cursor], '--ds-accent-danger-line');
-        });
-      }
-      if (!events.length) {
-        // Append, never innerHTML= : an unverified export that is ALSO empty
-        // is the case where the warning matters most ("nothing here" vs
-        // "we could not check whether anything is here"), and replacing the
-        // container's contents is exactly what would drop it.
-        const empty = document.createElement('div');
-        empty.className = 'obs-empty';
-        empty.textContent = 'No conversational events in this JSONL (only system / summary turns).';
-        eventsRoot.appendChild(empty);
-      }
-    })
-    .catch(e => {
-      loading.textContent = 'Failed to load transcript: ' + e.message;
-    });
-})();
-</script>
+<script src="{{ static_url('js/issue_markdown.js') }}"></script>
+<script src="{{ static_url('js/session_transcript_model.js') }}"></script>
+<script src="{{ static_url('js/session_transcript.js') }}"></script>
 {% endblock %}

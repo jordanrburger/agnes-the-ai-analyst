@@ -501,9 +501,7 @@ class TestWarehouseShapedBindings:
         "source_type,bucket,source_table,identifier",
         [pytest.param(*case[1:], id=case[0]) for case in _BINDS],
     )
-    def test_the_metric_binds_to_the_registered_table(
-        self, system_db, source_type, bucket, source_table, identifier
-    ):
+    def test_the_metric_binds_to_the_registered_table(self, system_db, source_type, bucket, source_table, identifier):
         _register_table(source_type, bucket, source_table, "warehouse_orders")
 
         project_document(
@@ -654,6 +652,226 @@ class TestDatasetGrain:
         row = _only_metric()
         assert row["grain"] is None
         assert not [n for n in (row["notes"] or []) if "grain" in n]
+
+
+class TestMetricSynonyms:
+    """TEAG-219: `_model_synonyms` used to combine every dataset's
+    `ai_context.synonyms` in the model and attach that whole union to EVERY
+    metric — with ~20 datasets and 114 synonyms total, no metric's synonyms
+    told it apart from any other. A metric now gets only the model's own
+    synonyms plus its OWN bound dataset's."""
+
+    def test_metric_only_gets_its_own_dataset_synonyms(self, system_db):
+        # Both bindings must resolve (`_bind_metric` skips the metric
+        # outright on an unregistered table id) to exercise the per-dataset
+        # scoping this test is actually about.
+        _register_keboola_table("in.c-shop", "orders", "shop_orders")
+        _register_keboola_table("in.c-shop", "costs", "shop_costs")
+        doc = {
+            "semantic_model": [
+                {
+                    "name": "retail",
+                    "ai_context": {"synonyms": ["shared"]},
+                    "datasets": [
+                        {
+                            "name": "orders",
+                            "source": "in.c-shop.orders",
+                            "fields": [],
+                            "ai_context": {"synonyms": ["sales", "bookings"]},
+                        },
+                        {
+                            "name": "costs",
+                            "source": "in.c-shop.costs",
+                            "fields": [],
+                            "ai_context": {"synonyms": ["spend", "bill rate"]},
+                        },
+                    ],
+                    "metrics": [
+                        {
+                            "name": "revenue",
+                            "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(amount)"}]},
+                            "custom_extensions": [_ext({"dataset": "in.c-shop.orders"})],
+                        },
+                        {
+                            "name": "cost",
+                            "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(c)"}]},
+                            "custom_extensions": [_ext({"dataset": "in.c-shop.costs"})],
+                        },
+                    ],
+                }
+            ]
+        }
+        project_document(doc, source="git", source_ref="repo-syn")
+
+        from src.repositories import metric_repo
+
+        rows = {m["name"]: m for m in metric_repo().list() if (m.get("source") or "") == "git"}
+        revenue_synonyms = set(rows["revenue"]["synonyms"] or [])
+        cost_synonyms = set(rows["cost"]["synonyms"] or [])
+
+        assert revenue_synonyms == {"shared", "sales", "bookings"}
+        assert cost_synonyms == {"shared", "spend", "bill rate"}
+        assert "spend" not in revenue_synonyms, "orders' metric must not carry costs' synonyms"
+        assert "sales" not in cost_synonyms, "costs' metric must not carry orders' synonyms"
+
+    def test_metric_with_no_dataset_binding_gets_model_synonyms_only(self, system_db):
+        """A metric that declares no `dataset` binding at all (no `table_id`)
+        cannot be scoped to one dataset — it falls back to the model's own
+        synonyms, never the union of every dataset's (the old behavior)."""
+        doc = {
+            "semantic_model": [
+                {
+                    "name": "retail",
+                    "ai_context": {"synonyms": ["shared"]},
+                    "datasets": [
+                        {
+                            "name": "orders",
+                            "source": "db.public.orders",
+                            "fields": [],
+                            "ai_context": {"synonyms": ["sales"]},
+                        },
+                    ],
+                    "metrics": [
+                        {
+                            "name": "unbound",
+                            "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(amount)"}]},
+                        },
+                    ],
+                }
+            ]
+        }
+        project_document(doc, source="git", source_ref="repo-syn2")
+
+        from src.repositories import metric_repo
+
+        row = next(m for m in metric_repo().list() if (m.get("source") or "") == "git" and m["name"] == "unbound")
+        assert set(row["synonyms"] or []) == {"shared"}
+
+    def test_a_snowflake_style_table_binding_still_scopes_synonyms(self, system_db):
+        """The Snowflake semantic-view adapter binds a metric to its dataset
+        through a `table` custom-extension key, not `dataset`, AND always
+        declares a SNOWFLAKE-only expression — so it takes the warehouse-only
+        branch, never `_bind_metric`
+        (`connectors/snowflake/semantic_ossie.py::_compose_metric`,
+        `_DIALECT`). A metric taking that branch must still get its dataset's
+        synonyms, not fall back to model-only (review finding on the first
+        cut of TEAG-219)."""
+        doc = {
+            "semantic_model": [
+                {
+                    "name": "retail",
+                    "ai_context": {"synonyms": ["shared"]},
+                    "datasets": [
+                        {
+                            "name": "orders",
+                            "source": "ESHOP_DEMO.RAW.ORDERS",
+                            "fields": [],
+                            "ai_context": {"synonyms": ["sales"]},
+                        },
+                    ],
+                    "metrics": [
+                        {
+                            "name": "revenue",
+                            "expression": {"dialects": [{"dialect": "SNOWFLAKE", "expression": "SUM(amount)"}]},
+                            "custom_extensions": [_ext({"table": "ESHOP_DEMO.RAW.ORDERS"})],
+                        },
+                    ],
+                }
+            ]
+        }
+        project_document(doc, source="ossie_git", source_ref="repo-sf")
+
+        from src.repositories import metric_repo
+
+        row = next(m for m in metric_repo().list() if (m.get("source") or "") == "ossie_git")
+        assert row["table_name"] is None, "sanity check: this is the warehouse-only, unbound branch"
+        assert set(row["synonyms"] or []) == {"shared", "sales"}
+
+    def test_a_metric_naming_the_dataset_differently_than_its_own_source_still_scopes_synonyms(self, system_db):
+        """A dataset's `source` and a metric's own binding may spell the same
+        registered table two different ways and both still resolve — e.g. a
+        3-segment `ESHOP_DEMO.RAW.ORDERS` dataset source and a 2-segment
+        `RAW.ORDERS` metric binding, both matched by `_bind_metric`'s generic
+        multi-segment resolver against the same registered row (see
+        `TestWarehouseShapedBindings`). The synonym lookup — keyed on the
+        dataset's raw `source` text alone before this fix — must recognize
+        that they name the SAME dataset via its resolved registry id, not
+        require the two spellings to match literally (review finding on the
+        first cut of TEAG-219)."""
+        _register_table("snowflake", "RAW", "ORDERS", "warehouse_orders")
+        doc = {
+            "semantic_model": [
+                {
+                    "name": "retail",
+                    "ai_context": {"synonyms": ["shared"]},
+                    "datasets": [
+                        {
+                            "name": "orders",
+                            "source": "ESHOP_DEMO.RAW.ORDERS",
+                            "fields": [],
+                            "ai_context": {"synonyms": ["sales"]},
+                        },
+                    ],
+                    "metrics": [
+                        {
+                            "name": "revenue",
+                            "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(amount)"}]},
+                            "custom_extensions": [_ext({"dataset": "RAW.ORDERS"})],
+                        },
+                    ],
+                }
+            ]
+        }
+        project_document(doc, source="ossie_git", source_ref="conn-resolved")
+
+        from src.repositories import metric_repo
+
+        row = next(m for m in metric_repo().list() if (m.get("source_ref") or "") == "conn-resolved")
+        assert row["table_name"] == "warehouse_orders", "sanity check: the metric must actually bind"
+        assert set(row["synonyms"] or []) == {"shared", "sales"}
+
+
+class TestMetricDisplayName:
+    """TEAG-219: Ossie's `Metric` has no display-name field of its own — only
+    `name` (the id) and `description` — so the chat landing page's starter
+    questions and `GET /api/metrics` used to show the raw metric id
+    (`actual_hours`) verbatim. An author can now declare an explicit
+    `display_name` through the AGNES `custom_extensions` escape hatch; absent
+    that, an id-like name (`actual_hours`) is humanized (`Actual Hours`), and
+    a name a person already wrote as a title is left untouched."""
+
+    def test_declared_display_name_wins(self, system_db):
+        _register_keboola_table("in.c-shop", "orders", "shop_orders")
+        project_document(
+            _doc(metric_ext={"dataset": "in.c-shop.orders", "display_name": "Total Revenue"}),
+            source="keboola_metastore",
+            source_ref="conn-1",
+        )
+        assert _only_metric()["display_name"] == "Total Revenue"
+
+    def test_id_like_name_is_humanized_when_undeclared(self, system_db):
+        _register_keboola_table("in.c-shop", "orders", "shop_orders")
+        doc = _doc(metric_ext={"dataset": "in.c-shop.orders"})
+        doc["semantic_model"][0]["metrics"][0]["name"] = "actual_hours"
+        project_document(doc, source="keboola_metastore", source_ref="conn-1")
+        assert _only_metric()["display_name"] == "Actual Hours"
+
+    def test_a_name_already_written_as_a_title_is_left_alone(self, system_db):
+        _register_keboola_table("in.c-shop", "orders", "shop_orders")
+        doc = _doc(metric_ext={"dataset": "in.c-shop.orders"})
+        doc["semantic_model"][0]["metrics"][0]["name"] = "Monthly Recurring Revenue"
+        project_document(doc, source="keboola_metastore", source_ref="conn-1")
+        assert _only_metric()["display_name"] == "Monthly Recurring Revenue"
+
+    def test_an_uppercase_identifier_is_humanized_too(self, system_db):
+        """Snowflake emits UPPERCASE snake-case metric names verbatim
+        (`TOTAL_REVENUE`) — the id-detection regex must not require lowercase
+        (review finding on the first cut of TEAG-219)."""
+        _register_keboola_table("in.c-shop", "orders", "shop_orders")
+        doc = _doc(metric_ext={"dataset": "in.c-shop.orders"})
+        doc["semantic_model"][0]["metrics"][0]["name"] = "TOTAL_REVENUE"
+        project_document(doc, source="keboola_metastore", source_ref="conn-1")
+        assert _only_metric()["display_name"] == "Total Revenue"
 
 
 class TestColumnBinding:

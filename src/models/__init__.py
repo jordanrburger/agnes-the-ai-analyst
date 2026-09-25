@@ -35,16 +35,17 @@ from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
-from src.models.fact_collection_stats import (
+from src.models.graph_collection_stats import (
     EdgeCollectionMembership,
-    FactCollectionMembership,
-    FactCollectionStats,
-    FactCollectionTypeCounts,
+    NodeCollectionMembership,
+    GraphCollectionStats,
+    NodeCollectionTypeCounts,
 )
-from src.models.facts import Claim, Correction, Edge, Fact, FactAlias, FactAliasSource, IngestRun
+from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
@@ -90,6 +91,21 @@ from src.models.misc import (
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
+from src.models.artifacts import (
+    ArtifactDataSnapshot,
+    ArtifactRead,
+    ArtifactUserTag,
+    ArtifactWatch,
+    ArtifactWatchChannel,
+    ArtifactWebhook,
+    Artifact,
+    ArtifactBlobDeletion,
+    ArtifactCommentReply,
+    ArtifactCommentThread,
+    ArtifactCounter,
+    ArtifactGrant,
+    ArtifactVersion,
+)
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -175,17 +191,19 @@ __all__ = [
     "DataPackageSemanticModel",
     "DataPackageTable",
     "DataPackageTool",
+    "DesignSystem",
+    "DesignSystemVersion",
     "Edge",
     "EdgeCollectionMembership",
     "ExportWatermark",
     "ExtractionCondition",
     "ExtractionRun",
-    "Fact",
-    "FactAlias",
-    "FactAliasSource",
-    "FactCollectionMembership",
-    "FactCollectionStats",
-    "FactCollectionTypeCounts",
+    "Node",
+    "NodeAlias",
+    "NodeAliasSource",
+    "NodeCollectionMembership",
+    "GraphCollectionStats",
+    "NodeCollectionTypeCounts",
     "FactsLlmCache",
     "FileCorpus",
     "GlossaryTerm",
@@ -226,6 +244,19 @@ __all__ = [
     "OntologyDraft",
     "PendingCode",
     "PersonalAccessToken",
+    "ArtifactDataSnapshot",
+    "ArtifactRead",
+    "ArtifactUserTag",
+    "ArtifactWatch",
+    "ArtifactWatchChannel",
+    "ArtifactWebhook",
+    "Artifact",
+    "ArtifactBlobDeletion",
+    "ArtifactCommentReply",
+    "ArtifactCommentThread",
+    "ArtifactCounter",
+    "ArtifactGrant",
+    "ArtifactVersion",
     "Recipe",
     "ResourceGrant",
     "ResourceSourceTag",

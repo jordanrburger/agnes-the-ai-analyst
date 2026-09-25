@@ -1,10 +1,10 @@
 """End-to-end tests for the LLM fact-extraction stage against the REAL
 ingest chokepoint (``connectors/sharepoint/facts_extraction.py`` ->
-``app.api.facts.facts_ingest``).
+``app.api.graph.facts_ingest``).
 
 PG-only, no DuckDB half to parametrize against (A3 ratchet) — the facts
 schema, the ingest run reports and the prompt-override row all live in
-Postgres. Seeding mirrors ``tests/db_pg/test_facts_ingest_pg.py``'s style
+Postgres. Seeding mirrors ``tests/db_pg/test_graph_ingest_pg.py``'s style
 (raw SQL for ``corpus_files``/``corpus_chunks``, the repo factory for the
 mapping row) so the two files agree about what an ingestable document
 looks like.
@@ -49,7 +49,7 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -264,9 +264,9 @@ def test_a_pass_writes_claims_through_the_real_ingest_chokepoint(pg_env):
     assert report["claims_rejected"] == 0
     assert report["ingest_failures"] == []
 
-    from src.repositories import facts_repo
+    from src.repositories import graph_repo
 
-    found = facts_repo().search({"id": "admin1"}, type="engagement", filters={}, q=None, limit=10)
+    found = graph_repo().search({"id": "admin1"}, type="engagement", filters={}, q=None, limit=10)
     assert [s["id"] for s in found["subjects"]] == ["engagement:northwind-rollout"] or found["subjects"]
 
 
@@ -392,7 +392,7 @@ def test_a_connection_with_no_override_falls_back_to_the_instance_default(pg_env
 # Deterministic quote repair, end to end through the REAL verbatim gate —
 # cost-levers spec 2026-09-02 §2.1/§2.2. Proves the repaired quote is not
 # just accepted by the in-process pre-check but also by
-# `FactsPgRepository.ingest_batch`'s own, independent gate.
+# `GraphPgRepository.ingest_batch`'s own, independent gate.
 # ---------------------------------------------------------------------------
 
 
@@ -846,9 +846,9 @@ def test_an_anonymize_marked_collection_is_declared_so_the_gate_accepts_it(pg_en
     assert report["ingest_failures"] == [], "an undeclared anonymize-marked corpus would 403 here"
     assert report["claims_written"] == 1
 
-    from src.repositories import facts_ingest_runs_repo
+    from src.repositories import graph_ingest_runs_repo
 
-    runs = facts_ingest_runs_repo().list_recent(limit=5)
+    runs = graph_ingest_runs_repo().list_recent(limit=5)
     assert runs and runs[0]["anonymization"]["declared"] is True
     assert runs[0]["anonymization"]["scopes"][CORPUS_A]["docs_anonymized"] == 1
 
@@ -922,9 +922,9 @@ def test_the_run_reports_what_it_spent(pg_env):
     assert usage["model"] == "claude-haiku-4-5"
     assert usage["estimated_cost_usd"] > 0
 
-    from src.repositories import facts_ingest_runs_repo
+    from src.repositories import graph_ingest_runs_repo
 
-    runs = facts_ingest_runs_repo().list_recent(limit=5)
+    runs = graph_ingest_runs_repo().list_recent(limit=5)
     assert runs[0]["llm_usage"]["input_tokens"] == 1000
 
 
@@ -1137,7 +1137,7 @@ def test_concurrency_source_is_reported(pg_env, monkeypatch):
 
 
 def test_a_multi_batch_pass_reports_each_batchs_own_spend(pg_env, monkeypatch):
-    """`GET /api/facts/ingest-runs` SUMS every persisted run's `llm_usage`,
+    """`GET /api/graph/ingest-runs` SUMS every persisted run's `llm_usage`,
     so a batch reporting the run's running total would inflate a
     multi-batch pass's cost — a 3-batch pass would read as 2x what it
     actually spent."""
@@ -1176,9 +1176,9 @@ def test_a_multi_batch_pass_reports_each_batchs_own_spend(pg_env, monkeypatch):
     assert report["ingest_batches"] == 3
     assert report["facts_usage"]["input_tokens"] == 3000
 
-    from src.repositories import facts_ingest_runs_repo
+    from src.repositories import graph_ingest_runs_repo
 
-    runs = facts_ingest_runs_repo().list_recent(limit=10)
+    runs = graph_ingest_runs_repo().list_recent(limit=10)
     assert len(runs) == 3
     per_batch = [r["llm_usage"]["input_tokens"] for r in runs]
     assert sorted(per_batch) == [1000, 1000, 1000], "each batch reports ITS OWN spend, not the running total"
@@ -1195,8 +1195,8 @@ def test_a_multi_batch_pass_sweeps_orphans_exactly_once(pg_env, monkeypatch):
     no-op — and the pass report carries the count."""
     import connectors.sharepoint.facts_extraction as stage
     from src.db_pg import get_engine
-    from src.repositories import facts_repo
-    from src.repositories.facts_pg import FactsPgRepository
+    from src.repositories import graph_repo
+    from src.repositories.graph_pg import GraphPgRepository
 
     monkeypatch.setattr(stage, "DEFAULT_BATCH_DOCUMENTS", 1)  # one batch per document
 
@@ -1206,21 +1206,21 @@ def test_a_multi_batch_pass_sweeps_orphans_exactly_once(pg_env, monkeypatch):
     for i in range(3):
         _seed_document(file_id=f"cf_{i}", doc_id=f"doc{i}", text=f"The rollout number {i} began in March.")
 
-    stale_id = facts_repo().create_fact(type="engagement", natural_key="engagement:pre-existing-orphan")
+    stale_id = graph_repo().create_node(type="engagement", natural_key="engagement:pre-existing-orphan")
     with get_engine().begin() as conn:
         conn.execute(
-            sa.text("UPDATE facts SET created_at = now() - interval '1 hour' WHERE id = :id"),
+            sa.text("UPDATE nodes SET created_at = now() - interval '1 hour' WHERE id = :id"),
             {"id": stale_id},
         )
 
     calls = {"n": 0}
-    real_sweep = FactsPgRepository.sweep_orphans
+    real_sweep = GraphPgRepository.sweep_orphans
 
     def _counting_sweep(self, **kwargs):
         calls["n"] += 1
         return real_sweep(self, **kwargs)
 
-    monkeypatch.setattr(FactsPgRepository, "sweep_orphans", _counting_sweep)
+    monkeypatch.setattr(GraphPgRepository, "sweep_orphans", _counting_sweep)
 
     def reply(message: str) -> str:
         doc_id = json.loads(message.split("```json\n", 1)[1].split("\n```", 1)[0])["doc_id"]
@@ -1251,7 +1251,7 @@ def test_a_multi_batch_pass_sweeps_orphans_exactly_once(pg_env, monkeypatch):
     assert report["orphans_sweep_skipped"] is False
 
     with get_engine().connect() as conn:
-        still_there = conn.execute(sa.text("SELECT 1 FROM facts WHERE id = :id"), {"id": stale_id}).scalar()
+        still_there = conn.execute(sa.text("SELECT 1 FROM nodes WHERE id = :id"), {"id": stale_id}).scalar()
     assert still_there is None, "the pass's own single end-of-pass sweep must still reap a real orphan"
 
 
@@ -1610,9 +1610,9 @@ def test_batch_pass_writes_claims_through_the_real_ingest_chokepoint(pg_env):
     assert report["ingest_failures"] == []
     assert len(api.created) == 1, "both documents fit in one batch"
 
-    from src.repositories import facts_repo
+    from src.repositories import graph_repo
 
-    found = facts_repo().search({"id": "admin1"}, type="engagement", filters={}, q=None, limit=10)
+    found = graph_repo().search({"id": "admin1"}, type="engagement", filters={}, q=None, limit=10)
     assert found["subjects"], "the batch pass's facts must be readable back through the real search path"
 
 

@@ -1081,8 +1081,16 @@ _BUILTIN_SENTINEL_URL = "builtin://agnes-builtin"
 _BUILTIN_RBAC_SEEDS = [
     ("Everyone", "agnes-analyst", SCOPE_EVERYONE),
     ("Admin", "agnes-operator", None),
+    # Everyone can publish and read artifacts, so every assistant gets the
+    # skills (publisher, live data, collaboration) and the artifacts-assistant
+    # subagent — in every user's stack by default, not merely available.
+    ("Everyone", "artifact-publisher", SCOPE_EVERYONE),
 ]
 
+#: Built-in plugins whose seeded grant starts as ``required`` (always in the
+#: stack). Applied only when the grant is first created, so an admin who later
+#: relaxes it to ``available`` is not overridden on the next boot.
+_BUILTIN_REQUIRED = {"artifact-publisher"}
 
 def seed_builtin_marketplace() -> None:
     """Idempotently seed the built-in marketplace on boot or upgrade.
@@ -1161,6 +1169,14 @@ def seed_builtin_marketplace() -> None:
             )
             continue
         resource_id = f"{slug}/{plugin_name}"
+
+        def _find_grant() -> dict | None:
+            for row in grants_repo.list_all(resource_type="marketplace_plugin", group_id=group["id"]):
+                if row.get("resource_id") == resource_id:
+                    return row
+            return None
+
+        existed = _find_grant() is not None
         grants_repo.ensure_grant(
             group_id=group["id"],
             resource_type="marketplace_plugin",
@@ -1168,6 +1184,10 @@ def seed_builtin_marketplace() -> None:
             source=GRANT_SOURCE,
             scope=scope,
         )
+        if plugin_name in _BUILTIN_REQUIRED and not existed:
+            created = _find_grant()
+            if created is not None:
+                grants_repo.update_requirement(created["id"], "required")
         logger.info(
             "built-in marketplace: RBAC grant seeded: %s -> %s",
             group_name,

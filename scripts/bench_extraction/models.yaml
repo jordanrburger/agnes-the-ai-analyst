@@ -1,0 +1,21 @@
+# Declared models. Adding one is a config entry; adding a CATEGORY of model
+# is one adapter. Nothing here may reference a private host or local path.
+models:
+  haiku:
+    adapter: llm
+    provider: anthropic
+    model: claude-haiku-4-5-20251001
+  sonnet:
+    adapter: llm
+    provider: anthropic
+    model: claude-sonnet-5
+  gliner25:
+    adapter: span
+    checkpoint: fastino/gliner2.5-multi-v1
+    entity_confidence: 0.5
+    attr_confidence: 0.5
+  nuner:
+    adapter: span
+    checkpoint: numind/NuNER_Zero
+    entity_confidence: 0.5
+    attr_confidence: 0.5

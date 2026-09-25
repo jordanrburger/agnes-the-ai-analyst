@@ -197,6 +197,87 @@ class TestApplyDryRun:
 
 
 class TestApplyPosts:
+    def test_apply_reports_danger_field_touched(self, tmp_path):
+        """`instance` isn't a whole danger_section, but logo_svg is a
+        danger_field — apply's own summary should name it the same way it
+        already names a touched danger SECTION, using the diff it already
+        computes for --dry-run rather than a bare key-presence check (the
+        current overlay already has a logo_svg; only the CHANGED one should
+        print)."""
+        f = tmp_path / "overlay.yaml"
+        f.write_text(yaml.dump({"instance": {"name": "New Name", "logo_svg": "<svg>new</svg>"}}))
+        meta = dict(_SERVER_CONFIG_META, danger_fields={"instance": ["logo_svg", "custom_scripts", "support"]})
+        current_overlay = {
+            "sections": {"instance": {"logo_svg": "<svg>old</svg>"}},
+            "editable_sections": ["instance"],
+        }
+
+        def get_side_effect(path, **kwargs):
+            if path == "/api/admin/server-config":
+                return _resp(200, meta)
+            if path == "/api/admin/server-config/overlay":
+                return _resp(200, current_overlay)
+            raise AssertionError(f"unexpected GET {path}")
+
+        with (
+            patch("cli.commands.admin_config.api_get", side_effect=get_side_effect),
+            patch(
+                "cli.commands.admin_config.api_post",
+                return_value=_resp(200, {"restart_required": False, "sections_effect": {}}),
+            ) as post,
+        ):
+            result = runner.invoke(app, ["admin", "config", "apply", str(f), "--confirm-danger"])
+        assert result.exit_code == 0, result.output
+        assert "Danger-zone field(s) touched: instance.logo_svg" in result.output
+        # touched_danger (section-level) must stay empty — instance itself
+        # isn't a danger_section.
+        assert "Danger-zone section(s) touched" not in result.output
+        assert post.call_args.kwargs["json"]["confirm_danger"] is True
+
+    @pytest.mark.parametrize(
+        "server_danger_fields, expected_line",
+        [
+            # clearing a leaf is in the diff but is not a change worth a confirmation: the server audits none
+            ([], None),
+            # the server's own answer wins over the CLI's diff
+            (["instance.support"], "Danger-zone field(s) touched: instance.support"),
+        ],
+    )
+    def test_apply_reports_the_danger_fields_the_server_says_it_treated_as_changed(
+        self, tmp_path, server_danger_fields, expected_line
+    ):
+        f = tmp_path / "overlay.yaml"
+        f.write_text(yaml.dump({"instance": {"logo_svg": ""}}))
+        meta = dict(_SERVER_CONFIG_META, danger_fields={"instance": ["logo_svg", "custom_scripts", "support"]})
+        current_overlay = {
+            "sections": {"instance": {"logo_svg": "<svg>old</svg>"}},
+            "editable_sections": ["instance"],
+        }
+
+        def get_side_effect(path, **kwargs):
+            if path == "/api/admin/server-config":
+                return _resp(200, meta)
+            if path == "/api/admin/server-config/overlay":
+                return _resp(200, current_overlay)
+            raise AssertionError(f"unexpected GET {path}")
+
+        with (
+            patch("cli.commands.admin_config.api_get", side_effect=get_side_effect),
+            patch(
+                "cli.commands.admin_config.api_post",
+                return_value=_resp(
+                    200,
+                    {"restart_required": False, "sections_effect": {}, "danger_fields": server_danger_fields},
+                ),
+            ),
+        ):
+            result = runner.invoke(app, ["admin", "config", "apply", str(f)])
+        assert result.exit_code == 0, result.output
+        if expected_line is None:
+            assert "Danger-zone field(s) touched" not in result.output
+        else:
+            assert expected_line in result.output
+
     def test_apply_posts_filtered_sections(self, tmp_path):
         f = tmp_path / "overlay.yaml"
         f.write_text(yaml.dump({"instance": {"name": "New Name"}}))

@@ -1,0 +1,50 @@
+{# Styles for the Facts section.
+
+   Shared because the section has TWO renderers since #2433: it arrives after
+   paint inside `library_detail.html`, and `library_graph_standalone.html`
+   serves the same fragment as a page of its own for readers without
+   JavaScript. Leaving the rules in the detail page meant that second
+   renderer showed unstyled markup (Devin Review on #2433). Included from
+   both pages' `head_extra`, never inline in a body. #}
+<style>
+  /* Facts section (spec §13.2 "Collection detail") */
+  .facts-type-counts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
+  .facts-type-chip {
+    font-size: 0.78rem; font-weight: var(--font-medium); color: var(--ds-text-secondary);
+    background: var(--ds-surface-dim, var(--ds-surface)); border: 1px solid var(--ds-border);
+    border-radius: var(--radius-full); padding: 2px 10px;
+  }
+  .facts-list { display: flex; flex-direction: column; gap: var(--space-2); }
+  .facts-loading { color: var(--ds-text-secondary); font-size: 0.9rem; margin: 0; }
+  {# Same card as `.file` above — padding, background, border, radius were
+     already identical; what was missing was the interactive weight (the
+     hover lift), which is what made a fact row read as flat/static text next
+     to the file list's rows. #}
+  .fact-row {
+    padding: var(--space-3) var(--space-4); background: var(--ds-surface);
+    border: 1px solid var(--ds-border); border-radius: var(--radius-lg);
+    transition: border-color .14s ease, box-shadow .14s ease;
+  }
+  .fact-row:hover { border-color: color-mix(in srgb, var(--kind) 35%, var(--ds-border)); box-shadow: var(--ds-shadow-sm); }
+  .fact-row__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+  .fact-row__type {
+    font-size: 0.72rem; font-weight: var(--font-medium); text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--kind); background: color-mix(in srgb, var(--kind) 10%, var(--ds-surface));
+    border-radius: var(--radius-full); padding: 1px 8px;
+  }
+  .fact-row__name { font-weight: var(--font-medium); color: var(--ds-text-primary); }
+  .fact-row__meta { font-size: 0.78rem; color: var(--ds-text-muted); margin-left: auto; }
+  .fact-conflict {
+    margin-top: var(--space-2); padding: var(--space-2) var(--space-3);
+    background: var(--ds-warn-bg); border: 1px solid var(--ds-warn-line, var(--ds-border));
+    border-radius: var(--radius-md);
+  }
+  .fact-conflict__key { font-size: 0.78rem; font-weight: var(--font-medium); color: var(--ds-warn-ink); }
+  .fact-conflict__values { margin: var(--space-1) 0 0; padding-left: 1.2em; font-size: 0.82rem; color: var(--ds-text-secondary); }
+  {# The Facts pager is now `detail.pager()` (macros/_detail.html) — the
+     SAME control the Files section uses below — so there is no page-local
+     `.facts-pager` rule left to keep here. #}
+  .facts-review { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--ds-border); }
+  .facts-review__title { font-size: 0.82rem; font-weight: var(--font-semibold); color: var(--ds-text-secondary); margin: 0 0 var(--space-2); }
+  .fact-review-row { font-size: 0.85rem; color: var(--ds-text-primary); padding: 4px 0; }
+</style>

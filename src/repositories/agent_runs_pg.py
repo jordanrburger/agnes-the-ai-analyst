@@ -69,15 +69,11 @@ def _decode(row: Any | None) -> dict[str, Any] | None:
     cost = d.get("cost_usd")
     if isinstance(cost, Decimal):
         d["cost_usd"] = float(cost)
-    outcome = d.get("outcome_json")
-    if isinstance(outcome, str):
-        # A JSON column round-trips as dict on PG; a text-typed value can
-        # still arrive from a hand-written backfill, so decode defensively
-        # rather than handing a caller a string where it expects a mapping.
-        try:
-            d["outcome_json"] = json.loads(outcome)
-        except (TypeError, ValueError):
-            d["outcome_json"] = None
+    # `outcome_json` is a JSON column, so the driver has ALREADY decoded it: a
+    # dict, a list, a number — or, for a JSON string scalar, a plain `str`. A
+    # schema-validated answer can be any of those, and parsing a `str` a second
+    # time would corrupt one (`"true"` -> True, `"hello"` -> None), so the
+    # decoded value is returned as is.
     return d
 
 
@@ -182,7 +178,7 @@ class AgentRunsPgRepository:
         *,
         summary: str | None = None,
         session_id: str | None = None,
-        outcome: dict[str, Any] | None = None,
+        outcome: Any = None,
         attention_reason: str | None = None,
         error_code: str | None = None,
         error_message: str | None = None,

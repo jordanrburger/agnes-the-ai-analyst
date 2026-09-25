@@ -145,12 +145,12 @@ scope_app = typer.Typer(help="SharePoint connect wizard scope management")
 connection_app = typer.Typer(help="SharePoint connection management")
 collections_app = typer.Typer(help="SharePoint per-scope collection management")
 acl_app = typer.Typer(help="SharePoint ACL-mirroring configuration")
-facts_app = typer.Typer(help="SharePoint facts-extraction ledger maintenance")
+graph_app = typer.Typer(help="SharePoint facts-extraction ledger maintenance")
 admin_sharepoint_app.add_typer(scope_app, name="scope")
 admin_sharepoint_app.add_typer(connection_app, name="connection")
 admin_sharepoint_app.add_typer(collections_app, name="collections")
 admin_sharepoint_app.add_typer(acl_app, name="acl")
-admin_sharepoint_app.add_typer(facts_app, name="facts")
+admin_sharepoint_app.add_typer(graph_app, name="facts")
 
 # `runs` renders a nine-column table (connection through error). A default,
 # terminal-detected width truncates every cell to a few characters when
@@ -364,7 +364,7 @@ def facts_extract(
 
     Refuses with a clear reason rather than a bare HTTP error: ``409
     facts_extraction_disabled`` (``extraction.facts.enabled`` or
-    ``facts.enabled`` is off), ``409 facts_extraction_already_running`` (one
+    ``graph.enabled`` is off), ``409 facts_extraction_already_running`` (one
     is already queued/running for this connection), ``404`` (unknown or
     non-SharePoint connection id).
     """
@@ -387,7 +387,7 @@ def facts_extract(
     typer.echo(f"Enqueued sharepoint-facts-extraction job {body.get('job_id')} (status: {body.get('status')})")
 
 
-@facts_app.command("reset")
+@graph_app.command("reset")
 def facts_reset(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     no_claims: bool = typer.Option(

@@ -680,6 +680,12 @@ from app.api.glossary import router as glossary_router
 from app.api.semantic_models import router as semantic_models_router
 from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
+from app.api.artifacts import router as artifacts_router
+from app.api.artifact_comments import router as artifact_comments_router
+from app.api.artifact_watches import router as artifact_watches_router
+from app.api.artifacts_admin import router as artifacts_admin_router
+from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
@@ -711,8 +717,10 @@ from app.api.admin_datasource_secrets import router as admin_datasource_secrets_
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.admin_extraction import router as admin_extraction_router
-from app.api.admin_facts import router as admin_facts_router
+from app.api.admin_graph import legacy_router as admin_graph_legacy_router
+from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
+from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
@@ -749,7 +757,8 @@ from app.api.entity_builder import router as entity_builder_router  # /skills bu
 from app.api.package_builder import router as package_builder_router  # data-package builder turns
 from app.api.mcp_builder import router as mcp_builder_router  # MCP-source builder turns
 from app.api.semantic_model_builder import router as semantic_model_builder_router  # semantic-model builder turns
-from app.api.facts import router as facts_router  # fact graph over Collections read surface
+from app.api.graph import legacy_router as graph_legacy_router
+from app.api.graph import router as graph_router  # fact graph over Collections read surface
 from app.api.ontology import router as ontology_router  # ontology builder (fact-graph §13.2)
 from app.api.sharing import router as sharing_router  # owner-initiated Library sharing
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
@@ -767,6 +776,7 @@ from app.api.connectors import router as connectors_router
 from app.api.claude_md import router as claude_md_router
 from app.api.prompts import router as prompts_router
 from app.api.news import router as news_router
+from app.api.whats_new import router as whats_new_router
 from app.api.cowork_bundle import (
     user_router as cowork_user_router,
     auth_router as cowork_auth_router,
@@ -1164,6 +1174,10 @@ async def lifespan(app):
     from app.startup_guards import validate_deployment
 
     validate_deployment()
+
+    from app.startup_guards import validate_artifacts
+
+    validate_artifacts()
 
     # Opt-in OTLP trace export (docs/observability.md → "OpenTelemetry
     # export"). Idempotent: setup_logging already tried at import; this
@@ -2950,6 +2964,16 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # Artifacts reader host, live-data routes only: a published document is
+    # sandboxed into an opaque origin, so its helper's token-authenticated
+    # fetches carry `Origin: null`, which the middleware above rejects at
+    # preflight. Added AFTER it so it runs OUTSIDE it (answers the preflight
+    # first, stamps the response last) and still INSIDE the artifacts-host
+    # rewrite below (which tags the scope it keys on). Inert everywhere else.
+    from app.artifacts.data_cors import ReaderDataCorsMiddleware
+
+    app.add_middleware(ReaderDataCorsMiddleware)
+
     # Data-apps subdomain rewrite (Task 8): `<slug>.<subdomain_base>` host
     # requests get `scope["path"]` rewritten to `/apps/<slug>/...` before
     # routing. Pure passthrough (a no-op) unless `data_apps.subdomain_base`
@@ -2962,6 +2986,16 @@ def create_app() -> FastAPI:
     from app.data_apps_subdomain import DataAppSubdomainMiddleware
 
     app.add_middleware(DataAppSubdomainMiddleware)
+
+    # Artifacts host (spec 2026-09-15 §8): a request whose `Host` is
+    # `artifacts.host` is tagged and rewritten onto the internal `/_pub`
+    # prefix that `app/api/artifacts_reader.py` owns. Same pure-ASGI shape
+    # and the same reason as the data-apps rewrite above — the reader streams
+    # author HTML, so nothing here may buffer a body. Inert when
+    # `artifacts.host` is unset (the default).
+    from app.artifacts.host_middleware import ArtifactsHostMiddleware
+
+    app.add_middleware(ArtifactsHostMiddleware)
 
     # Read-only "view this page as another user" (app/auth/view_as.py): stamp
     # the request-scoped ticket, and refuse every non-GET/HEAD request (and
@@ -3331,12 +3365,14 @@ def create_app() -> FastAPI:
     app.include_router(admin_mcp_router)
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
+    app.include_router(admin_support_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(admin_extraction_router)
-    app.include_router(admin_facts_router)
+    app.include_router(admin_graph_router)
+    app.include_router(admin_graph_legacy_router)  # retired /api/admin/facts/* — one release
     app.include_router(source_discovery_admin_router)
     app.include_router(mcp_passthrough_router)
     app.include_router(mcp_user_secrets_router)
@@ -3359,7 +3395,8 @@ def create_app() -> FastAPI:
     app.include_router(package_builder_router)
     app.include_router(mcp_builder_router)
     app.include_router(semantic_model_builder_router)
-    app.include_router(facts_router)
+    app.include_router(graph_router)
+    app.include_router(graph_legacy_router)  # retired /api/facts/* — one release
     app.include_router(ontology_router)
     app.include_router(sharing_router)
     app.include_router(share_requests_admin_router)
@@ -3377,6 +3414,7 @@ def create_app() -> FastAPI:
     app.include_router(claude_md_router)
     app.include_router(prompts_router)
     app.include_router(news_router)
+    app.include_router(whats_new_router)
     app.include_router(cowork_user_router)
     app.include_router(cowork_auth_router)
     app.include_router(mcp_connect_router)
@@ -3453,6 +3491,15 @@ def create_app() -> FastAPI:
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
     app.include_router(issues_router)
+    # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
+    # registration shape as issues_router just above: unconditional, the
+    # PG-only repos answer the typed 501 on a DuckDB-backed instance.
+    app.include_router(artifacts_router)
+    app.include_router(artifact_comments_router)
+    app.include_router(artifact_watches_router)
+    app.include_router(design_systems_router)
+    app.include_router(design_systems_admin_router)
+    app.include_router(artifacts_admin_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
     # push secret in its own handler, never by a session or PAT.
@@ -3474,6 +3521,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_dashboard_router)
     app.include_router(admin_adoption_router)
     app.include_router(admin_upgrade_freeze_router)
+    app.include_router(artifacts_gc_router)
     app.include_router(admin_contributed_skills_router)
     app.include_router(db_state_router)
     app.include_router(admin_analytics_router)
@@ -3519,6 +3567,14 @@ def create_app() -> FastAPI:
     # websocket bridge) — auth-gated stream proxy, wake-on-request, and the
     # holding page. See app/api/data_apps_proxy.py.
     app.include_router(data_apps_proxy_router)
+
+    # The artifacts reader host. Registered unconditionally: every route
+    # depends on the scope tag ArtifactsHostMiddleware sets, so on the main
+    # origin the whole `/_pub` prefix answers 404 (and does so by route
+    # dependency rather than by whether the feature happens to be enabled).
+    from app.api.artifacts_reader import router as artifacts_reader_router
+
+    app.include_router(artifacts_reader_router)
 
     # Authenticated Swagger / ReDoc / OpenAPI JSON — requires a valid session
     # so the full admin API surface is not visible to unauthenticated callers.
@@ -3924,6 +3980,15 @@ def create_app() -> FastAPI:
           contract.
         """
         path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
+
+        if request.scope.get("agnes_artifacts_host") and _wants_html(request):
+            # The artifacts reader host serves none of the main origin's
+            # `/static`, has no `/login`, and must not show main-origin chrome:
+            # `error.html` there rendered as an unstyled page (the unlock
+            # form's refusal was the one readers hit). Its own page instead.
+            from app.api.artifacts_reader import reader_error_response
+
+            return reader_error_response(request, exc.status_code)
 
         if exc.status_code == 401 and request.method == "GET" and not path_is_api:
             # A request that arrived on a data-app subdomain cannot be sent to a

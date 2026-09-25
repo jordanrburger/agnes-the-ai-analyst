@@ -514,8 +514,8 @@ class TestADocumentIsProvenanceNotAnAssumption:
     # could not build, and the feature shipped unable to verify a document
     # cited by name. See `TestADocumentIsNamedByTheToolOutputNotTheCall`.
     FACT_CALLS = [
-        {"tool": "Bash", "args": {"command": "agnes facts claims engagement:acme-rapid-roadmap"}},
-        {"tool": "Bash", "args": {"command": "agnes facts search engagement acme"}},
+        {"tool": "Bash", "args": {"command": "agnes graph claims engagement:acme-rapid-roadmap"}},
+        {"tool": "Bash", "args": {"command": "agnes graph search engagement acme"}},
     ]
     FACT_RESULTS = ["1. Acme_Rapid_Roadmap_Week_2_Deliverable.pdf — engagement:acme-rapid-roadmap"]
 
@@ -541,7 +541,7 @@ class TestADocumentIsProvenanceNotAnAssumption:
         assert [c.ref for c in v.unverified] == ["Never_Read_This.pdf"]
 
     def test_a_fact_graph_subject_id_verifies_as_a_document(self):
-        """`agnes facts claims` is addressed by subject id, so that id — not a
+        """`agnes graph claims` is addressed by subject id, so that id — not a
         filename — is often the most precise thing the answer can cite."""
         v = verdict(_answer("document: engagement:acme-rapid-roadmap"), self.FACT_CALLS)
         assert v.claims[0].verified is True
@@ -656,7 +656,7 @@ class TestADocumentIsNamedByTheToolOutputNotTheCall:
     the result (`app/chat/message_parts.py::parts_to_tool_calls`). That is
     the right record for a `table:` — a table name is an INPUT: it is in the
     SQL the agent wrote. A document's name is an OUTPUT: no fact tool takes a
-    filename argument (`fact_search` takes a query, `fact_claims` a subject
+    filename argument (`graph_search` takes a query, `graph_claims` a subject
     id), so the file is named for the first time in the tool's own result.
     Checked against arguments alone, a document cited by filename could not
     verify on any turn, at any peeling.
@@ -673,8 +673,8 @@ class TestADocumentIsNamedByTheToolOutputNotTheCall:
     # projection never puts one — so its happy path passed on a haystack the
     # live path could not build.
     CALLS = [
-        {"tool": "Bash", "args": {"command": "agnes facts search engagement acme"}},
-        {"tool": "Bash", "args": {"command": "agnes facts claims engagement:acme-rapid-roadmap"}},
+        {"tool": "Bash", "args": {"command": "agnes graph search engagement acme"}},
+        {"tool": "Bash", "args": {"command": "agnes graph claims engagement:acme-rapid-roadmap"}},
     ]
     RESULTS = [
         "1. Acme_Rapid_Roadmap_Week_2_Deliverable.pdf — engagement:acme-rapid-roadmap",
@@ -780,7 +780,7 @@ class TestTheVerdictReadsTheSameTurnTheReaderSees:
                 "type": "tool_call",
                 "tool_use_id": "c1",
                 "tool": "Bash",
-                "args": {"command": "agnes facts search engagement acme"},
+                "args": {"command": "agnes graph search engagement acme"},
                 "frame_seq": 2,
             },
             {

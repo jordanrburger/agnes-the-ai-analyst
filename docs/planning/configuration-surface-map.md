@@ -1,6 +1,8 @@
 # Configuration surface map
 
-**Status:** current state, measured against `main` at `e58050e15` on 2026-09-21.
+**Status:** current state, measured against `main` at `e58050e15` on 2026-09-21;
+"Locked fields" (§2), "Write serialization" (§5) and findings F6, F18–F20
+re-measured against `5cbc18487` on 2026-09-25.
 **Drawing:** [`configuration-surface-map.html`](configuration-surface-map.html).
 **What to do about it:** [single-source configuration proposal](../superpowers/specs/2026-09-21-single-source-config-design.md).
 **Until that lands:** every new value or secret follows the interim rule in
@@ -30,6 +32,7 @@ these files moved by hundreds of lines within a week.
 | Terraform variables | 66 | 51 in `customer-instance`, 15 in `cloud-pg` |
 | DB tables that carry configuration | ~35 | see §7 |
 | Precedence levels | 5 | see §2, with 3 exceptions |
+| Lock mechanisms (a UI write is refused because something else decides the value) | 4, covering 9 distinct leaves (`support.intake_url` by two) | see §2 → Locked fields |
 | Write paths into configuration | 5 | `.env`, Secret Manager, first-boot seed, admin overlay, `/api/admin/configure` |
 
 ---
@@ -60,7 +63,8 @@ Most knobs resolve **first non-empty wins**:
 1. **Environment variable** — read by the resolver at call time.
 2. **Deployment pin** — `AGNES_CONFIG_ENDPOINT_LOCKS`, applied by
    `_apply_config_endpoint_locks` *after* the merge, so it beats the overlay.
-   A write to a pinned field answers 409 `field_locked_by_deployment`.
+   A write to a pinned field answers 409 `field_locked_by_deployment`. Five
+   credential-endpoint leaves only — see *Locked fields* below.
 3. **Admin overlay** — `${STATE_DIR}/instance.yaml`, deep-merged over the base
    per leaf by `_deep_merge` (dicts recurse, everything else is replaced).
 4. **Static base** — `config/instance.yaml`, loaded by `config/loader.py`.
@@ -84,7 +88,48 @@ hand-written and breaks where history demanded it (`features.news_enabled` →
 
 **Footgun (documented in `CONFIGURATION.md`):** a knob pinned in `.env` can
 never be changed through `/admin/server-config`, because the UI writes the tier
-the env var shadows.
+the env var shadows. The editor says so for nine leaves; for everything else the
+save is accepted and does nothing (below).
+
+### Locked fields
+
+A field is *locked* when something other than the admin overlay decides its
+value and the editor knows it. There is no single lock mechanism; there are
+four, each written for one case:
+
+| Mechanism | Leaves | Read side | Write side | "Is it set" |
+|---|---|---|---|---|
+| **Deployment pin** — `AGNES_CONFIG_ENDPOINT_LOCKS`, parsed by `get_config_endpoint_locks` (`src/orchestrator_security.py`) | 5, a closed set (`_LOCKABLE_ENDPOINT_PATHS`): `auth.keboola.{stack_url,oauth_host}`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url` | `_apply_config_endpoint_locks` writes the pin into the merged config, so every reader sees it; `KeboolaClient`, `KeboolaStorageClient` and `DatabricksStatementClient` refuse any other host in their constructors (`assert_endpoint_pin_allows`) | 409 from `POST /server-config` (`_validate_endpoint_locks_in_patch`) and `/configure`; `src/connection_specs.py` refuses to store an off-pin `source_connections` row | entry present, well-formed, on the closed list |
+| **Section env lock, `extraction`** — `_EXTRACTION_ENV_LOCKS` (`app/api/admin.py`) | 1: `facts.cache_user_turn` ← `AGNES_EXTRACTION_FACTS_CACHE_USER_TURN` | the resolver's env > overlay order; the facts pass also refuses a per-connection override (`connectors/sharepoint/facts_extraction.py`) | 409 (`_validate_extraction_section`) | set, blank included |
+| **Section env lock, `support`** — `_SUPPORT_ENV_LOCKS` = `support_config.SETTING_ENV_NAMES` | 3: `intake_url`, `cutover_at`, `retry_interval` ← `AGNES_SUPPORT_*` | resolver env > overlay | 409 (`_validate_support_section`) | set and non-blank (`support_config.env_override`) |
+| **Endpoint-local** — `_SUMMARIES_ENV` (`app/api/artifacts_admin.py`) | 1: `artifacts.summaries.llm_enabled` ← `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED` | resolver env > overlay | 409 from `PUT /api/admin/artifacts/summaries`, with a smaller body (no `section`/`field`/`env_var`) and its own `locked_by_env` field on GET | set, blank included |
+
+The first three share one contract with the panel: `_known_fields_resolved`
+marks each leaf `env_var` + `env_locked: true` per request, the panel renders it
+read-only with a *locked* badge, and a save touching it answers 409 — even when
+the value equals the pinned one, because `collectSection` posts every rendered
+leaf. The endpoint and support passes also replace the rendered value with the
+one in force; the `extraction` pass does not (`_apply_extraction_env_overrides`
+is an empty body), so a locked `cache_user_turn` shows the overlay value. The
+Terraform module assembles the pin in `main.tf`: `pin_keboola_endpoints` turns
+`keboola_stack_url` into the three Keboola entries and `config_endpoint_locks`
+appends free-form ones, which is how two entries for one path arise (F6).
+
+**Every other env-decided value is unlocked.** The 39 editable switches declare
+their env var in the registry, yet no pass reads it: a set `AGNES_*_ENABLED`
+leaves the section field editable, the save answers 200, lands in the overlay
+and changes nothing. Verified on `5cbc18487`: with `AGNES_NEWS_ENABLED=0`,
+`POST /api/admin/server-config` `{"features": {"news_enabled": true}}` returns
+200, `switch_value("news")` stays `False`, and `features.news_enabled` carries
+no `env_locked`. The *Feature flags* table does label the source `env`, but the
+form above it stays writable. The ~35 hand-rolled `os.environ.get(...) or
+get_value(...)` pairs are in the same position (finding F18).
+
+Not to be confused with `Switch.editable=False` + `lock_reason`, a
+*structural* lock: the key is not offered at all (`effect="deploy"`, a security
+lock, or an unmet dependency), whatever the environment holds.
+`_PARTIALLY_EDITABLE_LOCKED_SECTIONS` keeps such a switch locked while one other
+leaf of its section is editable (`artifacts.code_review.model`).
 
 **`${VAR}` references** resolve anywhere in the static base
 (`config/loader.py`; unset → empty string plus a warning). In the overlay they
@@ -194,7 +239,10 @@ Booleans are permissive: only `0/false/no/off/""` are false, so a typo is true.
 
 **Validated only on the write path** (`POST /api/admin/server-config`):
 unknown section → 400; `auth`/`server` without `confirm_danger` → 400;
-unresolvable `${VAR}` → refused; pinned field → 409; SSRF check on URL fields;
+a changed non-empty `instance.logo_svg`/`logo_mark_svg`/`support`/`overview`/`custom_scripts`
+without `confirm_danger` → 400; a changed `instance.privacy_policy_url` that is not http(s) or
+relative, `instance.workspace_dir` that is not a plain folder name, or `theme.*` value that can
+end its CSS declaration → 422; unresolvable `${VAR}` → refused; pinned field → 409; SSRF check on URL fields;
 range checks; auth-provider lockout check; `*_env` names against allowlists. A
 hand-edited file skips all of it.
 
@@ -206,6 +254,20 @@ placeholders are not frozen into cleartext. `_EDITABLE_SECTIONS` is derived as
 in total — because a hand-kept list shipped omissions twice. Because the POST
 validates only the section name, `editable=True` on one switch makes every key
 in that section admin-writable.
+
+**Write serialization.** Concurrent read-modify-write of the overlay is
+serialized by `_overlay_write_lock`, a `threading.Lock` in `app/api/admin.py`
+shared by the server-config editor, `/configure`, the Initial Workspace
+Template endpoints and the artifacts summaries toggle. It is process-local —
+its own comment calls a multi-worker deployment a documented limitation, while
+`app/startup_guards.py` accepts `UVICORN_WORKERS > 1` on Postgres. The backend
+state machine rewrites the same file under a different lock:
+`write_backend_state` (`src/db_state_machine.py`), called in-process by
+`app/api/db_state.py` and by the migrator subprocess, holds `MigrationLock` (a
+`flock`), which the editor never takes. Every writer uses the same temp path,
+`instance.yaml.tmp` (finding F19). The endpoint-pin and env-lock refusals run
+before the lock, which is sound because the environment does not change while
+the process runs.
 
 **Live vs restart** comes from `_SECTION_BASELINE_EFFECT` in `app/api/admin.py`,
 escalated per switch. Restart-bound today: `chat` (built once in
@@ -496,7 +558,7 @@ the day-1 name and passes review.
 | F3 | High | `chat.*` is loaded from the overlay alone. A chat setting in `config/instance.yaml` is invisible to the runtime while `switch_value()` reports it; only four switches carry `runtime_view`, and the non-switch leaves (timeouts, spend caps, `max_session_tokens`, docker egress) are silently static-blind. The exception is `chat.concurrency_per_user`: `concurrency_cap` resolves it from the merged config on every session create. | `app/main.py`, `app/chat/config.py`, `app/switches.py` |
 | F4 | High | 240 of 291 env names read in production code are not in the template, including security-relevant ones: `AGNES_INSECURE_SKIP_TLS_VERIFY`, `AGNES_DEBUG_AUTH`, `AGNES_BOOTSTRAP_TOKEN`, `AGNES_ADMIN_TOKEN`, `AGNES_CSRF_ORIGIN_ENFORCE`, `LOCAL_DEV_MODE`. | `config/.env.template` |
 | F5 | Medium | The idiom `os.environ.get(X, "1").lower() not in {"0","false","no"}` makes every typo fall to the permissive side (`AGNES_CSRF_ORIGIN_ENFORCE`, `AGNES_DB_SELF_HEAL`, `AGNES_APPROVALS`). `app/switches.py` has the correct coercion and documents the trap. | `src/db.py`, `app/main.py`, `app/chat/runner.py` |
-| F6 | Medium | Two *different* entries for one field in `AGNES_CONFIG_ENDPOINT_LOCKS` withdraw the pin entirely, so a duplicated Terraform variable silently unlocks the field. The stored YAML value stays underneath the pin. | `src/orchestrator_security.py` |
+| F6 | Medium | Two *different* entries for one field in `AGNES_CONFIG_ENDPOINT_LOCKS` withdraw the pin entirely, so a duplicated Terraform variable silently unlocks the field. The comparison is on raw text, not `normalize_endpoint`: `https://connection.keboola.com` and `https://connection.keboola.com/` — one destination — withdraw the pin too (verified on `5cbc18487`). The likeliest source is the module itself: `pin_keboola_endpoints` generates the Keboola entries and `config_endpoint_locks` may repeat one. The stored YAML value stays underneath the pin. | `src/orchestrator_security.py` (`get_config_endpoint_locks`), `infra/modules/customer-instance/main.tf` |
 | F7 | Medium | The same secret key can live in `.env_overlay` and in `system_secrets`; the vault wins at boot, but where a write lands depends on the state of `AGNES_VAULT_KEY` at that moment. | `app/secrets.py` |
 | F8 | Medium | The GWS OAuth client has four writable sources (env, vault, `instance.gws.*`, `connectors."connector-gws".*`), and the resolver's docstring states a simpler order than the code. | `app/instance_config.py`, `app/api/connectors.py` |
 | F9 | Medium | The email section is half-live: the relay is env-only, and `email.from_address` is read only as a fallback that `SMTP_FROM` shadows — which the fleet sets. The restart-effect table claims nothing reads the section. | `app/auth/_common.py`, `app/api/admin.py` |
@@ -508,6 +570,9 @@ the day-1 name and passes review.
 | F15 | Low | Three client-side sync-state files, two schemas. | `cli/config.py`, `cli/lib/pull_sync.py` |
 | F16 | Low | Four places express "when does this run": `extraction.schedule`, per-connection crawl schedule, `table_registry.sync_schedule`, `agent_schedules`. | — |
 | F17 | High | An unparseable overlay at first load fails open. An *unreadable* overlay makes the process refuse to start; an *unparseable* one only degrades — with no last-good config yet, the process continues on the static base (built-in defaults on a Terraform VM) and stores that as its last-good config. The defaults leave `auth.allowed_domain` empty; the Google provider then skips its domain check, so any Google account can sign in and self-provision, and the Microsoft provider admits the tenant's B2B guests the same way. | `app/instance_config.py` (`load_instance_config`), `app/auth/providers/google.py`, `app/auth/providers/microsoft.py` — tracked in TEAG-134 |
+| F18 | Medium | Lock honesty covers 9 distinct leaves (§2 → Locked fields). The 39 editable switches declare their env var in the registry but are never marked `env_locked` nor refused, so with the env var set a save answers 200 and does nothing; the ~35 hand-rolled env/YAML pairs likewise. Four lock mechanisms each carry their own "is it set" rule (a blank value locks in two of them, not in the other two) and two 409 body shapes. | `app/api/admin.py` (`_known_fields_resolved`, `update_server_config`), `app/api/artifacts_admin.py` |
+| F19 | Low | Overlay writes are serialized per process only: `_overlay_write_lock` is a `threading.Lock`, `write_backend_state` takes `MigrationLock` instead, and all writers share the temp path `instance.yaml.tmp`. With `UVICORN_WORKERS > 1`, or a backend migration concurrent with a settings save, one save can drop the other's change — including a `database.backend` flip — or fail on a temp file another writer already renamed. | `app/api/admin.py`, `src/db_state_machine.py` |
+| F20 | Low | Code comments misdescribe the lock mechanism. `src/connection_resolver.py` says the repository's row decoder applies the endpoint pin, and `_CONNECTION_ENDPOINT_FIELDS` says the resolver does; neither does — it is enforced in the client constructors and refused on write in `connection_specs.py` (`endpoint_pin_refusal` explains why the decoder approach was dropped). `_apply_extraction_env_overrides` says `_EXTRACTION_ENV_LOCKS` is empty; it holds one entry. `_SUMMARIES_ENV` lists the same name twice. | `src/connection_resolver.py`, `src/orchestrator_security.py`, `app/api/admin.py`, `app/api/artifacts_admin.py` |
 
 **Secrets (S)**
 
@@ -543,6 +608,13 @@ the day-1 name and passes review.
 - **The overlay fingerprint** — sibling processes see a save within seconds
   without a restart or shared state.
 - **The derived editable-section list** — computed, not hand-kept.
+- **The endpoint pin's enforcement point** — the credential clients' own
+  constructors, so no caller can bypass it and a connection row written before
+  the pin is still refused at use; plus a closed list of lockable paths and a
+  typo'd path logged rather than silently ignored.
+- **The `env_var` / `env_locked` / 409 contract** — one shape the panel
+  and the API already share; it is the prototype of a `fleet-managed` key in
+  the proposal.
 - **The broker** — the sandbox never holds an LLM key or a durable token.
 - **Per-field env-reference bindings and disjoint allowlists** — a secret
   allowed for one consumer cannot be moved into another's slot.

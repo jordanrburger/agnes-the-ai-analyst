@@ -290,9 +290,50 @@ def _collect_process() -> dict:
     }
 
 
+def _vault_backed_secret_keys() -> dict[str, str]:
+    """Secret name -> its ``system_secrets`` row, for the readers that
+    resolve env > vault: the Slack tokens, the datasource credentials and the
+    support secrets. Every other name here is read from the environment only,
+    so a vault row of that name is nothing its reader would use."""
+    from app import support_config
+    from app.datasource_secrets import DATA_SOURCE_SECRET_NAMES
+    from services.slack_bot.secrets import SLACK_SECRET_NAMES
+
+    keys = {name: name for name in (*SLACK_SECRET_NAMES, *DATA_SOURCE_SECRET_NAMES)}
+    keys.update(support_config.VAULT_KEYS)
+    return keys
+
+
 def _collect_secrets() -> dict:
     # Presence booleans ONLY. Never values, never lengths, never prefixes.
-    return {name: bool(os.environ.get(name)) for name in SECRET_ENV_NAMES}
+    # Environment OR a `system_secrets` vault row, but the vault only for the
+    # names whose reader falls back to it (_vault_backed_secret_keys): reading
+    # the environment alone would call a vault-held Slack or support secret
+    # absent on an instance that is using it, and asking the vault about an
+    # env-only name (SMTP_PASSWORD) would call a row nobody reads present.
+    # Presence is a row that DECRYPTS (`get`, not `has`): after an
+    # AGNES_VAULT_KEY change the row still exists but its reader gets None.
+    # An unreadable vault answers "absent".
+    try:
+        vault_keys = _vault_backed_secret_keys()
+        from src.repositories import system_secrets_repo
+
+        vault_get = system_secrets_repo().get
+    except Exception:  # noqa: BLE001 - an unreadable vault reports env presence only
+        vault_keys = {}
+
+    def present(name: str) -> bool:
+        if os.environ.get(name):
+            return True
+        key = vault_keys.get(name)
+        if key is None:
+            return False
+        try:
+            return bool((vault_get(key) or "").strip())
+        except Exception:  # noqa: BLE001 - presence is best-effort, never a crash
+            return False
+
+    return {name: present(name) for name in SECRET_ENV_NAMES}
 
 
 def _collect_support_mirror() -> dict:
@@ -304,7 +345,9 @@ def _collect_support_mirror() -> dict:
     answer it either — it reads ``os.environ`` only, so it misses the values
     that live under ``support:`` in ``instance.yaml``, and its booleans call
     a secret under ``support_config.MIN_SECRET_LENGTH`` present when the
-    sender treats it as unset.
+    sender treats it as unset. ``secret_sources`` says where each of the two
+    secrets resolves from (``env``, ``vault`` or ``unset``), which is the
+    first thing to ask when one environment value would shadow a vault one.
 
     **Names and reasons, never values** — the same posture as every other
     section. ``outbound_gap`` is a list of ``(variable, why)``; the ``why``
@@ -337,10 +380,12 @@ def _collect_support_mirror() -> dict:
     """
     from app import support_config
 
+    gap = support_config.outbound_gap()
     return {
-        "status": support_config.outbound_status(),
-        "outbound_gap": [{"variable": name, "why": why} for name, why in support_config.outbound_gap()],
+        "status": support_config.outbound_status(gap),
+        "outbound_gap": [{"variable": name, "why": why} for name, why in gap],
         "inbound_configured": support_config.configured(),
+        "secret_sources": {name: support_config.secret_status(name)[0] for name in support_config.SECRET_NAMES},
     }
 
 

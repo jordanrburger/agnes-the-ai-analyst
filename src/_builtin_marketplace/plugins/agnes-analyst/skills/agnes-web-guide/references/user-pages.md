@@ -57,6 +57,23 @@ user sees there, and when to send them.
   via the `agnes agent` CLI or the API, not on this page.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
+- `/artifacts` — every Artifact (self-contained HTML/Markdown
+  document published at a stable link) the user owns or a group of theirs
+  can read: visibility, status, head version, open comments/proposals. The
+  toolbar's *New artifact* uploads a file or pastes Markdown; its
+  *Design systems* tab opens `/artifacts/design-systems`, the versioned
+  token/component-bundle gallery every signed-in user can browse. Rows open
+  `/artifacts/{id}` — link (copy/rotate/password), People & access (the
+  Reader / Commenter / Editor roles, who may comment and who sees the
+  comments), versions with pin/delete, the Comments panel (passage and
+  document comments, marked addressed in a version), Lifecycle (Draft /
+  Final) and trash/restore/purge, all rendered by the caller's role. Off by
+  default (`artifacts.enabled`); the rail entry is hidden and these pages
+  redirect home when the feature is off. A `.html` or `.md` chat file or
+  Library file also has its own *Publish* action that lands here.
+- `/me/artifact-watches` — the artifacts the user watches and the delivery
+  channels (their URL or their agent) change digests go to: test, pause or
+  remove a channel, add a new one, and stop watching an artifact.
 
 ## Data & semantics
 
@@ -125,6 +142,13 @@ user sees there, and when to send them.
   machine / where is my token" here — not to `/home`, which no page links to.
 - `/setup-advanced` — advanced install paths for the local `agnes` CLI
   workspace.
+- `/whats-new` — what changed in the build this instance runs, newest release
+  first: each change's lead sentence with its detail one click away, a
+  release's first 15 changes with the rest behind "Show more", breaking and
+  removed changes labelled; changes not yet in a numbered release open the
+  page as "This build". Linked from the version in the page footer and from
+  the account menu ("What's new"). Send anyone asking "what's new / what
+  changed / did X ship yet" here.
 - `/news` — in-app news and announcements. **Hidden by default**
   (`features.news_enabled`) — it redirects home, and the account menu shows no
   News item, unless the instance turned it back on.

@@ -1,0 +1,218 @@
+"""Artifacts admin surface — usage, transfer-ownership, the automatic-summary
+switch and the viewer-data security review override (spec §16).
+
+Task 8 adds the garbage-collection trigger in its own file
+(``app/api/artifacts_gc.py``) — do not add it here.
+
+**Postgres-only** (A3 PG-first ratchet): ``artifacts_repo()`` resolves
+first in both routes, so a DuckDB-backed instance answers the typed ``501``
+before ``require_admin`` even finishes (admin membership itself is checked
+against tables that exist on both backends, so it never masks the 501).
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from app.api.artifacts_models import (
+    ArtifactCodeReview,
+    ArtifactOut,
+    ArtifactUsageResponse,
+    SummariesSettingsResponse,
+)
+from app.artifacts.access import human_id
+from app.auth.access import require_admin
+from src.audit_helpers import log_safe
+
+router = APIRouter(prefix="/api/admin/artifacts", tags=["artifacts"])
+
+
+def _repo() -> Any:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo()
+
+
+class TransferOwnershipBody(BaseModel):
+    new_owner_user_id: str
+
+
+@router.get("/usage", response_model=ArtifactUsageResponse, response_model_exclude_unset=True)
+def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_repo)) -> dict:
+    """Stored bytes and version counts per owner and for the instance (spec
+    §16) — the visibility that replaced byte quotas. ``bucket`` is best-effort:
+    an unconfigured object store reports ``bucket: null`` rather than failing
+    the whole read (the numbers still come from Postgres, independent of the
+    bucket connecting)."""
+    from src.artifacts.store import ArtifactsStoreUnavailable, artifacts_object_store
+
+    report = repo.usage()
+    try:
+        report["bucket"] = getattr(artifacts_object_store(), "bucket", None)
+    except ArtifactsStoreUnavailable:
+        report["bucket"] = None
+    return report
+
+
+# The handler answers the raw repository row; ``ArtifactOut`` declares no
+# ``password_hash``, which is what keeps the stored hash out of the response.
+@router.post("/{artifact_id}/transfer-ownership", response_model=ArtifactOut, response_model_exclude_unset=True)
+def transfer_ownership(
+    artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
+) -> dict:
+    if repo.get(artifact_id) is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+    from src.repositories import users_repo
+
+    if users_repo().get_by_id(body.new_owner_user_id) is None:
+        raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
+    updated = repo.update_settings(artifact_id, owner_user_id=body.new_owner_user_id)
+    # `log()` has no dedicated "acting as admin" column, so the spec's
+    # `actor_is_admin=true` lands in `params` instead — a kwarg `log()`
+    # doesn't accept would silently vanish behind `log_safe`'s blanket
+    # try/except rather than raise.
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.ownership.transfer",
+        resource=artifact_id,
+        params={"new_owner_user_id": body.new_owner_user_id, "actor_is_admin": True},
+    )
+    return updated
+
+
+# ---------------------------------------------------------------------------
+# the viewer-data security review: "approve anyway" / revoke
+# ---------------------------------------------------------------------------
+
+
+class CodeReviewDecisionBody(BaseModel):
+    decision: Literal["approve", "revoke"]
+    reason: str = Field(min_length=1, max_length=1000)
+    version: int | None = Field(default=None, ge=1)
+
+
+@router.post("/{artifact_id}/code-review", response_model=ArtifactCodeReview, response_model_exclude_unset=True)
+def decide_code_review(
+    artifact_id: str, body: CodeReviewDecisionBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
+) -> dict:
+    """An admin's decision on ONE version's viewer data (the head by
+    default): ``approve`` releases it despite the security review ("approve
+    anyway" — also the only way to release a version when no model is
+    configured or the check is off), ``revoke`` holds it again. Bound to the
+    version's content; a reason is required and stored on the version. The
+    version's publisher must still be an approved live-data author for data
+    to flow — that rule is not overridden here."""
+    from src.artifacts import code_review
+    from src.artifacts.errors import ArtifactError
+
+    pub = repo.get(artifact_id)
+    if pub is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+    try:
+        out = code_review.admin_decide(
+            pub, number=body.version, decision=body.decision, reason=body.reason, admin_id=human_id(user), repo=repo
+        )
+    except ArtifactError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+    # The reason is stored on the version (shown on the detail page); the
+    # audit row carries its length, never its text (content stays out of
+    # `params`).
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.code_review.override",
+        resource=artifact_id,
+        params={
+            "version": out["version"],
+            "decision": body.decision,
+            "previous_state": out["previous_state"],
+            "reason_chars": len(body.reason.strip()),
+            "actor_is_admin": True,
+        },
+    )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# automatic summaries switch (`artifacts.summaries.llm_enabled`)
+# ---------------------------------------------------------------------------
+#
+# The `artifacts` section is NOT an editable /admin/server-config section and
+# must not become one: `POST /server-config` validates only the section name
+# and deep-merges the rest, so an editable `artifacts` would hand the reader
+# host and the bucket credentials to the same form (see `app/switches.py`'s
+# `Switch.editable` note). This one leaf gets its own pair of routes instead,
+# written through the very same overlay writer, lock and audit action
+# (`instance_config.update`) the section editor uses. No artifacts repo is
+# resolved here: the switch is instance config, readable on either backend.
+
+_SUMMARIES_ENV = ("AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED", "AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED")
+
+
+class SummariesSettingsBody(BaseModel):
+    llm_enabled: bool
+
+
+def _summaries_settings() -> dict:
+    import os
+
+    from app.instance_config import artifacts_config
+    from src.artifacts.summaries import model_info
+
+    locked_by = next((name for name in _SUMMARIES_ENV if os.environ.get(name) is not None), None)
+    return {
+        "llm_enabled": bool(artifacts_config().get("summaries_llm_enabled")),
+        # A deploy-time env var wins over the overlay; the panel shows it
+        # read-only rather than accept a save that would change nothing.
+        "locked_by_env": locked_by,
+        "model": model_info(),
+    }
+
+
+@router.get("/summaries", response_model=SummariesSettingsResponse, response_model_exclude_unset=True)
+def get_summaries_settings(user: Any = Depends(require_admin)) -> dict:
+    """The automatic-summary switch and the model it would use — provider,
+    model name and (for an OpenAI-compatible server) its host; never a key."""
+    return _summaries_settings()
+
+
+@router.put("/summaries", response_model=SummariesSettingsResponse, response_model_exclude_unset=True)
+def put_summaries_settings(body: SummariesSettingsBody, user: Any = Depends(require_admin)) -> dict:
+    """Turn automatic summaries on or off (`artifacts.summaries.llm_enabled`
+    in the writable overlay). Live: the publish path and the job read the
+    switch per call. ``409 field_locked_by_deployment`` when an env var pins it."""
+    from app.api.admin import _diff_dicts, _load_current_instance_yaml, _overlay_write_lock, _write_overlay_sections
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+
+    current = _summaries_settings()
+    if current["locked_by_env"]:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "field_locked_by_deployment",
+                "message": f"{current['locked_by_env']} sets this on the deployment; change it there.",
+            },
+        )
+    config_path = _state_dir() / "instance.yaml"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    with _overlay_write_lock:
+        reset_cache()
+        before = _load_current_instance_yaml()
+        section = "artifacts"
+        _write_overlay_sections(config_path, {section: {"summaries": {"llm_enabled": body.llm_enabled}}})
+        reset_cache()
+        after = _load_current_instance_yaml()
+    diff = [row for row in _diff_dicts(before, after) if str(row.get("path", "")).startswith(f"{section}.summaries")]
+    log_safe(
+        user_id=human_id(user),
+        action="instance_config.update",
+        resource="instance.yaml",
+        params={"sections": [section], "keys": [f"{section}.summaries.llm_enabled"], "diff": diff},
+    )
+    return _summaries_settings()
+
+
+__all__ = ["router"]
