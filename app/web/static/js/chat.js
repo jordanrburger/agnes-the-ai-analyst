@@ -4153,8 +4153,8 @@ async function newChat(agentSlug) {
  *  `newChat`/`ensureWsReady` only create that conversation ON SEND — so an
  *  upload landing here with `currentChatId` still null recorded against an
  *  empty id, one the real session (created moments later, on send) could
- *  never match, and the file silently never reached it (Devin Review on this
- *  PR). Creating the session now, at upload time, instead of waiting for
+ *  never match, and the file silently never reached it (#2869). Creating
+ *  the session now, at upload time, instead of waiting for
  *  send is exactly what "+ New chat" already does before its own landing
  *  paints — this just does it a little earlier, from the first attachment
  *  rather than the first click. */
@@ -11684,7 +11684,7 @@ if (_recoveredDraftAttachments.length) {
         // May run before any session exists (fresh landing page) — create
         // one now so the upload's chat_id matches the one the user actually
         // ends up in, rather than an empty id the real session (created on
-        // send) could never match (TEAG-212, Devin Review on this PR).
+        // send) could never match (TEAG-212, #2869).
         const chatId = await _ensureUploadChatId();
         const uploadName = ChatAttachments.uploadName(_dataFile);
         const fd = new FormData();
@@ -12013,7 +12013,7 @@ if (_recoveredDraftAttachments.length) {
         // May run before any session exists (fresh landing page) — create
         // one now so the upload's chat_id matches the one the user actually
         // ends up in, rather than an empty id the real session (created on
-        // send) could never match (TEAG-212, Devin Review on this PR).
+        // send) could never match (TEAG-212, #2869).
         const chatId = await _ensureUploadChatId();
         const kind = _mediaKind(_mediaFile);
         const uploadName = ChatAttachments.uploadName(_mediaFile);
@@ -12116,7 +12116,7 @@ if (_recoveredDraftAttachments.length) {
     const when = _fmtWhen(upload.created_at);
     // The sidebar cache is the only client-side source for a chat's title —
     // best-effort: an archived or not-yet-loaded origin chat falls back to
-    // the generic label rather than an empty one (Devin Review on this PR:
+    // the generic label rather than an empty one (#2869:
     // the row named its origin only as "another conversation", never which).
     const origin = _sessionsCache.find((s) => s.id === upload.owner_chat_id);
     const originLabel = origin && origin.title ? `"${origin.title}"` : "another conversation";
@@ -12148,7 +12148,7 @@ if (_recoveredDraftAttachments.length) {
     // dialog closes on its own success toast, so a cap hit after the fact
     // would read as "it worked" while `restore()` — built for putting an
     // already-capped batch BACK after a failed send, not for adding a new
-    // item — silently grew the strip past MAX_ITEMS (Devin Review on this PR).
+    // item — silently grew the strip past MAX_ITEMS (#2869).
     if (ChatAttachments.refuseIfFull()) return;
     clearDialogError(existingErrorEl);
     btn.disabled = true;

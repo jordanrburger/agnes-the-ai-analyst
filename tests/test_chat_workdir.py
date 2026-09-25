@@ -280,7 +280,7 @@ class TestUploadsReachTheSession:
         """``uploads`` is a real directory of PER-FILE symlinks now, filtered
         to what THIS chat may see (TEAG-212) — never a whole-directory link
         to the shared pool, which handed every chat every upload the user
-        ever made (Devin Review on the PR that introduced this filtering)."""
+        ever made (#2869)."""
         workdir_mgr.ensure_user_workdir("u@x")
         ws = workdir_mgr.user_workspace("u@x")
         (ws / "uploads").mkdir(exist_ok=True)

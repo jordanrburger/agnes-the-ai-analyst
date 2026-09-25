@@ -57,7 +57,7 @@ def _insert_message(engine, session_id: str, content: str) -> None:
 
 def _write_upload(monkeypatch, tmp_path: Path, user_email: str, filename: str, content: bytes = b"x") -> None:
     """A physical file backing a message reference — backfill now drops any
-    reference to a file that is no longer on disk (Devin Review on this PR),
+    reference to a file that is no longer on disk (#2869),
     so a test asserting a reconstructed row must have one."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from app.chat.workdir import user_uploads_dir
@@ -149,7 +149,7 @@ class TestBackfill:
         """A filename reused across a re-upload: the LIVE row `record_upload`
         wrote for the file that occupies that name now must never be
         replaced by a reconstruction from history, which only ever describes
-        the past (Devin Review on this PR — the original ON CONFLICT DO
+        the past (#2869 — the original ON CONFLICT DO
         UPDATE handed the new file's chats to whatever old chats the reused
         filename's history happened to mention)."""
         from scripts.backfill_chat_upload_visibility import backfill
@@ -171,7 +171,7 @@ class TestBackfill:
         """A file uploaded through a dialog but never sent has no message
         reference at all, so the history scan alone never finds it — it must
         still get a row (empty visibility), or the picker can never list or
-        attach it again (Devin Review on this PR)."""
+        attach it again (#2869)."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         from scripts.backfill_chat_upload_visibility import backfill
         from src.repositories.chat_uploads_pg import ChatUploadsPgRepository
@@ -199,7 +199,7 @@ class TestBackfill:
     def test_a_reference_to_a_deleted_file_is_not_backfilled(self, engine, tmp_path, monkeypatch):
         """A message can outlive the file it names — workspace cleanup, a
         manual delete. Backfilling a row for it offers the picker a file
-        neither delivery channel can send (Devin Review on this PR)."""
+        neither delivery channel can send (#2869)."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         from scripts.backfill_chat_upload_visibility import backfill
         from src.repositories.chat_uploads_pg import ChatUploadsPgRepository

@@ -146,7 +146,7 @@ class ChatUploadsPgRepository:
         one connection, compute their own replacement in Python, and write a
         complete replacement in a later transaction — the second writer's
         array silently overwrote the first's, both calls reporting success
-        while only one addition survived (Devin Review on this PR). The
+        while only one addition survived (#2869). The
         JSONB ``||`` concatenation plus the ``NOT @>`` guard let Postgres's
         own row lock serialize concurrent attaches on the same upload
         instead.
@@ -187,8 +187,8 @@ class ChatUploadsPgRepository:
         previous run. Overwriting either with a reconstruction from message
         history — which only ever describes the past, never which upload
         currently answers to that filename — handed the new file's chats to
-        whichever old chats the history happened to mention (Devin Review on
-        this PR: a reused filename's replacement bytes leaked to every old
+        whichever old chats the history happened to mention (#2869: a reused
+        filename's replacement bytes leaked to every old
         chat the earlier file was ever attached in). A stale existing
         BACKFILL row is not corrected by re-running this script either, but
         that is the safe side of the same tradeoff: nothing here can tell an

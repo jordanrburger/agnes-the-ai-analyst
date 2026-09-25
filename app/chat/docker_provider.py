@@ -514,7 +514,7 @@ class DockerSandboxProvider:
         # The whole-workspace mount above would otherwise hand this container
         # every upload the user has EVER made, in every chat — the exact leak
         # TEAG-212 closed for the other two delivery paths but missed for
-        # this one (Devin Review on this PR). Appended AFTER: Docker applies
+        # this one (#2869). Appended AFTER: Docker applies
         # bind mounts in order, so a later mount whose target nests inside an
         # earlier one's shadows just that subtree — this overlays the
         # session's own per-chat-filtered `uploads/` (see

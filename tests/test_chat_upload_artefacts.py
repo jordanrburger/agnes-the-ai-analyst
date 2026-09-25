@@ -17,8 +17,8 @@ def _auth(token: str) -> dict:
 
 def _own_chat_id(seeded_app) -> str:
     """A real chat_id owned by the admin caller — the upload endpoint now
-    404s a made-up one (TEAG-212's ownership check, Devin Review on this
-    PR's `chat_upload` accepting any `chat_id` unverified). Written directly
+    404s a made-up one (TEAG-212's ownership check, #2869 — `chat_upload`
+    used to accept any `chat_id` unverified). Written directly
     through ``ChatRepository`` rather than ``POST /api/chat/sessions``: this
     shared app has chat disabled (``chat_disabled``), which that route
     refuses regardless of RBAC, and its lifespan (which normally sets

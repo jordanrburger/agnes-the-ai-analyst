@@ -166,8 +166,7 @@ def test_uploads_dir_is_overlaid_on_top_of_the_workspace_mount(tmp_path: Path):
     """The whole-workspace mount hands the container every upload the user
     ever made, in every chat — WorkdirManager's per-chat-filtered `uploads/`
     (TEAG-212's `_sync_visible_uploads`) must be mounted OVER it, read-only,
-    or a native Docker chat sees the unfiltered pool regardless (Devin Review
-    on this PR)."""
+    or a native Docker chat sees the unfiltered pool regardless (#2869)."""
 
     async def _run():
         sdir = _session_dir(tmp_path)

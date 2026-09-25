@@ -87,7 +87,7 @@ class TestAttach:
         """Two attaches racing on the same upload used to both read the same
         starting array and each write a full replacement — the second
         writer's array silently dropped the first's addition, though both
-        calls reported success (Devin Review on this PR). The fix is an
+        calls reported success (#2869). The fix is an
         atomic JSONB append, not a read-modify-write, so Postgres's own row
         lock serializes them instead of Python racing on a stale read."""
         import threading

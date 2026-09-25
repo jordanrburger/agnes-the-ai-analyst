@@ -779,7 +779,7 @@ def test_http_refusal_emits_error_then_done():
 def test_final_record_without_trailing_blank_line_still_counts():
     """A stream that closes right after its last `data:` line (no trailing
     blank-line record boundary) must still dispatch that record — dropping it
-    loses whatever the engine said last (Devin Review on this PR)."""
+    loses whatever the engine said last (#2869)."""
 
     async def _run():
         engine = FakeEngine()

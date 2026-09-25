@@ -73,7 +73,7 @@ class _NoopChatUploadsRepo:
     The real one is Postgres-only; these tests run on the DuckDB test
     backend, where recording visibility would always raise
     ``RequiresPostgresBackend`` and — since that failure now correctly
-    surfaces as a ``delivery_warning`` (Devin Review on this PR: it used to
+    surfaces as a ``delivery_warning`` (#2869: it used to
     be silently swallowed) — every upload here would carry one, unrelated to
     whatever each test actually exercises. This file is about upload
     mechanics, not the PG-only visibility table; that failure path has its
@@ -308,7 +308,7 @@ def test_register_as_table_replaces_preexisting_view(client: TestClient, data_di
 def test_chat_id_must_be_the_callers_own_chat(data_dir: Path, monkeypatch) -> None:
     """A ``chat_id`` naming someone ELSE's chat 404s rather than recording
     the upload against it unchecked — the same RBAC boundary the attach
-    endpoint has always enforced (Devin Review on this PR: this endpoint
+    endpoint has always enforced (#2869: this endpoint
     took chat_id on faith, and only delivery's own owner-email filter
     happened to catch the mismatch downstream, not this endpoint)."""
     os.environ["DATA_DIR"] = str(data_dir)
@@ -682,7 +682,7 @@ def test_visibility_recording_failure_surfaces_as_a_delivery_warning(data_dir: P
     failure to record which chat owns it (e.g. RequiresPostgresBackend on a
     DuckDB-backed instance) used to be swallowed into a mere log line while
     the response claimed full success, leaving an upload no chat sandbox
-    could ever deliver (Devin Review on this PR). It must say so, the same
+    could ever deliver (#2869). It must say so, the same
     way an oversized file's delivery already does."""
     import src.repositories as repos_module
 

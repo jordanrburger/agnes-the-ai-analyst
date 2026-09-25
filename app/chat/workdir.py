@@ -117,7 +117,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
     runs on a reinit, and a feature flag is not something ``needs_reinit``
     compares). Restoring is the same shape as the prune — copy the directory
     back from the bundled tree, which is the source this only ever subtracted
-    from. (Devin Review on this PR.)
+    from. (#2869)
     """
     import shutil
 
@@ -129,7 +129,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
     # tree, and copying a skill in from the SHIPPED default because a flag is
     # on would add something their template deliberately omits. Restore only
     # puts back what the default tree would have provided anyway.
-    # (Devin Review on this PR.)
+    # (#2869)
     if not allow_restore:
         return
 
@@ -434,7 +434,7 @@ class WorkdirManager:
             # flipping `data_apps.enabled` off on a live instance changed
             # nothing until an unrelated upgrade happened to force a reinit.
             # Cheap enough to run on every convergence: one `is_dir()` per
-            # gated skill on the common path. (Devin Review on this PR.)
+            # gated skill on the common path. (#2869)
             _reconcile_feature_gated_skills(
                 ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
             )
@@ -612,7 +612,7 @@ class WorkdirManager:
                 # has ever made, in EVERY one of their sessions, regardless
                 # of which chat it was attached in — the exact leak TEAG-212
                 # closed for the other two delivery paths but missed for this
-                # one (Devin Review on this PR).
+                # one (#2869).
                 self._sync_visible_uploads(sdir, ws, user_email, chat_id)
                 continue
             link = sdir / entry
@@ -638,7 +638,7 @@ class WorkdirManager:
         """Docker sessions mount ``uploads/`` as a real directory of per-file
         symlinks, filtered to what ``chat_id`` may see (TEAG-212) — never the
         whole shared pool the old wholesale directory symlink exposed
-        (Devin Review on this PR: the engine-provider delivery paths were
+        (#2869: the engine-provider delivery paths were
         scoped, this one was not, so a native Docker chat still saw every
         upload the user ever made).
 

@@ -88,7 +88,7 @@ def _unreferenced_uploads(engine: Engine, refs: dict[tuple[str, str], set[str]])
     sees it, and it got no row at all: not even the zero-``visible_chat_ids``
     one this module's docstring promises. The picker's own ``GET /api/chat/
     uploads`` lists rows, not disk files, so without one this file could
-    never be listed or manually attached again (Devin Review on this PR).
+    never be listed or manually attached again (#2869).
 
     Enumerates every uploads directory this instance actually has (`users``
     is the source of truth for which emails to look under, since directory
@@ -121,7 +121,7 @@ def _drop_missing_files(
     disk is a flat, mutable directory (workspace cleanup, an operator's
     manual delete), so a reference found in history is not proof the bytes
     still exist. A row for a file that is gone offers the picker something
-    neither delivery channel can actually send (Devin Review on this PR)."""
+    neither delivery channel can actually send (#2869)."""
     from app.chat.workdir import user_uploads_dir
 
     kept = {}

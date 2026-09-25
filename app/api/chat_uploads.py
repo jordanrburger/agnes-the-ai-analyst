@@ -437,8 +437,8 @@ async def chat_upload(
     # `_require_own_chat_or_404`), this one took `chat_id` on faith: a caller
     # naming another user's chat_id got their upload recorded against it
     # unchecked, and delivery's own owner-email filter only happened to catch
-    # it downstream rather than this endpoint ever refusing it (Devin Review
-    # on this PR). Same 404-not-403 shape as the attach check, for the same
+    # it downstream rather than this endpoint ever refusing it (#2869).
+    # Same 404-not-403 shape as the attach check, for the same
     # reason: this must not tell an unauthorized caller whether chat_id
     # exists.
     _require_own_chat_or_404(request, user, chat_id)
@@ -507,8 +507,8 @@ async def chat_upload(
         # table this feature cannot write to must fail CLOSED, never fail
         # open into the old "visible everywhere" behavior this endpoint
         # exists to end), and silently swallowing that left the caller
-        # believing an unusable upload had fully succeeded (Devin Review on
-        # this PR). Surfaced the same way an oversized file's delivery
+        # believing an unusable upload had fully succeeded (#2869). Surfaced
+        # the same way an oversized file's delivery
         # already is: `delivery_warning`, which the composer already renders
         # under the chip.
         visibility_warning: str | None = None
