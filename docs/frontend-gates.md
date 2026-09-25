@@ -270,9 +270,14 @@ templated entry but never invents one. Mind instance-wide state doing it:
 creates lasts, and a page that lists everything the instance holds (the
 Library's `/data-packages`, `/library`, `/memory`) can pick up a row a
 DIFFERENT seed created — see `library-connected.ts`'s own docstring for the
-same problem from the other seed's side, and the a11y allowlist entries a
-new templated seed can add to an unrelated, already-gated literal page for
-exactly that reason.
+same problem from the other seed's side. A seed whose entity shows up on
+another page therefore also runs from `web/gates/instance.setup.ts`, a
+Playwright setup project every spec depends on, so the state exists before
+the first page renders rather than whenever the runner reaches the seeded
+entry; the entry's own `seed` then finds it (seeds are idempotent) and returns
+its path. `data-package` is the one today. Without it, a listing page's a11y
+baseline depends on test order — recorded with the package's card, failing
+on the empty state's link whenever that page ran first.
 
 | Field | Meaning |
 |---|---|
