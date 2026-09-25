@@ -68,6 +68,29 @@ def _reset_coordination():
     reset_coordination_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _uploads_visible_everywhere(monkeypatch):
+    """This file tests turn/tarball PACKING mechanics against a fake engine,
+    not TEAG-212 per-chat SCOPING (Postgres-only, covered separately in
+    tests/test_sandbox_uploads_visibility.py and tests/db_pg/test_chat_
+    uploads_pg.py). Without this, every upload written straight to disk here
+    would need a real `chat_uploads` row — pure incidental coupling to a
+    backend these tests otherwise never touch. Patched to "the whole
+    directory is visible", matching the pre-TEAG-212 behavior these tests
+    were written against."""
+    from app.chat import sandbox_uploads
+    from app.chat.workdir import user_uploads_dir
+
+    def _everything(user_email: str, chat_id: str) -> frozenset[str]:
+        uploads = user_uploads_dir(user_email)
+        try:
+            return frozenset(p.name for p in uploads.iterdir() if p.is_file())
+        except OSError:
+            return frozenset()
+
+    monkeypatch.setattr(sandbox_uploads, "visible_upload_names", _everything)
+
+
 # ---------------------------------------------------------------------------
 # fake engine (httpx transport)
 # ---------------------------------------------------------------------------
@@ -467,7 +490,9 @@ def test_a_file_the_tarball_carried_is_neither_re_sent_nor_called_undeliverable(
         small = uploads / "notes.txt"
         small.write_bytes(b"ab")
         chat_id = str(uuid.uuid4())
-        sandbox_uploads.record_archive_uploads(chat_id, sandbox_uploads.list_uploads(uploads))
+        sandbox_uploads.record_archive_uploads(
+        chat_id, sandbox_uploads.list_uploads(uploads, visible_names=frozenset(p.name for p in uploads.iterdir()))
+    )
 
         handle = await provider.spawn(
             workdir=session_dir,

@@ -1302,7 +1302,9 @@ def test_workspace_corporate_memory_narrows_a_scoped_agent(seeded_app, kai_env, 
         "memory_mode": "selected",
     }
     monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: scoped_agent))
-    monkeypatch.setattr(repos, "users_repo", lambda: SimpleNamespace(get_by_id=lambda _i: owner, get_by_email=lambda _e: owner))
+    monkeypatch.setattr(
+        repos, "users_repo", lambda: SimpleNamespace(get_by_id=lambda _i: owner, get_by_email=lambda _e: owner)
+    )
 
     def _agent_session():
         return SimpleNamespace(
@@ -1365,7 +1367,31 @@ def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_
     assert _memory_rule_members(_Co()) == {}
 
 
-def _write_upload(seeded_app, name: str, payload: bytes) -> "Path":
+@pytest.fixture(autouse=True)
+def _uploads_visible_everywhere(monkeypatch):
+    """This file tests tarball/turn PACKING mechanics, not TEAG-212 per-chat
+    SCOPING (that has its own dedicated coverage in
+    ``tests/test_sandbox_uploads_visibility.py``). Without this, every test
+    below would need a real ``chat_uploads`` (Postgres-only) row for every
+    file ``_write_upload`` drops on disk directly — pure incidental coupling
+    to a backend these tests otherwise never touch. Patched to "the whole
+    directory is visible", matching the pre-TEAG-212 behavior these tests
+    were written against.
+    """
+    from app.chat import sandbox_uploads
+    from app.chat.workdir import user_uploads_dir
+
+    def _everything(user_email: str, chat_id: str) -> frozenset[str]:
+        uploads = user_uploads_dir(user_email)
+        try:
+            return frozenset(p.name for p in uploads.iterdir() if p.is_file())
+        except OSError:
+            return frozenset()
+
+    monkeypatch.setattr(sandbox_uploads, "visible_upload_names", _everything)
+
+
+def _write_upload(seeded_app, name: str, payload: bytes) -> Path:
     """Put a file where ``POST /api/chat/uploads`` would put it for the seeded
     analyst — through the same helper the endpoint resolves, so the test
     cannot pass against a directory the product does not use."""

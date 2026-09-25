@@ -1215,9 +1215,13 @@ class KaiEngineHandle:
             return [], text, [], []
         archived = sandbox_uploads.archive_uploads(self._chat_id)
         delivered = {**(archived or {}), **self._delivered_uploads}
+        visible_names = sandbox_uploads.visible_upload_names(self._user_email, self._chat_id)
         try:
             ship, too_big = sandbox_uploads.pending_turn_uploads(
-                self._uploads_dir, delivered, budget_bytes=sandbox_uploads.turn_upload_budget(text)
+                self._uploads_dir,
+                delivered,
+                budget_bytes=sandbox_uploads.turn_upload_budget(text),
+                visible_names=visible_names,
             )
             parts = [sandbox_uploads.file_part(entry) for entry in ship]
         except OSError:
