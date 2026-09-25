@@ -50,10 +50,13 @@ EVALUATION_TIMEOUT_S = 5
 
 _EVALUATOR_MODULE = "src._schema_eval_worker"
 
-#: How many schemas the API process evaluates at once, one child each: two, the CPUs the app
+#: How many schemas the async callers evaluate at once, one child each: two, the CPUs the app
 #: container is given, and the memory a runaway may take is capped per child
-#: (``src/_schema_eval_worker.py``). The pool is shared by every caller, so it is also what caps
-#: the children of all of them together.
+#: (``src/_schema_eval_worker.py``). The pool is shared by everyone who awaits
+#: :func:`evaluate_async` (the API path of ``response_format``, the MCP tool-result check), so it
+#: also caps their children together, and a flood of slow schemas from one delays the other. A
+#: plain :func:`evaluate` (the background job worker's path) is not counted here: it runs under its
+#: own lane's concurrency.
 _EVALUATION_WORKERS = 2
 _evaluation_pool = ThreadPoolExecutor(max_workers=_EVALUATION_WORKERS, thread_name_prefix="schema-eval")
 

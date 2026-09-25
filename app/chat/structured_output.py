@@ -220,8 +220,12 @@ async def validate_async(answer: str, response_format: dict | None) -> tuple[boo
 
     It runs on the small pool of its own that ``src/schema_evaluation.py`` owns (never on
     the loop, never on the loop's default executor), which is also what caps how many
-    children the process runs at once. A request that asks for no schema is passed straight
-    through (the same condition as :func:`validate`) so it never queues behind one that does.
+    children the API path runs at once (the worker path calls :func:`validate` directly,
+    under its lane's own concurrency). A request that asks for no schema is passed straight
+    through (the same condition as :func:`validate`) so it never queues behind one that does;
+    two that do queue behind each other once two are running, so a flood of slow schemas
+    delays every other check that shares the pool (an MCP tool result is checked there too),
+    by about n/2 times the bound for n of them, and nothing else.
     """
     if not response_format or response_format.get("type") != "json_schema":
         return True, None, None
@@ -269,23 +273,39 @@ _SUBSCHEMA_MAP_KEYWORDS = frozenset(
 #: payload, so an oversized one is itself a recurring cost.
 _MAX_SCHEDULED_SCHEMA_CHARS = 20_000
 
-#: Refused for a scheduled schema. Draft 3's ``extends``, ``disallow`` and schema-valued ``type``
-#: hold subschemas that :func:`_schema_problem` does not read, so a regex or a reference could sit
-#: in one unseen. Draft 3 is long obsolete; refusing it is cheaper than reading it.
+#: Refused for a scheduled schema, wherever it appears. Draft 3's ``extends``, ``disallow`` and
+#: schema-valued ``type`` hold subschemas that :func:`_schema_problem` does not read, so a regex or
+#: a reference could sit in one unseen. jsonschema re-selects the dialect for EVERY subschema from
+#: its own ``$schema``, so a draft-3 node can hide under a schema that is not draft 3 itself. Draft 3
+#: is long obsolete; refusing it is cheaper than reading it.
 _DRAFT3_PROBLEM = (
     "declares JSON Schema draft 3, which a scheduled schema may not "
     "(its extends, disallow and type hold schemas this check does not read)"
 )
 
 
+def _selects_draft3(schema: dict[str, Any]) -> bool:
+    """Whether jsonschema will evaluate THIS (sub)schema as draft 3: its own ``$schema`` says
+    so. It asks jsonschema which dialect a ``$schema`` names, so the answer cannot drift from
+    what evaluation does (an unknown or missing one falls to the default, which is not draft 3)."""
+    return (
+        isinstance(schema.get("$schema"), str)
+        and jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
+        is jsonschema.Draft3Validator
+    )
+
+
 def _schema_problem(schema: Any) -> Optional[str]:
     """The first thing in the (sub)schema ``schema`` that a scheduled schema may
-    not carry — a reference keyword, or a regex — or ``None``. Each only bites
-    when an answer reaches it, after the turn was paid for, on every tick.
-    Descends only through the keywords that hold subschemas, so property names
-    and annotation or extension data are never mistaken for keywords."""
+    not carry — a reference keyword, a regex, or a draft-3 dialect — or ``None``.
+    Each only bites when an answer reaches it, after the turn was paid for, on
+    every tick. Descends only through the keywords that hold subschemas, so
+    property names and annotation or extension data are never mistaken for
+    keywords."""
     if not isinstance(schema, dict):
         return None
+    if _selects_draft3(schema):
+        return _DRAFT3_PROBLEM
     for keyword in _REFERENCE_KEYWORDS:
         if isinstance(schema.get(keyword), str):
             return f"uses {keyword}, which a scheduled schema may not (inline the definition instead)"
@@ -330,9 +350,11 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
     tick it cannot be proven linear-time, and one pathological pattern against
     a near-match ends only when :func:`validate` cuts the evaluation off — a paid
     turn spent on a timed-out verdict at every tick), and a schema so large that
-    repeating it in every prompt is itself the cost. A schema that declares draft 3 is
-    refused as well: its ``extends``, ``disallow`` and ``type`` hold subschemas the walk
-    above does not read, so a regex or a reference could sit in one unseen.
+    repeating it in every prompt is itself the cost. A schema that declares draft 3, at
+    any depth, is refused as well: its ``extends``, ``disallow`` and ``type`` hold
+    subschemas the walk above does not read, so a regex or a reference could sit in one
+    unseen, and jsonschema re-selects the dialect for every subschema from its own
+    ``$schema``.
     """
     if response_format is None:
         return None
@@ -350,11 +372,8 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
             )
         # The same class jsonschema.validate() picks for this schema, so this
         # accepts exactly what validate() can later enforce.
-        validator_class = jsonschema.validators.validator_for(schema)
-        validator_class.check_schema(schema)
+        jsonschema.validators.validator_for(schema).check_schema(schema)
         problem = _schema_problem(schema)
-        if problem is None and validator_class is jsonschema.Draft3Validator:
-            problem = _DRAFT3_PROBLEM
     except jsonschema.SchemaError as exc:
         return f"response_format.schema is not a valid JSON Schema: {exc.message}"
     except RecursionError:

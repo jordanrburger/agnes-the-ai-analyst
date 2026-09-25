@@ -117,10 +117,47 @@ def test_a_child_left_running_by_a_dead_parent_stops_at_its_cpu_allowance():
     assert proc.returncode in (-signal.SIGXCPU, -signal.SIGKILL)
 
 
-def test_the_worker_gives_the_cpu_to_the_api_process_first():
-    snippet = "import os\nfrom src import _schema_eval_worker as worker\nworker._lower_priority()\nprint(os.nice(0))\n"
+def test_main_applies_the_caps_before_it_reads_the_payload():
+    """The helpers are tested one by one above; this is the wiring. `evaluate` is swapped for a
+    probe that reports the limits `main()` left in force, so a `main()` that forgot one is caught."""
+    from src import _schema_eval_worker as worker
+
+    snippet = (
+        "import json, resource\n"
+        "from src import _schema_eval_worker as worker\n"
+        "\n"
+        "def probe(instance, schema):\n"
+        "    vmsize = None\n"
+        "    try:\n"
+        "        with open('/proc/self/status') as status:\n"
+        "            vmsize = next(int(l.split()[1]) * 1024 for l in status if l.startswith('VmSize:'))\n"
+        "    except OSError:\n"
+        "        pass\n"
+        "    limits = {\n"
+        "        'cpu': resource.getrlimit(resource.RLIMIT_CPU)[0],\n"
+        "        'as': resource.getrlimit(resource.RLIMIT_AS)[0],\n"
+        "        'vmsize': vmsize,\n"
+        "    }\n"
+        "    return {'verdict': 'ok', 'message': json.dumps(limits)}\n"
+        "\n"
+        "worker.evaluate = probe\n"
+        "worker.main()\n"
+    )
     proc = subprocess.run(
-        [sys.executable, "-c", snippet], capture_output=True, text=True, timeout=60, cwd=REPO_ROOT, check=False
+        [sys.executable, "-c", snippet],
+        input=json.dumps({"instance": 1, "schema": {}}),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=REPO_ROOT,
+        check=False,
     )
     assert proc.returncode == 0, proc.stderr[-500:]
-    assert int(proc.stdout.strip()) >= 10
+    limits = json.loads(json.loads(proc.stdout)["message"])
+
+    assert limits["cpu"] == worker._CPU_LIMIT_SECONDS
+    if sys.platform == "linux":
+        mib = 1024 * 1024
+        # Headroom ABOVE what the interpreter already uses, never an absolute 512 MiB.
+        assert limits["as"] > 512 * mib
+        assert limits["as"] <= limits["vmsize"] + 512 * mib
