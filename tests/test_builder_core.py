@@ -12,7 +12,11 @@ Two of these are regressions with a screenshot behind them:
 
 from __future__ import annotations
 
+import random
+import re
+import time
 
+from app.api import builder_core
 from app.api.builder_core import (
     BuilderMessage,
     Slot,
@@ -88,6 +92,150 @@ class TestReplyIsProse:
     def test_non_strings_and_empties(self):
         for raw in (None, 7, [], ""):
             assert plain_reply(raw) == ""
+
+
+_N = 100_000
+
+#: Openers that can never close: the closer must be preceded by a non-space, and every `**`
+#: here is preceded by whitespace. The old pattern rescanned to the end of the reply for each
+#: one (16,000 repetitions, 64 KB: 4.6 s; it quadruples per doubling). `(reply, plain_reply)`:
+#: only the last one has anything to strip. The expected value is written out rather than
+#: taken from the old pattern, which cannot finish these.
+_HOSTILE_REPLIES = {
+    "star openers after a space": ("**a " * _N, ("**a " * _N).strip()),
+    "star openers after a newline": ("**a\n" * _N, ("**a\n" * _N).strip()),
+    "star openers after a tab": ("**a\t" * _N, ("**a\t" * _N).strip()),
+    "underscore openers after a space": ("__a " * _N, ("__a " * _N).strip()),
+    "space, star opener, letter": (" **a" * _N, (" **a" * _N).strip()),
+    "both kinds": ("**a __a " * _N, ("**a __a " * _N).strip()),
+    "opener, then a closer no opener can use": ("**a" + " " * _N + "**", "**a" + " " * _N + "**"),
+    "openers followed by a space": ("** " * _N, ("** " * _N).strip()),
+    "openers with a closer": ("**a** " * _N, ("a " * _N).strip()),
+}
+
+
+class TestReplyProseIsLinear:
+    """`plain_reply` runs on every builder turn over the model's reply, text whoever writes the
+    prompt steers, and `re` holds the GIL for a whole match (security playbook, section 5).
+
+    `_EMPHASIS_RE` (`(\\*\\*|__)(?=\\S)(.+?)(?<=\\S)\\1`) is a lazy body after an opener whose
+    closer a lookbehind can refuse, so an opener that never closes rescans to the end of the
+    reply, and a reply made of them is quadratic. The valid closers are now found once."""
+
+    def test_the_pattern_is_gone(self):
+        assert not hasattr(builder_core, "_EMPHASIS_RE")
+
+    def test_a_reply_of_openers_that_cannot_close_stays_linear(self):
+        for name, (reply, expected) in _HOSTILE_REPLIES.items():
+            started = time.monotonic()
+            out = plain_reply(reply)
+            elapsed = time.monotonic() - started
+
+            assert elapsed < 2.0, f"{name}: {elapsed:.1f} s"
+            assert out == expected, name
+
+    def test_emphasis_is_still_removed_in_a_long_reply(self):
+        reply = "intro " + "**who is it for?** " * 20_000 + "done"
+        assert plain_reply(reply) == "intro " + "who is it for? " * 20_000 + "done"
+
+
+_OLD_EMPHASIS_RE = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1", re.DOTALL)
+
+
+def _old_emphasis(text):
+    """What `plain_reply` did to emphasis while it still used the regex. Kept HERE, as the
+    oracle the replacement is compared with, never imported from the module under test."""
+    return _OLD_EMPHASIS_RE.sub(r"\2", text)
+
+
+def _old_plain_reply(text):
+    return builder_core._LEADING_MARKUP_RE.sub("", _old_emphasis(text)).strip()
+
+
+_EMPHASIS_EDGE_CASES = [
+    "",
+    "**",
+    "****",
+    "******",
+    "**a**",
+    "**a **",
+    "** a**",
+    "**a** **b**",
+    "**a",
+    "a**",
+    "__a__",
+    "__a**",
+    "**a__",
+    "***a***",
+    "*a*",
+    "**\n**",
+    "**a\n**",
+    "**a\n\n**",
+    "**a\n**b",
+    "___a___",
+    "**a****",
+    "** **",
+    "** **",
+    "**a**b**c**",
+    "**a** b **c",
+    "**a **b**",
+    "**a b**",
+    "**a  **b**",
+    "__a __b__",
+    "** a**",
+    "**a **",
+    "**a\x1c**",
+    "**a**\n**b**",
+    "before **bold** after",
+    "**bold**, then **more bold**.",
+    "**a ** ",
+    "x**a**",
+    "**a**x",
+    "****a****",
+    "**a *** b**",
+]
+_EMPHASIS_ALPHABET = [
+    "**",
+    "**",
+    "__",
+    "__",
+    "*",
+    "_",
+    " ",
+    " ",
+    "\n",
+    "\t",
+    " ",
+    "\xa0",
+    "\x1c",
+    "a",
+    "b",
+    "`",
+    "**a**",
+]
+
+
+class TestReplyProseReadsEmphasisAsTheRegexDid:
+    """Removing the regex was a change of algorithm, not of behaviour, so the OLD pattern is the
+    oracle: the edge cases above, and 30,000 seeded strings over the characters that matter."""
+
+    def test_emphasis_is_removed_exactly_as_the_regex_did(self):
+        rng = random.Random(2896)
+        fuzz = ["".join(rng.choice(_EMPHASIS_ALPHABET) for _ in range(rng.randint(0, 14))) for _ in range(30_000)]
+        changed = 0
+        for case in _EMPHASIS_EDGE_CASES + fuzz:
+            expected = _old_emphasis(case)
+            changed += expected != case
+            assert builder_core._strip_emphasis(case) == expected, repr(case)
+        assert changed > 5_000, "the fuzz alphabet stopped producing emphasis; the comparison proves little"
+
+    def test_plain_reply_gives_the_replies_it_did(self):
+        rng = random.Random(2897)
+        alphabet = _EMPHASIS_ALPHABET + ["## ", "- ", "1. ", "# "]
+        for case in _EMPHASIS_EDGE_CASES + [
+            "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 14))) for _ in range(10_000)
+        ]:
+            assert plain_reply(case) == _old_plain_reply(case), repr(case)
 
 
 class TestTheInterview:
