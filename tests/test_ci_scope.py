@@ -191,3 +191,37 @@ def test_root_markdown_named_by_runtime_code_runs_full_suite(repo: Path, base: s
     scope, _, reason = decide(repo, base, head)
     assert scope == FULL
     assert "cli/init.py" in reason
+
+
+def test_generic_basename_in_runtime_code_does_not_escalate_tree_file(repo: Path, base: str) -> None:
+    # `app/tests/...` is excluded, so name a runtime file that holds the bare
+    # basename in an unrelated sense (an allowlist of workspace entries).
+    start = _commit(repo, {"cli/onboard.py": 'ALLOWED = {".git", "README.md"}\n'}, "cli")
+    head = _commit(repo, {"docs/README.md": "# index\n"}, "docs index")
+    assert decide(repo, start, head)[0] == DOCS
+
+
+def test_generic_basename_named_by_full_path_still_escalates(repo: Path, base: str) -> None:
+    start = _commit(repo, {"cli/help.py": 'INDEX = "docs/README.md"\n'}, "cli")
+    head = _commit(repo, {"docs/README.md": "# index\n"}, "docs index")
+    scope, _, reason = decide(repo, start, head)
+    assert scope == FULL
+    assert reason == "docs/README.md is read at runtime by cli/help.py"
+
+
+def test_generic_basename_joined_with_its_tree_root_still_escalates(repo: Path, base: str) -> None:
+    start = _commit(repo, {"cli/help.py": 'INDEX = ROOT / "docs" / "README.md"\n'}, "cli")
+    head = _commit(repo, {"docs/README.md": "# index\n"}, "docs index")
+    scope, _, reason = decide(repo, start, head)
+    assert scope == FULL
+    assert reason == "docs/README.md is read at runtime by cli/help.py"
+
+
+def test_generic_basename_beside_its_tree_root_escalates_conservatively(repo: Path, base: str) -> None:
+    # Known, accepted false positive: a runtime file naming both "changelog.d"
+    # and "README.md" counts as reading changelog.d/README.md even when it
+    # excludes that file. Escalating runs more tests, never fewer; telling a
+    # joined path from unrelated literals would need path-expression analysis.
+    start = _commit(repo, {"app/news.py": 'DIR = "changelog.d"\nSKIP = {"README.md"}\n'}, "news")
+    head = _commit(repo, {"changelog.d/README.md": "# fragments\n"}, "fragment docs")
+    assert decide(repo, start, head)[0] == FULL
