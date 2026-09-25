@@ -132,21 +132,41 @@ has run):
 // One wiring helper for every live panel. `Agnes.onData` draws once the
 // first data has loaded and after every refresh. If that first load fails
 // (network, an expired token) the helper stays silent, so after a few
-// seconds draw anyway and let the panel say what went wrong.
+// seconds draw anyway and let the panel say what went wrong. Draws never
+// overlap: a request that arrives mid-draw waits and runs once afterwards,
+// by when the first read has cached the reader's result. So a slow first
+// load cannot run the reader's queries twice, and newer data is not missed.
 function startLive(render) {
   let fired = false;
-  Agnes.onData(() => { fired = true; render(); });
-  setTimeout(() => { if (!fired) render(); }, 4000);
+  let busy = false;
+  let again = false;
+  const draw = async () => {
+    if (busy) { again = true; return; }
+    busy = true;
+    try { await render(); } finally { busy = false; }
+    if (again) { again = false; draw(); }
+  };
+  Agnes.onData(() => { fired = true; draw(); });
+  setTimeout(() => { if (!fired) draw(); }, 4000);
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  if (!window.Agnes) return; // no live data on this page (e.g. a local preview)
+  if (!window.Agnes) {
+    // The helper is missing: a local preview, or it failed to load. Say so
+    // instead of leaving every panel on "Loading…".
+    document.querySelectorAll("[data-live]").forEach((el) => {
+      el.textContent = "Live data is not available here.";
+    });
+    return;
+  }
   startLive(render);
 });
 ```
 
-`render` must cope with a failed read — wrap its `Agnes.data` call in
-`try/catch` and show the error in the panel instead of leaving "Loading…".
+Mark each live panel with a `data-live` attribute so that message reaches
+it. `render` must cope with a failed read: wrap its `Agnes.data` call in
+`try/catch`, keep what the panel already shows, and show the error only if
+nothing was drawn yet.
 
 The same holds for `<script src>` files of your own and for `defer`/`type=
 "module"` scripts placed before the helper: never read `Agnes` before
@@ -222,12 +242,16 @@ that only reads data once on load will show a stale "Data as of" line next to
 numbers that quietly never update.
 
 ```js
+let chartDrawn = false;
 async function renderCharts() {
   try {
     const rev = await Agnes.data("revenue_by_region");
     drawBarChart("#chart", rev.columns, rev.rows);
+    chartDrawn = true;
   } catch (err) {
-    document.querySelector("#chart").textContent = "Live data could not be loaded.";
+    // Keep the last good chart on a transient failure; the reader chrome
+    // reports the error. Only an empty panel gets a message.
+    if (!chartDrawn) document.querySelector("#chart").textContent = "Live data could not be loaded.";
   }
 }
 // startLive (defined above) draws on the first data and every refresh, with
