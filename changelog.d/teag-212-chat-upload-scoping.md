@@ -15,3 +15,12 @@
   migration script (`scripts/backfill_chat_upload_visibility.py`)
   reconstructs visibility for uploads that predate this table from the
   attachment lines already retained in chat history.
+- On the `chat.provider: docker` sandbox: a chat's session directory now
+  bind-mounts a per-chat-filtered `uploads/` view (hard links, re-synced on
+  spawn/resume/reconnect) instead of symlinking the whole shared uploads
+  pool. A Docker chat sandbox container ALREADY RUNNING when this deploys
+  keeps whatever mounts it started with — bind mounts are fixed at container
+  create time — so it keeps the old, unfiltered view until it is next
+  respawned (a reconnect, an idle-TTL recycle, or a manual restart);
+  restarting existing chat sandbox containers after this deploy closes that
+  gap immediately rather than waiting for it to happen on its own.
