@@ -64,8 +64,8 @@ responsibilities listed below.
 
 ## Configuration
 
-On the admin UI at `/admin/initial-workspace` (in the Admin → Agent
-Experience menu):
+On the admin UI at `/admin/prompts` → *Template repository* tab (`?tab=repo`) (in the Admin → Agent
+Experience menu; `/admin/initial-workspace` redirects there):
 
 1. Click **Link to Template Repository**.
 2. In the modal, fill in:
@@ -74,9 +74,11 @@ Experience menu):
      branch.
    - **Auto-sync schedule** — optional nightly cadence (see below); leave
      blank for manual-only sync.
-   - **GitHub PAT** — required only for private repos. Stored at
-     `${DATA_DIR}/state/.env_overlay` (chmod 600), never in the YAML
-     overlay or DuckDB.
+   - **GitHub PAT** — required only for private repos. Stored server-side
+     through the same helper as marketplace PATs — vaulted in
+     `system_secrets` when `AGNES_VAULT_KEY` is set, otherwise
+     `${DATA_DIR}/state/.env_overlay` (chmod 600) — never in the YAML
+     overlay, and never as the secret itself in the DB.
 3. Click **Save**.
 4. Click **Sync now** to clone the repo into
    `${DATA_DIR}/initial-workspace/`. The modal shows the commit SHA and
@@ -233,6 +235,54 @@ Both `agnes init` and `agnes update` automatically remove those marked
 blocks when installing the script; users who opted out with
 `agnes init --no-shortcut` are left untouched.
 
+## `agents/` — agent system prompts
+
+An admin can bind an agent profile's system prompt to a file in this repo,
+the same way the `workspace` and `install` prompts bind. Put the prompt in a
+plain markdown file:
+
+```
+agents/
+  revenue-analyst.md
+  support-triage.md
+```
+
+`agents/` sits **outside** `workspace/`, so — like `install-prompt/` — its
+contents never reach an analyst workspace. Only the server reads them.
+
+Bind it from the **Agent prompts** card on `/admin/prompts` (Template
+repository tab): the table lists every agent with its current binding, whether
+the bound file has drifted, and whether it still resolves in the clone. Binding
+is admin-only — the agent's owner never sees a control, only a read-only prompt
+in their builder.
+
+The same thing over REST, for scripted setup:
+
+```
+GET    /api/admin/agents/prompt-bindings          # every agent + binding state
+PUT    /api/admin/agents/{agent_id}/prompt-binding
+{"git_path": "agents/revenue-analyst.md"}
+DELETE /api/admin/agents/{agent_id}/prompt-binding
+```
+
+While an agent is bound, its prompt is read from this repo on every spawn
+and its owner cannot edit the prompt through `/api/v1/agents` — that write
+returns `409 source_owned` naming the bound path. Every other field on the
+agent stays editable. `DELETE` on the same route returns the agent to editor
+mode. Binding is admin-only because the repo is instance-level configuration;
+the agent's owner experiences it only as that `409`.
+
+If the bound file is deleted from the repo, the agent falls back to its last
+stored prompt and the server logs a warning — it is never spawned without a
+persona. After a sync, a bound file whose content changed is recorded as
+`agent:<agent_id>` in the sync's `initial_workspace.sync` **audit event**
+(`diverged_prompts`), alongside the `install`/`workspace` entries. It is not
+part of the sync response body — that has always been audit-only for the two
+managed prompts, and agent bindings follow the same contract.
+
+Requires the Postgres app-state backend. On a DuckDB-backed instance the
+binding routes answer a typed `501` and agents use their stored prompts.
+
 ## What Agnes stops doing when override is active
 
 Override is an **init-time** contract. When the
@@ -294,9 +344,11 @@ entries; foreign hook entries and a custom statusLine are preserved):
 
 - **SessionStart** → one detached `agnes update --quiet` (the convergence:
   self-upgrade + template + Agnes-owned hooks/commands + marketplace + session
-  push catch-up + pull).
+  push catch-up + pull), plus a synchronous `agnes statusline --session-start`
+  that tells Claude when the previous update run failed, so it tells the user.
 - **SessionEnd** → detached `agnes push`.
-- **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator).
+- **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator, or
+  the last update's problems and news).
 - **Slash commands** → `/update-agnes-plugins`, `/agnes-private`.
 - **Permission allow-rules** → `Bash(agnes:*)` + `Bash(agnes *)` appended to
   `permissions.allow` so Claude Code's auto-mode classifier never pauses on
@@ -322,6 +374,14 @@ you don't ship the Agnes entries:
             "command": "bash -c \"( nohup agnes update --quiet </dev/null >/dev/null 2>&1 & ) ; true\""
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"agnes statusline --session-start 2>/dev/null ; true\""
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -345,9 +405,11 @@ you don't ship the Agnes entries:
 These hook/statusLine entries mirror what Agnes installs automatically, so you
 normally leave them OUT of your repo — Agnes re-asserts them on every
 `agnes update`. They are shown only so you can see what the converged
-workspace ends up with. The single SessionStart `agnes update` runs the whole
-convergence (self-upgrade, template, marketplace, session push catch-up, pull)
-in the background; the SessionEnd `agnes push` is detached so headless-mode
+workspace ends up with. The first SessionStart entry, `agnes update`, runs the
+whole convergence (self-upgrade, template, marketplace, session push catch-up,
+pull) in the background. The second runs synchronously, because its output is
+the point: when the previous update run reported a problem it hands it to
+Claude as `additionalContext`, and it prints nothing otherwise. The SessionEnd `agnes push` is detached so headless-mode
 SIGTERM can't truncate it.
 
 ### Slash commands
@@ -458,8 +520,9 @@ For private repos:
    never prefilled — leaving it blank keeps the existing PAT).
 4. Click **Save**, then **Sync now** to verify auth works.
 
-The old PAT is overwritten in `.env_overlay`. The DB never held the
-secret; only the env-var name.
+The old PAT is overwritten in whichever backend the vault key selects
+(`system_secrets` when keyed, `.env_overlay` when not). The DB never held
+the secret itself; only the env-var name.
 
 ## `--force` semantics
 
@@ -544,8 +607,8 @@ not flag these as regressions.
 
 For implementation details, see:
 - `app/api/initial_workspace.py` — admin + analyst endpoints (`_do_sync` shared by the manual `/sync` route and the nightly `/sync-if-configured` wrapper)
-- `app/web/router.py` — `/admin/initial-workspace` page route
-- `app/web/templates/admin_initial_workspace.html` — the admin page (register / sync / delete + prompt-bindings provenance)
+- `app/web/router.py` — `/admin/prompts` page route (`/admin/initial-workspace` is a 308 redirect to `/admin/prompts?tab=repo`)
+- `app/web/templates/_admin_prompts_repo_pane.html` (included by `admin_prompts.html`) — the admin pane (register / sync / delete + prompt-bindings provenance)
 - `services/scheduler/__main__.py` — `_iw_sync_schedule()` + the `initial-workspace` nightly job tuple
 - `src/scheduler.py` — `is_valid_schedule()` cadence validator + grammar
 - `src/initial_workspace.py` — clone/validate/zip

@@ -428,6 +428,35 @@ class TestPullTool:
         # And the broken key is gone — locks against silent re-introduction.
         assert "elapsed_s" not in result
 
+    def test_pull_surfaces_access_policy_auto_snapshot_fields(self, tmp_path):
+        """Devin review, PR #2618, round 2 finding 2: an MCP client has no
+        other way to learn that a policied table was auto-fetched (or
+        declined for exceeding the cost cap) than through this response --
+        the same reasoning that already got `snapshot_views_blocked` a key
+        here (#1129 review)."""
+        srv = _import_server()
+        from cli.lib.pull import PullResult
+
+        mock_result = PullResult(
+            tables_updated=1,
+            parquets_total=3,
+            access_policy_auto_snapshots=["orders"],
+            access_policy_auto_snapshot_skipped=[{"table": "huge_orders", "reason": "cost_cap_exceeded"}],
+        )
+
+        with (
+            patch("cli.mcp.server.get_server_url", return_value="http://localhost:8000"),
+            patch("cli.mcp.server.get_token", return_value="tok_test"),
+            patch("cli.lib.pull.run_pull", return_value=mock_result),
+            patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}),
+        ):
+            result = srv.pull()
+
+        assert result["access_policy_auto_snapshots"] == ["orders"]
+        assert result["access_policy_auto_snapshot_skipped"] == [
+            {"table": "huge_orders", "reason": "cost_cap_exceeded"}
+        ]
+
     def test_pull_raises_without_token(self):
         srv = _import_server()
         with (

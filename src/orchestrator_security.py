@@ -170,6 +170,36 @@ _ANONYMIZATION_LLM_KEY_ENV_PREFIX = "AGNES_ANONYMIZATION_LLM_"
 # check — it refuses every custom `base_url`.
 _ANONYMIZATION_LLM_HOST_ALLOWLIST_ENV = "AGNES_ANONYMIZATION_LLM_HOST_ALLOWLIST"
 
+# ── ai.base_url: the server-side LLM endpoint ────────────────────────────
+#
+# A SIXTH consumer class. `ai.api_key` — in the shipped configuration a
+# `${ANTHROPIC_API_KEY}` / `${LLM_API_KEY}` reference resolved from the
+# operator's environment — is sent as the bearer token of whatever host
+# `ai.base_url` names when `ai.provider` is `openai_compat`
+# (`connectors/llm/factory.py`). Both leaves live in the `ai` section, which
+# `POST /api/admin/server-config` accepts (`_STATIC_EDITABLE_SECTIONS`), so
+# an admin who can reach the config editor can point the endpoint at a host
+# they control and collect a credential the settings form, the audit diff and
+# the config export all show only as `${ANTHROPIC_API_KEY}` (#2515).
+#
+# `ai.base_url` is deliberately absent from `app/api/admin.py`'s
+# `_URL_BEARING_FIELDS`: a LiteLLM or vLLM proxy legitimately runs on a
+# private network, so the private/reserved-range SSRF check would refuse the
+# real deployments and would not stop a public attacker host anyway. WHERE the
+# credential may go is a different question from whether the address is
+# private, and this allowlist is the one that answers it.
+#
+# DEFAULT-CLOSED, like `_ANONYMIZATION_LLM_HOST_ALLOWLIST_ENV` and unlike
+# `is_attach_host_allowed`. The installed base is what decides that: the
+# shipped `ai.provider` default is `anthropic`, where `base_url` is ignored
+# outright, so an unset allowlist refuses nothing that any default-configured
+# instance does — only an instance somebody deliberately pointed at a
+# self-hosted or proxied endpoint has to name that endpoint here, once. A
+# default-open list with a startup warning would instead protect nobody who
+# never reads this file, which is the state `AGNES_REMOTE_ATTACH_HOST_
+# ALLOWLIST` is in and the reason it is not the model followed here.
+_LLM_BASE_URL_HOST_ALLOWLIST_ENV = "AGNES_LLM_BASE_URL_HOST_ALLOWLIST"
+
 # Names must additionally match this regex (defense against weird input).
 _ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
@@ -184,8 +214,24 @@ _ATTACH_HOST_ALLOWLIST_ENV = "AGNES_REMOTE_ATTACH_HOST_ALLOWLIST"
 
 def _parse_csv_env(name: str) -> set[str]:
     """Parse a comma-separated env var into a stripped set of non-empty tokens."""
+    return set(_parse_csv_env_ordered(name))
+
+
+def _parse_csv_env_ordered(name: str) -> list[str]:
+    """As :func:`_parse_csv_env`, but keeping the order the operator wrote and
+    every repeat.
+
+    Membership allowlists do not care — a set is the right shape for "is this
+    name/host on the list". A MAPPING built from the same syntax does:
+    collapsing to a set first throws away the fact that a key was given twice,
+    and then the last write wins in whatever order the set happens to iterate,
+    which Python randomizes per process. Two service roles booted from one
+    identical configuration could pin different endpoints (Devin Review on PR
+    #2636). :func:`get_config_endpoint_locks` parses from here so it can see
+    the duplicate and refuse it.
+    """
     raw = os.environ.get(name, "")
-    return {t.strip() for t in raw.split(",") if t.strip()}
+    return [t.strip() for t in raw.split(",") if t.strip()]
 
 
 def get_allowed_extensions() -> dict[str, set[str]]:
@@ -340,36 +386,81 @@ def is_anonymization_llm_host_allowed(url: str) -> bool:
     Fail-closed on an unparseable host for the same reason as the sibling: a
     host we cannot extract is a host we cannot prove was approved.
     """
+    return _host_in_allowlist(url, _ANONYMIZATION_LLM_HOST_ALLOWLIST_ENV)
+
+
+def _host_in_allowlist(url: str, allowlist_env: str) -> bool:
+    """Shared DEFAULT-CLOSED host match for the credential-egress allowlists
+    whose env var is read fresh per call (``allowlist_env``).
+
+    An unset or empty allowlist allows NOTHING — that is what default-closed
+    means here, and the two callers
+    (:func:`is_anonymization_llm_host_allowed`,
+    :func:`is_llm_base_url_host_allowed`) both depend on it. The
+    backward-compatible default-OPEN siblings
+    (:func:`is_attach_host_allowed`, :func:`is_semantic_git_host_allowed`)
+    deliberately do not route through here: they answer True on an empty
+    allowlist, and folding the two postures into one function is exactly how
+    a later edit flips one of them by accident.
+
+    Three ways to match, and deliberately no fourth:
+
+      1. exactly, ``h:8443`` vs an entry of ``h:8443``;
+      2. a ported url against a BARE entry, ``h:8443`` vs ``h`` — the operator
+         pinned a host and does not care which port;
+      3. a url with NO explicit port against an entry carrying that scheme's
+         DEFAULT port, ``https://h`` vs ``h:443``. :func:`_url_host` omits a
+         default port (urlparse reports ``.port`` as None for ``https://h``),
+         so without this an allowlist of ``h:443`` refuses the very endpoint
+         it was written to permit.
+
+    What is NOT done is stripping the port from the ENTRY side: an operator
+    who wrote ``h:8443`` pinned that port, and letting ``h:9999`` in through
+    the bare host would silently discard the pin.
+
+    Fail-closed on an unparseable host: a host we cannot extract is a host we
+    cannot prove was approved.
+    """
     if not isinstance(url, str) or not url.strip():
         return False
-    allow = {h.lower() for h in _parse_csv_env(_ANONYMIZATION_LLM_HOST_ALLOWLIST_ENV)}
+    allow = {_split_host_port(h) for h in _parse_csv_env(allowlist_env)}
+    allow.discard(("", ""))
     if not allow:
         return False
-    host = _url_host(url)
+    raw_host = _url_host(url)
+    if not raw_host:
+        return False
+    host, port = _split_host_port(raw_host)
     if not host:
         return False
-    # Three ways to match, and deliberately no fourth:
-    #
-    #   1. exactly, `h:8443` vs an entry of `h:8443`;
-    #   2. a ported url against a BARE entry, `h:8443` vs `h` — the operator
-    #      pinned a host and does not care which port;
-    #   3. a url with NO explicit port against an entry carrying that
-    #      scheme's DEFAULT port, `https://h` vs `h:443`. `_url_host` omits a
-    #      default port (urlparse reports `.port` as None for `https://h`),
-    #      so without this an allowlist of `h:443` refuses the very endpoint
-    #      it was written to permit.
-    #
-    # What is NOT done is stripping the port from the ENTRY side: an operator
-    # who wrote `h:8443` pinned that port, and letting `h:9999` in through the
-    # bare host would silently discard the pin.
-    bare = host.split(":", 1)[0]
-    if host in allow or bare in allow:
+    if (host, port) in allow or (host, "") in allow:
         return True
-    if ":" in host:
+    if port:
         return False
     scheme = url.split("://", 1)[0].lower() if "://" in url else ""
-    default_port = {"https": 443, "http": 80}.get(scheme)
-    return default_port is not None and f"{bare}:{default_port}" in allow
+    default_port = {"https": "443", "http": "80"}.get(scheme)
+    return default_port is not None and (host, default_port) in allow
+
+
+def is_llm_base_url_host_allowed(url: str) -> bool:
+    """Return True if the resolved ``ai.api_key`` may be sent to ``url`` as the
+    bearer token of an ``ai.provider: openai_compat`` endpoint (#2515).
+
+    DEFAULT-CLOSED — an unset or empty
+    :data:`_LLM_BASE_URL_HOST_ALLOWLIST_ENV` refuses every ``ai.base_url``.
+    See that constant's docstring for why the installed base makes that the
+    cheap default here and not for :func:`is_attach_host_allowed`.
+
+    Checked at BOTH ends, on purpose: ``POST /api/admin/server-config``
+    refuses a patch naming a host outside the list, so an admin sees the
+    refusal while they are looking at the form, and
+    ``connectors/llm/factory.py`` refuses to build the client, so an
+    ``ai.base_url`` that arrived some other way (a hand-edited overlay, a
+    restored backup, a static ``config/instance.yaml`` an operator wrote
+    before setting the allowlist) never ships the key either. The write-side
+    check alone would be a UI-level gate on a credential-egress boundary.
+    """
+    return _host_in_allowlist(url, _LLM_BASE_URL_HOST_ALLOWLIST_ENV)
 
 
 def log_effective_policy() -> None:
@@ -403,6 +494,19 @@ def log_effective_policy() -> None:
         sorted(f"{'.'.join(path)}={name}" for path, names in overlay_refs.items() for name in names),
         has_overlay_override,
     )
+    # The two #2515 controls, logged beside the rest for the same reason: an
+    # operator who set neither should be able to see that from the boot log
+    # rather than from a refused save. Paths and hosts only — a pinned
+    # endpoint is not a secret, and the LLM allowlist holds host names.
+    llm_hosts = sorted(_parse_csv_env(_LLM_BASE_URL_HOST_ALLOWLIST_ENV))
+    locks = get_config_endpoint_locks()
+    logger.info(
+        "credential-endpoint policy: llm_base_url_hosts=%s (DEFAULT-CLOSED — unset "
+        "refuses every ai.base_url, which only affects ai.provider='openai_compat'), "
+        "pinned_endpoints=%s (unset leaves the field editable, as before).",
+        llm_hosts,
+        sorted(".".join(path) for path in locks),
+    )
 
 
 def attach_host_allowlist_configured() -> bool:
@@ -411,7 +515,15 @@ def attach_host_allowlist_configured() -> bool:
 
 
 def _url_host(url: str) -> str:
-    """Return the lowercase host[:port] of ``url``, or "" if unparseable."""
+    """Return the lowercase ``host[:port]`` of ``url``, or "" if unparseable.
+
+    An IPv6 literal comes back BRACKETED (``[2001:db8::1]:8443``), which is
+    the only form that survives a round-trip through
+    :func:`_split_host_port`. ``urlparse().hostname`` strips the brackets, so
+    an unbracketed return made ``2001:db8::1:8443`` — a string whose first
+    colon belongs to the address, not to a port, which every host/port split
+    in this module then got wrong (Devin Review on PR #2636).
+    """
     from urllib.parse import urlparse
 
     try:
@@ -419,6 +531,8 @@ def _url_host(url: str) -> str:
         if not parsed.hostname:
             return ""
         host = parsed.hostname.lower()
+        if ":" in host:  # IPv6 literal — urlparse hands it back unbracketed
+            host = f"[{host}]"
         # `.port` is a PROPERTY that parses lazily and raises ValueError on a
         # non-numeric or out-of-range port ("h:notaport", "h:99999") — so it
         # belongs inside this boundary, not after it. Outside, a malformed URL
@@ -428,6 +542,47 @@ def _url_host(url: str) -> str:
         return f"{host}:{parsed.port}" if parsed.port else host
     except Exception:  # noqa: BLE001 — unparseable is "no host", never a crash
         return ""
+
+
+def _split_host_port(value: str) -> tuple[str, str]:
+    """Split a ``host[:port]`` token into ``(host, port)``; ``port`` is "" when
+    the token carries none.
+
+    The one place this module decides where a host ends and a port begins, so
+    an allowlist ENTRY an operator typed and the host extracted from a URL are
+    read by the same rule. A naive ``split(":", 1)`` was wrong for every IPv6
+    endpoint — it cut ``[2001:db8::1]:8443`` at the address's own first colon
+    (Devin Review on PR #2636).
+
+    Three shapes, in the order they are recognized:
+
+      1. bracketed, ``[2001:db8::1]`` or ``[2001:db8::1]:8443`` — the
+         unambiguous IPv6 form and what :func:`_url_host` emits;
+      2. exactly one colon, ``h:8443`` — a host and its port;
+      3. anything else, including a BARE IPv6 literal with several colons —
+         all host, no port. An operator who writes ``2001:db8::1`` in an
+         allowlist means the address, not ``2001`` on port ``db8::1``.
+
+    The host is returned bracket-free and lowercased so the two sides compare
+    as written: an entry of ``[2001:db8::1]`` and one of ``2001:db8::1`` are
+    the same host, and both match a url on that address.
+    """
+    token = (value or "").strip().lower()
+    if not token:
+        return "", ""
+    if token.startswith("["):
+        closing = token.find("]")
+        if closing == -1:  # unterminated bracket — not a host we can vouch for
+            return "", ""
+        host = token[1:closing]
+        rest = token[closing + 1 :]
+        if rest.startswith(":"):
+            return host, rest[1:]
+        return host, ""
+    if token.count(":") == 1:
+        host, _, port = token.partition(":")
+        return host, port
+    return token, ""
 
 
 def is_attach_host_allowed(url: str) -> bool:
@@ -452,15 +607,22 @@ def is_attach_host_allowed(url: str) -> bool:
     correct trade-off for a security control (and the caller logs the refused
     url so the operator can act).
     """
-    allow = {h.lower() for h in _parse_csv_env(_ATTACH_HOST_ALLOWLIST_ENV)}
+    allow = {_split_host_port(h) for h in _parse_csv_env(_ATTACH_HOST_ALLOWLIST_ENV)}
+    allow.discard(("", ""))
     if not allow:
         return True
-    host = _url_host(url)
+    raw_host = _url_host(url)
+    if not raw_host:
+        return False
+    # Accept a bare-host allowlist entry matching a host[:port] url and vice
+    # versa. Split through `_split_host_port` rather than at the first colon,
+    # so a bracketed IPv6 endpoint an operator allowlisted actually matches
+    # (Devin Review on PR #2636 found this on the sibling below; it was the
+    # same one-line bug in all three matchers).
+    host, port = _split_host_port(raw_host)
     if not host:
         return False
-    # Accept a bare-host allowlist entry matching a host[:port] url and vice versa.
-    bare = host.split(":", 1)[0]
-    return host in allow or bare in allow
+    return (host, port) in allow or (host, "") in allow
 
 
 # ── Semantic-layer git sources ───────────────────────────────────────────
@@ -530,14 +692,17 @@ def is_semantic_git_host_allowed(url: str) -> bool:
     set, for the same reason: we cannot prove the credential is going
     somewhere approved.
     """
-    allow = {h.lower() for h in _parse_csv_env(_SEMANTIC_GIT_HOST_ALLOWLIST_ENV)}
+    allow = {_split_host_port(h) for h in _parse_csv_env(_SEMANTIC_GIT_HOST_ALLOWLIST_ENV)}
+    allow.discard(("", ""))
     if not allow:
         return True
-    host = _url_host(url)
+    raw_host = _url_host(url)
+    if not raw_host:
+        return False
+    host, port = _split_host_port(raw_host)
     if not host:
         return False
-    bare = host.split(":", 1)[0]
-    return host in allow or bare in allow
+    return (host, port) in allow or (host, "") in allow
 
 
 def get_allowed_semantic_git_token_envs() -> set[str]:
@@ -708,6 +873,264 @@ def is_config_overlay_env_ref_allowed(path: tuple[str, ...], name: str) -> bool:
     if not isinstance(name, str) or not _ENV_NAME_RE.match(name):
         return False
     return name in get_allowed_config_overlay_env_refs().get(tuple(path), set())
+
+
+# ── Deployment-pinned credential endpoints ───────────────────────────────
+#
+# The other half of #2515. Three of the admin-editable URLs that receive a
+# server-held credential are not a knob an admin should be turning at all —
+# they are a fact about the deployment:
+#
+#   * `auth.keboola.stack_url` / `auth.keboola.oauth_host` — where the
+#     `auth.keboola.client_secret` goes in the OAuth token exchange;
+#   * `data_source.keboola.stack_url` — where the Storage token goes;
+#   * `data_source.databricks.host` — where the workspace PAT goes.
+#
+# For these a host allowlist would be the wrong shape: the field has exactly
+# one correct value per instance, the deployment already knows it, and an
+# allowlist would still leave the field editable within the list. Pinning the
+# value from the environment is both stricter and cheaper, and it reuses the
+# env-lock mechanism the server-config editor already has for
+# `extraction.*` (`_EXTRACTION_ENV_LOCKS` in `app/api/admin.py`), including
+# its "Set by the deployment (Terraform)" read-only rendering.
+#
+# OPT-IN, and deliberately through a NEW env var rather than by reading the
+# `KEBOOLA_STACK_URL` / `DATABRICKS_HOST` names that already exist in some
+# deployments: locking on an existing, already-set variable would flip every
+# such instance's field to read-only on upgrade, as a side effect of a
+# variable that was never a lock. An operator opts in per field, by naming it
+# here, and until they do the behaviour is exactly what it is today.
+#
+# Format: a comma-separated list of `<dotted.key.path>=<value>`, e.g.
+#   AGNES_CONFIG_ENDPOINT_LOCKS="data_source.keboola.stack_url=https://connection.keboola.com"
+# The value is the one in force: it is merged over the instance.yaml leaf
+# (`app.instance_config.load_instance_config`) so every reader sees the
+# pinned endpoint, and the editor refuses (409) a patch that touches the
+# leaf. Pinning ONLY the write side would leave the config value in force
+# while the panel claimed the deployment owned it.
+_CONFIG_ENDPOINT_LOCKS_ENV = "AGNES_CONFIG_ENDPOINT_LOCKS"
+
+#: Which config leaves may be pinned this way — a closed set, not any path an
+#: operator types. The criterion for membership is the one this whole module
+#: is organized around: the leaf names a host that a server-held credential is
+#: SENT to. A leaf that merely carries a URL (`marketplace.curators_url`, a
+#: public-facing `server.public_url`) is not on it, and adding one that does
+#: carry a credential is a deliberate edit here, pinned by
+#: `tests/test_credential_endpoint_egress.py`.
+_LOCKABLE_ENDPOINT_PATHS: frozenset[tuple[str, ...]] = frozenset(
+    {
+        ("auth", "keboola", "stack_url"),
+        ("auth", "keboola", "oauth_host"),
+        ("data_source", "keboola", "stack_url"),
+        ("data_source", "databricks", "host"),
+        ("support", "intake_url"),
+    }
+)
+
+
+#: The same credential endpoint, addressed the other way. A pin names an
+#: `instance.yaml` leaf, but since the connection registry the runtime reads
+#: several of those endpoints from an admin-editable `source_connections` ROW
+#: instead — `resolve_databricks_settings` is row-FIRST and touches
+#: `instance.yaml` only when no row exists
+#: (`connectors/databricks/semantic_layer.py`). A pin that governed only the
+#: config leaf would therefore protect a field nothing reads on any instance
+#: that has registered a connection, and the credential could still be
+#: redirected by editing the row (Devin Review on PR #2636).
+#:
+#: So each lockable path that has a row equivalent declares it here, and both
+#: ends honour it: `src/connection_specs.py` refuses to STORE a row whose
+#: endpoint contradicts the pin, and `src/connection_resolver.py` overrides
+#: the endpoint it RESOLVES, so a row written before the operator pinned the
+#: field cannot keep sending the credential somewhere else.
+#:
+#: `auth.keboola.*` has no row equivalent — those leaves are auth config, not
+#: a data-source connection — so it is deliberately absent rather than
+#: missing.
+_CONNECTION_ENDPOINT_FIELDS: dict[str, tuple[tuple[str, ...], str]] = {
+    "keboola": (("data_source", "keboola", "stack_url"), "stack_url"),
+    "databricks": (("data_source", "databricks", "host"), "host"),
+}
+
+
+def normalize_endpoint(url: str) -> str:
+    """Canonical form of a credential-endpoint URL, for comparing a pin
+    against a stored or supplied value (#2515).
+
+    Both sides of every pin comparison go through here, because the two are
+    not always the same text for the same destination: the Databricks client
+    runs its host through ``validate_workspace_host``, which LOWERCASES the
+    hostname, so a pin written ``https://DBC-X.cloud.databricks.com`` and a
+    row storing that exact text passed the write check and were then refused
+    by the constructor (Devin Review on PR #2647).
+
+    Normalizes what genuinely does not distinguish an HTTPS destination —
+    surrounding whitespace, scheme and host case (both case-insensitive per
+    RFC 3986), an explicit default port, and trailing slashes. It does NOT
+    touch the path, query or fragment: those are case-sensitive, and a pinned
+    endpoint is a bare host anyway.
+
+    Never raises: an unparseable value falls back to the stripped, trailing-
+    slash-free original, so two equal strings still compare equal and the
+    caller's fail-closed behaviour is unchanged.
+    """
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parts = urlsplit(raw if "://" in raw else f"//{raw}")
+        host = (parts.hostname or "").lower()
+        if not host:
+            return raw.rstrip("/")
+        if ":" in host:  # IPv6 literal — urlsplit hands it back unbracketed
+            host = f"[{host}]"
+        scheme = parts.scheme.lower()
+        port = parts.port
+        if port is not None and port == {"https": 443, "http": 80}.get(scheme):
+            port = None
+        netloc = host if port is None else f"{host}:{port}"
+        return urlunsplit((scheme, netloc, parts.path, parts.query, parts.fragment)).rstrip("/")
+    except Exception:  # noqa: BLE001 — an unparseable endpoint is compared as written
+        return raw.rstrip("/")
+
+
+def pinned_connection_endpoint(source_type: str) -> tuple[str, str] | None:
+    """``(config field, pinned value)`` for ``source_type``'s connection rows,
+    or ``None`` when that type's endpoint is not pinned (#2515).
+
+    See :data:`_CONNECTION_ENDPOINT_FIELDS` for why a config-leaf pin has to
+    reach the connection registry at all.
+    """
+    mapping = _CONNECTION_ENDPOINT_FIELDS.get(source_type)
+    if mapping is None:
+        return None
+    path, field = mapping
+    value = get_config_endpoint_locks().get(path)
+    if not value:
+        return None
+    return field, value
+
+
+def get_config_endpoint_locks() -> dict[tuple[str, ...], str]:
+    """Return ``{key path: pinned value}`` from
+    :data:`_CONFIG_ENDPOINT_LOCKS_ENV`.
+
+    A malformed entry, or one naming a path outside
+    :data:`_LOCKABLE_ENDPOINT_PATHS`, is dropped with a warning that names the
+    path (a path is not a secret) — an operator who typos
+    `data_source.keboola.stack_ur` must not get a silently unpinned field.
+    Never raises: a broken value degrades to "nothing is pinned", which is the
+    current behaviour rather than an outage.
+    """
+    locks: dict[tuple[str, ...], str] = {}
+    malformed: list[str] = []
+    conflicting: set[tuple[str, ...]] = set()
+    for entry in _parse_csv_env_ordered(_CONFIG_ENDPOINT_LOCKS_ENV):
+        dotted, sep, value = entry.partition("=")
+        path = tuple(part.strip() for part in dotted.strip().split(".") if part.strip())
+        value = value.strip()
+        if not sep or not value or path not in _LOCKABLE_ENDPOINT_PATHS:
+            malformed.append(dotted.strip() or entry)
+            continue
+        if path in locks and locks[path] != value:
+            # Two different values for one endpoint is an operator error with
+            # no safe reading. Picking either would make a credential's
+            # destination depend on parse order, so the pin is withdrawn for
+            # that path entirely: the field stays editable (the behaviour with
+            # no lock at all), and the warning below says which path to fix.
+            # A repeat of the SAME value is harmless and stays accepted.
+            conflicting.add(path)
+            continue
+        locks[path] = value
+    for path in conflicting:
+        locks.pop(path, None)
+    if malformed:
+        logger.warning(
+            "%s: ignoring entry/entries %s — each must be "
+            "'<dotted.key.path>=<value>' naming one of the lockable credential "
+            "endpoints %s; the field(s) stay editable",
+            _CONFIG_ENDPOINT_LOCKS_ENV,
+            sorted(malformed),
+            sorted(".".join(p) for p in _LOCKABLE_ENDPOINT_PATHS),
+        )
+    if conflicting:
+        logger.warning(
+            "%s: %s given more than once with different values — the pin is "
+            "withdrawn for those path(s) and the field(s) stay editable. Give "
+            "each endpoint exactly one value.",
+            _CONFIG_ENDPOINT_LOCKS_ENV,
+            sorted(".".join(p) for p in conflicting),
+        )
+    return locks
+
+
+def endpoint_pin_refusal(source_type: str, url: str) -> str:
+    """Why this deployment may not send ``source_type``'s credential to
+    ``url``, or "" (#2515).
+
+    Enforced at the CLIENT CONSTRUCTOR of each pinnable connector — the one
+    place an endpoint and a credential are finally paired to make a request.
+    Three earlier placements were each wrong, and the progression is the
+    argument for this one:
+
+    * at ``src/connection_resolver`` only — ~30 call sites read a connection
+      row straight from the repository and never pass through it;
+    * rewriting the host in each repository's row decoder — that reached
+      every reader, but the registry deliberately holds SEVERAL rows per
+      type, so it retargeted a legitimate second stack's row at the pinned
+      host and would have sent ITS token there;
+    * refusing at a handful of credential-resolution sites — still a list of
+      call sites, and the list was still incomplete: connection tests,
+      discovery, preflights, chat tools and semantic sync each reach a stack
+      by their own route (Devin Review on PR #2647, three rounds).
+
+    A constructor cannot be bypassed by a caller, which is the property none
+    of the three had. ``KeboolaClient``, ``KeboolaStorageClient`` and
+    ``DatabricksStatementClient`` are the three; every one of the ~25
+    construction sites, and any added later, is covered by construction.
+
+    Host-level rather than row-level, deliberately: the question a credential
+    destination poses is "may this deployment talk to this host", which needs
+    no row and is the same question whether the URL came from a
+    ``source_connections`` row, from ``instance.yaml``, or from an argument.
+
+    The complementary half is ``src/connection_specs.py``, which refuses to
+    STORE an off-pin row at all. This covers the row written BEFORE the
+    operator pinned the field, and every non-row path besides.
+    """
+    try:
+        pin = pinned_connection_endpoint(source_type)
+        if pin is None:
+            return ""
+        _field, pinned = pin
+        given = normalize_endpoint(url)
+        if not given or given == normalize_endpoint(pinned):
+            return ""
+        return (
+            f"refusing to send a {source_type} credential to {given!r}: this deployment pins "
+            f"{'.'.join(_CONNECTION_ENDPOINT_FIELDS[source_type][0])} to {pinned!r} "
+            f"({_CONFIG_ENDPOINT_LOCKS_ENV}). Update the connection or the config, or drop the "
+            "lock on the deployment side."
+        )
+    except Exception:
+        # Fail CLOSED: a policy we cannot evaluate is not a policy we can
+        # claim this endpoint satisfies.
+        logger.exception("could not evaluate the endpoint pin for %s", source_type)
+        return "could not evaluate the deployment's endpoint pin; refusing to send the credential"
+
+
+def assert_endpoint_pin_allows(source_type: str, url: str) -> None:
+    """Raise :class:`ValueError` when :func:`endpoint_pin_refusal` refuses.
+
+    The form the client constructors use — they already raise ``ValueError``
+    for a missing url/token, so a refused endpoint fails the same way rather
+    than returning a half-built client.
+    """
+    refusal = endpoint_pin_refusal(source_type, url)
+    if refusal:
+        raise ValueError(refusal)
 
 
 def escape_sql_string_literal(value: str) -> str:

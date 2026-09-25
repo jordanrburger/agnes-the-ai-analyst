@@ -415,14 +415,24 @@ def test_an_empty_string_key_is_cleared_rather_than_refused(state_backend, seede
     "nothing to clear" the report would be stuck with the one route that can
     free it refusing to — this feature's own trap, reappearing at the edge.
 
-    The receiver normalises a blank `issue_key` to NULL already
-    (`app/api/support.py::_text`), but `mark_external_filed` does not, so the
-    state is one unguarded caller away rather than impossible.
+    **No writer in the app can produce this state any more** — the receiver
+    normalises a blank `issue_key` to NULL (`app/api/support.py::_text`) and
+    `mark_external_filed` now refuses one outright. That is why the row is
+    staged with direct SQL rather than through the repository: the recovery
+    has to hold for a state that arrives some other way — a restored backup,
+    a migration, a future writer, somebody's psql session — and a test that
+    could only reach it through a writer would quietly retire the moment that
+    writer was guarded. Defence in depth, not a dead test.
     """
     _pg_only(state_backend)
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
     c, admin = seeded_app_both["client"], seeded_app_both["admin_token"]
     row = _file(c, seeded_app_both["analyst_token"])
-    _mirror(row["id"], key="")
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET external_key = '' WHERE id = :id"), {"id": row["id"]})
 
     # The premise: an empty key really does lock the local Resolve.
     assert c.post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_auth(admin)).status_code == 409
@@ -512,3 +522,158 @@ def test_the_refusal_carries_the_status_from_inside_the_transaction(state_backen
     with pytest.raises(IssueNotExternallyManaged) as resolved_refusal:
         repo.clear_external_link(row["id"])
     assert resolved_refusal.value.status == "resolved"
+
+
+def test_a_permanently_failed_report_can_be_released_too(state_backend, seeded_app_both):
+    """`external_error` is documented as clearable so one misclassified
+    failure cannot strand a report for ever — but such a report never got an
+    `external_key`, so keying the unlink on the key alone would refuse
+    exactly the rows that most need releasing.
+
+    The scenario is ordinary: a mistyped intake URL stamps a backlog, the
+    operator fixes the URL, and every stamped report needs a way back into
+    the queue that is not raw SQL.
+    """
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    issue_reports_repo().mark_external_error(row["id"], error="400 invalid_payload")
+
+    released = _unlink(c, row["id"], seeded_app_both["admin_token"])
+
+    assert released.status_code == 200, released.text
+    assert _row(row["id"])["external_error"] is None
+    assert released.json()["cleared_external_key"] is None, "there was never a key, only an error"
+
+
+def test_a_report_with_neither_a_key_nor_an_error_is_still_409(state_backend, seeded_app_both):
+    """Widening the unlink must not turn it into a no-op success on a report
+    nothing is holding."""
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+
+    r = _unlink(c, row["id"], seeded_app_both["admin_token"])
+
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "not_externally_managed"
+
+
+def test_unlinking_releases_the_reports_stranded_comments_too(state_backend, seeded_app_both):
+    """A comment stamped permanently had no route back before this.
+
+    `mark_comment_external_error` is documented as clearable for the same
+    reason the report-level stamp is — one misclassified failure must not
+    strand a reply for ever — but the unlink cleared report columns only and
+    nothing else wrote that column at all. The promise was real and the route
+    was missing, so recovery meant SQL.
+
+    The operator is here because the LINK was wrong, and the failures recorded
+    against this thread were recorded through that same wrong link, so
+    releasing the report without its conversation releases half the damage.
+    """
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    repo = issue_reports_repo()
+    row = _file(c, token)
+    repo.mark_external_filed(row["id"], external_key="SUP-7")
+    stranded = c.post(f"/api/issues/{row['id']}/comments", json={"body": "hi"}, headers=_auth(token)).json()
+    repo.mark_comment_external_error(stranded["id"], error="404 no_such_issue")
+
+    released = _unlink(c, row["id"], seeded_app_both["admin_token"])
+
+    assert released.status_code == 200, released.text
+    assert released.json()["released_comments"] == 1
+    assert repo.list_comments(row["id"])[0]["external_error"] is None, "the thread is still stranded"
+
+
+def test_unlinking_keeps_the_echo_guard_on_comments_already_sent(state_backend, seeded_app_both):
+    """Releasing the failure stamp must not release the delivery marker.
+
+    `external_comment_id` is what stops the next inbound push re-importing a
+    comment this instance sent. Clearing it here would re-send comments the
+    tracker already holds and the reporter would read their own words twice —
+    which is exactly why `_EXTERNAL_COLUMNS` leaves it out on the report side.
+    """
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    repo = issue_reports_repo()
+    row = _file(c, token)
+    repo.mark_external_filed(row["id"], external_key="SUP-7")
+    delivered = c.post(f"/api/issues/{row['id']}/comments", json={"body": "sent"}, headers=_auth(token)).json()
+    repo.mark_comment_external(delivered["id"], external_comment_id="120388")
+
+    assert _unlink(c, row["id"], seeded_app_both["admin_token"]).status_code == 200
+
+    assert repo.list_comments(row["id"])[0]["external_comment_id"] == "120388", "the echo guard was dropped"
+
+
+def test_unlinking_an_open_report_returns_it_to_the_send_queue(state_backend, seeded_app_both):
+    """The interaction the sender creates, pinned as intended behaviour.
+
+    Clearing the key returns an open post-cutover report to the outbound
+    queue, so the next tick files it again. That is this endpoint's documented
+    "an unnecessary unlink undoes itself", arriving from the other direction —
+    the tracker keys idempotency on the Agnes issue id, which the unlink does
+    not change, so the send is answered as a replay carrying the ORIGINAL key
+    rather than raising a second ticket.
+
+    It is pinned rather than prevented because the merged contract for this
+    route is release-not-tombstone: "nothing tombstones the report against a
+    re-link". Suppressing the refile would make the endpoint mean something
+    else. The one case that genuinely differs — a tracker that no longer holds
+    the idempotency record — is answered by turning the mirror off, and is
+    documented on the route.
+    """
+    _pg_only(state_backend)
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import issue_reports_repo
+
+    c = seeded_app_both["client"]
+    r = issue_reports_repo()
+    row = _file(c, seeded_app_both["analyst_token"])
+    r.mark_external_filed(row["id"], external_key="SUP-7")
+    since = datetime.now(UTC) - timedelta(days=7)
+    assert row["id"] not in [x["id"] for x in r.list_pending_reports(cutover_at=since, limit=50)], (
+        "a filed report is out of the queue"
+    )
+
+    assert _unlink(c, row["id"], seeded_app_both["admin_token"]).status_code == 200
+
+    assert row["id"] in [x["id"] for x in r.list_pending_reports(cutover_at=since, limit=50)]
+
+
+def test_unlinking_a_resolved_report_does_not_refile_it(state_backend, seeded_app_both):
+    """The limit on the above, and the case that would actually be wrong.
+
+    `list_pending_reports` excludes a locally resolved report, so releasing one
+    hands its status back to Agnes without handing it straight to the tracker
+    again. Filing a closed report would raise a ticket for it, mail the
+    reporter, and let the next snapshot reopen it.
+    """
+    _pg_only(state_backend)
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import issue_reports_repo
+
+    c = seeded_app_both["client"]
+    r = issue_reports_repo()
+    row = _file(c, seeded_app_both["analyst_token"])
+    r.mark_external_error(row["id"], error="422 unprocessable")
+    resolved = c.post(
+        f"/api/admin/issues/{row['id']}/resolve",
+        json={"resolution_note": "handled by hand"},
+        headers=_auth(seeded_app_both["admin_token"]),
+    )
+    assert resolved.status_code == 200, resolved.text
+
+    assert _unlink(c, row["id"], seeded_app_both["admin_token"]).status_code == 200
+
+    since = datetime.now(UTC) - timedelta(days=7)
+    assert row["id"] not in [x["id"] for x in r.list_pending_reports(cutover_at=since, limit=50)]

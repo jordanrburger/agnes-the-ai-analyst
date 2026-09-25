@@ -8,15 +8,22 @@ level so it does not bury the deliverable.
 What they skipped was a HARDCODED tuple — ``WORKSPACE_LINK_ENTRIES``, the
 inventory of the template this repo ships. An operator's own
 ``initial_workspace`` may add top-level trees this repo has never heard of, and
-those fell straight through: observed on a live instance whose template ships
-a ``data/`` tree (two markdown files per data package) and a ``docs/`` tree,
-which filled the drawer with ~140 files the turn never wrote.
+in the ENGINE sandbox — which receives the whole workspace tarball — those fell
+straight through: observed on a live instance whose template ships a ``data/``
+tree (two markdown files per data package) and a ``docs/`` tree, which filled
+the drawer with ~140 files the turn never wrote.
 
-The skip set is now derived from the workspace itself, so a template can add
-anything and stay out of the listing — with one refinement that matters as much
-as the rule: a directory the template only RESERVED (``deliverables/`` holding
-a lone ``.gitkeep``) is not template. It exists so the turn can write there,
-and skipping it would hide the deliverable this listing is for.
+The engine listing's skip set is now derived from the workspace itself, so a
+template can add anything and stay out of the listing — with one refinement
+that matters as much as the rule: a directory the template only RESERVED
+(``deliverables/`` holding a lone ``.gitkeep``) is not template. It exists so
+the turn can write there, and skipping it would hide the deliverable this
+listing is for.
+
+The HOST walk keeps the shipped set on purpose. ``prepare_session_dir`` links
+exactly ``WORKSPACE_LINK_ENTRIES`` into a host session dir, so an operator's
+``docs/`` never appears there — and when a ``docs/`` does, the turn made it.
+Applying the derived set there would hide a real ``docs/report.md``.
 """
 
 from __future__ import annotations
@@ -102,7 +109,11 @@ def test_an_unreadable_workspace_does_not_raise(tmp_path, monkeypatch):
 # ── The walkers actually use it ──────────────────────────────────────────
 
 
-def test_the_host_walk_skips_an_operator_tree_but_keeps_the_deliverable(tmp_path, monkeypatch):
+def test_the_host_walk_lists_a_turn_made_tree_that_shares_a_template_name(tmp_path, monkeypatch):
+    """A host session dir inherits only the shipped entries (linked by
+    ``prepare_session_dir``), never an operator's own tree — so a top-level
+    ``docs/`` in a host session can only be the turn's. The shipped entries
+    are still skipped; the turn's ``docs/report.md`` must survive."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from app.api.chat_session_files import _walk_session_files
     from app.chat.workdir import _safe_email_dir
@@ -110,34 +121,70 @@ def test_the_host_walk_skips_an_operator_tree_but_keeps_the_deliverable(tmp_path
     email, chat = "someone@example.com", "chat-1"
     root = tmp_path / "users" / _safe_email_dir(email)
     ws = root / "workspace"
-    # The template FILLED this one, which is what makes it template (an empty
-    # directory would be a reserved one — see the scaffolding tests below).
-    (ws / "data").mkdir(parents=True)
-    (ws / "data" / "_brief.md").write_text("reference")
+    # The operator's template ships a docs/ tree; the derived (engine) set
+    # therefore contains "docs".
+    (ws / "docs").mkdir(parents=True)
+    (ws / "docs" / "conventions.md").write_text("reference")
+    (ws / "scaffolds").mkdir()
+    (ws / "scaffolds" / "index.html").write_text("scaffold")
     sdir = root / "sessions" / chat
-    # The session carries the operator's tree and one real deliverable.
-    (sdir / "data").mkdir(parents=True)
-    (sdir / "data" / "_brief.md").write_text("template noise")
-    (sdir / "outputs").mkdir(parents=True)
-    (sdir / "outputs" / "report.md").write_text("the thing the user asked for")
+    # What the session actually holds: a shipped entry linked in, and a docs/
+    # the turn wrote (nothing linked it — the template's docs/ is not here).
+    sdir.mkdir(parents=True)
+    (sdir / "scaffolds").symlink_to(ws / "scaffolds")
+    (sdir / "docs").mkdir()
+    (sdir / "docs" / "report.md").write_text("the thing the user asked for")
+    (sdir / "outputs").mkdir()
+    (sdir / "outputs" / "chart.png").write_bytes(b"png")
 
     files, _ = _walk_session_files(email, chat)
     paths = [f["path"] for f in files]
-    assert "outputs/report.md" in paths, "the deliverable is gone"
-    assert not any(p.startswith("data/") for p in paths), f"template tree still listed: {paths}"
+    assert "docs/report.md" in paths, f"the turn's own docs/ was hidden as template: {paths}"
+    assert "outputs/chart.png" in paths
+    assert not any(p.startswith("scaffolds/") for p in paths), f"shipped template listed: {paths}"
 
 
-def test_the_engine_walk_uses_the_same_set(tmp_path, monkeypatch):
-    """The two walkers must not drift — a kai session and a host session show
-    the same thing, which is the reason this is one shared helper."""
+def test_the_engine_walk_derives_its_set_from_the_workspace(tmp_path, monkeypatch):
+    """The engine sandbox holds the WHOLE workspace, template trees included,
+    so its skip set is the derived one — the operator's trees too."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import app.chat.kai_engine_files as kef
-    from app.chat.workdir import _safe_email_dir
+    from app.chat.workdir import WORKSPACE_LINK_ENTRIES, _safe_email_dir
 
     ws = tmp_path / "users" / _safe_email_dir("e@example.com") / "workspace"
     (ws / "data").mkdir(parents=True)
     (ws / "data" / "ref.md").write_text("reference")
-    assert "data" in kef._template_entries_for("e@example.com")
+    got = kef._template_entries_for("e@example.com")
+    assert "data" in got
+    assert set(WORKSPACE_LINK_ENTRIES) <= got
+    # A caller that does not know the owner gets the shipped floor, no more.
+    assert kef._template_entries_for(None) == frozenset(WORKSPACE_LINK_ENTRIES)
+
+
+def test_an_unreadable_template_tree_still_counts_as_template(tmp_path, monkeypatch):
+    """``os.walk`` swallows a directory it cannot list unless told otherwise
+    and yields nothing for it — which would read as "no content, so reserved"
+    and put an operator's whole tree back into the drawer. The walk must
+    surface the error so the unreadable tree is treated as template."""
+    import os
+
+    from app.chat import workdir
+
+    real_walk = os.walk
+
+    def _walk_that_cannot_list(top, *args, onerror=None, **kwargs):
+        if onerror is not None:
+            onerror(PermissionError(13, "Permission denied", str(top)))
+        # Exactly what os.walk does after reporting: nothing.
+        return iter(())
+
+    monkeypatch.setattr(workdir.os, "walk", _walk_that_cannot_list)
+    assert workdir._is_template_dir(tmp_path) is True
+    monkeypatch.setattr(workdir.os, "walk", real_walk)
+    # And the readable case still tells reserved from filled.
+    (tmp_path / "reserved").mkdir()
+    (tmp_path / "reserved" / ".gitkeep").write_text("")
+    assert workdir._is_template_dir(tmp_path / "reserved") is False
 
 
 # ── A reserved directory is not template ─────────────────────────────────
@@ -177,7 +224,7 @@ def test_a_reserved_directory_is_not_skipped(scaffolded):
     assert "deliverables" not in workspace_template_entries("s@example.com")
 
 
-def test_the_walk_lists_a_file_written_into_a_reserved_directory(tmp_path, monkeypatch):
+def test_the_host_walk_lists_a_file_written_into_a_reserved_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from app.api.chat_session_files import _walk_session_files
     from app.chat.workdir import _safe_email_dir
@@ -186,16 +233,16 @@ def test_the_walk_lists_a_file_written_into_a_reserved_directory(tmp_path, monke
     root = tmp_path / "users" / _safe_email_dir(email)
     (root / "workspace" / "deliverables").mkdir(parents=True)
     (root / "workspace" / "deliverables" / ".gitkeep").write_text("")
-    (root / "workspace" / "data").mkdir(parents=True)
-    (root / "workspace" / "data" / "ref.md").write_text("reference")
+    (root / "workspace" / "snapshots").mkdir()
+    (root / "workspace" / "snapshots" / "old.parquet").write_bytes(b"x")
 
     sdir = root / "sessions" / chat
-    (sdir / "deliverables").mkdir(parents=True)
+    sdir.mkdir(parents=True)
+    (sdir / "snapshots").symlink_to(root / "workspace" / "snapshots")
+    (sdir / "deliverables").mkdir()
     (sdir / "deliverables" / "answer.md").write_text("what the user asked for")
-    (sdir / "data").mkdir(parents=True)
-    (sdir / "data" / "ref.md").write_text("reference")
 
     files, _ = _walk_session_files(email, chat)
     paths = [f["path"] for f in files]
     assert "deliverables/answer.md" in paths, "a deliverable in a reserved dir was hidden"
-    assert not any(p.startswith("data/") for p in paths)
+    assert not any(p.startswith("snapshots/") for p in paths)

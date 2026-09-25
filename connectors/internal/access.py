@@ -31,6 +31,7 @@ from typing import Any
 
 from src.remote_engines import strip_one_trailing_semicolon
 from src.sql_ident import quote_ident
+from src.sql_masking import terminate_subquery_body
 
 logger = logging.getLogger(__name__)
 
@@ -361,8 +362,25 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "number": "Human id shown as #N.",
             "title": "One-line summary as typed by the reporter.",
             "body": "What happened, as typed by the reporter (may be empty).",
-            "kind": "bug | wrong_answer | request | question | other.",
-            "status": "open | resolved.",
+            "kind": (
+                "Legacy classification, effectively always 'bug': no reporting surface offers a "
+                "picker any more, so nothing sets it except a programmatic caller. Use "
+                "external_category for what a report actually is."
+            ),
+            "external_key": (
+                "The support tracker's own key (e.g. the ticket id), set once the outbound filing "
+                "lands. NULL means no ticket exists yet — never assume one from the row alone."
+            ),
+            "external_category": (
+                "How the support tracker classified it at triage. NULL = no verdict yet: filed "
+                "but not triaged, or older than the tracker sending categories at all. It is not "
+                "a default, so do not substitute one."
+            ),
+            "status": (
+                "open | awaiting_customer | resolved. awaiting_customer is set by the support "
+                "tracker and means support is waiting on the reporter, not the other way round; "
+                "it is not resolved, so count it with open when asking what is outstanding."
+            ),
             "created_by": "Reporter's user id (the row filter).",
             "created_by_email": "Reporter's email for display.",
             "source_surface": "web | cli | mcp — where the report was filed from.",
@@ -396,7 +414,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "issue_owner_id": "Reporter's user id, copied from the issue (the row filter).",
             "author_id": "Who wrote it (user id).",
             "author_email": "Who wrote it (email).",
-            "author_kind": "reporter | admin.",
+            "author_kind": (
+                "reporter | admin | support. reporter filed the issue; admin is another user "
+                "of this instance; support wrote it on the external support tracker and it "
+                "was synced in (those rows have no author_id or author_email)."
+            ),
             "body": "The comment text.",
             "created_at": "When it was written.",
         },
@@ -899,8 +921,15 @@ def execute_internal_query(
     is_admin: bool,
     sql: str,
     limit: int = 1000,
+    timeout_s: float | None = None,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
+
+    ``timeout_s`` arms the same wall-clock deadline the analytics path uses
+    (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
+    cursor: past it the statement raises ``duckdb.InterruptException``.
+    Interrupting the cursor, not the connection, matters on the admin path,
+    where the connection is the shared system-DuckDB singleton.
 
     Approach: wrap the user SQL in a CTE prefix that defines one
     ``agnes_*`` alias per referenced internal table, each scoped to the
@@ -931,6 +960,14 @@ def execute_internal_query(
     # The SELECT-only guard upstream (_assert_select_only) tolerates one
     # trailing semicolon, but it would terminate the CTE-wrapped subquery
     # below early; strip the same single trailing semicolon here.
+    # Raw (not comment-aware) is enough HERE, and only here: the single
+    # caller is `/api/query`'s `execute_query`, which already normalized the
+    # real terminator away against a comments-masked copy before routing an
+    # internal-source statement to this function. What reaches this strip is
+    # therefore at most a `;` left inside a trailing comment, where removing
+    # it changes comment text and nothing else. This stays as a second,
+    # defensive pass rather than being deleted — the wrap below must never
+    # embed a terminator, whatever a future caller hands in.
     sql = strip_one_trailing_semicolon(sql)
 
     refs = find_internal_refs(sql)
@@ -983,7 +1020,9 @@ def execute_internal_query(
         # so the boundary is the materialisation, not this CTE.
         cte_parts.append(f"{table.registry_id} AS (SELECT * FROM {table.source_table} {where_clause})")
     cte_prefix = "WITH " + ", ".join(cte_parts)
-    wrapped = f"{cte_prefix} SELECT * FROM ({sql}) AS _agnes_user_query"
+    # `terminate_subquery_body` guards a trailing line comment (left behind
+    # once the `;` above is stripped) from swallowing the closing paren.
+    wrapped = f"{cte_prefix} SELECT * FROM ({terminate_subquery_body(sql)}) AS _agnes_user_query"
 
     if pg:
         conn, _close = _materialized_internal_duckdb(refs, user, is_admin)
@@ -1010,12 +1049,17 @@ def execute_internal_query(
             if _close is not None:
                 _close()
 
+    from src.query_deadline import arm_query_deadline
+
+    deadline = arm_query_deadline(cursor, timeout_s)
     try:
         rows = cursor.execute(wrapped).fetchmany(limit + 1)
         cols = [d[0] for d in cursor.description] if cursor.description else []
         truncated = len(rows) > limit
         return cols, rows[:limit], truncated
     finally:
+        if deadline is not None:
+            deadline.cancel()
         try:
             _cleanup()
         except Exception:

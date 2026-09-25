@@ -718,6 +718,21 @@ def test_step_token_renew_soon_inside_window(monkeypatch):
     assert "valid until" in report[0]["detail"]
 
 
+def test_step_token_expired_is_its_own_status(monkeypatch):
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    report: list[dict] = []
+    upd._step_token(_make_token(-4), report)
+    assert report[0]["status"] == "expired"
+    assert report[0]["detail"].startswith("expired")
+
+
+def test_step_token_expired_even_when_renew_disabled(monkeypatch):
+    monkeypatch.setenv("AGNES_TOKEN_RENEW_DAYS", "0")
+    report: list[dict] = []
+    upd._step_token(_make_token(-1), report)
+    assert report[0]["status"] == "expired"  # the window governs the warning, not the fact
+
+
 def test_step_token_ok_when_renew_disabled(monkeypatch):
     monkeypatch.setenv("AGNES_TOKEN_RENEW_DAYS", "0")
     report: list[dict] = []
@@ -1273,3 +1288,103 @@ def test_update_runs_global_step_when_flag_on(monkeypatch):
     update_module._step_global(report=report, quiet=True)
     assert len(called) == 1
     assert called[0]["want_hook"] is True and called[0]["force"] is False
+
+
+def test_step_pull_surfaces_access_policy_auto_snapshot_activity(tmp_path, monkeypatch):
+    """Devin review, PR #2618, round 2 finding 2: `agnes update --quiet` is
+    what the SessionStart hook runs, detached with stdout/stderr both
+    discarded -- the durable run report is the only channel that can ever
+    carry a policied table's auto-fetch/skip advisory on that path. Mirrors
+    the pre-existing `snapshot_views_blocked` precedent (#1129 review) in
+    the same function."""
+    import cli.lib.pull as pull
+
+    class _FakePullWithPolicyActivity:
+        errors: list = []
+        tables_updated = 2
+        parquets_total = 5
+        access_policy_auto_snapshots = ["orders"]
+        access_policy_auto_snapshot_skipped = [
+            {"table": "huge_orders", "reason": "cost_cap_exceeded", "hint": "note this table is too big"}
+        ]
+
+    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePullWithPolicyActivity())
+
+    report: list[dict] = []
+    upd._step_pull(tmp_path, server_url="http://server", token="tok", quiet=True, report=report)
+
+    assert len(report) == 1
+    detail = report[0]["detail"]
+    assert report[0]["status"] == "ok"
+    assert "auto-fetched your own filtered slice of 1 access-policied table" in detail
+    assert "note this table is too big" in detail
+
+
+# --- pending "what's new" hint (#478 companion) --------------------------------
+
+
+def test_update_prints_pending_changelog_hint(monkeypatch, tmp_path):
+    """The human-readable, non-JSON summary surfaces an unshown pending
+    changelog hint (e.g. left behind by an earlier quiet SessionStart
+    self-upgrade) and marks it shown so it does not repeat."""
+    monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
+    cfg = tmp_path / "cfg"
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg))
+    monkeypatch.setattr(upd, "_config_dir", lambda: cfg)
+    monkeypatch.setattr(upd, "get_server_url", lambda: "http://s")
+    monkeypatch.setattr(upd, "get_token", lambda: None)
+    monkeypatch.setattr(upd, "_resolve_workspace", lambda: None)
+    monkeypatch.setattr(upd, "_step_cli", lambda **k: None)
+    monkeypatch.setattr(upd, "_step_global", lambda **k: None)
+
+    from cli import upgrade_status as us
+
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+
+    result = runner.invoke(update_app, [])
+    assert result.exit_code == 0, result.output
+    assert "Agnes CLI updated 1.2.0 -> 1.3.0" in result.output
+    assert "agnes changelog --since 1.2.0" in result.output
+    assert us.pending_changelog_hint() is None  # shown, so not repeated
+
+
+def test_update_no_hint_line_when_nothing_pending(monkeypatch, tmp_path):
+    monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
+    cfg = tmp_path / "cfg"
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg))
+    monkeypatch.setattr(upd, "_config_dir", lambda: cfg)
+    monkeypatch.setattr(upd, "get_server_url", lambda: "http://s")
+    monkeypatch.setattr(upd, "get_token", lambda: None)
+    monkeypatch.setattr(upd, "_resolve_workspace", lambda: None)
+    monkeypatch.setattr(upd, "_step_cli", lambda **k: None)
+    monkeypatch.setattr(upd, "_step_global", lambda **k: None)
+
+    result = runner.invoke(update_app, [])
+    assert result.exit_code == 0, result.output
+    assert "agnes changelog" not in result.output
+
+
+def test_update_json_mode_never_prints_changelog_hint(monkeypatch, tmp_path):
+    """--json emits exactly one JSON object — the hint is a human-facing
+    line only and must never ride along in machine output."""
+    monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
+    cfg = tmp_path / "cfg"
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg))
+    monkeypatch.setattr(upd, "_config_dir", lambda: cfg)
+    monkeypatch.setattr(upd, "get_server_url", lambda: "http://s")
+    monkeypatch.setattr(upd, "get_token", lambda: None)
+    monkeypatch.setattr(upd, "_resolve_workspace", lambda: None)
+    monkeypatch.setattr(upd, "_step_cli", lambda **k: None)
+    monkeypatch.setattr(upd, "_step_global", lambda **k: None)
+
+    from cli import upgrade_status as us
+
+    us.record_outcome(success=True, from_version="1.2.0", to_version="1.3.0")
+
+    result = runner.invoke(update_app, ["--json"])
+    assert result.exit_code == 0, result.output
+    json.loads(result.output)  # exactly one JSON object, nothing appended
+    assert "agnes changelog" not in result.output
+    # --json must not consume the hint either — it stays pending for the
+    # next human-facing surface.
+    assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")

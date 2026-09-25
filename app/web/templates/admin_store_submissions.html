@@ -345,7 +345,7 @@
             {%- endif -%}
           </td>
           <td><code style="font-size:11px;">{{ s.version[:12] if s.version else "" }}</code></td>
-          <td><span class="badge {{ s.status }}">{{ s.status }}</span></td>
+          <td><span class="badge {{ s.status }}" title="{{ s.status }}">{{ s.status_label or s.status }}</span></td>
           <td class="vis" style="white-space: nowrap;"
               {%- if s.entity_visibility_status %} title="visibility_status: {{ s.entity_visibility_status }}"{% endif %}>
             {%- if s.entity_visibility_label -%}
@@ -432,15 +432,13 @@
       if (txt) el.textContent = txt;
     });
   }
-  /* Run it once now (a no-op if datetime.js has not executed yet) and again
-     on DOMContentLoaded, which is when `defer` scripts like datetime.js have
-     run and `window.AgnesTime` exists. Relying on the interval alone was a
-     bug I introduced fixing the previous one: this script is inline in the
-     body, so it parses BEFORE any deferred script, `formatRelative` was
-     undefined at that moment, and the first relative paint waited for the
-     10s tick — which never arrived, because the poll below reloads the page
-     at 5s while anything is pending. The column was absolute forever on
-     exactly the queue an admin is watching. */
+  /* Run it once now, for the rows already parsed above, and again on
+     DOMContentLoaded for the rest of the document. Relying on the interval
+     alone was a bug: the first relative paint waited for the 10s tick, which
+     never arrived because the poll below reloads the page at 5s while
+     anything is pending, so the column was absolute forever on exactly the
+     queue an admin is watching. datetime.js is loaded blocking, so
+     `formatRelative` exists on the first call too. */
   renderRelative();
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', renderRelative);

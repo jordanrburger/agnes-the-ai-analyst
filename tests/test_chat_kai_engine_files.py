@@ -153,6 +153,67 @@ def test_listing_skips_the_workspace_template(data_dir: Path, monkeypatch: pytes
     assert "scaffolds" not in requested and "snapshots" not in requested
 
 
+def test_listing_skips_an_operators_own_workspace_tree(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
+) -> None:
+    """The engine sandbox holds the owner's WHOLE workspace, so a tree the
+    operator's ``initial_workspace`` ships — one this repo never heard of —
+    lands there too. The skip set is derived from that workspace, so the
+    tree is not even requested; a directory the template only reserved
+    (a lone ``.gitkeep``) is, because that is where the turn writes."""
+    from app.chat.workdir import _safe_email_dir
+
+    ws = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace"
+    (ws / "data" / "pkg").mkdir(parents=True)
+    (ws / "data" / "pkg" / "_brief.md").write_text("reference")
+    (ws / "deliverables").mkdir()
+    (ws / "deliverables" / ".gitkeep").write_text("")
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.params.get("path") or ""
+        requested.append(path)
+        if path == "data":
+            raise AssertionError("walked into the operator's own template tree")
+        if path == "deliverables":
+            return _entries({"name": "answer.md", "path": "deliverables/answer.md", "type": "file", "size": 10})
+        return _entries(
+            {"name": "data", "path": "data", "type": "dir"},
+            {"name": "deliverables", "path": "deliverables", "type": "dir"},
+            {"name": "scaffolds", "path": "scaffolds", "type": "dir"},
+        )
+
+    client = _make_client(data_dir, monkeypatch, handler)
+    body = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()
+    assert [f["path"] for f in body["files"]] == ["deliverables/answer.md"]
+    assert "data" not in requested and "scaffolds" not in requested
+
+
+def test_listing_still_skips_uploads_pending_teag_212(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
+) -> None:
+    """TEAG-211 tried walking into ``uploads`` here too — Devin Review caught
+    that it is ONE shared per-user directory with no chat id recorded, so
+    walking it would surface an upload from one conversation inside every
+    other one's Files drawer until TEAG-212 scopes uploads per chat. See the
+    docstring of ``_template_entries_for``."""
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.params.get("path") or "")
+        if request.url.params.get("path") == "uploads":
+            raise AssertionError("walked into the shared, unscoped uploads/ directory")
+        return _entries(
+            {"name": "uploads", "path": "uploads", "type": "dir"},
+            {"name": "scaffolds", "path": "scaffolds", "type": "dir"},
+        )
+
+    client = _make_client(data_dir, monkeypatch, handler)
+    body = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()
+    assert body["files"] == []
+    assert "uploads" not in requested
+
+
 def test_listing_engine_404_degrades_to_unsupported(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
 ) -> None:

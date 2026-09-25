@@ -35,7 +35,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.agent_runs import TERMINAL_STATUSES
+from src.agent_runs import ATTENTION_STATUSES, TERMINAL_STATUSES
 
 _COLS = (
     "id, agent_id, owner_user_id, trigger_kind, trigger_ref, triggered_by_user_id, "
@@ -44,6 +44,12 @@ _COLS = (
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms"
 )
+
+#: ``ATTENTION_STATUSES`` rendered once as a SQL ``IN`` literal — built here
+#: rather than hand-copied into each query, so a status added to the shared
+#: vocabulary (``src/agent_runs.py``) is picked up by both queries below
+#: without touching this file again.
+_ATTENTION_STATUSES_SQL = ", ".join(f"'{s}'" for s in sorted(ATTENTION_STATUSES))
 
 #: Bound on one PAGE of runs a caller may ask for.
 MAX_LIMIT = 200
@@ -63,15 +69,11 @@ def _decode(row: Any | None) -> dict[str, Any] | None:
     cost = d.get("cost_usd")
     if isinstance(cost, Decimal):
         d["cost_usd"] = float(cost)
-    outcome = d.get("outcome_json")
-    if isinstance(outcome, str):
-        # A JSON column round-trips as dict on PG; a text-typed value can
-        # still arrive from a hand-written backfill, so decode defensively
-        # rather than handing a caller a string where it expects a mapping.
-        try:
-            d["outcome_json"] = json.loads(outcome)
-        except (TypeError, ValueError):
-            d["outcome_json"] = None
+    # `outcome_json` is a JSON column, so the driver has ALREADY decoded it: a
+    # dict, a list, a number — or, for a JSON string scalar, a plain `str`. A
+    # schema-validated answer can be any of those, and parsing a `str` a second
+    # time would corrupt one (`"true"` -> True, `"hello"` -> None), so the
+    # decoded value is returned as is.
     return d
 
 
@@ -176,7 +178,7 @@ class AgentRunsPgRepository:
         *,
         summary: str | None = None,
         session_id: str | None = None,
-        outcome: dict[str, Any] | None = None,
+        outcome: Any = None,
         attention_reason: str | None = None,
         error_code: str | None = None,
         error_message: str | None = None,
@@ -195,6 +197,12 @@ class AgentRunsPgRepository:
         result already committed). Returns whether this call was the one that
         closed it.
 
+        An ``external_outcome`` reported while the run was still active
+        (:meth:`merge_outcome`) survives the close: the run's own ``outcome``
+        is written with that key carried over (a non-object outcome is kept
+        under ``"value"``, as ``merge_outcome`` does), so run history and the
+        session-feedback row never disagree about what became of the work.
+
         ``duration_ms`` is computed in SQL from the row's own ``started_at``
         rather than passed in: the caller does not reliably know when the run
         was opened, and deriving it here keeps the two columns consistent.
@@ -209,7 +217,20 @@ class AgentRunsPgRepository:
                       status = :status,
                       summary = COALESCE(:summary, summary),
                       session_id = COALESCE(:session_id, session_id),
-                      outcome_json = COALESCE(CAST(:outcome AS JSON), outcome_json),
+                      outcome_json = CASE
+                        WHEN CAST(:outcome AS JSONB) IS NULL THEN outcome_json
+                        WHEN outcome_json IS NOT NULL
+                             AND jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object'
+                             AND (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
+                        THEN CAST(
+                          (CASE
+                             WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN CAST(:outcome AS JSONB)
+                             ELSE jsonb_build_object('value', CAST(:outcome AS JSONB))
+                           END)
+                          || jsonb_build_object('external_outcome', CAST(outcome_json AS JSONB) -> 'external_outcome')
+                          AS JSON)
+                        ELSE CAST(:outcome AS JSON)
+                      END,
                       attention_reason = COALESCE(:attention_reason, attention_reason),
                       error_code = :error_code,
                       error_message = :error_message,
@@ -254,6 +275,40 @@ class AgentRunsPgRepository:
         if row is None:
             return False
         return self.close_run(row["id"], status, **kwargs)
+
+    def merge_outcome(self, id: str, patch: dict[str, Any]) -> bool:
+        """Add ``patch``'s top-level keys to the run's ``outcome_json``.
+
+        The external-outcome endpoint's write (``{"external_outcome": ...}``,
+        autonomous-coding-agents design §G): it lands days after the run
+        closed and must not erase what the run itself recorded, so this is
+        a JSONB ``||`` merge in one statement rather than a read-modify-write
+        (two concurrent reports would otherwise lose one). A later patch of
+        the same key replaces it — the latest outcome is the current one.
+
+        Deliberately NOT guarded on status: unlike ``close_run`` this is not a
+        lifecycle transition, and reporting what became of the work is only
+        meaningful once the run is over. A prior outcome that is not a JSON
+        object (a structured-output array) is kept under ``"value"`` rather
+        than dropped. Returns whether a row was updated.
+        """
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    """
+                    UPDATE agent_runs SET outcome_json = CAST(
+                      (CASE
+                         WHEN outcome_json IS NULL THEN '{}'::jsonb
+                         WHEN jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object' THEN CAST(outcome_json AS JSONB)
+                         ELSE jsonb_build_object('value', CAST(outcome_json AS JSONB))
+                       END) || CAST(:patch AS JSONB)
+                      AS JSON)
+                    WHERE id = :id
+                    """
+                ),
+                {"id": id, "patch": json.dumps(patch)},
+            )
+        return bool(res.rowcount)
 
     def acknowledge(self, id: str, user_id: str) -> bool:
         """Mark that a human has seen this run's question or failure."""
@@ -346,17 +401,18 @@ class AgentRunsPgRepository:
     def list_attention_for_owner(self, owner_user_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
         """Unacknowledged questions and failures across one owner's agents.
 
-        The status filter mirrors ``src.agent_runs.ATTENTION_STATUSES``; the
-        ``acknowledged_at IS NULL`` half is the same predicate
-        ``needs_attention`` applies per row, pushed into SQL so the badge is
-        one query rather than a scan.
+        The status filter IS ``src.agent_runs.ATTENTION_STATUSES`` (built into
+        the ``IN`` clause below, not hand-copied) so a status added to that
+        set is picked up here automatically; the ``acknowledged_at IS NULL``
+        half is the same predicate ``needs_attention`` applies per row,
+        pushed into SQL so the badge is one query rather than a scan.
         """
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         f"SELECT {_COLS} FROM agent_runs "
-                        "WHERE owner_user_id = :o AND status IN ('needs_input', 'failed') "
+                        f"WHERE owner_user_id = :o AND status IN ({_ATTENTION_STATUSES_SQL}) "
                         "AND acknowledged_at IS NULL "
                         "ORDER BY started_at DESC, id DESC LIMIT :limit"
                     ),
@@ -371,8 +427,8 @@ class AgentRunsPgRepository:
         with self._engine.connect() as conn:
             val = conn.execute(
                 sa.text(
-                    "SELECT COUNT(*) FROM agent_runs WHERE owner_user_id = :o "
-                    "AND status IN ('needs_input', 'failed') AND acknowledged_at IS NULL"
+                    f"SELECT COUNT(*) FROM agent_runs WHERE owner_user_id = :o "
+                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL"
                 ),
                 {"o": owner_user_id},
             ).scalar()

@@ -55,7 +55,7 @@
         tags "Vendor" "AI"
     }
 
-    objectStore = softwareSystem "Object store" "S3-compatible bucket holding the mirrored parquet, served to the CLI behind 15-minute signed URLs." {
+    objectStore = softwareSystem "Object store" "S3-compatible bucket(s) holding the mirrored parquet and published-document blobs, served to the CLI behind 15-minute signed URLs and to artifact readers directly." {
         tags "Vendor" "Storage"
     }
     marketplaceRepos = softwareSystem "Marketplace git repositories" "Admin-registered Claude Code marketplaces, cloned nightly and re-served as one RBAC-filtered feed." {

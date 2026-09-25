@@ -1,0 +1,4 @@
+{"files": [
+  {"path": "workspace/orders.csv", "name": "orders.csv", "size_bytes": 20480, "modified_at": "2026-09-14T10:00:00Z"},
+  {"path": "workspace/revenue.png", "name": "revenue.png", "size_bytes": 88100, "modified_at": "2026-09-14T10:04:00Z"}
+], "truncated": false, "source": "host", "supported": true}

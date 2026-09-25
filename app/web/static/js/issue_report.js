@@ -145,6 +145,26 @@
     }
   }
 
+  // The rail's "Report a problem" is THE entry point once it hands off to the
+  // widget, so Marker's own floating launcher is hidden — two buttons for one
+  // form is one too many. `markerConfig.silent` does not do this (it only
+  // mutes Marker's console logging). Marker shows its launcher again after a
+  // capture closes, so the `show` event re-hides it; the deferral lets
+  // Marker finish the show it is in the middle of before it is undone.
+  // Registered through `on`, which the loader queues like every other call,
+  // so this works before the widget script has arrived.
+  function keepLauncherHidden(m) {
+    if (!m || typeof m.on !== "function" || typeof m.hide !== "function") return;
+    var hide = function () {
+      var cur = window.Marker || m;
+      if (typeof cur.hide === "function") cur.hide();
+    };
+    m.on("load", hide);
+    m.on("show", function () {
+      setTimeout(hide, 0);
+    });
+  }
+
   var WIDGET_ERRORS_MAX = 5;
   var WIDGET_ERRORS_CHARS = 2000;
   // How long a click waits for a queued-but-not-yet-loaded widget before the
@@ -257,6 +277,8 @@
     });
   }
 
+  keepLauncherHidden(widget());
+
   function openDialog() {
     version().then(function (v) {
       renderChips(envelope(v));
@@ -358,8 +380,6 @@
     }
     var bodyEl = document.getElementById("issue-body");
     var body = (bodyEl.value || "").trim();
-    var kindEl = dlg.querySelector('input[name="issue-kind"]:checked');
-    var kind = kindEl ? kindEl.value : "bug";
     var wantShot = document.getElementById("issue-screenshot").checked;
     var btn = document.getElementById("issue-submit");
     btn.disabled = true;
@@ -369,7 +389,6 @@
         var payload = {
         title: title,
         body: body || null,
-        kind: kind,
         page_url: pageUrl(),
         context: envelope(v),
         // Tells the mirror a screenshot is on its way, so the operator
@@ -432,7 +451,7 @@
         var fbText = document.getElementById("issue-fallback-text");
         if (fb && fbText) {
           fb.hidden = false;
-          fbText.value = "[" + kind + "] " + title + "\n\n" + body + "\n\nPage: " + pageUrl();
+          fbText.value = title + "\n\n" + body + "\n\nPage: " + pageUrl();
         }
         btn.disabled = false;
       });

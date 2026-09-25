@@ -22,8 +22,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from datetime import datetime, timezone
-from typing import Literal, Optional, Tuple
+from datetime import UTC, datetime
+from typing import Literal
 
 import duckdb
 from fastapi import Request
@@ -47,19 +47,87 @@ ResolutionReason = Literal[
     "pat_scope_forbidden",
     "pat_parent_revoked",
     "session_revoked",
+    "wrong_token_type",
 ]
 
 # Path prefixes an agent PAT (typ="agent_pat") is allowed to authenticate
 # against. Everything else — legacy `/api/*`, `/git/`, `/marketplace.zip`,
 # and the `/api/v1/agents` *management* verbs (those use session auth) —
 # hard-rejects with "agent_pat_wrong_surface". Tuple (not a set) because it
-# is consumed via ``str.startswith(prefixes_tuple)``.
+# is consumed via ``str.startswith(prefixes_tuple)``. Every entry is bounded
+# with a trailing `/` so a future sibling path (`/api/v1/agents-admin`, say)
+# can never match by accident.
+#
+# `/api/library` was tried here in a prior round and REMOVED (task-2-rereview
+# NEW-1, ruling): an agent PAT (`typ="agent_pat"`) never becomes an
+# `AgentPrincipal` — `resolve_token_to_user` only builds one for
+# `typ="agent_session"` (the live @delegate turn's own credential, which
+# never reaches this allowlist check at all — it is gated on `typ ==
+# "agent_pat"` a few lines below). A durable agent PAT resolves through the
+# generic user-dict branch and hands back the OWNER's full identity with no
+# scope intersection applied — `build_library_model` passes that dict
+# straight to `get_accessible_tables`, `readable_semantic_model_rows`, etc.
+# (`app/library_model.py`), so admitting it here would read the owner's
+# WHOLE Library, not the agent's `selected` scope. Spec principle 3: a
+# weaker credential gets a documented SUBSET, never more — and the desktop
+# never authenticates `GET /api/library` with an agent PAT in the first
+# place. `GET /api/library` with an agent PAT is therefore
+# `agent_pat_wrong_surface` (401 — `get_current_user` maps every resolution
+# refusal to 401, never 403), same as any other unlisted route.
 _AGENT_PAT_ALLOWED_PREFIXES = ("/api/v1/agents/", "/api/v1/sessions/", "/api/v1/jobs/")
 
 # JWT `typ` values that live in `personal_access_tokens` and must run the
 # same DB-backed validity chain (revoked/expired/unknown/hash-mismatch +
 # last-used bookkeeping) below.
 _PAT_LIKE_TYPES = ("pat", "agent_pat")
+
+# Every JWT `typ` this resolver may turn into a caller — an ALLOWLIST, not a
+# denylist. The signing key is shared by every token Agnes mints, including
+# the artifacts reader host's own (`pubview` viewer cookie, `pubunlock`
+# unlock proof, `artdata` live-data token handed to author JavaScript — see
+# `src/artifacts/secrets.py`). Before this list existed an unrecognised
+# `typ` fell through to the generic user path below, so a reader-host data
+# token replayed against `/api/*` authenticated as its reader with that
+# reader's FULL authority (admin included) — the artifact, host and query
+# restrictions it was minted with simply disappeared. A new token kind that
+# must authenticate here is added to this set deliberately; everything else
+# is refused before any lookup. `None` is the claim-less chat-runner token
+# (`app.auth.access.mint_session_jwt`, `scope="chat"`).
+GENERAL_AUTH_TOKEN_TYPES = frozenset(
+    {None, "session", "pat", "agent_pat", "co_session", "agent_session", "data_app_viewer"}
+)
+
+
+def session_revoked(user: dict, issued_at: datetime | float | None) -> bool:
+    """Whether a credential issued at ``issued_at`` predates the user's
+    ``session_revoked_before`` floor (issue #1676).
+
+    ``issued_at`` is a datetime or epoch SECONDS. The one implementation of
+    the rule, shared by the main-origin session check below and the artifacts
+    reader host (``app/artifacts/reader_auth.py``), so a logout, a password
+    change or an admin "revoke sessions" ends a reader-host session exactly
+    when it ends the main one. The column is PG-only (A3); on DuckDB it is
+    absent and this is always ``False``.
+    """
+    revoked_before = user.get("session_revoked_before")
+    if revoked_before is None or issued_at is None:
+        return False
+    if isinstance(revoked_before, str):
+        revoked_before = datetime.fromisoformat(revoked_before)
+    if revoked_before.tzinfo is None:
+        revoked_before = revoked_before.replace(tzinfo=UTC)
+    if isinstance(issued_at, datetime):
+        issued = issued_at if issued_at.tzinfo else issued_at.replace(tzinfo=UTC)
+    else:
+        issued = datetime.fromtimestamp(int(issued_at), tz=UTC)
+    # `iat` is whole-SECOND precision (PyJWT floors a datetime to int() on
+    # encode); `revoked_before` is a DB timestamp with sub-second precision.
+    # Floor both to the same granularity before comparing (strict `<`), or a
+    # session re-minted in the SAME second as the revoke call — a plain
+    # logout-then-log-back-in — would spuriously compare "before" the floored
+    # revoke timestamp and get rejected.
+    return issued.replace(microsecond=0) < revoked_before.replace(microsecond=0)
+
 
 # Claim naming the credential a token was minted ON BEHALF OF — set by
 # `app.api.data_apps._mint_git_credential` when the mint request itself
@@ -99,11 +167,11 @@ def pat_is_expired(record: dict) -> bool:
     if isinstance(exp_at, str):
         exp_at = datetime.fromisoformat(exp_at)
     if exp_at.tzinfo is None:
-        exp_at = exp_at.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) > exp_at
+        exp_at = exp_at.replace(tzinfo=UTC)
+    return datetime.now(UTC) > exp_at
 
 
-def _stash_payload(request: Optional[Request], payload: dict) -> None:
+def _stash_payload(request: Request | None, payload: dict) -> None:
     """Stash the verified JWT payload on ``request.state.token_payload`` so
     `agent_id_from_request` can read claims off the request without
     re-verifying the JWT.
@@ -269,7 +337,7 @@ def _data_app_path_allowed(path: str) -> bool:
     return any(p.match(path) for p in _DATA_APP_ALLOWED_PATTERNS)
 
 
-def _client_ip(request: Optional[Request]) -> Optional[str]:
+def _client_ip(request: Request | None) -> str | None:
     """See app/auth/dependencies._client_ip — same trusted-hop model (F9)."""
     from app.auth.client_ip import trusted_client_ip
 
@@ -277,13 +345,13 @@ def _client_ip(request: Optional[Request]) -> Optional[str]:
 
 
 def resolve_token_to_user(
-    conn: Optional[duckdb.DuckDBPyConnection],
+    conn: duckdb.DuckDBPyConnection | None,
     token: str,
-    request: Optional[Request] = None,
+    request: Request | None = None,
     *,
     allow_data_app_git_scope: bool = False,
     allow_data_app_preview_scope: bool = False,
-) -> Tuple[Optional[dict], Optional[ResolutionReason]]:
+) -> tuple[dict | None, ResolutionReason | None]:
     """Validate a bearer token and return (user_dict, None) on success.
 
     On failure returns `(None, reason)` — the reason identifies which check
@@ -321,6 +389,8 @@ def resolve_token_to_user(
     payload = verify_token(token)
     if not payload:
         return None, "invalid_token"
+    if payload.get("typ") not in GENERAL_AUTH_TOKEN_TYPES:
+        return None, "wrong_token_type"
 
     scope = payload.get("scope") or ""
     if scope.startswith(DATA_APP_GIT_SCOPE_PREFIX) and not allow_data_app_git_scope:
@@ -386,8 +456,8 @@ def resolve_token_to_user(
         from src.repositories import chat_session_participants_repo, chat_session_repo
 
         if typ == "co_session":
-            from src.grant_intersection import compute_grant_intersection
             from app.auth.session_principal import SessionPrincipal
+            from src.grant_intersection import compute_grant_intersection
 
             participants = chat_session_participants_repo().get_session_participants(co_session_id)
             if not participants:
@@ -409,9 +479,9 @@ def resolve_token_to_user(
             # Fail closed on every missing link — a token that decodes fine
             # but names a session/agent/owner that no longer resolves must
             # never fall through to the owner-identity path below.
-            from src.repositories import agents_repo, users_repo
-            from src.agent_scope_intersection import resolve_agent_authority
             from app.auth.session_principal import AgentPrincipal
+            from src.agent_scope_intersection import resolve_agent_authority
+            from src.repositories import agents_repo, users_repo
 
             session = chat_session_repo().get_session(co_session_id)
             if session is None:
@@ -468,7 +538,7 @@ def resolve_token_to_user(
         if session is not None and bool(session.is_co_session):
             return None, "invalid_token"  # FAIL CLOSED
 
-    from src.repositories import users_repo, access_token_repo
+    from src.repositories import access_token_repo, users_repo
 
     user = users_repo().get_by_id(payload.get("sub", ""))
     if not user:
@@ -517,24 +587,8 @@ def resolve_token_to_user(
         # so `session_revoked_before` is simply absent from the dict and this
         # never fires there (documented trade-off, not a silent gap — see
         # CHANGELOG.md).
-        if payload.get("typ") == "session":
-            revoked_before = user.get("session_revoked_before")
-            iat = payload.get("iat")
-            if revoked_before is not None and iat is not None:
-                if isinstance(revoked_before, str):
-                    revoked_before = datetime.fromisoformat(revoked_before)
-                if revoked_before.tzinfo is None:
-                    revoked_before = revoked_before.replace(tzinfo=timezone.utc)
-                # `iat` is whole-SECOND precision (PyJWT floors a datetime to
-                # int() on encode); `revoked_before` is a DB timestamp with
-                # sub-second precision. Floor both to the same granularity
-                # before comparing (strict `<`), or a session re-minted in the
-                # SAME second as the revoke call — a plain logout-then-
-                # log-back-in — would spuriously compare "before" the floored
-                # revoke timestamp and get rejected.
-                token_iat = datetime.fromtimestamp(iat, tz=timezone.utc)
-                if token_iat < revoked_before.replace(microsecond=0):
-                    return None, "session_revoked"
+        if payload.get("typ") == "session" and session_revoked(user, payload.get("iat")):
+            return None, "session_revoked"
 
         _stash_payload(request, payload)
         return user, None
@@ -628,7 +682,7 @@ def resolve_token_to_user(
     return user, None
 
 
-def agent_id_from_request(request: Optional[Request]) -> Optional[str]:
+def agent_id_from_request(request: Request | None) -> str | None:
     """agent_id claim of the presented agent PAT, or None for other creds.
 
     Reads the JWT payload stashed on ``request.state.token_payload`` by

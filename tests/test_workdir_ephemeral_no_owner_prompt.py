@@ -3,16 +3,16 @@
 If the operator's render_workspace_prompt template iterates {{tables}},
 an owner-only table name must NOT appear in the co-session CLAUDE.md.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
 
 import duckdb
-import pytest
 
-from src.db import _ensure_schema
 from app.chat.persistence import ChatRepository
 from app.chat.workdir import WorkdirManager
+from src.db import _ensure_schema
 
 
 def _make_repo(tmp_path: Path) -> ChatRepository:
@@ -21,9 +21,7 @@ def _make_repo(tmp_path: Path) -> ChatRepository:
     return ChatRepository(conn)
 
 
-def _make_workdir_mgr(
-    tmp_path: Path, repo: ChatRepository, *, render_fn=None
-) -> WorkdirManager:
+def _make_workdir_mgr(tmp_path: Path, repo: ChatRepository, *, render_fn=None) -> WorkdirManager:
     bundled = tmp_path / "bundled"
     bundled.mkdir(parents=True, exist_ok=True)
     (bundled / "CLAUDE.md").write_text("bundled")
@@ -69,16 +67,14 @@ def test_ephemeral_dir_does_not_render_owner_workspace_prompt(tmp_path):
 
     # The owner-scoped template content must NOT appear
     assert SECRET not in claude_md, (
-        f"Owner-scoped workspace prompt leaked into co-session CLAUDE.md. "
-        f"Content: {claude_md!r}"
+        f"Owner-scoped workspace prompt leaked into co-session CLAUDE.md. Content: {claude_md!r}"
     )
     # Fallback content used
     assert "Co-drive session" in claude_md or claude_md.strip()
 
     # render_workspace_prompt should NOT have been called for the ephemeral path
     assert render_calls == [], (
-        f"render_workspace_prompt was called with: {render_calls!r}; "
-        "should not be invoked for ephemeral co-sessions"
+        f"render_workspace_prompt was called with: {render_calls!r}; should not be invoked for ephemeral co-sessions"
     )
 
 
@@ -97,3 +93,25 @@ def test_ephemeral_dir_uses_static_codrive_header(tmp_path):
     # SR-6: the ephemeral co-session dir must NEVER carry a personal
     # CLAUDE.local.md (unlike regular per-user sessions, which symlink it).
     assert not (session_dir / "CLAUDE.local.md").exists()
+
+
+def test_ephemeral_dir_bounds_open_periods_to_today(tmp_path):
+    """TEAG-221: a co-drive session gets none of the default/persona/override
+    carriers this change fixes elsewhere (it is deliberately the static
+    header alone, never a rendered, owner-scoped prompt — see the module
+    docstring). PERIOD_BOUND_RAILS carries no template variables and no
+    owner-scoped data, so it is safe to append even to this minimal,
+    shared-across-participants CLAUDE.md."""
+    from app.chat.agent_profile import PERIOD_BOUND_RAILS
+
+    repo = _make_repo(tmp_path)
+    mgr = _make_workdir_mgr(tmp_path, repo, render_fn=None)
+
+    session_dir = mgr.prepare_ephemeral_session_dir(
+        chat_id="chat_test3",
+        participant_emails=["a@x.com", "b@x.com"],
+        intersection={},
+    )
+    claude_md = (session_dir / "CLAUDE.md").read_text()
+    assert PERIOD_BOUND_RAILS in claude_md
+    assert "bound the upper end of the date range to today's actual date" in claude_md

@@ -42,7 +42,9 @@
 		# submission is hard-bound and blocks rollback). Skipping
 		# `includeSubDomains` because we don't control subdomains.
 		Strict-Transport-Security "max-age=31536000"
-		# Prevent clickjacking — dashboard is not embedded in iframes
+		# Prevent clickjacking. Set for the whole site here and REMOVED again
+		# for proxied Data App content just below — see that block for why it
+		# is written as a removal rather than a narrower set.
 		X-Frame-Options "DENY"
 		# Prevent MIME-type sniffing — browser must honor declared Content-Type
 		X-Content-Type-Options "nosniff"
@@ -51,6 +53,42 @@
 		# Strip Server header to avoid fingerprinting the reverse proxy
 		-Server
 	}
+
+	# Let proxied Data App content be framed.
+	#
+	# `app/middleware/security_headers.py` already skips its framing headers
+	# for `^/apps/[^/]+/` on purpose — a hosted app is user-authored content
+	# that legitimately relies on being embedded, and the in-chat preview pane
+	# (`agnes_data_app_preview`) frames exactly that path. That skip was inert
+	# while this site set the header unconditionally: Caddy's `header` SETS the
+	# value, so the edge re-added what the app had deliberately left off, and
+	# the preview iframe rendered "<host> refused to connect" on every
+	# deployment behind this proxy.
+	#
+	# WHY A REMOVAL AND NOT `header @not_data_app X-Frame-Options "DENY"`:
+	# that form adapts to a single UNMATCHED handler in THIS config — Caddy
+	# folds the matcher-scoped set into the `header` block above and the
+	# exemption silently disappears. It survives in a minimal Caddyfile, which
+	# is exactly what makes it a trap: `caddy validate` passes, the file reads
+	# correctly, and the header is still on every path. Verified by adapting
+	# the real file and reading the JSON — the removal below keeps its matcher,
+	# the scoped set does not. `tests/test_caddyfile_data_app_framing.py`
+	# asserts both halves against Caddy's own adapter.
+	#
+	# Safe because framing an app cross-site carries no credentials: every
+	# cookie here is `SameSite=Lax` or stricter (the session cookies, and the
+	# per-app preview grant in `app/api/data_apps.py`), and a Lax cookie is
+	# not sent on a cross-site frame load — so a hostile framer gets an
+	# unauthenticated request the proxy's RBAC answers with a login redirect.
+	# The preview works because it frames same-site. Keep this exemption and
+	# the `SameSite` attributes in step: widening any cookie to `SameSite=None`
+	# would make this header load-bearing again.
+	#
+	# Two path segments (`/apps`, `/apps/<slug>`) are the Agnes-owned list and
+	# detail pages, not app content — they keep the header, same split the
+	# middleware's `_DATA_APP_PROXY_PATH_RE` makes.
+	@data_app path_regexp ^/apps/[^/]+/
+	header @data_app -X-Frame-Options
 
 	# Direct file_server for parquet downloads — bypasses uvicorn so a
 	# multi-GB pull from one analyst can't starve the app workers and
@@ -99,10 +137,10 @@
 			# not served by the file_server static path) hits the app with
 			# no credential and 401s. Leave it off.
 		}
-		# Caddy's own /data is occupied by the caddy_data volume, so the
-		# agnes data dir is mounted at /srv (read-only) instead — see the
-		# `data:/srv:ro` line in docker-compose.yml's caddy service. The
-		# root + try_files combo therefore probes /srv/extracts/...
+		# Caddy's own storage occupies /data, so the agnes data dir is
+		# mounted at /srv (read-only) instead — see the `data:/srv:ro`
+		# line in docker-compose.yml's caddy service. The root + try_files
+		# combo therefore probes /srv/extracts/...
 		#
 		# Devin Review caught: `try_files A B C` rewrites the URI to its
 		# LAST entry when no file matches (per Caddy docs). Without an
@@ -373,5 +411,67 @@
 	# repointing — see docs/DEPLOYMENT.md.
 	handle {
 		redir https://{$DOMAIN:localhost}{uri} 308
+	}
+}
+
+# Artifacts reader host (`artifacts.host`, docs/artifacts.md) — the dedicated
+# hostname published artifacts are served on, by the SAME app container. Set
+# AGNES_ARTIFACTS_HOST (in .env; the customer-instance module writes it) and
+# point its DNS record at this proxy; unset, this block is inert.
+#
+# Optional the same way the DOMAIN_ALIAS block above is: the default is a
+# non-public loopback address (a resolvable default would make every
+# deployment attempt an ACME issuance for it), on a port distinct from the
+# alias default (two blocks with one address stop Caddy from starting), and
+# docker-compose.yml defaults it again with `:-` so an empty-but-set value is
+# just as inert.
+{$AGNES_ARTIFACTS_HOST:127.0.0.1:8082} {
+	# Access log — site-scoped, see the primary block.
+	log {
+		output stdout
+		format json
+	}
+
+	# NO `tls` directive, for the same reason as the alias block: automatic
+	# HTTPS picks the issuer per name — a normal public ACME certificate for a
+	# real hostname, the internal issuer for the inert default. One fixed
+	# hostname needs no on-demand issuance. A corporate-PKI deployment
+	# (CADDY_TLS unset, certs on disk) should instead put the reader host on
+	# its own SAN cert — this block would try public ACME for it.
+
+	# Security headers: deliberately NOT the primary block's set. The reader
+	# host serves author-controlled HTML under a header posture the app owns
+	# end to end (app/artifacts/headers.py): a sandboxing CSP, per-route
+	# `frame-ancestors` (the review page frames its own host; the main origin's
+	# compare modal frames `/v/<n>/embed`), no-store caching and X-Robots-Tag.
+	# Caddy's `header` SETS values, so copying the primary block's framing
+	# header here would break both embeds. Only additive, posture-neutral
+	# edits: HSTS when the app did not send one (`?` = set only if absent) and
+	# the Server header stripped.
+	header {
+		?Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Internal-scrape-only surface — never through a public site block.
+	@metrics path /metrics
+	respond @metrics 404
+
+	# Same app proxy as the primary block (see there for each line): the
+	# reader host's live-data routes stream, so the immediate flush matters
+	# here too, and XFF is overwritten with the real peer.
+	reverse_proxy app:8000 {
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-For {remote_host}
+		flush_interval -1
+		lb_try_duration 5s
+		lb_try_interval 1s
+	}
+
+	handle_errors 502 503 {
+		root * /caddy-static
+		rewrite * /maintenance.html
+		file_server
 	}
 }

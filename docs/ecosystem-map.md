@@ -141,6 +141,37 @@ Key differences vs Pattern A:
 discipline. When the OSS app needs a new TF resource (a new secret, an
 extra firewall rule), you have to mirror the change manually.
 
+### Pattern C — the Keboola-operated fleet (`keboola/agnes-fleet`)
+
+The instances Keboola runs are not one infra repo per customer but one
+private fleet repository, `keboola/agnes-fleet`. It owns, per instance, one
+`instances/<slug>.tfvars` naming a release (`releases/`) and a platform
+(`platforms/`); merging a pull request that changes that file is how an
+instance is created, upgraded, moved between release channels or deleted.
+Fleet-wide secrets live in its GitHub Actions secrets. Its `docs/` holds the
+fleet architecture, its own decision log (`docs/decisions/`) and runbooks —
+including `docs/runbooks/unmanaged/` for the deployments still released by
+hand outside the fleet, with a matching agent skill.
+
+What this means for work in *this* repo:
+
+- This repo ships the image and `infra/modules/customer-instance/`; the fleet
+  decides which instance runs which of them. Releasing to an instance,
+  changing what the fleet manages for it (release, platform, release channel,
+  machine) or rotating a fleet secret is fleet work, not a change here.
+  Runtime settings an admin changes in `/admin/server-config` stay on the
+  instance (see the configuration map below for which layer wins).
+- A change to `infra/modules/customer-instance/`, the VM startup script, the
+  release channels or the image's boot-time contract reaches every fleet
+  instance — not at merge, but as each instance adopts the release or infra
+  tag carrying it (see *Release cadence* above). Check the fleet's consumer
+  side (its `platforms/` and `docs/architecture.md`) before changing them.
+- The fleet repository is private. An agent without access stops and asks for
+  it rather than guessing how an instance is deployed.
+
+See also [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md)
+§9 for where fleet configuration enters an instance.
+
 ## Tier 3 — Curated marketplace repo(s)
 
 **Optional.** Without one, analysts see only the bundled Agnes skills/agents.
@@ -174,7 +205,8 @@ authoritative schema is in [`docs/curated-marketplace-format.md`](curated-market
 - Forgetting to register the repo in `/admin/marketplaces` — pushing to
   the repo alone does nothing; Agnes only knows about repos in its registry.
 - Putting the PAT in the repo URL — store PATs out-of-band via the
-  admin UI; they persist to `${DATA_DIR}/state/.env_overlay`, not git.
+  admin UI, which persists them server-side (vaulted, or the keyless
+  overlay file), never in git.
 
 **Internals reference:** [`docs/marketplace.md`](marketplace.md).
 
@@ -208,8 +240,8 @@ your-template-repo/
             └── update-agnes-plugins.md
 ```
 
-**Register via** the admin UI at `/admin/server-config` → "Initial Workspace
-Template" → URL + branch + (optional) PAT. Sync is manual ("Sync now"
+**Register via** the admin UI at `/admin/prompts` → *Template repository* tab (`?tab=repo`)
+(`/admin/initial-workspace` redirects there) → URL + branch + (optional) PAT. Sync is manual ("Sync now"
 button); the repo is cloned into `${DATA_DIR}/initial-workspace/`.
 
 **What `agnes init` does instead of defaults when override is active**
@@ -288,7 +320,7 @@ For a greenfield customer following Pattern A, in order:
 4. **Tier 3** — optionally register one or more curated marketplace repos via
    `/admin/marketplaces`. Skip if the bundled Agnes skills are enough.
 5. **Tier 4** — optionally register an initial-workspace template repo via
-   `/admin/server-config`. Skip if the bundled `CLAUDE.md` + default hooks
+   `/admin/prompts` (*Template repository* tab, `?tab=repo`). Skip if the bundled `CLAUDE.md` + default hooks
    are fine.
 6. **Tier 5** — if migrating from a predecessor, plan the cutover for the
    business-semantic layer; expect this to be the slow part.

@@ -548,3 +548,62 @@ def test_no_marketplace_wiring_leaves_the_workspace_alone(tmp_path: Path):
     mgr.ensure_user_workdir("u@x")
 
     assert _settings(ws)["enabledPlugins"] == {"x@agnes": True}
+
+
+def test_profiled_session_carries_only_its_own_skill(workdir_mgr: WorkdirManager):
+    """A profiled session must NOT inherit the workspace's user-facing skills.
+
+    The workspace ships guides written for a chat user, and `agnes-web-guide`
+    advertises itself as the thing to load "whenever a chat user asks ... how
+    to do something in the UI" — which is exactly the sentence an owner opens
+    the agent builder with. Observed live on agnes-dev: given "I need an agent
+    that writes hi to me every day", the model answered with directions ("open
+    Agents, click New agent, you already have three empty drafts"), drew a
+    mermaid diagram, and never called `agent_builder_propose`, so the panel
+    stayed empty. The persona says "You LEAD"; a copied-in guide outvoted it.
+    """
+    from app.chat.profiles import get_profile
+
+    workdir_mgr.ensure_user_workdir("admin@x")
+    ws = workdir_mgr.user_workspace("admin@x")
+    guide = ws / ".claude" / "skills" / "agnes-web-guide"
+    guide.mkdir(parents=True, exist_ok=True)
+    (guide / "SKILL.md").write_text("---\nname: agnes-web-guide\n---\n", encoding="utf-8")
+
+    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_prof_skills", profile=get_profile("agent-builder"))
+
+    skills = sdir / ".claude" / "skills"
+    assert sorted(p.name for p in skills.iterdir()) == ["agnes-agent-builder"]
+    # ...and the workspace keeps its own — the session copy is what narrows.
+    assert (guide / "SKILL.md").exists()
+
+
+def test_profiled_session_keeps_the_rest_of_dot_claude(workdir_mgr: WorkdirManager):
+    """Only `skills/` is narrowed: settings, hooks and the memory rules a
+    session may carry are still copied, or a profiled sandbox would lose its
+    configuration along with the guides."""
+    from app.chat.profiles import get_profile
+
+    workdir_mgr.ensure_user_workdir("admin@x")
+    ws = workdir_mgr.user_workspace("admin@x")
+    (ws / ".claude" / "hooks").mkdir(parents=True, exist_ok=True)
+    (ws / ".claude" / "hooks" / "on_start.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_prof_rest", profile=get_profile("agent-builder"))
+
+    assert (sdir / ".claude" / "settings.json").exists()
+    assert (sdir / ".claude" / "hooks" / "on_start.sh").exists()
+
+
+def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirManager):
+    """The narrowing is scoped to profiled sessions: a normal chat session
+    symlinks the whole workspace `.claude`, guides included."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    guide = ws / ".claude" / "skills" / "agnes-web-guide"
+    guide.mkdir(parents=True, exist_ok=True)
+    (guide / "SKILL.md").write_text("---\nname: agnes-web-guide\n---\n", encoding="utf-8")
+
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_plain")
+
+    assert (sdir / ".claude" / "skills" / "agnes-web-guide" / "SKILL.md").exists()

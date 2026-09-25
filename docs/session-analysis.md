@@ -4,7 +4,15 @@ Turns every conversation an instance holds — web chat, Slack, Telegram, the
 agent API, and uploaded Claude Code analyst sessions — into a small set of
 structured, PII-free facets: what the user wanted, what category of work it
 was, whether it succeeded, and how it failed when it didn't. The aggregate
-lives at `/admin/session-analysis` under Activity. Design rationale:
+lives at `/admin/session-analysis` under Activity. Each verdict also
+rides the row it belongs to on `/admin/sessions`: an **Outcome** column,
+filterable (`succeeded` / `failed` / `unknown`), whose chip links back to the
+full facets here — and the facet drawer here links out to that session's
+transcript. Which corpus a listing row reads is decided by the export's own
+signature, the same test `services/session_processors/facets.py` uses, so the
+two pages cannot disagree about who owns a conversation — and the verdict
+FILTER is an `EXISTS` join on that same `(source, thread_id)` key inside the
+listing's own query, so it windows exactly like the rows it filters. Design rationale:
 [`superpowers/specs/2026-09-14-session-analysis-facet-extraction-design.md`](superpowers/specs/2026-09-14-session-analysis-facet-extraction-design.md).
 
 Off by default. Turn it on with `session_analysis.enabled: true` in
@@ -62,6 +70,8 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `enabled` | `false` | Any non-true-ish string (`"false"`, `"no"`, `"off"`, `"0"`, `""`) is treated as disabled, not truthy — an `${ENV_VAR}` substitution that resolves to one of those strings does not accidentally turn the feature on. |
 | `model` | `""` (blank) | Blank means **the instance's own `ai.model`** — whatever the rest of Agnes uses, which may be a frontier model. It is not a cheap default. Because this feature makes one call per conversation, pinning a small structured-extraction model here is the cost control: measured locally, a small model costs roughly $0.0024/conversation. `/admin/session-analysis` shows the model actually resolved. |
 | `corpora` | `[]` (both) | Subset of `["chat", "analyst"]`. An empty list, an absent key, or a list containing only unrecognized values all mean "run both corpora". An unrecognized entry inside an otherwise-valid list is silently dropped, not rejected. |
+| `interval` | `1 hour` | How often each enabled corpus is swept, as a duration: `1 day`, `1 week`, `12h`, `90m`, `every 6 hours`, or a bare number meaning minutes. Clamped to `[5 minutes, 1 week]`. Wins over `interval_minutes` when both are set. A value this cannot read falls through to `interval_minutes` (and then to the default) with a logged warning rather than raising — same posture as every other knob here. `/admin/server-config` rejects an unreadable value at save time, which is the only moment a typo is visible to the operator who made it. |
+| `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
 | `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
@@ -105,21 +115,37 @@ answers `400` for an unregistered processor and would otherwise paint
 | `session-processor:facets` | `analyst` | `POST /api/admin/run-session-processor?processor=facets` |
 | `session-facets` | `chat` | `POST /api/jobs` with `{"kind": "session-facets"}` (LIGHT lane worker job) |
 
-Both fire on `SCHEDULER_SESSION_FACETS_INTERVAL` (seconds; default `3600`,
-i.e. `every 1h`). That env var is the **only** thing that sets the cadence:
-`FacetsProcessor.cadence_minutes = 60` mirrors the default and satisfies the
-`SessionProcessor` contract, but nothing reads it — no processor's real
-cadence is derived from that attribute. Hourly is deliberate: every tick can
-spend real LLM money, so this runs an order of magnitude less often than the
-cheap local processors.
+Both fire on the cadence `session_analysis.interval` sets (see
+[Configuration](#configuration)). `SCHEDULER_SESSION_FACETS_INTERVAL`
+(seconds) overrides it for one deployment without a config edit — an
+override, not the source. `FacetsProcessor.cadence_minutes = 60` mirrors the
+default and satisfies the `SessionProcessor` contract, but nothing reads it —
+no processor's real cadence is derived from that attribute. Hourly by default
+is deliberate: every tick can spend real LLM money, so this runs an order of
+magnitude less often than the cheap local processors.
+
+Whatever the duration says, the row is registered in the schedule grammar
+`is_table_due` reads, which counts in minutes and hours — so a weekly cadence
+appears in `/admin/scheduler-runs` as `every 168h`, not `every 1w`. The
+ceiling is one week: past that, `max_conversations_per_run` means a busy
+instance can accumulate a backlog it never drains, so the clamp is a
+guardrail against configuring that by accident. A long cadence is safe across
+restarts — the scheduler persists `last_run` to `state/scheduler_last_run.json`,
+so a weekly job neither re-fires on every boot nor loses its place.
 
 Each tick is additionally bounded by `max_conversations_per_run` (see
 [Configuration](#configuration)), by the chat driver's own 240s wall-clock
 budget, and — on the analyst side — by the session-pipeline runner's 150s
-per-tick budget. Running out of budget is not a failure on either side: the
-chat driver leaves its watermark where it was and re-reads the same page next
-tick (the conversations it already finished are cache hits); the analyst
-runner leaves the unvisited sessions unmarked and picks them up next tick.
+per-tick budget. These are now real bounds on the LLM call itself, not just
+on when the driver starts one: the chat driver passes its REMAINING tick
+budget to the extractor as a per-call `timeout_s` (below a ~5s floor it does
+not start the call at all), and the analyst driver passes a fixed 120s cap
+per call. Either way, the provider client's own timeout cuts a call already
+in flight at that deadline instead of running to the provider's worst case.
+Running out of budget is not a failure on either side: the chat driver leaves
+its watermark where it was and re-reads the same page next tick (the
+conversations it already finished are cache hits); the analyst runner leaves
+the unvisited sessions unmarked and picks them up next tick.
 
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from
@@ -130,7 +156,8 @@ mid-turn at tick time is left for the next tick rather than extracted twice.
 ## Incremental caching
 
 Facet extraction costs one LLM call per conversation, so both drivers cache
-on the pair **(source, thread_id, conversation_end)**. `conversation_end`
+on the pair **(source, thread_id, conversation_end)** (plus `prompt_version`,
+see below). `conversation_end`
 plays double duty: it is a reporting field on the stored row, and it is the
 cache key. A driver reads the current `(thread_id -> conversation_end)` map
 for its corpus once per tick (`SessionFacetsPgRepository.get_cache_keys`,
@@ -146,21 +173,23 @@ Two things invalidate the whole cache, not just one conversation:
 
 - **A processor `version` bump.** `FacetsProcessor.version` is read by the
   analyst-corpus session-pipeline framework; incrementing it reprocesses
-  every session regardless of its cached `conversation_end`. There is no
-  equivalent lever on the chat-corpus worker job today — see
-  [Known limitations](#known-limitations).
+  every session regardless of its cached `conversation_end`. The
+  chat-corpus worker job has no processor `version`; its equivalent lever is
+  the `PROMPT_VERSION` bump below.
 - **A `PROMPT_VERSION` bump** (`src/session_analysis/record.py`). This
-  constant is stored on every row (`prompt_version`) but nothing currently
-  reads it back to force a re-extraction — bumping it is a signal for a
-  human doing a deliberate prompt change to also force a backfill (see
-  [Known limitations](#known-limitations)), not an automatic trigger. Bump
+  constant is stored on every row (`prompt_version`) and read back on every
+  tick: `already_extracted` (`record.py`) treats a stored row as current only
+  when its `prompt_version` is at this generation or newer, and the chat
+  driver's watermark is versioned (`session_facets:v{PROMPT_VERSION}`), so a
+  bump re-walks and re-extracts the whole corpus automatically (see
+  [Known limitations](#known-limitations)). Bump
   it **only** for a deliberate prompt change: every existing row becomes
   stale project-wide the moment you do, and reprocessing the backlog costs
   real LLM money.
 
 ## Reconciliation: how `task_succeeded` is decided
 
-The LLM's own verdict is not the last word. Five ordered rules run in
+The LLM's own verdict is not the last word. Six ordered rules run in
 `src/session_analysis/reconcile.py::reconcile`; the **first** one that
 matches wins, and the winning rule name is stored on the row
 (`success_signal_source`) so a surprising verdict is always traceable back
@@ -172,25 +201,45 @@ to the rule that produced it rather than being a black box:
    fires for it). This outranks everything else, including a recorded
    error, because a run can log an error, recover, and still leave the user
    satisfied — the user is the authority on that outcome, not any inferred
-   signal.
-2. **`recorded_error`** — the platform *recorded* an error for this run
+   signal. Only rows with `source='user'` count here; when several people
+   rated one conversation, any thumbs-down wins (the pessimistic read).
+2. **`external_outcome`** — what became of the work *after* the
+   conversation: a `chat_message_feedback` row with
+   `source='external_outcome'`, filed by
+   `POST /api/v1/agents/{slug}/runs/{run_id}/outcome` (MCP
+   `agent_run_report_outcome`, CLI `agnes agent run outcome`) on the agent
+   run's last turn under `user_id='external:<run_id>:<kind>'` — its pull request
+   merged (`success`), closed unmerged or reverted (`failure`), reopened, or
+   a `custom` outcome. That is fact about whether the work landed, so it
+   outranks every signal read off the conversation itself, a recovered
+   error included — but never a person's own thumb (Rule 1). Several
+   outcomes of ONE run are a timeline, not a vote: that run's **latest**
+   wins (merged, then reverted, is a failure; merged again after a reopen is
+   a success). Outcomes of DIFFERENT runs in one conversation are
+   independent pieces of work, so they merge pessimistically: one run whose
+   work failed means the conversation did not fully land, however late
+   another run's success was reported. A failure is `behavioral` (the work was wrong, not the
+   machinery), carrying the model's own `failure_type` when it gave one,
+   else `quality_issue`. The analyst corpus has no agent runs and always
+   contributes `None`.
+3. **`recorded_error`** — the platform *recorded* an error for this run
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-3. **`abrupt_termination`** — the conversation ended on a tool result with
+4. **`abrupt_termination`** — the conversation ended on a tool result with
    no assistant reply after it. This fires for the analyst corpus, where a
    session can genuinely end mid-tool-call. It does not fire for the chat
    corpus — `role="tool"` never occurs there, because a tool result rides
    inside a user-role content block rather than its own role — so the
-   equivalent "died mid-flight" case on chat is caught by Rule 2 instead
+   equivalent "died mid-flight" case on chat is caught by Rule 3 instead
    (an incomplete streamed run surfaces as a recorded `error_types` entry;
    see `app/worker/kinds_session_facets.py::record_from_conversation`).
-4. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
+5. **`long_engaged`** — 15+ turns, the model's own confidence at least 0.5,
    sentiment not `"frustrated"`, and the model didn't explicitly say "no".
    People do not stay engaged for 15 turns in a conversation that is going
    nowhere, so a long, calm conversation reads as a success even when the
    model declines to commit to one.
-5. **`llm_verdict`** — falls through to the model's own `task_succeeded`
+6. **`llm_verdict`** — falls through to the model's own `task_succeeded`
    field. A **missing** verdict (the model omitted the field, or the
    response failed to parse) is treated as failure, never as success by
    default.
@@ -303,23 +352,125 @@ first experience.
 
 Both routes require admin (`Depends(require_admin)`).
 
+## Late feedback
+
+A thumbs-up/down is Rule 1, the highest-precedence signal in reconciliation,
+and an external outcome (Rule 2) usually arrives days after the run — but both
+land in `chat_message_feedback`, which moves neither
+`chat_sessions.last_message_at` nor `conversation_end`. A conversation
+extracted at 10:05 and thumbed-down at 11:00 therefore satisfies *neither*
+revisit mechanism on its own: the chat driver's keyset walk has already
+passed it, and its `(conversation_end, prompt_version)` cache key is
+unchanged, so it reads as already done.
+
+The chat driver keeps a second cursor for exactly this, ordered by feedback
+time instead of conversation time (`session_facets:v<N>:feedback` in
+`export_watermarks`, the same shape `conversation-export` uses for the same
+problem). It runs after the main walk on every tick — including a tick whose
+walk found nothing, which is the steady state and precisely when a late thumb
+has no other way of being noticed.
+
+**It makes no LLM call.** Rules 1–2 return before rules 3–6 are reached, so
+a rated (or outcome-reported) conversation derives its entire verdict from the
+rating plus, on the
+negative branch, the model's `failure_type` and `failure_detail` — both
+already stored on the row. The transcript has not changed; only the feedback
+has. So the sweep reconciles **in place**, rewriting only the six reconciled
+columns plus `extracted_at`, and re-extraction stays reserved for a
+conversation that actually changed.
+
+Four details worth knowing:
+
+- Rule 1's negative branch needs the model's own `failure_type`/
+  `failure_detail`, and reconciliation overwrites those columns with
+  whichever rule won — so the row keeps the model's raw output separately in
+  `llm_failure_type` / `llm_failure_detail` (migration 0136), written once at
+  extraction and never touched again. That is what makes a swept verdict
+  identical to a freshly extracted one however often the thumb flips: a
+  *positive* rating deliberately clears the reconciled failure fields (a
+  successful row still labelled `capability_gap` contradicts itself), so an
+  up-then-down flip would otherwise have nothing left to carry forward.
+  Rows predating 0136 carry NULL and fall back to the reconciled fields,
+  trusted only when `success_signal_source` is `llm_verdict`,
+  `explicit_feedback` or `external_outcome` — a row decided by Rule 3 or
+  Rule 4 stores a *derived* type (`rate_limit_error`,
+  `abrupt_termination`), and feeding that back through Rule 1 or 2 would
+  store the self-contradictory `rate_limit_error` /
+  `behavioral` pairing.
+- **Every scanned conversation is reconciled, including one the same tick just
+  extracted.** Skipping those reads as an obvious saving — their record
+  already carried the feedback visible when the page was read — but it loses
+  data: a thumb landing *after* that read and before the scan is in neither
+  the record nor the sweep, while the watermark still advances past it, and
+  nothing revisits the conversation afterwards. The redundant case is free
+  anyway: the recomputed verdict matches what is stored, so no write happens.
+- The write is a compare-and-set on `(conversation_end, prompt_version)`. If
+  a fresh extraction moved the row on in between, the sweep re-reads and
+  decides again against the row that won — it does *not* assume that
+  extraction saw the thumb, because one that read the conversation first
+  stores a newer `conversation_end` that wins outright. While any
+  conversation stays unresolved the sweep holds its cursor rather than
+  stepping past a thumb it has not applied. The reverse
+  race is closed in `upsert`, by giving the verdict its own freshness clock.
+
+  Two writers produce verdicts — a full extraction and the sweep — and both
+  decide Rule 1 from a feedback snapshot. The conversation's own
+  `(conversation_end, prompt_version)` pair cannot order them (an extraction
+  that snapshotted one thumb and blocked in its LLM call writes at the same
+  pair as the sweep that has since applied the thumb replacing it), and
+  neither can `success_signal_source`, since both rows say
+  `explicit_feedback`. So each writer stamps `feedback_seen_at` — the newest
+  `chat_message_feedback.updated_at` it actually observed — and a verdict
+  computed from older feedback never replaces one computed from newer. NULL
+  orders below every timestamp: no feedback seen, an analyst-corpus row, or a
+  row predating the column.
+
+  Only the six verdict columns (and that stamp) are held back. A
+  stale-feedback extraction may still carry a genuinely newer transcript, and
+  those facets land either way. A prompt-version bump rewrites everything.
+
+  The sweep's own compare-and-set applies the same ordering, because two
+  *sweeps* can race each other too: one reads a thumbs-down and stalls, the
+  user flips to thumbs-up, the other stores it, and the first would otherwise
+  restore the withdrawn failure — the conversation never changed, so the
+  freshness pair alone cannot tell them apart.
+- **The sweep does not need an LLM.** Reconciling late feedback reads and
+  writes Postgres only, so an instance holding facet rows that has since lost
+  its provider credentials still applies new thumbs: the sweep runs first and
+  its writes commit, and the provider error is then re-raised so the job
+  fails. That ordering is deliberate — the worker marks any *returned* result
+  completed, so reporting the outage in the result dict would hide a dead
+  provider from job-failure monitoring.
+- The feedback cursor only moves forward. Two handlers can be in flight (the
+  queue dedupes a pending key, not a running one), so a handler that started
+  first must not overwrite progress a later one recorded — the same guard the
+  main walk keeps on its own watermark, on the whole keyset pair.
+- The window's upper bound lags real time by `FEEDBACK_VISIBILITY_LAG`.
+  `chat_message_feedback.updated_at` comes from `current_timestamp`, fixed at
+  *transaction start*, so a write can carry a timestamp older than a freshly
+  read `now()` and still be invisible to the sweep's snapshot. Sweeping to
+  `now()` and parking the cursor there would leave such a row in no window at
+  all. The cursor parks at the lagged bound instead, so the next window starts
+  exactly where this one stopped.
+- A conversation with no stored facet row is *waited for*, not skipped: its
+  first extraction may be in flight holding a pre-feedback record, and that
+  insert has no stored row to be ordered against. The wait is bounded by
+  `PENDING_EXTRACTION_GRACE` — a conversation that never gets extracted must
+  not pin the cursor and block every later thumb — after which the sweep moves
+  on and the walk applies the feedback whenever it reaches the conversation.
+
+Bumping `PROMPT_VERSION` still re-extracts everything, but it is no longer
+the only way to pick up accumulated feedback.
+
 ## Known limitations
 
-- **Late feedback does not refresh an already-extracted facet.** A thumbs-up
-  or thumbs-down is reconciliation Rule 1 — the highest-priority signal there
-  is — but feedback is stored separately and moves neither
-  `chat_sessions.last_message_at` nor the conversation's `conversation_end`.
-  A conversation extracted at 10:05 and thumbed-down at 11:00 satisfies
-  neither revisit mechanism: the keyset walk has already passed it, and the
-  `(thread_id, conversation_end)` cache key is unchanged, so the stored
-  verdict stays stale and the dashboard keeps reporting the old outcome.
-  `conversation-export` solves the same problem with a separate late-feedback
-  sweep (`records_for_session_ids` in `src/conversation_export.py`); this
-  driver has no equivalent yet. Until it does, treat the success rate as
-  reflecting what the model judged at extraction time, not what users later
-  said. Bumping `PROMPT_VERSION` re-extracts everything and does pick up
-  accumulated feedback, but it pays for the whole corpus again — see the
-  bullet below.
+- **A thumbs-down on a technical failure is filed as behavioral.** Rule 1
+  hardcodes `failure_category="behavioral"`: a thumb is read as a statement
+  about the answer, so a conversation that failed on a rate limit and was
+  then thumbed down moves out of the technical bucket. This affects the
+  category split on the admin page, never the success rate. It applies
+  identically to a fresh extraction and to the late-feedback sweep above —
+  the sweep reproduces Rule 1 exactly rather than having its own opinion.
 - **A slow provider can overrun the tick budget.** `TICK_BUDGET_SECONDS`
   stops the worker STARTING new extractions; it cannot interrupt one already
   in flight, and the executor waits for every running call before the tick
@@ -350,3 +501,322 @@ Both routes require admin (`Depends(require_admin)`).
   bump it deliberately and with the corpus size in mind, not as a routine
   edit. Bump the processor's `version` alongside it so the analyst corpus's
   own framework-level state is invalidated too.
+
+## Clustering (leaf topics)
+
+A second increment on top of facet extraction: rather than relying only on
+the hand-authored `task_category` enum, an hourly job embeds each
+conversation's distilled facets and clusters them with KMeans, discovering
+leaf topics at whatever resolution the corpus actually has — a reference
+pipeline resolving 25k+ conversations into ~121 topics is the shape this
+targets. **The one invariant: clustering runs on distilled facet text, never
+on raw transcripts.** Facet text is cheap to embed, safe to store and show,
+and clusters far better than a transcript would, because extraction has
+already discarded the surface variation (greetings, formatting, tool-call
+noise, phrasing habits) that would otherwise dominate embedding distance. A
+future change that reaches back to the transcript for clustering input would
+be a regression of this idea, not an optimization of it.
+
+Design rationale:
+[`superpowers/specs/2026-09-16-session-analysis-clustering-design.md`](superpowers/specs/2026-09-16-session-analysis-clustering-design.md).
+
+**This requires the `agnes[embeddings]` extra — the published `-rich`
+image.** Agnes ships a self-hosted embedder (`src/ingest/embeddings.py`,
+bge-small-en-v1.5, 384-dim), but that module lives behind the `embeddings`
+extra, which pulls in `torch` and is not part of the default server image.
+Clustering additionally needs `scikit-learn` (also declared in that extra).
+On any other image, `session_analysis.clustering.enabled` can still be set
+to `true`, but every read and job reports a clean "requires
+`agnes[embeddings]`" reason rather than an error — see
+[Availability](#availability) below.
+
+Clustering is off by default, and is a **separate** gate nested under facet
+extraction: turning it on requires `session_analysis.enabled: true` as well
+as `session_analysis.clustering.enabled: true`, because an instance running
+facets on the default image needs to be able to leave clustering off
+without that reading as a misconfiguration.
+
+### Three cache tiers
+
+Facets arrive continuously (one conversation per hourly tick); a KMeans fit
+is a batch operation over the whole corpus. Reconciling the two is three
+cache tiers, each invalidated only by the tier above it — change cascades
+downward and never back up:
+
+| Tier | Key | Invalidated by | Cost |
+|---|---|---|---|
+| Facet | `(source, thread_id, conversation_end)` | a new turn | 1 LLM call |
+| Embedding | `text_sha256` of the composed facet text | the facet text changing, or an `EMBEDDING_VERSION` bump | local, free |
+| Assignment | `(run_id, source, thread_id)` | a new fit, or a newer embedding for that row | k dot products |
+
+The assign job's row selection for embedding is three clauses — no stored
+embedding, a changed `text_sha256`, or a stale `embedding_version` — and its
+row selection for assignment is **`assigned_at < embedded_at`, not merely
+"has no assignment row."** A re-extracted conversation already has an
+assignment for the active run — a stale one, pointing at whatever topic its
+previous facet text landed in. Selecting only unassigned rows would leave it
+stale forever; comparing the two timestamps catches both "never assigned"
+and "assigned before the current embedding" with no extra column. This
+matters most under a `PROMPT_VERSION` bump, which re-extracts the whole
+corpus and would otherwise leave every assignment silently pointing at a
+vector that no longer exists.
+
+Fit and assign are separate operations. **Assign** (hourly) embeds pending
+rows and moves newly-embedded ones onto the active run's nearest centroid —
+no refit, no renaming, no LLM call. **Fit** (job-chained, see
+[Scheduling](#scheduling-1)) reads every currently-embedded row, runs
+KMeans, and writes a brand-new `session_topic_runs` row before flipping it
+`active` and marking the previous run `superseded`. A completed run is
+immutable; a fit never rewrites facets or embeddings.
+
+### Configuration
+
+All keys live under `session_analysis.clustering:` in `instance.yaml`,
+nested under `session_analysis:`:
+
+| Key | Default | Bounds / notes |
+|---|---|---|
+| `enabled` | `false` | Same truthy-string coercion as `session_analysis.enabled` above. A separate gate — see [above](#clustering-leaf-topics). |
+| `target_topic_size` | `200` | Clamped to `[20, 5000]`. Sizes `k`: see [How k is chosen](#how-k-is-chosen) below. |
+| `min_topic_size` | `5` | Clamped to `[2, 100]`. A cluster smaller than this collapses into the reserved miscellaneous topic (`topic_id = 0`). |
+| `min_conversations` | `100` | Clamped to `[10, 100000]`. Below this the fit refuses and reports "not enough analysed conversations to cluster," rather than emitting a k=2 result that looks like an answer. |
+| `max_topics` | `500` | Clamped to `[2, 2000]`. Upper bound on `k` regardless of corpus size. |
+| `refit_interval_days` | `7` | Clamped to `[1, 365]`. An active run older than this is due for a refit even with no drift. |
+| `refit_drift_threshold` | `0.20` | Clamped to `[0.01, 1.0]`. Fraction of the active run's assignments placed by nearest-centroid (`assigned_by='nearest_centroid'`) rather than by the fit itself; crossing it enqueues a refit. |
+| `random_seed` | `42` | Clamped to `[0, 2147483647]`. Passed to `MiniBatchKMeans`; the same embeddings, seed and `k` reproduce the same topics. |
+| `max_embed_per_run` | `2000` | Clamped to `[1, 50000]`. Per-tick cap on how many pending facet rows the assign job embeds. |
+
+`get_session_analysis_clustering_config()` (`app/instance_config.py`) is the
+single resolution point, mirroring `get_session_analysis_config()`: it
+returns `None` — not a dict with `enabled: False` — whenever
+`session_analysis` itself is off, so every caller guards with one
+`if cfg is None: return`. A malformed value is clamped or defaulted, never
+raised, because this is read on a scheduler tick. The commented block in
+`config/instance.yaml.example` documents the same keys and defaults.
+
+### Scheduling
+
+One scheduler row, `session-topics-assign` (LIGHT lane), on
+`SCHEDULER_SESSION_TOPICS_INTERVAL` (seconds, default `3600`, i.e. hourly) —
+registered in `services/scheduler/__main__.py::build_jobs()` only when
+clustering is enabled, same off-by-default discipline as `session-facets`.
+
+There is **no scheduler row for `session-topics-fit`.** The fit is
+job-chained from the end of every assign tick instead of cron'd: if there is
+no active run, the active run's `embedding_version` no longer matches the
+current `EMBEDDING_VERSION` constant, the run is older than
+`refit_interval_days`, or drift exceeds `refit_drift_threshold`, the assign
+job enqueues a fit under the **fixed** idempotency key
+`session-topics-fit`. The jobs table's partial unique index covers
+`status IN ('queued', 'running')`, so the fixed key dedupes against a fit
+that is already *running*, not merely one still pending — two overlapping
+assign ticks, or an operator clicking "Refit now" while an automatic fit is
+in flight, cannot spawn two concurrent KMeans runs; the click joins whatever
+is already running instead of racing it. `POST
+/api/admin/session-analysis/topics/refit` enqueues under that same key.
+
+### How k is chosen
+
+`k = clamp(round(n / target_topic_size), 2, max_topics)`. At 25k
+conversations and the default `target_topic_size = 200`, that is k = 125,
+next to the reference pipeline's ~121 from a similarly-sized corpus.
+
+**There is no silhouette sweep.** A sweep multiplies runtime by the
+candidate count for a score that is notoriously flat on cosine-normalized
+384-dimensional text embeddings, and the actual constraint on `k` here is
+not a statistical optimum — it is how many topics a human can review, and
+how many an eventual naming pass can afford to name. Sizing `k` by target
+topic size states that constraint directly instead of laundering it through
+a metric that was never measuring it.
+
+### The miscellaneous bucket
+
+Any cluster smaller than `min_topic_size` collapses into a single reserved
+topic (`topic_id = 0`, `is_misc = true`) rather than surfacing as its own
+row. This targets the failure mode that actually shows up in practice —
+KMeans emitting a handful of degenerate slivers alongside the real topics —
+not run-of-the-mill outliers.
+
+**Per-point outliers are not bucketed.** A single conversation sitting far
+from every centroid keeps its own topic assignment; its distance is stored
+and surfaced on the drill-through view, because a conversation far from
+every centroid is information about the run, not a defect in the
+conversation that needs hiding.
+
+### Availability
+
+Reading or acting on topics can report one of five distinct reasons rather
+than a generic "unavailable" — conflating any of these would send an
+operator down the wrong fix:
+
+1. `session_analysis.enabled` is `false` — session analysis itself is off.
+2. `session_analysis.clustering.enabled` is `false` — clustering specifically is off.
+3. the embedding model degraded on a worker at runtime — either an encode
+   failed, or the model never loaded at all. **Restart the worker** (for a
+   model that never loaded, fix its weight cache or the host's egress
+   first) — not the extra's fault.
+4. the `agnes[embeddings]` extra is absent — **rebuild with the `-rich` image**.
+5. the app-state backend is DuckDB — every read answers `available: false`
+   with the reason `requires the Postgres app-state backend`, as a clean
+   `200` rather than an error; both worker jobs degrade the same way (a
+   `"skipped"` result) rather than raising, matching the same
+   catch-and-degrade convention `session_facets`' own consumers use (see
+   [Where the data lands](#where-the-data-lands) above — the *raw* repo
+   resolution still raises the typed `RequiresPostgresBackend`, which is
+   what the two READ endpoints (`GET /topics`, `GET /topics/{topic_id}`) and
+   both job handlers each catch explicitly). The refit endpoint touches no
+   Postgres-only repo of its own — it enqueues through `jobs`, a frozen
+   dual-backend pair — so it used to answer `"enqueued"` on DuckDB and let
+   the queued `session-topics-fit` job degrade later, which meant an
+   operator was told a refit was coming that could never run. The shared
+   availability gate now resolves a clustering repo itself, so this state
+   is refused up front (`"skipped"`, same Postgres-backend reason) and
+   `refit_available` reports it too, which is what keeps the page's button
+   off rather than offering a control guaranteed to do nothing.
+
+States 3 and 4 look identical from `embedding_capability()` alone (it
+returns `False` for both, and it documents that a degraded model IS the
+truth once it happens), and the `/admin/session-analysis` page renders in
+the **api** process while the embedder degrades in a **worker** process, so
+the api side has no in-memory way to see it. The assign job closes that gap
+by raising a typed `EmbedderDegraded` on any encode failure, whose message
+carries the marker `embedder_degraded:`; the worker runtime persists that
+into `jobs.error`, and the page reads it back
+(`jobs_repo().list(kind="session-topics-assign", limit=1)`) to report state
+3 specifically.
+
+There are two ways into state 3, and `_load_model` collapses both of them
+with state 4 by caching `_model = False` for all three: a failed *encode*,
+and a failed model *construction* — a rich image on an egress-restricted
+host with no cached weights. The second used to be reported as state 4 and
+skipped cleanly on every tick, while the api process (whose own `_model` is
+still `None`, so `embedding_capability()` falls through to a package probe)
+rendered the feature as healthy indefinitely. The assign job now asks
+whether the package itself is importable — `embedding_extra_installed()`,
+which deliberately ignores the cached model — and treats "importable but
+unloadable" as a degradation, persisted and raised exactly like an encode
+failure. State 4 stays a clean skip, because a missing package is not a
+degradation.
+
+A degraded embedder is **process-wide and sticky until that
+worker restarts** — `embed_texts` flips its cached model off permanently on
+any encode failure — so the assign job keeps failing and retrying (every 5
+minutes, per its `retry_in_seconds`) until someone restarts it. That is
+intended, not a bug: it is the loudest available signal for a state that
+needs a human to notice it, and it is why state 3 is reported as its own
+page state instead of folded into state 4 — the fixes are different
+(restart a process vs. rebuild an image).
+
+The page's **Refit topics** button follows a *different* gate from the panel
+around it, and `GET /topics` answers both questions rather than letting the
+browser infer one from the other: `available` for the read, `refit_available`
+(with `refit_reason`) for a fit. A fit clusters vectors that are already
+stored, so it survives states 3 and 4 — and state 3 is exactly when a stale
+run most needs refitting, because a degraded assign job raises at its own
+embedder gate and can no longer job-chain a refit. Gating the button on
+`available` disabled the one control still capable of recovering the run.
+Both gates are `_clustering_availability`, called with and without
+`needs_embedder`; neither is a browser's to guess at.
+
+### Known limitations
+
+- **Assignment rows have no foreign key to `session_facets`.** This is
+  deliberate, not an oversight: an `ON DELETE CASCADE` would mutate a
+  *completed* run — deleting a facet row would silently shrink a historical
+  run's assignment count while that run's stored `session_topics.size`
+  stayed put, contradicting the invariant that a completed run is immutable.
+  `ON DELETE RESTRICT` would instead block facet retention outright. Neither
+  is acceptable, so there is no FK at all. **If a facet-retention or purge
+  job is ever added, it must purge `session_topic_assignments` rows
+  alongside**, or they will orphan.
+- **A degraded embedder is process-wide and sticky until that worker
+  restarts.** See [Availability](#availability) above — the assign job will
+  keep failing and retrying every five minutes until someone restarts the
+  worker. That is intended, not a bug.
+- **An `EMBEDDING_VERSION` or `PROMPT_VERSION` bump re-embeds the whole
+  corpus and forces a refit.** A version bump invalidates every stored
+  embedding (the cache key includes it) *and* the active run, because that
+  run's centroids are points in the old vector space and assigning a
+  newly-embedded row against them would be meaningless rather than merely
+  imprecise. Embedding is local and free, so this is not an LLM bill — but
+  it is not instant either, and a large corpus takes real wall-clock time to
+  drain through `max_embed_per_run`-sized ticks.
+- **Drift and the pending-embeddings count answer different questions, and
+  neither substitutes for the other.** Drift is the fraction of the active
+  run's assignments placed by nearest-centroid since the fit — "are the
+  topics still true." Pending-embeddings is the count of analysed
+  conversations with no current embedding — "are the topics still about
+  everything." A growing never-embedded backlog (a stuck assign job, or an
+  operator who raised `min_conversations` above what has actually been
+  embedded) is invisible to drift, which only ever looks at rows that
+  already have an assignment; that is why the page reports both numbers
+  side by side rather than folding one into the other.
+- **Topics carry provisional names only.** Each topic's `provisional_name`
+  is the `task_label` of the conversation nearest its centroid — zero LLM
+  cost, computed inside the fit, and good enough to be actionable ("Debug a
+  failing snapshot fetch (+212 similar)" rather than "Cluster 47 (213)")
+  but not a final name. LLM-generated naming is a later increment.
+- **For whoever builds the naming increment: auto-refit is free only because
+  this increment makes zero LLM calls anywhere** — embedding, the fit, and
+  incremental assignment are all local. Once an LLM names each topic, an
+  automatic refit implies an automatic re-naming bill across every topic on
+  every trigger (age, drift, or a version bump). The naming increment must
+  decide explicitly whether naming follows a refit automatically or waits
+  for an operator to trigger it — this is recorded here so that call gets
+  made deliberately rather than inherited by default.
+- **Embedding-model weights are fetched on first load, not baked into the
+  image.** This feature is the first *unattended* caller of `embed_texts`
+  running inside a worker (every prior caller was a request-driven admin
+  action) — `_load_model` (`src/ingest/embeddings.py`) instantiates
+  `SentenceTransformer(_MODEL_NAME)`, which downloads weights from the model
+  hub on first use when nothing is already cached locally; nothing in the
+  `-rich` image pre-bakes them. On an egress-restricted instance that
+  download fails, `embed_texts` degrades exactly like a real encode failure
+  would — the cached model latches to `False` permanently (see
+  [Availability](#availability) above) — so the gate reports "restart the
+  worker to recover" / "rebuild with the `-rich` image" for what is actually
+  a network-egress problem, not a missing extra or a dead process.
+- **Refit churn is expected during the initial backfill, not a bug.** At
+  `max_embed_per_run = 2000` on a corpus of 25k conversations, drift exceeds
+  the default 20% threshold on nearly every assign tick from roughly the
+  third tick onward — the newly-embedded share of the corpus is still large
+  relative to what the last fit covered — so a refit runs about once an
+  hour, with every topic's id renumbered each time (KMeans labels are not
+  stable across fits), until the backlog fully drains. This is the intended
+  behavior of the drift threshold, not a mistuned default, but it does mean
+  topic ids are not a stable identifier to link against during a backfill.
+- **The drift banner reports counts, not the mean-distance ratio the design
+  also calls for.** `drift_for` (`src/repositories/session_topics_pg.py`)
+  returns only `{"total", "incremental"}` — the fraction of assignments
+  placed by nearest-centroid since the fit. The design additionally
+  describes a mean-distance-based signal (how far incrementally-assigned
+  points sit from their centroid, not merely how many there are), which
+  would catch a corpus that has drifted qualitatively even while the
+  incremental *share* stays under threshold. That signal does not exist yet
+  — recorded here as a known gap deferred to a later increment, not
+  something the current page silently claims to already show.
+- **A collapsed sliver's per-point distances are measured against its
+  pre-collapse centroid, not the miscellaneous bucket's.** `collapse_small_
+  topics` folds several undersized KMeans clusters into the single
+  `topic_id = 0` bucket, but each member's stored `distance` was computed in
+  `kmeans_fit` before the collapse, against that member's ORIGINAL cluster's
+  centroid — not the mean-of-members centroid `_centroids_for` gives the
+  miscellaneous bucket afterward. A distance shown on the drill-through view
+  for a miscellaneous-bucket conversation is therefore a real number, just
+  not one measured against the same center the bucket itself now reports.
+  Scoped out deliberately (Devin review, PR #2746): this only affects
+  per-point distances for already-collapsed slivers, never the bucket's own
+  `mean_distance` or membership, and recomputing every collapsed member's
+  distance against the new mean centroid is a real but separate change, not
+  bundled into this fix wave.
+- **The drift-driven refit trigger lags by up to one assign tick.**
+  `_refit_reason` is evaluated inside `run_assign`, which runs on the
+  `session-topics-assign` schedule (hourly by default). A refit that becomes
+  due partway through a tick interval is not enqueued until the NEXT tick
+  notices it, so the trigger is accurate to within one tick, not
+  instantaneous. Harmless: a refit landing at most one hour later than the
+  threshold was crossed does not change which conversations get assigned in
+  the meantime (the active run's centroids are still used, exactly as
+  designed for every other refit reason — see the note on `run` staying
+  non-`None` in `run_assign`'s docstring), so this is a bounded delay, not a
+  correctness gap.

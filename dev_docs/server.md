@@ -66,19 +66,21 @@ Application logs are written to stdout/stderr and captured by Docker.
 
 ```bash
 # Quick check
-curl https://your-instance.example.com/health
+curl https://your-instance.example.com/api/health
 
 # With response body
-curl -s https://your-instance.example.com/health | python3 -m json.tool
+curl -s https://your-instance.example.com/api/health | python3 -m json.tool
 ```
 
 Expected response:
 ```json
-{"status": "ok"}
+{"status": "ok", "db_schema": "ok", ...}
 ```
 
-The `/health` endpoint also checks DuckDB connectivity and returns `503` if
-the database is unavailable.
+The `/api/health` endpoint also runs the system-DB schema check and reports
+`"status": "unhealthy"` (still HTTP 200) when it fails; `/healthz` and `/readyz`
+are the unauthenticated load-balancer probes, and `/api/health/detailed`
+(Bearer token) has per-service detail.
 
 ## Data Sync
 
@@ -88,8 +90,9 @@ the database is unavailable.
 # Via API
 curl -X POST http://localhost:8000/api/sync/trigger
 
-# Sync a single table
-curl -X POST "http://localhost:8000/api/sync/trigger?table=table_name"
+# Sync a single table (table ids go in the JSON body)
+curl -X POST http://localhost:8000/api/sync/trigger \
+  -H "Content-Type: application/json" -d '{"tables": ["table_name"]}'
 ```
 
 ### Check sync status
@@ -297,13 +300,12 @@ JIRA_WEBHOOK_SECRET=<generate with: python -c "import secrets; print(secrets.tok
 JIRA_API_TOKEN=<API token from https://id.atlassian.com/manage-profile/security/api-tokens>
 ```
 
-Add to `config/instance.yaml`:
-```yaml
-jira:
-  domain: "your-org.atlassian.net"
-  email: "integration-user@your-domain.com"
-  webhook_secret: "${JIRA_WEBHOOK_SECRET}"
-  api_token: "${JIRA_API_TOKEN}"
+Also add to `.env` (the Jira connector is configured by `JIRA_*` environment
+variables only — `connectors/jira/service.py`; there is no `jira:` block in
+`instance.yaml`):
+```bash
+JIRA_DOMAIN=your-org.atlassian.net
+JIRA_EMAIL=integration-user@your-domain.com
 ```
 
 ### Jira webhook setup

@@ -40,6 +40,11 @@ from src.remote_engines import (
     rewrite_bare_names,
     strip_one_trailing_semicolon,
 )
+from src.sql_masking import (
+    UnterminatedSqlLiteralError,
+    mask_engine_sql,
+    strip_trailing_statement_separator,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +161,75 @@ def _policied_targets(rows: Sequence[dict], default_catalog: str) -> Dict[Tuple[
     return out
 
 
+def _resolve_reference(
+    name: str,
+    db: str,
+    catalog: str,
+    by_name: Dict[str, dict],
+    by_target: Dict[Tuple[str, str, str], dict],
+    default_catalog: str,
+) -> Tuple[Optional[dict], bool, Optional[Tuple[str, str, str]]]:
+    """``(row, qualified, target_key)`` for one lowercased table reference.
+
+    The one place a Databricks reference is mapped onto a registry row — the
+    gate below and :func:`referenced_row_ids` both call it, so what the gate
+    authorised and what a cached result is later re-checked against are the
+    same rows.
+    """
+    if not db and not catalog:
+        return by_name.get(name), False, None
+    if catalog == PATH_PREFIX:
+        # dbx."<bucket>"."<table>" — `bucket` follows the same rule as on a
+        # registry row (a dotted bucket pins its own catalog), so resolve it
+        # with the same helper rather than a second copy of the convention.
+        from connectors.databricks.extractor import split_bucket
+
+        bucket_catalog, bucket_schema = split_bucket(db, default_catalog)
+        target_key = (bucket_catalog.lower(), bucket_schema.lower(), name)
+        return by_target.get(target_key), True, target_key
+    target_key = ((catalog or default_catalog).lower(), db, name)
+    return by_target.get(target_key), True, target_key
+
+
+def referenced_row_ids(sql: str, rows: Sequence[dict], default_catalog: str) -> Optional[List[str]]:
+    """Registry ids of every Databricks table ``sql`` reads, or ``None`` when
+    any reference cannot be resolved (or the statement does not parse).
+
+    Resolution is :func:`_gate_table_references`'s, reference for reference;
+    only the grant check is left out, because the caller (the artifacts
+    viewer-cache re-check) asks "which tables" now and "may this viewer read
+    them" separately, every time a cached result is served. ``rows`` are the
+    ``query_mode='remote'`` Databricks registry rows.
+    """
+    import sqlglot
+    from sqlglot import exp
+
+    try:
+        tree = sqlglot.parse_one(sql, dialect="databricks")
+    except Exception:
+        return None
+    if tree is None:
+        return None
+    cte_names = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE) if c.alias_or_name}
+    by_name = {str(r["name"]).lower(): r for r in rows if r.get("name")}
+    by_target = _resolved_targets(rows, default_catalog)
+    ids: List[str] = []
+    for tbl in tree.find_all(exp.Table):
+        name = (tbl.name or "").lower()
+        db = (tbl.db or "").lower()
+        catalog = (tbl.catalog or "").lower()
+        if not name:
+            continue
+        if not db and not catalog and name in cte_names:
+            continue
+        row, _qualified, _target = _resolve_reference(name, db, catalog, by_name, by_target, default_catalog)
+        if row is None or not row.get("id"):
+            return None
+        if row["id"] not in ids:
+            ids.append(str(row["id"]))
+    return ids
+
+
 def _gate_table_references(
     sql: str,
     rows: Sequence[dict],
@@ -235,24 +309,7 @@ def _gate_table_references(
             continue
 
         display = ".".join(p for p in (tbl.catalog, tbl.db, tbl.name) if p)
-        row = None
-        qualified = True
-        target_key: Optional[Tuple[str, str, str]] = None
-        if not db and not catalog:
-            row = by_name.get(name)
-            qualified = False
-        elif catalog == PATH_PREFIX:
-            # dbx."<bucket>"."<table>" — `bucket` follows the same rule as on a
-            # registry row (a dotted bucket pins its own catalog), so resolve it
-            # with the same helper rather than a second copy of the convention.
-            from connectors.databricks.extractor import split_bucket
-
-            bucket_catalog, bucket_schema = split_bucket(db, default_catalog)
-            target_key = (bucket_catalog.lower(), bucket_schema.lower(), name)
-            row = by_target.get(target_key)
-        else:
-            target_key = ((catalog or default_catalog).lower(), db, name)
-            row = by_target.get(target_key)
+        row, qualified, target_key = _resolve_reference(name, db, catalog, by_name, by_target, default_catalog)
 
         if row is None:
             return {
@@ -632,8 +689,28 @@ def wrap_with_limit(sql: str, limit: int) -> str:
     it as ending the statement early. ``/api/query``'s SELECT-only guard
     tolerates exactly one trailing ``;`` (routine SQL formatting), so strip it
     here too or that tolerated query fails at the warehouse instead of running.
+
+    The newline before the closing paren is deliberate, not cosmetic: it
+    stops a trailing line comment left behind by the strip (e.g.
+    ``SELECT 1 -- generated;`` -> ``SELECT 1 -- generated``) from swallowing
+    the wrap's own closing paren and ``LIMIT``.
+
+    The strip runs against a Spark-SQL-masked copy, not the raw text: in
+    ``SELECT 1; -- generated;`` the LAST `;` is the inert one inside the
+    comment, and removing that one would leave the real terminator in place
+    to end the statement early inside the wrap. Masking with the engine's
+    own lexer (`mask_engine_sql`) is what makes "the last `;` that is really
+    a terminator" answerable here. A statement whose literals or block
+    comments do not close cannot be masked coherently; that falls back to
+    the raw one-character rule, which is what this site did before — the
+    warehouse then rejects the unterminated SQL itself.
     """
-    body = strip_one_trailing_semicolon(sql)
+    try:
+        masked = mask_engine_sql(sql, dialect="databricks")
+    except UnterminatedSqlLiteralError:
+        body = strip_one_trailing_semicolon(sql)
+    else:
+        body = strip_trailing_statement_separator(sql, masked).rstrip()
     return f"SELECT * FROM (\n{body}\n) AS agnes_remote_q LIMIT {int(limit)}"
 
 

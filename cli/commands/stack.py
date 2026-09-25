@@ -27,7 +27,9 @@ import typer
 
 from cli.client import api_get, api_post, api_delete
 
-stack_app = typer.Typer(help="Manage your stack (data packages + memory domains)")
+stack_app = typer.Typer(
+    help="Manage your stack (data packages + memory domains) — see also `agnes library` for the unified view"
+)
 
 
 _SUPPORTED_TYPES = ("data_package", "memory_domain")
@@ -294,17 +296,16 @@ def stack_remove(
 #
 # "Collection" is the canonical name for a file corpus (see `agnes
 # collections`); this group used to be named "artefacts", which read as a
-# second, unrelated noun for the same thing. `artefacts` is kept as a
-# DEPRECATED ALIAS — same Typer, same REST surface (`/api/stack/artefacts/*`
-# is unchanged; only the CLI-facing wording moved).
+# second, unrelated noun for the same thing. The REST surface keeps the old
+# noun (`/api/stack/artefacts/*` is unchanged; only the CLI-facing wording
+# moved).
 # ---------------------------------------------------------------------------
 
-artefacts_app = typer.Typer(help="Add/remove collections (file corpora) in your Stack")
-stack_app.add_typer(artefacts_app, name="collections")
-stack_app.add_typer(artefacts_app, name="artefacts", help="(deprecated alias of `collections`)")
+stack_collections_app = typer.Typer(help="Add/remove collections (file corpora) in your Stack")
+stack_app.add_typer(stack_collections_app, name="collections")
 
 
-@artefacts_app.command("list")
+@stack_collections_app.command("list")
 def artefacts_candidates(as_json: bool = typer.Option(False, "--json")):
     """List collections eligible to add to your Stack — accessible to you
     (owned, shared with you/your team, or workspace-published) and not
@@ -337,7 +338,7 @@ def artefacts_candidates(as_json: bool = typer.Option(False, "--json")):
         )
 
 
-@artefacts_app.command("add")
+@stack_collections_app.command("add")
 def artefacts_add(collection_id: str = typer.Argument(..., help="Collection id")):
     """Add a collection to your Stack so the default agent can use it."""
     resp = api_post(f"/api/stack/artefacts/{collection_id}")
@@ -346,7 +347,7 @@ def artefacts_add(collection_id: str = typer.Argument(..., help="Collection id")
     typer.echo(f"Added {collection_id} to your Stack.")
 
 
-@artefacts_app.command("remove")
+@stack_collections_app.command("remove")
 def artefacts_remove(collection_id: str = typer.Argument(..., help="Collection id")):
     """Remove a collection from your Stack — drops agent access only; the
     collection itself, its files, ownership and sharing are unaffected."""

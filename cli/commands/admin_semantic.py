@@ -27,9 +27,8 @@ validate-query, feedback. ``export`` and ``validate`` moved there on purpose —
 reading a document you already have access to, and schema-checking a local
 file with no server at all, are not admin operations.
 
-The old spellings survive one release as hidden aliases; see
-:mod:`cli.commands.admin_semantic_model`, :mod:`cli.commands.
-admin_semantic_source` and :mod:`cli.commands.admin_semantic_layer`.
+The three old group spellings were hidden aliases for one release and are
+gone; ``docs/semantic-layer.md`` keeps the old → new table.
 """
 
 from __future__ import annotations

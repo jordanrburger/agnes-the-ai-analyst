@@ -106,7 +106,6 @@ _MAX_DEPTH = 6
 _CHUNK_BYTES = 64 * 1024
 
 
-
 class EngineFilesUnavailable(Exception):
     """The engine could not answer (network, 5xx, auth misconfig) — distinct
     from "the engine answered and has no files channel" (listing 404)."""
@@ -115,12 +114,34 @@ class EngineFilesUnavailable(Exception):
 def _template_entries_for(owner_email: str | None) -> frozenset[str]:
     """Top-level names to drop from an engine listing.
 
-    Delegates to :func:`app.chat.workdir.workspace_template_entries` so this
-    walker and the host one cannot disagree about what counts as template —
-    a kai session and a host session must show the reader the same files.
+    The engine serves this instance's own workspace tarball into its sandbox,
+    so the whole template lands there — and the engine's browser filters only
+    DOT-directories, which hides ``.claude`` but not ``scaffolds/`` or
+    ``CLAUDE.md``. Without this the walk reported the operator's bundled
+    scaffold as files the conversation produced: observed on a live kai-agent
+    instance as a listing of
+    ``scaffolds/nodejs-dashboard/{package.json,index.html,postcss.config.js,…}``
+    with the user's actual document nowhere in sight.
 
-    ``None`` (a caller that does not know the owner) keeps the old static
-    behaviour rather than guessing, which shows more, never less.
+    Because the sandbox holds the WHOLE workspace, the shipped inventory
+    (``WORKSPACE_LINK_ENTRIES``) is not enough: an operator's
+    ``initial_workspace`` may add top-level trees this repo has never heard
+    of (a data-package reference tree, a docs tree), and those landed in the
+    drawer too. So the set is derived from the owner's workspace on disk
+    (:func:`app.chat.workdir.workspace_template_entries`), with the shipped
+    inventory as its floor. This is deliberately WIDER than the host walk's
+    set (``app/api/chat_session_files.py``): a host session dir inherits only
+    the linked entries, so there a top-level ``docs/`` can only be the turn's
+    own work, while here it is the template's.
+
+    ``uploads`` stays IN this set — see the matching comment in
+    ``app/api/chat_session_files.py``: it is one shared per-user directory
+    with no chat id recorded, so listing it here would surface an upload from
+    one conversation inside every other one until TEAG-212 scopes uploads per
+    chat (TEAG-211).
+
+    ``None`` (a caller that does not know the owner) keeps the static shipped
+    set rather than guessing, which shows more, never less.
     """
     if not owner_email:
         return frozenset(WORKSPACE_LINK_ENTRIES)

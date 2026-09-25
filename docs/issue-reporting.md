@@ -22,7 +22,6 @@ render at all — there is no button that would answer a 501.
 Click **Report a problem** — the button at the foot of the rail, or the same
 entry in the account (avatar) menu — and a dialog opens with:
 
-- A **kind** picker: Bug · Wrong answer · Missing · Unclear.
 - A **title** (required, one line) and an optional **"What happened"**
   description.
 - A row of chips showing exactly what will be **attached automatically**:
@@ -68,9 +67,12 @@ Notes:
   no UI at all.
 - The `agnes_*` keys are Marker custom data; the Marker.io project settings
   decide which of them are mapped into the connected tracker's fields.
-- Set `silent: true` in `window.markerConfig` if you want the rail button to
-  be the only entry point and hide Marker's own floating button — see the
-  Marker.io widget documentation.
+- The rail button is the only entry point: when it hands off to Marker it
+  hides Marker's own floating launcher (`Marker.hide()` on the widget's
+  `load` event, and again on every `show`, because Marker re-shows the
+  launcher after a capture closes). Nothing to configure. Note that
+  `silent: true` in `window.markerConfig` does **not** hide the launcher — it
+  only mutes Marker's console logging.
 - The native dialog and `POST /api/issues` stay as the fallback: an instance
   without a widget, or a hand-off whose widget method throws, gets the dialog.
   `agnes issue report` and the `report_issue` MCP tool always file into the
@@ -82,7 +84,7 @@ The context envelope sent with every report:
 
 | Key | Source | Notes |
 |---|---|---|
-| `page_url` | the page you were on | sensitive query parameters (`token`, `access_token`, `code`, `state`) are stripped **client-side** before the report is ever sent |
+| `page_url` | the page you were on | sensitive query parameters (`token`, `access_token`, `code`, `state`) are stripped **client-side** before the report is ever sent; the server accepts only http, https, mailto or a relative path (`400 invalid_page_url` otherwise), because the issue drawer renders it as a link |
 | `app_version`, `app_commit` | the server | the server fills these in from its own build info if the client didn't send them |
 | `user_agent`, `viewport`, `language` | the browser | standard `navigator`/`window` values |
 | `chat_session_id` | the page URL's `?session=` | omitted when you weren't on a chat page |
@@ -93,8 +95,8 @@ The context envelope sent with every report:
 **Privacy.** The report body, the context envelope, and the screenshot (when
 attached) stay in the instance — they are not sent to any third party. The
 optional operator webhook mirror (below) carries only a short text summary:
-issue number, kind, title, an excerpt of the body, the page URL, the app
-version, and a link to the screenshot (which still requires login to view) —
+issue number, title, an excerpt of the body, the page URL, the app version,
+and a link to the screenshot (which still requires login to view) —
 never the full body, the raw context JSON, or the screenshot image itself.
 
 The screenshot, when included, is a same-page render of `document.body`
@@ -110,20 +112,69 @@ caller who never attaches one never downloads it.
 ## Looking up your own reports
 
 **`/me/issues`** lists every report you've filed — status, replies and age
-at a glance — with a filter for open/resolved/all. Opening one shows the
+at a glance — with a filter for open/resolved/all. **Open means every report
+that is not resolved**, which includes one the support tracker has moved to
+`awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
+reporter** in the admin queue) and means support has answered and is waiting
+on you. It is deliberately not a fourth tab, because a filter is the wrong
+place to learn that the ball is yours. Opening one shows the
 body, the auto-captured context rendered readably (page, version, browser,
 chat session, recent client errors), the screenshot when there is one, the
 comment thread, and a box to add a comment. It is a static page: everything
 on it comes from the same JSON API the CLI and MCP tools use below, fetched
 client-side — there is no separate web-only endpoint.
 
+**What identifies a row.** Once the outbound send lands, the support
+tracker's own key (`external_key`) is the identifier shown on the list and in
+the detail drawer; until then — and for every report filed before a tracker
+was connected — it is the local `#42`. Nothing in between: a report still
+sitting in the outbound queue has no ticket, so nothing on the row claims one.
+The drawer keeps the local `#42` in its sub-line whenever the title is showing
+a tracker key, because the local number is the one identifier a report has
+from the moment it is filed and never loses. Either will resolve: `agnes issue
+show`, the `get_issue` MCP tool and the `?report=` deep link all take a
+number, an `iss_…` id, or the tracker key. The local number is the one that
+always works: a purely numeric ref is read as the local number, a tracker key
+that somehow labels two reports resolves to neither (rather than to a guess,
+since the same lookup serves `comment` and `resolve`), and a key containing a
+`/` cannot travel in a URL path segment at all. In any of those cases the
+`iss_…` id reaches the report.
+
+The **Category** column is the tracker's classification after triage
+(`external_category`). Empty means no verdict has been reached, which covers
+two ordinary cases: a report filed minutes ago that nobody has triaged yet,
+and a legacy row that predates the tracker sending categories at all.
+Neither gets a placeholder. The column is left off the table altogether when
+the instance has no tracker configured to push (`AGNES_SUPPORT_PUSH_SECRET`, from
+the environment or the vault) AND no
+report carries a category — the second half matters because retiring a
+tracker must not hide the classifications it already wrote. There is no kind picker
+on any surface: the classification is the tracker's, applied by whoever
+triages. `agnes issue list` mirrors both as `TICKET` and `CATEGORY` columns,
+keeping `#` as its first column because that is the id its own `show` and
+`comment` subcommands take.
+
+A single report has a URL: **`/me/issues?report=<id>`** opens the list with
+that report's panel already open, so a link can point at one report instead
+of at the list. `<id>` is the same thing `agnes issue show` takes — `42`,
+`iss_...`, or the tracker key the row is showing (`TEAG-123`, matched
+whatever case you type it in). One resolver serves all of them, so an
+identifier that works in a link works in the CLI and the MCP tools too.
+`/admin/issues?report=<id>` does the same on the admin queue. Opening a report by clicking it puts the link in the address bar,
+ready to copy (as `?report=iss_...`, so one report has one link however you
+reached it). A link to a report you cannot see lands on the list with "That
+report isn't available" — the same sentence whether it does not exist or
+belongs to someone else, so a link is never a way to find out which. Any
+other failure leaves the panel and the link in place: it is worth reloading.
+
 ```bash
 agnes issue report "Tables render raw markdown while streaming" \
-    --kind bug --body "During streaming I see raw | and --- until the answer completes." \
+    --body "During streaming I see raw | and --- until the answer completes." \
     [--url URL] [--screenshot PATH] [--attach-doctor] [--json]
 
-agnes issue list [--status open|resolved|all] [--limit N] [--json]
-agnes issue show ID                 # ID accepts 42, #42, or iss_...
+agnes issue list [--status active|open|awaiting_customer|resolved|all] [--limit N] [--json]
+                                    # active (the default) = everything not resolved
+agnes issue show ID                 # ID accepts 42, #42, iss_..., or a tracker key
 agnes issue comment ID "some text"
 ```
 
@@ -132,7 +183,7 @@ Any agent (the sandbox's own assistant, or an agent profile) can also answer
 from any other Agnes data:
 
 ```sql
-SELECT number, title, status, last_activity_at FROM agnes_issues WHERE status = 'open';
+SELECT number, title, status, last_activity_at FROM agnes_issues WHERE status <> 'resolved';
 SELECT body FROM agnes_issue_comments WHERE issue_id = 'iss_...';
 ```
 
@@ -151,7 +202,7 @@ second Resolve on an already-closed report surfaces the exact 409 message
 CLI and MCP surface underneath:
 
 ```bash
-agnes admin issue list [--status open|resolved|all] [--limit N] [--json]
+agnes admin issue list [--status active|open|awaiting_customer|resolved|all] [--limit N] [--json]
 agnes admin issue show ID
 agnes admin issue reply ID "some text"
 agnes admin issue resolve ID [--note "fixed in 0.99.0"]
@@ -168,9 +219,13 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 
 Configure an incoming webhook URL that accepts `{"text": "..."}` (Slack,
 Mattermost, Google Chat, Discord, or anything with that shape) and every
-filed report posts a one-message summary there — issue number, kind, title,
-a short excerpt, the page and version, a login-gated link to the screenshot
-when there is one, and the CLI command to look it up.
+filed report posts a one-message summary there — issue number, title, a
+short excerpt, the page and version, a login-gated link to the screenshot
+when there is one, and a `Show:` line carrying both ways to open the report:
+a direct link to it in the admin queue (`/admin/issues?report=<number>`) and
+the CLI command. The line is marked `(admin)` because neither route answers
+an arbitrary reader: the page requires the `Admin` group, and the command
+shows the caller's own report or, as an admin, any report.
 
 ```yaml
 # config/instance.yaml

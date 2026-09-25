@@ -41,7 +41,9 @@ container provider, jump to
    `customer-instance` Terraform module's engine overlay runs it as the
    `kai-agent` compose service next to Agnes. For local development there
    is a scripted stand-in engine — see
-   [`docs/kai-agent-local-dev.md`](kai-agent-local-dev.md).
+   [`docs/kai-agent-local-dev.md`](kai-agent-local-dev.md) — and a recipe
+   for the real engine from source,
+   [`docs/kai-agent-real-engine-local.md`](kai-agent-real-engine-local.md).
 2. **Edit `${DATA_DIR}/state/instance.yaml`:**
 
    ```yaml
@@ -472,6 +474,52 @@ the in-sandbox relay, or the agent rewriting the hook file — see the
 limitations list below, and `SECURITY.md` for why the hook is
 defense-in-depth and never the boundary.
 
+**Which tool goes to which gate is a table, not a pattern.** One catch-all
+PreToolUse matcher sees every tool call and `_BUILTIN_GATES`
+(`app/chat/runner.py`) says who owns it: `Bash` → the file hook, `mcp__*` →
+the file hook then the read-only annotation, `AskUserQuestion` → the
+question gate, `ExitPlanMode` → always a human, and every other builtin the
+sandbox CLI actually offers → ungated, exactly as before. That last set is
+read off a live session's tool inventory, not off the CLI's tool schemas
+(which list far more than a session exposes), so it is a record of what runs
+unasked today rather than a guess about what might. A second, smaller set is
+classified in advance so a CLI bump does not start asking about it the day
+it becomes reachable: pure reads (`Glob`, `Grep`, `BashOutput`, the MCP
+resource readers, …), other names for tools already ungated (`Agent` is
+`Task`, `MultiEdit` is `Edit`), the model's own plan list (`TodoWrite`),
+shell lifecycle (`KillShell`) and the session inbox. What stays out and
+keeps asking is anything that runs arbitrary code (`SlashCommand`, `REPL`),
+writes (`TaskCreate`, `Artifact*`) or reaches outward (`RemoteTrigger`,
+`ShareOnboardingGuide`). A name the table
+does not carry — a builtin a newer CLI added, or one a feature switch turns
+on — raises a card saying so, and is named in the sandbox log at connect. That default is fail
+closed on purpose: the matcher used to be the two patterns someone
+remembered to add, and the tool nobody remembered was `ExitPlanMode`, whose
+entire job is to put a decision in front of a person. The cost of the
+default is one card per call for a genuinely new builtin until a release
+classifies it.
+
+**Plan mode.** `ExitPlanMode` takes the round-trip unconditionally, without
+consulting the file hook: the CLI's own permission check for it is an
+unconditional "ask", which `bypassPermissions` answers with "yes", so the
+agent used to approve its own plan and start implementing it milliseconds
+later with no card drawn (#2693). The card carries the plan text (the
+request frame gains a `plan` field alongside the usual one-line `command`
+preview), and the buttons are approve/deny only — "allow for this session"
+is not offered and is not remembered, because the next plan is a different
+plan. A deny leaves the session IN plan mode (the CLI switches back inside
+the tool's own `call()`, which a PreToolUse deny never reaches), so the
+agent is told to ask what to change and present a revised plan. A plan card
+waits on the same `chat.approval_timeout_seconds` window as any other card
+(300 s by default). A plan longer than 32 000 characters is refused rather
+than shown truncated — approving the half of a plan that fit on the card
+would authorise steps nobody saw — and the agent is told to shorten it or
+split the work. When the gate is not armed at all,
+`EnterPlanMode` is refused at the door rather than the exit being
+auto-allowed: with no one able to approve the exit the agent would be
+trapped in a mode it could never leave, and auto-allowing the exit would be
+the very hole this closes.
+
 The gate is armed on every surface. Whether a given request can be
 answered is decided per request, at the manager's fan-out, from the
 sinks attached at that moment — the web WebSocket's `GapReplayGate` is
@@ -488,6 +536,25 @@ holding the card, and reports the outcome afterwards. The exception is
 by construction and a program, not a person, on the other end, so its
 requests resolve immediately to a deny that explains why rather than
 stalling the caller for 300 s.
+
+**Unattended tool approvals.** That deny makes an unattended agent run
+unable to call any write tool at all, so an agent's owner can pre-approve
+specific tools for it (`agnes agent approvals add <slug> <key>`, `PUT
+/api/v1/agents/{agent_id}/tool-approvals`; keys `tool:<tool_id>`,
+`source:<mcp_source_id>`, `agnes:<foundation_tool>`). The one seam is
+`ChatManager._resolve_if_unattended`, so both providers get it: before the
+deny, `app/chat/tool_approvals.py` maps the card's tool name back to the
+grant keys that could cover it — `mcp__agnes__<source>.<tool>` /
+`mcp__agnes__<tool>` on the native runner (only the `agnes` server, so a
+plugin's same-named tool never inherits the approval), the last `__`
+segment on the kai engine — and, if the owner approved one, answers
+`allow` and audits `chat.approval_auto_allowed`. A segment that could mean
+two tools matches neither. Plan cards and questions are never
+auto-approved, attended sessions never reach this path, and the approval
+skips the card only: `tool_grants`, `allow_mutating` and the agent's
+connection scope are still enforced where the call is forwarded. On the
+DuckDB app-state backend the table does not exist, and the lookup quietly
+finds nothing.
 
 **Question gate (AskUserQuestion).** The agent's AskUserQuestion tool —
 Claude Code's built-in multiple-choice clarifying-question tool — reaches
@@ -866,6 +933,14 @@ Requirements and semantics:
   instance's MCP tool surface (paired with `kai.broker_mcp_enabled`, see
   `docs/feature-flags.md`). `ANTHROPIC_API_KEY` on the Agnes server is still
   required: the engine's LLM traffic rides `/api/broker/anthropic`.
+- **`HOST_BROKER_GIT_URL=<server>/api/broker/git`** is the engine's `git`
+  egress upstream (the git broker for agents — see
+  [`agent-credentials.md`](agent-credentials.md#git-broker)). The
+  `customer-instance` module sets it unconditionally; it is inert until an
+  agent holds a `git` credential, because only then does `/api/kai/tickets`
+  return a `git` ticket (broker scope `kai_git`) and the session JWT's
+  `sandbox_profile` claim carry `git: true` — the flag the engine gates its
+  `https://github.com/` rewrite on.
 - **Session ids are UUIDs.** The engine stores the chat id in a uuid column,
   so engine-backed sessions are created with uuid ids (both the web path and
   the Slack producer path). A conversation created under the docker provider
@@ -1008,8 +1083,8 @@ SANDBOX_KEBOOLA_TEMPLATE=kai             # a label; never selects an image
 ```
 
 and the Agnes `.env` gets `KAI_SANDBOX_GATEWAY_KEY` (the same value) and
-`KAI_SANDBOX_IMAGE`; run compose with `--profile apps`. `E2B_API_KEY` stays
-required by the engine's own env validation even when no chat uses it.
+`KAI_SANDBOX_IMAGE`; run compose with `--profile apps`. `E2B_API_KEY` is
+optional on the `keboola` backend: without it hosted E2B is simply disabled.
 
 **What the gateway does.** Five control-plane routes (`POST /sandboxes`,
 `connect`, `timeout`, `GET`, `DELETE`, all under `X-API-KEY`) plus a streaming
@@ -1134,8 +1209,60 @@ docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -- -sp
 docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -v -- -spare- # live chats
 ```
 
+**Per-agent sandbox templates (`KAI_SANDBOX_IMAGES`).** An agent's execution
+profile may name a `sandbox_template` (one of `agents.execution.allowed_templates`
+— see [Agent execution profiles](#agent-execution-profiles) below); the engine
+sends it as `templateID`. Without `KAI_SANDBOX_IMAGES` every `templateID` is a
+label and every sandbox runs `KAI_SANDBOX_IMAGE`, as before. With it — a JSON
+object of template name to image, e.g.
+`KAI_SANDBOX_IMAGES={"python-heavy":"<registry>/kai-sandbox-heavy:<tag>"}` — it
+becomes an allowlist: a mapped template runs its image; the default labels
+(empty, `kai-sandbox`, and `KAI_SANDBOX_DEFAULT_TEMPLATE`, default `kai` — set
+it to whatever your engine's `SANDBOX_KEBOOLA_TEMPLATE` is) run
+`KAI_SANDBOX_IMAGE`; anything else is refused `400` before a container starts.
+Warm-pool spares are always `KAI_SANDBOX_IMAGE` containers, so only a
+default-image create adopts one — a mapped template always cold-starts. Every
+image in the map must already be pulled on the host (nothing here pulls it).
+
 **Not in this version:** any persistence beyond the container's own filesystem
 (a host rebuild loses paused sandboxes; the engine recreates them empty).
+
+### Agent execution profiles
+
+An agent's owner can narrow how that agent's runs execute —
+`GET|PUT /api/v1/agents/{agent_id}/execution-profile`,
+`agnes agent profile show|set <slug>` — inside bounds the operator sets in
+`instance.yaml`:
+
+```yaml
+agents:
+  execution:
+    allowed_templates: [python-heavy]     # names an owner may pick
+    allowed_egress_hosts: ["github.com", "*.github.com"]  # globs
+    max_turns_ceiling: 200
+    tool_timeout_s_ceiling: 3600
+    run_budget_usd_ceiling: 50
+```
+
+A value above a ceiling is refused `422` when saved; a ceiling lowered later
+clamps saved profiles at the next run. How each field lands per provider:
+
+| Field | docker provider | kai-agent provider |
+|---|---|---|
+| `run_budget_usd` | broker: `429 run_budget_exhausted` once the chat session's priced spend reaches it | same — the engine's LLM calls go through the same broker |
+| `max_turns` | runner env `AGNES_MAX_TURNS` → SDK `max_turns` | JWT claim `sandbox_profile.max_turns` |
+| `tool_timeout_s` | runner env `AGNES_PER_TOOL_CALL_SECONDS` (overrides `chat.per_tool_call_seconds`) | `sandbox_profile.tool_timeout_ms` |
+| `sandbox_template` | image from `chat.docker_images` (unmapped → `chat.docker_image`) | `sandbox_profile.template` → `KAI_SANDBOX_IMAGES` on the local gateway, or an E2B template |
+| `egress_allow` | **not supported** — the sandbox's network is `chat.docker_egress_mode`, instance-wide | `sandbox_profile.allow_out` (E2B backend only) |
+
+`chat.docker_images` is a mapping like `docker_image` itself
+(`{python-heavy: agnes-chat-sandbox:heavy}`); the apps-runner's
+`CHAT_SANDBOX_IMAGE_PREFIX` allowlist applies to every entry. The engine
+claim is `{template?, allow_out, max_turns?, tool_timeout_ms?, turn_budget_usd?}`
+— unset limits are omitted, and the whole claim is absent when the agent has
+no profile, so an engine that predates it sees the token it always did. The
+profile table is Postgres-only; on the DuckDB app-state backend the routes
+answer `501` and every enforcement point runs with the instance defaults.
 
 ### Pre-warm — engine wire contract
 
@@ -1359,9 +1486,19 @@ older image resolved `mcp` 2.x through `claude-agent-sdk`'s floor-only
 requirement, the `agnes` stdio MCP server the runner registers failed to
 import, and the agent ran with no Agnes foundation or passthrough tools at
 all. The runner now writes a `mcp server 'agnes' did not connect` line to
-the sandbox log when that happens. After upgrading Agnes, rebuild the image —
+the sandbox log when that happens. Since contract `5` the image also carries
+`jq`: the workspace `CLAUDE.md` tells the agent to read one catalog row with
+`agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`, and on an
+older image that pipe dies with `jq: command not found` — the turn carries on
+down a worse discovery path, with that one line in the transcript as the only
+trace (#2691). Since contract `6` the image also carries `libreoffice-impress`
+and `poppler-utils`: the workspace `CLAUDE.md` teaches the agent to render a
+`.pptx` it authored to PNG (`soffice --headless --convert-to pdf` then
+`pdftoppm -png`) and look at it before delivering, and on an older image
+`soffice: command not found` silently skips that self-review step. After
+upgrading Agnes, rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `4`:
+— and confirm the contract label reads `6`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size
@@ -1388,8 +1525,8 @@ user's on-host workspace tree.
 - **Startup gates refuse chat with a clear log line on any missing prerequisite.** `ANTHROPIC_API_KEY` + `JWT_SECRET_KEY` always; `KAI_HOST_JWT_SECRET` + a well-formed `chat.kai_agent_url` under `provider: kai-agent`; a non-loopback rails URL + a reachable sidecar with the sandbox image present under `provider: docker`.
 - **A "Continue on web" click that lands on another replica loses the pending approval.** `attach()` resolves a session owned by a different gateway through a claim-then-respawn takeover, and a fresh runner has no memory of the suspended tool call — the old sandbox's gate dies with it. The user sees the turn restart rather than the card. Single-replica deployments are unaffected; on a multi-replica one, answer from a browser attached to the owning gateway (or just re-ask).
 - **Slash-command sessions get no approval nudge of their own.** `EphemeralCommandSink` posts to a `response_url` and carries no `chat_id`/`web_base` to build a deep link from, so it stays silent on `approval_request`. In practice those sessions also carry a `SlackSinkBridge`, which does post the nudge.
-- **The approval gate matches `Bash` tool calls and MCP tool calls, under the `docker` provider only.** MCP tools follow the `readOnlyHint` annotation each tool declares, but the rule the runner evaluates at tool time is a name allowlist copied from those annotations and pinned to them by a test (`app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS`) — the runner cannot read annotations from a server it does not import. A listed tool runs unasked; anything else — including a tool the allowlist does not know (a per-caller passthrough tool, or one from a workspace-configured MCP server) — takes the same approve/deny round-trip. The workspace file hook runs first for MCP calls too, so an operator `deny` is enforced rather than downgraded to a card; its `allow` is not a decision (the bundled hook allows every non-Bash tool by default). The `kai-agent` provider does not use this gate at all — the engine raises its own `tool-approval-request` events, which land on the same web card. Built-in non-Bash tools (`Read`/`Write`/`Edit`/`WebFetch`) are still not gated: the bundled workspace hook returns `allow` for every non-Bash tool, so no policy is lost as shipped, and an operator override that adds `ask` rules for them would find them inert in cloud chat until the SDK hook matchers (`app/chat/runner.py::_build_pretool_matchers`) are widened — a deliberate scope choice (gating every `Read`/`Write` through a per-call file-hook subprocess adds real latency).
-- **The gate is fail-closed only where it is armed.** On the no-timeout SDK path (a `HookMatcher` that takes no `timeout`) both matchers stay registered with the gate disabled, so ask-flagged commands and mutating MCP tools are DENIED rather than run unasked, and an internal error inside the gate denies too. But on an SDK with no PreToolUse hook support at all (`ClaudeAgentOptions` without `hooks`, or no `HookMatcher`) there is nothing to register: the gate logs loudly and **everything runs unasked**, Bash and MCP alike. The sandbox image's SDK is outside the wheel's pin, so treat that log line as an operational alarm.
+- **The approval gate sees every tool call, under the `docker` provider only.** One catch-all PreToolUse matcher routes each call through `app/chat/runner.py::_BUILTIN_GATES`. `Bash` goes to the workspace file hook, unchanged. MCP tools follow the `readOnlyHint` annotation each tool declares, but the rule the runner evaluates at tool time is a name allowlist copied from those annotations and pinned to them by a test (`app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS`) — the runner cannot read annotations from a server it does not import. A listed tool runs unasked; anything else — including a tool the allowlist does not know (a per-caller passthrough tool, or one from a workspace-configured MCP server) — takes the approve/deny round-trip. The workspace file hook runs first for MCP calls too, so an operator `deny` is enforced rather than downgraded to a card; its `allow` is not a decision (the bundled hook allows every non-Bash tool by default). `ExitPlanMode` always asks and never consults the file hook. The rest of the CLI's builtins (`Read`/`Write`/`Edit`/`WebFetch`/…) are classified UNGATED and still run unasked: the bundled workspace hook returns `allow` for every non-Bash tool, so no policy is lost as shipped, and an operator override that adds `ask` rules for them would still find them inert in cloud chat — a deliberate scope choice (gating every `Read`/`Write` through a per-call file-hook subprocess adds real latency). A builtin the table does not classify at all asks rather than runs. The `kai-agent` provider does not use this gate at all — the engine raises its own `tool-approval-request` events, which land on the same web card.
+- **The gate is fail-closed only where it is armed.** On the no-timeout SDK path (a `HookMatcher` that takes no `timeout`) the catch-all matcher stays registered with the gate disabled, so ask-flagged commands, mutating MCP tools and plan exits are DENIED rather than run unasked, and an internal error inside the gate denies too — except for a call the table says nobody was going to be asked about, which still runs (a broken gate must not take `Read` down with it). `EnterPlanMode` is refused on this path, so the agent is never trapped in a plan mode whose exit is denied. But on an SDK with no PreToolUse hook support at all (`ClaudeAgentOptions` without `hooks`, or no `HookMatcher`) there is nothing to register: the gate logs loudly and **everything runs unasked**, plan exits included. The sandbox image's SDK is outside the wheel's pin, so treat that log line as an operational alarm.
 - **The gate covers tool calls, not every route to the same mutation.** The CLI mutations that mirror gated MCP tools are `ask`-flagged in the bundled workspace hook (`agnes admin grant|group|user`, `agnes app create|link|deploy|stop|delete|draft …|git-credential|set-description`), so they raise the same card through Bash. Two gaps remain by construction: the agent can reach the in-sandbox relay directly with `curl` and its scoped ticket, bypassing the CLI and its hook entirely; and the hook is a file inside the workspace the agent can rewrite. Both are the same defense-in-depth caveat `SECURITY.md` already states — the enforcing boundary is the sandbox and the server's own RBAC, never the hook.
 - **`audit_log.user_id` for chat rows holds the user email, not the user UUID.** Joining `audit_log` to `users` for chat events requires `audit_log.user_id = users.email` for `action LIKE 'chat.%'` and the usual `audit_log.user_id = users.id` for everything else. Documented in `app/chat/audit.py::write_audit`.
 - **`_real_agent_loop` enforces a turn-level wall-clock cap, not per-tool.** `claude-agent-sdk` 0.2.x doesn't expose per-tool dispatch hooks; the runner enforces `tool_calls_per_turn_budget` and a turn-level timeout instead of per-tool granularity. Revisit when the SDK ships per-tool hooks.

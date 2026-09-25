@@ -169,7 +169,13 @@ def test_the_toast_is_not_a_pill():
     confirmation the prototype showed and became a lozenge with the text
     crammed in the moment a toast carried a sentence."""
     paper = _read(PAPER_CSS)
-    rule = re.search(r'\[data-theme="paper"\]\s+\.toast\s*\{([^}]*)\}', paper)
+    # The paper rule may now share its block with the dark+paper variant
+    # (`[data-theme="dark"][data-theme-variant="paper"] .toast`), so allow a
+    # selector list between the paper selector and the brace.
+    # The paper skin follows the brand into dark mode, so its selectors read
+    # `:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"]))`
+    # — the dark variant inside `:where()` so the rule keeps its light-mode weight.
+    rule = re.search(r'(?:\[data-theme="paper"\]|:is\(\[data-theme="paper"\][^{]*?\))\s+\.toast\s*\{([^}]*)\}', paper)
     assert rule, "the paper toast rule moved — re-point this guard"
     assert "--ds-radius-pill" not in rule.group(1), rule.group(1)
 

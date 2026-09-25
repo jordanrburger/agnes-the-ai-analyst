@@ -138,7 +138,7 @@ def test_skill_builder_shows_advisory_lint_then_publishes(video_ctx):
         page.fill("#studio-f-skill_md", "word " * 2000)
 
         # First click: advisory dry-run. The lint panel appears with SL002 and
-        # the button flips to "Publish anyway" — publication is NOT blocked.
+        # the button flips to "Publish anyway" — artifact is NOT blocked.
         page.click("#studio-create")
         page.wait_for_selector("#studio-lint:not([hidden])", timeout=15_000)
         assert "SL002" in page.inner_text("#studio-lint-list")

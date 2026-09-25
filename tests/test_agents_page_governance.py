@@ -23,7 +23,7 @@ def markup() -> str:
 
 
 def _fn(markup: str, name: str) -> str:
-    block = re.search(rf"function {name}\((?:[^)]*)\) \{{(.*?)\n  \}}\n", markup, re.S)
+    block = re.search(rf"function {name}\((?:[^)]*)\) \{{(.*?)\n  \}}\n", markup, re.DOTALL)
     assert block, f"{name} not found"
     return block.group(1)
 
@@ -33,7 +33,9 @@ def _fn(markup: str, name: str) -> str:
 
 def test_the_rollout_caveat_comes_before_the_toggles(markup):
     body = _fn(markup, "surfacesBody")
-    assert body.index("ag-note") < body.index("SURFACE_DEFS.map"), "the caveat used to sit under toggles already saying ✓ On"
+    assert body.index("ag-note") < body.index("SURFACE_DEFS.map"), (
+        "the caveat used to sit under toggles already saying ✓ On"
+    )
     assert "once publishing lands" not in markup
     assert "publishes nothing yet" in body
 
@@ -197,7 +199,7 @@ def test_on_an_api_replica_of_a_role_split_deployment_chat_is_not_declared_down(
     """Role split: this process never starts the chat manager — the gateway
     replica does, and the proxy routes chat there. An absent local manager is
     the normal state, so the page must not announce an outage."""
-    import app.roles as roles
+    from app import roles
     from app.chat.config import ChatConfig
 
     monkeypatch.setattr(roles, "role_enabled", lambda role: role != roles.Role.GATEWAY)
@@ -226,7 +228,7 @@ def test_a_role_split_replica_cannot_see_a_remote_gateway_outage(seeded_app_fres
     (a gateway heartbeat, or a health probe), which is infrastructure this
     page cannot invent on its own.
     """
-    import app.roles as roles
+    from app import roles
     from app.chat.config import ChatConfig
 
     monkeypatch.setattr(roles, "role_enabled", lambda role: role != roles.Role.GATEWAY)
@@ -238,6 +240,24 @@ def test_a_role_split_replica_cannot_see_a_remote_gateway_outage(seeded_app_fres
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
     assert resp.status_code == 200
     assert "Chat is not running on this instance" not in resp.text, (
-        "changing this is a product decision about role-split deployments, not a bug fix — "
-        "see the docstring"
+        "changing this is a product decision about role-split deployments, not a bug fix — see the docstring"
     )
+
+
+# ─── saveAgent keeps the working copy's card in sync (review fix round 1, Minor 6) ──
+
+
+def test_save_agent_refreshes_the_card_alongside_the_slug(markup):
+    """`statusPill`/the Ready-Drafts split now read `a.card.status`, which
+    only the server sets — the `data-ag-status` toggle mutates `a.status`
+    locally and saves immediately (`renderList`/`headActionsHtml`'s own
+    `a.status` reads are the LIVE, possibly-unsaved edit state, unaffected
+    by this task). Without copying `updated.card` back onto the working
+    copy the same way `updated.slug` already is, the pill would show the
+    PRE-toggle state until a full reload."""
+    body = _fn(markup, "saveAgent")
+    assert "if (updated && updated.slug) a.slug = updated.slug;" in body
+    assert "if (updated && updated.card) a.card = updated.card;" in body
+    # The card copy must happen on the same success path as the slug copy,
+    # not merely somewhere in the file.
+    assert body.index("a.slug = updated.slug;") < body.index("a.card = updated.card;")

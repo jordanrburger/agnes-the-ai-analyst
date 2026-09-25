@@ -229,7 +229,12 @@ html[data-ui-layout="rail"] .rail-logo {
     position: relative;
 }
 
-html[data-ui-layout="rail"] .rail-logo svg {
+/* `img` as well as `svg`: the operator's brand knobs take pasted HTML, and an
+   `<img src="data:image/svg+xml;base64,…">` is as common a paste as an inline
+   `<svg>`. Sized only as `svg`, an `<img width="76">` rendered at its own size
+   and `.rail-logo`'s clip left a corner of it — a shard, not a logo. */
+html[data-ui-layout="rail"] .rail-logo svg,
+html[data-ui-layout="rail"] .rail-logo img {
     height: 28px;
     width: auto;
     flex-shrink: 0;
@@ -281,10 +286,13 @@ html[data-ui-layout="rail"] .rail-logo-mark {
     pointer-events: none;
 }
 
-html[data-ui-layout="rail"] .rail-logo-mark svg {
+html[data-ui-layout="rail"] .rail-logo-mark svg,
+html[data-ui-layout="rail"] .rail-logo-mark img {
     height: 26px;
     width: 26px;
     flex-shrink: 0;
+    /* A square box; a raster or non-square mark is letterboxed, not stretched. */
+    object-fit: contain;
 }
 
 /* The DERIVED mark — the brand's initial, for an operator who set a lockup but
@@ -1143,6 +1151,46 @@ html[data-ui-layout="rail"] .rail-admin {
     flex-shrink: 0;
 }
 
+/* `.rail-flat` — the named-destinations layout (`named_browse_destinations`,
+   app/switches.py). The conversation list is not rendered, so nothing grows
+   between the two nav zones any more: the browse destinations follow the Chats
+   row directly, behind the one divider a non-technical reader needs to see
+   "chat" end and "places" begin. Admin follows Activity center directly, as
+   one more row of the group the in-zone divider opens (`.rail-divider`, below)
+   — so it drops its own border and top spacing and sits one row-gap under
+   the row above. The foot keeps its `margin-top: auto`, so "Take {brand} to
+   your tools", setup and the profile stay pinned to the bottom. The topbar
+   block below resets both rules (a bar has no vertical slack and no room for
+   a rule), so the flat class is inert there. */
+html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-bottom {
+    margin-top: 8px;
+    border-top: 1px solid var(--ds-border);
+    padding-top: 8px;
+}
+html[data-ui-layout="rail"] .rail.rail-flat .rail-admin {
+    margin-top: var(--rail-nav-gap, 3px);
+    border-top: 0;
+    padding-top: 0;
+}
+/* Zone 1 rendered nothing (no chat grant, no agent profiles): the divider
+   would sit under empty space, so the zone opens the column flush. */
+html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-bottom[data-first-zone] {
+    margin-top: 0;
+    border-top: 0;
+    padding-top: 0;
+}
+/* The in-zone divider `.rail-flat` draws ahead of Activity center — a 1px
+   rule inset to the row's text edge, sized by the same gap the rows use. */
+/* Flat foot order: "Take {brand} to your tools" first, then Report a problem
+   (when the instance can take reports), then setup and the profile. */
+html[data-ui-layout="rail"] .rail.rail-flat .rail-foot #nav-connect { order: -1; }
+html[data-ui-layout="rail"] .rail.rail-flat .rail-divider {
+    height: 1px;
+    flex-shrink: 0;
+    background: var(--ds-border);
+    margin: 5px 8px;
+}
+
 
 /* Footer — the profile row alone (onboarding moved up to a card above the
    bottom nav, "How {brand} works" up to an icon beside the wordmark). Outside
@@ -1881,6 +1929,20 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         visibility: hidden;
         transition: opacity var(--rail-peek-text-out) var(--ds-ease-standard, ease) 0s,
                     visibility 0s linear var(--rail-peek-text-out);
+    }
+
+    /* ...except the ROW labels' `visibility`. `visibility: hidden` also drops
+       an element from the accessibility tree, so in the collapsed strip every
+       row's link had no name at all for a screen reader browsing the page —
+       only a keyboard focus (which peeks the rail open) restored them. The
+       label is the row's one source for its name (no `aria-label` copy — see
+       the strip-only rule below), so it stays `visible` and the strip hides it
+       by `opacity: 0` alone: it is already squeezed to ~zero width and clipped
+       by its own `overflow: hidden`, and it sits inside its own link, so it
+       can neither show nor take a click that is not the row's. The peek still
+       fades it in by opacity, exactly as before. */
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label {
+        visibility: visible;
     }
 
     /* ...and back, peeked open — ONE rule for the same list the hide above
@@ -2841,9 +2903,17 @@ html[data-ui-layout="rail"] .rail-overflow {
     }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav-bottom {
         order: 2;
+        /* `.rail-flat` draws a divider above this zone in the column; a bar
+           has no "above". */
+        border-top: 0;
+        margin-top: 0;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-divider {
+        display: none;
     }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-admin {
         order: 3;
+        margin-top: 0;
         margin: 0;
         padding: 0;
         border: 0;

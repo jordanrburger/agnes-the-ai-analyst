@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
@@ -461,25 +461,52 @@ def _close_shared_client() -> None:
 atexit.register(_close_shared_client)
 
 
-def api_get(path: str, *, timeout: float = 30.0, **kwargs) -> httpx.Response:
+def api_get(
+    path: str, *, timeout: float = 30.0, on_client: Callable[[httpx.Client], None] | None = None, **kwargs
+) -> httpx.Response:
+    """`GET path`. `on_client` receives this call's own client before
+    the request, so a caller enforcing its own deadline can `close()` it and
+    make a blocked request unwind instead of leaking the thread
+    (`get_client` builds a fresh client per call, so closing it affects
+    nothing else)."""
     try:
         with get_client(timeout=timeout) as client:
+            if on_client is not None:
+                on_client(client)
             return client.get(path, **kwargs)
     except httpx.HTTPError as exc:
         raise _translate_transport_error(exc, context=f"GET {path}", timeout_s=timeout) from exc
 
 
-def api_post(path: str, *, timeout: float = 30.0, **kwargs) -> httpx.Response:
+def api_post(
+    path: str, *, timeout: float = 30.0, on_client: Callable[[httpx.Client], None] | None = None, **kwargs
+) -> httpx.Response:
+    """`POST path`. `on_client` receives this call's own client before
+    the request, so a caller enforcing its own deadline can `close()` it and
+    make a blocked request unwind instead of leaking the thread
+    (`get_client` builds a fresh client per call, so closing it affects
+    nothing else)."""
     try:
         with get_client(timeout=timeout) as client:
+            if on_client is not None:
+                on_client(client)
             return client.post(path, **kwargs)
     except httpx.HTTPError as exc:
         raise _translate_transport_error(exc, context=f"POST {path}", timeout_s=timeout) from exc
 
 
-def api_delete(path: str, *, timeout: float = 30.0, **kwargs) -> httpx.Response:
+def api_delete(
+    path: str, *, timeout: float = 30.0, on_client: Callable[[httpx.Client], None] | None = None, **kwargs
+) -> httpx.Response:
+    """`DELETE path`. `on_client` receives this call's own client before
+    the request, so a caller enforcing its own deadline can `close()` it and
+    make a blocked request unwind instead of leaking the thread
+    (`get_client` builds a fresh client per call, so closing it affects
+    nothing else)."""
     try:
         with get_client(timeout=timeout) as client:
+            if on_client is not None:
+                on_client(client)
             return client.delete(path, **kwargs)
     except httpx.HTTPError as exc:
         raise _translate_transport_error(exc, context=f"DELETE {path}", timeout_s=timeout) from exc
@@ -572,13 +599,23 @@ class ApiSseError(Exception):
         self.body = body
 
 
-def api_post_sse(path: str, json: dict | None = None) -> Iterator[dict]:
+def api_post_sse(
+    path: str,
+    json: dict | None = None,
+    *,
+    with_ids: bool = False,
+    on_headers: Callable[[], None] | None = None,
+) -> Iterator[dict]:
     """POST ``path`` and yield each Server-Sent Event on the
     ``text/event-stream`` response as a parsed dict.
 
-    Only ``data:`` field lines contribute to the payload; ``id:``/
-    ``event:``/comment lines are metadata the event's own ``"type"`` key
-    already carries, so they're skipped rather than reconstructed. Per the
+    Only ``data:`` field lines contribute to the payload; ``event:``/comment
+    lines are metadata the event's own ``"type"`` key already carries, so
+    they're skipped rather than reconstructed. ``id:`` lines are likewise
+    never folded into the payload, but they are not simply discarded either:
+    under ``with_ids=True`` each one is captured and returned as that
+    record's own ``id`` (reset per record, never inherited) rather than
+    reconstructed from the payload. Per the
     SSE spec, consecutive ``data:`` lines belonging to one record are
     buffered and joined with ``"\\n"``, and the record is only dispatched
     (JSON-parsed + yielded) on the blank line that terminates it. Coupling
@@ -595,6 +632,20 @@ def api_post_sse(path: str, json: dict | None = None) -> Iterator[dict]:
     if any occurred, a one-line warning is written to stderr when the
     stream ends — silently dropping them would otherwise leave no trace
     that events were lost.
+
+    ``with_ids=True`` yields ``{"id": <str|None>, "event": <payload>}``
+    instead of the bare payload; ``id`` is the record's own ``id:`` line and
+    is reset on every record boundary (never inherited). A malformed
+    payload under ``with_ids=True`` is yielded rather than skipped, as
+    ``{"id": <str|None>, "event": None, "malformed": True}`` — the caller
+    (``cli.commands.chat_jsonl.run_turn``) needs to count it into
+    ``TURN_END.dropped_records`` itself, which a silent ``continue`` here
+    would otherwise hide from it entirely. ``with_ids=False`` (the
+    default, used by the live REPL) keeps the original behavior — a
+    malformed record is simply skipped, not yielded — since that caller has
+    no per-record accounting to feed. ``on_headers`` is invoked once, after
+    the status check passed and before any event is yielded — the earliest
+    proof the server admitted the request.
 
     Raises:
         ApiSseError: the response status was >= 400 — read entirely before
@@ -632,7 +683,10 @@ def api_post_sse(path: str, json: dict | None = None) -> Iterator[dict]:
                 except Exception:
                     body = response.text
                 raise ApiSseError(response.status_code, body)
+            if on_headers is not None:
+                on_headers()
             data_lines: list[str] = []
+            record_id: str | None = None
             for line in response.iter_lines():
                 if line == "":
                     # Blank line: record boundary. Dispatch only if we
@@ -642,16 +696,24 @@ def api_post_sse(path: str, json: dict | None = None) -> Iterator[dict]:
                     if data_lines:
                         payload = "\n".join(data_lines)
                         data_lines = []
+                        rid, record_id = record_id, None
                         try:
                             event = _json.loads(payload)
                         except ValueError:
                             malformed_count += 1
+                            if with_ids:
+                                yield {"id": rid, "event": None, "malformed": True}
                             continue
-                        yield event
+                        yield {"id": rid, "event": event} if with_ids else event
+                    else:
+                        record_id = None
+                    continue
+                if line.startswith("id:"):
+                    record_id = line[len("id:") :].removeprefix(" ") or None
                     continue
                 if not line.startswith("data:"):
-                    # event:/id:/retry:/comment lines — metadata we
-                    # don't need to reconstruct.
+                    # event:/retry:/comment lines — metadata we don't need
+                    # to reconstruct.
                     continue
                 value = line[len("data:") :]
                 value = value.removeprefix(" ")
@@ -663,6 +725,11 @@ def api_post_sse(path: str, json: dict | None = None) -> Iterator[dict]:
             timeout_s=_SSE_READ_TIMEOUT_S,
         ) from exc
     finally:
+        # This tally, and the "skipped" wording below, are the same
+        # regardless of `with_ids`: a malformed record is always counted
+        # here for this one summary line, whether or not it was *also*
+        # individually surfaced to the caller as a `{"malformed": True}`
+        # marker (only when `with_ids=True` — see the docstring above).
         if malformed_count:
             sys.stderr.write(
                 f"warning: skipped {malformed_count} malformed SSE data record(s) that failed to parse as JSON\n"

@@ -22,6 +22,13 @@ reflect the state of the repo when they were written. For live docs, start at
   Accepted decisions live in [`../ADR-corporate-memory-v1.md`](../ADR-corporate-memory-v1.md).
 - **`security-audit-2026-04.md`** — point-in-time security audit snapshot.
   Findings addressed in later releases; see `CHANGELOG.md`.
+- **`testing/vm_test_plan.md`** — VM acceptance plan for the Flask/nginx-era
+  platform (port 5000, `server/setup.sh`, JSON table registry); none of those
+  surfaces exist any more. Current verification lives in `tests/e2e/` and
+  `tests/e2e/acceptance/MANUAL_RUNBOOK.md`.
+- **`testing/e2e_clean_analyst_bootstrap.md`** — one-off verification script
+  for the clean-analyst-bootstrap rewrite (PR #173); its CLI flags and
+  endpoints (`--expires-in-days`, `/cli/version`) have since been renamed.
 
 ## Policy
 

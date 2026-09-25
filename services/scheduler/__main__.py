@@ -182,6 +182,16 @@ _DEFAULTS = {
     # the smallest min() below, same judgement as SESSION_FACETS. Omitted on
     # a DuckDB-backed instance; see `_next_action_mining_schedule`.
     "SCHEDULER_NEXT_ACTION_MINING_INTERVAL": 24 * 60 * 60,
+    # Conversation-topic clustering (design 2026-09-16), assign-tick cadence.
+    # Only ONE scheduler row (`session-topics-assign`) — the fit is
+    # job-chained off the assign tick, not cron'd (see
+    # `_session_topics_schedule`), so this interval alone drives both the
+    # embed/assign work AND how promptly a refit trigger (no active run, a
+    # stale run, or drift over threshold) gets noticed. Hourly by default,
+    # same cadence class as session-facets — every tick can spend real
+    # embedding-model time. Omitted entirely when clustering is off; see
+    # `_session_topics_schedule`.
+    "SCHEDULER_SESSION_TOPICS_INTERVAL": 60 * 60,
     # BigQuery metadata refresh: walks remote registry rows and updates the
     # persistent ``bq_metadata_cache``. Default 4 h — long enough that the
     # cumulative BQ jobs API cost stays negligible on a typical 10–50-table
@@ -427,6 +437,44 @@ def _acl_sync_schedule() -> str:
     return schedule if is_valid_schedule(schedule) else "every 4h"
 
 
+def _support_sync_schedule() -> "str | None":
+    """``every Nm`` row for ``support-sync``, or ``None`` when no tracker is
+    configured.
+
+    Off by default, same registration discipline as
+    :func:`_conversation_export_schedule`: absent config means no scheduler
+    row at all rather than a guessed cadence. The cadence is the operator's
+    own ``support.retry_interval`` — this is the retry path, and the
+    immediate sends are what decide how long a reporter actually waits.
+    """
+    try:
+        from app import support_config
+        from src.repositories import use_pg
+
+        # Both credentials, and the backend. ONE predicate, shared with the
+        # handler's own re-check, so the two cannot restate the condition
+        # differently and drift — which is what #2669 is really about.
+        #
+        # Not the cutover: the handler's comment phase never consults one,
+        # so an instance that lost its cutover still has deliverable
+        # reporter follow-ups and needs this row to retry them. See
+        # `support_config.outbound_can_reach_tracker`.
+        #
+        # `issue_reports` is Postgres-only (A3), so on a DuckDB instance the
+        # handler can only skip — and a row that enqueues a job every
+        # interval to be told that is a standing red mark for nothing. A
+        # backend mismatch must not be attempted, the same reason
+        # `_session_facets_schedule` gates on `use_pg()`.
+        if not support_config.outbound_can_reach_tracker():
+            return None
+        if not use_pg():
+            return None
+        return _seconds_to_schedule(support_config.retry_interval_seconds())
+    except Exception:
+        logger.exception("scheduler: failed to read the support config")
+        return None
+
+
 def _conversation_export_schedule() -> Optional[str]:
     """``every Nm``/``every Nh`` row for the ``conversation-export`` push-sink
     job (design 2026-09-08 §3.12, Task 11), or ``None`` when
@@ -533,6 +581,40 @@ def _next_action_mining_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no next-action-mining row")
         return None
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
+def _session_topics_schedule() -> "str | None":
+    """``every Nh``/``every Nm`` row for the ``session-topics-assign`` job
+    (design 2026-09-16), or ``None`` when clustering is off.
+
+    Only ONE row, for the assign kind. The fit (``session-topics-fit``) is
+    job-chained from the assign tick (``app.worker.kinds_session_topics
+    .run_assign`` enqueues it under a fixed idempotency key once it decides a
+    refit is due — no active run, a stale run, or drift over threshold)
+    rather than cron'd on its own cadence: the refit trigger is measured
+    state, not a schedule guessed in advance. Mirrors ``distribution-mirror``
+    's event-chained shape (``app/worker/kinds.py``).
+
+    Returns ``None`` — the row OMITTED rather than emitted-and-no-oped — when
+    ``session_analysis.clustering`` is off, same off-by-default registration
+    discipline as :func:`_session_facets_schedule` and
+    :func:`_conversation_export_schedule`. The handler itself
+    (``app/worker/kinds_session_topics.py``) also re-checks the same config
+    before doing any work, belt-and-braces against a stray/manual enqueue,
+    exactly as those two features' handlers do.
+
+    Cadence is ``SCHEDULER_SESSION_TOPICS_INTERVAL`` (default hourly) — a
+    dedicated knob, not ``session_analysis.interval_minutes``, which paces a
+    different job (facet extraction) over a different read of the corpus.
+    """
+    try:
+        from app.instance_config import get_session_analysis_clustering_config
+
+        cfg = get_session_analysis_clustering_config()
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis.clustering config")
+        return None
+    if cfg is None:
+        return None
+    return _seconds_to_schedule(_read_positive_int("SCHEDULER_SESSION_TOPICS_INTERVAL"))
 
 
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
@@ -749,6 +831,11 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "conversation-export",
         "idempotency_key": "conversation-export",
     },
+    # The outbound support mirror's retry half. The write paths deliver
+    # immediately; this picks up whatever they did not finish. Registered only
+    # when a tracker is configured AND the app-state backend is Postgres (see
+    # _support_sync_schedule); the handler re-checks both itself.
+    "support-sync": {"kind": "support-sync", "idempotency_key": "support-sync"},
     # design 2026-09-14: chat-corpus conversation facet extraction. The
     # handler (app/worker/kinds_session_facets.py) no-ops when
     # session_analysis is off, when the chat corpus is excluded, or on a
@@ -764,6 +851,16 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "next-action-mining": {
         "kind": "next-action-mining",
         "idempotency_key": "next-action-mining",
+    },
+    # design 2026-09-16: conversation-topic clustering, assign half. The
+    # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
+    # session_analysis.clustering is off, the embeddings extra is absent, or
+    # on a DuckDB-backed instance. Like session-facets above, this row is
+    # registered only when clustering IS on (see _session_topics_schedule)
+    # rather than enqueued unconditionally.
+    "session-topics-assign": {
+        "kind": "session-topics-assign",
+        "idempotency_key": "session-topics-assign",
     },
 }
 
@@ -1093,6 +1190,13 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Fixed daily slot, not an interval env var — 06:15 is free (offset
         # from audit-prune 05:30 / retention-prune 05:45 above).
         ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
+        # Artifacts GC (Task 8, spec §6, §18): drains the two-phase
+        # blob-deletion outbox, expires reserved versions whose upload
+        # never landed, and reconciles the bucket against the metadata
+        # database. The route enqueues three worker job kinds and
+        # self-gates on `artifacts.enabled` (a disabled instance's
+        # daily tick is a quiet no-op, not a failed job).
+        ("artifacts-gc", "daily 05:45", "/api/admin/artifacts/gc", "POST", 900),
     ]
 
     # Initial Workspace Template nightly auto-sync (#622 Slice 3 PR-B).
@@ -1188,6 +1292,22 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    # The outbound support mirror's retry half. `_support_sync_schedule()` ->
+    # None omits this row entirely — no tracker configured, or a DuckDB
+    # app-state backend the PG-only tables cannot live on.
+    support_sync_sched = _support_sync_schedule()
+    if support_sync_sched is not None:
+        jobs.append(
+            (
+                "support-sync",
+                support_sync_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["support-sync"],
+            )
+        )
+
     # design 2026-09-14: conversation facet extraction, one row per corpus.
     # Both are omitted entirely when `session_analysis.enabled` is false or
     # the corpus is not in `session_analysis.corpora` — see
@@ -1230,6 +1350,24 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["next-action-mining"],
+            )
+        )
+
+    # design 2026-09-16: conversation-topic clustering. Only ONE row — the
+    # fit is job-chained off the assign tick, not cron'd (see
+    # _session_topics_schedule) — omitted entirely when
+    # session_analysis.clustering is off, same registration discipline as
+    # the two facets rows above.
+    topics_assign_sched = _session_topics_schedule()
+    if topics_assign_sched is not None:
+        jobs.append(
+            (
+                "session-topics-assign",
+                topics_assign_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-topics-assign"],
             )
         )
 

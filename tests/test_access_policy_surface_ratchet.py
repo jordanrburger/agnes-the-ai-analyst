@@ -84,6 +84,11 @@ _SCAN_ROOTS = (
     # `catalog_view.table_columns` is where the column list's
     # `effective_schema` filter lives now (#2258).
     REPO_ROOT / "app" / "web" / "catalog_view.py",
+    # `library_page`'s row-gathering body (incl. its `get_accessible_tables`
+    # call, see the EXEMPT entry below) moved here wholesale -- the same
+    # "extraction must not silently leave this ratchet's view" reasoning as
+    # `catalog_view.py` above (desktop-web IA parity, task 1).
+    REPO_ROOT / "app" / "library_model.py",
     # `app/services/` holds the query-reach rule the chat landing and the
     # memory follow-up chip share (`chat_reach.queryable_tables`, spec
     # 2026-09-16 §2.3) — extracted out of `router.py`, so it is scanned for
@@ -238,8 +243,10 @@ def scan_policy_relevant_nodes(files: list[Path] | None = None) -> dict[str, set
 COVERED: frozenset[str] = frozenset(
     {
         # Task 7 -- rewrite_sql substitutes every policied table reference
-        # in the caller's own SQL text before it reaches DuckDB.
-        "app/api/query.py::execute_query",
+        # in the caller's own SQL text before it reaches DuckDB. The body of
+        # `POST /api/query` (execute_query) lives in run_catalog_query, which
+        # the route and the Artifacts live-data runner both call.
+        "app/api/query.py::run_catalog_query",
         "app/api/query.py::run_remote_select_to_arrow",
         # Task 8 -- table_id-shaped surfaces: policied_relation +
         # policied_from_sql build the FROM clause (these have no caller SQL
@@ -458,6 +465,15 @@ EXEMPT: frozenset[str] = frozenset(
         # 13 entry already covers (which suppresses profile stats for a
         # non-admin caller once a policy IS attached).
         "app/api/admin.py::policy_builder_columns",
+        # `_profile_table_on_demand_bg` -- the on-demand background profile
+        # `policy_builder_columns` (already EXEMPT above) fires when it finds
+        # no saved profile. Same writes-only shape as `app/api/sync.py::
+        # _run_sync`'s own post-sync profile loop: it WRITES the raw
+        # profile via `profile_repo().save(...)` for later, RBAC-gated reads
+        # to consume, and returns nothing to any HTTP caller -- it runs as a
+        # FastAPI `BackgroundTask`, detached from the request/response cycle
+        # by the time it executes.
+        "app/api/admin.py::_profile_table_on_demand_bg",
         # POST /api/query/hybrid -- spec §8 names this one explicitly: "out
         # of scope by §12's admin bypass, not by omission". K2 (RLS review
         # #1979) sharpened what that admin bypass means here: this
@@ -519,7 +535,13 @@ EXEMPT: frozenset[str] = frozenset(
         "app/api/semantic_model_builder.py::_table_candidates",
         "app/api/sync.py::_build_manifest_for_user",
         "app/web/router.py::_chat_capability_snapshot",
-        "app/web/router.py::library_page",
+        # Was "app/web/router.py::library_page" -- the row-gathering body
+        # (incl. this `get_accessible_tables` hit, part of the Definitions
+        # strip's metric-visibility filter, same catalog-metadata shape as
+        # the surfaces just above) moved into `build_library_model` when the
+        # route was extracted (desktop-web IA parity, task 1); the route
+        # itself now only calls the model and renders page chrome.
+        "app/library_model.py::build_library_model",
         # knowledge_search's table hits are catalog cards built by
         # `src/search/unified.py::_table_scores` (id/name/description/
         # pivot_hint) -- `columns_json` (admin-authored doc metadata, not a

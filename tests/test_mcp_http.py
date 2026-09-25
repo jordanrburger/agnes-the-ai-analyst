@@ -9,8 +9,8 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -402,6 +402,13 @@ class TestToolRegistration:
             # Triple-surface with GET /api/glossary/search + `agnes glossary
             # search`.
             "glossary_search",
+            # The metric REGISTRY (`metric_definitions`) — the canonical SQL
+            # and business rules an agent must adapt rather than invent.
+            # Triple-surface with GET /api/metrics + GET /api/metrics/{id} +
+            # `agnes catalog --metrics [--show <id>]`. Foundation-only: both
+            # are plain HTTP self-calls, and the stdio set is closed.
+            "metrics_list",
+            "metric_get",
             # Open semantic-layer contract (Task 12) — read-only search + get
             # over canonical Ossie semantic models, RBAC-filtered on the
             # linked Data Package's grant. Triple-surface with GET
@@ -472,18 +479,18 @@ class TestToolRegistration:
             # Source-agnostic zero-coverage check — which registered tables
             # have NO valid semantic model at all, across every source.
             # Triple-surface with GET /api/admin/semantic-coverage +
-            # `agnes semantic-model coverage tables`.
+            # `agnes admin semantic coverage tables`.
             "admin_semantic_coverage",
             # What each connected source still lacks across all six domains
             # (F4.1), and the tags the report cannot derive. Triple-surface
-            # with /api/admin/semantic-model/coverage* + `agnes semantic-model
+            # with /api/admin/semantic-model/coverage* + `agnes admin semantic
             # coverage[ tag| untag]`.
             "semantic_model_coverage",
             "semantic_model_coverage_tag",
             "semantic_model_coverage_untag",
             # Muting a semantic-layer health check (F4.3) — "I know, it is
             # deliberate". Triple-surface with /api/admin/semantic-layer/mutes*
-            # + `agnes semantic-model mute|unmute|mutes`.
+            # + `agnes admin semantic mute|unmute|mutes`.
             "semantic_mutes_list",
             "mute_semantic_check",
             "unmute_semantic_check",
@@ -560,6 +567,16 @@ class TestToolRegistration:
             # Web chat composer slash-menu catalog (issue #780). Triple-surface
             # with GET /api/chat/skills + `agnes chat skills`.
             "chat_skills",
+            # Desktop/web IA parity (spec 2026-09-15): triple-surface siblings
+            # of GET /api/chat/suggestions, GET /api/me and GET|POST|DELETE
+            # /api/library* (`agnes chat suggestions`, `agnes whoami`,
+            # `agnes library list|show|add|remove`).
+            "chat_suggestions",
+            "whoami",
+            "library_list",
+            "library_show",
+            "library_add",
+            "library_remove",
             # Chat composer "+" upload (#966) — upload a file into the chat
             # workspace without leaving the conversation. Triple-surface with
             # POST /api/chat/uploads + `agnes chat upload`. The server-hosted
@@ -603,6 +620,7 @@ class TestToolRegistration:
             # job's status/result — the counterpart to `admin_job_get` for a
             # caller who is not an admin. Mirrors GET /api/v1/jobs/{job_id}.
             "agent_job_get",
+            "agent_builder_propose",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +
             # `agnes agent usage`.
@@ -615,6 +633,11 @@ class TestToolRegistration:
             "agent_runs",
             "agent_run_get",
             "agent_attention",
+            # External outcomes (autonomous-coding-agents design §G) — the
+            # retrospective loop's write. Triple-surface with POST
+            # /api/v1/agents/{slug}/runs/{run_id}/outcome and
+            # `agnes agent run outcome`.
+            "agent_run_report_outcome",
             # Hosted data apps (data-apps platform plan, Task 11) — list/get
             # for any authenticated user with view access, deploy/logs for
             # app owner or Admin. Triple-surface with /api/data-apps* +
@@ -628,7 +651,7 @@ class TestToolRegistration:
             "data_app_deploy",
             "data_app_logs",
             # "Add artifacts to My Stack" — triple-surface with
-            # /api/stack/artefacts* + `agnes stack artefacts list/add/remove`.
+            # /api/stack/artefacts* + `agnes stack collections list/add/remove`.
             "stack_artefacts_candidates",
             "stack_artefact_add",
             "stack_artefact_remove",
@@ -656,6 +679,10 @@ class TestToolRegistration:
             "data_app_share_get",
             "data_app_share",
             "data_app_set_data_identity",
+            # Declared data package(s) a linked app is built on (issue #2554)
+            # — triple-surface with PATCH /api/data-apps/{slug} and
+            # `agnes app set-data-packages`.
+            "data_app_set_data_package_ids",
             # App-owned tables (data-apps write-back path, task C) — triple-
             # surface with /api/data-apps/{slug}/tables* + `agnes app tables
             # list/show/declare/append/delete` (show has no MCP tool).
@@ -672,6 +699,68 @@ class TestToolRegistration:
             "agnes_data_app_refresh",
             "agnes_data_app_close",
             "agnes_data_app_credentials",
+            # Artifacts (spec 2026-09-15, plan Task 10) — self-contained
+            # HTML/Markdown documents at a stable reader-host link.
+            # Triple-surface with /api/artifacts* + /api/design-systems* +
+            # `agnes artifact …` / `agnes design-system …` (Task 9).
+            "artifact_create",
+            "artifact_update",
+            "artifact_get",
+            "artifact_list",
+            "artifact_tag",
+            "artifact_set_summary",
+            "artifact_suggest_summary",
+            "artifact_versions",
+            "artifact_diff",
+            "artifact_comments",
+            "artifact_comment",
+            "artifact_share",
+            "artifact_data",
+            "artifact_refresh",
+            "artifact_data_settings",
+            "artifact_reads",
+            "artifact_webhook_add",
+            "artifact_webhook_test",
+            "design_system_list",
+            "design_system_get",
+            "admin_artifacts_gc",
+            "admin_artifacts_audience",
+            "artifact_code_review",
+            "admin_artifacts_code_review",
+            # Wave 3 item 3: every Artifacts web-UI action on MCP too.
+            "artifact_settings",
+            "artifact_share_get",
+            "artifact_unshare",
+            "artifact_password",
+            "artifact_rotate_link",
+            "artifact_trash",
+            "artifact_restore",
+            "artifact_purge",
+            "artifact_version_delete",
+            "artifact_pin_head",
+            "artifact_comment_reply",
+            "artifact_comment_get",
+            "artifact_comment_status",
+            "artifact_comment_delete",
+            "artifact_webhook_list",
+            "artifact_webhook_remove",
+            "artifact_tag_list",
+            "design_system_create",
+            "design_system_version_add",
+            "design_system_fork",
+            "design_system_delete",
+            "design_system_import_examples",
+            "admin_artifacts_usage",
+            "admin_artifacts_transfer",
+            "artifact_webhook_test_url",
+            "artifact_watch_channel_add",
+            "artifact_watch_channel_list",
+            "artifact_watch_channel_update",
+            "artifact_watch_channel_remove",
+            "artifact_watch_channel_test",
+            "artifact_watch_add",
+            "artifact_watch_list",
+            "artifact_watch_remove",
         }
 
     def test_no_client_only_tools(self):

@@ -1,4 +1,4 @@
-"""CLI: agnes admin usage reprocess + prune.
+"""CLI: agnes admin telemetry reprocess + prune.
 
 Pattern mirrors tests/test_cli_admin_usage.py: patch cli.client helpers
 to route through a FastAPI TestClient with a seeded DB, then invoke the

@@ -211,9 +211,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The unattended ANALYST onboarding layer: all four guided coach-mark "
-            "tours (the welcome walkthrough on /chat, the /agents and Connect cards, "
-            "the skill-builder mark) and the analyst checklist card in the rail foot, "
+            "The unattended ANALYST onboarding layer: the three guided coach-mark "
+            "tours (the welcome walkthrough on /chat, the /agents and Connect cards) "
+            "and the analyst checklist card in the rail foot, "
             "with its popover, its replay control and the profile menu's 'Start over "
             "onboarding' entry. The ADMIN setup chain is a different card and is not "
             "affected — an operator silencing the walkthrough keeps their own "
@@ -344,6 +344,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_clustering",
+        config_keys=("session_analysis", "clustering", "enabled"),
+        env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=True,
+        description=(
+            "Leaf-topic clustering over the facets above (the Topics section of "
+            "/admin/session-analysis). Requires the `agnes[embeddings]` extra — the "
+            "`-rich` image — for the embedding model and scikit-learn; it makes no LLM "
+            "calls of its own. Needs `session_analysis` on as well."
+        ),
+    ),
+    Switch(
         name="data_apps",
         config_keys=("data_apps", "enabled"),
         env_var="AGNES_DATA_APPS_ENABLED",
@@ -385,6 +401,27 @@ SWITCHES: tuple[Switch, ...] = (
             "via its per-app data-app-preview:<slug> token. Turn on only when every app "
             "author is trusted with every viewer's session — see "
             "docs/architecture.md#hosted-data-apps."
+        ),
+    ),
+    Switch(
+        name="artifacts",
+        config_keys=("artifacts", "enabled"),
+        env_var="AGNES_ARTIFACTS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
+            "under the instance's wildcard) and an object-store bucket "
+            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
+            "startup. Configure both in instance.yaml and restart."
+        ),
+        description=(
+            "Artifacts: self-contained HTML/Markdown documents published at a stable "
+            "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
+            "and design systems. Off by default."
         ),
     ),
     Switch(
@@ -435,6 +472,23 @@ SWITCHES: tuple[Switch, ...] = (
             "/library?scope=available, ?section=data_package and ?section=memory_domain, and "
             "the Library row itself highlights for all three while their own rows are hidden. "
             "Turn on for an instance whose analysts don't already know those query strings."
+        ),
+    ),
+    Switch(
+        name="named_browse_destinations",
+        config_keys=("instance", "named_browse_destinations"),
+        env_var="AGNES_NAMED_BROWSE_DESTINATIONS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Named browse destinations instead of a single Library: the rail draws Marketplace, "
+            "Data Packages and Memory as their own pages (not Library bands), Library narrows to "
+            "files and apps, and Activity center joins the rail. Off by default: the rail and "
+            "/library render exactly as they do today. Takes precedence over `rail_library_bands` "
+            "when both are on, since the three band rows would otherwise duplicate the named pages."
         ),
     ),
     Switch(
@@ -706,6 +760,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_inbound_triggers",
+        config_keys=("agents", "inbound_triggers", "enabled"),
+        env_var="AGNES_AGENT_INBOUND_TRIGGERS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Deliberate security lock: this switch opens an endpoint that starts agent runs "
+            "without a session credential (admission is only each trigger's HMAC signature). "
+            "Turn it on in instance.yaml (agents.inbound_triggers.enabled) or via "
+            "AGNES_AGENT_INBOUND_TRIGGERS_ENABLED, not from the admin UI."
+        ),
+        description=(
+            "Inbound agent triggers — the public POST /api/v1/triggers/{trigger_id}/fire "
+            "endpoint that starts an unattended agent run from a signed webhook (agnes, "
+            "github or linear verifier). Off: every fire URL answers 404; owners can still "
+            "create and manage triggers. Needs the Postgres app-state backend."
+        ),
+    ),
+    Switch(
         name="access_policies",
         config_keys=("access_policies", "enabled"),
         env_var="AGNES_ACCESS_POLICIES_ENABLED",
@@ -722,6 +798,29 @@ SWITCHES: tuple[Switch, ...] = (
             "columns. Gates ATTACHING a policy (PUT /api/admin/registry/{id}'s setter) "
             "only — a table that already carries one stays protected regardless of this "
             "flag. New feature — off by default."
+        ),
+    ),
+    Switch(
+        name="access_policy_auto_snapshot_max_bytes",
+        config_keys=("access_policies", "max_bytes_per_auto_snapshot"),
+        env_var="AGNES_ACCESS_POLICY_AUTO_SNAPSHOT_MAX_BYTES",
+        kind="int",
+        default=10 * 2**30,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Cost guardrail (bytes) for `agnes pull`'s auto-snapshot of an "
+            "access-policied `server_only` table (#2536, follow-up to #1979): the "
+            "first time an analyst has no local copy, `pull` fetches their own "
+            "filtered slice via the same mechanism `agnes snapshot create` uses, "
+            "gated by this estimate check (mirrors "
+            "`data_source.bigquery.max_bytes_per_materialize`'s own pattern). "
+            "Exceeding the cap -- or the table's engine being unable to price the "
+            "scan at all -- never silently skips: `agnes pull` names the table and "
+            "points at `agnes snapshot create <table> --select ... --where ...` "
+            "instead. Set 0 to disable auto-snapshot entirely (falls back to the "
+            "plain skip)."
         ),
     ),
     Switch(
@@ -851,6 +950,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
             "Read by the scheduler sidecar at startup."
+        ),
+    ),
+    Switch(
+        name="activity_leaderboard",
+        config_keys=("instance", "activity_leaderboard"),
+        env_var="AGNES_ACTIVITY_LEADERBOARD",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add a top-10 leaderboard and per-team participation panel to the bottom "
+            "of /me/activity, ranked by active days in the selected period. Off by "
+            "default: it names colleagues and their teams, which is a deliberate "
+            "opt-in for an instance culture that wants gamified engagement, not a "
+            "default every workspace should get. The caller's own numbers (active "
+            "days, sessions, prompt counts) keep showing in the 'Your activity' "
+            "strip regardless of this switch — only the cross-user ranking and team "
+            "roll-up are gated."
         ),
     ),
     Switch(

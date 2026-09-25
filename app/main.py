@@ -664,6 +664,7 @@ from app.api.upload import router as upload_router
 from app.api.scripts import router as scripts_router
 from app.api.settings import router as settings_router
 from app.api.catalog import router as catalog_router
+from app.api.library import router as library_router
 from app.api.telegram import router as telegram_router
 from app.api.access import router as access_router, me_router as me_access_router
 from app.api.me import router as me_router
@@ -679,6 +680,12 @@ from app.api.glossary import router as glossary_router
 from app.api.semantic_models import router as semantic_models_router
 from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
+from app.api.artifacts import router as artifacts_router
+from app.api.artifact_comments import router as artifact_comments_router
+from app.api.artifact_watches import router as artifact_watches_router
+from app.api.artifacts_admin import router as artifacts_admin_router
+from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
@@ -692,6 +699,11 @@ from app.api.agent_delegation import router as agent_delegation_router  # noqa: 
 from app.api.agent_webhooks import router as agent_webhooks_router  # noqa: E402
 from app.api.agent_memory import router as agent_memory_router  # noqa: E402
 from app.api.agent_schedules import router as agent_schedules_router  # noqa: E402
+from app.api.agent_tool_approvals import router as agent_tool_approvals_router  # noqa: E402
+from app.api.agent_triggers import public_router as agent_triggers_public_router  # noqa: E402
+from app.api.agent_triggers import router as agent_triggers_router  # noqa: E402
+from app.api.agent_execution_profile import router as agent_execution_profile_router  # noqa: E402
+from app.api.agent_credentials import router as agent_credentials_router  # noqa: E402
 from app.api.v2_catalog import router as v2_catalog_router
 from app.api.v2_schema import router as v2_schema_router
 from app.api.v2_sample import router as v2_sample_router
@@ -707,6 +719,7 @@ from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.admin_extraction import router as admin_extraction_router
 from app.api.admin_facts import router as admin_facts_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
+from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
@@ -761,6 +774,7 @@ from app.api.connectors import router as connectors_router
 from app.api.claude_md import router as claude_md_router
 from app.api.prompts import router as prompts_router
 from app.api.news import router as news_router
+from app.api.whats_new import router as whats_new_router
 from app.api.cowork_bundle import (
     user_router as cowork_user_router,
     auth_router as cowork_auth_router,
@@ -801,6 +815,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
 from app.web.router import apps_web_router as data_apps_web_router
+from app.web.spa import spa_router
 from app.api.chat import router as chat_router
 from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_session_files import router as chat_session_files_router
@@ -1158,6 +1173,10 @@ async def lifespan(app):
 
     validate_deployment()
 
+    from app.startup_guards import validate_artifacts
+
+    validate_artifacts()
+
     # Opt-in OTLP trace export (docs/observability.md → "OpenTelemetry
     # export"). Idempotent: setup_logging already tried at import; this
     # repeat catches an endpoint that only reached the environment later.
@@ -1245,6 +1264,20 @@ async def lifespan(app):
         from app.auth.provider_registry import configured_allowlist
 
         configured_allowlist()
+    except Exception:
+        pass
+
+    # Same reason for the operator brand file: it is read lazily by the render
+    # path, so a file that fails the schema used to announce itself on the first
+    # themed page view — or, on a quiet instance, not at all. `docs/branding.md`
+    # promises the operator learns at startup, and a restart is exactly when
+    # they have just mounted the file. `get_brand()` logs the failure itself and
+    # falls back to the bundled default, so this only moves WHEN that happens;
+    # it warms the cache too. Fail-soft — branding must never block startup.
+    try:
+        from app.branding import get_brand
+
+        get_brand()
     except Exception:
         pass
 
@@ -2189,6 +2222,7 @@ async def lifespan(app):
                     # configured and the idle/lifetime reapers enforce it.
                     provider = DockerSandboxProvider(
                         image=app.state.chat_config.docker_image,
+                        images=app.state.chat_config.docker_images,
                         network=app.state.chat_config.docker_network,
                         mem_limit=app.state.chat_config.docker_mem_limit,
                         cpus=app.state.chat_config.docker_cpus,
@@ -2458,6 +2492,15 @@ async def lifespan(app):
             await close_mcp_sessions()
         except Exception:
             logger.exception("MCP session pool close failed during shutdown (non-fatal)")
+        # The broker's shared keep-alive client for the LLM forward
+        # (app/api/broker.py::_upstream_client) holds pooled upstream
+        # connections on THIS loop; close them while it is still running.
+        try:
+            from app.api.broker import close_upstream_clients
+
+            await close_upstream_clients()
+        except Exception:
+            logger.exception("broker upstream client close failed during shutdown (non-fatal)")
         # Flush buffered OTLP spans while the loop is still up (no-op when
         # export is off) — a BatchSpanProcessor's own atexit hook would run
         # too late for a graceful compose stop.
@@ -2919,6 +2962,16 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # Artifacts reader host, live-data routes only: a published document is
+    # sandboxed into an opaque origin, so its helper's token-authenticated
+    # fetches carry `Origin: null`, which the middleware above rejects at
+    # preflight. Added AFTER it so it runs OUTSIDE it (answers the preflight
+    # first, stamps the response last) and still INSIDE the artifacts-host
+    # rewrite below (which tags the scope it keys on). Inert everywhere else.
+    from app.artifacts.data_cors import ReaderDataCorsMiddleware
+
+    app.add_middleware(ReaderDataCorsMiddleware)
+
     # Data-apps subdomain rewrite (Task 8): `<slug>.<subdomain_base>` host
     # requests get `scope["path"]` rewritten to `/apps/<slug>/...` before
     # routing. Pure passthrough (a no-op) unless `data_apps.subdomain_base`
@@ -2931,6 +2984,16 @@ def create_app() -> FastAPI:
     from app.data_apps_subdomain import DataAppSubdomainMiddleware
 
     app.add_middleware(DataAppSubdomainMiddleware)
+
+    # Artifacts host (spec 2026-09-15 §8): a request whose `Host` is
+    # `artifacts.host` is tagged and rewritten onto the internal `/_pub`
+    # prefix that `app/api/artifacts_reader.py` owns. Same pure-ASGI shape
+    # and the same reason as the data-apps rewrite above — the reader streams
+    # author HTML, so nothing here may buffer a body. Inert when
+    # `artifacts.host` is unset (the default).
+    from app.artifacts.host_middleware import ArtifactsHostMiddleware
+
+    app.add_middleware(ArtifactsHostMiddleware)
 
     # Read-only "view this page as another user" (app/auth/view_as.py): stamp
     # the request-scoped ticket, and refuse every non-GET/HEAD request (and
@@ -3253,6 +3316,7 @@ def create_app() -> FastAPI:
     app.include_router(scripts_router)
     app.include_router(settings_router)
     app.include_router(catalog_router)
+    app.include_router(library_router)
     app.include_router(telegram_router)
     app.include_router(admin_router)
     app.include_router(admin_bigquery_test_router)
@@ -3284,6 +3348,11 @@ def create_app() -> FastAPI:
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
     app.include_router(agent_schedules_router)
+    app.include_router(agent_tool_approvals_router)
+    app.include_router(agent_triggers_router)
+    app.include_router(agent_triggers_public_router)
+    app.include_router(agent_execution_profile_router)
+    app.include_router(agent_credentials_router)
     app.include_router(v2_catalog_router)
     app.include_router(v2_schema_router)
     app.include_router(v2_sample_router)
@@ -3294,6 +3363,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_mcp_router)
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
+    app.include_router(admin_support_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
@@ -3340,6 +3410,7 @@ def create_app() -> FastAPI:
     app.include_router(claude_md_router)
     app.include_router(prompts_router)
     app.include_router(news_router)
+    app.include_router(whats_new_router)
     app.include_router(cowork_user_router)
     app.include_router(cowork_auth_router)
     app.include_router(mcp_connect_router)
@@ -3416,6 +3487,15 @@ def create_app() -> FastAPI:
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
     app.include_router(issues_router)
+    # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
+    # registration shape as issues_router just above: unconditional, the
+    # PG-only repos answer the typed 501 on a DuckDB-backed instance.
+    app.include_router(artifacts_router)
+    app.include_router(artifact_comments_router)
+    app.include_router(artifact_watches_router)
+    app.include_router(design_systems_router)
+    app.include_router(design_systems_admin_router)
+    app.include_router(artifacts_admin_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
     # push secret in its own handler, never by a session or PAT.
@@ -3437,6 +3517,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_dashboard_router)
     app.include_router(admin_adoption_router)
     app.include_router(admin_upgrade_freeze_router)
+    app.include_router(artifacts_gc_router)
     app.include_router(admin_contributed_skills_router)
     app.include_router(db_state_router)
     app.include_router(admin_analytics_router)
@@ -3483,6 +3564,14 @@ def create_app() -> FastAPI:
     # holding page. See app/api/data_apps_proxy.py.
     app.include_router(data_apps_proxy_router)
 
+    # The artifacts reader host. Registered unconditionally: every route
+    # depends on the scope tag ArtifactsHostMiddleware sets, so on the main
+    # origin the whole `/_pub` prefix answers 404 (and does so by route
+    # dependency rather than by whether the feature happens to be enabled).
+    from app.api.artifacts_reader import router as artifacts_reader_router
+
+    app.include_router(artifacts_reader_router)
+
     # Authenticated Swagger / ReDoc / OpenAPI JSON — requires a valid session
     # so the full admin API surface is not visible to unauthenticated callers.
     # Must be registered before web_router (catch-all). /openapi.json is also
@@ -3519,6 +3608,8 @@ def create_app() -> FastAPI:
     # remediation-program's "one agent model" Track C1 (Task C1.2): v1
     # absorbed every builder-shape operation (Task C1.1), so a second
     # registry over the same `agents` table no longer earns its keep.
+
+    app.include_router(spa_router)  # React shell pages — must precede web_router so a spa:true path wins
 
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)
@@ -3886,6 +3977,15 @@ def create_app() -> FastAPI:
         """
         path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
 
+        if request.scope.get("agnes_artifacts_host") and _wants_html(request):
+            # The artifacts reader host serves none of the main origin's
+            # `/static`, has no `/login`, and must not show main-origin chrome:
+            # `error.html` there rendered as an unstyled page (the unlock
+            # form's refusal was the one readers hit). Its own page instead.
+            from app.api.artifacts_reader import reader_error_response
+
+            return reader_error_response(request, exc.status_code)
+
         if exc.status_code == 401 and request.method == "GET" and not path_is_api:
             # A request that arrived on a data-app subdomain cannot be sent to a
             # RELATIVE `/login`: `DataAppSubdomainMiddleware` rewrites EVERY path
@@ -3912,7 +4012,15 @@ def create_app() -> FastAPI:
                     original = request.scope.get("agnes_data_app_original_path") or "/"
                     back = quote(str(request.url.replace(path=original)), safe="")
                     return RedirectResponse(url=f"{main_host}/login?next={back}", status_code=302)
-            next_param = quote(request.url.path, safe="")
+            # Path AND query: a page reached by link carries its state there
+            # (`/me/issues?report=42` from a notification, `/chat?session=…`
+            # from a bookmark), and dropping it here returned the reader to a
+            # page missing the one thing the link was for. `safe_next_path`
+            # has always accepted `/foo?bar=baz`; the truncation was only ever
+            # on this side. Still a path on this origin, so the open-redirect
+            # guard at the far end is unaffected.
+            target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            next_param = quote(target, safe="")
             return RedirectResponse(url=f"/login?next={next_param}", status_code=302)
 
         if not path_is_api and _wants_html(request):
@@ -3977,6 +4085,11 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (see app/api/sharepoint_webhooks.py). It can never
         # answer 401/403.
         "/api/webhooks/sharepoint/{connection_id}",
+        # Inbound agent-trigger receiver — an external system is the caller,
+        # admitted by the trigger's own HMAC signature and gated by
+        # agents.inbound_triggers.enabled (404 when off), never a session/PAT
+        # (see app/api/agent_triggers.py). It can never answer 403.
+        "/api/v1/triggers/{trigger_id}/fire",
     }
 )
 

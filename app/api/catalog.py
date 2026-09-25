@@ -1,20 +1,23 @@
 """Catalog endpoints — table profiles, metrics."""
 
 import json
-from typing import List, Optional
+import logging
+from typing import Any
 
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-import duckdb
 
-from app.auth.dependencies import get_current_user, _get_db
+from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
 from src.rbac import can_access_table, get_accessible_tables
-
 from src.repositories import (
     profile_repo,
+    sync_state_repo,
     table_registry_repo,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/catalog", tags=["catalog"])
 
@@ -22,18 +25,30 @@ router = APIRouter(prefix="/api/catalog", tags=["catalog"])
 class CatalogTableItem(BaseModel):
     id: str
     name: str
-    description: Optional[str] = None
-    source_type: Optional[str] = None
-    sync_strategy: Optional[str] = None
+    description: str | None = None
+    source_type: str | None = None
+    sync_strategy: str | None = None
     query_mode: str = "local"
+    last_sync: str | None = None
+    last_sync_status: str | None = None
+    # TEAG-45 Part 1c — the per-table refresh behaviour (`on_change` /
+    # `manual` / `scheduled` / `always`, from `src.scheduler.
+    # classify_schedule`) and, for Keboola, the freshness stamps the
+    # change-detection sidecar records. Mirrors `GET /api/admin/registry`'s
+    # fields of the same name (`app.api.admin._read_registry`) so REST, the
+    # CLI (`agnes catalog`) and MCP never disagree on what "fresh" means for
+    # a table (command-UX sync-map). `None` for a non-Keboola row.
+    refresh_mode: str | None = None
+    downloaded_at: str | None = None
+    upstream_changed_at: str | None = None
 
 
 class CatalogTablesResponse(BaseModel):
-    tables: List[CatalogTableItem]
+    tables: list[CatalogTableItem]
     count: int
 
 
-def _profile_restriction(table_name: str, user: dict) -> Optional[dict]:
+def _profile_restriction(table_name: str, user: dict) -> dict | None:
     """Table access policies (§11's "sharper leak"): a stored profile's
     min/max/sample_values/top_values are row CONTENT, computed from the
     physical table at sync/refresh time — independent of any policy
@@ -130,17 +145,60 @@ def list_catalog_tables(
     _allowed = None if _accessible_ids is None else set(_accessible_ids)
     all_tables = [t for t in all_tables if _allowed is None or t["id"] in _allowed]
 
-    tables = [
-        {
-            "id": t["id"],
-            "name": t["name"],
-            "description": t.get("description"),
-            "source_type": t.get("source_type"),
-            "sync_strategy": t.get("sync_strategy"),
-            "query_mode": t.get("query_mode", "local"),
-        }
-        for t in all_tables
-    ]
+    # Sync-freshness fields (#2535, ``agnes watch`` polling). Same batched
+    # read as ``app.api.admin._read_registry`` — one ``get_all_states()``
+    # call, never one ``get_table_state`` per row — and the same defensive
+    # try/except: if sync_state is unreadable, the catalog still serves the
+    # base fields rather than 500ing on a polling client.
+    from src.sync_state_key import sync_state_row_for_registry_row
+
+    state_by_key: dict[str, dict[str, Any]] = {}
+    try:
+        for row in sync_state_repo().get_all_states():
+            tid = row.get("table_id")
+            if tid:
+                state_by_key[tid] = row
+    except Exception:
+        logger.exception("Failed to read sync_state for catalog tables")
+
+    # TEAG-45 Part 1c: same per-table refresh-mode + Keboola freshness
+    # signals as `GET /api/admin/registry`, read once for the whole catalog
+    # rather than once per row — see `app.api.admin._keboola_change_
+    # detection_status` for the sidecar/extract shapes it tolerates.
+    from app.api.admin import _keboola_change_detection_status, keboola_freshness_fields
+    from src.scheduler import refresh_mode_for_row
+
+    kb_sidecar: dict[str, dict[str, Any]] = {}
+    kb_downloaded_at: dict[str, Any] = {}
+    try:
+        kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
+    except Exception:
+        logger.exception("Failed to read Keboola freshness signals for catalog tables")
+
+    tables = []
+    for t in all_tables:
+        # #2606: same id-then-name join as `_read_registry`, through the
+        # shared resolver so a hit the row's own `key_kind` contradicts is
+        # refused — an orphan keyed by the NAME of an unregistered table is
+        # no longer reported as this table's sync status.
+        state = sync_state_row_for_registry_row(t, state_by_key)
+        ls = state.get("last_sync") if state else None
+        fresh = keboola_freshness_fields(t, state, kb_sidecar, kb_downloaded_at)
+        tables.append(
+            {
+                "id": t["id"],
+                "name": t["name"],
+                "description": t.get("description"),
+                "source_type": t.get("source_type"),
+                "sync_strategy": t.get("sync_strategy"),
+                "query_mode": t.get("query_mode", "local"),
+                "last_sync": ls.isoformat() if hasattr(ls, "isoformat") else ls,
+                "last_sync_status": (state.get("status") if state else None) or "pending",
+                "refresh_mode": refresh_mode_for_row(t),
+                "downloaded_at": fresh["downloaded_at"],
+                "upstream_changed_at": fresh["upstream_changed_at"],
+            }
+        )
     return {"tables": tables, "count": len(tables)}
 
 
@@ -167,7 +225,7 @@ def refresh_profile(
     if not can_access_table(user, table_name, conn):
         raise HTTPException(status_code=403, detail=f"Access denied to table '{table_name}'")
     from app.utils import resolve_local_layout_target
-    from src.profiler import profile_table, TableInfo
+    from src.profiler import TableInfo, profile_table
 
     # The single-file lookup goes through `resolve_local_parquet` rather than a
     # fourth hand-rolled `rglob(f"data/{name}.parquet")`. The name arrives on

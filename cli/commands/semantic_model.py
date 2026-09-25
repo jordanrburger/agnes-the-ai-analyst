@@ -20,9 +20,9 @@ The admin half — importing, deleting, sources, coverage, health, mutes, and
 the feedback QUEUE (``feedback list``/``resolve``) — is ``agnes admin
 semantic`` (:mod:`cli.commands.admin_semantic`). The admin-only commands that
 used to live in THIS group (``coverage``, ``health``, ``mute``, ``mutes``,
-``unmute``, ``feedback list``, ``feedback resolve``) survive here for one
-release as hidden aliases; they were always admin-gated on the API side, so
-their home was simply wrong.
+``unmute``, ``feedback list``, ``feedback resolve``) moved to ``agnes admin
+semantic``: they were always admin-gated on the API side, so their home was
+simply wrong.
 """
 
 from __future__ import annotations
@@ -32,9 +32,7 @@ from pathlib import Path
 
 import typer
 
-from cli.client import api_get, api_post, error_detail
-from cli.commands import admin_semantic as _admin
-from cli.deprecation import deprecated_alias, deprecation_notice
+from cli.client import AgnesTransportError, api_get, api_post, error_detail
 
 semantic_model_app = typer.Typer(
     help="The semantic layer: find models, read their documents, validate queries, propose changes"
@@ -53,7 +51,7 @@ _SEARCH_LIMIT_MAX = 100
 # not only the ones an admin uses. `list`/`resolve` call `require_admin`
 # endpoints and therefore live in `agnes admin semantic feedback` — placement
 # follows authority, the same rule that moved `coverage`/`health`/`mute*` out
-# of this group. Both survive here as hidden aliases for one release.
+# of this group.
 feedback_app = typer.Typer(
     help="Report an answer that looked wrong or unsupported (the queue is `agnes admin semantic feedback`)"
 )
@@ -476,6 +474,178 @@ def context(
             typer.echo(f"  … {total - len(objects)} more — raise --limit or narrow with --id/--model")
 
 
+@semantic_model_app.command("cache-status")
+def cache_status(
+    slugs: list[str] = typer.Argument(
+        None, help="Model slug(s) to check — omit to scan every `semantic/<slug>/` directory `agnes pull` wrote."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON instead of the human summary"),
+):
+    """Real TTL enforcement over the local semantic-layer cache — replaces
+    "do the arithmetic yourself" with a deterministic verdict.
+
+    `agnes pull` writes `<workspace>/semantic/<slug>/…` with a header
+    (`generated_at`/`content_hash`/`source_slug`/`ttl_seconds`) on every
+    file, but nothing reads it back on its own. This does: for each slug it
+    reads `<slug>/_brief.md` (always present) and reports one of:
+
+    \b
+    - no local cache — the directory or its header doesn't exist/parse;
+      run `agnes pull`.
+    - fresh — `ttl_seconds` has not elapsed since `generated_at`.
+    - stale, content unchanged — TTL elapsed, but one live round trip to
+      `GET /api/semantic-models/context` (read purely for its
+      `model_hashes`) shows the server's `content_hash` still matches.
+    - stale AND changed — the hash differs (or the slug dropped out of
+      `model_hashes` entirely, e.g. a revoked grant); re-run `agnes pull`
+      before trusting the file.
+    - verification failed — the live round trip itself errored (network,
+      5xx, …), so there is no evidence either way; this is NOT reported as
+      "changed", since that would claim a comparison that never happened.
+
+    Exit code is `1` only for at least one "stale AND changed" slug (or a
+    hard failure verifying one) — scriptable for a hook/CI without parsing
+    text. "No local cache" is not a failure: there is nothing to distrust.
+    """
+    from cli.lib.workspace_resolve import resolve_data_workspace
+    from src.semantic.cache_render import cache_is_stale, read_cache_header
+
+    workspace = resolve_data_workspace() or Path.cwd()
+    semantic_dir = workspace / "semantic"
+
+    if slugs:
+        target_slugs = list(slugs)
+    else:
+        target_slugs = sorted(p.name for p in semantic_dir.iterdir() if p.is_dir()) if semantic_dir.is_dir() else []
+
+    # Devin review, PR #2519: an unscoped scan of a workspace with no local
+    # semantic cache at all previously exited 0 with zero output on both
+    # surfaces -- a "not found" result must still say so (command-ux
+    # contract), not look indistinguishable from a hung or silently-skipped
+    # command.
+    if not target_slugs:
+        if as_json:
+            typer.echo("[]")
+        else:
+            typer.echo("No local semantic cache — run `agnes pull`.")
+        return
+
+    entries: list[dict] = []
+    model_hashes: dict | None = None
+    # Set once, the first (and only) time the live round trip fails — kept
+    # distinct from `model_hashes == {}` (a successful response reporting no
+    # models) so every stale slug after the failure is marked "verification
+    # failed" rather than incorrectly compared against an empty map and
+    # reported as "changed" (Devin review: an outage was indistinguishable
+    # from every model actually disappearing).
+    verification_error: str | None = None
+    any_hard_failure = False
+
+    for slug in target_slugs:
+        header = read_cache_header(semantic_dir / slug / "_brief.md")
+        if header is None:
+            entries.append({"slug": slug, "status": "no_cache", "checked": "local"})
+            continue
+
+        if not cache_is_stale(header):
+            entries.append(
+                {"slug": slug, "status": "fresh", "checked": "local", "generated_at": header["generated_at"]}
+            )
+            continue
+
+        if model_hashes is None and verification_error is None:
+            # `api_get` raises `AgnesTransportError` for a connection/DNS/
+            # timeout/protocol failure rather than returning a response
+            # (`cli/client.py`) — those never reached the status-code check
+            # below, so a network outage crashed the command instead of
+            # producing a `verification_failed` entry (Devin review: `--json`
+            # callers got no array at all). A malformed 200 body is folded in
+            # here too, same treatment as an HTTP error: no evidence, not
+            # "changed".
+            try:
+                resp = api_get("/api/semantic-models/context", params={"selections": json.dumps([])})
+            except AgnesTransportError as exc:
+                any_hard_failure = True
+                verification_error = str(exc)
+            else:
+                if resp.status_code != 200:
+                    any_hard_failure = True
+                    verification_error = f"HTTP {resp.status_code}"
+                else:
+                    try:
+                        model_hashes = resp.json().get("model_hashes") or {}
+                    except ValueError:
+                        any_hard_failure = True
+                        verification_error = "malformed response"
+
+        # `checked: "local+server"` from here down — the command-UX contract
+        # (docs/command-ux.md's "Output labels result origin") requires every
+        # verdict to name whether it came from the local header alone or
+        # included the live round trip (Devin review: the two were
+        # indistinguishable in the output).
+        if verification_error is not None:
+            entries.append(
+                {
+                    "slug": slug,
+                    "status": "verification_failed",
+                    "checked": "local+server",
+                    "generated_at": header["generated_at"],
+                    "ttl_seconds": header["ttl_seconds"],
+                    "error": verification_error,
+                }
+            )
+            continue
+
+        live_hash = model_hashes.get(slug)
+        if live_hash is not None and live_hash == header["content_hash"]:
+            entries.append(
+                {
+                    "slug": slug,
+                    "status": "stale_unchanged",
+                    "checked": "local+server",
+                    "generated_at": header["generated_at"],
+                    "ttl_seconds": header["ttl_seconds"],
+                }
+            )
+        else:
+            entries.append(
+                {
+                    "slug": slug,
+                    "status": "stale_changed",
+                    "checked": "local+server",
+                    "generated_at": header["generated_at"],
+                    "ttl_seconds": header["ttl_seconds"],
+                }
+            )
+
+    if as_json:
+        typer.echo(json.dumps(entries, indent=2, default=str))
+    else:
+        for entry in entries:
+            slug = entry["slug"]
+            status = entry["status"]
+            if status == "no_cache":
+                typer.echo(f"`{slug}`: no local cache — run `agnes pull`.")
+            elif status == "fresh":
+                typer.echo(f"`{slug}`: fresh (generated {entry['generated_at']}, local check only).")
+            elif status == "stale_unchanged":
+                typer.echo(
+                    f"`{slug}`: stale by clock ({entry['ttl_seconds']}s elapsed), but content unchanged "
+                    "(checked against server) — safe to keep using."
+                )
+            elif status == "verification_failed":
+                typer.echo(
+                    f"`{slug}`: stale by clock, but server verification failed ({entry['error']}) — "
+                    "unknown whether content changed."
+                )
+            else:
+                typer.echo(f"`{slug}`: stale AND changed — run `agnes pull` before trusting this file.")
+
+    any_stale_changed = any(e["status"] == "stale_changed" for e in entries)
+    if any_stale_changed or any_hard_failure:
+        raise typer.Exit(1)
+
+
 @semantic_model_app.command("schema")
 def schema(
     semantic_type: list[str] = typer.Argument(..., help=f"One or more of: {', '.join(_SEMANTIC_TYPES)}"),
@@ -572,76 +742,3 @@ def feedback_submit(
     typer.echo(f"Filed: {body.get('id')} ({body.get('status', 'open')})")
     typer.echo("  An admin sees it at /admin/semantic-layer?tab=feedback")
     typer.echo("  or with: agnes admin semantic feedback list")
-
-
-# ---------------------------------------------------------------------------
-# Deprecated aliases — the admin-gated commands that used to live here
-#
-# `coverage`, `health`, `mute`, `mutes`, `unmute` and the two admin halves of
-# `feedback` all call `require_admin` endpoints; sitting in the any-user group
-# advertised authority the caller did not have. They moved to `agnes admin
-# semantic …` and survive here, hidden, for one release. Each delegates to the
-# SAME function the new path runs, so an alias cannot drift from what it
-# replaces.
-# ---------------------------------------------------------------------------
-
-for _name, _fn in (
-    ("list", _admin.feedback_list),
-    ("resolve", _admin.feedback_resolve),
-):
-    deprecated_alias(
-        feedback_app,
-        name=_name,
-        old=f"semantic-model feedback {_name}",
-        new=f"admin semantic feedback {_name}",
-        fn=_fn,
-    )
-
-for _name, _fn in (
-    ("health", _admin.health),
-    ("mute", _admin.mute),
-    ("mutes", _admin.mutes),
-    ("unmute", _admin.unmute),
-):
-    deprecated_alias(
-        semantic_model_app,
-        name=_name,
-        old=f"semantic-model {_name}",
-        new=f"admin semantic {_name}",
-        fn=_fn,
-    )
-
-# `coverage` is a group, so its notice rides the group callback: Click runs a
-# group callback before the subcommand, which covers the bare invocation and
-# `tables`/`show`/`tag`/`untag` alike with one line.
-_coverage_alias_app = typer.Typer(
-    help="(deprecated alias of `agnes admin semantic coverage`)",
-    invoke_without_command=True,
-)
-semantic_model_app.add_typer(_coverage_alias_app, name="coverage", hidden=True)
-
-
-@_coverage_alias_app.callback(invoke_without_command=True)
-def _coverage_alias(
-    ctx: typer.Context,
-    source: str | None = typer.Option(
-        None, "--source", help="Only this source connection id (`__local__` for tables with no connection)"
-    ),
-    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
-):
-    """(deprecated alias of `agnes admin semantic coverage`)"""
-    sub = ctx.invoked_subcommand
-    suffix = f" {sub}" if sub else ""
-    deprecation_notice(f"semantic-model coverage{suffix}", f"admin semantic coverage{suffix}")
-    if sub is not None:
-        return
-    _admin.coverage_show(source=source, as_json=as_json)
-
-
-for _name, _fn in (
-    ("show", _admin.coverage_show),
-    ("tables", _admin.coverage_tables),
-    ("tag", _admin.coverage_tag),
-    ("untag", _admin.coverage_untag),
-):
-    _coverage_alias_app.command(_name, hidden=True)(_fn)

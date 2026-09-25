@@ -252,6 +252,8 @@ VM's tag list into the check's instance tags — scope Postgres monitors by
 
 For running Agnes on your own VM / bare metal without Terraform. You're responsible for provisioning and maintenance.
 
+> Doing this for the first time on your own infrastructure? [`on-prem-deployment.md`](on-prem-deployment.md) walks the same stack as an ordered runbook — the sequence, the traps that fail silently off the managed path (the `COMPOSE_FILE` chain, `/data` ownership, TLS bring-up order), a verification checklist and an egress inventory. This section stays the reference for the compose syntax itself.
+
 ### Prerequisites
 
 - Ubuntu 24.04 (or any Linux with Docker)
@@ -416,7 +418,7 @@ All three run the same `Caddyfile` and the same `tls` compose profile; nothing e
 
 The install prompt on `/home` (and `/setup`) adapts to the served certificate on its own — there is no switch to flip. `app/web/setup_instructions.py` renders a leading **"0) Trust the Agnes TLS certificate"** step only when `app/web/router.py`'s `_read_agnes_ca_pem` decides the client needs a trust bootstrap. That helper reads the fullchain at `AGNES_TLS_FULLCHAIN_PATH` (default `/data/state/certs/fullchain.pem`) and returns the PEM only when the chain cannot be proven publicly trusted:
 
-- **Let's Encrypt (mode A)** — nothing is written to that path at all (Caddy keeps issued certs in the `caddy_data` volume), and a chain that *is* placed there terminates in a root `certifi` already ships. Either way the helper returns nothing and the prompt renders **without** the trust block: shorter prompt, no `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` exports on analyst machines.
+- **Let's Encrypt (mode A)** — nothing is written to that path at all (Caddy keeps issued certs in its own storage — the `caddy_data` volume on the plain compose chain, the host directory `/data/caddy` on a Terraform-deployed VM), and a chain that *is* placed there terminates in a root `certifi` already ships. Either way the helper returns nothing and the prompt renders **without** the trust block: shorter prompt, no `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` exports on analyst machines.
 - **Corporate CA (mode B) or self-signed** — the leaf is self-signed, or the chain terminates in a root no public trust store carries, so the PEM is inlined and the trust block is emitted automatically.
 
 Analysts who onboarded while the instance was still private-CA keep working after a switch to Let's Encrypt: the bundle their prompt built at `~/.agnes/ca-bundle.pem` is the public roots *plus* the private CA, so it validates the new chain too. Their `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `GIT_SSL_CAINFO` / `NODE_EXTRA_CA_CERTS` exports simply become unnecessary and can be dropped from their shell profile.
@@ -446,7 +448,8 @@ Prerequisites for the ACME flow — miss one and Caddy retries issuance in a loo
 - **Ports 80 and 443 reachable from the public internet.** The HTTP-01 challenge is answered on `:80`; keep `:443` open too (TLS-ALPN fallback, plus the actual service). A firewall that allows only `:443` breaks issuance.
 - **Nothing else terminating TLS in front of Caddy** — no CDN or load balancer holding its own cert for `DOMAIN`, and no other process bound to `:80`/`:443` on the host.
 - **`TLS_FULLCHAIN_URL` / `TLS_PRIVKEY_URL` / `TLS_CSR_SUBJECT` stay unset** — those drive mode B's rotation script, which has no role here.
-- **Keep the `caddy_data` volume across upgrades.** Issued certs and the ACME account live there; wiping it re-issues on every recreate and can hit Let's Encrypt's per-domain rate limits.
+- **Keep Caddy's storage across upgrades.** Issued certs and the ACME account live there; wiping it re-issues on every recreate and can hit Let's Encrypt's per-domain rate limits. On the plain compose chain above that store is the `caddy_data` volume. On a Terraform-deployed VM (`docker-compose.host-mount.yml`) it is the host directory `/data/caddy` on the data disk, which is what carries the certificate across a VM replacement — the files themselves sit one level deeper, under `/data/caddy/caddy/certificates/`, because Caddy stores below `$XDG_DATA_HOME/caddy`. Treat a compromise of the application container as eventually reaching that private key: the application's uid owns `/data`, and the owner of a directory may rename entries inside it, which is enough to carry `/data/caddy` out from behind the name-based exclusion in the boot-time `chown` and into it.
+- **Pin the module before the image.** Where the Terraform module and the application image are pinned separately, take **the module first, with a VM replacement, and the image second**: the `/data/caddy` bind ships inside the image, while the handling that keeps that directory `0700 root:root` — and out of the startup script's boot-time `chown -R 999:999` — ships inside the module. The other order leaves the private keys readable by the application's uid 999 from the next *reboot* onwards, not merely the next replacement. An installation whose module and image ship together in one release carries both pins at once and cannot hit this.
 
 ##### Verification checklist — switching an existing instance to Let's Encrypt
 
@@ -555,7 +558,7 @@ Both modes converge: once the CA publishes the signed chain at `TLS_FULLCHAIN_UR
 
 Changing `DOMAIN` alone makes the old hostname fail the TLS handshake the
 moment Caddy reloads — old bookmarks, `agnes` CLI configs (the `server` key in
-`~/.config/agnes/config.json`), and MCP connector URLs break with a
+`~/.config/agnes/config.yaml`), and MCP connector URLs break with a
 certificate error rather than landing on the new address. Set `DOMAIN_ALIAS`
 to the hostname you are leaving and Caddy serves it too, with its own cert:
 
@@ -694,15 +697,32 @@ to get the change onto it:
   override on every boot, so a reboot will not correct it.
 - **Recreate** (`terraform apply -replace` on the instance). `/opt/agnes` is on
   the boot disk, so `.env` is written from scratch and `SERVER_URL` is derived
-  from the new `domain` — nothing to edit by hand. The `caddy_data` volume is
-  on the boot disk too, so every name is issued again; keep recreates rare
-  during the window. `deletion_protection = true` blocks the replacement, so
-  it is off → recreate → on.
+  from the new `domain` — nothing to edit by hand. Caddy's storage is on the
+  data disk (`/data/caddy`) and survives the replacement, but a certificate is
+  issued for an exact set of identifiers and the store holds only the old
+  name's, so the first start on a new name orders a new certificate anyway —
+  and every name the instance lands on during the window spends one against
+  that name's own rate limit. Keep recreates rare while the name is in flux.
+  `deletion_protection = true` blocks the replacement, so it is off → recreate
+  → on.
 
 Either way, a post-apply health probe keyed on the domain output fails on the
 apply that changes `domain`: the running VM does not serve the new name until
 the `.env` edit or the recreate. That failure is expected — do not let it hold
 up the recreate.
+
+#### Artifacts reader host
+
+The bundled `Caddyfile` has a third, optional site block for the Artifacts
+reader host ([`docs/artifacts.md`](artifacts.md)). Set
+`AGNES_ARTIFACTS_HOST=hub.<DOMAIN>` in `.env` and point that name's DNS
+record at this host: Caddy obtains its own Let's Encrypt certificate for it
+(HTTP-01 on `:80`, like the alias) and proxies it to the same app. Unset or
+empty, the block sits on an inert loopback address, like `DOMAIN_ALIAS`. The
+block adds no framing or content headers — the app sets the reader host's
+own. The `customer-instance` Terraform module writes the variable for you
+(`artifacts_enabled` + `artifacts_host`). Setting only `artifacts.host` in
+`instance.yaml` does not reach Caddy.
 
 #### Reverse-proxy access logs — outbound MCP OAuth callback
 
@@ -1095,7 +1115,7 @@ multiple) and `AGNES_EXTRACTION_WORKER_CPUS` raised to match — measure your
 own runs' footprint rather than assuming this example holds.
 
 `extraction.schedule` and `extraction.timeout_s` are editable from
-`/admin/server-config` (or `agnes admin server-config`), reversing the
+`/admin/server-config` (or `agnes admin config export` / `apply`), reversing the
 `extraction` section's original deploy-time-only stance — the connector's
 own on/off state lives separately on `sharepoint.enabled`
 (`AGNES_SHAREPOINT_ENABLED`), not in this section. Neither leaf carries a
@@ -1476,7 +1496,7 @@ curl -X POST https://<your-host>/api/marketplaces \
 `name`, `slug`, `url` (must be `https://`; the host is SSRF-checked before any
 clone), `curator_name`, and `curator_email` are required on create.
 `branch`/`ref` optionally pin a fixed ref (mutually exclusive with each
-other); `token` persists a PAT to `.env_overlay` for a private fork — not
+other); `token` persists a PAT server-side for a private fork — not
 needed for the public repo. The first nightly sync (or a manual
 `POST /api/marketplaces/ai-kit/sync`) populates `marketplace_plugins`,
 including the `dataapp-developer` plugin.
@@ -1877,6 +1897,18 @@ Keyless (workload-identity) auth for the LLM is out of scope here (tracked
 separately); in that mode use **Test connection**, which probes the federated
 token path instead of a static key.
 
+## Artifacts
+
+Publishing self-contained HTML/Markdown documents to a stable link (`agnes
+artifact`, the `/artifacts` web section, an agent's `artifact_*` MCP
+tools) is an optional, PG-only feature — off by default. It needs its own
+GCS bucket and its own dedicated hostname; the Terraform module provisions
+the bucket, an HMAC key pair, and the two Secret Manager secrets that reach
+the VM through the existing `runtime_secret_env` mechanism
+(`artifacts_enabled = true`, `artifacts_host = "hub.<your-domain>"` on
+`module.customer`). Full enable checklist — DNS, TLS, the bucket's `endpoint_
+url`, the startup guard's failure modes — is [`artifacts.md`](artifacts.md).
+
 ## Related documentation
 
 - [`ONBOARDING.md`](ONBOARDING.md) — end-to-end Terraform onboarding checklist
@@ -1884,4 +1916,5 @@ token path instead of a static key.
 - [`architecture.md`](architecture.md) — internal architecture (orchestrator, extractors, DB layout)
 - [`QUICKSTART.md`](QUICKSTART.md) — local development setup
 - [`cloud-chat.md`](cloud-chat.md) — cloud-hosted Claude Code (`/chat` + Slack)
-- [`superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model
+- [`artifacts.md`](artifacts.md) — publish self-contained documents to a stable link (enable checklist, sharing, security model)
+- [`archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model

@@ -1,0 +1,163 @@
+{% extends "base_page.html" %}
+{# Artifacts → Design systems (plan Task 11, spec §12, §19).
+
+   The token/component catalogue: readable by every signed-in user
+   (`app.web.router.artifacts_design_systems_page`), owned/versioned by
+   whoever created each one. Bundle authoring (uploading a version's JSON)
+   is CLI/MCP territory — this page covers the piece the spec actually asks
+   the web UI for: the gallery, creating a new (empty) design system that a
+   bundle version can then be pushed onto, and the Admin one-shot that
+   installs the starter systems Agnes ships with.
+
+   A GALLERY, not a table: a design system is a look, so the card carries
+   its name, what it is for, and the link to its rendered style guide on the
+   reader host — the things a reader picking one actually compares. The
+   table this replaced spent four of its five columns on ids and dates. #}
+{% block title %}Design systems — Artifacts — {{ config.INSTANCE_NAME }}{% endblock %}
+
+{% set page_hero_eyebrow = "Artifacts" %}
+{% set page_hero_title = "Design systems" %}
+{% set page_hero_plain = True %}
+{% set page_hero_subtitle = "Versioned token and component bundles an Artifact can render against." %}
+
+{% block head_extra %}
+<style>
+  .pub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
+  .pub-toolbar__tabs { flex: 1 1 auto; min-width: 0; }
+  .pub-toolbar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  /* ── Starter-systems callout ──────────────────────────────────────────
+     Only drawn while some of the shipped systems are missing, so an admin
+     who already has all ten is never offered a no-op. */
+  .dsg-starter {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding: 14px 16px; margin-bottom: 20px;
+    background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line);
+    border-radius: var(--radius-lg);
+  }
+  .dsg-starter__copy { min-width: 0; }
+  .dsg-starter__copy h2 { margin: 0 0 3px; font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .dsg-starter__copy p { margin: 0; font-size: 13px; color: var(--ds-text-secondary); }
+
+  /* ── Gallery ───────────────────────────────────────────────────────── */
+  .dsg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+  .dsg-card {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 16px; background: var(--ds-surface);
+    border: 1px solid var(--ds-border); border-radius: var(--radius-xl);
+    transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .dsg-card:hover { border-color: color-mix(in srgb, var(--ds-primary) 35%, var(--ds-border)); box-shadow: var(--ds-shadow-sm); }
+  .dsg-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .dsg-card__name { margin: 0; font-size: 15px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .dsg-card__slug { display: inline-block; margin-top: 3px; font-size: 12px; color: var(--ds-text-muted); }
+  .dsg-card__desc { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ds-text-secondary); }
+  .dsg-card__badges { display: flex; gap: 6px; flex-wrap: wrap; }
+  .dsg-card__foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    margin-top: auto; padding-top: 10px; border-top: 1px solid var(--ds-border);
+    font-size: 12px; color: var(--ds-text-muted);
+  }
+  .dsg-card__owner { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 24ch; }
+
+  /* ── New design system dialog ─────────────────────────────────────── */
+  .pub-dialog .modal-card { width: min(480px, 94vw); }
+  .pub-dialog__err { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: var(--ds-radius-btn); padding: 8px 10px; margin: 0 0 12px; font-size: 13px; }
+  .pub-dialog .ds-drawer__field { margin-bottom: 14px; }
+  @media (prefers-reduced-motion: reduce) { .dsg-card { transition: none; } }
+</style>
+{% endblock %}
+
+{% block toolbar %}
+<div class="pub-toolbar">
+  <div class="pub-toolbar__tabs">
+    {{ ds.tabs(items=[
+         {'label': 'Artifacts', 'href': '/artifacts', 'active': False},
+         {'label': 'Design systems (' ~ (design_systems | length) ~ ')', 'href': '/artifacts/design-systems', 'active': True},
+       ], aria_label='Artifacts sections') }}
+  </div>
+  <div class="pub-toolbar__actions">
+    {{ ds.button('New design system', variant='primary', id='ds-new-btn') }}
+  </div>
+</div>
+{% endblock %}
+
+{% block page %}
+<div class="artifacts-design-systems-page">
+
+  {% if is_page_admin and missing_examples %}
+  <div class="dsg-starter" id="ds-starter-callout">
+    <div class="dsg-starter__copy">
+      <h2>Starter design systems</h2>
+      <p>
+        Agnes ships {{ missing_examples | length }} ready-made
+        system{{ 's' if missing_examples | length != 1 }} you don't have yet
+        — executive report, technical documentation, academic paper and more.
+        Installing them leaves anything you already created untouched.
+      </p>
+    </div>
+    {{ ds.button('Import the starter design systems', variant='primary', id='ds-import-examples') }}
+  </div>
+  {% endif %}
+
+  {% if not design_systems %}
+  <div class="empty-state">
+    <p>No design systems yet.</p>
+    <p>
+      {% if is_page_admin %}Import the starter systems above, or create{% else %}Create{% endif %}
+      one here, then push a token/component bundle version onto it with
+      <code>agnes design-system version</code>.
+    </p>
+  </div>
+  {% else %}
+  <div class="dsg-grid" id="design-systems-grid">
+    {% for d in design_systems %}
+    <article class="dsg-card" data-design-system="{{ d.slug }}">
+      <div class="dsg-card__head">
+        <div>
+          <h2 class="dsg-card__name">{{ d.name }}</h2>
+          <code class="dsg-card__slug">{{ d.slug }}</code>
+        </div>
+        <div class="dsg-card__badges">
+          {% if d.head_version %}<span class="badge badge--success">v{{ d.head_version }}</span>
+          {% else %}<span class="badge badge--warn">no version yet</span>{% endif %}
+          {% if d.forked_from %}<span class="badge" title="Forked from {{ d.forked_from.slug }}@{{ d.forked_from.version }}">forked</span>{% endif %}
+        </div>
+      </div>
+      {% if d.description %}<p class="dsg-card__desc">{{ d.description }}</p>{% endif %}
+      <div class="dsg-card__foot">
+        <span class="dsg-card__owner" title="{{ d.owner_email }}">{{ d.owner_email }}</span>
+        {# The style guide lives on the reader host — that is where a bundle
+           actually renders, so there is nothing to link to without one. #}
+        {% if d.guide_url and d.head_version %}
+        <a href="{{ d.guide_url }}" target="_blank" rel="noopener">Style guide ↗</a>
+        {% elif not host %}
+        <span>no reader host configured</span>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+<div id="ds-new-modal" class="modal-backdrop modal-overlay pub-dialog" role="dialog" aria-modal="true" aria-labelledby="ds-new-title">
+  <div class="modal-card" data-preserve-newlines="1">
+    <h3 id="ds-new-title">New design system</h3>
+    <p class="sub">Creates an empty design system. Push a bundle version onto it afterwards.</p>
+    <p class="pub-dialog__err" id="ds-new-err" hidden></p>
+    {{ ds.drawer_field(id='ds-new-slug', label='Slug', placeholder='acme-brand',
+                        hint='Lowercase letters, digits and hyphens.', attrs='pattern="^[a-z0-9][a-z0-9-]{1,39}$" required') }}
+    {{ ds.drawer_field(id='ds-new-name', label='Name', placeholder='Acme brand') }}
+    {{ ds.drawer_field(id='ds-new-description', label='Description', type='textarea', optional=True, attrs='rows="3"') }}
+    <div class="modal-actions">
+      {{ ds.button('Cancel', variant='secondary', id='ds-new-cancel') }}
+      {{ ds.button('Create', variant='primary', id='ds-new-submit') }}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('js/artifacts.js') }}" defer></script>
+{% endblock %}

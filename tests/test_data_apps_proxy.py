@@ -42,12 +42,18 @@ def _inline_spawn_wake(monkeypatch):
     non-blocking behavior (`test_sleeping_recreate_wake_does_not_block_response`,
     which overrides this patch itself) gets `_spawn_wake` replaced with a
     version that `await`s `_run_wake_fn` directly, making its effects
-    (`fake_runner.up_calls`, the row's new state) observable synchronously.
+    (`fake_runner.up_calls`, the row's new state, the lease being released)
+    observable synchronously.
+
+    Calls the real `_run_wake_fn` — including its own internal
+    `release_op_lease` inside the threadpool worker — rather than
+    releasing the lease here itself, so this fixture exercises the exact
+    same release path production uses instead of a stand-in for it.
     """
     import app.api.data_apps_proxy as proxy_api
 
-    async def _inline(fn, row):
-        await proxy_api._run_wake_fn(fn, row)
+    async def _inline(fn, row, slug, holder):
+        await proxy_api._run_wake_fn(fn, row, slug, holder)
 
     monkeypatch.setattr(proxy_api, "_spawn_wake", _inline)
 
@@ -550,8 +556,8 @@ def test_sleeping_recreate_wake_does_not_block_response(client_granted, fake_run
 
     calls = []
 
-    async def _recorder(fn, row):
-        calls.append((fn, row))
+    async def _recorder(fn, row, slug, holder):
+        calls.append((fn, row, slug, holder))
         # Deliberately does NOT call `fn` — if the handler awaited this
         # coroutine's *effect* rather than just scheduling it, a `fn` that
         # never resolves would hang the request forever. It doesn't hang,
@@ -563,9 +569,10 @@ def test_sleeping_recreate_wake_does_not_block_response(client_granted, fake_run
     assert r.status_code == 503
     assert r.json()["status"] == "waking"
     assert len(calls) == 1
-    fn, row = calls[0]
+    fn, row, slug, _holder = calls[0]
     assert fn is proxy_api.redeploy_current
     assert row["slug"] == "s"
+    assert slug == "s"
     assert not fake_runner.up_calls  # the recorder never actually ran fn
 
 
@@ -580,6 +587,42 @@ def test_sleeping_pause_mode_resumes_and_sets_running(client_granted, fake_runne
 
     row = data_apps_repo().get_by_slug("p")
     assert row["state"] == "running"
+
+
+def test_sleeping_pause_mode_releases_op_lease_after_resume(client_granted, fake_runner):
+    """A stuck `dataapp:op:{slug}` lease previously forced a manual stop
+    to wait out its full TTL (`op_lease_ttl_s()`, several minutes) even
+    after the wake that acquired it had long since finished. The pause
+    path resumes synchronously, so the lease must be free again the
+    instant the wake request returns — not left to expire on its own."""
+    from app.api.data_apps import try_acquire_op_lease
+
+    _create_app_row(slug="p", state="sleeping", sleep_mode="pause")
+    r = client_granted.get("/apps/p/", headers={"accept": "application/json"})
+    assert r.status_code == 503
+
+    acquired, holder = try_acquire_op_lease("p")
+    assert acquired  # a manual stop/deploy for "p" would no longer 409
+    from app.api.data_apps import release_op_lease
+
+    release_op_lease("p", holder)
+
+
+def test_sleeping_recreate_wake_releases_op_lease_once_wake_completes(client_granted, fake_runner, sleeping_app):
+    """Same guarantee as the pause-mode test above, for the recreate path:
+    once the (inline, in this test) backgrounded redeploy has actually
+    finished, the lease must already be released rather than left to
+    `op_lease_ttl_s()` — a manual stop right after a quick redeploy must
+    not still see `operation_in_progress`."""
+    from app.api.data_apps import release_op_lease, try_acquire_op_lease
+
+    r = client_granted.get("/apps/s/", headers={"accept": "application/json"})
+    assert r.status_code == 503
+    assert fake_runner.up_calls  # the redeploy actually ran (inline in tests)
+
+    acquired, holder = try_acquire_op_lease("s")
+    assert acquired  # released once the wake's own work completed, not left to TTL
+    release_op_lease("s", holder)
 
 
 def test_sleeping_app_wake_suppressed_by_op_lease_held_elsewhere(client_granted, fake_runner, sleeping_app):
@@ -1860,7 +1903,10 @@ def test_inbound_x_agnes_viewer_headers_are_stripped(client_granted, fake_runner
     viewer_pairs = [(k.decode().lower(), v.decode()) for k, v in raw if k.decode().lower().startswith("x-agnes-viewer")]
     assert [k for k, _ in viewer_pairs] == ["x-agnes-viewer"], viewer_pairs
     assert viewer_pairs[0][1] != "forged.forged.forged"
-    assert _decode_assertion(respx_upstream.calls[0].request.headers[VIEWER_HEADER], "s", row["service_token_id"])["sub"] == "owner1"
+    assert (
+        _decode_assertion(respx_upstream.calls[0].request.headers[VIEWER_HEADER], "s", row["service_token_id"])["sub"]
+        == "owner1"
+    )
 
 
 def test_viewer_assertion_via_preview_token(proxy_client, fake_runner, respx_upstream, running_app, mint_preview):

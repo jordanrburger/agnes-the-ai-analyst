@@ -20,7 +20,7 @@ from typing import Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from app.chat.types import ChatMessage
+from app.chat.types import ChatMessage, DuplicateClientMessage
 
 
 def _gen_id(prefix: str) -> str:
@@ -62,9 +62,81 @@ class ChatMessagePgRepository:
         model: Optional[str] = None,
         sender_email: Optional[str] = None,
         turn_id: Optional[str] = None,
+        client_msg_id: Optional[str] = None,
     ) -> ChatMessage:
         msg_id = _gen_id("msg")
         now = datetime.now(timezone.utc)
+        try:
+            self._insert_message(
+                msg_id=msg_id,
+                now=now,
+                session_id=session_id,
+                role=role,
+                content=content,
+                tool_calls=tool_calls,
+                parts=parts,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cache_read_tokens=cache_read_tokens,
+                cache_creation_tokens=cache_creation_tokens,
+                llm_calls=llm_calls,
+                llm_duration_ms=llm_duration_ms,
+                llm_ttfb_ms=llm_ttfb_ms,
+                model=model,
+                sender_email=sender_email,
+                turn_id=turn_id,
+                client_msg_id=client_msg_id,
+            )
+        except sa.exc.IntegrityError as exc:
+            # The partial unique index of migration 0133: this submit id
+            # already has its row in this session. Typed, so the manager can
+            # drop the submit as a duplicate instead of failing the send.
+            if client_msg_id and "uq_chat_messages_session_client_msg_id" in str(exc.orig):
+                raise DuplicateClientMessage(session_id, client_msg_id) from exc
+            raise
+        return ChatMessage(
+            id=msg_id,
+            session_id=session_id,
+            role=role,
+            content=content,
+            tool_calls=tool_calls,
+            parts=parts,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cache_read_tokens=cache_read_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+            llm_calls=llm_calls,
+            llm_duration_ms=llm_duration_ms,
+            llm_ttfb_ms=llm_ttfb_ms,
+            model=model,
+            sender_email=sender_email,
+            turn_id=turn_id,
+            client_msg_id=client_msg_id,
+            created_at=now,
+        )
+
+    def _insert_message(
+        self,
+        *,
+        msg_id: str,
+        now: datetime,
+        session_id: str,
+        role: str,
+        content: str,
+        tool_calls: Optional[list[dict]],
+        parts: Optional[list[dict]],
+        tokens_in: Optional[int],
+        tokens_out: Optional[int],
+        cache_read_tokens: Optional[int],
+        cache_creation_tokens: Optional[int],
+        llm_calls: Optional[int],
+        llm_duration_ms: Optional[int],
+        llm_ttfb_ms: Optional[int],
+        model: Optional[str],
+        sender_email: Optional[str],
+        turn_id: Optional[str],
+        client_msg_id: Optional[str],
+    ) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -72,12 +144,12 @@ class ChatMessagePgRepository:
                     "(id, session_id, role, content, tool_calls, parts, tokens_in, "
                     "tokens_out, cache_read_tokens, cache_creation_tokens, "
                     "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                    "model, sender_email, turn_id, created_at) "
+                    "model, sender_email, turn_id, client_msg_id, created_at) "
                     "VALUES (:id, :session_id, :role, :content, "
                     "CAST(:tool_calls AS JSONB), CAST(:parts AS JSONB), "
                     ":tokens_in, :tokens_out, :cache_read_tokens, :cache_creation_tokens, "
                     ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, "
-                    ":model, :sender_email, :turn_id, :created_at)"
+                    ":model, :sender_email, :turn_id, :client_msg_id, :created_at)"
                 ),
                 {
                     "id": msg_id,
@@ -96,6 +168,7 @@ class ChatMessagePgRepository:
                     "model": model,
                     "sender_email": sender_email,
                     "turn_id": turn_id,
+                    "client_msg_id": client_msg_id,
                     "created_at": now,
                 },
             )
@@ -108,34 +181,18 @@ class ChatMessagePgRepository:
                 ),
                 {"now": now, "session_id": session_id},
             )
-        return ChatMessage(
-            id=msg_id,
-            session_id=session_id,
-            role=role,
-            content=content,
-            tool_calls=tool_calls,
-            parts=parts,
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            cache_read_tokens=cache_read_tokens,
-            cache_creation_tokens=cache_creation_tokens,
-            llm_calls=llm_calls,
-            llm_duration_ms=llm_duration_ms,
-            llm_ttfb_ms=llm_ttfb_ms,
-            model=model,
-            sender_email=sender_email,
-            turn_id=turn_id,
-            created_at=now,
-        )
 
     def list_messages(self, session_id: str, *, after_id: Optional[str] = None, limit: int = 500) -> list[ChatMessage]:
         with self._engine.connect() as conn:
             cutoff = None
             cutoff_id = None
             if after_id:
+                # Scoped to THIS session — see the DuckDB sibling: a foreign
+                # id used to resolve another conversation's timestamp and
+                # apply it as this conversation's lower bound.
                 cutoff = conn.execute(
-                    sa.text("SELECT created_at FROM chat_messages WHERE id = :id"),
-                    {"id": after_id},
+                    sa.text("SELECT created_at FROM chat_messages WHERE id = :id AND session_id = :session_id"),
+                    {"id": after_id, "session_id": session_id},
                 ).scalar()
                 if cutoff is not None:
                     cutoff_id = after_id
@@ -143,7 +200,7 @@ class ChatMessagePgRepository:
                 "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                 "tokens_out, cache_read_tokens, cache_creation_tokens, "
                 "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                "model, sender_email, turn_id, created_at FROM chat_messages "
+                "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
                 "WHERE session_id = :session_id"
             )
             params: dict = {"session_id": session_id}
@@ -177,6 +234,7 @@ class ChatMessagePgRepository:
                 model=r["model"],
                 sender_email=r["sender_email"],
                 turn_id=r["turn_id"],
+                client_msg_id=r["client_msg_id"],
                 created_at=r["created_at"],
             )
             for r in rows
@@ -197,7 +255,7 @@ class ChatMessagePgRepository:
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                         "tokens_out, cache_read_tokens, cache_creation_tokens, "
                         "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                        "model, sender_email, turn_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
                         "WHERE session_id = :session_id ORDER BY created_at DESC LIMIT :limit"
                     ),
                     {"session_id": session_id, "limit": limit},
@@ -223,10 +281,54 @@ class ChatMessagePgRepository:
                 model=r["model"],
                 sender_email=r["sender_email"],
                 turn_id=r["turn_id"],
+                client_msg_id=r["client_msg_id"],
                 created_at=r["created_at"],
             )
             for r in rows
         ]
+
+    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> Optional[ChatMessage]:
+        """The user row a web submit landed as, or ``None`` while it has not
+        (migration 0133). What tells a CONFIRMED duplicate — the row exists —
+        from a claim merely held by a producer still mid-insert (Devin Review
+        on #2701, round 10)."""
+        with self._engine.connect() as conn:
+            r = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
+                        "tokens_out, cache_read_tokens, cache_creation_tokens, "
+                        "llm_calls, llm_duration_ms, llm_ttfb_ms, "
+                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
+                        "WHERE session_id = :session_id AND client_msg_id = :client_msg_id LIMIT 1"
+                    ),
+                    {"session_id": session_id, "client_msg_id": client_msg_id},
+                )
+                .mappings()
+                .first()
+            )
+        if r is None:
+            return None
+        return ChatMessage(
+            id=r["id"],
+            session_id=r["session_id"],
+            role=r["role"],
+            content=r["content"],
+            tool_calls=_decode_json_column(r["tool_calls"]),
+            parts=_decode_json_column(r["parts"]),
+            tokens_in=r["tokens_in"],
+            tokens_out=r["tokens_out"],
+            cache_read_tokens=r["cache_read_tokens"],
+            cache_creation_tokens=r["cache_creation_tokens"],
+            llm_calls=r["llm_calls"],
+            llm_duration_ms=r["llm_duration_ms"],
+            llm_ttfb_ms=r["llm_ttfb_ms"],
+            model=r["model"],
+            sender_email=r["sender_email"],
+            turn_id=r["turn_id"],
+            client_msg_id=r["client_msg_id"],
+            created_at=r["created_at"],
+        )
 
     def get_first_user_message(self, chat_id: str) -> Optional[str]:
         with self._engine.connect() as conn:
@@ -380,6 +482,19 @@ class ChatMessagePgRepository:
             )
         return [dict(r) for r in rows]
 
+    def has_message(self, session_id: str, message_id: str) -> bool:
+        """Whether ``message_id`` is a message of ``session_id`` — the paged
+        messages route's cursor check (see the DuckDB sibling
+        ``ChatRepository.has_message``)."""
+        if not session_id or not message_id:
+            return False
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT 1 FROM chat_messages WHERE id = :id AND session_id = :session_id LIMIT 1"),
+                {"id": message_id, "session_id": session_id},
+            ).first()
+        return row is not None
+
     def has_turn(self, session_id: str, turn_id: str) -> bool:
         """Whether ``turn_id`` is a turn of ``session_id`` -- i.e. at least
         one of the session's own messages carries it. The feedback endpoint
@@ -396,6 +511,41 @@ class ChatMessagePgRepository:
             ).first()
         return row is not None
 
+    def latest_turn_id(
+        self,
+        session_id: str,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        among: list[str] | None = None,
+    ) -> str | None:
+        """The newest ``turn_id`` among ``session_id``'s messages written in
+        ``[since, until]`` (either bound optional), restricted to ``among``
+        when given (an empty ``among`` matches nothing). One indexed query —
+        the external-outcome endpoint's lookup, which must resolve a run's
+        last turn however many later messages the session has since grown.
+        """
+        if not session_id or (among is not None and not among):
+            return None
+        clauses = ["session_id = :session_id", "turn_id IS NOT NULL"]
+        params: dict[str, object] = {"session_id": session_id}
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        if until is not None:
+            clauses.append("created_at <= :until")
+            params["until"] = until
+        stmt_text = f"SELECT turn_id FROM chat_messages WHERE {' AND '.join(clauses)}"
+        if among is not None:
+            stmt_text += " AND turn_id IN :among"
+            params["among"] = list(among)
+        stmt = sa.text(stmt_text + " ORDER BY created_at DESC, id DESC LIMIT 1")
+        if among is not None:
+            stmt = stmt.bindparams(sa.bindparam("among", expanding=True))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, params).first()
+        return str(row[0]) if row is not None else None
+
     def assistant_message_for_turn(self, session_id: str, turn_id: str) -> ChatMessage | None:
         """The assistant message of ``turn_id`` in ``session_id`` — the row the
         next-actions accept endpoint verifies a chip text against and the
@@ -409,7 +559,7 @@ class ChatMessagePgRepository:
                     sa.text(
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
                         "cache_read_tokens, cache_creation_tokens, llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                        "model, sender_email, turn_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
                         "WHERE session_id = :session_id AND turn_id = :turn_id AND role = 'assistant' "
                         "ORDER BY created_at DESC, id DESC LIMIT 1"
                     ),
@@ -437,12 +587,11 @@ class ChatMessagePgRepository:
             model=r["model"],
             sender_email=r["sender_email"],
             turn_id=r["turn_id"],
+            client_msg_id=r["client_msg_id"],
             created_at=r["created_at"],
         )
 
-    def assistant_contents_since(
-        self, since: datetime | None, *, limit: int, surface: str | None = None
-    ) -> list[str]:
+    def assistant_contents_since(self, since: datetime | None, *, limit: int, surface: str | None = None) -> list[str]:
         """``content`` of assistant messages created since ``since`` (all when
         None), newest first, at most ``limit`` — what the next-actions telemetry
         read parses "offered" chips out of. ``surface`` narrows to sessions of
@@ -489,7 +638,7 @@ class ChatMessagePgRepository:
                     sa.text(
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                         "tokens_out, cache_read_tokens, cache_creation_tokens, "
-                        "model, sender_email, turn_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
                         "WHERE session_id = ANY(:session_ids) ORDER BY session_id ASC, created_at ASC"
                     ),
                     {"session_ids": list(session_ids)},
@@ -514,6 +663,7 @@ class ChatMessagePgRepository:
                     model=r["model"],
                     sender_email=r["sender_email"],
                     turn_id=r["turn_id"],
+                    client_msg_id=r["client_msg_id"],
                     created_at=r["created_at"],
                 )
             )

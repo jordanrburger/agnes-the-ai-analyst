@@ -57,6 +57,10 @@ const DEFAULT_JOURNEY = {
 // for the last step, which lives on another page entirely. (Agents has a card
 // too, but it isn't reached from here: TOURS.agents fires on a first visit to
 // /agents, which is where explaining that surface belongs.)
+// Which rail the checklist is describing — see tour.js `NAMED`. Stamped by
+// _app_scripts.html before this module loads.
+const NAMED = typeof window !== "undefined" && window._agNamedDestinations === true;
+
 const WELCOME_TOUR = "welcome";
 const CONNECT_TOUR = "connect";
 
@@ -76,7 +80,7 @@ const CONNECT_TOUR = "connect";
 const STEP_META = {
   first_asked: {
     label: "Ask your first question",
-    why: "Start from your real goal so Agnes can shape onboarding around what you need.",
+    why: `Start from your real goal so ${brandShort()} can shape onboarding around what you need.`,
     // Reachable from every rail page, not just /chat: the checklist is mounted
     // on all of them (mountJourneyPanel), and a step with no destination was a
     // dead row anywhere else — the one row a newcomer is most likely to click.
@@ -94,7 +98,9 @@ const STEP_META = {
   // something of your own. Rendered in STEP_KEYS order, not this one.
   explored_stack: {
     label: "Explore your Library",
-    why: "Your Library holds everything Agnes can read: what your organization shares with you, plus what you add.",
+    why: NAMED
+      ? "Your Library is your own shelf: files you upload, what your agents produce, and the collections you keep them in."
+      : `Your Library holds everything ${brandShort()} can read: what your organization shares with you, plus what you add.`,
     href: "/library",
     // Deliberately NO tour hand-off. The welcome tour's `library` card lives on
     // /chat and rings the rail's Library NAV ITEM — correct inside a
@@ -107,9 +113,14 @@ const STEP_META = {
     // app/web/router.py::library_page).
   },
   stack_setup_done: {
-    label: "Put knowledge in your stack",
-    why: "Your stack is what Agnes actually draws on — it needs the right company knowledge in it to answer usefully.",
-    href: "/library",
+    // The product's words: the control says "Add to my agents". "Stack" left
+    // the UI and it leaves the checklist with it (the column name stays —
+    // renaming it would cost a migration to say the same thing).
+    label: "Add knowledge to your agents",
+    why: `Your agents draw only on what you add — give them the right company knowledge and ${brandShort()} answers usefully.`,
+    // Under the named-destinations switch the tour card for this row lives
+    // on Marketplace, the one page where a newcomer has something to add.
+    href: NAMED ? "/marketplace" : "/library",
     tour: { id: WELCOME_TOUR, step: "in-stack" },
   },
   catalog_discovered: {
@@ -133,13 +144,13 @@ const STEP_META = {
   // The canonical home for the setting stays /me/profile#notifications — this is
   // a signpost to it, not a second implementation.
   use_anywhere: {
-    label: "Take Agnes to your tools",
-    why: "Reuse the same trusted company context in Claude Code, Cursor, and VS Code — and pick where Agnes reaches you when a long run finishes.",
+    label: `Take ${brandShort()} to your tools`,
+    why: `Reuse the same trusted company context in Claude Code, Cursor, and VS Code — and pick where ${brandShort()} reaches you when a long run finishes.`,
     href: "/how-it-works#connect",
     tour: { id: CONNECT_TOUR, step: "connect" },
     sub: {
       href: "/me/profile#notifications",
-      label: "Choose where Agnes reaches you",
+      label: `Choose where ${brandShort()} reaches you`,
       doneLabel: "Telegram connected ✓",
       // Only rendered where the operator actually configured the channel —
       // see subActionHtml. Every other sub-action renders unconditionally.
@@ -152,7 +163,7 @@ const STEP_META = {
   // WHERE, this shows what is done.
   agent_created: {
     label: "Create your first agent",
-    why: "An agent is a named specialist scoped to part of your stack — it answers with only what you point it at, and you can hand it to your team or call it as an API.",
+    why: "An agent is a named specialist scoped to part of what you have added — it answers with only what you point it at, and you can hand it to your team or call it as an API.",
     href: "/agents",
   },
 };
@@ -396,7 +407,7 @@ function renderJourneyPanel() {
         : "";
       // Carry the step key so the click handler marks the step the user actually
       // clicked — not one inferred from the (shared) href. "Explore your Library"
-      // and "Put knowledge in your stack" both point at /library, so href alone
+      // and "Add knowledge to your agents" could point at one page, so href alone
       // is ambiguous.
       const keyAttr = ` data-journey-key="${escapeAttr(s.k)}"`;
       const attrs = s.href ? ` data-journey-go="${s.href}"${tourAttr}${keyAttr}` : "";
@@ -625,20 +636,21 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_R;
 // with "Agnes" the moment /api/chat/journey resolves.
 //
 // The seam is a data attribute on `#railGetStarted` — the element this module
-// already writes into, and the ancestor of the popover mount (`#chat-journey`),
-// so one attribute covers every branded string below with nothing to keep in
-// sync. Falls back to "Agnes", the same default the template declares, for a
-// DOM without the rail.
+// already writes into, and the ancestor of the popover mount (`#chat-journey`)
+// — with `window._agBrandShort` (stamped by base_ds.html, see tour.js) as a
+// second source for strings that need the brand before the rail card exists
+// at all: STEP_META below is a module-level object literal evaluated once at
+// import time, well before this module writes anything into the rail. Falls
+// back to "Agnes", the same default the template declares, when neither is
+// available.
 //
-// NOT yet branded, and out of this seam's reach: the step labels/`why` copy,
-// the first-visit greeting and the sub-action labels in this file, plus the
-// prose in chat.js / tour.js / chat_dashboard.js / identity.js / chats_page.js.
-// Those are pre-existing literals rather than a server-rendered value being
-// overwritten, and reaching them needs a window-level stamp (like
-// `window._agTelegramBot` in base_ds.html) rather than this element.
+// Still NOT branded, and out of either seam's reach: the prose in chat.js /
+// chat_dashboard.js / identity.js / chats_page.js — pre-existing literals
+// nothing here rewrites, and reaching them needs the same window-level stamp
+// applied at each of those call sites (#2596 fixed tour.js and this file).
 function brandShort() {
   const el = document.getElementById("railGetStarted");
-  return (el && el.dataset.brandShort) || "Agnes";
+  return (el && el.dataset.brandShort) || window._agBrandShort || "Agnes";
 }
 
 function updateGetStartedIndicator(done, total, complete) {
@@ -708,7 +720,7 @@ function wireRefreshListener() {
 function greetOnce(synced) {
   if (journey.onboarded) return;
   hooks.renderAssistant(
-    "Hi, I'm **Agnes** `icon:hand` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.",
+    `Hi, I'm **${brandShort()}** \`icon:hand\` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.`,
   );
   if (synced === false) {
     hooks.renderAssistant(
@@ -731,8 +743,14 @@ function greetOnce(synced) {
 // through them unasked. tour.js owns the other half of the gate (the
 // localStorage `seen` flag), so taking the tour and later resetting the journey
 // doesn't re-launch it either.
+// `use_anywhere` is earned by ARRIVING on /how-it-works (router.py marks it
+// on render), and a first visit to `/` lands exactly there — so counting it
+// here meant no real newcomer ever qualified and the unattended tour never
+// fired for anyone. The other steps are things the reader DID.
+const NEWCOMER_KEYS = STEP_KEYS.filter((k) => k !== "use_anywhere");
+
 function isNewcomer() {
-  return STEP_KEYS.every((k) => !journey[k]);
+  return NEWCOMER_KEYS.every((k) => !journey[k]);
 }
 
 function tourModule() {
@@ -809,7 +827,7 @@ function dismissJourney() {
     // suppressed by `.is-closed`) and it carries no `hidden` attribute in the
     // template. Sticking `hidden` here was one-way — no reopen path clears
     // it, and pages that ship a `[hidden] { display: none !important; }`
-    // reset (stack_card.css, marketplace.css) could never show the panel
+    // reset (stack_card.css) could never show the panel
     // again until a full reload (Devin Review on #1092).
     const wrap = document.getElementById("railGetStarted");
     if (wrap) {
@@ -1112,7 +1130,13 @@ function reasonFor(item) {
 // (the files were already taken off the composer on the first pass) and, for
 // an attachment-only prompt, resubmitted an empty string that the send guard
 // silently dropped.
-async function maybeShowGapResolver(text, composedText = text) {
+// `bubble` is the optimistic user bubble chat.js drew for this prompt before
+// handing the turn over: it rides with THIS card and goes back into the
+// resubmit as the echo, so each card sends its own text against its own
+// bubble however many cards are open at once (review on #2701, rounds
+// 12-13) — a failed resend then marks that bubble "Not sent" instead of
+// drawing the text a second time, or marking another card's bubble.
+async function maybeShowGapResolver(text, composedText = text, bubble = null) {
   if (journey.stack_setup_done) return false;
   let items;
   try {
@@ -1181,7 +1205,7 @@ async function maybeShowGapResolver(text, composedText = text) {
     hooks.renderAssistant(
       `Done — added ${added} package${added === 1 ? "" : "s"} to your Stack. Now let me answer what you actually asked:`,
     );
-    hooks.resubmit(composedText);
+    hooks.resubmit(composedText, bubble);
   });
 
   return true;
@@ -1259,10 +1283,15 @@ async function maybeHandleAddCommand(text) {
   }
   await patchJourney({ stack_setup_done: true });
   hooks.renderAssistant(
-    // /library?stack=in_stack, not /stack — the Stack page is retired
-    // (#1088); the Library's "In stack only" toggle arrives pressed on
-    // that deep link and reads the same StackResolver.browse() rows.
-    `Added **${escapeHtml(target.name || target.id)}** to your Stack ✓ — it's live now, and visible under [My Stack](/library?stack=in_stack).`,
+    // `?stack=in_stack`, not /stack — the Stack page is retired (#1088); the
+    // page's "Agents use it" toggle arrives pressed on that deep link and
+    // reads the same StackResolver.browse() rows. Under the switch the data
+    // packages and memory this adds live on /data-packages.
+    `Added **${escapeHtml(target.name || target.id)}** for your agents ✓ — it's live now, and listed under [Agents use it](${
+      // Read the flag here rather than via the module-level `NAMED`: a guard
+      // lifts this function into a bare node harness where that const is absent.
+      typeof window !== "undefined" && window._agNamedDestinations === true ? "/data-packages" : "/library"
+    }?stack=in_stack).`,
   );
   return true;
 }
@@ -1358,7 +1387,7 @@ export async function mountJourneyPanel() {
 // message actually due to be sent — attachments merged in, uploads already
 // awaited — and is only ever needed for the gap-resolver's resubmit, which
 // must not re-consume the composer's (already-taken) attachments.
-export async function onUserMessage(text, { synced, composedText } = {}) {
+export async function onUserMessage(text, { synced, composedText, bubble } = {}) {
   if (!ready) return false;
   greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
@@ -1366,7 +1395,7 @@ export async function onUserMessage(text, { synced, composedText } = {}) {
   // Parity command takes precedence — "add X" is an action, not a question.
   if (await maybeHandleAddCommand(text)) return true;
 
-  return maybeShowGapResolver(text, composedText);
+  return maybeShowGapResolver(text, composedText, bubble);
 }
 
 // Called by chat.js the moment a submit is accepted — before the socket, the

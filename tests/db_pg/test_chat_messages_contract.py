@@ -61,8 +61,14 @@ class _PgChatFacade:
     def has_turn(self, session_id, turn_id):
         return self._messages.has_turn(session_id, turn_id)
 
+    def latest_turn_id(self, session_id, **kwargs):
+        return self._messages.latest_turn_id(session_id, **kwargs)
+
     def list_messages(self, session_id, *, after_id=None, limit=500):
         return self._messages.list_messages(session_id, after_id=after_id, limit=limit)
+
+    def has_message(self, session_id, message_id):
+        return self._messages.has_message(session_id, message_id)
 
 
 def _make_pg_repo(pg_engine):
@@ -133,6 +139,53 @@ def test_has_turn_vouches_only_for_the_sessions_own_turns(repo, request):
     assert repo.has_turn(mine.id, "t-mine") is on_postgres
 
 
+def test_latest_turn_id_is_the_newest_turn_inside_the_window(repo, request):
+    """``latest_turn_id`` is the external-outcome endpoint's lookup: the
+    newest turn of the session written inside ``[since, until]``, optionally
+    restricted to ``among``. Answered by one indexed query rather than by
+    paging the session's tail — a run whose turns sit behind more than a
+    page of later messages must still resolve. The frozen DuckDB backend has
+    no ``turn_id`` column and answers ``None`` (fail closed, like
+    ``has_turn``)."""
+    from datetime import UTC, datetime, timedelta
+
+    base = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    s = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
+    other = repo.create_session(user_email="b@test.com", surface=Surface.WEB)
+    ids = {}
+    for i, turn in enumerate(["t1", "t2", "t3"]):
+        ids[turn] = repo.append_message(session_id=s.id, role="user", content=turn, turn_id=turn).id
+    repo.append_message(session_id=other.id, role="user", content="x", turn_id="t-other")
+    for i, turn in enumerate(["t1", "t2", "t3"]):
+        _force_tied_created_at(repo, [ids[turn]], base + timedelta(minutes=10 * i))
+
+    on_postgres = request.node.callspec.params["repo"] == "pg"
+    if not on_postgres:
+        assert repo.latest_turn_id(s.id) is None
+        return
+    assert repo.latest_turn_id(s.id) == "t3"
+    assert repo.latest_turn_id(s.id, until=base + timedelta(minutes=15)) == "t2"
+    assert repo.latest_turn_id(s.id, since=base + timedelta(minutes=5), until=base + timedelta(minutes=15)) == "t2"
+    assert repo.latest_turn_id(s.id, since=base + timedelta(minutes=25)) is None
+    assert repo.latest_turn_id(s.id, among=["t1", "t-other"]) == "t1"
+    assert repo.latest_turn_id(s.id, among=[]) is None
+    assert repo.latest_turn_id("") is None
+
+    # More than a page (500) of later messages must not hide the run's turn.
+    import sqlalchemy as sa
+
+    with repo._messages._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_messages (id, session_id, role, content, turn_id, created_at) "
+                "SELECT 'bulk-' || g, :s, 'assistant', 'later', 't-later-' || g, "
+                ":base + (g || ' seconds')::interval FROM generate_series(1, 600) g"
+            ),
+            {"s": s.id, "base": base + timedelta(hours=1)},
+        )
+    assert repo.latest_turn_id(s.id, until=base + timedelta(minutes=30)) == "t3"
+
+
 def _force_tied_created_at(repo, message_ids, tied_at):
     """Test-only: overwrite ``created_at`` for *message_ids* to the SAME
     value on whichever backend *repo* wraps, simulating the same-millisecond
@@ -186,3 +239,48 @@ def test_list_messages_pagination_does_not_drop_a_page_boundary_tie(repo):
     seen_ids = [page1[0].id, page2[0].id, page3[0].id]
     assert set(seen_ids) == {m1.id, m2.id, m3.id}, "a page-boundary tie must not drop a message"
     assert len(seen_ids) == len(set(seen_ids)), "a page-boundary tie must not repeat a message"
+
+
+def test_after_id_from_another_session_is_not_a_cutoff(repo):
+    """Devin #2529 round 5: both backends resolved ``after_id`` with an
+    UNSCOPED ``SELECT created_at FROM chat_messages WHERE id = ?``, so a
+    message id belonging to a DIFFERENT conversation supplied that
+    conversation's timestamp as this one's lower bound — the transcript
+    silently lost every message older than it. An id that is not this
+    session's is simply not a position in it."""
+    mine = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    other = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=mine.id, role="user", content="mine-old")
+    foreign = repo.append_message(session_id=other.id, role="user", content="other-late")
+    repo.append_message(session_id=mine.id, role="user", content="mine-new")
+
+    foreign_id = foreign.id if hasattr(foreign, "id") else foreign["id"]
+    rows = repo.list_messages(mine.id, after_id=foreign_id)
+    assert [m.content for m in rows] == ["mine-old", "mine-new"]
+
+
+def test_has_message_vouches_only_for_the_sessions_own_messages(repo):
+    """The paged route's cursor check — the same shape as ``has_turn``, but
+    on columns both backends have, so both must answer identically."""
+    mine = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
+    other = repo.create_session(user_email="b@test.com", surface=Surface.WEB)
+    m = repo.append_message(session_id=mine.id, role="user", content="hello")
+    o = repo.append_message(session_id=other.id, role="user", content="hi")
+    mine_msg = m.id if hasattr(m, "id") else m["id"]
+    other_msg = o.id if hasattr(o, "id") else o["id"]
+
+    assert repo.has_message(mine.id, mine_msg) is True
+    assert repo.has_message(mine.id, other_msg) is False
+    assert repo.has_message(mine.id, "msg_nowhere") is False
+    assert repo.has_message("", mine_msg) is False
+    assert repo.has_message(mine.id, "") is False
+
+
+def test_after_id_within_the_session_still_resumes(repo):
+    """The scoping must not break the ordinary keyset resume both backends
+    already agreed on."""
+    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    first = repo.append_message(session_id=s.id, role="user", content="one")
+    repo.append_message(session_id=s.id, role="assistant", content="two")
+    first_id = first.id if hasattr(first, "id") else first["id"]
+    assert [m.content for m in repo.list_messages(s.id, after_id=first_id)] == ["two"]

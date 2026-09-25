@@ -57,6 +57,15 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `facts_repo()` (see src/repositories/facts_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/agents/prompt-bindings": (
+        "agent_prompt_bindings_repo() is PG-only (2026-09-21 git-bound-agent-prompts design, A3 "
+        "ratchet) -- DuckDB has no implementation to resolve; see "
+        "src/repositories/agent_prompt_bindings_pg.py. The three sibling routes carry {agent_id} "
+        "and are out of this sweep by construction; this listing is parameter-free, so it needs "
+        "the entry. The 501 is deliberate rather than a graceful empty listing: answering 200 "
+        "with every agent in editor mode would fill the admin card with Bind buttons for a "
+        "feature that cannot work on this backend."
+    ),
     "GET /api/admin/session-analysis/summary": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
@@ -77,6 +86,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
     ),
+    "GET /api/admin/sessions/views": (
+        "session_saved_views_repo() is PG-only (0144_session_saved_views, A3 ratchet) -- DuckDB "
+        "has no implementation to resolve; see src/repositories/session_saved_views_pg.py"
+    ),
     "GET /api/admin/sharepoint/extraction/runs": (
         "the extraction fleet feed reads `extraction_runs`, a PG-only table (fleet view, 2026-09-02)"
     ),
@@ -92,8 +105,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "gate dependency before any other check runs, a PG-only table (F4.2)"
     ),
     "GET /api/v1/agent-runs/attention": (
-        "the attention feed reads `agent_runs`, a PG-only table "
-        "(0121_agent_runs, agent-operations-surface wave 1)"
+        "the attention feed reads `agent_runs`, a PG-only table (0121_agent_runs, agent-operations-surface wave 1)"
     ),
     "GET /api/facts/corrections": (
         "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
@@ -191,6 +203,34 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/conversations/corpus": (
         "llm_calls_repo() / chat_message_feedback_repo() are PG-only (A3 ratchet) "
         "-- DuckDB has no implementation to resolve; see src/repositories/llm_calls_pg.py"
+    ),
+    # Artifacts (spec 2026-09-15, plan Task 6) -- every route resolves
+    # `_service()`, which builds `artifacts_repo()` (PG-only) FIRST --
+    # DuckDB -> typed 501 before anything else runs.
+    "GET /api/artifacts": "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py",
+    "GET /api/artifacts/tags": (
+        "artifact_user_tags_repo() and artifacts_repo() are PG-only (0156_artifact_user_tags, A3 "
+        "ratchet); the route resolves `_service()` first, so DuckDB answers the typed 501 before the "
+        "tags repo is touched -- see src/repositories/artifact_user_tags_pg.py"
+    ),
+    "GET /api/admin/artifacts/usage": (
+        "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
+    # Readers' watches (0128) -- `artifact_watches_repo()` is PG-only; DuckDB
+    # answers the typed 501, Postgres the feature-off 503 of a sweep app
+    # without `artifacts.enabled`.
+    "GET /api/me/artifact-watch-channels": (
+        "artifact_watches_repo() is PG-only (0159_artifact_watches, A3 ratchet); "
+        "see src/repositories/artifact_watches_pg.py"
+    ),
+    "GET /api/me/artifact-watches": (
+        "artifact_watches_repo() is PG-only (0159_artifact_watches, A3 ratchet); "
+        "see src/repositories/artifact_watches_pg.py"
+    ),
+    # Design systems (spec §12) -- `_repo` resolves `design_systems_repo()`
+    # (PG-only) before the handler body runs.
+    "GET /api/design-systems": (
+        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
     ),
 }
 

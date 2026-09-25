@@ -78,6 +78,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
+from app.api.artifacts_models import ArtifactOut
 from app.auth.access import require_resource_access
 from app.chat.artifact_harvest import sanitize_filename
 from app.chat.kai_engine_files import (
@@ -88,9 +89,10 @@ from app.chat.kai_engine_files import (
     fetch_engine_listing,
     open_engine_download,
 )
-from app.chat.workdir import _safe_email_dir, workspace_template_entries
+from app.chat.workdir import WORKSPACE_LINK_ENTRIES, _safe_email_dir
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
+from src.audit_helpers import log_safe
 from src.object_store import object_store
 from src.repositories import agent_artifacts_repo
 
@@ -195,6 +197,31 @@ _SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "ve
 #: dot-directories for the same reason, so a deliverable under ``.claude/``
 #: was never going to be reachable there either. The workspace prompt now
 #: tells the agent to write deliverables to ``outputs/`` instead.
+#:
+#: ``uploads`` stays in this exclusion — do not special-case it out again
+#: without reading this first. It is symlinked the same way
+#: (``WORKSPACE_LINK_ENTRIES``), but at ONE shared per-user directory that
+#: every one of the user's sessions links to; ``POST /api/chat/uploads``
+#: writes there with no chat id recorded (TEAG-212 is the fix for that).
+#: TEAG-211 tried excluding only the template entries and keeping ``uploads``
+#: listed; a file uploaded in chat A immediately showed up in chat B's Files
+#: drawer too, offering preview and
+#: download of another conversation's — potentially another client's —
+#: document. That is a worse failure than the original "No files here yet"
+#: bug, so ``uploads`` stays excluded from this listing until TEAG-212 scopes
+#: uploads per chat and this directory actually is that session's own.
+#:
+#: This set is deliberately the SHIPPED inventory and nothing more, unlike
+#: the engine walk (``app/chat/kai_engine_files.py``), which derives its set
+#: from the owner's workspace. The two differ because what lands in the
+#: session differs: ``WorkdirManager.prepare_session_dir`` links exactly these
+#: entries into a host session dir, so an operator's own top-level tree (a
+#: ``docs/`` the ``initial_workspace`` ships) never appears there — and when a
+#: name like ``docs/`` DOES appear at the top of a host session, the turn
+#: created it, and it is the deliverable this listing exists to show. The
+#: engine sandbox, by contrast, receives the whole workspace tarball, template
+#: trees included, which is why it needs the wider set.
+_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 #: Deliverables live here by convention (the workspace prompt says so, and the
 #: agent-API harvest scans the same directory). Sorted ahead of everything
@@ -512,23 +539,19 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     """Collect files reachable from the session dir (symlinks followed while
     they stay inside the containment bases), deliverables first, capped.
 
-    The workspace-template trees (:func:`workspace_template_entries` — the
-    inventory this repo ships PLUS whatever the operator's own
-    ``initial_workspace`` materialises) are excluded at the
-    top level — they are the operator's bundled skills/scaffolds, present in
-    every session for every provider, and listing them buried the actual
-    deliverable. Within what remains, ``outputs/`` sorts ahead of everything
-    else and the rest is newest-first.
+    The workspace-template trees (``_TEMPLATE_ENTRIES`` — exactly what
+    ``prepare_session_dir`` links into a host session, see the comment there
+    for why this is NOT the engine's wider, workspace-derived set) are
+    excluded at the top level — they are the operator's bundled
+    skills/scaffolds, present in every session for every provider, and listing
+    them buried the actual deliverable. Within what remains, ``outputs/`` sorts
+    ahead of everything else and the rest is newest-first.
     """
     sdir = _session_dir(email, chat_id)
     if not sdir.is_dir():
         return [], False
 
     bases = _containment_bases(email, chat_id)
-    # Resolved per caller, not read off the module constant: an operator's
-    # `initial_workspace` may ship top-level trees this repo has never heard
-    # of, and those are template too (see `workspace_template_entries`).
-    template_entries = workspace_template_entries(email)
     seen_dirs: set[Path] = set()
     collected: list[tuple[float, dict]] = []
     scanned = 0
@@ -541,7 +564,7 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         at_top = root_path == sdir
         kept_dirs = []
         for d in sorted(dirs):
-            if d in _SKIP_DIR_NAMES or (at_top and d in template_entries):
+            if d in _SKIP_DIR_NAMES or (at_top and d in _TEMPLATE_ENTRIES):
                 continue
             try:
                 real = (root_path / d).resolve()
@@ -557,7 +580,7 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
             if scanned >= _MAX_SCAN_FILES:
                 truncated = True
                 break
-            if at_top and fname in template_entries:
+            if at_top and fname in _TEMPLATE_ENTRIES:
                 continue
             scanned += 1
             fpath = root_path / fname
@@ -845,8 +868,10 @@ async def _list_engine_files(user: dict, chat_id: str, cfg: object) -> SessionFi
         chat_id=chat_id,
         token=token,
         max_files=_MAX_LIST_FILES,
-        # So the engine listing drops the same template trees the host walk
-        # does — including an operator's own, which is the whole point.
+        # The engine sandbox holds the owner's whole workspace, template trees
+        # included, so its listing derives the skip set from that workspace
+        # (`workspace_template_entries`) — the operator's own trees too, not
+        # only the shipped inventory the host walk above is limited to.
         owner_email=user.get("email") or "",
         transport=_ENGINE_TRANSPORT,
     )
@@ -1341,3 +1366,119 @@ async def save_session_file_as_artefact(
         slug,
     )
     return SaveArtefactResponse(artefact_slug=slug, library_url=f"/library/{slug}")
+
+
+class PublishSessionFileBody(BaseModel):
+    path: str
+    title: str | None = None
+    visibility: str | None = None
+    design_system: str | None = None
+
+
+_PUBLISHABLE_EXTS = ("html", "htm", "md", "markdown")
+
+
+@router.post(
+    "/sessions/{chat_id}/files/publish", status_code=201, response_model=ArtifactOut, response_model_exclude_unset=True
+)
+async def publish_session_file(
+    chat_id: str,
+    body: PublishSessionFileBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+) -> dict:
+    """Publish a session-workspace ``.html``/``.md`` file as an Artifact —
+    the chat Files panel's "Publish" action (spec §13, §19).
+
+    Reuses the SAME byte-reading branches as
+    :func:`save_session_file_as_artefact` above: this is the second consumer
+    of a session file's raw bytes, not a new path into the engine or the
+    local filesystem.
+    """
+    from app.api.artifacts import _service, _translate
+    from app.artifacts.access import human_id
+    from app.instance_config import artifacts_config, artifacts_limits
+    from src.artifacts.errors import ArtifactError
+
+    def _unsupported_type_415(filename: str) -> HTTPException:
+        return HTTPException(
+            status_code=415,
+            detail=f"'{filename}' is not .html/.htm or .md/.markdown — Publish only accepts those.",
+        )
+
+    user = _owned_session_or_404(request, chat_id, user)
+    rel = _validate_rel_path(body.path)
+    cfg = _chat_config(request)
+    max_bytes = artifacts_limits()["max_html_bytes"]
+
+    if _files_source(cfg) == "engine":
+        name = rel.rsplit("/", 1)[-1]
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in _PUBLISHABLE_EXTS:
+            raise _unsupported_type_415(name)
+        token = await _engine_token(user, chat_id)
+        try:
+            data = await fetch_engine_file_bytes(
+                base_url=_engine_base_url(cfg),
+                chat_id=chat_id,
+                path=rel,
+                token=token,
+                max_bytes=max_bytes,
+                transport=_ENGINE_TRANSPORT,
+            )
+        except EngineFileTooLarge:
+            raise HTTPException(
+                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+            ) from None
+        except EngineFilesUnavailable:
+            logger.warning("chat_session_files: engine fetch unavailable for session %s", chat_id, exc_info=True)
+            raise _engine_unavailable_502() from None
+        if data is None:
+            raise HTTPException(status_code=404, detail="file not found")
+    else:
+        resolved = _resolve_file_or_404(user["email"], chat_id, rel)
+        name = resolved.name
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in _PUBLISHABLE_EXTS:
+            raise _unsupported_type_415(name)
+        if resolved.stat().st_size > max_bytes:
+            raise HTTPException(
+                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB artifacts ceiling."
+            )
+        data = await asyncio.to_thread(resolved.read_bytes)
+
+    if not user.get("id"):
+        raise HTTPException(status_code=403, detail="Publishing requires a personal user account.")
+
+    text = data.decode("utf-8", errors="replace")
+    content = {"html": text} if ext in ("html", "htm") else {"markdown": text}
+
+    def _publish() -> dict:
+        # The artifact publish does blocking database and object-store
+        # (boto3) I/O: it runs in a worker thread, never on the event loop,
+        # where one slow upload would stall every other request on the
+        # worker (review #9 / round 2, R6).
+        svc_cfg = artifacts_config()
+        svc = _service()
+        try:
+            pub = svc.create(
+                actor={"id": user["id"]},
+                title=body.title,
+                content=content,
+                visibility=body.visibility or svc_cfg["default_visibility"],
+                instance_audience="shared",
+                reader_menu=svc_cfg["reader_menu_default"],
+                password=None,
+                design_system_ref=body.design_system,
+            )
+        except ArtifactError as exc:
+            raise _translate(exc) from exc
+        log_safe(
+            user_id=human_id({"id": user["id"]}),
+            action="artifact.create",
+            resource=pub["id"],
+            params={"source": "chat_session_file", "chat_id": chat_id, "visibility": pub["visibility"]},
+        )
+        return pub
+
+    return await asyncio.to_thread(_publish)

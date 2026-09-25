@@ -145,6 +145,15 @@ class TestRegistration:
             "analytics-migrate",
             "distribution-mirror",
             "webhook-deliver",
+            "artifacts-blob-delete",
+            "artifacts-reserved-expire",
+            "artifacts-reconcile",
+            "artifacts-refresh",
+            "artifact-webhook-deliver",
+            "artifact-watch-deliver",
+            "artifact-watch-relay",
+            "artifacts-summarize",
+            "artifacts-code-review",
             "knowledge-packaging",
             "conversation-export",
             "session-facets",
@@ -156,6 +165,9 @@ class TestRegistration:
             "sharepoint-subtree-sweep",
             "sharepoint-facts-extraction",
             "next-action-mining",
+            "support-sync",
+            "session-topics-assign",
+            "session-topics-fit",
         }
 
 

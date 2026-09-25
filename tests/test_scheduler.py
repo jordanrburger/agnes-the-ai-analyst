@@ -8,9 +8,12 @@ from src.scheduler import (
     _is_daily_due,
     _parse_daily_times,
     _parse_timestamp,
+    classify_schedule,
+    format_duration_minutes,
     is_table_due,
     is_valid_schedule,
     next_due_at,
+    parse_duration_minutes,
     parse_interval_minutes,
 )
 
@@ -1016,3 +1019,163 @@ class TestNextDueAtUnsupported:
     def test_empty_schedule_returns_none(self) -> None:
         assert next_due_at("", None, now=NOW) is None
         assert next_due_at(None, None, now=NOW) is None
+
+
+# ---------------------------------------------------------------------------
+# parse_duration_minutes / format_duration_minutes
+# ---------------------------------------------------------------------------
+
+
+class TestParseDurationMinutes:
+    """Tests for parse_duration_minutes() — the operator-facing duration
+    vocabulary (`session_analysis.interval`), distinct from the schedule
+    grammar `parse_interval_minutes` reads."""
+
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("1 day", 1440),
+            ("1 week", 10080),
+            ("2 weeks", 20160),
+            ("12h", 720),
+            ("90m", 90),
+            ("1 hour", 60),
+            ("3 hours", 180),
+            ("30 mins", 30),
+            ("1 minute", 1),
+            ("7d", 10080),
+            ("1w", 10080),
+        ],
+    )
+    def test_durations(self, text: str, expected: int) -> None:
+        assert parse_duration_minutes(text) == expected
+
+    def test_bare_number_is_minutes(self) -> None:
+        # The key this replaces was an int of minutes; a bare number has to
+        # keep meaning what it meant, or migrating `interval_minutes: 90` to
+        # `interval: 90` would silently change the cadence.
+        assert parse_duration_minutes("90") == 90
+        assert parse_duration_minutes(90) == 90
+
+    def test_leading_every_is_accepted(self) -> None:
+        # The repo's own schedule strings read "every 12h"; an operator who
+        # types that into the duration knob should not be punished for it.
+        assert parse_duration_minutes("every 12h") == 720
+
+    def test_is_case_and_space_insensitive(self) -> None:
+        assert parse_duration_minutes("  1 DAY  ") == 1440
+
+    @pytest.mark.parametrize(
+        "text",
+        ["", "   ", "gibberish", "1 fortnight", "-1 day", "1.5h", "day", None, [], "1 day 2h"],
+    )
+    def test_unparsable_returns_none(self, text: object) -> None:
+        assert parse_duration_minutes(text) is None
+
+    @pytest.mark.parametrize("digits", [10, 100, 4000])
+    def test_a_large_number_reads_the_same_quoted_or_not(self, digits: int) -> None:
+        """`interval: 1000000000` and `interval: "1000000000"` are the same
+        cadence — YAML quoting is not supposed to change what a value means.
+
+        Both spellings must reach the caller's clamp. Rejecting the string
+        form at some digit count the int form does not share would make
+        quoting silently swap an oversized cadence for the default.
+        """
+        value = int("9" * digits)
+        assert parse_duration_minutes(str(value)) == value
+        assert parse_duration_minutes(value) == value
+
+    def test_an_absurd_number_of_digits_is_unparsable_not_an_exception(self) -> None:
+        """CPython refuses ``int()`` on a string of more than 4300 digits.
+
+        The callers' whole contract is that malformed input degrades — the
+        config resolver runs on a scheduler tick and the admin validator owes
+        a 422 — so this has to come back as "not a duration", never as a
+        ValueError escaping into either.
+        """
+        assert parse_duration_minutes("9" * 5000) is None
+        assert parse_duration_minutes("9" * 5000 + " days") is None
+
+
+class TestFormatDurationMinutes:
+    """Tests for format_duration_minutes() — the inverse, so a resolved
+    cadence renders as the words the operator typed rather than as raw
+    minutes."""
+
+    @pytest.mark.parametrize(
+        "minutes,expected",
+        [
+            (10080, "1 week"),
+            (20160, "2 weeks"),
+            (1440, "1 day"),
+            (2880, "2 days"),
+            (60, "1 hour"),
+            (720, "12 hours"),
+            (1, "1 minute"),
+            (90, "90 minutes"),
+            (100, "100 minutes"),
+            (0, "0 minutes"),
+        ],
+    )
+    def test_formats(self, minutes: int, expected: str) -> None:
+        assert format_duration_minutes(minutes) == expected
+
+    def test_round_trips_through_the_parser(self) -> None:
+        for minutes in (5, 90, 720, 1440, 10080):
+            assert parse_duration_minutes(format_duration_minutes(minutes)) == minutes
+
+
+class TestRefreshModeTokens:
+    """``on_change`` / ``manual`` sync_schedule tokens (TEAG-45 Part 1b)."""
+
+    def test_on_change_is_valid(self) -> None:
+        assert is_valid_schedule("on_change") is True
+
+    def test_manual_is_valid(self) -> None:
+        assert is_valid_schedule("manual") is True
+
+    def test_manual_never_due(self) -> None:
+        # Never synced, last synced ages ago, last synced just now — always
+        # False. Only an explicit tables=[...] trigger extracts a manual row.
+        assert is_table_due("manual", None, now=NOW) is False
+        assert is_table_due("manual", "2020-01-01T00:00:00+00:00", now=NOW) is False
+        assert is_table_due("manual", NOW.isoformat(), now=NOW) is False
+
+    def test_on_change_always_due(self) -> None:
+        assert is_table_due("on_change", None, now=NOW) is True
+        assert is_table_due("on_change", "2020-01-01T00:00:00+00:00", now=NOW) is True
+        assert is_table_due("on_change", NOW.isoformat(), now=NOW) is True
+
+
+class TestClassifySchedule:
+    """classify_schedule() — the refresh mode a sync_schedule string expresses."""
+
+    def test_none_is_always(self) -> None:
+        assert classify_schedule(None) == "always"
+
+    def test_empty_string_is_always(self) -> None:
+        assert classify_schedule("") == "always"
+
+    def test_whitespace_only_is_always(self) -> None:
+        assert classify_schedule("   ") == "always"
+
+    def test_on_change(self) -> None:
+        assert classify_schedule("on_change") == "on_change"
+
+    def test_on_change_case_insensitive(self) -> None:
+        assert classify_schedule("ON_CHANGE") == "on_change"
+
+    def test_manual(self) -> None:
+        assert classify_schedule("manual") == "manual"
+
+    def test_manual_case_insensitive(self) -> None:
+        assert classify_schedule("MANUAL") == "manual"
+
+    def test_every_is_scheduled(self) -> None:
+        assert classify_schedule("every 6h") == "scheduled"
+
+    def test_daily_is_scheduled(self) -> None:
+        assert classify_schedule("daily 03:00") == "scheduled"
+
+    def test_cron_is_scheduled(self) -> None:
+        assert classify_schedule("cron 0 5 * * *") == "scheduled"

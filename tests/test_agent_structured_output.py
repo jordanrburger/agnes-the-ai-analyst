@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
-from app.chat.structured_output import schema_directive, validate
+from app.chat.structured_output import response_format_error, schema_directive, validate
 
 # ---------------------------------------------------------------------------
 # structured_output.validate / schema_directive — pure unit tests
@@ -189,6 +189,152 @@ def test_responses_matching_schema_returns_200_with_parsed(env, monkeypatch):
     assert "JSON" in calls[0]["prompt"]
 
 
+class _FakeAgentRunsRepo:
+    """Stands in for `agent_runs_repo()` — `agent_runs` is Postgres-only
+    (A3 ratchet) and `env` below is DuckDB-backed, so the real factory would
+    raise `RequiresPostgresBackend`. `open_run` just needs to not raise;
+    `close_run`'s kwargs (incl. `outcome`) are what these tests assert on."""
+
+    def __init__(self):
+        self.closed: list[dict] = []
+
+    def open_run(self, **kw):
+        return None
+
+    def close_run(self, run_id, status, **kw):
+        self.closed.append({"id": run_id, "status": status, **kw})
+        return True
+
+
+def test_responses_matching_schema_persists_the_outcome(env, monkeypatch):
+    """The point of `response_format` on a schedule (Part A,
+    tests/test_agent_schedules_api.py) is a durable outcome a LATER
+    scheduled run can read back — this is the direct/synchronous half of
+    that: the validated `parsed` object must reach `agent_runs.outcome_json`
+    via `close_run(outcome=...)`."""
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer='{"name": "Ada", "age": 30}')
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 200
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["status"] == "succeeded"
+    assert fake_repo.closed[0]["outcome"] == {"name": "Ada", "age": 30}
+
+
+def test_responses_timed_out_partial_answer_persists_no_outcome(env, monkeypatch):
+    """A wait that timed out with a parseable partial answer in hand is served,
+    but the turn is still generating server-side: it is not the FINAL answer, so
+    it must not become the run's outcome (the worker skips validation on
+    timed-out legs for the same reason)."""
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer='{"name": "Ada", "age": 30}', timed_out=True)
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 200
+    assert r.json()["parsed"] == {"name": "Ada", "age": 30}  # still served to the caller
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["outcome"] is None
+
+
+def test_responses_flagged_needs_attention_still_persists_the_validated_outcome(env, monkeypatch):
+    """An unattended turn that auto-denied a tool call closes `needs_attention`:
+    it COMPLETED with an answer, and the validated answer is real, so it is
+    recorded alongside the attention flag."""
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+
+    async def _denied_run(manager, **_kwargs):
+        return {
+            "chat_id": "chat-1",
+            "answer": '{"name": "Ada", "age": 30}',
+            "timed_out": False,
+            "unattended_denials": 1,
+            "unattended_denied_tool": "Bash",
+        }
+
+    monkeypatch.setattr(runtime, "run_one_shot", _denied_run)
+    monkeypatch.setattr(runtime, "get_current_chat_manager", lambda: object())
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 200
+    assert fake_repo.closed[0]["status"] == "needs_attention"
+    assert fake_repo.closed[0]["attention_reason"]
+    assert fake_repo.closed[0]["outcome"] == {"name": "Ada", "age": 30}
+
+
+def test_responses_an_outcome_the_store_refuses_still_closes_the_run(env, monkeypatch):
+    """The outcome is the one column written from model output. If the store
+    refuses it, the run must still close — without it — and the caller must
+    still get their answer."""
+    import app.api.agent_runtime as runtime
+
+    class _RefusingRepo(_FakeAgentRunsRepo):
+        def close_run(self, run_id, status, **kw):
+            if kw.get("outcome") is not None:
+                raise RuntimeError("cannot store this value")
+            return super().close_run(run_id, status, **kw)
+
+    fake_repo = _RefusingRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer='{"name": "Ada", "age": 30}')
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 200
+    assert r.json()["parsed"] == {"name": "Ada", "age": 30}
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["status"] == "succeeded"
+    assert fake_repo.closed[0]["outcome"] is None
+
+
+def test_responses_without_response_format_persists_no_outcome(env, monkeypatch):
+    """No schema requested -> no outcome, ever — a bare text answer must
+    never be manufactured into a structured outcome."""
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer="plain text answer")
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "hi"},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 200
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["outcome"] is None
+
+
 def test_responses_violating_schema_returns_422_structured(env, monkeypatch):
     _patch_run_one_shot(monkeypatch, chat_id="chat-bad", answer='{"name": "Ada"}')
     r = env["client"].post(
@@ -203,6 +349,27 @@ def test_responses_violating_schema_returns_422_structured(env, monkeypatch):
     assert body["session_id"] == "chat-bad"
     assert body["raw_answer"] == '{"name": "Ada"}'
     assert body["usage"] == {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0, "total": 0}
+
+
+def test_responses_violating_schema_persists_no_outcome(env, monkeypatch):
+    """A validation failure must never persist the raw/invalid answer as if
+    it were a validated outcome — the run closes `failed`, `outcome=None`."""
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, chat_id="chat-bad", answer='{"name": "Ada"}')
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 422
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["status"] == "failed"
+    assert fake_repo.closed[0]["outcome"] is None
 
 
 def test_responses_malformed_json_returns_422_structured(env, monkeypatch):
@@ -347,3 +514,192 @@ def test_background_job_timed_out_answer_skips_schema_validation(env, monkeypatc
     assert finished["result"]["timed_out"] is True
     assert finished["result"]["answer"] == ""
     assert "parsed" not in finished["result"]
+
+
+# ---------------------------------------------------------------------------
+# response_format_error — the up-front check for a format that is stored to run
+# later (an agent schedule), where a paid turn per tick makes late failure dear
+# ---------------------------------------------------------------------------
+
+
+def test_response_format_error_accepts_no_format_and_a_valid_json_schema():
+    assert response_format_error(None) is None
+    assert response_format_error(_RESPONSE_FORMAT) is None
+    # `{}` is a valid, match-anything JSON Schema, so it is a legitimate request.
+    assert response_format_error({"type": "json_schema", "schema": {}}) is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"type": "json_object"},
+        {"schema": _SCHEMA},
+        {"type": "json_schema"},
+        {"type": "json_schema", "schema": "not-an-object"},
+        {"type": "json_schema", "schema": ["not", "an", "object"]},
+    ],
+)
+def test_response_format_error_names_an_unusable_shape(bad):
+    assert response_format_error(bad)
+
+
+def test_response_format_error_rejects_a_schema_that_is_not_valid_json_schema():
+    message = response_format_error({"type": "json_schema", "schema": {"type": "not-a-type"}})
+    assert message and "not a valid JSON Schema" in message
+
+
+def test_response_format_error_agrees_with_what_validate_can_enforce():
+    """What the check lets through, `validate` reaches a verdict on the ANSWER
+    for; what it refuses, `validate` would only have called out after a paid
+    turn ("response_format schema is invalid")."""
+    assert response_format_error(_RESPONSE_FORMAT) is None
+    ok, _, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    assert ok and err is None
+
+    broken = {"type": "json_schema", "schema": {"type": "not-a-type"}}
+    assert response_format_error(broken) is not None
+    ok, _, err = validate('{"any": "thing"}', broken)
+    assert not ok and "schema is invalid" in err
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$defs": {"n": {"type": "integer"}}, "properties": {"x": {"$ref": "#/$defs/n"}}},  # a perfectly good one
+        {"properties": {"x": {"$ref": "#/$defs/missing"}}},  # dangling
+        {"properties": {"x": {"$ref": "https://example.com/schema.json"}}},  # remote
+        {"properties": {"x": {"$ref": "other.json"}}},  # a relative file
+        {"$defs": {"a": {"type": "integer"}}, "$ref": "#/$defs/a/type"},  # lands on a non-schema value
+        {"properties": {"default": {"$ref": "#/$defs/missing"}}},  # a property NAMED like a data keyword
+        {"properties": {"const": {"$ref": "#"}}},
+        {"items": {"$ref": "#"}},
+        {"allOf": [{"type": "object"}, {"$ref": "#/$defs/x"}]},
+        {"properties": {"x": {"$dynamicRef": "#node"}}},
+        {"$recursiveRef": "#"},
+    ],
+)
+def test_response_format_error_refuses_a_schema_that_uses_a_reference(schema):
+    message = response_format_error({"type": "json_schema", "schema": schema})
+    assert message and "may not" in message
+
+
+def test_response_format_error_does_not_mistake_names_or_data_for_references():
+    """Property NAMES that are also keywords, and `$ref`-shaped values inside
+    data keywords, are not references — refusing them would reject a schema that
+    can never fail at validation time."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "default": {"type": "string"},
+            "const": {"type": "integer"},
+            "enum": {"type": "boolean"},
+            "$ref": {"type": "string"},  # a property literally called "$ref"
+            "kind": {"const": {"$ref": "not-a-reference"}, "default": {"$ref": "x"}, "examples": [{"$ref": "y"}]},
+            "pick": {"enum": [{"$ref": "z"}, 1]},
+            # An extension keyword is opaque data: jsonschema never evaluates it.
+            "note": {"type": "string", "x-doc": {"$ref": "elsewhere"}},
+        },
+        "x-example": {"$ref": "example-id", "pattern": "["},
+    }
+    assert response_format_error({"type": "json_schema", "schema": schema}) is None
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "string", "pattern": "^[a-z]+$"},  # an ordinary, harmless regex
+        {"type": "string", "pattern": "^(a+)+$"},  # catastrophic backtracking
+        {"properties": {"x": {"type": "string", "pattern": "^(a|aa)+$"}}},
+        {"patternProperties": {"^x-": {"type": "string"}}},
+        {"propertyNames": {"pattern": "^[a-z]+$"}},
+        {"items": {"pattern": "^(a*)*$"}},
+    ],
+)
+def test_response_format_error_refuses_a_regex_in_a_scheduled_schema(schema):
+    """The regex is applied to the model's answer on every tick. A caller-supplied
+    one cannot be proven linear-time, and `^(a+)+$` against a near-match pins the
+    worker (security playbook: regexes over untrusted input must be linear-time),
+    so a schema that runs unattended may not carry one."""
+    message = response_format_error({"type": "json_schema", "schema": schema})
+    assert message and "may not" in message
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [{"type": "string", "pattern": "["}, {"patternProperties": {"[": {"type": "string"}}}],
+)
+def test_response_format_error_refuses_a_malformed_regex_too(schema):
+    assert response_format_error({"type": "json_schema", "schema": schema})
+
+
+def test_response_format_error_accepts_properties_named_like_the_regex_keywords():
+    schema = {
+        "type": "object",
+        "properties": {
+            "code": {"type": "string", "minLength": 3, "maxLength": 12},
+            "pattern": {"type": "string"},  # a property NAMED pattern is not the keyword
+            "patternProperties": {"type": "integer"},
+        },
+    }
+    assert response_format_error({"type": "json_schema", "schema": schema}) is None
+
+
+def test_response_format_error_refuses_a_schema_too_large_to_repeat_in_every_prompt():
+    big = {"type": "object", "properties": {f"p{i}": {"type": "string"} for i in range(2000)}}
+    message = response_format_error({"type": "json_schema", "schema": big})
+    assert message and "too large" in message
+
+
+def test_validate_reports_an_unresolvable_ref_as_a_verdict_not_a_crash():
+    """A schema that slipped past the save-time check (or a direct call, which is
+    not checked up front) must not escape validate() as an exception — that would
+    fail the whole job after the turn was paid for."""
+    broken = {"type": "json_schema", "schema": {"$ref": "#/$defs/missing"}}
+    ok, parsed, err = validate("123", broken)
+    assert ok is False and parsed is None
+    assert "could not be evaluated" in err
+
+
+@pytest.mark.parametrize("answer", ["NaN", "Infinity", "-Infinity", '{"n": NaN}', "[1, Infinity]", "```json\nNaN\n```"])
+@pytest.mark.parametrize("schema", [{"type": "number"}, {}])
+def test_validate_refuses_the_non_standard_json_constants(answer, schema):
+    """Python's json.loads accepts NaN and Infinity, but they are not JSON: a
+    parsed value carrying one cannot be stored in a JSON column (Postgres rejects
+    it) and would strand the finished run, so the answer is not valid JSON."""
+    ok, parsed, err = validate(answer, {"type": "json_schema", "schema": schema})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+@pytest.mark.parametrize("depth", [101, 5000, 100_000])
+def test_validate_refuses_an_answer_nested_too_deeply_to_store(depth):
+    """Whether a deeply nested answer parses depends on the interpreter's C
+    recursion limit (3.12 raises RecursionError at a few thousand levels, 3.13
+    goes further), and `json.dumps` — which the response and the run's outcome
+    both go through — has a limit of its own. It is refused outright, the same
+    way on every interpreter."""
+    ok, parsed, err = validate("[" * depth + "]" * depth, {"type": "json_schema", "schema": {}})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_accepts_an_answer_nested_up_to_the_limit():
+    ok, parsed, err = validate("[" * 100 + "]" * 100, {"type": "json_schema", "schema": {}})
+    assert ok and err is None
+
+
+@pytest.mark.parametrize("answer", ["1e999", "-1e999", "1E999", '{"n": 1e999}', "[1, 2e400]", "```json\n1e999\n```"])
+@pytest.mark.parametrize("schema", [{"type": "number"}, {}])
+def test_validate_refuses_a_number_that_overflows_to_infinity(answer, schema):
+    """`1e999` is spelled like a number but Python turns it into infinity — the
+    same unstorable, unserialisable value as the literal `Infinity`."""
+    ok, parsed, err = validate(answer, {"type": "json_schema", "schema": schema})
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_still_accepts_ordinary_floats():
+    ok, parsed, err = validate("[1.5, 1e10, -2.25e-3, 0.0]", {"type": "json_schema", "schema": {}})
+    assert ok and err is None
+    assert parsed == [1.5, 1e10, -0.00225, 0.0]

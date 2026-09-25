@@ -29,11 +29,31 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, Optional
 
 from app.chat.types import Surface
 
 logger = logging.getLogger(__name__)
+
+
+def _unattended_fields(live: Any) -> dict[str, Any]:
+    """The turn's ``ChatManager._resolve_if_unattended`` denial count, off
+    ``live`` — empty when there were none, so a caller's ``.get(...)`` reads
+    the same as before this existed. ``live`` is duck-typed and may be a test
+    double with neither attribute, hence ``getattr`` with a default rather
+    than a plain access.
+    """
+    if live is None:
+        return {}
+    denials = getattr(live, "turn_unattended_denials", 0) or 0
+    if not denials:
+        return {}
+    return {
+        "unattended_denials": denials,
+        "unattended_denied_tool": getattr(live, "turn_unattended_denied_tool", None),
+    }
 
 
 class HeadlessSink:
@@ -50,6 +70,11 @@ class HeadlessSink:
         self.frames: list[dict] = []
         self.done_event = asyncio.Event()
         self.answer: str = ""
+        #: The last ``error`` frame's ``{kind, message}`` — an engine failure,
+        #: a crashed runner, a budget cap. A turn can end with ``done`` after
+        #: one and no answer at all; without this the caller could not tell
+        #: that from a turn that simply answered nothing.
+        self.error: Optional[dict] = None
 
     async def send_json(self, frame: dict) -> None:
         self.frames.append(frame)
@@ -57,6 +82,9 @@ class HeadlessSink:
             content = frame.get("content")
             if content:
                 self.answer = content
+        if frame.get("type") == "error":
+            kind = str(frame.get("kind") or "error")
+            self.error = {"kind": kind, "message": str(frame.get("message") or kind)}
         if frame.get("type") == "done":
             self.done_event.set()
 
@@ -65,6 +93,20 @@ class HeadlessSink:
         # hang forever if the sink is torn down (e.g. session killed)
         # before a "done" frame ever arrived.
         self.done_event.set()
+
+
+@asynccontextmanager
+async def _harvest_gate(manager: Any, chat_id: str) -> AsyncIterator[None]:
+    """The manager's per-session harvest mutex, or a no-op when the manager
+    shape has none (a fake, or one that predates ``harvest_gate``) — the same
+    degrade-rather-than-fail posture the rest of this module takes towards
+    duck-typed managers."""
+    gate = getattr(manager, "harvest_gate", None)
+    if gate is None:
+        yield
+        return
+    async with gate(chat_id):
+        yield
 
 
 async def _harvest_after_turn(
@@ -85,6 +127,15 @@ async def _harvest_after_turn(
     this session (already torn down, or never spawned — e.g. the sink's
     ``close()`` fired ``done_event`` without a real run). Never raises —
     a harvest failure must not turn a successful chat turn into a 500.
+
+    Runs under the manager's per-session harvest gate
+    (``ChatManager.harvest_gate``, PR #2487 review): the same ``done`` frame
+    that brings us here also fires the manager's own turn-end harvest, and a
+    delete can land on top of both. Without the shared gate all of them list
+    ``outputs/`` before any has written its rows and each inserts an
+    ``agent_artifacts`` row for the same object key — a duplicate deliverable
+    that also spends the session's file budget twice. The live lookup happens
+    INSIDE the gate so this path reads the sandbox only once it owns it.
     """
     if owner_user_id is None:
         return
@@ -92,18 +143,19 @@ async def _harvest_after_turn(
     if list_live is None:
         return
     try:
-        live = next((entry for entry in list_live() if entry.chat_id == chat_id), None)
-        if live is None or live.handle is None:
-            return
         from app.chat.artifact_harvest import caps_from_manager, harvest_session_artifacts
 
-        await harvest_session_artifacts(
-            chat_id,
-            agent_id,
-            owner_user_id,
-            live.handle,
-            **caps_from_manager(manager),
-        )
+        async with _harvest_gate(manager, chat_id):
+            live = next((entry for entry in list_live() if entry.chat_id == chat_id), None)
+            if live is None or live.handle is None:
+                return
+            await harvest_session_artifacts(
+                chat_id,
+                agent_id,
+                owner_user_id,
+                live.handle,
+                **caps_from_manager(manager),
+            )
     except Exception:
         logger.exception("headless: artifact harvest failed for %s — continuing", chat_id)
 
@@ -207,7 +259,14 @@ async def run_one_shot(
         agent_id=agent_id,
         owner_user_id=owner_user_id,
     )
-    return {"chat_id": chat_id, "answer": sink.answer, "timed_out": timed_out}
+    live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
+    return {
+        "chat_id": chat_id,
+        "answer": sink.answer,
+        "timed_out": timed_out,
+        "error": sink.error,
+        **_unattended_fields(live),
+    }
 
 
 def _last_assistant_message(manager, chat_id: str) -> Optional[str]:
@@ -278,6 +337,22 @@ async def await_completion(
     live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
     if live is not None and not live.turn_in_flight and not sink.frames:
         answer = _last_assistant_message(manager, chat_id)
+        error_kind = getattr(live, "turn_error_kind", None)
+        if isinstance(error_kind, str) and error_kind and not answer:
+            # The turn already ended on an error with no answer (or only an
+            # empty assistant message persisted after a tool call): its
+            # `done` went out before this sink attached, so waiting would
+            # only run out the job timeout and report `wait_exhausted`, and
+            # accepting the empty message would report a success.
+            await manager.detach_sink(chat_id, sink)
+            message = getattr(live, "turn_error_message", None) or error_kind
+            return {
+                "chat_id": chat_id,
+                "answer": None,
+                "timed_out": False,
+                "error": {"kind": error_kind, "message": str(message)},
+                **_unattended_fields(live),
+            }
         if answer is not None:
             # The turn already finished before this sink attached (no "done"
             # frame is coming for it to see) — harvest here since
@@ -285,7 +360,7 @@ async def await_completion(
             # early-return path.
             await _harvest_after_turn(manager, chat_id, agent_id, owner_user_id)
             await manager.detach_sink(chat_id, sink)
-            return {"chat_id": chat_id, "answer": answer, "timed_out": False}
+            return {"chat_id": chat_id, "answer": answer, "timed_out": False, **_unattended_fields(live)}
 
     timed_out = await _wait_for_sink(
         manager,
@@ -298,5 +373,11 @@ async def await_completion(
     if timed_out and not sink.answer:
         fallback = _last_assistant_message(manager, chat_id)
         if fallback:
-            return {"chat_id": chat_id, "answer": fallback, "timed_out": False}
-    return {"chat_id": chat_id, "answer": sink.answer, "timed_out": timed_out}
+            return {"chat_id": chat_id, "answer": fallback, "timed_out": False, **_unattended_fields(live)}
+    return {
+        "chat_id": chat_id,
+        "answer": sink.answer,
+        "timed_out": timed_out,
+        "error": sink.error,
+        **_unattended_fields(live),
+    }

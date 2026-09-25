@@ -1,0 +1,131 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { test, expect } from '@playwright/test'
+import { PNG } from 'pngjs'
+import { loadManifest, loadSpaRoutes, slugForPath, OUTPUT_DIR } from './lib/manifest'
+import { renderOnce, runSeed } from './lib/render'
+import { comparePng } from './lib/compare'
+
+const manifest = loadManifest()
+const DIFFS = resolve(OUTPUT_DIR, 'diffs')
+mkdirSync(DIFFS, { recursive: true })
+
+function saveTriplet(slug: string, a: Buffer, b: Buffer, diff: Buffer): string {
+  writeFileSync(resolve(DIFFS, `${slug}.a.png`), a)
+  writeFileSync(resolve(DIFFS, `${slug}.b.png`), b)
+  writeFileSync(resolve(DIFFS, `${slug}.diff.png`), diff)
+  return resolve(DIFFS, `${slug}.diff.png`)
+}
+
+test.describe('parity: compare pipeline', () => {
+  test('a deliberately altered render is reported as different', async ({ page }) => {
+    const entry = manifest.pages.find((p) => !p.skip)
+    test.skip(!entry, 'no un-skipped page in pages.json')
+    const a = await renderOnce(page, entry!.path, entry!, manifest)
+    // z-index is load-bearing, not decoration: the marker sits at the viewport's
+    // top-left corner, which on every page of the rail chrome is already covered
+    // by the fixed nav rail. Without it the box paints UNDER the rail, the two
+    // captures come back all but identical, and this test reports the comparer
+    // as broken when it is the marker that was never visible.
+    await page.addStyleTag({
+      content:
+        'body::after{content:"";position:fixed;inset:0 auto auto 0;width:200px;height:200px;background:#000;z-index:2147483647}',
+    })
+    const b = await page.screenshot({
+      fullPage: true,
+      animations: 'disabled',
+      caret: 'hide',
+      scale: 'css',
+    })
+    const result = comparePng(a, b)
+    expect(result.diffRatio).toBeGreaterThan(0.005)
+  })
+
+  test('exact mode counts a one-pixel colour change that perceptual mode filters', () => {
+    // A 4x4 opaque grey square; one pixel nudged by a delta below pixelmatch's 0.1 threshold.
+    const make = (nudge: number): Buffer => {
+      const png = new PNG({ width: 4, height: 4 })
+      png.data.fill(128)
+      for (let i = 3; i < png.data.length; i += 4) png.data[i] = 255
+      png.data[0] = 128 + nudge
+      return PNG.sync.write(png)
+    }
+    const a = make(0)
+    const b = make(2)
+    expect(comparePng(a, b, 'perceptual').diffRatio).toBe(0)
+    expect(comparePng(a, b, 'exact').diffRatio).toBe(1 / 16)
+    expect(comparePng(a, a, 'exact').diffRatio).toBe(0)
+  })
+})
+
+/**
+ * The selftest never reads `maxDiffRatio`: 0.001 of a 1280x800 capture is ~1,024
+ * pixels, enough for a timestamp to slip through and make the legacy comparison
+ * flaky later. Two renders of one page are identical or a live element is masked.
+ * It also compares in `'exact'` mode — a zero limit on pixelmatch's perceptual count
+ * would still let a one-pixel text-edge change through as ratio 0.
+ */
+const SELFTEST_MAX_DIFF_RATIO = 0
+
+test.describe('parity: selftest (each page against itself)', () => {
+  for (const entry of manifest.pages) {
+    test(`${entry.path} renders deterministically`, async ({ page }) => {
+      test.skip(Boolean(entry.skip ?? entry.skipParity), entry.skip ?? entry.skipParity)
+      // Two full renders of one page, and on the tallest of them — the rendered
+      // API reference — a single `fullPage` screenshot is most of the budget. On
+      // CI's two-worker runner that overran the 60s global timeout, failing as a
+      // timeout rather than a diff. `test.slow()` triples the budget for the
+      // tests that render twice; nothing about the comparison gets more tolerant.
+      test.slow()
+      await runSeed(page, entry, manifest)
+      const first = await renderOnce(page, entry.path, entry, manifest)
+      const second = await renderOnce(page, entry.path, entry, manifest)
+      const result = comparePng(first, second, 'exact')
+      const slug = `selftest-${slugForPath(entry.path)}`
+      if (result.diffRatio > SELFTEST_MAX_DIFF_RATIO || result.sizeMismatch) {
+        const where = saveTriplet(slug, first, second, result.diff)
+        expect(
+          result.sizeMismatch,
+          `${entry.path}: page size differs between two renders — see ${where}`,
+        ).toBe(false)
+        expect(
+          result.diffRatio,
+          `${entry.path}: two renders differ (ratio ${result.diffRatio.toFixed(5)} > ${SELFTEST_MAX_DIFF_RATIO}) — see ${where}; add a 'masks' entry with a 'reason' for the live element; maxDiffRatio applies only to the legacy comparison`,
+        ).toBeLessThanOrEqual(SELFTEST_MAX_DIFF_RATIO)
+      }
+    })
+  }
+})
+
+test.describe('parity: legacy (React page against its Jinja mirror)', () => {
+  const pairs = loadSpaRoutes().filter((r) => r.spa)
+  test.skip(
+    pairs.length === 0,
+    'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React',
+  )
+  for (const route of pairs) {
+    const entry = manifest.pages.find((p) => p.path === route.path)
+    test(`${route.path} matches /_legacy${route.path}`, async ({ page }) => {
+      expect(
+        entry,
+        `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`,
+      ).toBeDefined()
+      test.skip(Boolean(entry!.skip ?? entry!.skipParity), entry!.skip ?? entry!.skipParity)
+      test.slow() // renders twice, same budget as the selftest above
+      await runSeed(page, entry!, manifest)
+      const react = await renderOnce(page, route.path, entry!, manifest)
+      const legacy = await renderOnce(page, `/_legacy${route.path}`, entry!, manifest)
+      const result = comparePng(react, legacy)
+      const slug = `legacy-${slugForPath(route.path)}`
+      const where = saveTriplet(slug, react, legacy, result.diff)
+      expect(
+        result.sizeMismatch,
+        `${route.path}: React and Jinja pages differ in size — see ${where}`,
+      ).toBe(false)
+      expect(
+        result.diffRatio,
+        `${route.path}: React render differs from the Jinja page (ratio ${result.diffRatio.toFixed(5)} > ${entry!.maxDiffRatio}) — see ${where}`,
+      ).toBeLessThanOrEqual(entry!.maxDiffRatio)
+    })
+  }
+})

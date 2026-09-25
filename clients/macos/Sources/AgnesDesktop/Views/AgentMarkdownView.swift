@@ -7,6 +7,12 @@ struct AgentMarkdownView: View {
     blocks = AgentMarkdownParser.parse(markdown)
   }
 
+  /// For callers that already hold parsed blocks — the chat transcript parses
+  /// off the main actor and caches per (message id, revision).
+  init(blocks: [AgentMarkdownBlock]) {
+    self.blocks = blocks
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
@@ -33,7 +39,7 @@ struct AgentMarkdownView: View {
         ForEach(Array(items.enumerated()), id: \.offset) { index, item in
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(listMarker(ordered: ordered, item: item, fallbackIndex: index))
-              .font(.system(size: 13, design: .monospaced))
+              .font(AgnesTheme.monoFont(size: 13, relativeTo: .body))
               .foregroundStyle(AgnesTheme.textMuted)
               .frame(width: ordered ? 28 : 14, alignment: .trailing)
             AgentInlineMarkdownText(source: item.text)
@@ -103,7 +109,7 @@ private struct AgentMarkdownCodeBlock: View {
       }
       ScrollView(.horizontal) {
         Text(content)
-          .font(.system(size: 12.5, design: .monospaced))
+          .font(AgnesTheme.monoFont(size: 12.5, relativeTo: .footnote))
           .foregroundStyle(AgnesTheme.text)
           .fixedSize(horizontal: true, vertical: false)
           .padding(11)

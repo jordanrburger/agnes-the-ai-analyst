@@ -31,7 +31,7 @@ analyst visibility into that table — ordinary analyst access is entirely
 Data-Package-mediated (`src/rbac.py::can_access_table` / `get_accessible_tables`).
 What a direct `TABLE` grant still does is set the ceiling that **agent
 scoping** (`tables_mode='selected'`, `src/agent_scope_intersection.py::
-compute_agent_intersection`) and **co-session** grant intersection
+resolve_agent_authority`) and **co-session** grant intersection
 (`src/grant_intersection.py::compute_grant_intersection`) narrow against —
 both read `app.auth.access._allowed_ids_for_user(owner_id, 'table')`, a raw
 `resource_grants` lookup that never expands through a Data Package.
@@ -44,7 +44,7 @@ true with the one-agent-model change (`docs/superpowers/plans/
 
 What is true: the data axis resolves to `raw TABLE grants ∪ tables in the
 identity's data packages` (`src/agent_scope_intersection.py`
-`_axis_allowed_ids`, the `base | _package_table_ids(pkgs)` branch). A
+`_owner_ids_for_type`, the `base | _package_table_ids(pkgs)` branch). A
 declared `data_package` scope row stands for its member tables and is
 expanded LIVE per request, so a package edit reaches every agent scoped to
 it without a re-save. The `/agents` builder only ever declares packages,
@@ -206,6 +206,57 @@ actor and any un-share both stay instant. The queue table is Postgres-only
 (A3 ratchet); on a DuckDB-backed instance the approval step is inactive and
 a non-admin's agent share falls back to the pre-C6 instant grant rather than
 failing — see `docs/api-reference.md` → `/api/admin/share-requests`.
+
+### Authoring an app is its own capability, separate from reading one
+
+`data_app` grants a view of ONE existing app. Creating an app, pushing code to
+its repository and deploying it are granted by `data_app_authoring`, a
+singleton capability with one resource id, `data_app_authoring`.
+
+It is separate because the two sides are not the same risk. Opening someone's
+app renders a page; authoring one ends in arbitrary code running in a
+container that holds the app's own `AGNES_TOKEN`, its viewer secret and its
+git credential — so the authoring right is, in practice, code execution under
+the identity that app's queries run as. It used to be carried by every
+authenticated account (TEAG-138 / AGN-001 in the 2026 internal penetration
+test); it is now default-deny, with the `Admin` group short-circuiting as
+everywhere else, and an admin grants it on `/admin/access` under Capabilities.
+
+Six surfaces check it, all of them write paths: `POST /api/data-apps` (hosted
+modes only), `POST /api/data-apps/{slug}/deploy`,
+`POST /api/data-apps/{slug}/git-credential`, `POST /api/data-apps/{slug}/drafts`,
+`PATCH /api/data-apps/{slug}` when it changes `data_identity` (that branch
+redeploys), and `git-receive-pack` on `/data-apps.git/{slug}`
+(`app/api/data_apps_git.py`). Ownership is still required on the five that name
+an app — the capability is an additional condition, never a replacement for the
+owner check — and it is re-read per request, so withdrawing it stops the owner's
+next push rather than waiting for the 24-hour authoring credential they already
+hold to expire. Reading, listing, stopping and deleting an app are not authoring
+and are unchanged, and so is editing a description.
+
+"Withdrawing it" has one move that always works and one that does not always
+apply. **Removing the grant from the group** takes effect on the group's next
+request, whatever the group's source. **Removing the member** only works for a
+membership an admin added: `DELETE /api/admin/groups/{id}/members/{user}` passes
+`require_source='admin'`, so a membership that came from Google or Entra sync
+answers "No admin-managed membership for this user in this group" and stays.
+
+That matters because removing someone from the upstream **Google or Entra** group
+is not immediate either: the local membership snapshot is what gets read, and it
+refreshes on sign-in or on a resync that only runs after an access check has
+already MISSED — so a stale snapshot that still grants is never re-checked. For a
+synced group, the move that bites now is removing the grant.
+
+**What it does not reach: an existing `repo_mode='external'` app.** Its code
+lives in a repository Agnes does not host, and the container clones the branch
+HEAD each time it boots — `deploy` refuses an explicit `sha` with
+`external_repo_sha_unsupported`, because there is no ref for Agnes to pin
+(sha pinning is future work, noted in `app/api/data_apps.py`). Withdrawing the
+capability therefore stops the owner from deploying or re-pointing the app, but
+not from changing what that branch contains and having the next idle-wake pick
+it up. Creating such an app needs the capability, so this reaches only apps
+whose owner held it at the time; an operator who needs it to stop now should
+delete the app rather than rely on the grant.
 
 Governance note for `data_app`, decided deliberately (Devin Review on #1321):
 sharing a hosted app shares its **rendered output**. The app executes under
@@ -578,7 +629,7 @@ stderr nudge on non-quiet commands once the token is within
 `AGNES_TOKEN_RENEW_DAYS` (default 7 days; `0` disables) of expiring, at
 most once per UTC day. `agnes auth whoami` shows the same expiry
 year-round; `agnes update`'s convergence report carries a `token` stage
-(status `ok` / `renew-soon` / `skipped`) for the same info without ever
+(status `ok` / `renew-soon` / `expired` / `skipped`) for the same info without ever
 prompting from the unattended SessionStart hook. Renewal is just
 `agnes auth login` again — it overwrites the stored token in place.
 
@@ -610,7 +661,8 @@ revoke-token`, or the "Service accounts" section on `/admin/users`):
   PAT-authenticated admin gets a typed 403, preserving the rule that durable
   credentials are only ever minted from an interactive session. The minted
   PAT authenticates on REST/CLI/MCP exactly like a human's, scoped by
-  whatever groups the service account itself belongs to.
+  whatever groups the service account itself belongs to. Like every PAT it
+  expires within 365 days (`--ttl` at most `365d`); rotate it before then.
 - **Deactivate / activate** — the identical `users.active` flip a human
   account gets; `resolve_token_to_user`'s existing `active` check then kills
   every one of its PATs with zero new code. Deactivating an unrelated human

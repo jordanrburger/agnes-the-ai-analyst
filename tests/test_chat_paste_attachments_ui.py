@@ -49,7 +49,7 @@ def _node_run(script: str) -> str:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return out.stdout
 
@@ -72,6 +72,7 @@ const toasts = [];
 const handlers = {};
 let _uploadStatus = 200;
 let _uploadDetail = "nope";
+let _uploadDeliveryWarning = null;
 let _overlayOpen = false;
 
 // Stand-ins for chat_errors.js's real requestErrorCopy/requestErrorTone
@@ -161,7 +162,7 @@ async function fetch(url, opts) {
     ok: _uploadStatus === 200,
     status: _uploadStatus,
     json: async () => (_uploadStatus === 200
-      ? { workspace_path: "uploads/" + name, filename: name }
+      ? { workspace_path: "uploads/" + name, filename: name, delivery_warning: _uploadDeliveryWarning }
       : { detail: _uploadDetail }),
   };
 }
@@ -324,6 +325,99 @@ def test_pasted_image_uploads_and_becomes_a_ready_attachment():
     assert out["stripHiddenAfterTake"] is True
 
 
+# ---------------------------------------------------------------------------
+# delivery_warning — a file too big for a running engine sandbox (TEAG-95)
+# ---------------------------------------------------------------------------
+
+
+def test_delivery_warning_from_server_renders_next_to_the_chip():
+    """The server (app/api/chat_uploads.py) decided this file cannot reach an
+    already-running engine-backed sandbox and said so in the response; the
+    client must show it BEFORE the message is sent, not leave the only
+    surface to the agent's own after-the-fact note."""
+    out = _run("""
+      (async () => {
+        _uploadDeliveryWarning = "This file is larger than 640 KB. If you're "
+          + "adding it to a conversation that's already running, it can't "
+          + "reach the sandbox there — start a new conversation to use it.";
+        paste([png]);
+        const taken = ChatAttachments.take();
+        await ChatAttachments.settle(taken);
+        ChatAttachments.restore(taken);
+        const note = strip.kids.find((k) => k.className === "cloud-chat-attachment-delivery-warning");
+        console.log(JSON.stringify({
+          chips: strip.kids.length,
+          noteText: note ? note.textContent : null,
+        }));
+      })();
+    """)
+    assert out["chips"] == 2, "the chip and its warning note are both in the strip"
+    assert out["noteText"] == (
+        "This file is larger than 640 KB. If you're adding it to a conversation "
+        "that's already running, it can't reach the sandbox there — start a "
+        "new conversation to use it."
+    )
+
+
+def test_a_send_that_beats_the_upload_still_shows_the_delivery_warning():
+    """Devin Review on #2697: submit takes the chips synchronously, so a
+    warning that lands after take() had no strip to render into and the turn
+    went out silently. settle() now says it, once, before the send."""
+    out = _run("""
+      (async () => {
+        _uploadDeliveryWarning = "This file is larger than 640 KB. Start a new conversation to use it.";
+        paste([png]);
+        const taken = ChatAttachments.take();       // the send beat the upload
+        const { ready } = await ChatAttachments.settle(taken);
+        console.log(JSON.stringify({ ready: ready.length, toasts }));
+      })();
+    """)
+    assert out["ready"] == 1
+    assert [t for t in out["toasts"] if t[1] == "warn"] == [
+        ["This file is larger than 640 KB. Start a new conversation to use it.", "warn"]
+    ], out["toasts"]
+
+
+def test_a_warning_already_shown_under_the_chip_is_not_toasted_again():
+    """The common order — the upload finished, the note rendered under the
+    chip, the reader saw it, then pressed send — must not repeat it."""
+    out = _run("""
+      (async () => {
+        _uploadDeliveryWarning = "This file is larger than 640 KB. Start a new conversation to use it.";
+        paste([png]);
+        let tries = 0;
+        while (!strip.kids.some((k) => k.className === "cloud-chat-attachment-delivery-warning") && tries++ < 50) {
+          await new Promise((r) => setTimeout(r, 1));
+        }
+        const shown = strip.kids.some((k) => k.className === "cloud-chat-attachment-delivery-warning");
+        const taken = ChatAttachments.take();
+        await ChatAttachments.settle(taken);
+        console.log(JSON.stringify({ shown, toasts }));
+      })();
+    """)
+    assert out["shown"] is True, "precondition: the note rendered under the chip before the send"
+    assert [t for t in out["toasts"] if t[1] == "warn"] == [], out["toasts"]
+
+
+def test_no_delivery_warning_note_for_an_ordinary_upload():
+    """The common case — a small file, or the docker provider — renders no
+    note; `delivery_warning` is additive and absent by default."""
+    out = _run("""
+      (async () => {
+        paste([png]);
+        const taken = ChatAttachments.take();
+        await ChatAttachments.settle(taken);
+        ChatAttachments.restore(taken);
+        console.log(JSON.stringify({
+          chips: strip.kids.length,
+          hasNote: strip.kids.some((k) => k.className === "cloud-chat-attachment-delivery-warning"),
+        }));
+      })();
+    """)
+    assert out["chips"] == 1
+    assert out["hasNote"] is False
+
+
 def test_clipboard_carrying_text_too_keeps_the_text():
     """Copying an image WITH its caption must not eat the caption — the files
     attach and the default paste still runs."""
@@ -416,6 +510,130 @@ def test_restore_puts_the_attachments_back_when_the_send_never_started():
     assert out["empty"] == 0
     assert out["back"] == 1
     assert out["chips"] == 1
+
+
+# ---------------------------------------------------------------------------
+# addUploaded — the "+" menu dialogs register a chip for a file they already
+# uploaded themselves (TEAG-211)
+# ---------------------------------------------------------------------------
+
+
+def test_add_uploaded_pins_a_chip_and_feeds_the_next_send():
+    """The Data/Image/Document dialogs build their own FormData (extra fields
+    the paste path never sends) and POST it themselves — `addUploaded` is the
+    strip-side half of `add()` without a re-upload: it pins a ready chip for a
+    file that already made it to the server, so the dialog's success is not
+    just a toast that vanishes."""
+    out = _run("""
+      (async () => {
+        const ok = ChatAttachments.addUploaded({
+          uploadName: "deck-20260924-0.pptx",
+          path: "uploads/deck-20260924-0.pptx",
+          kind: "document",
+        });
+        const taken = ChatAttachments.take();
+        const { ready, failed } = await ChatAttachments.settle(taken);
+        console.log(JSON.stringify({
+          ok,
+          chipsBeforeTake: 1,
+          ready: ready.map((r) => r.path),
+          failed: failed.length,
+          text: ChatAttachments.composeText("summarize this", ready),
+        }));
+      })();
+    """)
+    assert out["ok"] is True
+    assert out["ready"] == ["uploads/deck-20260924-0.pptx"]
+    assert out["failed"] == 0
+    assert "uploads/deck-20260924-0.pptx" in out["text"]
+
+
+def test_add_uploaded_renders_a_chip_immediately_no_upload_in_flight():
+    out = _run("""
+      ChatAttachments.addUploaded({ uploadName: "q1.csv", path: "uploads/q1.csv", kind: "data" });
+      console.log(JSON.stringify({ chips: strip.kids.length, stripHidden: strip.hidden, calls }));
+    """)
+    assert out["chips"] == 1
+    assert out["stripHidden"] is False
+    assert out["calls"] == [], "addUploaded must not re-upload — the file is already on the server"
+
+
+def test_add_uploaded_respects_the_attachment_cap():
+    out = _run("""
+      let last = true;
+      for (let i = 0; i < 9; i++) {
+        last = ChatAttachments.addUploaded({ uploadName: `f${i}.csv`, path: `uploads/f${i}.csv`, kind: "data" });
+      }
+      console.log(JSON.stringify({ last, count: ChatAttachments.count(), toasts }));
+    """)
+    assert out["last"] is False
+    assert out["count"] == 8
+    assert out["toasts"], "the reader should learn why the 9th chip never appeared"
+
+
+def test_add_uploaded_delivery_warning_renders_but_does_not_double_toast():
+    """The dialog already showed the delivery_warning as its own toast before
+    calling addUploaded — settle()'s "late warning" toast must not repeat it."""
+    out = _run("""
+      (async () => {
+        ChatAttachments.addUploaded({
+          uploadName: "big.pdf", path: "uploads/big.pdf", kind: "document",
+          deliveryWarning: "Too large to reach the running sandbox mid-conversation.",
+        });
+        const chipsRightAfter = strip.kids.length;
+        const taken = ChatAttachments.take();
+        await ChatAttachments.settle(taken);
+        console.log(JSON.stringify({ chipsRightAfter, toasts }));
+      })();
+    """)
+    assert out["chipsRightAfter"] == 2, "the chip plus its delivery-warning note under it"
+    assert out["toasts"] == [], "no duplicate toast — the dialog already showed this one"
+
+
+def test_refuse_if_co_drive_mirrors_the_paste_refusal():
+    """The "+" menu dialogs call this before uploading — a co-drive sandbox
+    never mounts the personal workspace `/api/chat/uploads` writes to, so an
+    upload that proceeded anyway would leave the outgoing message pointing
+    the agent at a path it cannot open. The paste/drop path already refused
+    this; the dialogs had no copy of the guard."""
+    out = _run("""
+      ChatAttachments.setCoDrive(true);
+      const duringRefused = ChatAttachments.refuseIfCoDrive();
+      const saidDuring = toasts.map((t) => t[0]).join(" ");
+      ChatAttachments.setCoDrive(false);
+      const afterRefused = ChatAttachments.refuseIfCoDrive();
+      console.log(JSON.stringify({ duringRefused, saidDuring, afterRefused }));
+    """)
+    assert out["duringRefused"] is True
+    assert "co-drive" in out["saidDuring"]
+    assert out["afterRefused"] is False
+
+
+def test_refuse_if_full_checks_capacity_before_a_dialog_uploads():
+    """The "+" menu dialogs call this BEFORE posting a file, not just relying
+    on `addUploaded`'s own cap check — by the time that runs the file is
+    already saved server-side and the dialog has already closed on a success
+    toast, so a refusal at that point reads as "it worked" while the chip
+    silently never lands."""
+    out = _run("""
+      for (let i = 0; i < 8; i++) {
+        ChatAttachments.addUploaded({ uploadName: `f${i}.csv`, path: `uploads/f${i}.csv`, kind: "data" });
+      }
+      const full = ChatAttachments.refuseIfFull();
+      const said = toasts.map((t) => t[0]).join(" ");
+      console.log(JSON.stringify({ full, said, count: ChatAttachments.count() }));
+    """)
+    assert out["full"] is True
+    assert out["count"] == 8, "refuseIfFull must not itself add or remove a chip"
+    assert "8 attachments" in out["said"]
+
+
+def test_refuse_if_full_is_false_with_room_to_spare():
+    out = _run("""
+      console.log(JSON.stringify({ full: ChatAttachments.refuseIfFull(), toasts }));
+    """)
+    assert out["full"] is False
+    assert out["toasts"] == []
 
 
 def test_oversized_paste_never_reaches_the_wire():
@@ -536,16 +754,28 @@ def test_chat_upload_dialogs_bind_the_sanitized_name():
     without an ASCII rule and re-sends the same original name for its preview
     and create steps (app/api/store.py), so renaming there would break a
     pairing for no gain.
+
+    The bound name is a variable (``uploadName``), not the inline
+    ``ChatAttachments.uploadName(...)`` call, because TEAG-211 also needs it
+    to register the composer chip (``ChatAttachments.addUploaded``) — so the
+    guard traces the third argument back to its own assignment instead of
+    requiring it inline.
     """
     import re
 
     js = _read(CHAT_JS)
-    appends = re.findall(r'\.append\("file", (_\w+)((?:, [^)]+)?)\)', js)
-    bound = {var: extra for var, extra in appends}
+    appends = re.findall(r'\.append\("file", (_\w+), (\w+)\)', js)
+    bound = dict(appends)
     assert "_dataFile" in bound and "_mediaFile" in bound, f"upload call sites moved: {bound}"
+    # Variable names can repeat across the two dialogs' own scopes (both are
+    # called ``uploadName``), so this checks the ASSIGNMENT exists for each
+    # file variable rather than building one global name -> file map.
     for var in ("_dataFile", "_mediaFile"):
-        assert "ChatAttachments.uploadName" in bound[var], (
-            f'fd.append("file", {var}) sends the OS filename — a space in it is a 400 (#2184)'
+        third_arg = bound[var]
+        assignment = f"const {third_arg} = ChatAttachments.uploadName({var})"
+        assert assignment in js, (
+            f'fd.append("file", {var}, {third_arg}) must bind a name sanitized by '
+            f"ChatAttachments.uploadName({var}) — a space in the OS name is a 400 (#2184)"
         )
 
 

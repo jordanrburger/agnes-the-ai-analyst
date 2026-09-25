@@ -66,7 +66,7 @@ Retention, per trail:
 | `llm_usage` | `retention.llm_usage_days` | 0 = forever | daily `retention-prune` |
 | `llm_calls` | `retention.llm_calls_days` | 0 = forever | daily `retention-prune` |
 | `agent_scope_snapshots` | `retention.agent_scope_snapshots_days` | 0 = forever | daily `retention-prune` |
-| `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/usage/prune` (`agnes admin usage prune`) |
+| `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`) |
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
 | CLI session JSONLs | — | no policy | — (filesystem, out of scope for DB retention) |
 | Exported chat-session JSONLs | `sessions.include_chat` (default: on) | no policy, same as CLI session JSONLs above | — (filesystem, out of scope for DB retention; viewer: `/admin/sessions`) |
@@ -142,9 +142,9 @@ remains what separates one user's rows from another's.
 ## Chat cost — measured, not modelled
 
 ```bash
-agnes admin usage chat-cost                      # last 7 days
-agnes admin usage chat-cost --window 30d --json
-agnes admin usage chat-cost --user someone@example.com
+agnes admin telemetry chat-cost                      # last 7 days
+agnes admin telemetry chat-cost --window 30d --json
+agnes admin telemetry chat-cost --user someone@example.com
 ```
 
 Mirrors `GET /api/admin/telemetry/chat-cost` (admin-only). One row per
@@ -212,6 +212,232 @@ This endpoint stays the per-session chat view. For the cross-workload one —
 chat AND every server-side generation, priced the same way — see `llm-cost`
 in *LLM call ledger* below.
 
+### The sessions browser's own cost column
+
+`/admin/sessions` (`agnes admin sessions list` / `kpis`) shows **Tokens** and
+**Cost** per session and a **Cost** KPI for the filtered window. Same price
+table, different source: these are priced from `usage_session_summary`'s four
+token counters — what the UsageProcessor summed out of the session **JSONL**
+— whereas `chat-cost` above reads `chat_messages`, what the broker recorded
+live. For an exported chat conversation both describe the same turns, so
+treat a gap between them as a gap in one of the two *recordings*, not as two
+prices for one thing; `chat-cost`'s `cache_accounting` marker is usually
+what explains it.
+
+Each session is priced on its own `primary_model`, and the window's cost is
+the sum of per-model groups (`sessions_token_totals_by_model`) — never the
+window's pooled tokens charged at one rate, which would misprice any window
+that mixes models. A session whose counters are all absent shows a dash, not
+`$0.00`: the processor may simply not have summed that file yet, and that is
+not a measurement of zero spend.
+
+Honesty markers, all load-bearing, mirroring `chat-cost`'s. The first two
+are about the same field, `cost_basis`, from different angles: what a
+session's rate card IS, and which one was available.
+
+- **What `primary_model` means.** A summary row pools the whole
+  transcript's tokens into four counters and keeps one model — the one that
+  wrote the most assistant messages — so a session that switched models
+  mid-run is charged entirely at that model's rates. Exact for a
+  single-model session, an approximation for a mixed one, and the summary
+  carries nothing that would distinguish them. Pricing each `(session,
+  model)` pair exactly needs the per-turn `usage_turns` rows, which exist
+  only on Postgres.
+- **`session_coverage`** is `complete`, `partial` or `none`, with
+  `measured_sessions` / `unmeasured_sessions` beside it. `none` withholds
+  `cost_usd_total` entirely (a window of freshly uploaded, not-yet-summed
+  sessions is unknown spend, not zero); `partial` marks the total as a
+  floor, which the page renders as "at least $X" and the CLI as "≥ $X". It
+  is named for what it counts: every session was measured, never that each
+  one's four counters are complete — that is the next marker's question.
+- **`cost_basis`** says which rate card produced the figure. On a ROW it is
+  `primary_model` when the price table recognized that session's model and
+  `default_rate` when it did not — a missing or unrecognized model is charged
+  at `DEFAULT_PRICE`, which is a spend-CAP guardrail (guess in the direction
+  that stops sooner), not a measured rate. On the KPI it summarises the
+  window's groups with the same vocabulary plus one more value: `mixed`, when
+  some of the window priced at the fallback and some did not. Rows also carry
+  **`priced_as`**, the price-table key the figure came from, `null` exactly in
+  the fallback case; the KPI carries **`default_priced_sessions`**, counted
+  over measured sessions only, which sizes the `mixed` case. The page marks
+  such a row `~$0.42` and the CLI prefixes it the same way, so a guardrail
+  guess is never read as spend.
+- **`cache_accounting`** is `unknown`, and it is why every figure here is a
+  floor. `usage_session_summary`'s counters are `NOT NULL DEFAULT 0`, and
+  the processor writes 0 for a transcript with no `cache_*` keys — any
+  session older than prompt caching, and any chat exported from the DuckDB
+  app-state backend, which has no cache columns to export. The export
+  deliberately omits those keys rather than zeroing them so "unknown" stays
+  distinct from "measured zero"; this table collapses the two, and no
+  threshold on the read side would recover it. `chat-cost` above is the
+  surface that answers cache accounting per turn, for chat sessions.
+
+The same response carries the window's **shape**, not only its totals:
+`trend` (one point per bucket — hourly up to two days, daily up to four
+months, weekly beyond — each priced per model exactly like the total, so the
+series sums to the headline), `duration_seconds` (p50/p95 of active time,
+`None` rather than `0` on an empty window) and `failing_tools` (which tools
+failed, scoped by `session_file` to the sessions the listing is showing, so
+the panel and the table describe the same population — counted from
+`usage_events`, which retention prunes on its own schedule, so a window
+reaching past that horizon ranks only the events still stored while the
+sessions themselves stay in the listing). They ride on the KPI
+response rather than separate endpoints: the page draws them in one render,
+and a second round trip is a second chance for the halves to disagree about
+the window.
+
+Cost is **derived per response, not stored**, so a correction to the price
+table reprices history on the next render with no backfill. The consequence
+is that it cannot be sorted on — sorting runs in SQL, and putting the price
+table there would be a second definition of what a token costs. Sort by
+`total_tokens` instead; within one model the two orders are the same.
+
+### Finding a session by what it was about
+
+`GET /api/admin/sessions/search?q=…` (`agnes admin sessions search <term>`,
+and the page's own search box) answers the question the filters cannot: not
+*who ran it* or *how it went*, but *what it was about*. It matches three
+things, cheapest first — the session id and filename, the analysis
+pipeline's own `task_label`/`task_summary` (already stored, PII-free), and
+then the transcript itself. Every row reports which of the three it matched
+and the line it matched on, because a hit in a filename and a hit in what
+someone actually asked are not the same evidence.
+
+The transcripts are read **on demand and never indexed**. An index would
+copy conversation text into app-state — a privacy decision this feature
+should not make on its own — and would be a second copy to keep current;
+nothing is read unless somebody searches, and only within the filters
+already on screen. Reads are admin-gated, contained to the session root and
+audited as `admin.sessions_search`, kept distinct from `admin.sessions_browse`
+precisely because this one returns snippets of conversation text.
+
+The read budget is finite (a file count, a byte budget and a deadline; see
+`src/session_search.py`), so the answer carries what it did **not** read:
+
+| field | meaning |
+|---|---|
+| `candidates` | sessions the filters selected |
+| `considered` | sessions this request looked at (the candidate cap) |
+| `scanned` | transcripts actually read |
+| `unsearched` | candidates whose text was never examined |
+| `unreadable` | transcripts that would not open |
+| `complete` | true only when nothing was left unsearched or unread |
+| `stopped` | every cap that bit, as a list: `candidate_cap`, `file_cap`, `byte_cap`, `deadline` (empty when none did) |
+
+`complete` is the load-bearing one. A bounded search that printed only its
+hits would make "97 of 100 sessions were never opened" look exactly like
+"not there", and an unreadable file look like a file with no match — so an
+unreadable transcript alone is enough to make the answer incomplete, even
+when no cap was hit. The KPI tiles beside the results deliberately keep
+describing the whole window: their counters are SQL aggregates that cannot
+see inside a transcript, and narrowing them by a text match would put two
+different populations on one screen.
+
+### What a human decided about a session
+
+Counters say what a session did; `session_facets` says what a model
+concluded about it. `session_annotations` (Postgres-only, migration `0138`)
+is the only place a PERSON's reading lands: tags, a note, a review state and
+a plain good/bad `rating`, one row per session, each write stamped with who
+and when and audited as `admin.session_annotated`. `PUT
+/api/admin/sessions/{username}/{session_file}/annotation` (`agnes admin
+sessions annotate`, and the Review cell on the page) writes only the fields
+it is given — `null` clears one, absent leaves it alone — so rating a
+session cannot drop somebody else's tags.
+
+Tags are canonicalized before they are bounded — trimmed, whitespace
+collapsed, lowercased, then capped at 40 characters — and the `tag` **filter**
+on `/list`, `/search` and `/kpis` applies the identical rule to what the
+caller sends, through the same helper. Bounding the raw query string instead
+would make a stored 40-character tag unfilterable the moment somebody pasted
+it with a space around it: the read refusing what the write accepted. A tag
+that normalizes to nothing, or that overruns the cap once normalized,
+answers `422` rather than an empty list that looks like an answer.
+
+Two reviewers at once: the write is partial, so editing *different* fields
+never collides. For the same field, a caller that read the row first may
+assert which version it edited — `expected_updated_at`, or `expect_absent`
+when there was no annotation yet — and a write onto a newer one answers
+`409 annotation_changed` with the stored values. `DELETE` takes the same
+assertion as a query parameter. **Sending the field is the assertion** —
+for either of them. An unparseable version (including `""` and `null`), or
+an `expect_absent` that is not a JSON boolean, is a malformed assertion and
+answers `422` rather than quietly becoming "no assertion", which would turn
+a client that serialized it wrong into an unconditional overwrite reported
+as success. Sending `expect_absent` *and* a version is refused for
+the same reason: they claim different things, and honouring one discards the
+other. Both conditions ride INSIDE the statement
+(a predicated `UPDATE`/`DELETE`, or `INSERT … ON CONFLICT DO NOTHING`):
+checking the version with a read and then writing would leave a window in
+which two callers both see the same version, both decide they are safe,
+and the second overwrites the first. On a conflict the editor rebases rather
+than retrying blind: the other reviewer's values fill the fields this one
+did not touch, this one's edits stay where they were made, and the retry
+sends only those — so saving again lands on top of their work instead of
+reverting it. Asserting nothing keeps last-write-wins, the right default
+for a one-shot CLI write.
+
+`rating` is deliberately not called a verdict. A session already has one,
+from the facet pipeline, and "the model said it succeeded, the reviewer said
+it was bad" is a finding worth being able to state rather than a
+contradiction to paper over.
+
+**The review queue** (`?review=needs_review`) is not just a stored flag. It
+holds a session when either the extraction flagged the conversation — low
+confidence, self-contradiction, no category, no label, the same four checks
+`/admin/session-analysis` audits — or a human asked for a look; what takes
+it out is a human saying `reviewed`. The flag predicate is COMPILED from its
+single definition in `src/repositories/session_facets_pg.py`
+(`any_flag_sql()`), never restated in the listing's SQL, so the queue and the
+audit page cannot disagree about which conversations are flagged. The
+companion states are `reviewed` and `unreviewed`, and `unreviewed` means
+nobody has said either way — a session somebody tagged without reviewing is
+still unreviewed.
+
+### Saved views
+
+A named filter set on `/admin/sessions`, per user:
+`GET/POST /api/admin/sessions/views` and `DELETE /api/admin/sessions/views/{view_id}`.
+A view stores every filter the page can apply — window, anchor, user, model,
+surface, outcome, review state, tag, rating, errors-only, search term, sort —
+and nothing else. The page offset is deliberately excluded: a view that opens
+on page 3 of a list nobody has seen page 1 of is a bug report waiting to
+happen. Capped at 100 per user, and saving a name that already exists
+replaces that view (two identical names in a dropdown are worse than an
+overwrite; a replacement is exempt from the cap, or a user at the limit could
+no longer edit what they have).
+
+**Applying a view lands on exactly what was saved.** A key the view does not
+carry goes back to its default, never to whatever the operator had open — so
+a view holding only `outcome` applies the default window, anchor and sort,
+and shows the same rows to everybody.
+
+The picker only claims a view while the filters still are that view: editing
+any filter by hand, sorting, or resetting drops it back to `None`.
+
+A view stores only values the page could apply: the search term is held to
+the same length `/search` accepts, the sort to a column the listing can
+actually sort by, and the window to the range `/list` takes. Storing
+something outside those would save cleanly and fail on apply. Where a saved
+value is legal but outside a control's own option list — a custom window, or
+a user with no sessions in the window — the control gains that option rather
+than quietly reading "Any" next to filtered rows.
+
+Postgres-only (`session_saved_views`, migration `0144`, A3 ratchet); a
+DuckDB-backed instance answers the typed `501` and the page hides the
+control, the same way it hides the annotation filters.
+
+The audit page's own saved views (`/api/admin/observability/views`,
+`user_observability_views`) are a separate, older store and are untouched.
+Sharing that one looked cheaper — until you notice it has a single
+`UNIQUE (user_id, name)` namespace, so encoding the page in the stored name
+makes an audit view somebody had already called `sessions:Failed` and a
+sessions view called `Failed` the same row, and the second save replaces the
+first. No escaping fixes that after the fact, because the ambiguity is in
+rows that already exist. A scope is a column, and a column there would need
+a `src/db.py` ladder step the A3 ratchet forbids — so saved views for this
+page are a new table, which is what the ratchet asks for anyway.
+
 ## LLM call ledger — every call, priced once
 
 `llm_calls` (Postgres-only, migration `0117_llm_observability`, A3 ratchet —
@@ -233,7 +459,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`),
+`session_analysis`, `artifacts`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -247,24 +473,24 @@ re-derived rather than taken on trust. An unknown model prices at the same
 ### Reading it
 
 ```bash
-agnes admin usage llm-cost                          # last 7 days, by workload
-agnes admin usage llm-cost --by model --window 30d --json
-agnes admin usage llm-calls --turn-id <turn-id>      # every call one turn made
-agnes admin usage feedback --verdict down            # the thumbs-down queue
+agnes admin telemetry llm-cost                          # last 7 days, by workload
+agnes admin telemetry llm-cost --by model --window 30d --json
+agnes admin telemetry llm-calls --turn-id <turn-id>      # every call one turn made
+agnes admin telemetry feedback --verdict down            # the thumbs-down queue
 ```
 
 - `GET /api/admin/telemetry/llm-cost?window=1d|7d|30d|all&by=workload|agent|user|model|purpose`
-  (`agnes admin usage llm-cost`) — grouped totals: calls, the four token
+  (`agnes admin telemetry llm-cost`) — grouped totals: calls, the four token
   kinds, `cost_usd`, `cached_input_share`, and `priced_models` (which
   model(s) the group's rows were actually priced at, so a figure is never
   taken on trust).
 - `GET /api/admin/telemetry/llm-calls?session_id=|turn_id=|job_id=|user_id=&limit=&before=&before_id=`
-  (`agnes admin usage llm-calls`) — the detail rows for one turn, session,
+  (`agnes admin telemetry llm-calls`) — the detail rows for one turn, session,
   job or user, newest first, cursor by `created_at`. At least one of the
   four ids is required — this is a drill-down into one unit of work, never
   an unbounded dump of every call the instance ever made.
 - `GET /api/admin/telemetry/feedback?window=&verdict=up|down` (`agnes admin
-  usage feedback`) — the chat-turn thumbs queue, see *Feedback* below.
+  telemetry feedback`) — the chat-turn thumbs queue, see *Feedback* below.
 - `/admin/telemetry` has an "LLM cost" section reading `llm-cost` by
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything
@@ -293,8 +519,10 @@ user_id)` — a second submit updates it rather than piling up a second
 opinion. Audited as `chat.feedback` (session, turn, verdict — never the
 comment). The web chat renders thumbs on every completed assistant bubble
 (the frame carries `turn_id`) and a short optional comment on thumbs-down;
-read the queue with `agnes admin usage feedback` (never prints the comment
-text in its table — use `--json` for that).
+read the queue with `agnes admin telemetry feedback` (never prints the comment
+text in its table — use `--json` for that). The queue also lists external
+outcomes reported for agent runs (`POST /api/v1/agents/{slug}/runs/{run_id}/outcome`),
+labelled by `source='external_outcome'` and `user_id='external:<run_id>:<kind>'`.
 
 ### Suggested actions
 
@@ -305,7 +533,7 @@ when a reader sends a suggestion chip (props: `session_id`, `turn_id`, `text`,
 memory (props: `session_id`, `turn_id`, `text`, `source: memory`, `item_id`).
 The reader's own words are never recorded — only whether the chip text was
 edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
-(`agnes admin usage next-actions`); the daily `next-action-mining` job turns
+(`agnes admin telemetry next-actions`); the daily `next-action-mining` job turns
 the accepts into pending knowledge items. Both are Postgres-only (the signal
 keys on `turn_id`) and pruned by `retention.usage_events_days` like every
 usage event.
@@ -919,7 +1147,7 @@ One record per session:
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
 | `first_user_message`, `last_message_role`, `final_assistant_message_complete` | derived |
 | `last_run_status`, `has_error`, `error_types` | the session's `llm_calls` statuses and error frames, plus the transcript's own last word (`interrupted` when the turn was lost, `cancelled` when a person stopped it — the second is not an error) — a call is `ok`, `error` (the upstream refused or was unreachable) or `incomplete` (a stream that returned HTTP 200 but never reached its stop reason, i.e. a half-delivered answer), and `has_error` counts everything that is not `ok` |
-| `feedback_json` | `[{turn_id, user_id, verdict, comment, created_at}]` |
+| `feedback_json` | `[{turn_id, user_id, verdict, comment, created_at, updated_at, source}]` — `source` is `user` (a person's thumb) or `external_outcome` (an agent run's reported outcome, `user_id="external:<run_id>:<kind>"`) |
 | `memory_writes_json` | `[{memory_id, turn_id, status, content_length}]` — the memory's own content is never included, only its length |
 | `content_mode` | `full` or `pseudonymized` — what this record's text went through |
 | `exported_at` | |
