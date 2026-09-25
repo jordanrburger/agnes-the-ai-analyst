@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -10,7 +13,9 @@ from scripts.ci.branch_sweep import (
     CLOSED_GRACE_DAYS,
     Branch,
     PullRequest,
+    _parse_branch,
     classify,
+    delete_branch,
 )
 
 NOW = datetime(2026, 9, 25, 12, 0, tzinfo=UTC)
@@ -73,3 +78,58 @@ def test_branch_without_pr_is_kept_however_old():
     decision = _decide(_branch(committed_days=400))
     assert not decision.delete
     assert "no PR" in decision.reason
+
+
+def _pr_node(number: int, state: str, closed: str | None = "2026-09-01T00:00:00Z") -> dict:
+    return {"number": number, "state": state, "closedAt": closed, "headRefOid": HEAD}
+
+
+def test_open_pr_older_than_the_newest_closed_one_still_keeps_the_branch():
+    # The open PR comes from its own list, so newer closed PRs cannot push it
+    # off a truncated one.
+    node = {
+        "name": "zs/topic",
+        "target": {"oid": HEAD, "committedDate": "2026-08-01T00:00:00Z"},
+        "open": {"nodes": [_pr_node(100, "OPEN", None)]},
+        "latest": {"nodes": [_pr_node(110, "CLOSED")]},
+    }
+    branch = _parse_branch(node)
+    assert branch is not None
+    assert not _decide(branch).delete
+
+
+pytestmark_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def clone(tmp_path, monkeypatch):
+    remote = tmp_path / "remote.git"
+    work = tmp_path / "work"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(tmp_path, "init", "-q", str(work))
+    _git(work, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "a")
+    _git(work, "remote", "add", "origin", str(remote))
+    _git(work, "push", "-q", "origin", "HEAD:refs/heads/topic")
+    monkeypatch.chdir(work)
+    return work, remote
+
+
+@pytestmark_git
+def test_delete_branch_deletes_when_sha_matches(clone):
+    work, remote = clone
+    assert delete_branch("topic", _git(work, "rev-parse", "HEAD")) == "deleted"
+    assert _git(remote, "branch", "--list", "topic") == ""
+
+
+@pytestmark_git
+def test_delete_branch_keeps_a_branch_that_moved(clone):
+    work, remote = clone
+    old = _git(work, "rev-parse", "HEAD")
+    _git(work, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "b")
+    _git(work, "push", "-q", "origin", "HEAD:refs/heads/topic")
+    assert delete_branch("topic", old) == "changed"
+    assert _git(remote, "rev-parse", "topic") == _git(work, "rev-parse", "HEAD")
