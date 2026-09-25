@@ -322,7 +322,8 @@ lifted — has no baseline yet, so its first recording *is* its baseline. It
 is measured the way every other page's was and is bound by the three rules
 above from the next run on. `/admin/users` is the worked example: its skip
 named a product defect, and fixing that defect brought the page back into
-both gates with 19 findings, one fixed at source and 18 recorded. What the
+both gates; its one real finding (a nameless per-row toggle) was fixed at
+source and the paper theme's token findings became its baseline. What the
 case does not license is widening the baseline of a page already in it — a
 new finding there fails the gate and the fix is the template, as above.
 Record the baseline in the commit that adds or unskips the page, with real
