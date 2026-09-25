@@ -1284,10 +1284,13 @@
   // risk. That is smaller than the alternative, a Post button that takes
   // several seconds and loses the text if the tab closes.
   //
-  // Each entry is `{file, state, error, commentId, issueId, comment, card,
-  // controller, cancelled}`. `state` is "queued", "uploading" or "error";
-  // `card` is the comment card the file paints itself into, and `controller`
-  // is what lets the × stop a request already in the air.
+  // Each entry is `{file, reportId, state, error, posting, commentId,
+  // issueId, comment, card, controller, cancelled}`. `state` is "queued",
+  // "uploading" or "error"; `reportId` is the report it was picked on, which
+  // is the only one whose drawer shows its chip; `posting` is set while the
+  // comment that will carry it is in flight; `card` is the comment card the
+  // file paints itself into, and `controller` is what lets the × stop a
+  // request already in the air.
   var pendingUploads = [];
 
   //: Which report the picked files belong to.
@@ -1300,15 +1303,25 @@
   //: flight off the screen while the requests carried on.
   var uploadsReportId = null;
 
+  // This report's files that no comment has taken yet: what the next Post
+  // announces and sends, and what the per-comment cap is measured against.
   function draftUploads() {
     return pendingUploads.filter(function (entry) {
-      return !entry.commentId;
+      return !entry.commentId && !entry.posting && entry.reportId === uploadsReportId;
     });
   }
 
+  // The drawer moved to another report: drop the files that were picked and
+  // never posted. A file whose comment is in flight, or already exists, still
+  // has somewhere to go. It stays, off screen, and its chip, Retry included,
+  // comes back when its own report is opened again; dropping it left a
+  // failed upload with no way to retry it.
   function clearPendingUploads() {
-    pendingUploads.forEach(releasePreview);
-    pendingUploads = [];
+    pendingUploads = pendingUploads.filter(function (entry) {
+      var owned = entry.posting || entry.commentId;
+      if (!owned) releasePreview(entry);
+      return owned;
+    });
     var input = document.getElementById("iss-attach-input");
     // The input keeps its own FileList, and a picker that still holds
     // yesterday's file re-adds it the moment the same file is chosen again
@@ -1341,7 +1354,7 @@
         refused.push('"' + file.name + '" is too large — email it to support instead');
         continue;
       }
-      pendingUploads.push({ file: file, state: "queued", error: "", commentId: null });
+      pendingUploads.push({ file: file, reportId: uploadsReportId, state: "queued", error: "", commentId: null });
     }
     renderChips();
     if (refused.length) toast("warn", refused[0]);
@@ -1406,7 +1419,7 @@
     if (!box) return;
     box.textContent = "";
     pendingUploads.forEach(function (entry) {
-      box.appendChild(chipNode(entry));
+      if (entry.reportId === uploadsReportId) box.appendChild(chipNode(entry));
     });
   }
 
@@ -1585,6 +1598,17 @@
     }
     var btn = document.getElementById("iss-comment-submit");
     btn.disabled = true;
+    // Held while the request is out, so a report switch meanwhile keeps them
+    // (see `clearPendingUploads`). Released on any answer: a 201 hands them to
+    // the comment, a refusal makes them drafts of their report again.
+    function settle() {
+      drafts.forEach(function (entry) {
+        entry.posting = false;
+      });
+    }
+    drafts.forEach(function (entry) {
+      entry.posting = true;
+    });
     // `attachment_count` is what stops the sender mirroring this comment
     // before its files exist. The server holds the send for it (bounded), so
     // a number that over-promises costs support a short delay and a number
@@ -1599,6 +1623,7 @@
         // guard without restoring it left the next opening with a dead
         // Comment button until a reload (#2402).
         btn.disabled = false;
+        settle();
         var current = generation === detailGeneration;
         if (res.status !== 201) {
           if (current) toast("warn", detailMessage(res.body, "Couldn't post the comment."));
@@ -1608,9 +1633,9 @@
         // comment is stored and has announced its files, and a reply that is
         // only a file is nothing without them: returning here when the
         // reporter had moved on to another report left an empty comment on
-        // the server and its file never sent (Devin review, #2934). The
-        // entries are held by `drafts`, whatever the new drawer did to the
-        // list, and each one carries its own report and comment ids.
+        // the server and its file never sent. The entries are held by
+        // `drafts`, whatever the new drawer did to the list, and each one
+        // carries its own report and comment ids.
         var card = null;
         if (current) {
           setCommentValue("");
@@ -1634,6 +1659,7 @@
       })
       .catch(function () {
         btn.disabled = false;
+        settle();
         if (generation !== detailGeneration) return;
         toast("warn", "Couldn't post the comment.");
       });

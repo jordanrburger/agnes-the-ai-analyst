@@ -374,6 +374,7 @@ def _run_uploads(script_body: str, responses: list[dict]) -> dict:
     script = (
         DOM_SHIM
         + "var pendingUploads = [];\n"
+        + "var uploadsReportId = 'iss_1';\n"
         + "var APPENDED = [];\n"
         + "function renderChips() {}\n"
         + "function appendUpload(card, issueId, upload) { APPENDED.push([card, issueId, upload.id]); }\n"
@@ -407,7 +408,7 @@ def _run_uploads(script_body: str, responses: list[dict]) -> dict:
 
 _PICK = """
   function pick(name) {
-    var entry = { file: { name: name, type: "image/png" }, state: "queued", error: "", commentId: null };
+    var entry = { file: { name: name, type: "image/png" }, reportId: "iss_1", state: "queued", error: "", commentId: null };
     pendingUploads.push(entry);
     return entry;
   }
@@ -561,6 +562,7 @@ def _run_chips(script_body: str) -> dict:
         + _URL_STUB
         + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
         + "var pendingUploads = [];\n"
+        + "var uploadsReportId = 'iss_1';\n"
         + "function uploadBatch() {}\n"
         + "function renderChips() {}\n"
         + "".join(
@@ -692,7 +694,8 @@ def _run_submit(text: str, drafts: int) -> dict:
         + "function focusCommentBox() { FOCUSED += 1; }\n"
         + "function postJson(url, payload) { SENT.push({ url: url, payload: payload }); return new Promise(function () {}); }\n"
         + "var pendingUploads = [];\n"
-        + f"for (var i = 0; i < {drafts}; i++) pendingUploads.push({{ file: {{ name: 'f' + i }}, commentId: null }});\n"
+        + "var uploadsReportId = 'iss_1';\n"
+        + f"for (var i = 0; i < {drafts}; i++) pendingUploads.push({{ file: {{ name: 'f' + i }}, reportId: 'iss_1', commentId: null }});\n"
         + _function_source("draftUploads")
         + _function_source("submitComment")
         + "\nsubmitComment();\n"
@@ -728,6 +731,7 @@ def test_an_empty_file_is_refused_when_picked():
     script = (
         DOM_SHIM
         + "var pendingUploads = [];\n"
+        + "var uploadsReportId = 'iss_1';\n"
         + "var TOASTS = [];\n"
         + "function toast(kind, msg) { TOASTS.push(msg); }\n"
         + "function renderChips() {}\n"
@@ -765,24 +769,38 @@ def _run_submit_answered(*, text: str, drafts: int, moved_on: bool, status: int 
         + "var ANSWER;\n"
         + "function postJson() { return new Promise(function (resolve) { ANSWER = resolve; }); }\n"
         + "var pendingUploads = [];\n"
-        + f"for (var i = 0; i < {drafts}; i++) pendingUploads.push({{ file: {{ name: 'f' + i }}, commentId: null }});\n"
+        + "var uploadsReportId = 'iss_1';\n"
+        + f"for (var i = 0; i < {drafts}; i++) pendingUploads.push({{ file: {{ name: 'f' + i }}, reportId: 'iss_1', commentId: null }});\n"
+        + "function renderChips() {}\n"
+        + "function releasePreview() {}\n"
         + _function_source("draftUploads")
+        + _function_source("clearPendingUploads")
         + _function_source("claimUploads")
         + _function_source("submitComment")
         + "\nsubmitComment();\n"
-        + ("detailGeneration += 1; currentDetailId = 'iss_2'; pendingUploads = [];\n" if moved_on else "")
+        + (
+            "detailGeneration += 1; currentDetailId = 'iss_2'; uploadsReportId = 'iss_2'; clearPendingUploads();\n"
+            if moved_on
+            else ""
+        )
         + f"ANSWER({{ status: {status}, body: {{ id: 'isc_9', uploads: [] }} }});\n"
-        + "setTimeout(function () { process.stdout.write(JSON.stringify(Object.assign(CALLS, { disabled: BUTTON.disabled }))); }, 0);\n"
+        + "setTimeout(function () { process.stdout.write(JSON.stringify(Object.assign(CALLS, {"
+        + " disabled: BUTTON.disabled,"
+        + " kept: pendingUploads.map(function (e) { return { name: e.file.name, reportId: e.reportId,"
+        + " commentId: e.commentId || null, posting: !!e.posting }; }) }))); }, 0);\n"
     )
     return json.loads(_node_run(script))
 
 
 def test_a_file_only_reply_still_uploads_when_the_drawer_moved_on():
-    """Devin review, #2934: the 201 arrived after the reporter opened another
-    report, the generation guard returned first, and the stored comment's
-    file was never sent. The view waits on the drawer; the upload does not."""
+    """The 201 arrived after the reporter opened another report, the
+    generation guard returned first, and the stored comment's file was never
+    sent. The view waits on the drawer; the upload does not."""
     out = _run_submit_answered(text="", drafts=1, moved_on=True)
     assert out["batch"] == [{"name": "f0", "issueId": "iss_1", "commentId": "isc_9", "card": None}]
+    # Still on the list, owned by its comment, so a failure keeps a Retry
+    # chip for when report A is opened again.
+    assert out["kept"] == [{"name": "f0", "reportId": "iss_1", "commentId": "isc_9", "posting": False}]
     assert out["cleared"] == 0, "the other report's reply box is not wiped"
     assert out["appended"] == 0, "and its thread is not given this comment"
     assert out["disabled"] is False
@@ -798,3 +816,88 @@ def test_a_refusal_after_the_drawer_moved_on_says_nothing_and_sends_nothing():
     out = _run_submit_answered(text="", drafts=1, moved_on=True, status=422)
     assert out["batch"] is None
     assert out["toasts"] == 0, "a toast about another report's reply would read as this one's"
+    # A draft of report A again, waiting there to be posted once more.
+    assert out["kept"] == [{"name": "f0", "reportId": "iss_1", "commentId": None, "posting": False}]
+
+
+def _run_switch(script_body: str) -> dict:
+    """The shipped list helpers, the drawer showing report ``iss_1``."""
+    script = (
+        DOM_SHIM
+        + _URL_STUB
+        + _declaration_source("\n  var INLINE_MEDIA_TYPES = {", "\n  };\n")
+        + "var pendingUploads = [];\n"
+        + "var uploadsReportId = 'iss_1';\n"
+        + "var BOX = document.createElement('div');\n"
+        + "document.getElementById = function (id) { return id === 'iss-attach-chips' ? BOX : {}; };\n"
+        + "function uploadBatch() {}\n"
+        + "".join(
+            _function_source(name)
+            for name in (
+                "el",
+                "isInlineImage",
+                "previewImage",
+                "releasePreview",
+                "dropPendingUpload",
+                "cancelPendingUpload",
+                "chipNode",
+                "renderChips",
+                "draftUploads",
+                "clearPendingUploads",
+            )
+        )
+        + "\nvar out = (function () {\n"
+        + script_body
+        + "\n})();\nprocess.stdout.write(JSON.stringify(out));\n"
+    )
+    return json.loads(_node_run(script))
+
+
+_THREE = """
+  function add(name, over) {
+    var e = { file: { name: name, type: "image/png" }, reportId: "iss_1", state: "queued", error: "", commentId: null };
+    Object.keys(over || {}).forEach(function (k) { e[k] = over[k]; });
+    pendingUploads.push(e);
+    chipNode(e);
+    return e;
+  }
+  add("draft.png");
+  add("posting.png", { posting: true });
+  add("failed.png", { commentId: "isc_1", issueId: "iss_1", state: "error", error: "boom" });
+  function names() { return pendingUploads.map(function (e) { return e.file.name; }); }
+"""
+
+
+def test_a_report_switch_drops_only_files_nothing_has_taken():
+    out = _run_switch(
+        _THREE
+        + """
+  uploadsReportId = "iss_2";
+  clearPendingUploads();
+  return { kept: names(), revoked: REVOKED };
+"""
+    )
+    assert out["kept"] == ["posting.png", "failed.png"], "a file with somewhere to go survives the switch"
+    assert out["revoked"] == ["blob:local/draft.png"], "only a dropped file lets go of its picture"
+
+
+def test_a_drawer_shows_only_its_own_reports_files():
+    """Back on report A, its failed file is there with its Retry. On report B
+    it is not, and B's next comment neither counts nor sends it."""
+    out = _run_switch(
+        _THREE
+        + """
+  uploadsReportId = "iss_2";
+  clearPendingUploads();
+  var onB = { chips: tree(BOX), drafts: draftUploads().length };
+  uploadsReportId = "iss_1";
+  clearPendingUploads();
+  return { onB: onB, onA: tree(BOX), draftsOnA: draftUploads().length };
+"""
+    )
+    assert out["onB"]["chips"]["children"] == []
+    assert out["onB"]["drafts"] == 0
+    retries = [b for b in elements(out["onA"], "button") if b["attrs"]["class"] == "iss-chip-retry"]
+    assert len(retries) == 1, "the failed file's Retry is back on its own report"
+    assert "failed.png" in text_of(out["onA"])
+    assert out["draftsOnA"] == 0, "a file mid-post or owned by a comment is nobody's draft"
