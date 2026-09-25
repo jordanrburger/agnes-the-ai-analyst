@@ -420,6 +420,8 @@ def _bind_metric(
         compose_sql,
         has_embedded_sql_comment,
         references_foreign_alias,
+        resolve_quoted_table_qualifiers,
+        rewrite_self_table_qualifiers,
         try_join_composition,
     )
 
@@ -436,6 +438,13 @@ def _bind_metric(
     table_name = binder(table_id)
     if not table_name:
         return None
+    if not resolve_quoted_table_qualifiers(fragment, table_id, table_name):
+        # A quoted table-name qualifier (e.g. "FCT_REVENUE".) naming some
+        # OTHER table than this metric's own — this importer has no
+        # relationship data to JOIN it (unlike the unquoted-alias path
+        # above), so skip rather than compose unrunnable SQL.
+        return None
+    fragment = rewrite_self_table_qualifiers(fragment, table_id, table_name)
     return compose_sql(fragment, table_name), table_name, None
 
 

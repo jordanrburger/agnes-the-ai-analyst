@@ -6,5 +6,4 @@
 
 ### Internal
 - Web frontend: widget islands (ADR-FE-7) — a React widget can mount into a page that is still Jinja as a second input of the one Vite build (`spa_island_tags`, registry `app/web/spa.py::ISLAND_ENTRIES`).
-- Server image: the web bundle (`web/`) is now built in a `node:22-alpine` stage and copied into the final image. It was gitignored and dockerignored with no build step, so a page's React island never loaded on a deployed instance.
 - Server image: metric-compatible Office fonts (Carlito, Caladea, DejaVu) so LibreOffice renders keep their layout.

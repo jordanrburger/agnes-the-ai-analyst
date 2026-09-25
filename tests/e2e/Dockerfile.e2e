@@ -12,27 +12,26 @@
 # tests because the sample-data loader and DuckDB init need a stable
 # /data layout and the conftest fixture spins it up via docker-compose
 # for parity with production startup ordering.
+#
+# Python version + installer mirror the production Dockerfile: 3.13-slim
+# and uv. uv is load-bearing, not a speed-up — the kbcstorage→urllib3<2.0
+# cap conflicts with our urllib3>=2.7.0 security pin and is only resolvable
+# through `[tool.uv] override-dependencies` in pyproject.toml; plain pip
+# dies with ResolutionImpossible.
 
-# --- SPA bundle -------------------------------------------------------------
-# Built from source in the image so the runtime never depends on a committed
-# bundle (app/web/static/spa/ is gitignored and dockerignored). It carries the
-# React widget islands the Jinja pages mount (app/web/spa.py::ISLAND_ENTRIES)
-# and, once a route flips, the SPA shell. Pinned to the same pnpm the repo's
-# packageManager field and CI use.
+# The SPA bundle, built exactly as the production image builds it. `COPY . .`
+# below cannot supply it: `app/web/static/spa/` is in `.dockerignore`, so a
+# developer's local build never enters the context and this image would serve
+# the missing-build notice for every React route — silently today, while the
+# pilot route is still server-rendered, and as a whole-page failure the moment
+# one flips.
 FROM node:22-alpine AS web
 WORKDIR /src/web
 RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-RUN mkdir -p /src/app/web/static && pnpm build \
- && test -f /src/app/web/static/spa/.vite/manifest.json
-
-# Python version + installer mirror the production Dockerfile: 3.13-slim
-# and uv. uv is load-bearing, not a speed-up — the kbcstorage→urllib3<2.0
-# cap conflicts with our urllib3>=2.7.0 security pin and is only resolvable
-# through `[tool.uv] override-dependencies` in pyproject.toml; plain pip
-# dies with ResolutionImpossible.
+RUN pnpm build
 
 FROM python:3.13-slim
 
@@ -61,7 +60,6 @@ RUN uv venv /opt/venv \
 # Copy the rest of the source. `.dockerignore` should keep .venv and
 # .git out — the compose file uses repo root as the build context.
 COPY . .
-COPY --from=web /src/app/web/static/spa /app/app/web/static/spa
 
 # Link the package itself (deps are already in the cached layer above).
 RUN VIRTUAL_ENV=/opt/venv uv pip install --no-deps -e .
@@ -72,6 +70,11 @@ RUN VIRTUAL_ENV=/opt/venv uv pip install --no-deps -e .
 # `app` package — the runner's relay, the stdio MCP server and the fake
 # agent's `__mcp_call__` all need one.
 RUN uv build --wheel --out-dir /app/dist
+
+# The SPA bundle, after the wheel build above so it stays out of the wheel the
+# chat sandboxes stage. vite writes to ../app/web/static/spa relative to
+# /src/web (web/vite.config.ts outDir), i.e. /src/app/web/static/spa.
+COPY --from=web /src/app/web/static/spa /app/app/web/static/spa
 
 # /data is the runtime data dir referenced by ChatRepository,
 # WorkdirManager, the analytics warehouse, and the sample-data loader.

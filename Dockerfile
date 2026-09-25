@@ -6,21 +6,6 @@
 # built only when explicitly requested via `--target worker` (see the
 # `extraction-worker` service in docker-compose.yml). Never built by
 # default, so it costs nothing to every existing deployment.
-# --- SPA bundle -------------------------------------------------------------
-# Built from source in the image so the runtime never depends on a committed
-# bundle (app/web/static/spa/ is gitignored and dockerignored). It carries the
-# React widget islands the Jinja pages mount (app/web/spa.py::ISLAND_ENTRIES)
-# and, once a route flips, the SPA shell. Pinned to the same pnpm the repo's
-# packageManager field and CI use.
-FROM node:22-alpine AS web
-WORKDIR /src/web
-RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
-COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
-COPY web/ ./
-RUN mkdir -p /src/app/web/static && pnpm build \
- && test -f /src/app/web/static/spa/.vite/manifest.json
-
 FROM python:3.13-slim AS base
 
 # libreoffice-{core,writer,calc,impress} (headless, --no-install-recommends
@@ -229,12 +214,13 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-
 # ---------------------------------------------------------------------------
 # worker — extraction worker lane image (spec §7.5 / §16 step 7)
 # ---------------------------------------------------------------------------
-# Byte-for-byte the same image as `base`/`app` above. The extraction
-# pipeline is IN-REPO (owner decision 2026-08-31 — connectors/sharepoint/
-# crawler.py, one pipeline, no dual modes), so there is nothing left to bake
-# in: the former `EXTRACTION_PRODUCER_INSTALL` build-arg, which existed only
-# to install an operator's external producer command, was removed with the
-# external mode itself.
+# The same image as `base`, and the same as `app` bar the SPA bundle that
+# stage copies in from `web` below — a worker serves no HTML, so it has no
+# use for it. The extraction pipeline is IN-REPO (owner decision 2026-08-31
+# — connectors/sharepoint/crawler.py, one pipeline, no dual modes), so there
+# is nothing left to bake in: the former `EXTRACTION_PRODUCER_INSTALL`
+# build-arg, which existed only to install an operator's external producer
+# command, was removed with the external mode itself.
 #
 # The stage is kept because `docker-compose.yml`'s `extraction-worker`
 # service names it as its build target, and because the split is where an
@@ -251,6 +237,19 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-
 # pre-conversion step the same way. The typed "not installed" refusal
 # (`409 extraction_dependencies_missing` / `MissingConversionDependency`)
 # remains for bare-metal installs that skipped the extra or the apt packages.
+# ---------------------------------------------------------------------------
+# web — the SPA bundle, built from source so the runtime never depends on a
+# committed build (app/web/static/spa/ is gitignored). Pinned to the same pnpm
+# the repo's packageManager field and CI use.
+# ---------------------------------------------------------------------------
+FROM node:22-alpine AS web
+WORKDIR /src/web
+RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm build
+
 FROM base AS worker
 
 EXPOSE 8000
@@ -261,9 +260,12 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-
 # `--target` builds whichever stage is last in this file, and both CI
 # (`docker build -t data-analyst:test .`) and the release workflow
 # (`docker/build-push-action@v7`, no `target:`) rely on that being this
-# stage, unchanged from before `worker` existed).
+# stage). It is `base` plus the SPA bundle: the one thing this stage adds
+# over `base` and `worker` is the `COPY --from=web` below.
 # ---------------------------------------------------------------------------
 FROM base AS app
 
-# The web bundle only reaches the app: the worker serves no pages.
+# vite writes to ../app/web/static/spa relative to /src/web (web/vite.config.ts
+# outDir), i.e. /src/app/web/static/spa in the `web` stage above. The `worker`
+# stage does not get the bundle — it serves no HTML.
 COPY --from=web /src/app/web/static/spa /app/app/web/static/spa

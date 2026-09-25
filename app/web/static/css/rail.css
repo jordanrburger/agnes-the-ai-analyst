@@ -3250,11 +3250,28 @@ html[data-ui-layout="rail"] .rail-overflow {
         display: flex;
     }
 
+    /* The foot keeps the base rule's `flex-shrink: 0`, and a row that neither
+       shrinks nor wraps is as wide as its items laid end to end: "Take Agnes
+       to your tools", the setup chain and the profile came to ~495px, which
+       widened a 375px phone's layout viewport to 507 and scrolled every rail
+       page sideways (the fixed-position dev switch rode out with it). Its own
+       full-width line, wrapping, with items allowed below their content width
+       so the nowrap labels inside them ellipsize instead of pushing. */
     html[data-ui-layout="rail"] .rail-foot {
         margin: 0;
         border: none;
         padding: 0;
         flex-direction: row;
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+        min-width: 0;
+    }
+
+    html[data-ui-layout="rail"] .rail-foot > *,
+    html[data-ui-layout="rail"] .rail-foot .rail-i,
+    html[data-ui-layout="rail"] .rail-foot .rail-user {
+        min-width: 0;
+        max-width: 100%;
     }
 
     /* The user-row divider is a bottom-of-column separator; in the row
