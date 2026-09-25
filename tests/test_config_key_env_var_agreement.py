@@ -149,3 +149,52 @@ def test_the_current_env_var_still_wins_and_warns_about_nothing(monkeypatch, cap
     assert value == "any_evidence"
     assert not [r for r in caplog.records if "retired" in r.getMessage()]
     instance_config._LEGACY_WARNED.clear()
+
+
+class TestNotFoundHintsStayMirrored:
+    """The two "no readable node/edge" hints must name the same things.
+
+    `cli/query_hints.py::graph_not_found_hint` and
+    `app/api/mcp/foundation_tools.py::_GRAPH_NOT_FOUND_HINT` are deliberate
+    copies — `app/` never imports from `cli/`, the dependency runs the other
+    way — and the comment beside them says "if the wording ever needs to
+    change, change both". Nothing enforced that, and the rename duly changed
+    neither: both kept pointing operators at a `facts` feature flag the
+    registry no longer had (review finding).
+
+    Byte-equality is the wrong assertion — the surfaces legitimately differ
+    ("the `graph_search` tool" vs "`graph_search`", quoting style). What must
+    not drift is what they NAME: the feature flag an operator is told to ask
+    about, and the tool they are told to call.
+    """
+
+    @staticmethod
+    def _hints() -> tuple[str, str]:
+        from app.api.mcp.foundation_tools import _GRAPH_NOT_FOUND_HINT
+        from cli.query_hints import graph_not_found_hint
+
+        return graph_not_found_hint("n_probe", surface="mcp"), _GRAPH_NOT_FOUND_HINT
+
+    def test_both_name_the_registered_feature_flag(self):
+        from app.switches import SWITCHES
+
+        registered = {s.name for s in SWITCHES}
+        for label, hint in zip(("cli", "mcp"), self._hints()):
+            named = {w.strip("`") for w in hint.split() if w.startswith("`") and w.endswith("`")}
+            flags = named & {"graph", "facts"}
+            assert flags, f"the {label} hint names no feature flag at all"
+            assert flags <= registered, (
+                f"the {label} not-found hint points at {sorted(flags - registered)}, which the "
+                "switch registry does not have — an operator would go looking for a flag that "
+                "cannot be set"
+            )
+
+    def test_both_name_the_same_tool_and_flag(self):
+        cli_hint, mcp_hint = self._hints()
+        for token in ("graph_search", "graph"):
+            assert token in cli_hint, f"cli hint lost {token!r}"
+            assert token in mcp_hint, f"mcp hint lost {token!r}"
+
+    def test_both_describe_the_same_subject_vocabulary(self):
+        cli_hint, mcp_hint = self._hints()
+        assert "node/edge" in cli_hint and "node/edge" in mcp_hint

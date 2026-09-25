@@ -189,13 +189,13 @@ def graph_not_found_hint(subject_id: str, *, surface: str = "cli") -> str:
     reopen the existence oracle the repository closes.
     """
     base = (
-        f"No readable fact/edge '{subject_id}'. This means one of: the id "
+        f"No readable node/edge '{subject_id}'. This means one of: the id "
         "is wrong, you don't have access to any of its evidence, or the "
-        "`facts` feature isn't enabled on this instance."
+        "`graph` feature isn't enabled on this instance."
     )
     if surface == "mcp":
-        return base + " Use the `graph_search` tool to find a valid id, or ask an admin about the `facts` feature flag."
-    return base + " Check the id with `agnes graph search <type>`, or ask an admin whether `facts` is enabled here."
+        return base + " Use the `graph_search` tool to find a valid id, or ask an admin about the `graph` feature flag."
+    return base + " Check the id with `agnes graph search <type>`, or ask an admin whether `graph` is enabled here."
 
 
 def policied_auto_snapshot_skip_hint(table_id: str, *, estimated_scan_bytes: int | None = None) -> str:

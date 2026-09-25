@@ -959,10 +959,10 @@ TOOL_DOCS: dict[str, str] = {}
 # cli/commands/*.py import from app/ and src/, never back). If the wording
 # ever needs to change, change both.
 _GRAPH_NOT_FOUND_HINT = (
-    "No readable fact/edge {subject_id!r}. This means one of: the id is wrong, "
-    "you don't have access to any of its evidence, or the `facts` feature isn't "
+    "No readable node/edge {subject_id!r}. This means one of: the id is wrong, "
+    "you don't have access to any of its evidence, or the `graph` feature isn't "
     "enabled on this instance. Use `graph_search` to find a valid id, or ask an "
-    "admin about the `facts` feature flag."
+    "admin about the `graph` feature flag."
 )
 
 # A table absent from the caller's effective-access list — mirrors

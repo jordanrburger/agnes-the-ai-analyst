@@ -335,7 +335,7 @@ def test_neighbors_404_emits_honest_hint():
     # purpose (spec §5 rule 2).
     assert "the id is wrong" in result.output
     assert "you don't have access" in result.output
-    assert "facts` feature isn't enabled" in result.output
+    assert "graph` feature isn't enabled" in result.output
 
 
 def test_neighbors_truncated_notice():
@@ -399,7 +399,7 @@ def test_claims_404_emits_honest_hint():
 
     assert result.exit_code == 1
     assert "f_missing" in result.output
-    assert "facts` feature isn't enabled" in result.output
+    assert "graph` feature isn't enabled" in result.output
 
 
 def test_claims_json_mode_emits_raw_response():
