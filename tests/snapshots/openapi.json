@@ -17055,6 +17055,21 @@
             ],
             "title": "Attention Reason"
           },
+          "cleared_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "later_success"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleared By"
+          },
           "cost_usd": {
             "anyOf": [
               {

@@ -116,6 +116,22 @@ TERMINAL_STATUSES = frozenset({"succeeded", "failed", "needs_attention", "cancel
 #: distinction that makes the signal worth acting on.
 ATTENTION_STATUSES = frozenset({"needs_input", "failed", "needs_attention"})
 
+#: The ``acknowledged_by`` a run gets when a LATER run of the same schedule
+#: succeeded — nobody dismissed it, the problem answered itself. Stored in the
+#: same column a person's dismissal uses, so every reader that already honours
+#: ``acknowledged_at`` (the badge, the rows, the list, the API) agrees without
+#: learning a second rule. Not a user id: it can never match one.
+SUPERSEDED_BY = "system:superseded"
+
+
+def cleared_by(row: Mapping[str, Any]) -> str | None:
+    """Who stopped this run asking: ``"person"``, ``"later_success"``, or
+    ``None`` while it still asks (or never did). The wire form of
+    ``acknowledged_by`` — the raw user id stays off it."""
+    if row.get("acknowledged_at") is None:
+        return None
+    return "later_success" if row.get("acknowledged_by") == SUPERSEDED_BY else "person"
+
 
 def needs_attention(row: Mapping[str, Any]) -> bool:
     """Whether this run is asking for its owner.

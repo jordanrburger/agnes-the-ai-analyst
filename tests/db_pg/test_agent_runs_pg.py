@@ -307,7 +307,9 @@ class TestAttention:
         opened row uses to say how many lie behind the few it shows — so it
         counts successes and acknowledged failures alike, unlike attention."""
         sid = _live_schedule(pg_engine)
-        for i, status in enumerate(["succeeded", "failed", "succeeded"]):
+        # The failure is the NEWEST run: a failure a later success followed
+        # would stop asking (TestALaterSuccessClearsEarlierFailures).
+        for i, status in enumerate(["succeeded", "succeeded", "failed"]):
             _open(repo, f"run_{i}", trigger_ref=sid, started=_T0 + timedelta(hours=i))
             repo.close_run(f"run_{i}", status, error_code="boom" if status == "failed" else None)
         _open(repo, "run_manual", kind="manual", started=_T0 + timedelta(hours=9))
@@ -361,6 +363,105 @@ class TestAttention:
         repo.close_run("run_theirs", "failed")
         assert [r["id"] for r in repo.list_attention_for_owner("u_owner")] == ["run_mine"]
         assert repo.count_attention_for_owner("u_other") == 1
+
+
+class TestALaterSuccessClearsEarlierFailures:
+    """Decision D1 (docs/superpowers/plans/2026-09-25-scheduled-agents-ux.md):
+    once a schedule's run succeeds, its EARLIER unseen failures stop asking.
+    They stay in the history, stamped as cleared by the later run, so what
+    happened is never rewritten — only who still needs to be told."""
+
+    def _fail(self, repo, rid, sid, hours, status="failed"):
+        _open(repo, rid, trigger_ref=sid, started=_T0 + timedelta(hours=hours))
+        repo.close_run(rid, status, error_code="boom" if status == "failed" else None)
+
+    def test_a_success_clears_the_earlier_failures_of_its_schedule(self, repo, pg_engine):
+        from src.agent_runs import SUPERSEDED_BY, needs_attention
+
+        sid = _live_schedule(pg_engine)
+        self._fail(repo, "run_1", sid, 1)
+        self._fail(repo, "run_2", sid, 2, status="needs_attention")
+        assert repo.count_attention_for_owner("u_owner") == 1
+
+        self._fail(repo, "run_ok", sid, 3, status="succeeded")
+
+        assert repo.count_attention_for_owner("u_owner") == 0
+        assert repo.list_attention_for_owner("u_owner") == []
+        for rid in ("run_1", "run_2"):
+            row = repo.get(rid)
+            assert needs_attention(row) is False
+            assert row["acknowledged_by"] == SUPERSEDED_BY
+        assert repo.get("run_1")["status"] == "failed", "the history is not rewritten"
+
+    def test_it_leaves_other_schedules_alone(self, repo, pg_engine):
+        sid = _live_schedule(pg_engine)
+        other = _live_schedule(pg_engine, "sch_2")
+        self._fail(repo, "run_other", other, 1)
+        self._fail(repo, "run_ok", sid, 2, status="succeeded")
+        assert repo.count_attention_by_schedule("u_owner") == {other: 1}
+
+    def test_a_failure_that_started_after_the_success_keeps_asking(self, repo, pg_engine):
+        """Two runs overlapping: the success started first and finished last.
+        The later-started failure is news the success does not answer."""
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_ok", trigger_ref=sid, started=_T0 + timedelta(hours=1))
+        self._fail(repo, "run_late", sid, 2)
+        repo.close_run("run_ok", "succeeded")
+        assert repo.count_attention_by_schedule("u_owner") == {sid: 1}
+
+    @pytest.mark.parametrize("status", ["failed", "needs_attention", "needs_input", "cancelled"])
+    def test_only_a_success_clears(self, repo, pg_engine, status):
+        sid = _live_schedule(pg_engine)
+        self._fail(repo, "run_1", sid, 1)
+        _open(repo, "run_2", trigger_ref=sid, started=_T0 + timedelta(hours=2))
+        repo.close_run("run_2", status, error_code="boom")
+        assert repo.get("run_1")["acknowledged_at"] is None
+
+    def test_a_person_s_dismissal_is_kept(self, repo, pg_engine):
+        sid = _live_schedule(pg_engine)
+        self._fail(repo, "run_1", sid, 1)
+        repo.acknowledge("run_1", "u_owner")
+        self._fail(repo, "run_ok", sid, 2, status="succeeded")
+        assert repo.get("run_1")["acknowledged_by"] == "u_owner"
+
+    def test_a_success_of_a_non_schedule_run_clears_nothing(self, repo, pg_engine):
+        """Chat and API runs never asked for attention at the owner level, and
+        their `trigger_ref` is a session id — a different namespace."""
+        sid = _live_schedule(pg_engine)
+        self._fail(repo, "run_1", sid, 1)
+        _open(repo, "run_chat", kind="chat", trigger_ref=sid, started=_T0 + timedelta(hours=2))
+        repo.close_run("run_chat", "succeeded")
+        assert repo.count_attention_for_owner("u_owner") == 1
+
+    def test_the_worker_s_job_close_clears_too(self, repo, pg_engine, monkeypatch):
+        """End to end through the path a scheduled run actually closes on —
+        `close_agent_run_for_job` → `close_by_job_id` → `close_run` — not only
+        the repo method, so the clearing cannot live on a path nothing uses."""
+        from app.chat.agent_run_close import close_agent_run_for_job
+        from src import repositories
+
+        monkeypatch.setattr(repositories, "agent_runs_repo", lambda: repo)
+        sid = _live_schedule(pg_engine)
+        self._fail(repo, "run_1", sid, 1)
+        _open(repo, "run_ok", trigger_ref=sid, started=_T0 + timedelta(hours=2), job_id="job_ok")
+
+        close_agent_run_for_job(
+            {"kind": "agent_response", "id": "job_ok", "payload_json": {}},
+            "completed",
+            result={"answer": "All clear.", "usage": {}},
+        )
+
+        assert repo.get("run_ok")["status"] == "succeeded"
+        assert repo.count_attention_for_owner("u_owner") == 0
+
+    def test_clearing_rides_the_close_and_does_not_repeat(self, repo, pg_engine):
+        """A second close of an already-terminal run is refused by the guard,
+        so it cannot clear anything a person has re-opened since."""
+        sid = _live_schedule(pg_engine)
+        self._fail(repo, "run_ok", sid, 2, status="succeeded")
+        self._fail(repo, "run_after", sid, 3)
+        assert repo.close_run("run_ok", "succeeded") is False
+        assert repo.count_attention_for_owner("u_owner") == 1
 
 
 class TestListing:

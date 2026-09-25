@@ -69,7 +69,14 @@ from app.chat.structured_output import schema_directive, validate
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
-from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer, unattended_denial_outcome
+from src.agent_runs import (
+    RUN_STATUSES,
+    TRIGGER_KINDS,
+    cleared_by,
+    needs_attention,
+    summarize_answer,
+    unattended_denial_outcome,
+)
 from src.audit_helpers import log_safe
 from src.repositories import (
     agent_runs_repo,
@@ -980,6 +987,9 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
         "duration_ms": row.get("duration_ms"),
         "acknowledged_at": row["acknowledged_at"].isoformat() if row.get("acknowledged_at") else None,
+        # Who stopped it asking — a person, or a later successful run of the
+        # same schedule (`src.agent_runs.cleared_by`). Never the raw user id.
+        "cleared_by": cleared_by(row),
     }
 
 
@@ -1279,6 +1289,7 @@ class AgentRunOut(BaseModel):
     finished_at: str | None = None
     duration_ms: int | None = None
     acknowledged_at: str | None = None
+    cleared_by: Literal["person", "later_success"] | None = None
 
 
 class RunOutcomeResponse(AgentRunOut):

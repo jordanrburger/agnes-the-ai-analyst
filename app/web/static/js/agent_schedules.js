@@ -132,6 +132,13 @@
         });
       });
       tail.appendChild(ack);
+    } else if (run.cleared_by === "later_success") {
+      // Nobody dismissed it: a later run of this schedule succeeded, so it
+      // stopped asking on its own. Said, so a failure that no longer lights
+      // the badge does not look like one somebody forgot to deal with.
+      var cleared = cell("act-run-nolink", "Cleared by a later run");
+      cleared.title = "A later run of this schedule succeeded, so this one stopped asking for attention. It stays failed.";
+      tail.appendChild(cleared);
     }
     if (run.session_id) {
       var a = document.createElement("a");

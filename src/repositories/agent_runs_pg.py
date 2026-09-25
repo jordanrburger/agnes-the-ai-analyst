@@ -35,7 +35,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.agent_runs import ATTENTION_STATUSES, ATTENTION_TRIGGER_KINDS, TERMINAL_STATUSES
+from src.agent_runs import ATTENTION_STATUSES, ATTENTION_TRIGGER_KINDS, SUPERSEDED_BY, TERMINAL_STATUSES
 
 _COLS = (
     "id, agent_id, owner_user_id, trigger_kind, trigger_ref, triggered_by_user_id, "
@@ -81,6 +81,36 @@ _ATTENTION_SQL = (
 #: sentinel unrequestable at `limit=MAX_LIMIT` — so a caller on the largest
 #: page always saw `has_more: false` and could never reach run 201.
 MAX_FETCH = MAX_LIMIT + 1
+
+
+def _supersede_attention(conn: Any, trigger_kind: str, trigger_ref: str | None, started_at: Any, now: datetime) -> int:
+    """A schedule's run succeeded: its EARLIER unseen attention runs stop asking.
+
+    Decision D1 of the scheduled-agents UX plan. The problem answered itself,
+    so the owner no longer needs to be told — but what happened is not
+    rewritten: the runs stay ``failed``/``needs_attention`` in the history,
+    stamped ``acknowledged_by = SUPERSEDED_BY`` so a reader can say "cleared by
+    a later run". Written to the column a person's dismissal uses, which is
+    what keeps every attention reader in agreement without a second rule.
+
+    Scoped to the owner-level attention kinds: a chat or API run never asked,
+    and its ``trigger_ref`` lives in another id namespace. "Earlier" is by
+    ``started_at``, strictly: a failure that STARTED after this success is news
+    the success does not answer. A person's own dismissal is never
+    overwritten (``acknowledged_at IS NULL``). Takes the caller's connection
+    so it commits with the close or not at all.
+    """
+    if trigger_kind not in ATTENTION_TRIGGER_KINDS or not trigger_ref:
+        return 0
+    res = conn.execute(
+        sa.text(
+            "UPDATE agent_runs SET acknowledged_at = :now, acknowledged_by = :by "
+            "WHERE trigger_kind = :kind AND trigger_ref = :ref AND started_at < :started "
+            f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL"
+        ),
+        {"now": now, "by": SUPERSEDED_BY, "kind": trigger_kind, "ref": trigger_ref, "started": started_at},
+    )
+    return int(res.rowcount or 0)
 
 
 def _decode(row: Any | None) -> dict[str, Any] | None:
@@ -264,6 +294,7 @@ class AgentRunsPgRepository:
                       duration_ms = CAST(
                           EXTRACT(EPOCH FROM (:finished_at - started_at)) * 1000 AS BIGINT)
                     WHERE id = :id AND status NOT IN ({terminal})
+                    RETURNING trigger_kind, trigger_ref, started_at
                     """
                 ),
                 {
@@ -283,7 +314,12 @@ class AgentRunsPgRepository:
                     "finished_at": done,
                 },
             )
-        return bool(res.rowcount)
+            closed = res.first()
+            if closed is not None and status == "succeeded":
+                # Same transaction as the close, so a success is never
+                # recorded without its clearing — see `_supersede_attention`.
+                _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
+        return closed is not None
 
     def close_by_job_id(self, job_id: str, status: str, **kwargs: Any) -> bool:
         """``close_run`` addressed by job id — what the worker actually holds.
