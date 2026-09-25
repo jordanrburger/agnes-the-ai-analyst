@@ -48,11 +48,20 @@ def compose_reach_summary(
     uncovered_names: list[str],
     public_snapshot: bool,
     owner_uncovered: bool = False,
+    people: list[dict] | None = None,
+    uncovered_people_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """The card's text. ``checks`` is a list of ``{"tone", "text"}`` with
     tone ``ok`` / ``warn`` / ``danger``; ``ok`` is ``None`` when the viewer
     is not shown the check at all (a plain reader: the technical account and
-    its audience are the managers' business)."""
+    its audience are the managers' business).
+
+    ``people`` is the artifact's direct (per-user) grants, resolved to
+    ``{"name": ...}`` next to ``shared_with``'s groups — kept as its own list
+    rather than folded into "Only people in: ..." so a person is always
+    named as a person, never mistaken for a group name."""
+    people = people or []
+    uncovered_people_names = uncovered_people_names or []
     can_manage = viewer_level in _MANAGE_LEVELS
     is_public = visibility == "public"
     anonymous_possible = is_public and not external_denied
@@ -60,16 +69,23 @@ def compose_reach_summary(
 
     # -- who can open it ------------------------------------------------------
     groups = [g for g in shared_with if not g.get("is_everyone")]
+    person_names = [str(p["name"]) for p in people]
     if anonymous_possible:
         who = "Anyone with the link"
     elif is_public:
         who = f"{signed_in_all} (public links are turned off on this instance)"
     elif instance_audience == "everyone" or any(g.get("is_everyone") for g in shared_with):
         who = signed_in_all
-    elif groups:
-        who = "Only people in: " + _join([str(g["name"]) for g in groups])
     else:
-        who = "Only you" if viewer_is_owner else f"Only {owner_label}"
+        parts = []
+        if groups:
+            parts.append("people in: " + _join([str(g["name"]) for g in groups]))
+        if person_names:
+            parts.append(_join(person_names))
+        if parts:
+            who = "Only " + " and ".join(parts)
+        else:
+            who = "Only you" if viewer_is_owner else f"Only {owner_label}"
     if is_public and has_password:
         who += " — password required"
     managers = [str(g["name"]) for g in shared_with if g.get("level") == "manage"]
@@ -125,6 +141,18 @@ def compose_reach_summary(
                     {
                         "tone": "danger",
                         "text": f"{names} can open this artifact but the account may not serve {names} — "
+                        "the numbers are blocked for every reader until this is fixed. "
+                        "Narrow the sharing or ask an admin to widen the account's audience.",
+                    }
+                )
+            if uncovered_people_names and account_audience_names is not None:
+                names = _join(uncovered_people_names)
+                # Same rule as the group check above, for people shared with
+                # directly rather than through a group.
+                checks.append(
+                    {
+                        "tone": "danger",
+                        "text": f"{names} can open this artifact directly but the account may not serve them — "
                         "the numbers are blocked for every reader until this is fixed. "
                         "Narrow the sharing or ask an admin to widen the account's audience.",
                     }
@@ -187,17 +215,24 @@ def reach_summary_for(
     owner_label: str,
     shared_with: list[dict],
     data_settings: dict | None,
+    people: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Resolve names and the audience gap for one artifact, then compose.
 
     ``pub`` is the RAW row (``password_hash`` present). A lookup failure
     degrades to "unknown account" rather than a 500 — the card is advice,
     the data routes are the enforcement.
+
+    ``people`` is the artifact's direct grants, already resolved to
+    ``{"user_id", "name"}`` (the caller's job, same as ``shared_with`` for
+    groups); it defaults to none so a caller that does not yet pass it keeps
+    today's "Only people in: ..." / "Only you" behaviour.
     """
     from app.artifacts.reader_auth import public_snapshot_allowed
-    from app.instance_config import get_instance_name, artifacts_config
-    from src.artifacts.audience import everyone_group_id, owner_covered, uncovered_groups
+    from app.instance_config import artifacts_config, get_instance_name
+    from src.artifacts.audience import everyone_group_id, owner_covered, uncovered_groups, uncovered_users
 
+    people = people or []
     settings = data_settings or {}
     data_mode = str(settings.get("data_mode") or pub.get("data_mode") or "none")
     identity = settings.get("data_identity_user_id") or pub.get("data_identity_user_id")
@@ -206,6 +241,7 @@ def reach_summary_for(
     audience_names: list[str] | None = None
     serves_everyone = False
     uncovered_names: list[str] = []
+    uncovered_people_names: list[str] = []
     owner_uncovered = False
     if data_mode == "shared" and identity and level in _MANAGE_LEVELS:
         try:
@@ -222,6 +258,12 @@ def reach_summary_for(
                 gap = uncovered_groups(pub, audience, svc.share_group_ids(str(pub["id"])))
                 uncovered_names = sorted("Everyone" if g == everyone else names.get(g, g) for g in gap)
                 owner_uncovered = not owner_covered(pub, audience)
+                # The stored grants, not the display list `people` — same
+                # split as groups above (`shared_with` display vs.
+                # `svc.share_group_ids` for the check).
+                person_gap = uncovered_users(pub, audience, svc.share_user_ids(str(pub["id"])))
+                person_names_by_id = {str(p["user_id"]): str(p["name"]) for p in people}
+                uncovered_people_names = sorted(person_names_by_id.get(uid, uid) for uid in person_gap)
         except Exception:
             logger.warning("reach summary: could not resolve the backing account", exc_info=True)
 
@@ -249,6 +291,8 @@ def reach_summary_for(
         uncovered_names=uncovered_names,
         public_snapshot=snapshot,
         owner_uncovered=owner_uncovered,
+        people=people,
+        uncovered_people_names=uncovered_people_names,
     )
     # The page links the account's name to its admin page for an admin; the
     # sentence itself stays plain text, so the name and id ride alongside.

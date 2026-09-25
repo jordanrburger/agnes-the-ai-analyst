@@ -929,6 +929,15 @@ class ArtifactsService:
         groups.update(row["group_id"] for row in self.repo.grants_for(artifact_id) if row.get("group_id"))
         return sorted(groups)
 
+    def share_user_ids(self, artifact_id: str) -> list[str]:
+        """Every user this artifact is currently shared with directly.
+
+        Sits next to :meth:`share_group_ids` — the direct-grant counterpart
+        the audience rule (:mod:`src.artifacts.audience`) checks alongside
+        it.
+        """
+        return sorted(self.repo.share_user_ids(artifact_id))
+
     def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
 

@@ -228,3 +228,90 @@ def test_an_owner_the_account_may_not_serve_is_a_danger():
     assert s["ok"] is False
     assert s["checks"][0]["tone"] == "danger"
     assert "may not serve Alice, who owns this artifact" in s["checks"][0]["text"]
+
+
+# -- people (Task 3) ----------------------------------------------------------
+
+
+def test_reach_summary_names_people_separately():
+    """A person shared with directly is named as a person, never folded into
+    "Only people in: ..." — that phrasing is reserved for GROUP names."""
+    s = _summary("private", "none", people=[{"user_id": "u1", "name": "Alice"}], viewer_is_owner=False)
+    assert "Alice" in s["who"]["text"]
+    assert "Only people in: Alice" not in s["who"]["text"]
+
+
+def test_reach_summary_combines_groups_and_people():
+    s = _summary("groups", "none", people=[{"user_id": "u1", "name": "Bob"}])
+    assert "Finance, Leadership" in s["who"]["text"]
+    assert "Bob" in s["who"]["text"]
+
+
+def test_reach_summary_reports_uncovered_people():
+    s = _summary(
+        "private",
+        "shared_ok",
+        people=[{"user_id": "u1", "name": "Carol"}],
+        uncovered_people_names=["Carol"],
+    )
+    assert s["ok"] is False
+    danger = next(c["text"] for c in s["checks"] if c["tone"] == "danger")
+    assert danger.startswith("Carol can open this artifact directly but the account may not serve")
+
+
+def test_reach_summary_for_names_uncovered_people(monkeypatch):
+    """``reach_summary_for`` resolves the person gap through
+    ``uncovered_users`` (:mod:`src.artifacts.audience`), the same comparison
+    the data routes enforce, and maps the id back to the display name."""
+    from app.artifacts import reach_summary
+    from src.artifacts import audience
+
+    class _Users:
+        def get_by_id(self, user_id):
+            return {"id": user_id, "name": "svc-finance"}
+
+        def artifact_audience(self, user_id):
+            return ["g_fin"]
+
+    class _Groups:
+        def list_all(self):
+            return [{"id": "g_fin", "name": "Finance"}]
+
+    class _Svc:
+        def share_group_ids(self, artifact_id):
+            return []
+
+        def share_user_ids(self, artifact_id):
+            return ["u_carol"]
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    monkeypatch.setattr("src.repositories.user_groups_repo", lambda: _Groups())
+    monkeypatch.setattr(audience, "everyone_group_id", lambda: "g_everyone")
+    # The owner ("u1") IS covered, so this isolates the person-gap path.
+    monkeypatch.setattr(audience, "_member_group_ids", lambda uid: {"g_fin"} if uid == "u1" else set())
+    monkeypatch.setattr(audience, "_is_admin", lambda groups: False)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr("app.instance_config.get_instance_name", lambda: INSTANCE)
+
+    pub = {
+        "id": "pub_1",
+        "owner_user_id": "u1",
+        "visibility": "instance",
+        "instance_audience": "shared",
+        "password_hash": None,
+        "data_mode": "shared",
+        "data_identity_user_id": "svc1",
+    }
+    s = reach_summary.reach_summary_for(
+        pub,
+        svc=_Svc(),
+        viewer_id="u1",
+        level="owner",
+        owner_label="Alice",
+        shared_with=[],
+        data_settings={"data_mode": "shared", "data_identity_user_id": "svc1"},
+        people=[{"user_id": "u_carol", "name": "Carol"}],
+    )
+    assert s["ok"] is False
+    danger = next(c["text"] for c in s["checks"] if c["tone"] == "danger")
+    assert danger.startswith("Carol can open this artifact directly")

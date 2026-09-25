@@ -200,20 +200,21 @@ def may_see_all_comments(level: str | None, artifact: dict) -> bool:
     return at_least(level, "manage") or bool(artifact.get("comments_visible", True))
 
 
-def audience_ok(artifact: dict, group_ids: list[str] | None = None) -> bool:
+def audience_ok(artifact: dict, group_ids: list[str] | None = None, user_ids: list[str] | None = None) -> bool:
     """Whether the artifact's backing account may still serve this sharing.
 
     Thin alias of :func:`src.artifacts.audience.audience_covers`, the one
     definition of the rule: the artifact's EFFECTIVE audience — its grant
-    groups (``group_ids``, or the current grants when omitted) plus the
-    ``Everyone`` group when ``instance``/``everyone`` or ``public``
-    visibility opens it to every account — must fit inside the ``shared``
-    backing account's ``artifact_audience``. ``viewer`` and ``none`` modes
-    have no account to answer for and always pass.
+    groups (``group_ids``, or the current grants when omitted) plus its
+    directly-granted people (``user_ids``, or the current direct grants when
+    omitted) plus the ``Everyone`` group when ``instance``/``everyone`` or
+    ``public`` visibility opens it to every account — must fit inside the
+    ``shared`` backing account's ``artifact_audience``. ``viewer`` and
+    ``none`` modes have no account to answer for and always pass.
     """
     from src.artifacts.audience import audience_covers
 
-    return audience_covers(artifact, group_ids)
+    return audience_covers(artifact, group_ids, grant_user_ids=user_ids)
 
 
 def require_artifact_level(required: str):
