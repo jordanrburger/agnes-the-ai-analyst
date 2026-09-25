@@ -1,14 +1,15 @@
 """The MCP client session Agnes opens: the SDK's, with its one in-process schema check moved out.
 
 The MCP SDK's ``ClientSession.call_tool`` checks a tool's result against the tool's
-``outputSchema`` — cached from the upstream's own ``tools/list`` — with ``jsonschema.validate``,
-in the calling process, on the calling event loop, against jsonschema's default registry. That
-schema is written by the upstream server: admin-registered, but third-party code. A hostile or
-compromised one can stall the API process with a catastrophic ``pattern`` (``re`` holds the GIL
-for a whole match, so a worker thread does not help), burn CPU and memory with a ``$ref`` /
-``anyOf`` fan-out that needs no regex at all, make the API issue an HTTP GET to an address of its
-choosing (jsonschema answers a ``$ref`` that is a URL with a blocking ``urlopen``, no timeout),
-and have it read a local JSON file and apply it as the schema (a ``file:`` ``$ref``).
+``outputSchema`` — cached from the upstream's own ``tools/list`` — with ``jsonschema.validate``, in
+the calling process, on the calling event loop, against jsonschema's default registry (up to mcp
+1.29; the end of this docstring covers 1.30). That schema is written by the upstream server:
+admin-registered, but third-party code. A hostile or compromised one can stall the API process with
+a catastrophic ``pattern`` (``re`` holds the GIL for a whole match, so a worker thread does not
+help), burn CPU and memory with a ``$ref`` / ``anyOf`` fan-out that needs no regex at all, make the
+API issue an HTTP GET to an address of its choosing (jsonschema answers a ``$ref`` that is a URL
+with a blocking ``urlopen``, no timeout), and have it read a local JSON file and apply it as the
+schema (a ``file:`` ``$ref``).
 
 :class:`BoundedClientSession` overrides the SDK's one hook for that check,
 ``_validate_tool_result``, and hands the schema and the result to ``src/schema_evaluation.py``
@@ -24,10 +25,14 @@ schema is at fault: a very large result that cannot be checked inside the bound 
 megabytes of JSON) ends the same way.
 
 Every MCP session Agnes opens is built from this class, never from the SDK's
-(``tests/test_mcp_output_schema_bound.py`` fails on a module that constructs ``ClientSession``
-directly). It leans on two private names of the SDK, ``_validate_tool_result`` and
+(``tests/test_mcp_output_schema_bound.py`` fails on a module that constructs or extends
+``ClientSession`` itself). It leans on two private names of the SDK, ``_validate_tool_result`` and
 ``_tool_output_schemas``; that same file drives the real client against hostile upstreams, so an
 SDK upgrade that moves the check is a red test, not a quiet return of the in-process one.
+
+The override stays necessary after an SDK upgrade: mcp 1.30 passes an explicit empty
+``referencing.Registry`` to ``jsonschema.validate`` there, which closes the URL and ``file:``
+``$ref`` but leaves the ``pattern`` and the fan-out running in the calling process.
 """
 
 from __future__ import annotations
