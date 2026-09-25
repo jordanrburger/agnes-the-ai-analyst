@@ -3398,7 +3398,10 @@ comment), and each upload `sent` (it may have reached the tracker),
 (default `0`) saying how many uploads are coming on follow-up requests. It is
 what stops the outbound mirror sending the comment before its files exist —
 the same deferral, and the same deadline, as `expect_screenshot` on the
-report.
+report. With `attachment_count` of at least `1` the `body` may be empty: a
+comment can be only files. It is stored as `""`, and if none of its files
+reaches the tracker it is not sent at all. Blank text with no files announced
+is `400 missing_body`.
 
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
