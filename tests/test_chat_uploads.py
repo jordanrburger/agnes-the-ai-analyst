@@ -734,6 +734,37 @@ def test_visibility_recording_failure_surfaces_as_a_delivery_warning(data_dir: P
     assert "not reach any chat sandbox" in body["delivery_warning"]
 
 
+def test_a_stale_visibility_row_is_cleared_when_reupload_recording_fails(data_dir: Path, monkeypatch) -> None:
+    """The disk bytes are already replaced by the time `record_upload` is
+    called — a failure there must not leave a PRE-EXISTING row still
+    pointing at an earlier chat, which would keep authorizing delivery of
+    the NEW file's content to that earlier chat (#2869, round 2)."""
+    import src.repositories as repos_module
+
+    class _RepoThatFailsOnReupload:
+        def __init__(self):
+            self.deleted = []
+
+        def record_upload(self, *, owner_email, chat_id, filename):
+            raise RuntimeError("boom")
+
+        def delete_by_filename(self, owner_email, filename):
+            self.deleted.append((owner_email, filename))
+
+    repo = _RepoThatFailsOnReupload()
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: repo)
+    app = _make_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-new"},
+        files={"file": ("report.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert repo.deleted == [(TEST_USER["email"], "report.csv")]
+
+
 def test_empty_filename_rejected(client: TestClient) -> None:
     """Empty or missing filename is rejected (400 from our guard or 422 from FastAPI validation)."""
     resp = client.post(

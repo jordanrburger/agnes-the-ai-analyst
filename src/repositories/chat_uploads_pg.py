@@ -92,6 +92,24 @@ class ChatUploadsPgRepository:
             )
         return _row_to_dict(row) if row else None
 
+    def delete_by_filename(self, owner_email: str, filename: str) -> None:
+        """Remove a row entirely — the failure-cleanup path for a re-upload
+        whose ``record_upload`` transaction did not commit (#2869, round 2):
+        the physical file on disk has ALREADY been replaced with the new
+        chat's bytes by the time that failure is caught, so a STALE row
+        still pointing at the PREVIOUS chat(s) would keep authorizing
+        delivery of the replacement's content to them. Deleting rather than
+        re-guessing a correct visibility set is the same fail-closed choice
+        as everywhere else here: nobody sees the file until a fresh upload
+        or manual attach recreates a row, which is safer than any chat
+        seeing bytes it never uploaded.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM chat_uploads WHERE owner_email = :owner_email AND filename = :filename"),
+                {"owner_email": owner_email, "filename": filename},
+            )
+
     def get(self, upload_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (

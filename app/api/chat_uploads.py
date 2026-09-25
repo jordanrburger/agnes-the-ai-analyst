@@ -517,6 +517,24 @@ async def chat_upload(
 
             chat_uploads_repo().record_upload(owner_email=email, chat_id=chat_id, filename=safe_name)
         except Exception:
+            # A reused filename's DISK bytes are already replaced by this
+            # point (the shutil.move above) — a row still pointing at a
+            # PREVIOUS chat would keep authorizing delivery of these NEW
+            # bytes to it, a cross-chat leak this failure path must not
+            # create just because it could not also record the correct
+            # owner (#2869, round 2). Best-effort: a second failure here
+            # only means the stale row survives, no worse than not trying.
+            try:
+                from src.repositories import chat_uploads_repo as _chat_uploads_repo_cleanup
+
+                _chat_uploads_repo_cleanup().delete_by_filename(email, safe_name)
+            except Exception:
+                logger.warning(
+                    "chat_upload: could not clear a possibly-stale visibility row for user=%s file=%s",
+                    email,
+                    safe_name,
+                    exc_info=True,
+                )
             logger.warning(
                 "chat_upload: could not record chat visibility for user=%s file=%s chat=%s",
                 email,
