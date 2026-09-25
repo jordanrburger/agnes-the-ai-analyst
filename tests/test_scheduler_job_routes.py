@@ -42,7 +42,7 @@ def _is_str(node: ast.expr) -> bool:
     return isinstance(node, ast.Constant) and isinstance(node.value, str)
 
 
-def _literal_job_rows() -> set[tuple[str, str, str]]:
+def _literal_job_rows(source: str | None = None) -> set[tuple[str, str, str]]:
     """``(name, method, path)`` of every job tuple literal in ``build_jobs()``.
 
     Read from the source rather than by calling ``build_jobs()``, because a
@@ -50,18 +50,31 @@ def _literal_job_rows() -> set[tuple[str, str, str]]:
     SharePoint subscriptions, conversation export, ...). Those are the rows no
     default configuration ever runs, so the ones least likely to be noticed dead.
     A row is ``(name, schedule, endpoint, method, timeout[, json_body])``.
-    """
-    from services.scheduler import __main__ as sched
 
+    It fails closed: a tuple that looks like a job row but does not spell its
+    endpoint and verb as string literals is an error, because this guard could
+    not read it and nobody else would check that row either.
+    """
+    if source is None:
+        from services.scheduler import __main__ as sched
+
+        source = inspect.getsource(sched.build_jobs)
     rows = set()
-    for node in ast.walk(ast.parse(inspect.getsource(sched.build_jobs))):
+    for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.Tuple) or len(node.elts) < 5:
             continue
         name, _schedule, path, method = node.elts[:4]
-        if not (_is_str(name) and _is_str(path) and _is_str(method)):
+        if not _is_str(name):
             continue
-        if method.value in _HTTP_METHODS and path.value.startswith("/"):
-            rows.add((name.value, method.value, path.value))
+        path_ok = _is_str(path) and path.value.startswith("/")
+        method_ok = _is_str(method) and method.value in _HTTP_METHODS
+        if not (path_ok or method_ok):
+            continue  # some other tuple
+        assert path_ok and method_ok, (
+            f"job row {name.value!r} does not spell its endpoint and verb as string literals, so the route "
+            "guard cannot read it; write them as literals"
+        )
+        rows.add((name.value, method.value, path.value))
     return rows
 
 
@@ -72,6 +85,10 @@ def _serves(app, method: str, path: str) -> bool:
     typo beneath it; and the web router's ``GET /{full_path:path}`` catch-all
     FULLY matches every GET path (it is what turns a wrong-VERB POST into a 405,
     ``Match.PARTIAL``), so counting it would let a dead GET job pass.
+
+    If a future Starlette wraps included routers in objects that are not
+    ``Route``s, this returns False for everything and the controls below go red
+    first: loud, not a false pass.
     """
     scope = {"type": "http", "method": method, "path": urlsplit(path).path, "root_path": "", "headers": []}
     return any(
@@ -124,7 +141,8 @@ class TestJobTableTargetsServedRoutes:
         # Nothing serves this, and the GET catch-all must not rescue it.
         assert not _serves(shared_app, "POST", "/api/admin/no-such-scheduler-target")
         assert not _serves(shared_app, "GET", "/api/admin/no-such-scheduler-target")
-        # The right path with the wrong verb is a 405, not a hit.
+        # The right path with the wrong verb is not a hit either (a GET there falls through to the
+        # web catch-all, which answers 404).
         assert not _serves(shared_app, "GET", "/api/admin/telemetry/prune")
 
     def test_literal_extraction_sees_every_row_build_jobs_returns(self, monkeypatch):
@@ -139,6 +157,19 @@ class TestJobTableTargetsServedRoutes:
         assert built <= literal, f"job rows the extractor cannot see: {sorted(built - literal)}"
         # ...and it does reach the rows that build_jobs() only returns when a feature is on.
         assert "extraction-run-due" in {name for name, _, _ in literal}
+
+    def test_extractor_refuses_a_row_it_cannot_read(self):
+        """Control for the fail-closed rule: a row whose endpoint or verb is not a
+        literal would be invisible to the guard, so it must be an error instead."""
+        readable = 'jobs = [("a-job", "every 1h", "/api/x", "POST", 60)]'
+        assert _literal_job_rows(readable) == {("a-job", "POST", "/api/x")}
+        for row in (
+            '("a-job", "every 1h", ENDPOINT, "POST", 60)',
+            '("a-job", "every 1h", f"/api/{x}", "GET", 60)',
+            '("a-job", "every 1h", "/api/x", VERB, 60)',
+        ):
+            with pytest.raises(AssertionError, match="a-job"):
+                _literal_job_rows(f"jobs = [{row}]")
 
 
 def _seed_usage_events(**age_in_days_by_id: int) -> None:
@@ -172,6 +203,12 @@ def _usage_event_ids() -> set[str]:
 
 
 class TestUsagePruneJobExecutes:
+    """The ``usage-prune`` row, run the way the scheduler runs it.
+
+    DuckDB app-state only, like every ``seeded_app`` test. The Postgres side of the delete is pinned on both
+    backends by ``tests/db_pg/test_usage_contract.py::test_delete_older_than_removes_only_events_before_cutoff``.
+    """
+
     TOKEN = "scheduler-shared-secret-token-min-len-32chars"
 
     @pytest.fixture
