@@ -6015,7 +6015,7 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 - /api/whats-new — the product changelog of the running build, as JSON. Same
   parse as the `/whats-new` web page (`app/whats_new.py`): the bundled
   `CHANGELOG.md` plus any pending `changelog.d/` fragments of exactly this
-  build. Any authenticated user. Query params: `limit` (default 5, max 20)
+  build. Any authenticated user. Query params: `limit` (max 20; when omitted, every version newer than `since`, or the 5 newest without `since`)
   and `since=<version>` (only versions strictly newer than the given one,
   PEP 440-compared; an unparseable `since` is a 422; a released version
   whose own label doesn't parse is excluded from a `since`-filtered result;
