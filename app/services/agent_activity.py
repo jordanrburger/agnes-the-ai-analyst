@@ -218,6 +218,33 @@ def owner_schedules(
     )
 
 
+def attention_by_agent(owner_user_id: str) -> dict[str, int]:
+    """``{agent_id: schedules of it that need you}`` — the agent cards' number.
+
+    Built from the badge's own per-schedule read (`count_attention_by_schedule`
+    — same predicate, no limit) mapped onto the owner's live schedules, so the
+    cards on `/agents` sum to exactly the rail's number: the reader who clicked
+    a "3" finds 3 across the cards, never a card saying 2 beside a badge
+    saying 3. Empty for every reason the count is unanswerable (DuckDB
+    backend, a failed read) — a card that might be wrong is worse than a card
+    that says nothing, the same rule the badge follows.
+    """
+    try:
+        counts = agent_runs_repo().count_attention_by_schedule(owner_user_id)
+        if not counts:
+            return {}
+        out: dict[str, int] = {}
+        for row in agent_schedules_repo().list_for_owner(owner_user_id):
+            if counts.get(row["id"]):
+                out[row["agent_id"]] = out.get(row["agent_id"], 0) + 1
+        return out
+    except RequiresPostgresBackend:
+        return {}
+    except Exception:
+        logger.exception("agent activity: counting attention per agent for %s failed", owner_user_id)
+        return {}
+
+
 def _connection_issues(
     rows: list[dict[str, Any]], connections: list[dict[str, Any]]
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:

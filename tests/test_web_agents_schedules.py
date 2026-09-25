@@ -873,19 +873,37 @@ class TestTheRailBadge:
     def test_no_count_on_the_tab_when_nothing_is_waiting(self, web_client, admin_cookie):
         assert "tab-strip__count" not in self._rail(web_client, admin_cookie)
 
-    def test_the_builder_page_carries_no_alert_banner(self, web_client, admin_cookie, monkeypatch):
-        """A full-width notice used to say this in a sentence on /agents. Three
-        things wrong with it: it hijacked the BUILDER page with an operational
-        alert, it pushed the whole page down each time it appeared or cleared,
-        and it still left the reader to find the row it was about."""
+    def test_the_page_the_badge_lands_on_says_what_it_counts(self, web_client, admin_cookie, monkeypatch):
+        """Decision D2 (scheduled-agents UX plan): the badge keeps landing on
+        /agents, so /agents has to say what the number is and hand the reader
+        straight to it. This REVERSES an earlier round that removed a banner
+        here; that banner moved the page as it came and went and left the
+        reader to find the row. This one is server-rendered (it changes only
+        on a page load — Dismiss happens on the Schedules tab) and its Review
+        opens the Schedules tab already on "Needs you"."""
         import app.web.router as wr
 
         monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
 
         html = self._rail(web_client, admin_cookie)
 
-        assert "ag-attn-note" not in html
-        assert "Nobody was watching when it happened" not in html
+        assert 'id="ag-attention-notice"' in html
+        assert "2 schedules need you" in html
+        assert 'href="/agents/schedules?show=attention"' in html
+
+    def test_no_notice_when_nothing_needs_you(self, web_client, admin_cookie):
+        assert 'id="ag-attention-notice"' not in self._rail(web_client, admin_cookie)
+
+    def test_each_card_is_told_its_share(self, web_client, admin_cookie, monkeypatch):
+        """The notice says how many; the cards say WHICH agent. The map rides
+        to the page as JSON the card renderer reads."""
+        import app.services.agent_activity as svc
+
+        monkeypatch.setattr(svc, "attention_by_agent", lambda owner: {"a1": 2})
+
+        html = self._rail(web_client, admin_cookie)
+
+        assert '<script type="application/json" id="ag-attention-data">{"a1": 2}</script>' in html
 
     def test_the_badge_is_named_for_a_screen_reader(self, web_client, admin_cookie, monkeypatch):
         """The badge itself is aria-hidden — a bare "3" read aloud is noise —
@@ -1934,3 +1952,67 @@ class TestTheNeedsYouPanelScript:
     def test_since_times_are_hydrated(self):
         js = self._js()
         assert 'querySelectorAll("time[data-act-when], time[data-act-since]")' in js
+
+
+class TestTheCardCountsAddUpToTheBadge:
+    """`attention_by_agent` splits the badge's own per-schedule count by agent,
+    so the cards on /agents sum to the rail's number."""
+
+    def _patch(self, monkeypatch, counts, schedules, *, raise_=None):
+        import app.services.agent_activity as svc
+
+        class Runs:
+            def count_attention_by_schedule(self, owner):
+                if raise_:
+                    raise raise_
+                return counts
+
+        class Schedules:
+            def list_for_owner(self, owner):
+                return schedules
+
+        monkeypatch.setattr(svc, "agent_runs_repo", lambda: Runs())
+        monkeypatch.setattr(svc, "agent_schedules_repo", lambda: Schedules())
+        return svc
+
+    def test_schedules_are_counted_per_agent(self, monkeypatch):
+        svc = self._patch(
+            monkeypatch,
+            {"s1": 7, "s2": 1, "s3": 2},
+            [
+                {"id": "s1", "agent_id": "a1"},
+                {"id": "s2", "agent_id": "a1"},
+                {"id": "s3", "agent_id": "a2"},
+                {"id": "s4", "agent_id": "a2"},
+            ],
+        )
+        out = svc.attention_by_agent("u1")
+        assert out == {"a1": 2, "a2": 1}, "schedules, not runs: seven failures of s1 are one"
+        assert sum(out.values()) == 3
+
+    def test_unanswerable_means_no_marks(self, monkeypatch):
+        from src.repositories import RequiresPostgresBackend
+
+        svc = self._patch(monkeypatch, {}, [], raise_=RequiresPostgresBackend("agent_runs"))
+        assert svc.attention_by_agent("u1") == {}
+        svc = self._patch(monkeypatch, {}, [], raise_=RuntimeError("boom"))
+        assert svc.attention_by_agent("u1") == {}
+
+
+class TestAShowLinkOpensTheRightView:
+    @staticmethod
+    def _js() -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
+            encoding="utf-8"
+        )
+
+    def test_the_url_wins_over_the_remembered_view(self):
+        js = self._js()
+        wire = js[js.index("  function wire() {") :]
+        assert wire.index("restoreView();") < wire.index("applyUrlView();"), "the link must be applied last"
+        apply = js[js.index("function applyUrlView") :]
+        apply = apply[: apply.index("\n  }\n")]
+        assert 'get("show")' in apply and 'toolbar.setFacet("state"' in apply
+        assert "if (!opt) return;" in apply, "an unknown value must not leave an empty filter"

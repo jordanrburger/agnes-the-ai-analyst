@@ -858,6 +858,21 @@
     toolbar.apply();
   }
 
+  /** `?show=attention` (the /agents notice's Review, an agent card's "needs
+   *  you" line) opens the page already narrowed to that state. Applied AFTER
+   *  the remembered view so a link someone followed wins over what the page
+   *  last looked like; an unknown or empty-for-this-page value is ignored
+   *  rather than leaving a filter that shows nothing. */
+  function applyUrlView() {
+    var show = null;
+    try { show = new URLSearchParams(window.location.search).get("show"); } catch (e) { return; }
+    if (!show || !toolbar) return;
+    var opt = document.querySelector('#act-filter-menu input[name="act-state"][value="' + show.replace(/[^a-z_]/g, "") + '"]');
+    if (!opt) return;
+    toolbar.setFacet("state", opt.value, true);
+    toolbar.apply();
+  }
+
   /** The prompt is one line; "More" shows only when that line is actually
    *  cut, which can only be measured once the panel is on screen. Unfolds in
    *  place and folds back — the row's height is the reader's choice. */
@@ -918,6 +933,7 @@
     hydrateTimes(document);
     wireToolbar();
     restoreView();
+    applyUrlView();
     wireNeeds();
     var rows = document.querySelectorAll(".act-row");
     Array.prototype.forEach.call(rows, function (row) {

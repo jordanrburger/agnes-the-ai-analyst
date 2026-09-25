@@ -25,3 +25,8 @@
   row dots, the tab count and the rail badge are one number. Rows on
   `GET /api/v1/agent-schedules` gain `attention_summary`. The row menu's
   item now reads "Dismiss all runs of this schedule".
+- **The rail badge leads somewhere.** `/agents`, where the badge lands, now
+  says how many schedules need you with a **Review** button that opens the
+  Schedules tab already filtered to them, and each agent card with a problem
+  says "2 schedules need you". The cards add up to the badge.
+  `/agents/schedules?show=<state>` opens the tab on any of its Show filters.

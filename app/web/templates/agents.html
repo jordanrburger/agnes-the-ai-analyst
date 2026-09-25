@@ -123,6 +123,9 @@
      "this card is missing something". */
   .ag-fact.is-zero { color: var(--ds-text-muted); font-weight: 500; opacity: 0.6; }
   .ag-chat-arrow { margin-left: 4px; font-weight: 500; }
+  .ag-card-attn { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); text-decoration: none; }
+  .ag-card-attn:hover, .ag-card-attn:focus-visible { color: var(--ds-text-primary); text-decoration: underline; }
+  .ag-card-attn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ds-primary); flex: 0 0 auto; }
   .ag-card-acts { display: flex; align-items: center; gap: 4px; }
   /* The primary action on a card — an agent you cannot talk to is a form you
      filled in. Anchor, not a button: it is a navigation, and the card's own
@@ -246,6 +249,18 @@
    `can_chat_here` is the same `can_access` the runtime enforces, so the two
    cannot disagree; an admin passes it by god-mode exactly as they pass the
    route (TCRD-283). #}
+{#- Where the rail badge lands (decision D2 of the scheduled-agents UX plan):
+    the badge says a number beside the word Agents, so this page says what the
+    number is and hands the reader straight to it. Server-rendered from the
+    same count the badge shows, and only changes on a page load — a Dismiss
+    happens on the Schedules tab — so it never moves the page under a reader. -#}
+{% if agent_attention_count %}
+  {{ page_notice(('1 schedule needs you' if agent_attention_count == 1 else agent_attention_count ~ ' schedules need you'),
+                 'A scheduled run failed or asked a question while nobody was watching. See what happened, fix it or dismiss it on the Schedules tab.',
+                 label='Schedules that need you',
+                 cta_label='Review', cta_href='/agents/schedules?show=attention',
+                 id='ag-attention-notice') }}
+{% endif %}
 {% if not can_chat_here %}
   {% if chat_enabled %}
   {{ page_notice('You can build agents here, but you cannot chat with them yet',
@@ -260,6 +275,8 @@
 </div>
 {# Server-rendered, RBAC-scoped ingredients for the builder. #}
 <script type="application/json" id="ag-knowledge-data">{{ knowledge_sources | tojson }}</script>
+{# `{agent_id: schedules that need you}` — the badge's number split by agent. #}
+<script type="application/json" id="ag-attention-data">{{ (agent_attention_by_agent or {}) | tojson }}</script>
 {# Instance switches the autonomy sections (js/agents_autonomy.js) word
    themselves around. `inbound_triggers_enabled` is exposed by no API — the
    management routes work either way, only the public fire URL is gated — so
@@ -559,6 +576,14 @@
   /* Rendered from the shared icon macro rather than hand-copied path data, so
      the builder's notice glyph cannot drift from the head's. */
   var WARN_SVG = {{ ico.icon('warning', 15) | tojson }};
+  var ATTENTION_BY_AGENT = (function () {
+    try {
+      var el = document.getElementById('ag-attention-data');
+      return el ? JSON.parse(el.textContent || '{}') : {};
+    } catch (e) {
+      return {};
+    }
+  })();
   /* The card footer's three slots, in the icons the builder's own sections
      wear (Data & resources → database, Capabilities → tools, Schedules →
      clock), so a slot is learnable from the page it points at. From the
@@ -693,6 +718,20 @@
     '</section>';
   }
 
+  /* "2 schedules need you", on the card of the agent the rail badge is
+     about — so a reader who followed the badge here sees WHICH agent, not
+     only the notice above. A link straight to the Schedules tab's Needs-you
+     view; the card click handler leaves it alone (`.ag-card-attn`). Read with
+     a `typeof` guard: the card renderers also run under node in tests. */
+  function attentionLineHtml(a) {
+    var map = (typeof ATTENTION_BY_AGENT !== 'undefined' && ATTENTION_BY_AGENT) || {};
+    var n = map[a.id] || 0;
+    if (!n) return '';
+    return '<a class="ag-card-attn" href="/agents/schedules?show=attention">' +
+      '<span class="ag-card-attn-dot" aria-hidden="true"></span>' +
+      (n === 1 ? '1 schedule needs you' : n + ' schedules need you') + '</a>';
+  }
+
   function agentCard(a) {
     // The card IS the builder affordance, in both states: this page configures
     // agents, and the card stands for the configuration. Its anatomy, top to
@@ -744,6 +783,7 @@
         trailingControlHtml(a) +
       '</div>' +
       '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
+      attentionLineHtml(a) +
       '<div class="ag-card-foot">' +
         '<span class="ag-card-count">' + facts + '</span>' +
         '<span class="ag-card-acts">' + alt + '</span>' +
@@ -2819,6 +2859,9 @@
     // The card's row menu (and the menu it opens) is the shared component's
     // own; a click there must not also open the builder underneath it.
     if (e.target.closest('.chat-rowmenu-btn, .chat-rowmenu')) return;
+    // The card's "N schedules need you" is a plain link to another page; it
+    // must not also open the builder underneath it.
+    if (e.target.closest('.ag-card-attn')) return;
     // Backdrop click closes the picker — but only when the click is ON the
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
