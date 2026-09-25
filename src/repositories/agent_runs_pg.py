@@ -68,11 +68,20 @@ _ATTENTION_KINDS_SQL = ", ".join(f"'{k}'" for k in sorted(ATTENTION_TRIGGER_KIND
 #: agents with `deleted_at IS NULL`), so the badge and the table count the
 #: same things — a run whose agent was soft-deleted but whose schedule row
 #: outlived the cascade would otherwise be a "1" nobody can find.
+#:
+#: A schedule run a PERSON started (Run now, `triggered_by_user_id` set) is
+#: left out: whoever clicked it is watching the result, so its failure is not
+#: news to anyone (decision D5 of the scheduled-agents UX plan). Scoped to
+#: `schedule` runs on purpose — the sweep opens its runs with NO
+#: `triggered_by_user_id`, which is what this rule rests on, while
+#: artifact-watch webhook runs DO set it with nobody watching, and a blanket
+#: "person-triggered" exclusion would mute them the day `webhook` joins
+#: `ATTENTION_TRIGGER_KINDS`.
 _ATTENTION_SQL = (
     f"trigger_kind IN ({_ATTENTION_KINDS_SQL}) "
-    "AND (trigger_kind <> 'schedule' OR EXISTS "
+    "AND (trigger_kind <> 'schedule' OR (triggered_by_user_id IS NULL AND EXISTS "
     "(SELECT 1 FROM agent_schedules s JOIN agents a ON a.id = s.agent_id "
-    "WHERE s.id = agent_runs.trigger_ref AND a.deleted_at IS NULL))"
+    "WHERE s.id = agent_runs.trigger_ref AND a.deleted_at IS NULL)))"
 )
 
 #: Bound on what this repo will actually fetch. Deliberately one more than

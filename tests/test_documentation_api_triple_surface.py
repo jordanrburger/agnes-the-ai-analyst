@@ -1579,6 +1579,9 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/{slug}/schedules/{schedule_id}": _AGENT_SCHEDULES_REASON,
+    # Run now — CLI `agnes agent schedule run`; no MCP tool, for the schedules
+    # CRUD's own reason (starting unattended work is not an agent's to do).
+    "/api/v1/agents/{slug}/schedules/{schedule_id}/run": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}": _AGENT_TRIGGERS_REASON,

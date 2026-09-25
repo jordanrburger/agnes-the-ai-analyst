@@ -1363,6 +1363,37 @@ def schedule_edit(
         typer.echo(f"Its next run is the next tick of '{out.get('schedule')}' from now.")
 
 
+@schedule_app.command("run")
+def schedule_run(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    name: str = typer.Argument(..., help="Schedule name"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Run a scheduled run once, now — to test it without waiting for its tick.
+
+    The next scheduled run is not moved, and a failure here does not count
+    towards what needs you: you are watching this one. Works on a paused
+    schedule and on a draft agent. Maps to
+    `POST /api/v1/agents/{slug}/schedules/{id}/run`."""
+    row = _resolve_schedule(slug, name)
+    resp = api_post(f"/api/v1/agents/{slug}/schedules/{row['id']}/run", json={})
+    if resp.status_code == 409:
+        detail = (resp.json() or {}).get("detail") or {}
+        typer.echo(f"{name} is already running. Wait for it to finish.", err=True)
+        if detail.get("run_id"):
+            typer.echo(f"Follow it: agnes agent run {slug} {detail['run_id']}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 202:
+        _fail(resp)
+    out = resp.json()
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    typer.echo(f"Started {name}.")
+    if out.get("run_id"):
+        typer.echo(f"Follow it: agnes agent run {slug} {out['run_id']}")
+
+
 @schedule_app.command("remove")
 def schedule_remove(
     slug: str = typer.Argument(..., help="Agent slug"),

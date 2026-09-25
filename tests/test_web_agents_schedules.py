@@ -2094,3 +2094,27 @@ class TestNewScheduleFromTheSchedulesTab:
         )
         assert "params.get('new_schedule')" in page and "params.delete('new_schedule')" in page
         assert "else if (opts && opts.newSchedule) focus = true;" in page
+
+
+class TestRunNowOnBothPages:
+    @staticmethod
+    def _read(rel: str) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
+
+    def test_the_schedules_row_menu_offers_it_and_follows_the_run(self):
+        js = self._read("app/web/static/js/agent_schedules.js")
+        assert 'id: "run-now"' in js and 'label: "Run now"' in js
+        run = js[js.index("function runNow") :]
+        run = run[: run.index("\n  }\n")]
+        assert '"/run"' in run and "followRun(" in run and "paintLastRun(row" in run
+        assert "res.status === 409" in run, "a second press must say it is already running"
+
+    def test_the_builder_rows_offer_it(self):
+        page = self._read("app/web/templates/agents.html")
+        assert "data-ag-sch-run=" in page
+        assert "t.hasAttribute('data-ag-sch-run')" in page
+        run = page[page.index("function runScheduleNow") :]
+        run = run[: run.index("\n  }\n")]
+        assert "/run'" in run and "loadSchedules(a).then(refreshSchedulesRows)" in run

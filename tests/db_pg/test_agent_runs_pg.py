@@ -479,6 +479,34 @@ class TestALaterSuccessClearsEarlierFailures:
         assert repo.count_attention_for_owner("u_owner") == 1
 
 
+class TestARunSomeoneStartedIsNotNews:
+    """Decision D5: a Run now that fails is watched by the person who clicked
+    it, so it does not light the badge — a sweep's failure still does."""
+
+    def test_a_run_now_failure_asks_nobody(self, repo, pg_engine):
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_now", trigger_ref=sid, triggered_by_user_id="u_owner")
+        repo.close_run("run_now", "failed", error_code="boom")
+        assert repo.count_attention_for_owner("u_owner") == 0
+        assert repo.count_attention_by_schedule("u_owner") == {}
+
+    def test_a_sweep_failure_still_does(self, repo, pg_engine):
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_swept", trigger_ref=sid)
+        repo.close_run("run_swept", "failed", error_code="boom")
+        assert repo.count_attention_for_owner("u_owner") == 1
+
+    def test_a_run_now_success_still_clears_earlier_sweep_failures(self, repo, pg_engine):
+        """Pressing Run now after fixing the cause and seeing it succeed is
+        the problem answered — D1 applies whoever started the run."""
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_swept", trigger_ref=sid, started=_T0)
+        repo.close_run("run_swept", "failed", error_code="boom")
+        _open(repo, "run_now", trigger_ref=sid, triggered_by_user_id="u_owner", started=_T0 + timedelta(hours=1))
+        repo.close_run("run_now", "succeeded")
+        assert repo.count_attention_for_owner("u_owner") == 0
+
+
 class TestDismissingManyAtOnce:
     """`acknowledge_attention_for_owner` — "Dismiss all", and a row's Dismiss,
     as one statement over exactly the set the badge counts."""

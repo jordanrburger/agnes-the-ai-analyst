@@ -762,6 +762,92 @@
     });
   }
 
+  /** The Last run cell, re-drawn from one run — used while a Run now is in
+   *  flight and once it lands, so the row says what is happening without a
+   *  reload. Keeps any "N earlier need you" note under it. */
+  function paintLastRun(row, run) {
+    var cellEl = row.cells && row.cells[3];
+    if (!cellEl) return;
+    var note = cellEl.querySelector("[data-attn-note]");
+    cellEl.textContent = "";
+    cellEl.appendChild(badge(run.status));
+    var t = document.createElement("time");
+    t.className = "act-when";
+    t.dateTime = run.started_at || "";
+    t.textContent = " " + (when(run.started_at) || "just now");
+    cellEl.appendChild(t);
+    if (note) cellEl.appendChild(note);
+  }
+
+  var TERMINAL = { succeeded: 1, failed: 1, needs_attention: 1, cancelled: 1, expired: 1 };
+
+  /** Poll one run until it lands, then say how it went. Every 3 seconds, for
+   *  up to ten minutes — past that the row keeps "Running" and the reader can
+   *  reload; a run that long is not something to watch in a toast. */
+  function followRun(slug, runId, onDone) {
+    var tries = 0;
+    function tick() {
+      tries += 1;
+      fetch("/api/v1/agents/" + encodeURIComponent(slug) + "/runs/" + encodeURIComponent(runId), {
+        credentials: "same-origin",
+      })
+        .then(function (r) {
+          return r.ok ? r.json() : null;
+        })
+        .then(function (run) {
+          if (run && TERMINAL[run.status]) return onDone(run);
+          if (tries < 200) setTimeout(tick, 3000);
+        })
+        .catch(function () {
+          if (tries < 200) setTimeout(tick, 3000);
+        });
+    }
+    setTimeout(tick, 2000);
+  }
+
+  /** Run now (scheduled-agents UX plan, Task 8): the schedule once, outside
+   *  its cadence, which the server leaves untouched. The row shows Running at
+   *  once and its result when it lands; an opened history reloads. */
+  function runNow(row) {
+    var slug = row.dataset.agentSlug;
+    var name = (row.querySelector(".act-name") || {}).textContent || "the schedule";
+    fetch(
+      "/api/v1/agents/" + encodeURIComponent(slug) + "/schedules/" + encodeURIComponent(row.dataset.scheduleId) + "/run",
+      { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" }
+    )
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (body) {
+          return { status: r.status, body: body };
+        });
+      })
+      .then(function (res) {
+        if (res.status === 409) {
+          if (window.appToast) window.appToast({ msg: name + " is already running.", kind: "info" });
+          return;
+        }
+        if (res.status !== 202 || !res.body.run_id) {
+          if (window.appToast) window.appToast({ msg: "Couldn’t start " + name + " — try again.", kind: "error" });
+          return;
+        }
+        paintLastRun(row, { status: "running", started_at: new Date().toISOString() });
+        if (window.appToast) window.appToast({ msg: "Started " + name + ". Its result will show on this row.", kind: "info" });
+        followRun(slug, res.body.run_id, function (run) {
+          paintLastRun(row, run);
+          if (typeof row._reloadRuns === "function") row._reloadRuns();
+          var ok = run.status === "succeeded";
+          if (window.appToast) {
+            window.appToast({
+              msg: ok ? name + " succeeded." : name + " " + String(run.status).replace(/_/g, " ") + (run.error_message ? ": " + run.error_message : "."),
+              kind: ok ? "success" : "error",
+            });
+          }
+        });
+      })
+      .catch(function () {
+        if (window.appToast) window.appToast({ msg: "Couldn’t start " + name + " — try again.", kind: "error" });
+      });
+  }
+
   function menuFor(row) {
     if (!window.chatRowMenu) return null;
     var name = (row.querySelector(".act-name") || {}).textContent || "this schedule";
@@ -782,7 +868,7 @@
         var needs = row.dataset.needsAttention === "1";
         return [
         // No Reconnect in the menu: it acts on a connection, not on this
-        // schedule, and the Next run cell already carries the link on the row.
+        // schedule, and the card above the table carries it once for all.
         // Reachable from the ROW, not only from inside its opened history: the
         // reader arrived here because something needs them, and the action that
         // answers that must not be two clicks behind a disclosure — which on an
@@ -809,6 +895,13 @@
               },
             }
           : null,
+        {
+          id: "run-now",
+          label: "Run now",
+          run: function () {
+            runNow(row);
+          },
+        },
         {
           id: "toggle",
           label: paused ? "Resume" : "Pause",
@@ -985,6 +1078,12 @@
       var body = panel.querySelector("[data-act-runs-body]");
       var loaded = false;
 
+      // A Run now that lands re-reads an OPEN history; a closed one simply
+      // fetches fresh the next time it is opened.
+      row._reloadRuns = function () {
+        if (btn.getAttribute("aria-expanded") === "true") load(body, row, true);
+        else loaded = false;
+      };
       btn.addEventListener("click", function () {
         var open = btn.getAttribute("aria-expanded") === "true";
         btn.setAttribute("aria-expanded", open ? "false" : "true");

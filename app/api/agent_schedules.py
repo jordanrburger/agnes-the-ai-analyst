@@ -41,6 +41,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.chat.structured_output import response_format_error, schema_directive
+from src.audit_helpers import log_safe
 from src.repositories import (
     agent_runs_repo,
     agent_schedules_repo,
@@ -308,6 +309,80 @@ async def delete_schedule(
         raise _err(404, "schedule_not_found", "Schedule not found")
     repo.delete(schedule_id)
     _audit(user["id"], "agent_schedule.delete", schedule_id, {"agent_id": agent["id"]})
+
+
+#: A run of the schedule already in flight: Run now waits for it instead of
+#: stacking a second one on top.
+_IN_FLIGHT = ("queued", "running")
+
+
+@router.post("/{slug}/schedules/{schedule_id}/run", status_code=202)
+async def run_schedule_now(
+    slug: str,
+    schedule_id: str,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Run this schedule once, now — the way to test one without waiting for
+    its next tick (scheduled-agents UX plan, Task 8).
+
+    The same job the sweep would send (`_enqueue_schedule_job`: the
+    schedule's own prompt and `response_format`), with three differences,
+    each on purpose:
+
+    - it never touches the cadence: no claim, no `last_run_at` /
+      `last_status` write, so the next scheduled run happens when it would
+      have anyway (D4);
+    - it runs a DISABLED schedule, and one on a DRAFT agent (D3): a person is
+      testing it while they watch, and the draft rule exists to stop runs
+      nobody watches;
+    - the run records who started it (`triggered_by_user_id`), which keeps a
+      failure out of the owner's attention badge — the person who clicked is
+      looking at the result (D5).
+
+    `409 run_in_progress` while this schedule's newest run is still queued or
+    running. Owner only (404 for anyone else's agent, like every schedule
+    route), interactive session only. Postgres app-state only: without
+    `agent_runs` there is no run to record or to show, so the DuckDB backend
+    answers the typed `501`.
+    """
+    agent = _load_agent_by_slug(slug, user)
+    row = agent_schedules_repo().get(schedule_id)
+    if row is None or row["agent_id"] != agent["id"]:
+        raise _err(404, "schedule_not_found", "Schedule not found")
+    runs = agent_runs_repo()  # RequiresPostgresBackend -> the typed 501
+    latest = runs.latest_for_trigger("schedule", row["id"])
+    if latest is not None and latest.get("status") in _IN_FLIGHT:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "run_in_progress",
+                "message": "This schedule is already running. Wait for that run to finish.",
+                "run_id": latest["id"],
+            },
+        )
+    owner = users_repo().get_by_id(agent["owner_user_id"]) or user
+    now = datetime.now(timezone.utc)
+    # Per-second: a double-click lands on the same job at the jobs table and,
+    # below, on the same run — never two runs for one press.
+    idempotency_key = f"agent-schedule-manual:{row['id']}:{int(now.timestamp())}"
+    try:
+        job = _enqueue_schedule_job(row, agent, owner, idempotency_key=idempotency_key, manual=True)
+    except Exception:
+        logger.exception("agent_schedule %s: Run now enqueue failed", row["id"])
+        raise _err(503, "enqueue_failed", "Could not start the run — try again in a moment.")
+    existing = runs.get_by_job_id(job["id"])
+    run_id = existing["id"] if existing else _open_run_for_schedule(
+        row, agent, job["id"], now, triggered_by_user_id=user["id"]
+    )
+    log_safe(
+        user_id=user["id"],
+        action="agent_schedule.run_now",
+        resource=f"agent_schedule:{row['id']}",
+        params={"agent_id": agent["id"], "job_id": job["id"], "run_id": run_id},
+        result="success",
+    )
+    return {"run_id": run_id, "job_id": job["id"]}
 
 
 # ---------------------------------------------------------------------------

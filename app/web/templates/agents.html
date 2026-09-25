@@ -1719,6 +1719,7 @@
           '<div class="ag-sch-last">' + fired + '</div>' +
         '</div>' +
         '<span class="ag-sch-acts">' +
+          '<button type="button" class="ag-edit" data-ag-sch-run="' + esc(s.id) + '" title="Run it once now, to test it. The next scheduled run is not moved.">Run now</button>' +
           '<button type="button" class="ag-edit" data-ag-sch-edit="' + esc(s.id) + '"' + (schedForm && schedForm.editing === s.id ? ' aria-pressed="true"' : '') + '>Edit</button>' +
           '<button type="button" class="ag-tglbtn' + (s.enabled ? ' on' : '') + '" data-ag-sch-toggle="' + esc(s.id) + '">' + (s.enabled ? '✓ On' : 'Off') + '</button>' +
           '<button type="button" class="ag-del" data-ag-sch-del="' + esc(s.id) + '">Delete</button>' +
@@ -2894,7 +2895,7 @@
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve]');
+    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve]');
     if (!t) return;
     var a = current();
     /* The engine's cards. The shell drew them; the answers go back on the
@@ -3053,6 +3054,8 @@
       createSchedule(a, t);
     } else if (t.hasAttribute('data-ag-sch-edit') && a) {
       if (startScheduleEdit(t.getAttribute('data-ag-sch-edit'))) { renderBuilder(); focusScheduleForm(); }
+    } else if (t.hasAttribute('data-ag-sch-run') && a) {
+      runScheduleNow(a, t.getAttribute('data-ag-sch-run'), t);
     } else if (t.hasAttribute('data-ag-sch-save') && a) {
       saveScheduleEdit(a, t);
     } else if (t.hasAttribute('data-ag-sch-cancel')) {
@@ -3162,6 +3165,56 @@
         var ae = document.activeElement;
         if (!ae || ae === document.body) go(true);
       }, ms);
+    });
+  }
+
+  /* Run now (scheduled-agents UX plan, Task 8): the schedule once, outside
+     its cadence, which the server leaves untouched. The button says Running…
+     until the run lands, then the result arrives as a toast and the rows
+     refresh; the whole history is on the Schedules tab. */
+  function runScheduleNow(a, id, btn) {
+    var row = (schedules || []).find(function (s) { return s.id === id; });
+    var name = row ? row.name : 'the schedule';
+    btn.disabled = true;
+    btn.textContent = 'Running…';
+    function done(label) {
+      btn.disabled = false;
+      btn.textContent = label || 'Run now';
+    }
+    fetch(schedUrl(a, id) + '/run', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; });
+    }).then(function (res) {
+      if (res.status === 409) { done(); if (window.appToast) window.appToast({ kind: 'info', msg: name + ' is already running.' }); return; }
+      if (res.status !== 202 || !res.body.run_id) {
+        done();
+        if (window.appToast) window.appToast({ kind: 'error', msg: 'Couldn’t start ' + name + ' — try again.' });
+        return;
+      }
+      var tries = 0;
+      (function tick() {
+        tries += 1;
+        fetch('/api/v1/agents/' + encodeURIComponent(a.slug) + '/runs/' + encodeURIComponent(res.body.run_id), { credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (run) {
+            var terminal = run && ['succeeded', 'failed', 'needs_attention', 'cancelled', 'expired'].indexOf(run.status) >= 0;
+            if (!terminal) { if (tries < 200) setTimeout(tick, 3000); else done(); return; }
+            done();
+            var ok = run.status === 'succeeded';
+            if (window.appToast) {
+              window.appToast({
+                kind: ok ? 'success' : 'error',
+                msg: ok ? name + ' succeeded.' : name + ' ' + String(run.status).replace(/_/g, ' ') + (run.error_message ? ': ' + run.error_message : '.')
+              });
+            }
+            loadSchedules(a).then(refreshSchedulesRows);
+          })
+          .catch(function () { if (tries < 200) setTimeout(tick, 3000); else done(); });
+      })();
+    }).catch(function () {
+      done();
+      if (window.appToast) window.appToast({ kind: 'error', msg: 'Couldn’t start ' + name + ' — try again.' });
     });
   }
 

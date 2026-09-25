@@ -41,6 +41,13 @@
   your agent's add form, or lets you pick the agent when you have several
   (drafts marked). The default agent is now called by the instance's name
   on this page, as it is everywhere else, not "Default".
+- **Run now.** Test a schedule without waiting for its next time: **Run
+  now** on the Schedules tab's row menu and on each schedule in the agent
+  builder. The row shows Running, then the result. It never moves the next
+  scheduled run, works on a paused schedule and a draft agent, and a failure
+  of a run you started yourself doesn't count towards what needs you, since
+  you're watching it. `POST /api/v1/agents/{slug}/schedules/{id}/run`; CLI:
+  `agnes agent schedule run <slug> <name>`.
 
 ### Fixed
 

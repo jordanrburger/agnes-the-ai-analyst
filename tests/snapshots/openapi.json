@@ -83015,6 +83015,78 @@
         ]
       }
     },
+    "/api/v1/agents/{slug}/schedules/{schedule_id}/run": {
+      "post": {
+        "description": "Run this schedule once, now \u2014 the way to test one without waiting for\nits next tick (scheduled-agents UX plan, Task 8).\n\nThe same job the sweep would send (`_enqueue_schedule_job`: the\nschedule's own prompt and `response_format`), with three differences,\neach on purpose:\n\n- it never touches the cadence: no claim, no `last_run_at` /\n  `last_status` write, so the next scheduled run happens when it would\n  have anyway (D4);\n- it runs a DISABLED schedule, and one on a DRAFT agent (D3): a person is\n  testing it while they watch, and the draft rule exists to stop runs\n  nobody watches;\n- the run records who started it (`triggered_by_user_id`), which keeps a\n  failure out of the owner's attention badge \u2014 the person who clicked is\n  looking at the result (D5).\n\n`409 run_in_progress` while this schedule's newest run is still queued or\nrunning. Owner only (404 for anyone else's agent, like every schedule\nroute), interactive session only. Postgres app-state only: without\n`agent_runs` there is no run to record or to show, so the DuckDB backend\nanswers the typed `501`.",
+        "operationId": "run_schedule_now_api_v1_agents__slug__schedules__schedule_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "title": "Schedule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Schedule Now",
+        "tags": [
+          "agent-schedules"
+        ]
+      }
+    },
     "/api/v1/agents/{slug}/sessions": {
       "post": {
         "operationId": "create_agent_session_api_v1_agents__slug__sessions_post",
