@@ -12,6 +12,15 @@
 // runnable under plain `node` (which is how the guards in
 // tests/test_chat_upstream_rate_limit_copy.py exercise them).
 
+// A static file has no server templating, so the instance's configurable
+// product brand (see app.instance_config.get_instance_brand_short) is not
+// otherwise reachable here — a hardcoded "Agnes" in this module leaks into
+// a white-labeled deployment's own transcripts. chat.html sets this global
+// (`window.AGNES_BRAND_SHORT`) before loading this module; a module-scope
+// read is fine because a browser tab does not need to observe a live config
+// change mid-session — a page reload already refreshes it.
+const BRAND = (typeof window !== "undefined" && window.AGNES_BRAND_SHORT) || "Agnes";
+
 /** The sentences themselves, named once.
  *
  *  Three functions in this module answer overlapping questions, and each of
@@ -255,7 +264,7 @@ export function requestErrorTone(status, code) {
  *  what was reported on it. So the words that describe a control live with
  *  the control, and the server keeps authoring the text-only version. */
 export const NO_ANSWER_STOP_WITH_ACTION =
-  "No answer provided, so Agnes stopped here. Reply with your answer, or pick up from this point.";
+  `No answer provided, so ${BRAND} stopped here. Reply with your answer, or pick up from this point.`;
 
 /** `opts.canResume` says a Continue control is being rendered beside this
  *  sentence — see NO_ANSWER_STOP_WITH_ACTION. Every other caller passes
@@ -288,7 +297,7 @@ export function chatErrorCopy(raw, kind, opts) {
      wording belongs with the control (NO_ANSWER_STOP_WITH_ACTION). */
   if (/human_input_timeout/i.test(k)) {
     if (opts && opts.canResume) return NO_ANSWER_STOP_WITH_ACTION;
-    return msg || "No answer provided, so Agnes stopped here. " +
+    return msg || `No answer provided, so ${BRAND} stopped here. ` +
       "Reply and it will pick up from this point.";
   }
   // ws_stream's reader_loop (app/api/chat.py): an exception between

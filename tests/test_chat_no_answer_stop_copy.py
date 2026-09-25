@@ -21,7 +21,12 @@ from pathlib import Path
 
 import pytest
 
-from app.chat.runner import TURN_STOPPED_NO_ANSWER
+from app.chat.runner import turn_stopped_no_answer_message
+
+# Default-brand copy, matched against the node-driven JS below where no
+# instance brand override is in play — see the dedicated white-label test
+# further down for the configurable case.
+TURN_STOPPED_NO_ANSWER = turn_stopped_no_answer_message()
 
 CHAT_ERRORS_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "chat_errors.js"
 CHAT_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "chat.js"
@@ -47,6 +52,22 @@ def _copy(cases):
 
 def _tone(cases):
     return _run_js(f"process.stdout.write(JSON.stringify({json.dumps(cases)}.map(([k, m]) => M.chatErrorTone(m, k))));")
+
+
+def _run_js_with_brand(brand: str, body: str):
+    """Like ``_run_js``, but with ``window.AGNES_BRAND_SHORT`` set before the
+    module loads — chat_errors.js reads it once, at module-scope, exactly
+    like a real page load with chat.html's inline global set before the
+    module script tag. A dynamic ``import()`` (rather than the static one
+    ``_run_js`` uses) is what lets the global land before the module body
+    runs."""
+    script = (
+        f"globalThis.window = {{ AGNES_BRAND_SHORT: {json.dumps(brand)} }};\n"
+        f"const M = await import({json.dumps(CHAT_ERRORS_JS.as_uri())});\n{body}\n"
+    )
+    out = subprocess.run([_node(), "--input-type=module", "-e", script], capture_output=True, text=True)
+    assert out.returncode == 0, f"node failed:\n{out.stderr}"
+    return json.loads(out.stdout)
 
 
 def _copy_with_action(cases):
@@ -91,6 +112,36 @@ class TestNoAnswerStopCopy:
         """Nothing broke: a person stepped away and Agnes waited, then stopped.
         The danger palette is for a crashed runner."""
         assert _tone([["human_input_timeout", TURN_STOPPED_NO_ANSWER]]) == ["warn"]
+
+
+class TestNoAnswerStopCopyIsWhiteLabelSafe:
+    """A white-labeled instance's OWN product name belongs in its own users'
+    transcripts, never the literal "Agnes" — the bug this ticket fixes.
+    chat.html sets `window.AGNES_BRAND_SHORT` before this module loads (see
+    the matching Python-side test in ``TestNoAnswerMessageIsWhiteLabelSafe``
+    below for the server-authored half of the same sentence)."""
+
+    def test_the_fallback_sentence_uses_the_configured_brand(self):
+        (copy,) = _run_js_with_brand(
+            "Acme",
+            'process.stdout.write(JSON.stringify([M.chatErrorCopy("", "human_input_timeout")]));',
+        )
+        assert "no answer provided, so acme stopped here" in copy.lower()
+        assert "agnes" not in copy.lower()
+
+    def test_the_with_action_sentence_uses_the_configured_brand(self):
+        (copy,) = _run_js_with_brand(
+            "Acme",
+            "process.stdout.write(JSON.stringify([M.chatErrorCopy('', 'human_input_timeout', { canResume: true })]));",
+        )
+        assert "no answer provided, so acme stopped here" in copy.lower()
+        assert "agnes" not in copy.lower()
+
+    def test_no_global_at_all_still_falls_back_to_agnes(self):
+        """The default page load, and every other node context in this file
+        (``_run_js``), never sets the global — must not blow up or go blank."""
+        (copy,) = _copy([["human_input_timeout", ""]])
+        assert "no answer provided, so agnes stopped here" in copy.lower()
 
 
 class TestResumingWithoutTyping:
@@ -227,3 +278,37 @@ class TestReloadRendersTheSameNoAnswerCopy:
         # The generic note is still the fallback for every OTHER interrupted
         # reason (idle_ttl, ws_disconnect, a server restart, ...).
         assert "This answer was interrupted before it finished." in body
+
+
+class TestNoAnswerMessageIsWhiteLabelSafe:
+    """The server-authored half of the same bug: both sentences hardcoded
+    the literal "Agnes" instead of the instance's configurable product
+    brand, which leaks into a white-labeled deployment's own users' chat
+    transcripts. The matching client-side half is
+    ``TestNoAnswerStopCopyIsWhiteLabelSafe`` above."""
+
+    def test_turn_stopped_message_uses_the_configured_brand(self, monkeypatch):
+        monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme IQ")
+        from app.chat import runner
+
+        message = runner.turn_stopped_no_answer_message()
+        assert "Acme IQ stopped here" in message
+        assert "Agnes" not in message
+
+    def test_turn_stop_failed_message_uses_the_configured_brand(self, monkeypatch):
+        monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme IQ")
+        from app.chat import runner
+
+        message = runner.turn_stop_failed_no_answer_message()
+        assert "Acme IQ tried to stop this turn" in message
+        assert "Agnes" not in message
+
+    def test_default_local_config_still_says_agnes(self):
+        """No env/YAML override configured (this repo's own local test
+        config) resolves to the literal default — this is the case every
+        OTHER test in this file (and test_chat_manager.py,
+        test_chat_question_gate.py, test_kai_engine_provider.py) compares
+        against."""
+        from app.chat import runner
+
+        assert "Agnes stopped here" in runner.turn_stopped_no_answer_message()
