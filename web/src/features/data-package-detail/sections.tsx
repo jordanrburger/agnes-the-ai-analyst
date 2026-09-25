@@ -128,8 +128,10 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
           </div>
         ) : (
           <div className="dsec-empty" id="apd-empty">
-            <strong>No tables yet</strong>A table reaches analysts only through a package — this one
-            carries none, so it reaches nobody.
+            {/* The space stands in for the Jinja template's line break between the two; without
+                it the copied text reads "No tables yetA table…". */}
+            <strong>No tables yet</strong> A table reaches analysts only through a package — this
+            one carries none, so it reaches nobody.
           </div>
         ),
     },

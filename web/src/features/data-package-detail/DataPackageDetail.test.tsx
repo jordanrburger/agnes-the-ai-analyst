@@ -289,6 +289,8 @@ describe('DataPackageDetail — Tables section', () => {
     mount(PATH, ok(overview({ tables: [] })))
     expect(await screen.findByText('No tables yet')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    // Copied text keeps the heading and the sentence apart, as the Jinja page's line break does.
+    expect(document.getElementById('apd-empty')?.textContent).toContain('No tables yet A table')
   })
 })
 
@@ -415,5 +417,20 @@ describe('DataPackageDetail — request shape', () => {
     await screen.findByRole('heading', { name: 'Revenue Core' })
     const call = calls.find((c) => c.path === '/api/admin/data-packages/pkg1/overview')
     expect(call?.search).toBe('?from=access&group=g1')
+  })
+
+  it('treats an unfamiliar arrival value as no arrival context, like the Jinja page', async () => {
+    mount('/admin/data-packages/pkg1?from=admin&group=g1', ok(overview()))
+    const back = await screen.findByRole('link', { name: 'Packages' })
+    expect(back).toHaveAttribute('href', '/admin/data-packages')
+    const call = calls.find((c) => c.path === '/api/admin/data-packages/pkg1/overview')
+    expect(call?.search).toBe('')
+  })
+
+  it('sends a numeric-looking group id as the id it is', async () => {
+    mount('/admin/data-packages/pkg1?from=access&group=42', ok(overview()))
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    const call = calls.find((c) => c.path === '/api/admin/data-packages/pkg1/overview')
+    expect(call?.search).toBe('?from=access&group=42')
   })
 })
