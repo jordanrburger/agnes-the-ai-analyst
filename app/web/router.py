@@ -8474,6 +8474,11 @@ async def admin_data_packages(
 # `_mode_words` from this module by name, which the import above satisfies.
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/{{package_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/data-packages/{package_id}", response_class=HTMLResponse)
 async def admin_package_detail(
     request: Request,

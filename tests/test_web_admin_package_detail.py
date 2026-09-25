@@ -78,6 +78,30 @@ class TestPageExists:
         assert r.status_code in (302, 303, 307, 401, 403)
 
 
+class TestLegacyMirror:
+    """The `/_legacy` twin (Task 7 Step 2 of the archetypes-and-package-detail
+    plan) — the server-rendered page the SPA shell falls back to once the
+    canonical path is flipped. Same handler, stacked decorator, so the two
+    must answer identically."""
+
+    def test_renders_the_same_page(self, seeded_app):
+        c = seeded_app["client"]
+        pkg_id = _mk_pkg()
+        r = c.get(
+            f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert "Revenue Core" in r.text
+
+    def test_unknown_package_is_a_404(self, seeded_app):
+        c = seeded_app["client"]
+        r = c.get(
+            "/_legacy/admin/data-packages/pkg_does_not_exist",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 404
+
+
 class TestTheWholeLifeInReadingOrder:
     def test_carries_the_three_panels(self, seeded_app):
         c = seeded_app["client"]
