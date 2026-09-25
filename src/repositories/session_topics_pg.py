@@ -11,6 +11,7 @@ recording which half is which.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from typing import Any
 
@@ -18,6 +19,7 @@ import sqlalchemy as sa
 from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from src.db_transient import is_transient_db_error
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionTopic, SessionTopicAssignment, SessionTopicRun
 
@@ -28,6 +30,21 @@ from src.models.session_topics import SessionTopic, SessionTopicAssignment, Sess
 # "length-validated on the same rule" as the embedding column; this constant
 # and the check in ``complete_run`` are what make that claim true.
 _EMBED_DIM = 384
+
+# Bounded retry for the SERIALIZABLE conflict ``complete_run`` deliberately
+# invites (see its docstring). Short and local like the equivalent retry in
+# ``sharepoint_crawl_items_pg.py``'s ``apply_delta`` — a conflict here
+# resolves the instant the other fit's transaction commits or rolls back,
+# which has already happened by the time this call gets to retry.
+_COMPLETE_RUN_RETRY_ATTEMPTS = 5
+_COMPLETE_RUN_RETRY_BASE_S = 0.02
+_COMPLETE_RUN_RETRY_MAX_S = 0.2
+
+
+def _complete_run_retry_sleep(seconds: float) -> None:
+    """The retry loop's only wall-clock wait, behind one seam — a test can
+    monkeypatch this to assert the retry COUNT without spending the time."""
+    time.sleep(seconds)
 
 
 class SessionTopicsPgRepository:
@@ -87,12 +104,71 @@ class SessionTopicsPgRepository:
         ``SessionFacetEmbeddingsPgRepository.upsert_many`` and
         ``corpus_chunks_pg.py``'s ``add_many`` — so a wrong-dimension
         centroid never reaches a partially-written run.
+
+        Two fits can legitimately be in flight at once (the job queue is
+        at-least-once, and a stale-lease retry runs alongside the original —
+        see ``app/worker/kinds_session_topics.py``'s ``FIT_IDEMPOTENCY_KEY``
+        comment). Under READ COMMITTED, "supersede whatever is 'active', then
+        activate me" is two separate statements, each reading a snapshot taken
+        at ITS OWN start: fit A's supersede can run, and fit A's activate can
+        commit, entirely invisibly to fit B's supersede, which took its
+        snapshot before A committed anything. Both fits then see "nothing to
+        supersede" and both commit themselves 'active' — a classic write-skew
+        anomaly, not a plain lost update, so a row-level lock alone cannot
+        catch it (there is no shared row to lock when neither run was active
+        yet). The transaction below runs at ``SERIALIZABLE`` instead of the
+        engine default (``READ COMMITTED``), which makes Postgres detect
+        exactly this pattern and abort one of the two transactions with a
+        serialization failure (``40001``) at commit time; :meth:`
+        _complete_run_once`'s caller retries that transaction from scratch
+        (:data:`_COMPLETE_RUN_RETRY_ATTEMPTS`, the same bounded-retry-on-
+        transient-error shape as ``SharepointCrawlItemsPgRepository.
+        apply_delta``), and the retry's fresh snapshot sees the other fit's
+        already-committed run. Within the (re-)decided section, a fit whose
+        OWN run started before the run that is currently active does not get
+        to supersede it: that would replace newer clustering vectors with a
+        stale fit's, so the stale fit is recorded as superseded instead of
+        activated.
         """
         for t in topics:
             centroid = t.get("centroid")
             if centroid is not None and len(centroid) != _EMBED_DIM:
                 raise ValueError(f"centroid must be {_EMBED_DIM}-dim, got {len(centroid)}")
-        with self._engine.begin() as conn:
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                self._complete_run_once(
+                    run_id,
+                    topics=topics,
+                    assignments=assignments,
+                    k=k,
+                    n_conversations=n_conversations,
+                    mean_distance=mean_distance,
+                    completed_at=completed_at,
+                )
+                return
+            except Exception as exc:
+                if attempt >= _COMPLETE_RUN_RETRY_ATTEMPTS or not is_transient_db_error(exc):
+                    raise
+                wait = min(_COMPLETE_RUN_RETRY_BASE_S * (2 ** (attempt - 1)), _COMPLETE_RUN_RETRY_MAX_S)
+                _complete_run_retry_sleep(wait)
+
+    def _complete_run_once(
+        self,
+        run_id: str,
+        *,
+        topics: list[dict[str, Any]],
+        assignments: list[dict[str, Any]],
+        k: int,
+        n_conversations: int,
+        mean_distance: float,
+        completed_at: datetime,
+    ) -> None:
+        """One SERIALIZABLE attempt at :meth:`complete_run` — split out so
+        the retry loop there can re-run exactly this (idempotent: a failed
+        attempt's writes never commit, so retrying from scratch is safe)."""
+        with self._engine.connect().execution_options(isolation_level="SERIALIZABLE") as conn, conn.begin():
             if topics:
                 conn.execute(
                     pg_insert(SessionTopic.__table__),
@@ -103,8 +179,30 @@ class SessionTopicsPgRepository:
                     pg_insert(SessionTopicAssignment.__table__),
                     [{"run_id": run_id, **a} for a in assignments],
                 )
-            # Supersede first, activate second: two active runs must never
-            # coexist, not even inside this transaction's own ordering.
+            this_created_at = conn.execute(
+                select(SessionTopicRun.created_at).where(SessionTopicRun.id == run_id)
+            ).scalar_one()
+            current_active = conn.execute(
+                select(SessionTopicRun.created_at).where(SessionTopicRun.status == "active")
+            ).first()
+            if current_active is not None and current_active[0] > this_created_at:
+                # A run that started later is already active; this fit
+                # was working from older vectors, so leave it alone.
+                conn.execute(
+                    update(SessionTopicRun.__table__)
+                    .where(SessionTopicRun.id == run_id)
+                    .values(
+                        status="superseded",
+                        k=k,
+                        n_conversations=n_conversations,
+                        mean_distance=mean_distance,
+                        completed_at=completed_at,
+                    )
+                )
+                return
+            # Supersede first, activate second: two active runs must
+            # never coexist, not even inside this transaction's own
+            # ordering.
             conn.execute(
                 update(SessionTopicRun.__table__).where(SessionTopicRun.status == "active").values(status="superseded")
             )
