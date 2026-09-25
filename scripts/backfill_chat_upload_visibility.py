@@ -81,6 +81,39 @@ def _references(engine: Engine) -> dict[tuple[str, str], set[str]]:
     return refs
 
 
+def _unreferenced_uploads(engine: Engine, refs: dict[tuple[str, str], set[str]]) -> dict[tuple[str, str], set[str]]:
+    """Legacy uploads that message history has NO record of at all — a file
+    the composer saved to disk (``POST /api/chat/uploads``) but whose chat
+    never sent, so ``_references`` (which only reads sent messages) never
+    sees it, and it got no row at all: not even the zero-``visible_chat_ids``
+    one this module's docstring promises. The picker's own ``GET /api/chat/
+    uploads`` lists rows, not disk files, so without one this file could
+    never be listed or manually attached again (Devin Review on this PR).
+
+    Enumerates every uploads directory this instance actually has (`users``
+    is the source of truth for which emails to look under, since directory
+    names are a lossy slug of the email, not reversible back to it) and adds
+    an empty-``chat_ids`` entry for any filename ``refs`` did not already
+    cover.
+    """
+    from app.chat.workdir import user_uploads_dir
+
+    with engine.connect() as conn:
+        emails = [row[0] for row in conn.execute(sa.text("SELECT email FROM users")).all()]
+
+    referenced_names = {filename for (_owner, filename) in refs}
+    found: dict[tuple[str, str], set[str]] = {}
+    for email in emails:
+        uploads_dir = user_uploads_dir(email)
+        if not uploads_dir.is_dir():
+            continue
+        for path in uploads_dir.iterdir():
+            if not path.is_file() or path.name in referenced_names:
+                continue
+            found[(email, path.name)] = set()
+    return found
+
+
 def backfill(engine: Engine, *, dry_run: bool = False) -> int:
     """Write reconstructed visibility for every legacy upload. Returns the
     count of ``(owner_email, filename)`` rows written (or that would be)."""
@@ -88,13 +121,21 @@ def backfill(engine: Engine, *, dry_run: bool = False) -> int:
 
     refs = _references(engine)
     log.info("chat_upload_visibility backfill: %d (owner, filename) pair(s) found in message history", len(refs))
+    unreferenced = _unreferenced_uploads(engine, refs)
+    if unreferenced:
+        log.info(
+            "chat_upload_visibility backfill: %d upload(s) on disk with no message reference at all "
+            "(never sent) — backfilling with empty visibility so a manual attach still has a row to widen",
+            len(unreferenced),
+        )
+    refs = {**refs, **unreferenced}
 
     repo = ChatUploadsPgRepository(engine)
     written = 0
     for (owner_email, filename), chat_ids in sorted(refs.items()):
         existing = repo.get_by_filename(owner_email, filename)
-        if existing is not None and set(existing.get("visible_chat_ids") or []) == chat_ids:
-            continue  # already correct — idempotent re-run, nothing to do
+        if existing is not None:
+            continue  # a live row (record_upload) or an already-backfilled one — never overwritten, see backfill_visibility
         if dry_run:
             log.info("[dry-run] would set visible_chat_ids=%s for %s / %s", sorted(chat_ids), owner_email, filename)
         else:

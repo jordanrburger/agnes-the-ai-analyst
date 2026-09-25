@@ -128,3 +128,54 @@ class TestBackfill:
         repo = ChatUploadsPgRepository(engine)
         assert repo.visible_filenames("a@x.com", "chat-2") == set()
         assert repo.visible_filenames("b@x.com", "chat-1") == set()
+
+    def test_never_overwrites_a_live_row_even_if_history_disagrees(self, engine):
+        """A filename reused across a re-upload: the LIVE row `record_upload`
+        wrote for the file that occupies that name now must never be
+        replaced by a reconstruction from history, which only ever describes
+        the past (Devin Review on this PR — the original ON CONFLICT DO
+        UPDATE handed the new file's chats to whatever old chats the reused
+        filename's history happened to mention)."""
+        from scripts.backfill_chat_upload_visibility import backfill
+        from src.repositories.chat_uploads_pg import ChatUploadsPgRepository
+
+        _insert_session(engine, "chat-old", "a@x.com")
+        _insert_message(engine, "chat-old", "[Attached file: uploads/report.csv — read it.]")
+
+        repo = ChatUploadsPgRepository(engine)
+        repo.record_upload(owner_email="a@x.com", chat_id="chat-new", filename="report.csv")
+
+        written = backfill(engine)
+        assert written == 0  # a row already exists — refused, not overwritten
+
+        assert repo.visible_filenames("a@x.com", "chat-new") == {"report.csv"}
+        assert repo.visible_filenames("a@x.com", "chat-old") == set()
+
+    def test_an_upload_never_sent_in_any_message_still_gets_a_row(self, engine, tmp_path, monkeypatch):
+        """A file uploaded through a dialog but never sent has no message
+        reference at all, so the history scan alone never finds it — it must
+        still get a row (empty visibility), or the picker can never list or
+        attach it again (Devin Review on this PR)."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from scripts.backfill_chat_upload_visibility import backfill
+        from src.repositories.chat_uploads_pg import ChatUploadsPgRepository
+
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, name) VALUES (:id, :email, :name)"),
+                {"id": str(uuid.uuid4()), "email": "a@x.com", "name": "A"},
+            )
+
+        from app.chat.workdir import user_uploads_dir
+
+        uploads_dir = user_uploads_dir("a@x.com")
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        (uploads_dir / "draft.csv").write_text("a,b\n1,2\n")
+
+        written = backfill(engine)
+        assert written == 1
+
+        repo = ChatUploadsPgRepository(engine)
+        row = repo.get_by_filename("a@x.com", "draft.csv")
+        assert row is not None
+        assert row["visible_chat_ids"] == []

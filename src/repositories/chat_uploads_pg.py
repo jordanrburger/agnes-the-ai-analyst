@@ -164,6 +164,22 @@ class ChatUploadsPgRepository:
         recorded with an empty ``visible_chat_ids`` (delivered nowhere, not
         deleted), never skipped, so a later manual attach still has a row to
         widen.
+
+        ``ON CONFLICT ... DO NOTHING``, never ``DO UPDATE``: an
+        ``(owner_email, filename)`` pair is only ever unique because a
+        filename can be reused across re-uploads, and a row already sitting
+        there is either a LIVE one ``record_upload`` wrote for the file that
+        currently occupies that name, or one THIS script already wrote on a
+        previous run. Overwriting either with a reconstruction from message
+        history — which only ever describes the past, never which upload
+        currently answers to that filename — handed the new file's chats to
+        whichever old chats the history happened to mention (Devin Review on
+        this PR: a reused filename's replacement bytes leaked to every old
+        chat the earlier file was ever attached in). A stale existing
+        BACKFILL row is not corrected by re-running this script either, but
+        that is the safe side of the same tradeoff: nothing here can tell an
+        already-live row from an already-backfilled one apart, so refusing to
+        touch either is the one rule that protects both.
         """
         upload_id = f"cup_{uuid4().hex[:16]}"
         owner_chat_id = chat_ids[0] if chat_ids else None
@@ -175,8 +191,7 @@ class ChatUploadsPgRepository:
                       (id, owner_email, owner_chat_id, filename, visible_chat_ids, created_at)
                     VALUES
                       (:id, :owner_email, :owner_chat_id, :filename, :visible_chat_ids, current_timestamp)
-                    ON CONFLICT (owner_email, filename) DO UPDATE SET
-                      visible_chat_ids = EXCLUDED.visible_chat_ids
+                    ON CONFLICT (owner_email, filename) DO NOTHING
                     """
                 ),
                 {
