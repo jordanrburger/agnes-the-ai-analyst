@@ -17,3 +17,11 @@
   it, so it can no longer half-succeed. CLI:
   `agnes agent runs --attention --dismiss [--schedule <name>]`. MCP:
   `agent_attention_dismiss`.
+- **A "needs you" panel on the Schedules tab.** Above the table, one line
+  per schedule waiting on you (never one per run): what happened in plain
+  words ("failed 7 times since 08:23 today", "asked you something 4h ago"),
+  the newest run's own message, and Dismiss. **Dismiss all** clears
+  everything in one request, after one confirmation. The panel's lines, the
+  row dots, the tab count and the rail badge are one number. Rows on
+  `GET /api/v1/agent-schedules` gain `attention_summary`. The row menu's
+  item now reads "Dismiss all runs of this schedule".

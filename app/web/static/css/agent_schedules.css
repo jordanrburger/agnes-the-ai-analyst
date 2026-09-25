@@ -588,3 +588,66 @@
 .act-empty-agent__draft { font-size: 11px; font-weight: 500; color: var(--ds-text-muted); }
 .act-empty-agents__more { font-size: 13px; color: var(--ds-text-secondary); text-decoration: none; }
 .act-empty-agents__more:hover { color: var(--ds-text-primary); text-decoration: underline; }
+
+/* ── Needs you ────────────────────────────────────────────────────────────
+   The panel above the table: one line per schedule the badge is counting.
+   A quiet surface, not a warning card — what it lists already failed, and the
+   Failed badges below carry the colour. The dot is the unread colour, the
+   same one the table's row dot wears. */
+.act-needs {
+    margin: 14px 0 0;
+    padding: 12px 16px 10px;
+    border: 1px solid var(--ds-border);
+    border-radius: 12px;
+    background: var(--ds-surface);
+}
+.act-needs__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.act-needs__title { margin: 0; font-size: 14px; font-weight: 700; color: var(--ds-text-primary); }
+.act-needs__all,
+.act-needs__dismiss,
+.act-needs__more,
+.act-needs__name {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+}
+.act-needs__all,
+.act-needs__dismiss {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ds-text-muted);
+    white-space: nowrap;
+}
+.act-needs__all:hover:not(:disabled),
+.act-needs__dismiss:hover:not(:disabled),
+.act-needs__more:hover { color: var(--ds-text-primary); text-decoration: underline; }
+.act-needs__list { list-style: none; margin: 6px 0 0; padding: 0; }
+.act-needs__item {
+    display: grid;
+    grid-template-columns: 6px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 10px;
+    padding: 8px 0;
+    border-top: 1px solid var(--ds-border-light);
+}
+.act-needs__item:first-child { border-top: 0; }
+.act-needs__dot { width: 6px; height: 6px; margin-top: 7px; border-radius: 50%; background: var(--ds-primary); }
+.act-needs__line { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--ds-text-secondary); }
+.act-needs__name { font-weight: 700; color: var(--ds-text-primary); }
+.act-needs__name:hover, .act-needs__name:focus-visible { text-decoration: underline; }
+.act-needs__agent { color: var(--ds-text-muted); margin: 0 4px 0 2px; }
+/* The newest run's own words, one line: the full text is its tooltip, and
+   the opened row below shows every run's in full. */
+.act-needs__msg {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    color: var(--ds-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.act-needs__acts { display: inline-flex; align-items: center; gap: 14px; padding-top: 1px; }
+.act-needs__fix:empty { display: none; }
+.act-needs__more { margin: 4px 0 0 16px; font-size: 12.5px; font-weight: 600; color: var(--ds-primary); }

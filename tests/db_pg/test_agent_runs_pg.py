@@ -317,6 +317,21 @@ class TestAttention:
         assert repo.count_runs_by_schedule("u_owner") == {sid: 3}
         assert repo.count_attention_by_schedule("u_owner") == {sid: 1}
 
+    def test_the_span_covers_exactly_the_runs_still_asking(self, repo, pg_engine):
+        """When a schedule's unseen problems started and last happened — over
+        the same runs `count_attention_by_schedule` counts, not the capped
+        list, so an old first failure is never lost to paging."""
+        sid = _live_schedule(pg_engine)
+        for i, status in enumerate(["failed", "failed", "failed"]):
+            _open(repo, f"run_{i}", trigger_ref=sid, started=_T0 + timedelta(hours=i))
+            repo.close_run(f"run_{i}", status, error_code="boom")
+        repo.acknowledge("run_0", "u_owner")
+
+        span = repo.attention_span_by_schedule("u_owner")
+
+        assert span == {sid: (_T0 + timedelta(hours=1), _T0 + timedelta(hours=2))}
+        assert set(span) == set(repo.count_attention_by_schedule("u_owner"))
+
     def test_deleting_the_agent_stops_its_schedules_asking_even_if_a_row_survives(self, repo, pg_engine):
         """The Schedules page lists a schedule only while its agent is live.
         If the agent is soft-deleted but its schedule row outlives the cascade

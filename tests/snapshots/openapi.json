@@ -5144,6 +5144,80 @@
         "title": "AttentionAcknowledgeRequest",
         "type": "object"
       },
+      "AttentionSummaryOut": {
+        "description": "One schedule's line in the Needs-you panel \u2014 see\n`app.services.agent_activity._attention_summary`.",
+        "properties": {
+          "all_failed": {
+            "default": false,
+            "title": "All Failed",
+            "type": "boolean"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "first_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First At"
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "AttentionSummaryOut",
+        "type": "object"
+      },
       "AudienceClassIn": {
         "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of Agnes groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
         "properties": {
@@ -17484,6 +17558,16 @@
             },
             "title": "Attention Run Ids",
             "type": "array"
+          },
+          "attention_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AttentionSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "connection_issues": {
             "items": {

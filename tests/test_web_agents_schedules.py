@@ -17,7 +17,7 @@ Three contracts:
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
 import pytest
@@ -553,6 +553,9 @@ class TestTheBadgeCountsSchedules:
             def count_runs_by_schedule(self, owner):
                 return {"s_noisy": 900, "s_quiet": 40}
 
+            def attention_span_by_schedule(self, owner):
+                return {}
+
         monkeypatch.setattr(svc, "agent_runs_repo", lambda: FakeRuns())
         monkeypatch.setattr(agent_runs_pg, "MAX_LIMIT", 200, raising=False)
 
@@ -581,6 +584,9 @@ class TestTheBadgeCountsSchedules:
 
             def count_runs_by_schedule(self, owner):
                 return self.count_attention_by_schedule(owner)
+
+            def attention_span_by_schedule(self, owner):
+                return {}
 
             def latest_for_trigger(self, kind, ref):
                 return None
@@ -1433,6 +1439,9 @@ class TestEveryUnseenFailureIsFindable:
             def count_runs_by_schedule(self, owner):
                 return self.count_attention_by_schedule(owner)
 
+            def attention_span_by_schedule(self, owner):
+                return {}
+
             def latest_for_trigger(self, kind, ref):
                 return dict(TestEveryUnseenFailureIsFindable.LATEST_SUCCESS)
 
@@ -1795,3 +1804,133 @@ class TestEditScheduleLandsOnSchedules:
         assert "pendingSection" in page
         assert "scrollIntoView" in page
         assert "prefers-reduced-motion" in page, "the scroll ignores a reduced-motion preference"
+
+
+class TestTheNeedsYouPanel:
+    """One line per schedule the badge counts, above the table — the answer to
+    "clearing failures one by one is too much clicking". Built from the SAME
+    rows as the table (`attention_summary` is set exactly when
+    `attention_count` is), so its lines, the dotted rows, the tab count and
+    the rail badge are one number."""
+
+    @staticmethod
+    def _asking(rid, sid, status="failed", *, hours, msg="warehouse unreachable", reason=None):
+        return {
+            "id": rid,
+            "status": status,
+            "acknowledged_at": None,
+            "trigger_kind": "schedule",
+            "trigger_ref": sid,
+            "agent_id": "a1",
+            "error_message": msg if status == "failed" else None,
+            "attention_reason": reason,
+            "started_at": NOW - timedelta(hours=hours),
+        }
+
+    def _page(self, web_client, admin_cookie, monkeypatch, specs):
+        """`specs`: [(schedule_id, name, [asking runs])]."""
+        import app.services.agent_activity as svc
+
+        def fake(owner_user_id, *, now=None, connections=None):
+            rows = []
+            for sid, name, runs in specs:
+                base = {
+                    "id": sid,
+                    "agent_id": "a1",
+                    "agent_name": "Delivery Health",
+                    "agent_slug": "delivery-health",
+                    "agent_is_default": False,
+                    "name": name,
+                    "schedule": "every 1h",
+                    "prompt": "p",
+                    "enabled": True,
+                    "last_run_at": None,
+                }
+                span = (runs[-1]["started_at"], runs[0]["started_at"]) if runs else None
+                rows.append(
+                    svc._row(base, runs[0] if runs else None, runs, (), now=NOW,
+                             attention_count=len(runs), attention_span=span)
+                )
+            return svc.OwnerSchedules(
+                rows=rows, runs_available=True, attention_total=sum(1 for r in rows if r["attention_count"])
+            )
+
+        monkeypatch.setattr(svc, "owner_schedules", fake)
+        return _get(web_client, admin_cookie)
+
+    def test_no_panel_when_nothing_is_asking(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, [("s1", "morning", [])])
+        assert 'id="act-needs"' not in html
+
+    def test_one_line_per_schedule_however_many_runs(self, web_client, admin_cookie, monkeypatch):
+        seven = [self._asking(f"r{i}", "s1", hours=i + 1) for i in range(7)]
+        html = self._page(
+            web_client, admin_cookie, monkeypatch, [("s1", "Hourly freshness", seven), ("s2", "calm", [])]
+        )
+        assert html.count('data-needs-schedule="') == 1
+        assert "failed 7 times" in html and "data-act-since" in html
+        assert '<span data-needs-count>1</span> <span data-needs-noun>schedule needs</span> you' in html
+        # One number: the panel's lines equal the rows carrying the dot.
+        assert html.count('data-needs-schedule="') == html.count('data-needs-attention="1"')
+
+    def test_a_mix_of_failures_and_questions_is_not_called_failed(self, web_client, admin_cookie, monkeypatch):
+        runs = [
+            self._asking("r1", "s1", "needs_input", hours=1, reason="Include the archived sources?"),
+            self._asking("r2", "s1", hours=3),
+        ]
+        html = self._page(web_client, admin_cookie, monkeypatch, [("s1", "lineage", runs)])
+        assert "2 runs need you" in html and "failed 2 times" not in html
+        # The NEWEST run's own words: here, the question.
+        assert "Include the archived sources?" in html
+
+    def test_a_single_problem_says_what_happened_and_when(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(
+            web_client, admin_cookie, monkeypatch, [("s1", "morning", [self._asking("r1", "s1", hours=2)])]
+        )
+        assert "failed <time" in html and "data-act-when" in html
+        assert "warehouse unreachable" in html
+
+    def test_the_message_is_escaped(self, web_client, admin_cookie, monkeypatch):
+        run = self._asking("r1", "s1", hours=1, msg="<img src=x onerror=alert(1)>")
+        html = self._page(web_client, admin_cookie, monkeypatch, [("s1", "morning", [run])])
+        assert "<img src=x onerror" not in html
+        assert "&lt;img src=x onerror=alert(1)&gt;" in html
+
+    def test_more_than_five_wait_behind_show_more(self, web_client, admin_cookie, monkeypatch):
+        specs = [(f"s{i}", f"sched {i}", [self._asking(f"r{i}", f"s{i}", hours=i + 1)]) for i in range(7)]
+        html = self._page(web_client, admin_cookie, monkeypatch, specs)
+        assert html.count('data-needs-schedule="') == 7
+        assert html.count("data-needs-overflow") == 2
+        assert "Show 2 more" in html
+        assert "Dismiss all" in html
+
+
+class TestTheNeedsYouPanelScript:
+    @staticmethod
+    def _js() -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
+            encoding="utf-8"
+        )
+
+    def test_every_dismiss_door_removes_the_line(self):
+        """The line, the row menu and a run inside the opened history all end
+        in `noteRowDismissed`; that is where the panel line goes, so no door
+        can leave the panel claiming a schedule nobody is asked about."""
+        js = self._js()
+        note = js[js.index("function noteRowDismissed") :]
+        note = note[: note.index("\n  }\n")]
+        assert "removeNeedsLine(row.dataset.scheduleId)" in note
+
+    def test_dismiss_all_is_one_request_and_asks_first(self):
+        js = self._js()
+        wire = js[js.index("function wireNeeds") :]
+        wire = wire[: wire.index("\n  }\n")]
+        assert "acknowledgeAttention(null)" in wire
+        assert "window.confirm(" in wire
+        assert "setAttentionTotal(res.count)" in wire
+
+    def test_since_times_are_hydrated(self):
+        js = self._js()
+        assert 'querySelectorAll("time[data-act-when], time[data-act-since]")' in js

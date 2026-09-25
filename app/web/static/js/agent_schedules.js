@@ -391,10 +391,18 @@
    *  `data-hydrated="1"` on each keeps the GLOBAL datetime.js hydrator off
    *  them, because this page wants "in 13h", not "2026-09-16 06:00". */
   function hydrateTimes(root) {
-    var nodes = (root || document).querySelectorAll("time[data-act-when]");
+    var nodes = (root || document).querySelectorAll("time[data-act-when], time[data-act-since]");
     Array.prototype.forEach.call(nodes, function (node) {
       var iso = node.getAttribute("datetime");
       if (node.hasAttribute("data-act-next") && overdue(node, iso)) return;
+      if (node.hasAttribute("data-act-since")) {
+        var label = since(iso);
+        if (label) {
+          node.title = node.textContent.trim();
+          node.textContent = label;
+        }
+        return;
+      }
       var rel = when(iso);
       if (!rel) return;
       // The absolute time becomes the tooltip rather than being thrown away:
@@ -403,6 +411,26 @@
       node.title = node.textContent.trim();
       node.textContent = rel;
     });
+  }
+
+  /** "since Mon 09:00" / "since 12 Sep": the START of a run of problems, in
+   *  the reader's own time. A relative "since 3d ago" reads as a typo, and a
+   *  weekday is what people say about the last few days. */
+  function since(iso) {
+    var then = new Date(iso);
+    if (isNaN(then)) return "";
+    var days = (Date.now() - then.getTime()) / 86400000;
+    try {
+      var time = then.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+      var today = new Date();
+      var yesterday = new Date(today.getTime() - 86400000);
+      if (then.toDateString() === today.toDateString()) return time + " today";
+      if (then.toDateString() === yesterday.toDateString()) return "yesterday " + time;
+      if (days < 6) return then.toLocaleDateString(undefined, { weekday: "short" }) + " " + time;
+      return then.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    } catch (e) {
+      return "";
+    }
   }
 
   /** A Next run that is already in the past. "Next run: 2d ago" is a
@@ -505,6 +533,10 @@
       // row's last asking run is dismissed, not on every one — one schedule
       // failing nightly against one dead token is one problem.
       setAttentionTotal(attentionTotal() - 1);
+      // …and the Needs-you panel loses this schedule's line, whichever door
+      // the Dismiss came through (the line, the row menu, or a run inside the
+      // opened history). One bookkeeping path, so the panel cannot disagree.
+      removeNeedsLine(row.dataset.scheduleId);
     }
   }
 
@@ -596,6 +628,113 @@
     });
   }
 
+  /** Drop one schedule's line from the Needs-you panel, keep its count and
+   *  "Show N more" honest, and remove the panel once nothing is left. */
+  function removeNeedsLine(scheduleId) {
+    var panel = document.getElementById("act-needs");
+    if (!panel || !scheduleId) return;
+    var line = panel.querySelector('[data-needs-schedule="' + scheduleId + '"]');
+    if (!line) return;
+    line.remove();
+    var lines = panel.querySelectorAll("[data-needs-schedule]");
+    if (!lines.length) {
+      panel.remove();
+      return;
+    }
+    // A hidden line moves up into the gap, so the panel keeps showing five
+    // while more are waiting.
+    var shown = panel.querySelectorAll("[data-needs-schedule]:not([hidden])").length;
+    var more = panel.querySelector("[data-needs-more]");
+    var hidden = panel.querySelectorAll("[data-needs-schedule][hidden]");
+    if (more && shown < NEEDS_SHOWN && hidden.length) hidden[0].hidden = false;
+    hidden = panel.querySelectorAll("[data-needs-schedule][hidden]");
+    if (more) {
+      if (hidden.length) more.textContent = "Show " + hidden.length + " more";
+      else more.remove();
+    }
+    var n = lines.length;
+    var count = panel.querySelector("[data-needs-count]");
+    if (count) count.textContent = String(n);
+    var noun = panel.querySelector("[data-needs-noun]");
+    if (noun) noun.textContent = n === 1 ? "schedule needs" : "schedules need";
+  }
+
+  var NEEDS_SHOWN = 5;
+
+  function rowFor(scheduleId) {
+    return document.querySelector('.act-row[data-schedule-id="' + scheduleId + '"]');
+  }
+
+  /** The Needs-you panel's controls. Every Dismiss goes through the same
+   *  request and the same row bookkeeping as the table's own, so a line, its
+   *  row, the tab and the rail can never disagree. */
+  function wireNeeds() {
+    var panel = document.getElementById("act-needs");
+    if (!panel) return;
+
+    panel.addEventListener("click", function (ev) {
+      var t = ev.target;
+      var one = t.closest && t.closest("[data-needs-dismiss]");
+      if (one) {
+        one.disabled = true;
+        var id = one.getAttribute("data-needs-dismiss");
+        acknowledgeAttention(id).then(function (res) {
+          if (!res.ok) {
+            one.disabled = false;
+            one.textContent = "Couldn’t dismiss — try again";
+            return;
+          }
+          var row = rowFor(id);
+          if (row) settleRowDismissed(row);
+          removeNeedsLine(id); // no-op when the row bookkeeping already did it
+          setAttentionTotal(res.count);
+        });
+        return;
+      }
+      if (t.closest && t.closest("[data-needs-dismiss-all]")) {
+        var all = t.closest("[data-needs-dismiss-all]");
+        var n = panel.querySelectorAll("[data-needs-schedule]").length;
+        var ask = n === 1 ? "Dismiss this schedule?" : "Dismiss all " + n + " schedules?";
+        if (!window.confirm(ask + " Their runs stay in the history with their status.")) return;
+        all.disabled = true;
+        acknowledgeAttention(null).then(function (res) {
+          if (!res.ok) {
+            all.disabled = false;
+            all.textContent = "Couldn’t dismiss — try again";
+            return;
+          }
+          Array.prototype.forEach.call(document.querySelectorAll(".act-row[data-attention-run-ids]"), function (row) {
+            if (askingIds(row).length) settleRowDismissed(row);
+          });
+          var left = document.getElementById("act-needs");
+          if (left) left.remove();
+          setAttentionTotal(res.count);
+          if (window.appToast) window.appToast({ msg: "Dismissed. The runs stay in each schedule’s history.", kind: "success" });
+        });
+        return;
+      }
+      if (t.closest && t.closest("[data-needs-more]")) {
+        Array.prototype.forEach.call(panel.querySelectorAll("[data-needs-overflow]"), function (li) {
+          li.hidden = false;
+        });
+        t.closest("[data-needs-more]").remove();
+        return;
+      }
+      var open = t.closest && t.closest("[data-needs-open]");
+      if (open) {
+        var row = rowFor(open.getAttribute("data-needs-open"));
+        if (!row) return;
+        // A filter that hides the row would make this a click that scrolls to
+        // nothing — show everything that needs you first.
+        if (row.hidden && toolbar) toolbar.setFacet("state", "attention", true);
+        var btn = row.querySelector(".act-open");
+        if (btn && !btn.disabled && btn.getAttribute("aria-expanded") !== "true") btn.click();
+        row.scrollIntoView({ block: "start", behavior: "smooth" });
+        if (btn) btn.focus({ preventScroll: true });
+      }
+    });
+  }
+
   function menuFor(row) {
     if (!window.chatRowMenu) return null;
     var name = (row.querySelector(".act-name") || {}).textContent || "this schedule";
@@ -624,7 +763,7 @@
         needs
           ? {
               id: "dismiss",
-              label: "Dismiss",
+              label: "Dismiss all runs of this schedule",
               run: function () {
                 dismissRow(row).then(function (ok) {
                   if (ok) return;
@@ -779,6 +918,7 @@
     hydrateTimes(document);
     wireToolbar();
     restoreView();
+    wireNeeds();
     var rows = document.querySelectorAll(".act-row");
     Array.prototype.forEach.call(rows, function (row) {
       // The MENU first, and unconditionally. It used to be wired after the

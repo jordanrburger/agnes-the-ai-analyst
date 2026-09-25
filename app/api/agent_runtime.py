@@ -1149,6 +1149,19 @@ class ConnectionIssueOut(BaseModel):
     href: str
 
 
+class AttentionSummaryOut(BaseModel):
+    """One schedule's line in the Needs-you panel — see
+    `app.services.agent_activity._attention_summary`."""
+
+    count: int
+    first_at: str | None = None
+    last_at: str | None = None
+    last_status: str | None = None
+    all_failed: bool = False
+    last_error_code: str | None = None
+    last_message: str | None = None
+
+
 class ScheduleRowOut(BaseModel):
     """One row of the owner-wide schedule listing — the assembly
     `app.services.agent_activity.owner_schedules` produces, typed for clients."""
@@ -1171,6 +1184,7 @@ class ScheduleRowOut(BaseModel):
     last_run: ScheduleRunOut | None = None
     attention_count: int
     attention_run_ids: list[str]
+    attention_summary: AttentionSummaryOut | None = None
     run_count: int = 0
     connection_issues: list[ConnectionIssueOut]
 

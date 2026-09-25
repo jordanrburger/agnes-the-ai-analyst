@@ -594,6 +594,25 @@ class AgentRunsPgRepository:
             ).all()
         return {str(r[0]): int(r[1]) for r in rows if r[0]}
 
+    def attention_span_by_schedule(self, owner_user_id: str) -> dict[str, tuple[datetime, datetime]]:
+        """``{schedule_id: (first, last)}`` — when each schedule's runs still
+        asking START and END, over the badge's predicate with no limit.
+
+        What lets the Needs-you panel say "failed 7 times since Monday" about
+        a schedule whose oldest unseen failure has scrolled out of the capped
+        run list. Same WHERE clause as `count_attention_by_schedule`, so the
+        two describe the same runs."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT trigger_ref, MIN(started_at), MAX(started_at) FROM agent_runs WHERE owner_user_id = :o "
+                    f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL "
+                    f"AND {_ATTENTION_SQL} GROUP BY trigger_ref"
+                ),
+                {"o": owner_user_id},
+            ).all()
+        return {str(r[0]): (r[1], r[2]) for r in rows if r[0]}
+
     def count_attention_by_schedule(self, owner_user_id: str) -> dict[str, int]:
         """``{schedule_id: runs still asking}`` for this owner — the badge's
         predicate, grouped, with no limit.

@@ -147,6 +147,62 @@
                  body='This deployment doesn’t keep a record of what each run did. Your schedules still run on time, and you can still pause them here — only the history is missing. Ask an admin about turning run history on.') }}
   {% endif %}
 
+  {# ── Needs you ──────────────────────────────────────────────────────────
+     What the rail badge counted, said in one place before anything else: ONE
+     line per schedule (the badge counts schedules), never one per run — seven
+     identical hourly failures are one problem. Rendered from the SAME rows as
+     the table below (`attention_summary` is set exactly when
+     `attention_count` is), so the panel's lines, the rows with a dot, the tab
+     count and the rail badge are one number by construction.
+
+     Each line: which schedule, what happened in plain words, the newest run's
+     own message, and the two ways out — the fix (`data-needs-fix`, filled by
+     a later task) and Dismiss. "Dismiss all" clears the lot in one request.
+     The first five lines show; the rest wait behind "Show N more", so a bad
+     morning does not push the table off the page. #}
+  {%- set _asking = schedules | selectattr('attention_summary') | list -%}
+  {% if _asking %}
+  {%- set _na = _asking | length -%}
+  <section class="act-needs" id="act-needs" aria-labelledby="act-needs-title">
+    <div class="act-needs__head">
+      <h2 class="act-needs__title" id="act-needs-title"><span data-needs-count>{{ _na }}</span> <span data-needs-noun>{{ 'schedule needs' if _na == 1 else 'schedules need' }}</span> you</h2>
+      <button type="button" class="act-needs__all" data-needs-dismiss-all
+              title="Stop every one of these asking for attention. Their runs stay in the history with their status.">Dismiss all</button>
+    </div>
+    <ul class="act-needs__list">
+      {% for s in _asking %}
+      {%- set a = s.attention_summary -%}
+      {%- set _verb = {'failed': 'failed', 'needs_input': 'asked you something', 'needs_attention': 'had a tool call refused'}.get(a.last_status, 'needs you') -%}
+      <li class="act-needs__item" data-needs-schedule="{{ s.id }}"{% if loop.index > 5 %} hidden data-needs-overflow{% endif %}>
+        <span class="act-needs__dot" aria-hidden="true"></span>
+        <div class="act-needs__body">
+          <p class="act-needs__line">
+            <button type="button" class="act-needs__name" data-needs-open="{{ s.id }}" title="Show this schedule’s runs">{{ s.name }}</button>
+            <span class="act-needs__agent">{{ s.agent_name }}</span>
+            <span class="act-needs__what">
+              {%- if a.count == 1 -%}
+                {{ _verb }}{% if a.last_at %} <time datetime="{{ a.last_at }}" data-hydrated="1" data-act-when>{{ a.last_at[:16] | replace('T', ' ') }} UTC</time>{% endif %}
+              {%- elif a.all_failed -%}
+                failed {{ a.count }} times{% if a.first_at %} since <time datetime="{{ a.first_at }}" data-hydrated="1" data-act-since>{{ a.first_at[:16] | replace('T', ' ') }} UTC</time>{% endif %}
+              {%- else -%}
+                {{ a.count }} runs need you{% if a.first_at %} since <time datetime="{{ a.first_at }}" data-hydrated="1" data-act-since>{{ a.first_at[:16] | replace('T', ' ') }} UTC</time>{% endif %}
+              {%- endif -%}
+            </span>
+          </p>
+          {% if a.last_message %}<p class="act-needs__msg" title="{{ a.last_message }}">{{ a.last_message }}</p>{% endif %}
+        </div>
+        <span class="act-needs__acts">
+          <span class="act-needs__fix" data-needs-fix></span>
+          <button type="button" class="act-needs__dismiss" data-needs-dismiss="{{ s.id }}"
+                  title="Stop this schedule’s runs asking for attention. They stay in the history with their status.">Dismiss</button>
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if _na > 5 %}<button type="button" class="act-needs__more" data-needs-more>Show {{ _na - 5 }} more</button>{% endif %}
+  </section>
+  {% endif %}
+
   {# ── Expired sign-ins, before the run ────────────────────────────────────
      A connection that USED to work and no longer does — an expired sign-in,
      a removed token. A scheduled run runs as its owner, so every schedule of

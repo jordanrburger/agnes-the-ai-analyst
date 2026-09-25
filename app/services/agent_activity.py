@@ -163,6 +163,10 @@ def owner_schedules(
     # How many runs each schedule has recorded at all — so an opened row can
     # say how many lie behind the few it shows.
     totals: dict[str, int] = {}
+    # When each schedule's unseen problems began and last happened — from the
+    # same unbounded predicate, so the Needs-you panel can say "since Monday"
+    # about a first failure the capped list above no longer holds.
+    spans: dict[str, tuple[Any, Any]] = {}
     runs_available = True
     try:
         repo = agent_runs_repo()
@@ -179,6 +183,7 @@ def owner_schedules(
         asking = {ref: runs for ref, runs in asking.items() if ref in known}
         counts = {ref: n for ref, n in repo.count_attention_by_schedule(owner_user_id).items() if ref in known}
         totals = {ref: n for ref, n in repo.count_runs_by_schedule(owner_user_id).items() if ref in known}
+        spans = {ref: v for ref, v in repo.attention_span_by_schedule(owner_user_id).items() if ref in known}
     except RequiresPostgresBackend:
         runs_available = False
     except Exception:
@@ -199,6 +204,7 @@ def owner_schedules(
                     now=now,
                     attention_count=counts.get(r["id"], 0),
                     run_count=totals.get(r["id"], 0),
+                    attention_span=spans.get(r["id"]),
                 )
                 for r in rows
             ),
@@ -384,6 +390,40 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
+def _attention_summary(count: int, asking: Any, span: tuple[Any, Any] | None) -> dict[str, Any] | None:
+    """What the Needs-you panel says about one schedule: how many runs are
+    asking, since when, and the newest one's own words.
+
+    ONE line per schedule, never per run — the badge counts schedules, and a
+    panel that listed seven identical hourly failures made one problem read
+    as seven. `count` is the unbounded per-schedule count (the badge's
+    predicate); `span` comes from the same predicate, so "since" survives a
+    first failure that scrolled out of the capped run list. `asking` is that
+    capped list, newest first: it supplies the newest run's message and
+    whether every asking run is a plain failure (the panel says "failed 7
+    times" only then, and "7 runs need you" for a mix of failures and
+    questions).
+    """
+    if not count:
+        return None
+    runs = list(asking)
+    newest = runs[0] if runs else {}
+    statuses = {r.get("status") for r in runs}
+    first, last = span if span else (None, None)
+    return {
+        "count": count,
+        "first_at": _iso(first or (runs[-1].get("started_at") if runs else None)),
+        "last_at": _iso(last or newest.get("started_at")),
+        "last_status": newest.get("status"),
+        "all_failed": bool(runs) and statuses == {"failed"},
+        "last_error_code": newest.get("error_code"),
+        # The newest run's own words: a failure's message, a question's text,
+        # a flagged run's refused tool. Model or driver text — escaped by
+        # every renderer, never interpreted.
+        "last_message": newest.get("error_message") or newest.get("attention_reason") or newest.get("summary"),
+    }
+
+
 def _row(
     row: dict[str, Any],
     last_run: dict[str, Any] | None,
@@ -393,6 +433,7 @@ def _row(
     now: datetime,
     attention_count: int | None = None,
     run_count: int = 0,
+    attention_span: tuple[Any, Any] | None = None,
 ) -> dict[str, Any]:
     last_run_at = row.get("last_run_at")
     enabled = bool(row.get("enabled"))
@@ -450,6 +491,11 @@ def _row(
         # page fetched — still a marked row, still one problem.
         "attention_count": attention_count if attention_count is not None else len(asking),
         "attention_run_ids": [r["id"] for r in asking],
+        # One line's worth of "what is wrong" for the Needs-you panel — see
+        # `_attention_summary`. None when nothing is asking.
+        "attention_summary": _attention_summary(
+            attention_count if attention_count is not None else len(asking), asking, attention_span
+        ),
         # Every run recorded for this schedule, so a client showing the newest
         # few can say how many more there are.
         "run_count": run_count,
