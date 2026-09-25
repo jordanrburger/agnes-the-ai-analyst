@@ -987,11 +987,11 @@ async function runConnect() {
           return;
         }
         showConnectError(
-          `${connectEntry.name} is already registered on the instance (see Connected sources), but its OAuth client could not be created: ${e.message}. ` +
-          `Press Connect to retry, or close this and finish from ${connectEntry.name}'s Detail page — it has the same Register OAuth client action, plus a manual-entry fallback.`
+          `${connectEntry.name}'s OAuth client could not be created: ${e.message} ` +
+          `Press Connect to retry, or Close to remove the incomplete registration — nothing was set up yet, so there's nothing kept.`
         );
         setActions(`
-          <button type="button" class="btn btn-secondary" data-close-modal="connect-modal">Close</button>
+          <button type="button" class="btn btn-secondary" data-connect-action="abandon">Close</button>
           <button type="button" class="btn btn-primary" data-connect-action="submit">Connect</button>
         `);
         return;
@@ -1161,7 +1161,7 @@ function renderOauthManualPhase(reason) {
     <label for="connect-oauth-scopes">Scopes <span style="font-weight:400; color:var(--ds-text-muted);">(optional, space-separated)</span></label>
     <input type="text" id="connect-oauth-scopes" placeholder="e.g. read write">`;
   setActions(`
-    <button type="button" class="btn btn-secondary" data-close-modal="connect-modal">Close</button>
+    <button type="button" class="btn btn-secondary" data-connect-action="abandon">Close</button>
     <button type="button" class="btn btn-primary" data-connect-action="save-oauth-manual">Save &amp; continue</button>
   `);
 }
@@ -1201,6 +1201,31 @@ async function runOauthManualSave() {
   }
 }
 
+/* "Close" in either OAuth failure state (the generic retry-or-Detail message,
+   or the manual-entry form) used to route through the plain modal-dismiss
+   handler, which keeps whatever was already created — accurate to what
+   happens, but not what an admin clicking "Close" on a failed setup expects:
+   the source had no working OAuth client yet, so nothing was actually
+   accomplished, and leaving a "Needs auth" ghost row behind reads as the
+   connection having silently half-succeeded (design review). Nothing of
+   value can exist on this row yet — tool discovery and grants both require a
+   working token, which never existed in this state — so deleting it here is
+   safe, not just convenient. */
+async function runConnectAbandon() {
+  const id = connectSourceId;
+  const name = connectEntry ? connectEntry.name : "the source";
+  connectSourceId = null;
+  document.getElementById("connect-modal").classList.remove("is-open");
+  if (!id) return;
+  try {
+    await api(`${SOURCES_API}/${encodeURIComponent(id)}`, { method: "DELETE" });
+    toast(`${name} wasn't kept.`, "success");
+  } catch (e) {
+    toast(`Couldn't remove the incomplete ${name} registration: ${e.message}. It's still in Connected sources.`, "error");
+  }
+  await Promise.all([loadSources(), loadCatalog()]);
+}
+
 /* ── OAuth completion phase ──────────────────────────────────────────── */
 function renderOauthDonePhase() {
   document.getElementById("connect-title").textContent = `${connectEntry.name} registered`;
@@ -1223,6 +1248,7 @@ document.getElementById("connect-actions").addEventListener("click", (e) => {
   const action = act.dataset.connectAction;
   if (action === "submit") { runConnect(); return; }
   if (action === "save-oauth-manual") { runOauthManualSave(); return; }
+  if (action === "abandon") { runConnectAbandon(); return; }
   if (action === "continue-curation") { runCurationContinue(); return; }
   if (action === "grant") { runGrant(); return; }
   if (action === "skip-grant") {
