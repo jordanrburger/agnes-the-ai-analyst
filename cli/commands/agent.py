@@ -1152,7 +1152,11 @@ def _print_schedule(row: dict) -> None:
     # already scoped to it, so printing "agent: None" there would be noise.
     if row.get("agent_name"):
         typer.echo(f"agent:       {row.get('agent_name')} ({row.get('agent_slug')})")
-    typer.echo(f"schedule:    {row.get('schedule')}")
+    label = row.get("schedule_label")
+    raw = row.get("schedule")
+    # The cadence the way a person says it, with the stored expression beside
+    # it when they differ — the expression is what `schedule edit` takes.
+    typer.echo(f"schedule:    {label} ({raw})" if label and label != raw else f"schedule:    {raw}")
     typer.echo(f"prompt:      {row.get('prompt')}")
     typer.echo(f"enabled:     {row.get('enabled')}")
     if "next_run_at" in row:

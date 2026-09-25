@@ -41,7 +41,7 @@ from src.repositories import (
     agent_schedules_repo,
     agents_repo,
 )
-from src.scheduler import next_due_at
+from src.scheduler import describe_schedule, next_due_at
 
 logger = logging.getLogger(__name__)
 
@@ -475,6 +475,9 @@ def _row(
         "id": row["id"],
         "name": row["name"],
         "schedule": row["schedule"],
+        # The cadence as a person says it ("Weekdays at 06:00 UTC"); the raw
+        # expression above stays the tooltip and the thing you edit.
+        "schedule_label": describe_schedule(row["schedule"]),
         "prompt": row["prompt"],
         "enabled": enabled,
         "agent_id": row["agent_id"],

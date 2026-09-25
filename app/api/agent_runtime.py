@@ -1169,6 +1169,7 @@ class ScheduleRowOut(BaseModel):
     id: str
     name: str
     schedule: str
+    schedule_label: str | None = None
     prompt: str | None = None
     enabled: bool
     agent_id: str

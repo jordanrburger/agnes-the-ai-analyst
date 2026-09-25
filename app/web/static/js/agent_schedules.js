@@ -1054,6 +1054,12 @@
 
   function wire() {
     hydrateTimes(document);
+    // The reader's own time beside a UTC cadence (components/cadence_time.js).
+    if (window.cadenceLocal) {
+      Array.prototype.forEach.call(document.querySelectorAll("[data-act-cadence]"), function (el) {
+        el.textContent = window.cadenceLocal(el.textContent);
+      });
+    }
     wireToolbar();
     restoreView();
     applyUrlView();

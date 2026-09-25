@@ -48,6 +48,13 @@
   of a run you started yourself doesn't count towards what needs you, since
   you're watching it. `POST /api/v1/agents/{slug}/schedules/{id}/runs`; CLI:
   `agnes agent schedule run <slug> <name>`.
+- **Cadences in words, in your time.** The Schedules tab, the agent builder
+  and `agnes agent schedule list` say "Weekdays at 06:00 UTC" instead of
+  `cron 0 6 * * 1-5`, and the pages add your own time beside it ("· 08:00
+  your time", with "next day" when it crosses midnight). The expression stays
+  as the tooltip. The builder's form picks the cadence from **Every few
+  hours / Every day at / Weekdays at / Every week on**, with **Custom…** for
+  anything else. Schedule rows gain `schedule_label`.
 
 ### Fixed
 

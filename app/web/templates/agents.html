@@ -137,6 +137,11 @@
   button.ag-chat { border: 0; background: none; font-family: inherit; line-height: inherit; cursor: pointer; }
   .ag-chat:hover { background: var(--ds-primary-light); }
   .ag-del { border: none; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 8px; font-family: inherit; }
+  .ag-cad { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ag-cad select, .ag-cad input { width: auto; min-width: 0; }
+  .ag-cad input[type="number"] { width: 64px; }
+  .ag-cad-txt { font-size: 13px; color: var(--ds-text-secondary); }
+  .ag-sch-cadence-label { font-size: 12.5px; font-weight: 400; color: var(--ds-text-secondary); }
   .ag-edit { border: none; background: none; color: var(--ds-text-secondary); cursor: pointer; font-size: 13px; font-weight: 600; padding: 2px 6px; border-radius: 8px; font-family: inherit; }
   .ag-edit:hover, .ag-edit[aria-pressed="true"] { color: var(--ds-text-primary); background: var(--ds-surface-dim); }
   .ag-del:hover { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
@@ -293,6 +298,7 @@
 {# NOT deferred: the builder renders on boot, so BuilderShell has to exist
    before the page script below runs. Same reason modal.js loads eagerly. #}
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
+<script src="{{ static_url('js/components/cadence_time.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
 {# The owner-only autonomy sections (§H of the autonomous-coding-agents
@@ -351,7 +357,9 @@
     // `editing` holds the id of the schedule the form is editing (null = the
     // add form); `original` is that schedule as loaded, so Save sends only
     // what changed.
-    return { name: '', schedule: '', prompt: '', enabled: true, skill: '', busy: false, editing: null, original: null };
+    // `cad` is the cadence picker's state, derived from `schedule` on first
+    // render (see parseCadence).
+    return { name: '', schedule: '', prompt: '', enabled: true, skill: '', busy: false, editing: null, original: null, cad: null };
   }
 
   /* ── Editing is explicit ──
@@ -1699,6 +1707,12 @@
     return '<span class="ag-sch-status ag-sch-status--enqueued" title="The last due tick queued a run.">' + (st === 'enqueued' ? 'Queued' : esc(st)) + '</span>';
   }
 
+  /* The reader's own time beside a UTC cadence — the shared helper
+     (components/cadence_time.js) when it has loaded, the label as-is if not. */
+  function localizeCadence(label) {
+    return (typeof window !== 'undefined' && window.cadenceLocal) ? window.cadenceLocal(label) : label;
+  }
+
   function scheduleRows() {
     if (!schedules || !schedules.length) {
       return '<p class="ag-emptyrows">No scheduled runs yet — add one below to run this agent unattended.</p>';
@@ -1713,7 +1727,12 @@
       return '<div class="ag-row' + (s.enabled ? '' : ' ag-row--sch-off') + '">' +
         '<div class="ag-row-body">' +
           '<div class="ag-row-name">' + esc(s.name) +
-            ' <code class="ag-sch-cadence">' + esc(s.schedule) + '</code> ' +
+            // The cadence as a person says it (`schedule_label`, from the same
+            // server function the Schedules tab uses), the stored expression
+            // as its tooltip; a code chip only when there is no plainer way.
+            ((s.schedule_label && s.schedule_label !== s.schedule)
+              ? ' <span class="ag-sch-cadence-label" title="' + esc(s.schedule) + '" data-act-cadence>' + esc(localizeCadence(s.schedule_label)) + '</span> '
+              : ' <code class="ag-sch-cadence">' + esc(s.schedule) + '</code> ') +
             schedStatusBadge(s) + '</div>' +
           '<div class="ag-row-desc" title="' + esc(s.prompt) + '">' + esc(s.prompt) + '</div>' +
           '<div class="ag-sch-last">' + fired + '</div>' +
@@ -1728,6 +1747,103 @@
     }).join('');
   }
 
+  /* ── Cadence presets ──
+     The four shapes nearly every schedule is written in, as controls, with
+     Custom for everything else (the free-text field and its format hint, as
+     before). Each preset writes the SAME expression someone would have typed
+     ("every 4h", "daily 07:00", "cron 0 7 * * 1-5", "cron 0 9 * * 1"), so the
+     server, the CLI and every existing schedule speak one grammar.
+
+     An existing schedule opens on a preset only when composing the preset
+     back gives its exact stored text: otherwise it opens on Custom. Save
+     sends only what changed, and a cadence that changed re-anchors the next
+     run — so opening an edit must never rewrite "cron 00 07 * * 1-5" into
+     "cron 0 7 * * 1-5" behind the owner's back. */
+  var CAD_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function parseCadence(expr) {
+    var x = String(expr || '').trim(), m;
+    var out = null;
+    if (!x) return { kind: 'daily', n: 1, time: '07:00', day: 1 };
+    if ((m = /^every (\d+)h$/.exec(x)) && +m[1] >= 1 && +m[1] <= 23) out = { kind: 'hourly', n: +m[1], time: '07:00', day: 1 };
+    else if ((m = /^daily (\d{2}):(\d{2})$/.exec(x))) out = { kind: 'daily', n: 1, time: m[1] + ':' + m[2], day: 1 };
+    else if ((m = /^cron (\d{1,2}) (\d{1,2}) \* \* 1-5$/.exec(x))) out = { kind: 'weekdays', n: 1, time: pad2(+m[2]) + ':' + pad2(+m[1]), day: 1 };
+    else if ((m = /^cron (\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(x))) out = { kind: 'weekly', n: 1, time: pad2(+m[2]) + ':' + pad2(+m[1]), day: +m[3] };
+    if (!out || composeCadence(out) !== x) return { kind: 'custom', n: 1, time: '07:00', day: 1 };
+    return out;
+  }
+  function composeCadence(c) {
+    var hm = String(c.time || '07:00').split(':'), h = +hm[0] || 0, mi = +hm[1] || 0;
+    if (c.kind === 'hourly') return 'every ' + Math.max(1, Math.min(23, +c.n || 1)) + 'h';
+    if (c.kind === 'daily') return 'daily ' + pad2(h) + ':' + pad2(mi);
+    if (c.kind === 'weekdays') return 'cron ' + mi + ' ' + h + ' * * 1-5';
+    if (c.kind === 'weekly') return 'cron ' + mi + ' ' + h + ' * * ' + (+c.day || 0);
+    return null;
+  }
+  /* The preset in words — the same wording the server's describe_schedule
+     writes, so the preview says what the row will say once saved. */
+  function cadenceWords(c) {
+    var n = Math.max(1, Math.min(23, +c.n || 1));
+    if (c.kind === 'hourly') return n === 1 ? 'Every hour' : 'Every ' + n + ' hours';
+    if (c.kind === 'daily') return 'Every day at ' + c.time + ' UTC';
+    if (c.kind === 'weekdays') return 'Weekdays at ' + c.time + ' UTC';
+    if (c.kind === 'weekly') return CAD_DAYS[+c.day || 0] + 's at ' + c.time + ' UTC';
+    return '';
+  }
+  function cadenceHtml() {
+    if (!schedForm.cad) {
+      schedForm.cad = parseCadence(schedForm.schedule);
+      var composed = composeCadence(schedForm.cad);
+      if (composed && !schedForm.schedule) schedForm.schedule = composed;
+    }
+    var c = schedForm.cad;
+    function opt(v, label, sel) { return '<option value="' + v + '"' + (sel ? ' selected' : '') + '>' + label + '</option>'; }
+    var html = '<div class="ag-cad">' +
+      '<select data-ag-cad="kind" aria-label="How often">' +
+        opt('hourly', 'Every few hours', c.kind === 'hourly') +
+        opt('daily', 'Every day at', c.kind === 'daily') +
+        opt('weekdays', 'Weekdays at', c.kind === 'weekdays') +
+        opt('weekly', 'Every week on', c.kind === 'weekly') +
+        opt('custom', 'Custom…', c.kind === 'custom') +
+      '</select>';
+    if (c.kind === 'hourly') {
+      html += '<span class="ag-cad-txt">every</span><input type="number" min="1" max="23" step="1" data-ag-cad="n" value="' + esc(String(c.n)) + '" aria-label="Hours between runs"><span class="ag-cad-txt">' + (+c.n === 1 ? 'hour' : 'hours') + '</span>';
+    }
+    if (c.kind === 'weekly') {
+      html += '<select data-ag-cad="day" aria-label="Day of the week">' + CAD_DAYS.map(function (d, i) { return opt(String(i), d, i === +c.day); }).join('') + '</select><span class="ag-cad-txt">at</span>';
+    }
+    if (c.kind === 'daily' || c.kind === 'weekdays' || c.kind === 'weekly') {
+      html += '<input type="time" step="60" data-ag-cad="time" value="' + esc(c.time) + '" aria-label="Time of day (UTC)">';
+    }
+    html += '</div>';
+    if (c.kind === 'custom') {
+      html += '<input type="text" data-ag-sch-field="schedule" value="' + esc(schedForm.schedule) + '" placeholder="e.g. cron 0 7 1 * *" autocomplete="off" aria-label="Cadence">' +
+        '<span class="ag-hint">Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code> (comma-separate several times) · <code>cron 0 7 * * 1-5</code> — note the literal <code>cron </code> prefix. All times UTC.</span>';
+    } else {
+      html += '<span class="ag-hint" data-ag-cad-preview>' + esc(localizeCadence(cadenceWords(c))) + '</span>';
+    }
+    return html;
+  }
+  /* A preset control changed: recompose the expression, then redraw only the
+     cadence block (the fields shown depend on the kind) — never the whole
+     form, which would take the caret out of the prompt someone is typing. */
+  function onCadenceControl(el, commit) {
+    if (!schedForm || !schedForm.cad) return;
+    var key = el.getAttribute('data-ag-cad');
+    schedForm.cad[key] = key === 'kind' ? el.value : (key === 'time' ? el.value : +el.value);
+    var composed = composeCadence(schedForm.cad);
+    if (composed) schedForm.schedule = composed;
+    if (key === 'kind' || commit) {
+      var block = document.querySelector('[data-ag-cad-block]');
+      if (block) block.innerHTML = cadenceHtml();
+      var again = block && block.querySelector('[data-ag-cad="' + key + '"]');
+      if (again && key !== 'kind') again.focus();
+    } else {
+      var prev = document.querySelector('[data-ag-cad-preview]');
+      if (prev) prev.textContent = localizeCadence(cadenceWords(schedForm.cad));
+    }
+  }
+
   function scheduleFormHtml(a) {
     var editing = schedForm.editing;
     var atLimit = !editing && schedules && schedules.length >= 20;
@@ -1736,9 +1852,8 @@
       '<h4>' + (editing ? 'Edit “' + esc(editedName) + '”' : 'Add a scheduled run') + '</h4>' +
       '<label class="ag-field"><span>Name <em>— unique per agent</em></span>' +
         '<input type="text" data-ag-sch-field="name" value="' + esc(schedForm.name) + '" placeholder="e.g. Morning briefing" maxlength="64" autocomplete="off"></label>' +
-      '<label class="ag-field"><span>Cadence <em>— all times UTC</em></span>' +
-        '<input type="text" data-ag-sch-field="schedule" value="' + esc(schedForm.schedule) + '" placeholder="e.g. cron 0 7 * * 1-5" autocomplete="off">' +
-        '<span class="ag-hint">Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code> (comma-separate several times) · <code>cron 0 7 * * 1-5</code> — note the literal <code>cron </code> prefix.</span></label>' +
+      '<div class="ag-field"><span>How often <em>— times are UTC</em></span>' +
+        '<div data-ag-cad-block>' + cadenceHtml() + '</div></div>' +
       '<label class="ag-field"><span>Skill <em>— optional; picking one drafts the prompt for you</em></span>' +
         '<select id="ag-sch-skill" data-ag-sch-skill class="ds-dropdown-native">' + skillOptionsHtml(a) + '</select>' +
         '<div class="ds-dropdown" data-ds-dropdown-target="ag-sch-skill"></div></label>' +
@@ -3139,7 +3254,7 @@
     var original = { name: row.name, schedule: row.schedule, prompt: row.prompt || '', enabled: !!row.enabled };
     schedForm = {
       name: original.name, schedule: original.schedule, prompt: original.prompt, enabled: original.enabled,
-      skill: '', busy: false, editing: id, original: original
+      skill: '', busy: false, editing: id, original: original, cad: null
     };
     return true;
   }
@@ -3316,6 +3431,8 @@
       if (ta) ta.value = schedForm.prompt;
     } else if (el.hasAttribute('data-ag-sch-enabled')) {
       if (schedForm) schedForm.enabled = !!el.checked;
+    } else if (el.hasAttribute('data-ag-cad')) {
+      onCadenceControl(el, true);
     }
   });
 
@@ -3353,6 +3470,7 @@
     // loses the caret; values survive re-renders triggered elsewhere.
     var sf = e.target.getAttribute && e.target.getAttribute('data-ag-sch-field');
     if (sf) { if (schedForm) schedForm[sf] = e.target.value; return; }
+    if (e.target.getAttribute && e.target.getAttribute('data-ag-cad')) { onCadenceControl(e.target, false); return; }
     // Composer text is state, not just DOM: the config panel re-renders the
     // whole conversation pane whenever a turn lands, and a draft that only
     // lived in the textarea would vanish under the owner mid-sentence.

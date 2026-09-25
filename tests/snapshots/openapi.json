@@ -17686,6 +17686,17 @@
           "schedule": {
             "title": "Schedule",
             "type": "string"
+          },
+          "schedule_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Label"
           }
         },
         "required": [

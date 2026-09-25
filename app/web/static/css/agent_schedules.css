@@ -678,3 +678,7 @@
 .act-new-agent:hover,
 .act-new-agent:focus-visible { background: var(--ds-surface-dim); }
 .act-new-agent__name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The cadence in words ("Weekdays at 06:00 UTC · 08:00 your time"), the
+   stored expression as its tooltip. Body ink, a size under the name. */
+.act-cadence-label { font-size: 12.5px; color: var(--ds-text-secondary); }

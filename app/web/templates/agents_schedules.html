@@ -485,7 +485,11 @@
                title="Open {{ agent_label(s.agent_kind, s.agent_name) }} in the builder, at its schedules">{{ agent_label(s.agent_kind, s.agent_name) }}</a>
             </div>
           </td>
-          <td><code class="act-cadence">{{ s.schedule }}</code></td>
+          {#- The cadence as a person says it, with the stored expression as
+              its tooltip (and still a `code` chip when there is no plainer
+              way to say it). `data-act-cadence` lets the script add the
+              reader's own time beside a UTC one. -#}
+          <td>{% if s.schedule_label and s.schedule_label != s.schedule %}<span class="act-cadence-label" title="{{ s.schedule }}" data-act-cadence>{{ s.schedule_label }}</span>{% else %}<code class="act-cadence">{{ s.schedule }}</code>{% endif %}</td>
           <td class="act-when">
             {%- if s.next_run_at -%}
               <time datetime="{{ s.next_run_at }}" data-hydrated="1" data-act-when data-act-next>{{ s.next_run_at[:16] | replace('T', ' ') }} UTC</time>
@@ -555,5 +559,6 @@
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/filter_toolbar.js') }}" defer></script>
+<script src="{{ static_url('js/components/cadence_time.js') }}" defer></script>
 <script src="{{ static_url('js/agent_schedules.js') }}" defer></script>
 {% endblock %}

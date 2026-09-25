@@ -50,7 +50,7 @@ from src.repositories import (
     jobs_repo,
     users_repo,
 )
-from src.scheduler import is_table_due, is_valid_schedule
+from src.scheduler import describe_schedule, is_table_due, is_valid_schedule
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +111,9 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
     # that contract visible at the API layer too, rather than depending
     # entirely on repo internals a future repo change could silently drop.
     out.setdefault("response_format", None)
+    # The cadence as a person says it — the same words the Schedules tab
+    # shows (`app.services.agent_activity._row`), from the same function.
+    out["schedule_label"] = describe_schedule(out.get("schedule"))
     return out
 
 
