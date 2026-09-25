@@ -4342,12 +4342,19 @@ class ChatManager:
                 # with no new tool call, must still see what an EARLIER turn
                 # in this same chat ran — otherwise a document read and
                 # verified two messages ago reads as unverified the moment
-                # the model stops re-fetching it (TEAG-216). `list_messages`
-                # returns this chat's history oldest-first and none of it is
+                # the model stops re-fetching it (TEAG-216). None of it is
                 # THIS message — `append_message` below has not run yet.
+                #
+                # `list_recent_messages`, NOT `list_messages`: past 500
+                # messages the latter's oldest-first `LIMIT` returns the
+                # OLDEST 500, nowhere near this turn, so a long chat would
+                # fold in ancient history and miss every turn that actually
+                # precedes this one (Devin Review on this PR). Reversed back
+                # to chronological order for the fold, which only cares
+                # about presence, not position.
                 prior_tool_calls: list[Any] = []
                 prior_tool_results: list[Any] = []
-                for earlier_message in self._repo.list_messages(live.chat_id):
+                for earlier_message in reversed(self._repo.list_recent_messages(live.chat_id)):
                     extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
                 frame["sources"] = sources_verdict(
                     frame.get("content", "") or "",

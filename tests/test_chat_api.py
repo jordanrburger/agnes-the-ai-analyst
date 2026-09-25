@@ -281,6 +281,46 @@ def test_a_follow_up_verifies_a_document_read_in_an_earlier_turn(api_client: Tes
     }, "a follow-up must see an earlier turn's tool activity, but still catch a citation nothing ever touched"
 
 
+def test_an_after_id_delta_fetch_still_sees_earlier_tool_activity(api_client: TestClient, logged_in_user):
+    """Devin Review on this PR: `chat.js`'s `_ownRowsAfter` calls this
+    endpoint with `?after_id=<X>` to fetch only what's new since a reconnect
+    — the SQL layer returns just the tail, so an accumulator built only from
+    the returned rows would re-open TEAG-216 for exactly that response. The
+    seed (this chat's recent tail, gathered independently of `after_id`)
+    must close that gap."""
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    first = repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Forte: keep pushing the roadmap.\n\n```sources\ndocument: Acme_Report.pdf\n```\n",
+        tool_calls=[{"tool": "Bash", "args": {"command": "agnes facts search engagement acme"}}],
+        parts=[
+            {
+                "type": "tool",
+                "tool_use_id": "c1",
+                "tool": "Bash",
+                "args": {"command": "agnes facts search engagement acme"},
+                "state": "output-available",
+                "result": "1. Acme_Report.pdf (engagement:acme)",
+                "is_error": False,
+            }
+        ],
+    )
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Shorter version, same source.\n\n```sources\ndocument: Acme_Report.pdf\n```\n",
+    )
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"after_id": first.id}).json()
+    assert len(rows) == 1, "after_id must return only the tail, same as before this fix"
+    claims = {claim["ref"]: claim["verified"] for claim in rows[0]["sources"]["claims"]}
+    assert claims == {"Acme_Report.pdf": True}, (
+        "a delta fetch must still see tool activity from before the cutoff it was given"
+    )
+
+
 def test_wire_timestamps_carry_a_utc_offset(api_client: TestClient, logged_in_user):
     """Sessions and messages must emit offset-bearing datetimes on the wire.
 

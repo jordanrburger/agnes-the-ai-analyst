@@ -1862,16 +1862,26 @@ def _message_row(
     }
 
 
-def _message_rows(rows: list[Any], user: dict) -> list[dict]:
+def _message_rows(
+    rows: list[Any],
+    user: dict,
+    seed_tool_calls: list[Any] | None = None,
+    seed_tool_results: list[Any] | None = None,
+) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
     verdict checked against every EARLIER assistant message's tool activity
     in ``rows`` too — not just its own turn (TEAG-216): a follow-up that
     answers from context it already holds, without re-running the tool that
     named a document, must not be shown as citing something nobody ever
     read. ``rows`` must already be oldest-first (both call sites below
-    fetch it that way)."""
-    prior_tool_calls: list[Any] = []
-    prior_tool_results: list[Any] = []
+    fetch it that way).
+
+    ``seed_tool_calls``/``seed_tool_results`` start the accumulator instead
+    of an empty one — for the ``after_id`` branch below, whose ``rows`` is
+    only the tail of the conversation and would otherwise re-open TEAG-216
+    for exactly the messages it returns."""
+    prior_tool_calls: list[Any] = list(seed_tool_calls or [])
+    prior_tool_results: list[Any] = list(seed_tool_results or [])
     out: list[dict] = []
     for m in rows:
         out.append(_message_row(m, user, prior_tool_calls, prior_tool_results))
@@ -1926,7 +1936,23 @@ async def list_messages(
     if not paged:
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
-        return _message_rows(repo.list_messages(chat_id, after_id=after_id), user)
+        seed_tool_calls: list[Any] = []
+        seed_tool_results: list[Any] = []
+        if after_id:
+            # A delta fetch ("what's new since X") — chat.js's
+            # `_ownRowsAfter`, reconciling a tab's own just-sent submits
+            # after a reconnect — must not start its verification
+            # accumulator empty, or it re-opens TEAG-216 for exactly the
+            # messages it returns (Devin Review on this PR). Seeded from
+            # this chat's recent tail: `list_recent_messages`, not
+            # `list_messages`, for the same reason the live turn's fold
+            # uses it (see app/chat/manager.py) — past 500 messages the
+            # oldest-first slice would miss everything actually near
+            # `after_id`. Reversed to chronological order; the fold only
+            # cares about presence, not position.
+            for m in reversed(repo.list_recent_messages(chat_id)):
+                extend_tool_history(m, seed_tool_calls, seed_tool_results)
+        return _message_rows(repo.list_messages(chat_id, after_id=after_id), user, seed_tool_calls, seed_tool_results)
     try:
         # KEYSET, not offset (Devin Review on #2529, round 3): the cursor
         # names the LAST message of the previous page, so each request reads

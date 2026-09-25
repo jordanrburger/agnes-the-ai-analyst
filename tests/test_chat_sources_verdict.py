@@ -249,17 +249,23 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
     def test_an_earlier_turns_activity_is_folded_in_before_the_verdict_is_computed(self):
         """TEAG-216: this turn's own buffer is not the whole record — a
         follow-up answered from context, with no new tool call, must still
-        see what an EARLIER turn in this chat ran. `self._repo.list_messages`
-        is this message's OWN session, read before `append_message` persists
-        it further down, so none of it is this turn — and it must be folded
-        in before `sources_verdict` runs, or the fold arrives too late to
-        matter for this message."""
+        see what an EARLIER turn in this chat ran, read before
+        `append_message` persists this one further down, so none of it is
+        this turn — and it must be folded in before `sources_verdict` runs,
+        or the fold arrives too late to matter for this message.
+
+        `list_recent_messages`, NOT `list_messages`: Devin Review on this PR
+        caught that `list_messages`'s oldest-first slice returns the OLDEST
+        500 rows of a long chat, nowhere near this turn — the fold would
+        pull in ancient history and miss every turn that actually precedes
+        this one."""
         block = self._stamp_block()
-        assert "self._repo.list_messages(live.chat_id)" in block, (
-            "the live path must read this chat's prior messages before judging a citation"
+        assert "self._repo.list_recent_messages(live.chat_id)" in block, (
+            "the live path must read this chat's RECENT prior messages before judging a citation, "
+            "not the oldest slice `list_messages` would give a long chat"
         )
         assert "extend_tool_history(" in block, "one fold function, shared with the reload path"
-        assert block.index("self._repo.list_messages(live.chat_id)") < block.index('frame["sources"] ='), (
+        assert block.index("self._repo.list_recent_messages(live.chat_id)") < block.index('frame["sources"] ='), (
             "prior activity must be gathered before the verdict is computed, not after"
         )
 

@@ -357,13 +357,15 @@ def test_assistant_persist_passes_the_turn_id_to_append_message(manager: ChatMan
             self.calls.append(kwargs)
             return object()
 
-        def list_messages(self, session_id, *, after_id=None, limit=500):
+        def list_recent_messages(self, session_id, *, limit=500):
             # TEAG-216: the assistant-persist branch now reads this chat's
-            # prior messages (via `self._repo.list_messages`, which fully
-            # delegates here once `_messages_pg` is swapped in) to fold their
-            # tool activity into the sources verdict before persisting. This
-            # recorder tracks nothing to hand back, and the test only asserts
-            # on `turn_id`, so an empty list is the right stand-in.
+            # prior messages (via `self._repo.list_recent_messages`, which
+            # fully delegates here once `_messages_pg` is swapped in — not
+            # `list_messages`, whose oldest-first slice would miss a long
+            # chat's actual recent turns) to fold their tool activity into
+            # the sources verdict before persisting. This recorder tracks
+            # nothing to hand back, and the test only asserts on `turn_id`,
+            # so an empty list is the right stand-in.
             return []
 
     recorder = _RecordingMessagesPg()
