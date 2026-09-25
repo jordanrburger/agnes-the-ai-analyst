@@ -57,4 +57,31 @@ final class LibraryDetailDecodingTests: XCTestCase {
     XCTAssertEqual(detail.mcpServers, ["s"])
     XCTAssertEqual(detail.tables, ["t"])
   }
+
+  /// `agnes library upload --json` prints the `{row, detail, access}`
+  /// envelope `library show` prints (it reads the new row back through
+  /// `GET /api/library/files/{id}` — `cli/commands/library.py`'s
+  /// `library_upload`). The upload result is its `row`.
+  func testALibraryUploadEnvelopeDecodesToItsRow() throws {
+    let body = #"""
+      {"row": {"kind": "files", "id": "col_1", "key": "files:col_1", "name": "notes",
+               "description": null,
+               "owner": {"kind": "me", "label": "You", "name": null, "is_me": true},
+               "sharing": {"kind": "private", "label": "Private"},
+               "access": {"member": true, "requirement": "none", "label": null,
+                          "actions": {"add": {"available": false, "reason": "already_member", "label": null},
+                                      "remove": {"available": true, "reason": null, "label": null}}},
+               "detail_path": null},
+       "detail": {"id": "col_1", "name": "notes",
+                  "files": [{"filename": "notes.md", "processing_status": "ready", "processing_detail": null}]},
+       "access": {"member": true, "requirement": "none", "label": null,
+                  "actions": {"add": {"available": false, "reason": "already_member", "label": null},
+                              "remove": {"available": true, "reason": null, "label": null}}}}
+      """#
+    let row = try AgnesCLIOutputParser.parseLibraryRow(body)
+    XCTAssertEqual(row.id, "col_1")
+    XCTAssertEqual(row.key, "files:col_1")
+    XCTAssertEqual(row.name, "notes")
+    XCTAssertTrue(row.access.member)
+  }
 }
