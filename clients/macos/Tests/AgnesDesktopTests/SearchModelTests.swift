@@ -142,6 +142,27 @@ final class SearchModelTests: XCTestCase {
     XCTAssertEqual(secondReveal.fallbackPath, "/library?section=plugin")
   }
 
+  /// A reveal still running when the workspace changes must not open its
+  /// browser fallback afterwards: that destination belongs to the previous
+  /// workspace's instance.
+  func testARevealFallbackIsDroppedAfterAWorkspaceChange() async throws {
+    let cli = ChatTestCLI()
+    cli.searchResult = .success(
+      try AgnesCLIOutputParser.parseSearch(CLIFixture.text("handauthored_search")))
+    var openedLinks: [String] = []
+    let app = AppModel(cli: cli, linkOpener: { openedLinks.append($1) })
+    app.railSearchTerm = "crm"
+    await app.runSearch(executable: executable)
+    let plugin = try XCTUnwrap(app.searchResults?.groups.first { $0.key == "plugin" }?.results.first)
+    app.openSearchResult(plugin, webUrl: "https://a.example.com")
+    let reveal = try XCTUnwrap(app.takePendingLibraryReveal())
+
+    app.invalidateWorkspace()
+    app.openLibraryFallback(for: reveal)
+
+    XCTAssertTrue(openedLinks.isEmpty, "workspace A's destination must not open in workspace B")
+  }
+
   /// A native kind with no marketplace identity (hypothetical future kind,
   /// or a plugin hit somehow missing both `slug` and `name`) falls back to
   /// the generic section-scoped Library deep link rather than a broken

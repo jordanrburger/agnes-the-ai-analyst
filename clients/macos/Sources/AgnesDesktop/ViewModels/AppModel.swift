@@ -404,6 +404,7 @@ final class AppModel: ObservableObject {
   /// every other cache it drops.
   func invalidateWorkspace() {
     latestSearch += 1
+    workspaceEpoch += 1
     isSearching = false
     railSearchTerm = ""
     searchResults = nil
@@ -470,7 +471,12 @@ final class AppModel: ObservableObject {
     let key: String
     let fallbackPath: String?
     let fallbackWebURL: String?
+    /// The workspace the hit came from; its fallback opens only in it.
+    let workspaceEpoch: Int
   }
+
+  /// Bumped by `invalidateWorkspace()`.
+  private var workspaceEpoch = 0
 
   /// Takes the staged reveal — its key and its fallback together — and
   /// clears it. Each reveal carries its own fallback from here on, so a hit
@@ -480,7 +486,7 @@ final class AppModel: ObservableObject {
     guard let key = pendingLibraryRowKey else { return nil }
     let reveal = PendingLibraryReveal(
       key: key, fallbackPath: pendingLibraryRowFallbackPath,
-      fallbackWebURL: pendingLibraryRowFallbackWebURL)
+      fallbackWebURL: pendingLibraryRowFallbackWebURL, workspaceEpoch: workspaceEpoch)
     pendingLibraryRowKey = nil
     pendingLibraryRowFallbackPath = nil
     pendingLibraryRowFallbackWebURL = nil
@@ -489,8 +495,10 @@ final class AppModel: ObservableObject {
 
   /// Opens `reveal`'s browser fallback — called by `LibraryView` only when
   /// `LibraryBrowseModel.reveal` did not find the row on the loaded page.
+  /// Dropped if the workspace changed while the reveal ran: the fallback
+  /// points into the previous workspace's instance.
   func openLibraryFallback(for reveal: PendingLibraryReveal) {
-    guard let path = reveal.fallbackPath else { return }
+    guard reveal.workspaceEpoch == workspaceEpoch, let path = reveal.fallbackPath else { return }
     linkOpener(reveal.fallbackWebURL, path)
   }
 
