@@ -36,8 +36,8 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -47,8 +47,8 @@ from app.auth.dependencies import get_current_user, get_optional_user
 from app.auth.oauth_connect_state import ConnectStateInvalid, sign_connect_state, verify_connect_state
 from app.chat.session_principal_guard import deny_principal
 from app.secrets_vault import VaultKeyNotConfiguredError
-from src.net.ssrf_safe_client import SSRFRejected
 from connectors.mcp.client import exc_summary as _exc_summary
+from src.net.ssrf_safe_client import SSRFRejected
 from src.repositories import (
     audit_repo,
     mcp_oauth_flows_repo,
@@ -72,7 +72,7 @@ _AUTHORIZE_RATE_LIMIT_PM = 6
 #: it back to the fixed message and renders :data:`CONNECT_ERROR_FALLBACK` for
 #: anything else, so no free text — ours or a crafted link's — ever reaches the
 #: Agnes-branded banner (Devin Review on #1130).
-CONNECT_ERROR_MESSAGES: Dict[str, str] = {
+CONNECT_ERROR_MESSAGES: dict[str, str] = {
     "as_denied": "you declined the authorization request",
     "as_rejected": "the authorization server rejected the request",
     "as_unauthorized_client": "this client is not authorized at the authorization server",
@@ -101,7 +101,7 @@ CONNECT_ERROR_MESSAGES: Dict[str, str] = {
 CONNECT_ERROR_FALLBACK = "the connection attempt failed — try again or contact your admin"
 
 
-def _audit(actor_id: str, action: str, resource: str, params: Optional[Dict[str, Any]] = None) -> None:
+def _audit(actor_id: str, action: str, resource: str, params: dict[str, Any] | None = None) -> None:
     """Best-effort audit row. Mirrors ``app/api/admin_mcp._audit`` — never
     raises, and never carries token/code material (callers pass only
     booleans/ids)."""
@@ -111,18 +111,28 @@ def _audit(actor_id: str, action: str, resource: str, params: Optional[Dict[str,
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
-def _get_source_or_404(source_id: str) -> Dict[str, Any]:
+def _get_source_or_404(source_id: str) -> dict[str, Any]:
     src = mcp_sources_repo().get(source_id)
     if not src:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     return src
 
 
-def _err_redirect(code: str, retry_source_id: Optional[str] = None) -> RedirectResponse:
-    """Land the browser back on /me/connections with a short error CODE from
-    :data:`CONNECT_ERROR_MESSAGES` — never free text (the page maps the code
-    to a fixed message), never a raw 500/400 page, and never token/code
+def _err_redirect(
+    code: str, retry_source_id: str | None = None, *, origin: str = "connections", source_id: str | None = None
+) -> RedirectResponse:
+    """Land the browser back where the flow started, with a short error CODE
+    from :data:`CONNECT_ERROR_MESSAGES` — never free text (the page maps the
+    code to a fixed message), never a raw 500/400 page, and never token/code
     material in the query string (spec §3/§6).
+
+    ``origin="admin"`` returns to the admin's own source Detail page instead
+    of the analyst-facing ``/me/connections`` — the page a click there
+    already came from, not a spot with no context for what just failed.
+    ``source_id`` is required in that case (the Detail page is per-source,
+    with no query-string identifier the way ``/me/connections`` needs
+    ``retry`` for). ``retry_source_id`` only applies to the ``connections``
+    origin, which has no page of its own to retry from otherwise.
 
     ``retry_source_id`` (when the failing source is known) lets the page
     render a one-click "Try again" link — the page re-validates the id
@@ -131,6 +141,10 @@ def _err_redirect(code: str, retry_source_id: Optional[str] = None) -> RedirectR
     (UX round on #1130)."""
     if code not in CONNECT_ERROR_MESSAGES:
         code = "connect_failed"  # renders CONNECT_ERROR_FALLBACK on the page
+    if origin == "admin" and source_id:
+        return RedirectResponse(
+            url=f"/admin/mcp-sources/{quote(source_id)}?connect_error={quote(code)}", status_code=303
+        )
     url = f"/me/connections?connect_error={quote(code)}"
     if retry_source_id:
         url += f"&retry={quote(retry_source_id)}"
@@ -140,7 +154,8 @@ def _err_redirect(code: str, retry_source_id: Optional[str] = None) -> RedirectR
 @router.get("/sources/{source_id}/oauth/authorize")
 async def authorize_oauth_connect(
     source_id: str,
-    user: Optional[dict] = Depends(get_optional_user),
+    origin: str = "connections",
+    user: dict | None = Depends(get_optional_user),
 ):
     """Kick off the browser authorization-code + PKCE flow for ``source_id``.
 
@@ -150,33 +165,44 @@ async def authorize_oauth_connect(
     able to park a token for a source they cannot use. Responds ``302`` to
     the upstream authorization endpoint built from the stored
     ``mcp_source_oauth_clients`` row (never from request data).
+
+    ``origin`` says where to land the browser on success/error —
+    ``"admin"`` (the source's own Detail page) or the default
+    ``"connections"`` (``/me/connections``, every caller before this
+    existed). Not an arbitrary return URL — a closed, validated pair,
+    carried through the round-trip in the signed ``state`` rather than
+    trusted again at the callback (see ``oauth_connect_state.py``).
     """
     from app.api.admin_mcp import _oauth_redirect_uri, _require_oauth_source
     from app.api.mcp_policy import RateLimited, check_rate_limit
     from app.api.mcp_user_secrets import _require_source_grant
+    from app.auth.oauth_connect_state import _VALID_ORIGINS
     from connectors.mcp.oauth_client import generate_pkce_pair
+
+    if origin not in _VALID_ORIGINS:
+        origin = "connections"
 
     if user is None:
         # A browser without a live Agnes session (fresh profile, or the CLI's
         # printed URL opened elsewhere) bounces through login and returns to
         # this authorize URL to continue the flow (Devin Review on #1130).
-        return RedirectResponse(
-            url=f"/login?next={quote(f'/api/mcp/sources/{source_id}/oauth/authorize')}",
-            status_code=303,
-        )
+        next_url = f"/api/mcp/sources/{source_id}/oauth/authorize"
+        if origin != "connections":
+            next_url += f"?origin={quote(origin)}"
+        return RedirectResponse(url=f"/login?next={quote(next_url)}", status_code=303)
     deny_principal(user)
     # This GET is a browser navigation (the Connect button / the CLI-opened
-    # URL) — every human-reachable failure mode lands back on
-    # /me/connections with a fixed banner code, mirroring the callback,
-    # never a raw JSON error page (Devin Review on #1130). deny_principal
-    # above still raises: restricted principals are programmatic callers.
+    # URL) — every human-reachable failure mode lands back on the
+    # `origin` page with a fixed banner code, mirroring the callback, never
+    # a raw JSON error page (Devin Review on #1130). deny_principal above
+    # still raises: restricted principals are programmatic callers.
     src = mcp_sources_repo().get(source_id)
     if src is None:
-        return _err_redirect("source_missing")
+        return _err_redirect("source_missing", origin=origin, source_id=source_id)
     try:
         _require_oauth_source(src)
     except HTTPException:
-        return _err_redirect("source_not_oauth")
+        return _err_redirect("source_not_oauth", origin=origin, source_id=source_id)
     # Deliberate deviation from the sync-map's `Depends(require_resource_access)`
     # idiom (verify_syncmap WARNs here): per-source MCP access is governed by
     # tool_registry grants, not the generic ResourceType framework, and this
@@ -186,15 +212,17 @@ async def authorize_oauth_connect(
     try:
         _require_source_grant(source_id, user)
     except HTTPException:
-        return _err_redirect("not_granted")
+        return _err_redirect("not_granted", origin=origin, source_id=source_id)
     try:
         check_rate_limit(f"oauth-authorize:{source_id}", user["id"], _AUTHORIZE_RATE_LIMIT_PM)
     except RateLimited:
-        return _err_redirect("rate_limited", retry_source_id=source_id)
+        return _err_redirect("rate_limited", retry_source_id=source_id, origin=origin, source_id=source_id)
 
     client_row = mcp_source_oauth_clients_repo().get(source_id)
     if client_row is None:
-        return _err_redirect("client_registration_missing", retry_source_id=source_id)
+        return _err_redirect(
+            "client_registration_missing", retry_source_id=source_id, origin=origin, source_id=source_id
+        )
 
     flows_repo = mcp_oauth_flows_repo()
     flows_repo.sweep_expired()  # opportunistic housekeeping, not load-bearing
@@ -204,17 +232,17 @@ async def authorize_oauth_connect(
     try:
         flows_repo.create(nonce, source_id, user["id"], verifier)
     except VaultKeyNotConfiguredError:
-        return _err_redirect("vault_key_not_configured", retry_source_id=source_id)
+        return _err_redirect("vault_key_not_configured", retry_source_id=source_id, origin=origin, source_id=source_id)
 
     try:
         redirect_uri = _oauth_redirect_uri()
     except HTTPException:
         # public_url unset raises HTTPException(409) — same friendly landing
         # as the callback's sibling branch.
-        return _err_redirect("public_url_unset", retry_source_id=source_id)
+        return _err_redirect("public_url_unset", retry_source_id=source_id, origin=origin, source_id=source_id)
 
-    state = sign_connect_state(source_id, user["id"], nonce)
-    params: Dict[str, str] = {
+    state = sign_connect_state(source_id, user["id"], nonce, origin=origin)
+    params: dict[str, str] = {
         "client_id": client_row["client_id"],
         "redirect_uri": redirect_uri,
         "response_type": "code",
@@ -235,20 +263,24 @@ async def authorize_oauth_connect(
 @router.get("/oauth-client/callback")
 async def oauth_connect_callback(
     request: Request,
-    code: Optional[str] = None,
-    state: Optional[str] = None,
-    error: Optional[str] = None,
-    error_description: Optional[str] = None,
-    user: Optional[dict] = Depends(get_optional_user),
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+    user: dict | None = Depends(get_optional_user),
 ):
     """Authorization-code redemption — the upstream AS redirects the user's
     browser here after they authorize (or decline).
 
     A browser landing page, not a JSON API: every failure mode redirects
-    back to ``/me/connections?connect_error=…`` with a short, redacted
-    message rather than raising a raw 4xx/5xx (spec §3). ``deny_principal``
-    still applies — this route requires the caller's normal authenticated
-    web session (cookie or bearer), never a restricted principal.
+    back to ``?connect_error=…`` with a short, redacted message rather than
+    raising a raw 4xx/5xx (spec §3) — ``/me/connections`` for a normal
+    per-user connect, or the admin's own source Detail page when that's
+    where the flow was launched from (the signed ``state``'s ``origin``,
+    recovered even on a decline/error — RFC 6749 §4.1.2.1 has the AS echo
+    ``state`` back either way). ``deny_principal`` still applies — this
+    route requires the caller's normal authenticated web session (cookie or
+    bearer), never a restricted principal.
     """
     from app.api.admin_mcp import _require_oauth_source
     from app.api.mcp_user_secrets import _require_source_grant
@@ -268,6 +300,22 @@ async def oauth_connect_callback(
         return RedirectResponse(url="/login?next=/me/connections", status_code=303)
     deny_principal(user)
 
+    # Best-effort origin recovery for the two branches below that return
+    # before the REAL state verification (with its own distinct error code)
+    # runs a few lines down. RFC 6749 §4.1.2.1 requires the AS echo `state`
+    # back even on decline, so on every ordinary failure there IS a state to
+    # read `origin`/`source_id` from; a genuinely malformed one just means no
+    # signal, falling back to the `connections` default this mechanism
+    # predates. Verifying twice is safe — it only decodes and checks the
+    # signature/age, no side effect, unlike the single-use nonce consume below.
+    early_origin, early_source_id = "connections", None
+    if state:
+        try:
+            _peek = verify_connect_state(state)
+            early_origin, early_source_id = _peek["origin"], _peek["source_id"]
+        except ConnectStateInvalid:
+            pass
+
     if error:
         # NEVER echo error/error_description — the callback URL is openable
         # by anyone (crafted link), so its params are attacker-controllable
@@ -283,21 +331,28 @@ async def oauth_connect_callback(
             "temporarily_unavailable": "as_unavailable",
         }
         logger.warning("mcp oauth callback error param: %s", (error or "")[:100])
-        return _err_redirect(_AS_CODES.get(error, "as_error"))
+        return _err_redirect(_AS_CODES.get(error, "as_error"), origin=early_origin, source_id=early_source_id)
     if not code or not state:
-        return _err_redirect("missing_code_or_state")
+        return _err_redirect("missing_code_or_state", origin=early_origin, source_id=early_source_id)
 
     try:
         state_data = verify_connect_state(state)
     except ConnectStateInvalid as exc:
         logger.info("mcp oauth callback state invalid: %s", exc)
-        return _err_redirect("state_invalid")
+        return _err_redirect("state_invalid", origin=early_origin, source_id=early_source_id)
+
+    origin = state_data["origin"]
 
     # Single-use: a second callback for the same nonce (replay, or a user
     # who double-clicks "authorize") gets None and a generic error.
     flow = mcp_oauth_flows_repo().consume(state_data["nonce"])
     if flow is None:
-        return _err_redirect("flow_used_or_expired", retry_source_id=state_data["source_id"])
+        return _err_redirect(
+            "flow_used_or_expired",
+            retry_source_id=state_data["source_id"],
+            origin=origin,
+            source_id=state_data["source_id"],
+        )
 
     # Login-CSRF + mix-up guard: the signed state, the DB-backed flow row,
     # and the CURRENT session must all agree on who/what this flow is for.
@@ -307,26 +362,28 @@ async def oauth_connect_callback(
             state_data.get("source_id"),
             flow.get("source_id"),
         )
-        return _err_redirect("session_mismatch")
+        return _err_redirect("session_mismatch", origin=origin, source_id=state_data["source_id"])
 
     source_id = state_data["source_id"]
     src = mcp_sources_repo().get(source_id)
     if src is None:
-        return _err_redirect("source_missing")
+        return _err_redirect("source_missing", origin=origin, source_id=source_id)
     try:
         _require_oauth_source(src)
     except HTTPException:
-        return _err_redirect("source_not_oauth")
+        return _err_redirect("source_not_oauth", origin=origin, source_id=source_id)
     try:
         # Re-check the grant: it may have been revoked while the user was
         # away at the AS (spec §3).
         _require_source_grant(source_id, user)
     except HTTPException:
-        return _err_redirect("not_granted")
+        return _err_redirect("not_granted", origin=origin, source_id=source_id)
 
     client_row = mcp_source_oauth_clients_repo().get(source_id)
     if client_row is None:
-        return _err_redirect("client_registration_missing", retry_source_id=source_id)
+        return _err_redirect(
+            "client_registration_missing", retry_source_id=source_id, origin=origin, source_id=source_id
+        )
 
     from app.api.admin_mcp import _oauth_redirect_uri
 
@@ -334,9 +391,9 @@ async def oauth_connect_callback(
         redirect_uri = _oauth_redirect_uri()
     except HTTPException:
         # public_url unset raises HTTPException(409) — on the browser-facing
-        # callback EVERY failure mode must land back on /me/connections, not
-        # a raw error page (Devin Review on #1130).
-        return _err_redirect("public_url_unset", retry_source_id=source_id)
+        # callback EVERY failure mode must land back where the flow started,
+        # not a raw error page (Devin Review on #1130).
+        return _err_redirect("public_url_unset", retry_source_id=source_id, origin=origin, source_id=source_id)
 
     try:
         async with build_oauth_http_client() as http_client:
@@ -354,7 +411,7 @@ async def oauth_connect_callback(
         # httpx transport failures into this subclass, so catching bare
         # httpx.HTTPError here would be dead code (Devin Review on #1130).
         logger.warning("mcp oauth token exchange transport error for source=%s: %s", source_id, _exc_summary(exc))
-        return _err_redirect("as_unreachable", retry_source_id=source_id)
+        return _err_redirect("as_unreachable", retry_source_id=source_id, origin=origin, source_id=source_id)
     except OAuthTokenError as exc:
         # Operator-facing detail goes to the server log ONLY. The browser
         # redirect gets a fixed message: the exception text can carry the
@@ -362,17 +419,17 @@ async def oauth_connect_callback(
         # externally controlled content that must not be replayed into a
         # user-facing query string (RBAC review on PR 2).
         logger.warning("mcp oauth token exchange failed for source=%s: %s", source_id, _exc_summary(exc))
-        return _err_redirect("token_exchange_failed", retry_source_id=source_id)
+        return _err_redirect("token_exchange_failed", retry_source_id=source_id, origin=origin, source_id=source_id)
     except SSRFRejected as exc:
         # The token endpoint resolved to a blocked address (DNS changed since
         # registration, or a misconfigured manual entry) — still a friendly
         # landing, not a raw 500 (Devin Review on #1130).
         logger.warning("mcp oauth token exchange SSRF-rejected for source=%s: %s", source_id, _exc_summary(exc))
-        return _err_redirect("as_address_rejected", retry_source_id=source_id)
+        return _err_redirect("as_address_rejected", retry_source_id=source_id, origin=origin, source_id=source_id)
 
     expires_at = None
     if token_set.expires_in:
-        expires_at = datetime.now(timezone.utc) + timedelta(seconds=token_set.expires_in)
+        expires_at = datetime.now(UTC) + timedelta(seconds=token_set.expires_in)
     try:
         mcp_user_oauth_tokens_repo().upsert(
             source_id,
@@ -383,9 +440,11 @@ async def oauth_connect_callback(
             scopes=token_set.scopes,
         )
     except VaultKeyNotConfiguredError:
-        return _err_redirect("vault_key_not_configured", retry_source_id=source_id)
+        return _err_redirect("vault_key_not_configured", retry_source_id=source_id, origin=origin, source_id=source_id)
 
     _audit(user["id"], "mcp_oauth.connect", f"mcp_source:{source_id}")
+    if origin == "admin":
+        return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
     return RedirectResponse(url=f"/me/connections?connected={quote(source_id)}", status_code=303)
 
 

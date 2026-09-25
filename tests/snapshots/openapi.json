@@ -17683,7 +17683,7 @@
     },
     "/admin/mcp-sources/{source_id}": {
       "get": {
-        "description": "Detail page for a single MCP source \u2014 config, introspect, curation.",
+        "description": "Detail page for a single MCP source \u2014 config, introspect, curation.\n\n``?connect_error=``/``?connected=`` land here (instead of the usual\n``/me/connections``) after the admin's own \"Connect your account\" card\nround-trips through an authorization server \u2014 same fixed-message\nmapping ``me_connections_page`` uses, same reason: neither the caller's\nwords nor a crafted link ever becomes free text in the banner.",
         "operationId": "admin_mcp_source_detail_page_admin_mcp_sources__source_id__get",
         "parameters": [
           {
@@ -56437,7 +56437,7 @@
     },
     "/api/mcp/oauth-client/callback": {
       "get": {
-        "description": "Authorization-code redemption \u2014 the upstream AS redirects the user's\nbrowser here after they authorize (or decline).\n\nA browser landing page, not a JSON API: every failure mode redirects\nback to ``/me/connections?connect_error=\u2026`` with a short, redacted\nmessage rather than raising a raw 4xx/5xx (spec \u00a73). ``deny_principal``\nstill applies \u2014 this route requires the caller's normal authenticated\nweb session (cookie or bearer), never a restricted principal.",
+        "description": "Authorization-code redemption \u2014 the upstream AS redirects the user's\nbrowser here after they authorize (or decline).\n\nA browser landing page, not a JSON API: every failure mode redirects\nback to ``?connect_error=\u2026`` with a short, redacted message rather than\nraising a raw 4xx/5xx (spec \u00a73) \u2014 ``/me/connections`` for a normal\nper-user connect, or the admin's own source Detail page when that's\nwhere the flow was launched from (the signed ``state``'s ``origin``,\nrecovered even on a decline/error \u2014 RFC 6749 \u00a74.1.2.1 has the AS echo\n``state`` back either way). ``deny_principal`` still applies \u2014 this\nroute requires the caller's normal authenticated web session (cookie or\nbearer), never a restricted principal.",
         "operationId": "oauth_connect_callback_api_mcp_oauth_client_callback_get",
         "parameters": [
           {
@@ -57017,7 +57017,7 @@
     },
     "/api/mcp/sources/{source_id}/oauth/authorize": {
       "get": {
-        "description": "Kick off the browser authorization-code + PKCE flow for ``source_id``.\n\n``deny_principal`` \u2014 connect is human-only, an agent/co-session token\nmust never mint a token for its owner without the owner's live browser\ninteraction. ``_require_source_grant`` \u2014 an ungranted caller must not be\nable to park a token for a source they cannot use. Responds ``302`` to\nthe upstream authorization endpoint built from the stored\n``mcp_source_oauth_clients`` row (never from request data).",
+        "description": "Kick off the browser authorization-code + PKCE flow for ``source_id``.\n\n``deny_principal`` \u2014 connect is human-only, an agent/co-session token\nmust never mint a token for its owner without the owner's live browser\ninteraction. ``_require_source_grant`` \u2014 an ungranted caller must not be\nable to park a token for a source they cannot use. Responds ``302`` to\nthe upstream authorization endpoint built from the stored\n``mcp_source_oauth_clients`` row (never from request data).\n\n``origin`` says where to land the browser on success/error \u2014\n``\"admin\"`` (the source's own Detail page) or the default\n``\"connections\"`` (``/me/connections``, every caller before this\nexisted). Not an arbitrary return URL \u2014 a closed, validated pair,\ncarried through the round-trip in the signed ``state`` rather than\ntrusted again at the callback (see ``oauth_connect_state.py``).",
         "operationId": "authorize_oauth_connect_api_mcp_sources__source_id__oauth_authorize_get",
         "parameters": [
           {
@@ -57026,6 +57026,16 @@
             "required": true,
             "schema": {
               "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "default": "connections",
+              "title": "Origin",
               "type": "string"
             }
           },

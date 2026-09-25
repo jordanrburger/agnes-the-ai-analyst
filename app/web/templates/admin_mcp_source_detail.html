@@ -1203,8 +1203,11 @@ async function renderMyConnection() {
     return;
   }
   if (hasClient) {
+    // origin=admin: the callback returns here instead of /me/connections —
+    // an admin who clicked Connect from this page landing on the
+    // analyst-facing My connections page afterward is not "back", it's lost.
     document.getElementById("myconn-oauth-connect-link").href =
-      `/api/mcp/sources/${encodeURIComponent(SOURCE_ID)}/oauth/authorize`;
+      `/api/mcp/sources/${encodeURIComponent(SOURCE_ID)}/oauth/authorize?origin=admin`;
   }
 
   const el = document.getElementById("myconn-status");
@@ -1628,6 +1631,23 @@ document.getElementById("registered-tbody").addEventListener("click", async (e) 
     }
   }
 });
+
+// The admin's own "Connect your account" round-trips through an
+// authorization server and back to THIS page (?origin=admin on the link) —
+// same fixed-message banner /me/connections shows a normal analyst,
+// resolved server-side (app/web/router.py) from the same CONNECT_ERROR_
+// MESSAGES so a crafted link can't put its own words in it. Stripped from
+// the URL after showing so a reload doesn't replay it.
+const CONNECT_ERROR = {{ connect_error | tojson }};
+const JUST_CONNECTED = {{ just_connected | tojson }};
+if (CONNECT_ERROR) toast("Connect failed: " + CONNECT_ERROR, "error");
+if (JUST_CONNECTED) toast("Connected", "success");
+if (CONNECT_ERROR || JUST_CONNECTED) {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("connect_error");
+  url.searchParams.delete("connected");
+  window.history.replaceState({}, "", url);
+}
 
 // Initial load
 (async () => {

@@ -11253,8 +11253,29 @@ async def admin_mcp_source_detail_page(
     request: Request,
     user: dict = Depends(require_admin),
 ):
-    """Detail page for a single MCP source — config, introspect, curation."""
-    ctx = _build_context(request, user=user, source_id=source_id)
+    """Detail page for a single MCP source — config, introspect, curation.
+
+    ``?connect_error=``/``?connected=`` land here (instead of the usual
+    ``/me/connections``) after the admin's own "Connect your account" card
+    round-trips through an authorization server — same fixed-message
+    mapping ``me_connections_page`` uses, same reason: neither the caller's
+    words nor a crafted link ever becomes free text in the banner.
+    """
+    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+
+    error_code = request.query_params.get("connect_error") or ""
+    just_connected = False
+    if request.query_params.get("connected"):
+        from src.repositories import mcp_user_oauth_tokens_repo
+
+        just_connected = mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None
+    ctx = _build_context(
+        request,
+        user=user,
+        source_id=source_id,
+        connect_error=CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else "",
+        just_connected=just_connected,
+    )
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
 

@@ -19,8 +19,6 @@ tampered with in transit through the AS, not that it hasn't been replayed
 
 from __future__ import annotations
 
-from typing import Dict
-
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from app.auth.jwt import get_signing_secret
@@ -34,6 +32,13 @@ _SALT = "mcp-oauth-connect-state"
 
 _REQUIRED_KEYS = ("source_id", "user_id", "nonce")
 
+#: Where the callback lands the browser on success/error — a closed set, not
+#: an arbitrary return URL (that would be an open-redirect surface). "admin"
+#: only ever means the admin's OWN source Detail page for THIS source_id,
+#: already in the state; nothing here names a URL. Bookkeeping, same as the
+#: three required keys — not new security-relevant data.
+_VALID_ORIGINS = ("connections", "admin")
+
 
 class ConnectStateInvalid(Exception):
     """Raised by :func:`verify_connect_state` for any unusable ``state``:
@@ -44,12 +49,17 @@ def _serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(get_signing_secret(), salt=_SALT)
 
 
-def sign_connect_state(source_id: str, user_id: str, nonce: str) -> str:
-    """Sign ``{source_id, user_id, nonce}`` into an opaque ``state`` string."""
-    return _serializer().dumps({"source_id": source_id, "user_id": user_id, "nonce": nonce})
+def sign_connect_state(source_id: str, user_id: str, nonce: str, origin: str = "connections") -> str:
+    """Sign ``{source_id, user_id, nonce, origin}`` into an opaque ``state`` string.
+
+    ``origin`` is optional and defaults to today's behavior (return to
+    ``/me/connections``) for every existing caller; only the admin Detail
+    page's own "Connect your account" passes ``"admin"``.
+    """
+    return _serializer().dumps({"source_id": source_id, "user_id": user_id, "nonce": nonce, "origin": origin})
 
 
-def verify_connect_state(state: str) -> Dict[str, str]:
+def verify_connect_state(state: str) -> dict[str, str]:
     """Verify signature + age (``MAX_AGE_SECONDS``) and shape.
 
     Raises :class:`ConnectStateInvalid` on any failure. Never raises the
@@ -70,4 +80,11 @@ def verify_connect_state(state: str) -> Dict[str, str]:
         value = data.get(key)
         if not isinstance(value, str) or not value:
             raise ConnectStateInvalid(f"state missing {key!r}")
-    return {key: data[key] for key in _REQUIRED_KEYS}
+    result = {key: data[key] for key in _REQUIRED_KEYS}
+    # Older in-flight states (minted before `origin` existed) have none —
+    # falls back to the only behavior that ever existed, same as an
+    # unrecognized value would (defense in depth; the signature already
+    # rules out tampering, this only guards against a caller bug).
+    origin = data.get("origin")
+    result["origin"] = origin if origin in _VALID_ORIGINS else "connections"
+    return result

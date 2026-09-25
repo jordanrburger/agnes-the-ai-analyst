@@ -129,7 +129,30 @@ def test_state_round_trip(monkeypatch):
     monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
     state = sign_connect_state("src_1", "user_1", "nonce_1")
     data = verify_connect_state(state)
-    assert data == {"source_id": "src_1", "user_id": "user_1", "nonce": "nonce_1"}
+    assert data == {"source_id": "src_1", "user_id": "user_1", "nonce": "nonce_1", "origin": "connections"}
+
+
+def test_state_round_trip_carries_admin_origin(monkeypatch):
+    monkeypatch.setenv("TESTING", "1")
+    monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
+    state = sign_connect_state("src_1", "user_1", "nonce_1", origin="admin")
+    data = verify_connect_state(state)
+    assert data["origin"] == "admin"
+
+
+def test_state_rejects_an_unrecognized_origin(monkeypatch):
+    """Not tamper — a caller bug (or a future value this build predates).
+    Falls back to the only behavior that existed before `origin` did,
+    rather than propagating a value nothing downstream recognizes."""
+    monkeypatch.setenv("TESTING", "1")
+    monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
+    from app.auth.oauth_connect_state import _serializer
+
+    state = _serializer().dumps(
+        {"source_id": "src_1", "user_id": "user_1", "nonce": "nonce_1", "origin": "not-a-real-origin"}
+    )
+    data = verify_connect_state(state)
+    assert data["origin"] == "connections"
 
 
 def test_state_rejects_tampered_signature(monkeypatch):
@@ -277,9 +300,11 @@ def test_authorize_rate_limited(seeded_app):
 # ---------------------------------------------------------------------------
 
 
-def _authorize_and_extract_state(seeded_app, source_id: str, hdr: dict) -> str:
+def _authorize_and_extract_state(seeded_app, source_id: str, hdr: dict, *, origin: str | None = None) -> str:
+    params = {"origin": origin} if origin else {}
     r = seeded_app["client"].get(
         f"/api/mcp/sources/{source_id}/oauth/authorize",
+        params=params,
         headers=hdr,
         follow_redirects=False,
     )
@@ -346,6 +371,60 @@ def test_callback_happy_path_persists_tokens_and_redirects(seeded_app, monkeypat
     assert row["access_token"] == "atok"
     assert row["refresh_token"] == "rtok"
     assert row["expires_at"] is not None
+
+
+def test_callback_admin_origin_redirects_to_the_source_detail_page(seeded_app, monkeypatch):
+    """The Detail page's own "Connect your account" passes ?origin=admin —
+    the callback must land back there, not on /me/connections, on success."""
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_admin_ok")
+    hdr = _analyst_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="admin")
+    _patch_exchange(monkeypatch)
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "auth-code-123", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == f"/admin/mcp-sources/{source_id}?connected=1"
+
+
+def test_callback_admin_origin_error_redirects_to_the_source_detail_page(seeded_app, monkeypatch):
+    """Same origin recovery on a DECLINE — the AS echoes `state` back even
+    on `error=access_denied` (RFC 6749 §4.1.2.1), so this must still know
+    it came from the admin page despite never reaching state verification
+    the way the happy path does."""
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_admin_err")
+    hdr = _analyst_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="admin")
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"error": "access_denied", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == f"/admin/mcp-sources/{source_id}?connect_error=as_denied"
+
+
+def test_callback_default_origin_still_redirects_to_my_connections(seeded_app):
+    """No ?origin= at all (every caller before this existed, and /me/connections'
+    own link today) must keep landing on /me/connections, unchanged."""
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_default_err")
+    hdr = _analyst_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr)
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"error": "access_denied", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == "/me/connections?connect_error=as_denied"
 
 
 def test_callback_rejects_missing_code_or_state(seeded_app):
@@ -673,7 +752,6 @@ def test_callback_ssrf_rejected_exchange_redirects_friendly(seeded_app, monkeypa
     """A blocked/unresolvable token endpoint must land back on
     /me/connections, not a raw 500 (Devin Review on #1130)."""
     import connectors.mcp.oauth_client as oc
-
     from src.net.ssrf_safe_client import SSRFRejected
 
     source_id = _seed_oauth_source(source_id="src_oauth_ssrfcb")
