@@ -19,7 +19,7 @@
 // (`window.AGNES_BRAND_SHORT`) before loading this module; a module-scope
 // read is fine because a browser tab does not need to observe a live config
 // change mid-session — a page reload already refreshes it.
-const BRAND = (typeof window !== "undefined" && window.AGNES_BRAND_SHORT) || "Agnes";
+export const BRAND = (typeof window !== "undefined" && window.AGNES_BRAND_SHORT) || "Agnes";
 
 /** The sentences themselves, named once.
  *
@@ -73,8 +73,8 @@ export const SAY = {
   // grant is fine, the MODE is what stops the send. Said as "no access", an
   // admin read it as a missing group grant and went looking for one.
   viewAsReadOnly:
-    "You're viewing Agnes as another user, and view-as is read-only. Exit view-as to do this as yourself.",
-  serverFault: "Agnes couldn't process that. Try again in a moment.",
+    `You're viewing ${BRAND} as another user, and view-as is read-only. Exit view-as to do this as yourself.`,
+  serverFault: `${BRAND} couldn't process that. Try again in a moment.`,
   // TEAG-126: the server told us this exact submit never made it into the
   // conversation — an exception between receiving it and persisting it,
   // answered as a frame instead of just dropping the socket (chat.js's
@@ -86,7 +86,7 @@ export const SAY = {
   undeliveredSubmit: "Your last message did not reach Agnes. It is marked as not sent — use Resend to try again, or Discard it.",
   // The row was saved but the hand-off to the agent failed: no refill, a
   // resend would be a second copy of a message that is already on screen.
-  undeliveredSubmitPersisted: "Your message was saved, but Agnes did not receive it. Send it again if you still want an answer.",
+  undeliveredSubmitPersisted: `Your message was saved, but ${BRAND} did not receive it. Send it again if you still want an answer.`,
 };
 
 /** The cap sentence WITH the numbers, when the refusal carried them.
@@ -309,7 +309,7 @@ export function chatErrorCopy(raw, kind, opts) {
     return opts && opts.persisted ? SAY.undeliveredSubmitPersisted : SAY.undeliveredSubmit;
   }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
-    return "Agnes needs a chat engine to answer, and none is configured on this " +
+    return `${BRAND} needs a chat engine to answer, and none is configured on this ` +
       "instance yet. An admin sets that up — your message was not lost.";
   }
   if (/concurrency_cap/i.test(both)) {
@@ -372,6 +372,6 @@ export function chatErrorCopy(raw, kind, opts) {
   // Unrecognised: say plainly that it failed and keep the detail visible
   // rather than inventing a cause we do not know.
   return msg
-    ? `Agnes could not finish that answer. The engine reported: ${msg}`
-    : "Agnes could not finish that answer. Try again, or ask an admin to check the chat engine.";
+    ? `${BRAND} could not finish that answer. The engine reported: ${msg}`
+    : `${BRAND} could not finish that answer. Try again, or ask an admin to check the chat engine.`;
 }
