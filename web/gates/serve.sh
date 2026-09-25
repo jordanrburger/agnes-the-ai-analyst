@@ -332,6 +332,17 @@ reset_data() {
 case "${1:-}" in
   start)
     acquire_start_lock
+    # `kill -0` proves a pid is alive, never that it is ours: pid numbers are reused and a
+    # pidfile outlives the process it names. `stop` has always asked `is_ours` before acting on
+    # one; `start` did not, so a server that crashed and had its number recycled by an unrelated
+    # process left every later `start` refusing — on a port that was free, with nothing to take
+    # down, and only an explicit `stop` able to clear the marker. Treat an unowned pid as what
+    # it is, a stale file, and let the start below proceed.
+    if running && ! is_ours "$(cat "$PIDFILE")"; then
+      echo "pidfile names pid $(cat "$PIDFILE"), which is not this script's uvicorn on port" >&2
+      echo "$PORT — the pidfile is stale; removing it and starting a server." >&2
+      rm -f "$PIDFILE"
+    fi
     if running; then
       # A live pid is not a usable server: a wedged one, or one whose startup timed out
       # before this guard existed, would be adopted here and the gates would run against

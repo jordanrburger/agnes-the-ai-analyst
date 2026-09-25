@@ -142,6 +142,25 @@ def live_pid():
 
 
 @pytest.fixture
+def ours_pid(tmp_path):
+    """A live process `is_ours` accepts: a gate server wedged, or one that has lost its port.
+
+    `live_pid` is alive and nothing else, which since `start` learned to ask `is_ours` is a
+    stale pidfile rather than a server — a different case, with its own test.
+    """
+    spawned: list[int] = []
+
+    def spawn(port: int) -> int:
+        pid = _uvicorn_lookalike(port, "slow", tmp_path / f"ready-{port}")
+        spawned.append(pid)
+        return pid
+
+    yield spawn
+    for pid in spawned:
+        _reap(pid)
+
+
+@pytest.fixture
 def planted_pidfile():
     """Write a pid into the per-port pidfile, the way an earlier `start` would have left it."""
     written: list[Path] = []
@@ -333,21 +352,40 @@ def test_each_port_gets_its_own_data_directory(free_port, tmp_path, stub_venv) -
     assert (out / f"data-{free_port}").is_dir(), sorted(p.name for p in out.glob("data*"))
 
 
-def test_a_live_but_unhealthy_server_is_never_reported_as_ready(free_port, tmp_path, live_pid, planted_pidfile) -> None:
+def test_a_live_but_unhealthy_server_is_never_reported_as_ready(free_port, tmp_path, ours_pid, planted_pidfile) -> None:
     """`running` means a pid is alive, which is not the same as the gates having a server.
 
     A start that timed out, or a server wedged after binding, leaves exactly this state: the
     next `start` takes the short-circuit, prints "already running" and exits 0, and the gates
     then measure something that never answered /api/health.
     """
-    planted_pidfile(free_port, live_pid)
+    planted_pidfile(free_port, ours_pid(free_port))
     result = run_start(free_port, tmp_path)
     assert result.returncode != 0, f"reported a server that answers nothing as usable:\n{result.stdout}"
     assert "stop" in (result.stdout + result.stderr), result.stdout + result.stderr
 
 
+def test_a_pidfile_whose_number_was_recycled_does_not_wedge_start(
+    free_port, tmp_path, live_pid, planted_pidfile, stub_venv
+) -> None:
+    """A server that crashed leaves its pidfile, and the OS hands its number to someone else.
+
+    `kill -0` then reports that pidfile alive while the port is free and nothing is serving the
+    gates, and the unhealthy-server branch above fires on every later `start` — pointing at a
+    `stop` the caller has no reason to suspect they need. `stop` itself has always told the two
+    apart by asking `is_ours`; `start` asks it too, so a recycled number is cleared, not obeyed.
+    """
+    planted_pidfile(free_port, live_pid)
+    result = run_start(free_port, tmp_path, venv=stub_venv)
+    combined = result.stdout + result.stderr
+    assert "stale" in combined, f"the stale pidfile was treated as a running server:\n{combined}"
+    assert "Address already in use" in combined, (
+        f"start refused instead of reaching its own uvicorn:\n{combined}"
+    )
+
+
 @pytest.mark.skipif(LSOF is None, reason="without lsof the script cannot tell which process owns the port")
-def test_start_refuses_a_port_its_own_pid_does_not_own(occupied_port, tmp_path, live_pid, planted_pidfile) -> None:
+def test_start_refuses_a_port_its_own_pid_does_not_own(occupied_port, tmp_path, ours_pid, planted_pidfile) -> None:
     """A live pid and a healthy port are two facts, and they can be about two different processes.
 
     `running` asks only whether the recorded pid still exists; `healthy` asks only whether SOME
@@ -355,21 +393,22 @@ def test_start_refuses_a_port_its_own_pid_does_not_own(occupied_port, tmp_path, 
     developer's own instance that took it, satisfies both — and the short-circuit then hands the
     gates that instance to measure while reporting our own pid as the server.
     """
-    planted_pidfile(occupied_port, live_pid)
+    our_pid = ours_pid(occupied_port)
+    planted_pidfile(occupied_port, our_pid)
     result = run_start(occupied_port, tmp_path)
     assert result.returncode != 0, f"adopted a server that merely answers the port:\n{result.stdout}{result.stderr}"
     combined = result.stdout + result.stderr
-    assert str(live_pid) in combined, f"the refusal must name the pid it was told to trust:\n{combined}"
+    assert str(our_pid) in combined, f"the refusal must name the pid it was told to trust:\n{combined}"
 
 
-def test_a_stalled_health_endpoint_cannot_hang_start(stalled_port, tmp_path, live_pid, planted_pidfile) -> None:
+def test_a_stalled_health_endpoint_cannot_hang_start(stalled_port, tmp_path, ours_pid, planted_pidfile) -> None:
     """The timeout counts iterations of a loop whose probe has no deadline of its own.
 
     A listener that accepts the connection and never answers blocks curl indefinitely, so neither
     the readiness timeout nor the cleanup it guards can ever be reached: `start` hangs rather than
     failing, which is the one outcome a gate runner cannot recover from on its own.
     """
-    planted_pidfile(stalled_port, live_pid)
+    planted_pidfile(stalled_port, ours_pid(stalled_port))
     started = time.monotonic()
     result = run_start(stalled_port, tmp_path, extra={"AGNES_GATES_READY_TIMEOUT": "3"})
     elapsed = time.monotonic() - started
