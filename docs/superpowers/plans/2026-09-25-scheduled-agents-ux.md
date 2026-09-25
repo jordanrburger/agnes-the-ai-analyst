@@ -203,11 +203,13 @@ after a network blip can no longer happen.
   - an agent PAT gets `403`.
 - [ ] Registries: `agent.run.acknowledge_bulk` in the audit catalog, route
       posture, smoke list, api-reference, openapi snapshot.
-- [ ] CLI: `agnes agent runs --attention --dismiss [--schedule <name>]`,
-      named per the command-UX playbook. Prints how many were dismissed.
-- [ ] MCP: `agent_attention_dismiss(schedule_id="")`, added to
-      `FOUNDATION_TOOL_NAMES`, `AGENT_PROFILE_TOOL_NAMES`, `TITLE_OVERRIDES`,
-      `tests/test_mcp_http.py` and the triple-surface test.
+- [x] ~~CLI and MCP surfaces~~ — dropped during implementation: the per-run
+      acknowledge is deliberately REST+UI only (`_AGENT_RUN_ACK_REASON` in
+      `tests/test_documentation_api_triple_surface.py`: a tool an agent can
+      call would let it silence its owner's failure notices), and "dismiss
+      all" is the same gesture over every run at once. The route is exempt
+      with that reason and requires an interactive session
+      (`require_session_token`).
 - [ ] `agent_schedules.js` `dismissRow` calls the bulk endpoint with the
       row's `schedule_id` and deletes the sequential loop.
 

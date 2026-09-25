@@ -80848,7 +80848,7 @@
     },
     "/api/v1/agent-runs/attention/acknowledge": {
       "post": {
-        "description": "Dismiss every run asking you, or one schedule's, in one request.\n\nThe same set `GET /agent-runs/attention` lists (the repo reuses its\npredicate verbatim), so it can only clear what the badge is counting.\nA `schedule_id` that is not yours clears nothing and says so\n(`acknowledged: 0`), rather than a 404 that would confirm it exists.\nAcknowledging never changes a run's status. `count` is the badge's\nnumber afterwards \u2014 the same field the sibling GET returns.\n\nSession-scoped like the GET: an agent PAT is refused, since dismissing\nacross its owner's whole stack is not an agent's call to make.",
+        "description": "Dismiss every run asking you, or one schedule's, in one request.\n\nThe same set `GET /agent-runs/attention` lists (the repo reuses its\npredicate verbatim), so it can only clear what the badge is counting.\nA `schedule_id` that is not yours clears nothing and says so\n(`acknowledged: 0`), rather than a 404 that would confirm it exists.\nAcknowledging never changes a run's status. `count` is the badge's\nnumber afterwards \u2014 the same field the sibling GET returns.\n\nAn interactive session only \u2014 no PAT of any kind, and deliberately no CLI\nor MCP surface (`_AGENT_RUN_ACK_REASON` in\ntests/test_documentation_api_triple_surface.py). Dismissing is a reader's\n\"I have seen this\"; a tool an agent can call would let it silence the\nnotices that exist to reach its owner, all of them in one call.",
         "operationId": "acknowledge_agent_run_attention_api_v1_agent_runs_attention_acknowledge_post",
         "parameters": [
           {

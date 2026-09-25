@@ -171,3 +171,27 @@ class TestTheDuckDbSideFailsClean:
     def test_dismissing_everything_at_once(self, owner_client):
         _assert_typed_501(owner_client.post(f"{_ATTENTION}/acknowledge"))
         _assert_typed_501(owner_client.post(f"{_ATTENTION}/acknowledge", json={"schedule_id": "sch_1"}))
+
+
+class TestDismissAllIsAPersonsGesture:
+    """`POST /agent-runs/attention/acknowledge` clears every notice the owner
+    has. Like the per-run acknowledge it has no CLI or MCP surface
+    (`_AGENT_RUN_ACK_REASON`), and it goes further on the route itself: an
+    interactive session only, so no long-lived token an agent might hold can
+    silence its owner's failure notices."""
+
+    def test_the_route_requires_an_interactive_session(self):
+        from app.api.agent_runtime import acknowledge_agent_run_attention
+        from app.auth.dependencies import require_session_token
+
+        import inspect
+
+        dep = inspect.signature(acknowledge_agent_run_attention).parameters["user"].default
+        assert getattr(dep, "dependency", None) is require_session_token
+
+    def test_no_tool_or_command_can_reach_it(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        for rel in ("app/api/mcp/foundation_tools.py", "cli/commands/agent.py"):
+            assert "agent-runs/attention/acknowledge" not in (root / rel).read_text(encoding="utf-8"), rel

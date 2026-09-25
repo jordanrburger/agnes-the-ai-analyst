@@ -515,36 +515,16 @@ def agent_runs(
     status: str | None = typer.Option(None, "--status", help="Filter by run status"),
     trigger: str | None = typer.Option(None, "--trigger", help="Filter by trigger kind"),
     limit: int = typer.Option(20, "--limit", help="Max runs to show"),
-    dismiss: bool = typer.Option(
-        False, "--dismiss", help="With --attention: dismiss what is waiting on you (all, or one --schedule)"
-    ),
-    schedule: str | None = typer.Option(
-        None, "--schedule", help="With --dismiss: only this schedule (its name; pass the agent slug if it is ambiguous)"
-    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show what an agent has been doing — every run, newest first.
 
     `--attention` answers the different question "which of my agents need
-    me", so it spans every agent you own and takes no slug. Add `--dismiss`
-    to clear it — everything, or one `--schedule` — without changing any
-    run's status.
+    me", so it spans every agent you own and takes no slug.
 
     Maps to `GET /api/v1/agents/{slug}/runs`, or
-    `GET /api/v1/agent-runs/attention` with `--attention`, or
-    `POST /api/v1/agent-runs/attention/acknowledge` with `--dismiss`.
+    `GET /api/v1/agent-runs/attention` with `--attention`.
     """
-    if dismiss or schedule:
-        if not attention:
-            typer.echo("--dismiss clears what is waiting on you, so it goes with --attention.", err=True)
-            typer.echo("Try: agnes agent runs --attention --dismiss", err=True)
-            raise typer.Exit(2)
-        if schedule and not dismiss:
-            typer.echo("--schedule narrows --dismiss.", err=True)
-            typer.echo(f"Try: agnes agent runs --attention --dismiss --schedule '{schedule}'", err=True)
-            raise typer.Exit(2)
-        _dismiss_attention(slug, schedule, as_json)
-        return
     if attention:
         resp = api_get("/api/v1/agent-runs/attention", params={"limit": limit})
     else:
@@ -588,52 +568,6 @@ def agent_runs(
     if body.get("has_more"):
         typer.echo("")
         typer.echo("(more — raise --limit to see further back)")
-
-
-def _dismiss_attention(slug: str, schedule: str | None, as_json: bool) -> None:
-    """`agnes agent runs --attention --dismiss [--schedule NAME]`.
-
-    A schedule is named, not id'd, like every other schedule command; names
-    are unique per AGENT, so without a slug the name is resolved across all
-    of the caller's schedules and an ambiguous one is refused with the slugs
-    that would settle it."""
-    body: dict = {}
-    if schedule:
-        resp = api_get("/api/v1/agent-schedules")
-        if resp.status_code != 200:
-            _fail(resp)
-        rows = [
-            r
-            for r in (resp.json().get("data") or [])
-            if r.get("name") == schedule and (not slug or r.get("agent_slug") == slug)
-        ]
-        if not rows:
-            where = f" on agent {slug}" if slug else ""
-            typer.echo(f"No schedule named '{schedule}'{where}.", err=True)
-            typer.echo("Try: agnes agent schedule list", err=True)
-            raise typer.Exit(1)
-        if len(rows) > 1:
-            slugs = ", ".join(sorted({str(r.get("agent_slug")) for r in rows}))
-            typer.echo(f"More than one agent has a schedule named '{schedule}': {slugs}.", err=True)
-            typer.echo(f"Try: agnes agent runs <slug> --attention --dismiss --schedule '{schedule}'", err=True)
-            raise typer.Exit(2)
-        body["schedule_id"] = rows[0]["id"]
-    resp = api_post("/api/v1/agent-runs/attention/acknowledge", json=body)
-    if resp.status_code != 200:
-        _fail(resp)
-    out = resp.json()
-    if as_json:
-        typer.echo(json.dumps(out, indent=2))
-        return
-    n = int(out.get("acknowledged") or 0)
-    what = f"of '{schedule}' " if schedule else ""
-    if n == 0:
-        typer.echo(f"Nothing {what}was waiting on you.")
-    else:
-        typer.echo(f"Dismissed {n} run{'s' if n != 1 else ''} {what}— they keep their status in the history.")
-    left = int(out.get("count") or 0)
-    if left:
-        typer.echo(f"{left} schedule{'s' if left != 1 else ''} still need{'' if left != 1 else 's'} you: agnes agent runs --attention")
 
 
 class _RunGroup(TyperGroup):

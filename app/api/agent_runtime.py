@@ -58,7 +58,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import can_access, is_user_admin, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
@@ -1482,7 +1482,7 @@ class AttentionAcknowledgeOut(BaseModel):
 @router.post("/agent-runs/attention/acknowledge", response_model=AttentionAcknowledgeOut)
 async def acknowledge_agent_run_attention(
     body: AttentionAcknowledgeRequest | None = None,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_session_token),
 ) -> dict:
     """Dismiss every run asking you, or one schedule's, in one request.
 
@@ -1493,8 +1493,11 @@ async def acknowledge_agent_run_attention(
     Acknowledging never changes a run's status. `count` is the badge's
     number afterwards — the same field the sibling GET returns.
 
-    Session-scoped like the GET: an agent PAT is refused, since dismissing
-    across its owner's whole stack is not an agent's call to make.
+    An interactive session only — no PAT of any kind, and deliberately no CLI
+    or MCP surface (`_AGENT_RUN_ACK_REASON` in
+    tests/test_documentation_api_triple_surface.py). Dismissing is a reader's
+    "I have seen this"; a tool an agent can call would let it silence the
+    notices that exist to reach its owner, all of them in one call.
     """
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail={"code": "session_required"})

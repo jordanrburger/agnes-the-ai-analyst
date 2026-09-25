@@ -14,9 +14,9 @@
 - **Dismiss many at once.** `POST /api/v1/agent-runs/attention/acknowledge`
   dismisses every run waiting on you, or one schedule's, in one request, and
   answers with the badge's new number. A Schedules row's Dismiss now uses
-  it, so it can no longer half-succeed. CLI:
-  `agnes agent runs --attention --dismiss [--schedule <name>]`. MCP:
-  `agent_attention_dismiss`.
+  it, so it can no longer half-succeed. Web and REST only, for an
+  interactive session: like the per-run Dismiss, it has no CLI or MCP
+  command, so an agent cannot silence its own failure notices.
 - **A "needs you" panel on the Schedules tab.** Above the table, one line
   per schedule waiting on you (never one per run): what happened in plain
   words ("failed 7 times since 08:23 today", "asked you something 4h ago"),
