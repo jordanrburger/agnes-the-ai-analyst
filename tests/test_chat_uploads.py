@@ -782,6 +782,24 @@ def test_svg_content_is_sniffed(client: TestClient) -> None:
     assert resp.status_code == 200, resp.text
 
 
+def test_unrecognized_content_mismatch_does_not_imply_pdf_is_unsupported(client: TestClient) -> None:
+    """Devin Review: for unrecognized bytes (not one of the named impostors)
+    claiming a sniffable extension, the message must not fall through to the
+    generic "can't read this kind of file yet. Supported for documents: ...,
+    pdf, ..." wording — naming `pdf` as accepted right next to a refused
+    `.pdf` reads as a contradiction. It should say the content doesn't match,
+    not that the format is unsupported."""
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={"file": ("weird.pdf", io.BytesIO(b"just some random junk, not any known signature"), "application/pdf")},
+    )
+    assert resp.status_code == 415, resp.text
+    detail = resp.json()["detail"]
+    assert "can't read this kind of file yet" not in detail
+    assert "don't look like a valid pdf" in detail.lower()
+
+
 def test_docx_content_is_not_sniffed(client: TestClient) -> None:
     """Sniffing is deliberately scoped to images and PDF (TEAG-213) — a DOCX
     (or PPTX/RTF/DOC) is validated by extension/content-type alone, as

@@ -198,7 +198,30 @@ _ACTIONABLE_HINTS: dict[str, str] = {
 }
 
 
-def _rejection_detail(kind: UploadKind, safe_name: str, *, sniff_label: str | None = None) -> str:
+#: Bytes read for a magic-byte signature check (TEAG-213). Deliberately
+#: generous for SVG, which is XML text rather than a fixed binary signature:
+#: a real file's ``<?xml ...?>`` prolog plus a DOCTYPE can push the ``<svg``
+#: root tag past a tight window (Devin Review) — 512 B comfortably covers
+#: that while staying tiny next to a 20 MB upload.
+_SNIFF_HEAD_BYTES = 512
+
+
+async def _read_head(path: Path, n: int) -> bytes:
+    """Read up to ``n`` bytes from the start of ``path`` without loading the
+    whole file into memory, off the event loop (Devin Review: the prior
+    version read the ENTIRE upload — up to 20 MiB — into memory just to look
+    at the first few bytes)."""
+
+    def _read() -> bytes:
+        with path.open("rb") as fh:
+            return fh.read(n)
+
+    return await asyncio.to_thread(_read)
+
+
+def _rejection_detail(
+    kind: UploadKind, safe_name: str, *, sniff_label: str | None = None, content_mismatch: bool = False
+) -> str:
     """Plain-language 415 detail for an unsupported or content-mismatched
     upload — no ``kind=``, no "rename the file", in the reader's own words.
 
@@ -206,14 +229,26 @@ def _rejection_detail(kind: UploadKind, safe_name: str, *, sniff_label: str | No
     what caught this (a HEIC renamed to ``.jpg``, an executable renamed to
     ``.pdf``): it names what the bytes actually look like, in place of
     whatever the claimed extension says.
+
+    ``content_mismatch`` is set for a sniff failure whose real bytes aren't
+    one of the named impostors either — unrecognized garbage claiming to be
+    a PDF, say. That case must NOT fall through to the generic "Supported
+    for documents: ..., pdf, ..." message: naming `pdf` as accepted right
+    next to a refused `.pdf` reads as a contradiction (the format IS
+    accepted — this specific file's bytes just aren't it), so it gets its
+    own wording instead.
     """
     brand = get_instance_brand_short()
     label = sniff_label or describe_unsupported(safe_name)
+    if label is not None:
+        supported = f"Supported for {_KIND_NOUNS[kind.value]}: {', '.join(accepted_extensions(kind.value))}."
+        action = _ACTIONABLE_HINTS.get(extension_of(safe_name))
+        return f"{brand} can't read {label} yet. {action or supported}"
+    if content_mismatch:
+        ext = extension_of(safe_name).upper()
+        return f"{brand} can't read this file — its contents don't look like a valid {ext}. Check the export and try again."
     supported = f"Supported for {_KIND_NOUNS[kind.value]}: {', '.join(accepted_extensions(kind.value))}."
-    if label is None:
-        return f"{brand} can't read this kind of file yet. {supported}"
-    action = _ACTIONABLE_HINTS.get(extension_of(safe_name))
-    return f"{brand} can't read {label} yet. {action or supported}"
+    return f"{brand} can't read this kind of file yet. {supported}"
 
 
 async def _stream_to_temp(file: UploadFile) -> tuple[Path, int]:
@@ -388,6 +423,18 @@ async def _mid_conversation_delivery_warning(request: Request, size_bytes: int, 
     unreachable) means no warning — a backend hiccup must never manufacture a
     false one. The docker provider bind-mounts uploads live and is never
     warned about.
+
+    Known gap (Devin Review): `prewarmSession` (`chat.js`) can have
+    `KaiEngineProvider.prepare` build a real engine sandbox for a chat that
+    has never had a turn — but that path is a direct HTTP call to the
+    engine and never claims a routing lease (`ChatManager._claim_routing_
+    lease` only runs from `_spawn_live`/`_resume_from_row`/`_takeover_
+    foreign_session`, i.e. once a turn actually starts or a WS attaches).
+    So a chat can have a genuinely live, prewarmed sandbox with
+    `routing.owner_of` still returning `None` — a large upload there gets no
+    warning even though the prewarmed process can't take it either. Closing
+    this needs prewarm itself to claim a lease (or a new, purpose-built
+    liveness record) — real follow-up work, not a small addition here.
     """
     if size_bytes <= MAX_TURN_UPLOAD_BYTES:
         return None
@@ -507,12 +554,15 @@ async def chat_upload(
             detail=f"{get_instance_brand_short()} can't read an empty file. Check the export and try again.",
         )
     if extension_of(safe_name) in SNIFFABLE_EXTENSIONS:
-        head = tmp_path.read_bytes()[:64]
+        head = await _read_head(tmp_path, _SNIFF_HEAD_BYTES)
         if not content_signature_ok(safe_name, head):
             tmp_path.unlink(missing_ok=True)
+            sniff_label = describe_sniffed_mismatch(head)
             raise HTTPException(
                 status_code=415,
-                detail=_rejection_detail(kind, safe_name, sniff_label=describe_sniffed_mismatch(head)),
+                detail=_rejection_detail(
+                    kind, safe_name, sniff_label=sniff_label, content_mismatch=sniff_label is None
+                ),
             )
 
     dest: Path | None = None  # set once the temp file is moved into place

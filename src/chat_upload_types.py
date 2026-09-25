@@ -372,4 +372,7 @@ def describe_sniffed_mismatch(head: bytes) -> str | None:
     """A plain-English name for what ``head`` actually looks like, for a
     rejection message — ``None`` when the real format isn't one of the named
     impostors (the caller then uses a generic "doesn't match" message)."""
-    return _SNIFF_LABELS.get(sniff_signature(head))
+    signature = sniff_signature(head)
+    if signature is None:
+        return None
+    return _SNIFF_LABELS.get(signature)
