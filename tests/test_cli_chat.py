@@ -2495,7 +2495,7 @@ class TestChatUploadPrintsTheDeliveryWarning:
         f = tmp_path / "big.csv"
         f.write_text("a,b\n1,2\n")
         with patch.object(chat_mod, "api_post", return_value=_resp(200, body)):
-            result = runner.invoke(app, ["chat", "upload", str(f), "--kind", "data"])
+            result = runner.invoke(app, ["chat", "upload", str(f), "--chat-id", "chat-1", "--kind", "data"])
         assert result.exit_code == 0, result.output
         return result.output
 

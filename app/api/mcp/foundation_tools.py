@@ -5131,6 +5131,7 @@ def register_foundation_tools(
     @tool(read_only=False)
     async def chat_upload_file(
         file_path: str,
+        chat_id: str,
         kind: str = "data",
         register_as_table: bool = False,
         table_name: str = "",
@@ -5166,6 +5167,7 @@ def register_foundation_tools(
 
         Args:
             file_path: (unused on this surface) path to the local file.
+            chat_id: (unused on this surface) conversation to scope the upload to.
             kind: One of ``data``, ``image``, ``document``.
             register_as_table: Register a data file as a workspace-local table.
             table_name: Optional table name for registration.

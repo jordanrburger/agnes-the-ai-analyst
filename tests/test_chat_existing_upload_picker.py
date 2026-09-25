@@ -104,11 +104,21 @@ function closePlusMenu() {}
 const plusMenu = null;
 const SAY = {};
 
+let _refuseFull = false;
 const ChatAttachments = {
   uploadName: (f) => f.name,
   restore(items) { restoreCalls.push(...items); },
+  refuseIfCoDrive: () => false,
+  refuseIfFull: () => _refuseFull,
   _pure: { kindFor: (name) => (/\\.(png|jpe?g|gif|webp|svg)$/i.test(name) ? "image" : "document") },
 };
+
+// The real page creates a session on demand when none exists yet
+// (TEAG-212's `_ensureUploadChatId`); this harness already stubs
+// `currentChatId` as non-null, so the realistic stand-in just returns it.
+async function _ensureUploadChatId() {
+  return currentChatId;
+}
 
 async function fetch(url, opts) {
   const method = (opts && opts.method) || "GET";

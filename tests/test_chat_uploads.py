@@ -15,12 +15,25 @@ from __future__ import annotations
 import io
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 TEST_USER = {"id": "user_upload_tester", "email": "upload@test.com", "is_admin": False}
+
+
+class _AnyChatOwnedByTestUser:
+    """Stand-in for ``request.app.state.chat_repo`` — every ``chat_id`` this
+    file uploads against resolves as TEST_USER's own chat, whatever id a test
+    makes up (``"chat-test"``, ``"chat-1"``, ...). The chat_id-ownership RBAC
+    boundary itself (a caller naming someone ELSE's chat_id) is covered by
+    ``tests/test_chat_uploads_attach_endpoint.py``; this file exercises
+    upload mechanics, not that boundary."""
+
+    def get_session(self, chat_id):
+        return SimpleNamespace(user_email=TEST_USER["email"])
 
 
 def _make_app(*, data_dir: Path) -> FastAPI:
@@ -33,6 +46,7 @@ def _make_app(*, data_dir: Path) -> FastAPI:
 
     app = FastAPI()
     app.include_router(chat_uploads_router)
+    app.state.chat_repo = _AnyChatOwnedByTestUser()
     # The endpoint is gated by ``require_chat_access`` (ResourceType.CHAT), the
     # same gate as the rest of the chat API. Override it to a fixed test user so
     # these tests exercise the upload logic rather than the RBAC grant check
@@ -53,8 +67,28 @@ def data_dir(tmp_path: Path) -> Path:
     return d
 
 
+class _NoopChatUploadsRepo:
+    """A working ``chat_uploads_repo()`` stand-in for this file's tests.
+
+    The real one is Postgres-only; these tests run on the DuckDB test
+    backend, where recording visibility would always raise
+    ``RequiresPostgresBackend`` and — since that failure now correctly
+    surfaces as a ``delivery_warning`` (Devin Review on this PR: it used to
+    be silently swallowed) — every upload here would carry one, unrelated to
+    whatever each test actually exercises. This file is about upload
+    mechanics, not the PG-only visibility table; that failure path has its
+    own coverage below and in ``tests/test_sandbox_uploads_visibility.py``.
+    """
+
+    def record_upload(self, *, owner_email, chat_id, filename):
+        return None
+
+
 @pytest.fixture
-def client(data_dir: Path) -> TestClient:
+def client(data_dir: Path, monkeypatch) -> TestClient:
+    import src.repositories as repos_module
+
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: _NoopChatUploadsRepo())
     app = _make_app(data_dir=data_dir)
     return TestClient(app)
 
@@ -269,6 +303,36 @@ def test_register_as_table_replaces_preexisting_view(client: TestClient, data_di
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["table_name"] == "cities"
+
+
+def test_chat_id_must_be_the_callers_own_chat(data_dir: Path, monkeypatch) -> None:
+    """A ``chat_id`` naming someone ELSE's chat 404s rather than recording
+    the upload against it unchecked — the same RBAC boundary the attach
+    endpoint has always enforced (Devin Review on this PR: this endpoint
+    took chat_id on faith, and only delivery's own owner-email filter
+    happened to catch the mismatch downstream, not this endpoint)."""
+    os.environ["DATA_DIR"] = str(data_dir)
+    from app.api.chat_uploads import require_chat_access
+    from app.api.chat_uploads import router as chat_uploads_router
+
+    class _ChatOwnedBySomeoneElse:
+        def get_session(self, chat_id):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(user_email="someone-else@test.com")
+
+    app = FastAPI()
+    app.include_router(chat_uploads_router)
+    app.state.chat_repo = _ChatOwnedBySomeoneElse()
+    app.dependency_overrides[require_chat_access] = lambda: TEST_USER
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "not-mine"},
+        files={"file": ("data.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+    assert resp.status_code == 404, resp.text
 
 
 def test_co_session_principal_rejected(data_dir: Path) -> None:
@@ -611,6 +675,35 @@ def test_delivery_warning_absent_on_docker_provider(client: TestClient) -> None:
     )
     assert resp.status_code == 200, resp.text
     assert resp.json().get("delivery_warning") is None
+
+
+def test_visibility_recording_failure_surfaces_as_a_delivery_warning(data_dir: Path, monkeypatch) -> None:
+    """A file lands fine either way, so this still returns 200 — but a
+    failure to record which chat owns it (e.g. RequiresPostgresBackend on a
+    DuckDB-backed instance) used to be swallowed into a mere log line while
+    the response claimed full success, leaving an upload no chat sandbox
+    could ever deliver (Devin Review on this PR). It must say so, the same
+    way an oversized file's delivery already does."""
+    import src.repositories as repos_module
+
+    class _RepoThatCannotRecord:
+        def record_upload(self, *, owner_email, chat_id, filename):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: _RepoThatCannotRecord())
+    app = _make_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-test"},
+        files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["filename"] == "small.csv"  # the file still landed
+    assert body.get("delivery_warning"), f"expected a delivery_warning, got: {body}"
+    assert "not reach any chat sandbox" in body["delivery_warning"]
 
 
 def test_empty_filename_rejected(client: TestClient) -> None:

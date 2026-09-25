@@ -4147,6 +4147,22 @@ async function newChat(agentSlug) {
   await loadSidebar();
 }
 
+/** A chat_id for an upload that may fire before any session exists (paste,
+ *  drop, or either "+" upload dialog on the fresh landing page — TEAG-212).
+ *  `chat_id` is required and scopes delivery to one conversation, but
+ *  `newChat`/`ensureWsReady` only create that conversation ON SEND — so an
+ *  upload landing here with `currentChatId` still null recorded against an
+ *  empty id, one the real session (created moments later, on send) could
+ *  never match, and the file silently never reached it (Devin Review on this
+ *  PR). Creating the session now, at upload time, instead of waiting for
+ *  send is exactly what "+ New chat" already does before its own landing
+ *  paints — this just does it a little earlier, from the first attachment
+ *  rather than the first click. */
+async function _ensureUploadChatId() {
+  if (!currentChatId) await newChat();
+  return currentChatId;
+}
+
 /** What the transcript on screen was rendered FROM — the conversation and a
  *  fingerprint of the `/messages` payload `loadAndRenderHistory` last drew.
  *  `reconcileHistory` compares a fresh fetch against it, so the reconciliation
@@ -10602,6 +10618,13 @@ const ChatAttachments = (() => {
    *  per chat server-side; without this every paste/drop would be sent with
    *  no owning chat at all. */
   let _chatId = null;
+  /** How `_upload` gets a chat_id when none exists yet (fresh landing page,
+   *  TEAG-212) — an injected hook rather than a direct call to the page's
+   *  `newChat`, so this module stays the same self-contained thing the node
+   *  harness runs standalone (see setChatIdResolver()). Defaults to the old
+   *  behavior (just `_chatId`, however it currently stands) until the page
+   *  wires the real one in. */
+  let _resolveChatId = async () => _chatId;
   /** Monotonic id + name disambiguator; never reset, so two screenshots
    *  pasted inside the same second cannot collide on a filename. */
   let _seq = 0;
@@ -10785,12 +10808,19 @@ const ChatAttachments = (() => {
 
   async function _upload(item) {
     try {
+      // A paste/drop can land before any session exists (fresh landing
+      // page) — create one now rather than post with an empty chat_id the
+      // real session, created only on send, could never match. Resolved
+      // through the injected hook rather than a direct global reference —
+      // see `setChatIdResolver` — so this module stays self-contained the
+      // way `setChatId`/`setCoDrive` already keep it.
+      const chatId = await _resolveChatId();
       const fd = new FormData();
       // The third argument is what the server sees as the filename — this is
       // where the sanitized name (not the OS's) is bound to the upload.
       fd.append("file", item.file, item.uploadName);
       fd.append("kind", item.kind);
-      fd.append("chat_id", _chatId || "");
+      fd.append("chat_id", chatId || "");
       const res = await fetch("/api/chat/uploads", {
         method: "POST",
         body: fd,
@@ -11193,6 +11223,14 @@ const ChatAttachments = (() => {
     _chatId = id || null;
   }
 
+  /** Told how to get (creating one if needed) a chat_id when none exists yet
+   *  (TEAG-212) — the page wires this to its own session-creation flow once,
+   *  at boot; see `_resolveChatId`'s own comment for why this is a hook
+   *  rather than a direct reference. */
+  function setChatIdResolver(fn) {
+    if (typeof fn === "function") _resolveChatId = fn;
+  }
+
   /** Refuse — with the SAME toast paste/drop show — and return true when this
    *  conversation cannot take an attachment at all. The "+" menu dialogs call
    *  this before uploading: without it a co-drive upload still succeeded
@@ -11246,6 +11284,7 @@ const ChatAttachments = (() => {
     settle,
     setCoDrive,
     setChatId,
+    setChatIdResolver,
     refuseIfCoDrive,
     refuseIfFull,
     composeText,
@@ -11258,6 +11297,10 @@ const ChatAttachments = (() => {
   },
   };
 })();
+
+// A paste/drop upload before any session exists gets one now (TEAG-212) —
+// see `_ensureUploadChatId` and `_resolveChatId`'s own comments.
+ChatAttachments.setChatIdResolver(_ensureUploadChatId);
 
 // Gap C (TEAG-126): a 401 mid-submit stashed the draft's already-uploaded
 // attachments with the text; the files still sit in the workspace, only the
@@ -11610,13 +11653,18 @@ if (_recoveredDraftAttachments.length) {
       setSubmitBusy(dataSubmitBtn, true, "Uploading…");
 
       try {
+        // May run before any session exists (fresh landing page) — create
+        // one now so the upload's chat_id matches the one the user actually
+        // ends up in, rather than an empty id the real session (created on
+        // send) could never match (TEAG-212, Devin Review on this PR).
+        const chatId = await _ensureUploadChatId();
         const uploadName = ChatAttachments.uploadName(_dataFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _dataFile, uploadName);
         fd.append("kind", "data");
-        fd.append("chat_id", (typeof currentChatId !== "undefined" ? currentChatId : "") || "");
+        fd.append("chat_id", chatId || "");
         if (dataRegisterCb && dataRegisterCb.checked) {
           fd.append("register_as_table", "true");
           const tname = (dataTableNameIn && dataTableNameIn.value.trim()) || "";
@@ -11934,6 +11982,11 @@ if (_recoveredDraftAttachments.length) {
       setSubmitBusy(mediaSubmitBtn, true, "Uploading…");
 
       try {
+        // May run before any session exists (fresh landing page) — create
+        // one now so the upload's chat_id matches the one the user actually
+        // ends up in, rather than an empty id the real session (created on
+        // send) could never match (TEAG-212, Devin Review on this PR).
+        const chatId = await _ensureUploadChatId();
         const kind = _mediaKind(_mediaFile);
         const uploadName = ChatAttachments.uploadName(_mediaFile);
         const fd = new FormData();
@@ -11941,7 +11994,7 @@ if (_recoveredDraftAttachments.length) {
         // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _mediaFile, uploadName);
         fd.append("kind", kind);
-        fd.append("chat_id", (typeof currentChatId !== "undefined" ? currentChatId : "") || "");
+        fd.append("chat_id", chatId || "");
 
         const res = await fetch("/api/chat/uploads", {
           method: "POST", body: fd, credentials: "same-origin",
@@ -12033,9 +12086,15 @@ if (_recoveredDraftAttachments.length) {
     meta.className = "cloud-chat-existing-upload-meta";
     const already = (upload.visible_chat_ids || []).includes(currentChatId);
     const when = _fmtWhen(upload.created_at);
+    // The sidebar cache is the only client-side source for a chat's title —
+    // best-effort: an archived or not-yet-loaded origin chat falls back to
+    // the generic label rather than an empty one (Devin Review on this PR:
+    // the row named its origin only as "another conversation", never which).
+    const origin = _sessionsCache.find((s) => s.id === upload.owner_chat_id);
+    const originLabel = origin && origin.title ? `"${origin.title}"` : "another conversation";
     meta.textContent = already
       ? "Already available in this conversation"
-      : `From another conversation${when ? " · " + when : ""}`;
+      : `From ${originLabel}${when ? " · " + when : ""}`;
     info.appendChild(meta);
 
     li.appendChild(info);
@@ -12056,16 +12115,27 @@ if (_recoveredDraftAttachments.length) {
   }
 
   async function _attachExisting(upload, btn) {
+    // Checked BEFORE attaching, same as the other three upload paths: past
+    // this point the file's visibility already widened server-side and the
+    // dialog closes on its own success toast, so a cap hit after the fact
+    // would read as "it worked" while `restore()` — built for putting an
+    // already-capped batch BACK after a failed send, not for adding a new
+    // item — silently grew the strip past MAX_ITEMS (Devin Review on this PR).
+    if (ChatAttachments.refuseIfFull()) return;
     clearDialogError(existingErrorEl);
     btn.disabled = true;
     const originalLabel = btn.textContent;
     btn.textContent = "Attaching…";
     try {
+      // May run on the fresh landing page, before any session exists — the
+      // attach endpoint 404s on a null chat_id, so create one first (same
+      // gate as the three upload paths above, TEAG-212).
+      const chatId = await _ensureUploadChatId();
       const res = await fetch(`/api/chat/uploads/${encodeURIComponent(upload.id)}/attach`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ chat_id: currentChatId }),
+        body: JSON.stringify({ chat_id: chatId }),
       });
       if (!res.ok) {
         const msg = await requestErrorCopy(res, "Could not attach that file.");

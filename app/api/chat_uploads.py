@@ -432,6 +432,17 @@ async def chat_upload(
             detail="Chat uploads require a personal user workspace.",
         )
 
+    # --- chat_id must be the caller's own chat ------------------------------
+    # Unlike the attach endpoint (which has always gone through
+    # `_require_own_chat_or_404`), this one took `chat_id` on faith: a caller
+    # naming another user's chat_id got their upload recorded against it
+    # unchecked, and delivery's own owner-email filter only happened to catch
+    # it downstream rather than this endpoint ever refusing it (Devin Review
+    # on this PR). Same 404-not-403 shape as the attach check, for the same
+    # reason: this must not tell an unauthorized caller whether chat_id
+    # exists.
+    _require_own_chat_or_404(request, user, chat_id)
+
     # --- validate filename --------------------------------------------------
     safe_name = _validate_filename(file.filename)
 
@@ -490,11 +501,17 @@ async def chat_upload(
         tmp_path = dest  # update reference so finally-block knows the move succeeded
 
         # --- record which chat owns this upload (TEAG-212) -------------------
-        # Best-effort: the file landed fine either way. A failure here (e.g.
-        # RequiresPostgresBackend on a DuckDB-backed instance) means the file
-        # simply is not delivered to any chat sandbox — a scoping table this
-        # feature cannot write to must fail CLOSED, never fail open into the
-        # old "visible everywhere" behavior this endpoint exists to end.
+        # The file landed fine either way, so this endpoint still returns 200
+        # rather than discarding a successful upload — but a failure here
+        # means the file is not delivered to ANY chat sandbox (a scoping
+        # table this feature cannot write to must fail CLOSED, never fail
+        # open into the old "visible everywhere" behavior this endpoint
+        # exists to end), and silently swallowing that left the caller
+        # believing an unusable upload had fully succeeded (Devin Review on
+        # this PR). Surfaced the same way an oversized file's delivery
+        # already is: `delivery_warning`, which the composer already renders
+        # under the chip.
+        visibility_warning: str | None = None
         try:
             from src.repositories import chat_uploads_repo
 
@@ -506,6 +523,10 @@ async def chat_upload(
                 safe_name,
                 chat_id,
                 exc_info=True,
+            )
+            visibility_warning = (
+                "This file could not be scoped to this conversation and will not reach any "
+                "chat sandbox. Try uploading it again."
             )
 
         # --- optional table registration ------------------------------------
@@ -602,7 +623,7 @@ async def chat_upload(
             resolved_table_name,
         )
 
-        delivery_warning = _mid_conversation_delivery_warning(request, size_bytes)
+        delivery_warning = visibility_warning or _mid_conversation_delivery_warning(request, size_bytes)
 
         return ChatUploadResponse(
             filename=safe_name,
