@@ -185,4 +185,30 @@ final class ChatDashboardModelTests: XCTestCase {
       from: Data(#"{"id":"x","label":"Open Library","action":{"kind":"open_library"}}"#.utf8))
     XCTAssertNil(future.promptText, "an unknown action kind must not be sendable")
   }
+
+  /// Suggestions fetched for the previous workspace — an answer or an
+  /// error — never land in the dashboard after a workspace change.
+  func testSuggestionsCompletingAfterInvalidateAreDropped() async throws {
+    let cli = ChatTestCLI()
+    cli.suggestionsResult = .success(
+      try AgnesCLIOutputParser.parseChatSuggestions(CLIFixture.text("handauthored_chat_suggestions")))
+    let dashboard = ChatDashboardModel(cli: cli)
+    cli.blockNext("chatSuggestions")
+    async let loaded: Void = dashboard.refresh(executable: URL(fileURLWithPath: "/tmp/agnes"))
+    await cli.waitUntilBlocked("chatSuggestions")
+    dashboard.invalidate()
+    cli.resume("chatSuggestions")
+    await loaded
+    XCTAssertTrue(dashboard.suggestions.isEmpty)
+    XCTAssertEqual(dashboard.loadState, .idle)
+
+    cli.suggestionsResult = .failure(AgnesCLIError.invalidJSON("old workspace"))
+    cli.blockNext("chatSuggestions")
+    async let failed: Void = dashboard.refresh(executable: URL(fileURLWithPath: "/tmp/agnes"))
+    await cli.waitUntilBlocked("chatSuggestions")
+    dashboard.invalidate()
+    cli.resume("chatSuggestions")
+    await failed
+    XCTAssertEqual(dashboard.loadState, .idle, "the old workspace's failure must not show")
+  }
 }

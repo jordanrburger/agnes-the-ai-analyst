@@ -80,13 +80,23 @@ public final class ChatDashboardModel: ObservableObject {
   /// instead of the sign-in state.
   public var onAuthenticationFailure: (@MainActor (Error) -> Void)?
 
+  /// Each refresh and each `invalidate()` claims the next number; only the
+  /// latest refresh may publish, so suggestions (or an error) fetched for a
+  /// previous workspace never land after a workspace change.
+  private var latestRefresh = 0
+
   public func refresh(executable: URL) async {
+    latestRefresh += 1
+    let request = latestRefresh
     now = clock()
     do {
-      suggestions = try await cli.chatSuggestions(executable: executable)
+      let fetched = try await cli.chatSuggestions(executable: executable)
+      guard request == latestRefresh else { return }
+      suggestions = fetched
       loadState = .loaded
       needsCLIUpdate = false
     } catch {
+      guard request == latestRefresh else { return }
       needsCLIUpdate = (error as? AgnesCLIError)?.isCommandUnavailable == true
       suggestions = []
       loadState = .failed
@@ -97,6 +107,7 @@ public final class ChatDashboardModel: ObservableObject {
   }
 
   public func invalidate() {
+    latestRefresh += 1
     suggestions = []
     loadState = .idle
     needsCLIUpdate = false

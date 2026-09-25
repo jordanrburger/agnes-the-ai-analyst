@@ -752,6 +752,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return try result.get()
   }
   func chatSuggestions(executable: URL) async throws -> [ChatSuggestion] {
+    await gate("chatSuggestions")
     guard let result = suggestionsResult else { return [] }
     return try result.get()
   }
