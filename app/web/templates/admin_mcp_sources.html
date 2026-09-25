@@ -323,14 +323,27 @@ function openModal(id) {
   const focusable = document.querySelector(`#${id} input, #${id} button.btn-primary`);
   focusable && focusable.focus();
 }
-function closeModal(id) { document.getElementById(id).classList.remove("is-open"); }
+function closeModal(id) {
+  document.getElementById(id).classList.remove("is-open");
+  // Dismissing the connect modal ANY way — Cancel, backdrop click, Escape, or
+  // an explicit action button — must not strand the page showing stale data.
+  // By the grant/oauth-done phase a source (and for bearer/none, its tools)
+  // already exists server-side; without this, closing via backdrop/Escape
+  // instead of the phase's own button left the catalog card still saying
+  // "Connect" and the table still empty until a hard refresh (UX review).
+  // Cheap and safe to run even when an explicit handler already reloaded —
+  // these are idempotent GETs, not a second mutation.
+  if (id === "connect-modal" && connectSourceId) {
+    Promise.all([loadSources(), loadCatalog()]);
+  }
+}
 document.querySelectorAll("[data-close-modal]").forEach(el =>
   el.addEventListener("click", () => closeModal(el.dataset.closeModal)));
 document.querySelectorAll(".modal-backdrop").forEach(el => {
-  el.addEventListener("click", e => { if (e.target === el) el.classList.remove("is-open"); });
+  el.addEventListener("click", e => { if (e.target === el) closeModal(el.id); });
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") document.querySelectorAll(".modal-backdrop.is-open").forEach(m => m.classList.remove("is-open"));
+  if (e.key === "Escape") document.querySelectorAll(".modal-backdrop.is-open").forEach(m => closeModal(m.id));
 });
 
 function readJson(r) {
@@ -753,8 +766,28 @@ function openConnectModal(entry) {
   openModal("connect-modal");
 }
 
+/* mcp_sources.name must be a safe SQL identifier (letters/digits/underscore,
+   not starting with a digit — the sync engine's ATTACH path refuses anything
+   else) — the SAME constraint the existing builder's own name field enforces.
+   A catalog entry's display name/slug is free text ("Cloudflare API",
+   "DigitalOcean App Platform (DEX)") and was being sent straight through:
+   every multi-word or hyphenated entry 400'd on Connect. Mirrors the
+   builder's own toIdentifier() (mcp_builder.js) so a source this flow
+   creates looks exactly like one the builder would have suggested. */
+function toIdentifier(raw) {
+  let v = String(raw || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!v) return "";
+  if (/^[0-9]/.test(v)) v = `mcp_${v}`;
+  return v.slice(0, 64);
+}
+
+function catalogSourceName(entry) {
+  return toIdentifier(entry.slug) || toIdentifier(entry.name) || "mcp_source";
+}
+
 function suggestAltName(name) {
-  return `${name} (2)`;
+  // Must stay a safe identifier too — "(2)" is not one.
+  return `${name}_2`.slice(0, 64);
 }
 
 function toolIsMutating(tool) {
@@ -795,30 +828,38 @@ async function runConnect() {
 
   connectBusy = true;
   setBusyOn('[data-connect-action="submit"]', true, "Connecting…", "Connect");
-  const name = connectNameOverride || connectEntry.name;
   try {
-    const createBody = {
-      name,
-      transport: connectEntry.transport,
-      url: connectEntry.endpoint,
-      enabled: true,
-      scope: connectEntry.auth_type === "oauth" ? "per_user" : "shared",
-    };
-    if (connectEntry.auth_type === "bearer") createBody.auth_method = "bearer";
-    if (connectEntry.auth_type === "oauth") createBody.auth_method = "oauth";
+    // Resumable, same as the existing guided builder's own Save: a retry
+    // after a partial failure (say, the secret PUT below throws because
+    // AGNES_VAULT_KEY isn't set) must continue the row already created, not
+    // re-POST the same name — which would 409 and, before this fix, read as
+    // "name taken" and offer to create a SECOND, duplicate source rather
+    // than resuming the first, still-orphaned one.
+    if (!connectSourceId) {
+      const name = connectNameOverride || catalogSourceName(connectEntry);
+      const createBody = {
+        name,
+        transport: connectEntry.transport,
+        url: connectEntry.endpoint,
+        enabled: true,
+        scope: connectEntry.auth_type === "oauth" ? "per_user" : "shared",
+      };
+      if (connectEntry.auth_type === "bearer") createBody.auth_method = "bearer";
+      if (connectEntry.auth_type === "oauth") createBody.auth_method = "oauth";
 
-    let created;
-    try {
-      created = await postJson(SOURCES_API, createBody);
-    } catch (e) {
-      if (e.status === 409) {
-        connectNameOverride = suggestAltName(name);
-        showConnectError(`A source named "${name}" already exists. Retrying as "${connectNameOverride}" — press Connect again, or open Detail on the existing one to check whether it's the same connection.`);
-        return;
+      let created;
+      try {
+        created = await postJson(SOURCES_API, createBody);
+      } catch (e) {
+        if (e.status === 409) {
+          connectNameOverride = suggestAltName(name);
+          showConnectError(`A source named "${name}" already exists. Retrying as "${connectNameOverride}" — press Connect again, or open Detail on the existing one to check whether it's the same connection.`);
+          return;
+        }
+        throw e;
       }
-      throw e;
+      connectSourceId = created.id;
     }
-    connectSourceId = created.id;
 
     if (connectEntry.auth_type === "bearer") {
       await api(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/secret`, {
