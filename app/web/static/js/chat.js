@@ -9470,7 +9470,7 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
     // THAT creation, not start an independent one: two concurrent `newChat`
     // calls each open their own session, and whichever opens last becomes
     // `currentChatId` while the upload stays scoped to the one it created
-    // itself (Devin Review round 5 on #2869).
+    // itself (#2869, round 5).
     await _pendingUploadChatId;
   } else {
     // The agent the empty state was showing when the reader hit send. This is
@@ -12214,7 +12214,7 @@ if (_recoveredDraftAttachments.length) {
     // item — silently grew the strip past MAX_ITEMS (#2869).
     // A co-drive sandbox never mounts the personal workspace this endpoint
     // widens visibility into — the same refusal the paste/drop/dialog paths
-    // already show (Devin Review round 6 on #2869).
+    // already show (#2869, round 6).
     if (ChatAttachments.refuseIfCoDrive()) return;
     if (ChatAttachments.refuseIfFull()) return;
     clearDialogError(existingErrorEl);
@@ -12244,7 +12244,7 @@ if (_recoveredDraftAttachments.length) {
       // flight — the server already widened visibility onto the chat
       // CAPTURED above, not whatever chat is open now, so inserting a chip
       // here would name a file the now-current chat's sandbox was never
-      // granted (Devin Review round 6 on #2869). The file is still
+      // granted (#2869, round 6). The file is still
       // attached where it was asked to be; the reader can attach it again
       // from the picker if that's the conversation they meant.
       if (ChatAttachments.getChatId() !== chatId) {
@@ -12266,11 +12266,20 @@ if (_recoveredDraftAttachments.length) {
       // row's attach that started concurrently and is only now resolving
       // (each row has its own button, so both requests can be in flight at
       // once). The file is already attached server-side either way; this
-      // only decides whether the strip also gets a chip for it, same as a
-      // paste/drop landing on an already-full strip (Devin Review round 7
-      // on #2869).
+      // only decides whether the strip also gets a chip for it now, same
+      // as a paste/drop landing on an already-full strip (#2869, round 7).
+      //
+      // Left OPEN, not closed, and the button left USABLE, not "Already
+      // here" — a closed dialog with a disabled row was a dead end: the
+      // next open renders this row from a fresh list where the server
+      // already reports it visible here, so the row shows "Already here"
+      // and refuses the very retry that would have added the chip once
+      // there was room (round 8). `attach` is idempotent (re-widening an
+      // already-widened set is a no-op), so clicking the SAME button again
+      // after freeing a slot repeats this whole call and succeeds.
       if (ChatAttachments.refuseIfFull()) {
-        closeOverlay(EXISTING_OVERLAY);
+        btn.disabled = false;
+        btn.textContent = originalLabel;
         return;
       }
       // Drop it straight in as a ready chip — the file is already on disk

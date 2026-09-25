@@ -525,7 +525,7 @@ class DockerSandboxProvider:
         # prepared through that path — and falling through in that case
         # would leave the whole-workspace mount above exposing every upload
         # the user has ever made, the exact leak this overlay exists to
-        # close (Devin Review round 6 on #2869). An empty directory still
+        # close (#2869, round 6). An empty directory still
         # overlays and hides the real one; nothing is worse than mounting it
         # unfiltered.
         filtered_uploads = workdir / UPLOADS_DIRNAME

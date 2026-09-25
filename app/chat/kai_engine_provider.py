@@ -1759,7 +1759,7 @@ class KaiEngineProvider:
         could otherwise plant its own ``uploads/`` + marker and have this
         method believe a server sync had run, handing a co-drive
         participant the OWNER's personal uploads — exactly the leak SR-6
-        forbids (Devin Review round 6 on #2869).
+        forbids (#2869, round 6).
 
         ``prepare_session_dir`` populates ``uploads`` (a real directory of
         PER-FILE symlinks, chat-filtered — TEAG-212's

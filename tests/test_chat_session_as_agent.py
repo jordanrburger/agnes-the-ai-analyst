@@ -988,8 +988,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         while that creation is still in flight must join THAT chat, not start
         an independent `newChat()` — two concurrent creates each open their
         own session, and whichever resolves last wins `currentChatId` while
-        the upload stays scoped to the one it made itself (Devin Review round
-        5 on #2869)."""
+        the upload stays scoped to the one it made itself (#2869, round 5)."""
         js = self._js()
         ready = js[js.index("async function ensureWsReady(") :]
         ready = ready[: ready.index("\n}\n")]

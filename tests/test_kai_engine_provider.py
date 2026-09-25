@@ -652,8 +652,7 @@ def test_a_forged_sync_marker_does_not_unlock_uploads_in_a_co_session(tmp_path, 
     it, which the marker check alone would then read as a legitimate server
     sync. ``AGNES_CO_SESSION`` on env is checked first and is authoritative
     — the server sets it before spawn, the agent cannot rewrite it — so this
-    forgery must still resolve to no uploads at all (Devin Review round 6 on
-    #2869, SR-6)."""
+    forgery must still resolve to no uploads at all (#2869, round 6, SR-6)."""
 
     async def _run():
         engine = FakeEngine()

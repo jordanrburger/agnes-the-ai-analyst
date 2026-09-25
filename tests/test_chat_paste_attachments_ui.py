@@ -429,7 +429,7 @@ def test_clipboard_carrying_text_too_keeps_the_text():
         const prevented = paste([png], "the caption");
         // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
         // an extra microtask hop the synchronous read below would otherwise
-        // beat, seeing `calls` still empty (Devin Review round 4 on #2869).
+        // beat, seeing `calls` still empty (#2869, round 4).
         await ChatAttachments.settle(ChatAttachments.take());
         console.log(JSON.stringify({ prevented, calls: calls.length }));
       })();
@@ -673,7 +673,7 @@ def test_a_co_drive_session_refuses_the_paste_instead_of_half_doing_it():
         paste([png]);
         // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
         // an extra microtask hop the synchronous read below would otherwise
-        // beat, seeing `calls` still empty (Devin Review round 4 on #2869).
+        // beat, seeing `calls` still empty (#2869, round 4).
         await ChatAttachments.settle(ChatAttachments.take());
         console.log(JSON.stringify({
           during,
@@ -984,7 +984,7 @@ def test_drop_in_a_co_drive_session_is_refused_with_the_same_reason_as_paste():
         drag("drop", [png]);
         // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
         // an extra microtask hop the synchronous read below would otherwise
-        // beat, seeing `calls` still empty (Devin Review round 4 on #2869).
+        // beat, seeing `calls` still empty (#2869, round 4).
         await ChatAttachments.settle(ChatAttachments.take());
         console.log(JSON.stringify({
           during,
@@ -1007,7 +1007,7 @@ def test_switching_to_a_different_live_chat_drops_the_strip():
     """A chip parked in chat A is scoped, server-side, to A's chat_id — if it
     is still in the shared composer strip after switching to a DIFFERENT
     live chat B, sending it there names a path B's sandbox can never open
-    (Devin Review round 2 on #2869)."""
+    (#2869, round 2)."""
     out = _run("""
       ChatAttachments.setChatId("chat-a");
       drag("drop", [png]);
@@ -1043,8 +1043,7 @@ def test_clearing_the_chat_drops_the_strip_too():
     """A delete or a failed chat creation calls `setChatId(null)` — the next
     chat then goes from `null` to a real id, which the first-ever-assignment
     exemption would otherwise treat as exempt and let the old chip survive
-    into a conversation it was never scoped to (Devin Review round 4 on
-    #2869)."""
+    into a conversation it was never scoped to (#2869, round 4)."""
     out = _run("""
       ChatAttachments.setChatId("chat-a");
       drag("drop", [png]);

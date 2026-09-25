@@ -402,7 +402,7 @@ class TestUploadsReachTheSession:
         planted one there (that dir is agent-writable), following it with
         `target.is_file()` and hard-linking through it would expose whatever
         it resolves to, possibly outside the uploads tree entirely, into the
-        session's mounted view (Devin Review round 5 on #2869)."""
+        session's mounted view (#2869, round 5)."""
         secret = tmp_path / "outside_workspace_secret.txt"
         secret.write_bytes(b"not yours")
 

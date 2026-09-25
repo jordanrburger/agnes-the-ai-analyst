@@ -197,8 +197,7 @@ def test_a_missing_filtered_uploads_dir_still_gets_an_empty_overlay(tmp_path: Pa
     session wasn't prepared through `prepare_session_dir`, or the sync
     failed), falling through here would leave the whole-workspace mount
     above exposing every upload the user has ever made, unfiltered — the
-    exact leak the overlay exists to close (Devin Review round 6 on
-    #2869). An empty overlay must still be mounted rather than none at
+    exact leak the overlay exists to close (#2869, round 6). An empty overlay must still be mounted rather than none at
     all."""
 
     async def _run():

@@ -113,8 +113,7 @@ let _refuseFull = false;
 // Flipped from inside the POST mock below, to simulate a SECOND row's
 // attach filling the strip while this one's own request is still in
 // flight — the first `refuseIfFull` check (before any request) cannot see
-// that, only a re-check after the response can (Devin Review round 7 on
-// #2869).
+// that, only a re-check after the response can (#2869, round 7).
 let _fillStripDuringAttach = false;
 let _refuseCoDrive = false;
 // `_attachExisting` reads this (TEAG-212, round 6) to notice a chat switch
@@ -256,8 +255,7 @@ def test_picking_an_upload_attaches_it_and_drops_a_ready_chip():
 def test_an_oversized_attach_carries_its_delivery_warning_to_the_chip():
     """A reused file rides neither an engine turn nor a fresh-sandbox
     tarball build, so the server's `delivery_warning` on the attach
-    response is the reader's only notice (Devin Review round 6 on
-    #2869)."""
+    response is the reader's only notice (#2869, round 6)."""
     out = _run("""
       (async () => {
         _listBody = [
@@ -290,7 +288,7 @@ def test_an_oversized_attach_carries_its_delivery_warning_to_the_chip():
 def test_a_co_drive_session_refuses_the_attach_instead_of_half_doing_it():
     """A co-drive sandbox never mounts the personal workspace this endpoint
     widens visibility into (SR-6) — the same refusal the paste/drop/dialog
-    paths already show (Devin Review round 6 on #2869)."""
+    paths already show (#2869, round 6)."""
     out = _run("""
       (async () => {
         _refuseCoDrive = true;
@@ -316,7 +314,7 @@ def test_switching_chats_mid_attach_does_not_drop_a_chip_into_the_new_one():
     """The server widens visibility onto the chat CAPTURED when the request
     was made, not whatever chat is open once it resolves — a late
     completion inserting a chip here would name a file the now-current
-    chat's sandbox was never granted (Devin Review round 6 on #2869)."""
+    chat's sandbox was never granted (#2869, round 6)."""
     out = _run("""
       (async () => {
         _listBody = [
@@ -345,7 +343,15 @@ def test_the_cap_is_rechecked_after_a_concurrent_attach_fills_it():
     the cap — it cannot see a second row's attach, on its own button, that
     started concurrently and only fills the strip while this one is still
     in flight. The file is attached server-side either way; only the chip
-    is refused (Devin Review round 7 on #2869)."""
+    is refused (#2869, round 7).
+
+    The dialog stays open and the button stays usable rather than closing
+    with the row stuck disabled — closing it left no way back: reopening
+    the picker re-fetches the list, sees the server already reports this
+    upload visible here, and renders the row as "Already here" — a dead
+    end even after room frees up (round 8). `attach` is idempotent, so
+    retrying the SAME button once there is room repeats the call and
+    succeeds."""
     out = _run("""
       (async () => {
         _listBody = [
@@ -360,10 +366,18 @@ def test_the_cap_is_rechecked_after_a_concurrent_attach_fills_it():
         // this one's request is in flight.
         _fillStripDuringAttach = true;
         await _attachExisting(_listBody[0], useBtn);
-        console.log(JSON.stringify({ restored: restoreCalls.length }));
+        console.log(JSON.stringify({
+          restored: restoreCalls.length,
+          overlayHidden: overlay.hidden,
+          btnDisabled: useBtn.disabled,
+          btnText: useBtn.textContent,
+        }));
       })();
     """)
     assert out["restored"] == 0
+    assert out["overlayHidden"] is False, "closing here was the dead end — nothing can retry a closed dialog"
+    assert out["btnDisabled"] is False
+    assert out["btnText"] == "Use here"
 
 
 # ---------------------------------------------------------------------------

@@ -1626,7 +1626,7 @@ class Coordinator:
         # `self.session_id` IS the chat_sessions row this worker's own
         # session lives in (`POST /api/v1/sessions` creates it via the same
         # `chat_session_repo`, surface=API), so it is the right value, not a
-        # stand-in (Devin Review round 7 on #2869).
+        # stand-in (#2869, round 7).
         data: dict[str, str] = {"kind": kind, "chat_id": self.session_id}
         if as_table:
             data["register_as_table"] = "true"
