@@ -1145,6 +1145,13 @@ SCHEMA_VALIDATION_ERROR_PREFIX = "schema_validation_failed: "
 #: the run row still gets the session and the tokens the turn spent.
 TURN_FAILED_ERROR_PREFIX = "turn_failed: "
 
+#: Prefix of the error a job fails with when its answer could not be CHECKED against the
+#: requested schema because the evaluator itself failed
+#: (`app.chat.structured_output.EvaluatorUnavailable`): a service fault, not a verdict on the
+#: schema. Same JSON-body contract as `SCHEMA_VALIDATION_ERROR_PREFIX` (`code`, `message`,
+#: `session_id`, `usage`, `raw_answer`), so the paid answer survives on the job and the run row.
+EVALUATOR_UNAVAILABLE_ERROR_PREFIX = "evaluator_unavailable: "
+
 
 def _agent_response_job_timeout_seconds() -> int:
     raw = os.environ.get("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S")
@@ -1271,9 +1278,23 @@ def _run_agent_response(payload: dict) -> dict:
         # the job as schema_validation_failed and misreport a healthy
         # long-running turn (see the bounded-wait-leg contract below);
         # the caller continues the wait and the FINAL leg gets validated.
-        from app.chat.structured_output import validate
+        from app.chat.structured_output import EvaluatorUnavailable, validate
 
-        ok, parsed, validation_error = validate(run_result["answer"], response_format)
+        try:
+            ok, parsed, validation_error = validate(run_result["answer"], response_format)
+        except EvaluatorUnavailable as exc:
+            # The evaluator itself failed, after its own retries: a service fault, not a verdict
+            # on the schema. The job still fails (this kind does not retry: a retry would re-run
+            # the paid turn), but under its own code and with the answer, the session and the
+            # usage in the body, so the caller keeps everything the turn produced.
+            error_payload = {
+                "code": "evaluator_unavailable",
+                "message": f"the answer could not be checked against the schema: {exc}",
+                "session_id": run_result["chat_id"],
+                "usage": usage,
+                "raw_answer": run_result["answer"],
+            }
+            raise RuntimeError(f"{EVALUATOR_UNAVAILABLE_ERROR_PREFIX}{json.dumps(error_payload)}") from exc
         if not ok:
             error_payload = {
                 "code": "schema_validation_failed",

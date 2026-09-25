@@ -20,7 +20,7 @@ import pytest
 
 from src import schema_evaluation
 from src._subprocess_runner import SubprocessJobError
-from src.schema_evaluation import Verdict, evaluate, evaluate_async
+from src.schema_evaluation import EvaluatorUnavailable, Verdict, evaluate, evaluate_async
 
 #: What the hostile cases shrink the bound to, and how long a bounded call may then take: the
 #: bound, plus starting and killing a child, plus a loaded runner. Unbounded, each runs for minutes.
@@ -144,29 +144,87 @@ def test_a_reference_to_a_local_file_is_never_read(tmp_path):
     assert "is not of type" not in verdict.message
 
 
+@pytest.fixture
+def no_retry_pause(monkeypatch):
+    monkeypatch.setattr(schema_evaluation, "_EVALUATION_RETRY_PAUSE_S", 0)
+
+
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "attempts", "reason"),
     [
-        SubprocessJobError("subprocess exited -9", exit_code=-9),
-        OSError(11, "Resource temporarily unavailable"),
+        (SubprocessJobError("subprocess exited -9", exit_code=-9), 1, "the evaluator was killed"),
+        (SubprocessJobError("subprocess exited 1", exit_code=1), 3, "the evaluator failed to answer"),
+        (OSError(11, "Resource temporarily unavailable"), 3, "the evaluator could not be started"),
     ],
-    ids=["the child crashed", "the child could not start"],
+    ids=["killed by a signal: not retried", "exited abnormally: retried", "could not start: retried"],
 )
-def test_a_child_that_fails_is_a_verdict_never_an_exception(monkeypatch, failure):
+def test_a_child_that_fails_is_an_unavailable_evaluator_not_a_verdict(
+    monkeypatch, no_retry_pause, failure, attempts, reason
+):
+    """It says nothing about the schema, so it is never phrased as if it did. A fork that fails once
+    usually works a moment later, so that is retried; a child killed for memory or CPU would do it
+    again, so that is not."""
+    calls = []
+
     def _fail(*args, **kwargs):
+        calls.append(1)
         raise failure
 
     monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _fail)
-    verdict = evaluate({}, {})
-    assert verdict.kind == "unevaluable"
+    with pytest.raises(EvaluatorUnavailable) as raised:
+        evaluate({}, {})
+
+    assert str(raised.value) == reason
+    assert len(calls) == attempts
     # The OS's own words can carry a server path: they stay in the log.
-    assert "Resource temporarily unavailable" not in verdict.message
+    assert "Resource temporarily unavailable" not in str(raised.value)
+
+
+def test_a_fork_that_fails_once_is_retried_and_the_evaluation_goes_through(monkeypatch, no_retry_pause):
+    calls = []
+
+    def _flaky(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError(11, "Resource temporarily unavailable")
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _flaky)
+    assert evaluate({}, {}) == Verdict("ok", "")
+    assert len(calls) == 2
+
+
+def test_a_timeout_is_a_verdict_and_is_not_retried(monkeypatch, no_retry_pause):
+    calls = []
+
+    def _slow(*args, **kwargs):
+        calls.append(1)
+        raise SubprocessJobError("subprocess timed out", exit_code=None)
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _slow)
+    verdict = evaluate({}, {})
+
+    assert verdict.kind == "unevaluable"
+    assert len(calls) == 1, "the schema ran too long; running it again would only take as long again"
 
 
 @pytest.mark.parametrize("reply", [{"verdict": "shrug"}, {}, "ok", None, ["ok"]])
-def test_only_an_explicit_ok_lets_an_instance_through(monkeypatch, reply):
+def test_an_answer_nobody_wrote_is_not_a_verdict_and_never_lets_a_value_through(monkeypatch, reply):
     monkeypatch.setattr(schema_evaluation, "run_subprocess_job", lambda *args, **kwargs: reply)
-    assert evaluate({}, {}).kind == "unevaluable"
+    with pytest.raises(EvaluatorUnavailable):
+        evaluate({}, {})
+
+
+def test_the_pool_refusing_work_is_an_unavailable_evaluator(monkeypatch):
+    """Once the interpreter is shutting down the pool refuses new work."""
+
+    class _Closed:
+        def submit(self, *args, **kwargs):
+            raise RuntimeError("cannot schedule new futures after interpreter shutdown")
+
+    monkeypatch.setattr(schema_evaluation, "_evaluation_pool", _Closed())
+    with pytest.raises(EvaluatorUnavailable):
+        schema_evaluation.submit(lambda: None)
 
 
 def test_a_pair_that_cannot_be_sent_to_the_child_is_a_verdict():
