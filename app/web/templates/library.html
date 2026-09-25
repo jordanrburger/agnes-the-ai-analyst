@@ -3902,6 +3902,11 @@
     { key: 'origin', attr: 'data-origin', label: 'Source' },
   ];
 
+  // No rows, so the engine never starts and its first apply() never cleans
+  // the address: drop a stale `?marketplace=` here instead.
+  if (LIB_MKT_FROM_URL.length && !(document.querySelector('[data-lib-sec]') && window.FilterToolbar)) {
+    syncMarketplaceUrl();
+  }
   let toolbar = null;
   if (document.querySelector('[data-lib-sec]') && window.FilterToolbar) {
     toolbar = window.FilterToolbar.init({
@@ -4183,9 +4188,11 @@
 
   //: `?marketplace=a,b` names the picked marketplaces, so a link lands on the
   //: same shelf. replaceState for the reason `syncTabUrl` gives.
-  //: Only where the menu offers the category at all.
+  //: A page whose menu offers no Marketplace category (fewer than two
+  //: marketplaces for this reader, or no rows at all) has nothing a value
+  //: could select, so any `?marketplace=` there is stale and is removed —
+  //: otherwise reloading or sharing the address carries a dead filter on.
   function syncMarketplaceUrl() {
-    if (!document.querySelector('#lib-filter-menu [data-cat="marketplace"]')) return;
     if (!window.history || !window.history.replaceState) return;
     const picked = Array.prototype.map.call(
       document.querySelectorAll('#lib-filter-menu input[data-facet="marketplace"]:checked'), i => i.value);
