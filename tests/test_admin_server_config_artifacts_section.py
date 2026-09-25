@@ -102,3 +102,71 @@ def test_a_non_admin_cannot_save_it(seeded_app):
         headers=_auth(seeded_app["analyst_token"]),
     )
     assert r.status_code == 403, r.text
+
+
+# -- a realistically populated section -----------------------------------------------
+
+_POPULATED = {
+    "enabled": True,
+    "host": "hub.agnes.example.com",
+    "external_access": "allow",
+    "object_store": {"bucket": "agnes-artifacts", "prefix": "agnes/artifacts", "region": "auto"},
+    "summaries": {"llm_enabled": True},
+    "code_review": {"model": "claude-sonnet-5", "timeout_seconds": 90},
+}
+
+
+def _seed_overlay(seeded_app, artifacts: dict) -> None:
+    import os
+    from pathlib import Path
+
+    import app.instance_config as ic
+
+    state = Path(os.environ["DATA_DIR"]) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.dump({"artifacts": artifacts}))
+    ic._instance_config = None
+
+
+def test_the_form_gets_only_the_editable_leaf_of_a_populated_section(seeded_app):
+    _seed_overlay(seeded_app, _POPULATED)
+    r = seeded_app["client"].get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    # The form posts back every key it renders, so it must render nothing the
+    # save would refuse.
+    assert r.json()["sections"]["artifacts"] == {"code_review": {"model": "claude-sonnet-5"}}
+
+
+def test_saving_what_the_form_shows_succeeds_and_keeps_every_other_key(seeded_app):
+    _seed_overlay(seeded_app, _POPULATED)
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    shown = c.get("/api/admin/server-config", headers=_auth(token)).json()["sections"]["artifacts"]
+    shown["code_review"]["model"] = "claude-opus-5-5"
+    r = _post(seeded_app, shown)
+    assert r.status_code == 200, r.text
+    on_disk = _overlay(seeded_app)["artifacts"]
+    assert on_disk["code_review"] == {"model": "claude-opus-5-5", "timeout_seconds": 90}
+    for key in ("enabled", "host", "external_access", "object_store", "summaries"):
+        assert on_disk[key] == _POPULATED[key], key
+
+
+def test_an_export_of_a_populated_section_applies_back_cleanly(seeded_app):
+    _seed_overlay(seeded_app, _POPULATED)
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    exported = c.get("/api/admin/server-config/overlay", headers=_auth(token)).json()["sections"]
+    assert exported["artifacts"] == {"code_review": {"model": "claude-sonnet-5"}}
+    r = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert _overlay(seeded_app)["artifacts"] == _POPULATED
+
+
+def test_an_export_omits_the_section_when_no_editable_leaf_is_set(seeded_app):
+    _seed_overlay(seeded_app, {"summaries": {"llm_enabled": True}})
+    exported = (
+        seeded_app["client"]
+        .get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
+        .json()["sections"]
+    )
+    assert "artifacts" not in exported

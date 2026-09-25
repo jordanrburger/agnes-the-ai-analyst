@@ -1675,6 +1675,38 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     ),
 }
 
+#: The leaves of each partially editable section that this editor shows and
+#: exports. Everything else in the section stays on disk (a save deep-merges)
+#: but is never sent to the form or into an export: the form posts back every
+#: key it renders, and an export must be valid `apply` input, so either would
+#: otherwise carry a key the section's validator refuses.
+_PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "artifacts": (("code_review", "model"),),
+}
+
+
+def _project_partial_section(section: str, value: Any) -> Any:
+    """``value`` reduced to the section's editable leaves when it is a
+    partially editable section; any other section passes through unchanged.
+    """
+    leaves = _PARTIAL_SECTION_LEAVES.get(section)
+    if leaves is None or not isinstance(value, dict):
+        return value
+    out: dict[str, Any] = {}
+    for path in leaves:
+        node: Any = value
+        for key in path:
+            node = node.get(key) if isinstance(node, dict) else None
+            if node is None:
+                break
+        if node is None:
+            continue
+        target = out
+        for key in path[:-1]:
+            target = target.setdefault(key, {})
+        target[path[-1]] = node
+    return out
+
 _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
     sorted(set(_STATIC_EDITABLE_SECTIONS) | {s.config_keys[0] for s in SWITCHES if s.editable and s.config_keys})
 )
@@ -4781,7 +4813,9 @@ async def get_server_config(
     # Surface every editable section so the UI renders them even when the
     # file omits them — operator can populate from scratch without manual
     # JSON edits.
-    sections = {section: redacted.get(section, {}) for section in _EDITABLE_SECTIONS}
+    sections = {
+        section: _project_partial_section(section, redacted.get(section, {})) for section in _EDITABLE_SECTIONS
+    }
     # Always surface the optional BQ knobs so the operator sees them in the
     # UI's JSON editor instead of having to know they exist (Phase J).
     _ensure_bq_optional_fields(sections)
@@ -4868,13 +4902,13 @@ async def get_server_config_overlay(
     omitted: list[str] = []
     sections = {
         section: _export_scrub(
-            raw[section],
+            _project_partial_section(section, raw[section]),
             free_form=section in _FREE_FORM_EXPORT_SECTIONS,
             path=section,
             omitted=omitted,
         )
         for section in _EDITABLE_SECTIONS
-        if isinstance(raw.get(section), dict)
+        if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
     }
     log_safe(
         user_id=user.get("id"),
