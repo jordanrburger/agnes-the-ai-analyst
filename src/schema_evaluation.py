@@ -42,10 +42,12 @@ from src._subprocess_runner import SubprocessJobError, run_subprocess_job
 logger = logging.getLogger(__name__)
 
 #: How long ONE schema may take to be evaluated against ONE value, in seconds. A real schema takes
-#: milliseconds (the child's own start is ~0.06 s, and a 4 MB array of objects takes under a second
-#: more); the rest is headroom for a loaded host and for a big value under ``uniqueItems``, which is
-#: quadratic (3,000 objects took 4 s). A backstop against a schema written to run forever, not a
-#: tuning knob.
+#: milliseconds; what costs is the child's start (0.06 s on an idle laptop, 0.25 s in a small
+#: Linux container) and the value, at 0.2 to 0.3 s per megabyte of JSON. So this allows a value of
+#: roughly 15 MB on an idle host and about half of that while every CPU is busy (measured, Linux,
+#: 2 CPUs); a bigger one is refused, and a big one under ``uniqueItems`` is quadratic (3,000 objects
+#: took 4 s). A backstop against a schema written to run forever, not a tuning knob, and not a
+#: promise about how big a legitimate value may be.
 EVALUATION_TIMEOUT_S = 5
 
 _EVALUATOR_MODULE = "src._schema_eval_worker"

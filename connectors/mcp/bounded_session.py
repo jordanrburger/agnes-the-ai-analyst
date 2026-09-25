@@ -21,8 +21,8 @@ the two failures the SDK already had. What is new is a third: a schema that coul
 evaluated (it did not finish, outgrew its memory allowance, or points outside itself) refuses
 the result, cleanly, as ``RuntimeError`` like the other two. The result is never handed on
 unchecked because its check could not be made. The wording says the CHECK failed, not that the
-schema is at fault: a very large result that cannot be checked inside the bound (a few tens of
-megabytes of JSON) ends the same way.
+schema is at fault: a very large result that cannot be checked inside the bound (roughly 10 to
+15 MB of JSON, less on a busy host) ends the same way.
 
 Every MCP session Agnes opens is built from this class, never from the SDK's
 (``tests/test_mcp_output_schema_bound.py`` fails on a module that constructs or extends

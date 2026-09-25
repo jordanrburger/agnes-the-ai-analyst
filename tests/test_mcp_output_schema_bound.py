@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import http.server
+import inspect
 import json
 import sys
 import threading
@@ -50,6 +51,25 @@ _ORDINARY = {
     "output_schema": {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]},
     "structured_content": {"n": 1},
 }
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _the_sdk_still_calls_the_hook_we_override():
+    """`BoundedClientSession` is dead code the day the SDK stops calling `_validate_tool_result` from
+    `call_tool` (or renames what it caches), and the hostile tests below would then evaluate their
+    schemas in THIS process, for minutes. Say so before any of them runs."""
+    from mcp import ClientSession
+
+    wired = "_validate_tool_result" in inspect.getsource(ClientSession.call_tool)
+    caches = "_tool_output_schemas" in inspect.getsource(ClientSession.__init__)
+    if not (wired and caches):
+        pytest.fail(
+            "the MCP SDK no longer routes `call_tool` through `_validate_tool_result` / no longer caches "
+            "`_tool_output_schemas`: `connectors/mcp/bounded_session.py` overrides names that are not "
+            "used any more, so an upstream's outputSchema is evaluated in-process again. Re-read the "
+            "SDK's `ClientSession.call_tool` and move the override before anything else.",
+            pytrace=False,
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -210,6 +230,32 @@ def test_the_api_process_never_runs_jsonschema_on_an_upstream_schema(monkeypatch
 
     monkeypatch.setattr(jsonschema, "validate", _never)
     assert asyncio.run(_call(_ORDINARY)).data == {"n": 1}
+
+
+def test_the_check_runs_on_the_evaluation_pool_never_on_the_loop_or_the_default_executor(monkeypatch):
+    """Which thread evaluates, not how long the loop was silent: the timing tests below cannot tell a wait
+    on the loop from one off it when the bound is shorter than their silence limit, and this can. The
+    check must not run on the event loop's thread, and not on the loop's default executor either (shared
+    with `/api/health` and the LLM broker): only on the pool `src/schema_evaluation.py` keeps for it."""
+    seen: list[tuple[str, bool]] = []
+    real_evaluate = schema_evaluation.evaluate
+
+    def _spy(instance, schema):
+        try:
+            asyncio.get_running_loop()
+            on_a_loop = True
+        except RuntimeError:
+            on_a_loop = False
+        seen.append((threading.current_thread().name, on_a_loop))
+        return real_evaluate(instance, schema)
+
+    monkeypatch.setattr(schema_evaluation, "evaluate", _spy)
+    assert asyncio.run(_call(_ORDINARY)).data == {"n": 1}
+
+    assert len(seen) == 1, "an ordinary result is checked exactly once"
+    thread_name, on_a_loop = seen[0]
+    assert on_a_loop is False, f"the check ran on the event loop's own thread ({thread_name!r})"
+    assert thread_name.startswith("schema-eval"), f"the check ran on {thread_name!r}, not on the evaluation pool"
 
 
 def test_a_catastrophic_pattern_fails_the_call_inside_the_bound_and_the_loop_keeps_turning(short_bound):
