@@ -21,7 +21,7 @@ forever = off** — the sweep changes nothing until an admin explicitly sets
 ``retention.<trail>_days`` in ``instance.yaml``.
 
 ``usage_events`` already had its own opt-in retention knob
-(``USAGE_EVENTS_RETENTION_DAYS`` / ``POST /api/admin/usage/prune``) before
+(``USAGE_EVENTS_RETENTION_DAYS`` / ``POST /api/admin/telemetry/prune``) before
 this change; it keeps that standalone job (not folded into the
 ``retention-prune`` sweep, to avoid double-pruning the same table twice a
 day) but now also honors ``retention.usage_events_days`` in

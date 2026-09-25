@@ -1,8 +1,8 @@
-"""Admin telemetry endpoints: /api/admin/usage/*.
+"""Admin telemetry endpoints: /api/admin/telemetry/*.
 
-Phase C.1: GET /api/admin/usage/export — stream telemetry export as csv|json|parquet
-Phase C.3: POST /api/admin/usage/ask  — LLM Text-to-SQL over usage_* tables
-Phase C.4: POST /api/admin/usage/reprocess, POST /api/admin/usage/prune
+Phase C.1: GET /api/admin/telemetry/export — stream telemetry export as csv|json|parquet
+Phase C.3: POST /api/admin/telemetry/ask  — LLM Text-to-SQL over usage_* tables
+Phase C.4: POST /api/admin/telemetry/reprocess, POST /api/admin/telemetry/prune
 
 All endpoints admin-only. Export writes one audit_log row per call.
 """
@@ -189,7 +189,7 @@ def _stream_parquet(cols, rows):
 
 
 # ---------------------------------------------------------------------------
-# POST /api/admin/usage/ask — LLM Text-to-SQL (Phase C.3)
+# POST /api/admin/telemetry/ask — LLM Text-to-SQL (Phase C.3)
 # ---------------------------------------------------------------------------
 
 _ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-4-5-20251001")
@@ -344,7 +344,7 @@ def ask_usage(
 
 
 # ---------------------------------------------------------------------------
-# POST /api/admin/usage/reprocess — force re-extraction (Phase C.4)
+# POST /api/admin/telemetry/reprocess — force re-extraction (Phase C.4)
 # ---------------------------------------------------------------------------
 
 
@@ -410,7 +410,7 @@ def reprocess_usage(
 
 
 # ---------------------------------------------------------------------------
-# POST /api/admin/usage/prune — retention-based event pruning (Phase C.4)
+# POST /api/admin/telemetry/prune — retention-based event pruning (Phase C.4)
 # ---------------------------------------------------------------------------
 
 
