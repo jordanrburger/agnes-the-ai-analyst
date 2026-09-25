@@ -352,19 +352,32 @@ def chain_completion_rate(results: Iterable[ChainResult]) -> CompletionRate:
 #: orientation tools that legitimately answer some questions outright, so
 #: counting them as entry would mark a one-call facet lookup an abandoned
 #: chain -- the false positive that would make this metric ignorable.
+#: Both spellings of every tool, because a trace records the name the agent
+#: ACTUALLY invoked. The 2026-09-22 vocabulary alignment renamed these to
+#: `graph_*` but kept the `fact_*` names callable over MCP for a release, and
+#: stored traces from before the rename keep theirs forever. Matching only the
+#: current spelling would mark a historical run "never entered the chain" and
+#: quietly drop real graph activity out of the completion rate — a metric that
+#: silently narrows its own denominator is worse than one that is absent.
+#: Drop the `fact_*` halves only once no stored trace can still contain them,
+#: which is later than the MCP aliases go.
+def _either(*names: str) -> frozenset:
+    return frozenset({n for base in names for n in (f"graph_{base}", f"fact_{base}")})
+
+
 FACT_CHAIN = ChainSpec(
     name="fact_graph",
-    entry=frozenset({"graph_search"}),
+    entry=_either("search"),
     steps=(
-        ChainStep(label="traverse", tools=frozenset({"graph_neighbors", "graph_edges"})),
+        ChainStep(label="traverse", tools=_either("neighbors", "edges")),
         ChainStep(
             label="cite",
-            tools=frozenset({"graph_claims"}),
+            tools=_either("claims"),
             inline_arguments=frozenset({"include_claims"}),
             # The traversal tools, and only those: inline claims cite what the
-            # traversal returned. The same argument on a second `graph_search`
-            # is evidence for that search, not for the traversal before it.
-            inline_tools=frozenset({"graph_neighbors", "graph_edges"}),
+            # traversal returned. The same argument on a second search is
+            # evidence for that search, not for the traversal before it.
+            inline_tools=_either("neighbors", "edges"),
         ),
     ),
 )

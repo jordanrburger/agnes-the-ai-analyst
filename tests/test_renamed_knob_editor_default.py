@@ -186,3 +186,58 @@ def test_the_resolved_view_falls_back_to_the_registry_default(monkeypatch, _quie
     fields = _resolved_graph_fields(monkeypatch, {})
     assert fields["enabled"]["default"] is False
     assert fields["visibility_mode"]["default"] == "any_evidence"
+
+
+# ── env-enabled instances must not be saved into a false default ──────────
+
+
+def test_a_graph_enabled_only_by_the_retired_env_var_renders_on(monkeypatch, _quiet_legacy_warning):
+    """Review finding: the editor's unset default read YAML only, while the
+    runtime checks the env var FIRST — under both spellings. An instance
+    enabled solely by `AGNES_FACTS_ENABLED=1` therefore rendered "off", and
+    a routine section save wrote `graph.enabled: false` into the overlay. The
+    env var masks that until someone removes it, at which point the graph
+    goes dark with nobody having chosen to turn it off.
+    """
+    from app.api import admin
+
+    monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
+    monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
+    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+
+    assert admin._renamed_knob_default(("graph", "enabled"), False) is True, (
+        "the editor would render 'off' and a save would persist it over an env-enabled graph"
+    )
+
+
+def test_the_current_env_var_is_honoured_too(monkeypatch, _quiet_legacy_warning):
+    from app.api import admin
+
+    monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
+    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    assert admin._renamed_knob_default(("graph", "enabled"), False) is True
+
+
+def test_the_retired_env_var_carries_the_visibility_mode_too(monkeypatch, _quiet_legacy_warning):
+    """The access-relevant half: an env-set `all_evidence` must not be saved
+    back down to `any_evidence`."""
+    from app.api import admin
+
+    monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
+    monkeypatch.delenv("AGNES_GRAPH_VISIBILITY_MODE", raising=False)
+    monkeypatch.setenv("AGNES_FACTS_VISIBILITY_MODE", "all_evidence")
+    assert admin._renamed_knob_default(("graph", "visibility_mode"), "any_evidence") == "all_evidence"
+
+
+def test_yaml_still_works_with_no_env_var_at_all(monkeypatch, _quiet_legacy_warning):
+    """The YAML half this helper originally covered must keep working."""
+    from app.api import admin
+
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *k, default=None: {"facts.enabled": True}.get(".".join(k), default),
+    )
+    for var in ("AGNES_GRAPH_ENABLED", "AGNES_FACTS_ENABLED"):
+        monkeypatch.delenv(var, raising=False)
+    assert admin._renamed_knob_default(("graph", "enabled"), False) is True

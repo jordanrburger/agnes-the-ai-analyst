@@ -823,3 +823,49 @@ def test_retiring_the_legacy_record_touches_only_its_own_run_slot(tmp_path):
     assert other_run.exists()
     assert other_prompt.exists()
     assert other_arm.exists()
+
+
+# ── historical traces keep the name the agent actually invoked ─────────────
+
+
+def test_a_legacy_trace_still_enters_and_completes_the_chain():
+    """Review finding: the `fact_*` names stay callable over MCP for a
+    release, and stored traces from before the rename keep theirs forever. A
+    spec matching only the current spelling marks a historical run "never
+    entered", dropping real graph activity out of the completion rate — a
+    metric that silently narrows its own denominator is worse than one that
+    is absent.
+    """
+    from scripts.eval.tool_chain import FACT_CHAIN, ToolCall, grade_chain
+
+    calls = [
+        ToolCall(name="mcp__host__fact_search", ordinal=0),
+        ToolCall(name="mcp__host__fact_neighbors", ordinal=1),
+        ToolCall(name="mcp__host__fact_claims", ordinal=2),
+    ]
+    result = grade_chain(calls, FACT_CHAIN)
+    assert result.entered is True, "a pre-rename trace was excluded from the metric"
+    assert result.completed is True
+
+
+def test_a_legacy_inline_citation_still_satisfies_the_cite_step():
+    from scripts.eval.tool_chain import FACT_CHAIN, ToolCall, grade_chain
+
+    calls = [
+        ToolCall(name="mcp__host__fact_search", ordinal=0),
+        ToolCall(name="mcp__host__fact_edges", ordinal=1, arguments={"include_claims": 1}),
+    ]
+    assert grade_chain(calls, FACT_CHAIN).completed is True
+
+
+def test_a_mixed_trace_across_the_rename_boundary_still_grades():
+    """A sandbox that learned `fact_search` but got `graph_claims` from a
+    refreshed tool list — the shape an in-flight upgrade actually produces."""
+    from scripts.eval.tool_chain import FACT_CHAIN, ToolCall, grade_chain
+
+    calls = [
+        ToolCall(name="mcp__host__fact_search", ordinal=0),
+        ToolCall(name="mcp__host__graph_neighbors", ordinal=1),
+        ToolCall(name="mcp__host__graph_claims", ordinal=2),
+    ]
+    assert grade_chain(calls, FACT_CHAIN).completed is True

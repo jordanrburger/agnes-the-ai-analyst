@@ -1870,18 +1870,31 @@ def _renamed_knob_default(config_keys: tuple[str, ...], fallback: Any) -> Any:
     must not be able to change who sees what.
 
     So for these knobs the displayed default is the value the runtime would
-    resolve right now, legacy key included — saving then re-materializes what
-    was already in effect instead of overwriting it. Falls back to the
-    registry default when neither spelling is set.
+    resolve right now — env var and YAML, each under both the current and the
+    retired spelling — so saving re-materializes what was already in effect
+    instead of overwriting it. Falls back to the registry default when
+    nothing is set anywhere.
 
     Retire this with `LEGACY_CONFIG_KEYS` itself.
     """
-    from app.instance_config import LEGACY_CONFIG_KEYS, get_value_with_legacy
+    from app.instance_config import LEGACY_CONFIG_KEYS
+    from app.switches import SWITCHES, switch_value
 
     if tuple(config_keys) in LEGACY_CONFIG_KEYS:
-        current = get_value_with_legacy(*config_keys, default=None)
-        if current is not None:
-            return current
+        # Resolve through `switch_value`, NOT `get_value_with_legacy`. The
+        # latter reads YAML only, while the runtime checks the env var first
+        # — under both spellings — so an instance enabled solely by
+        # `AGNES_FACTS_ENABLED=1` rendered "off" here and a routine section
+        # save wrote `graph.enabled: false` into the overlay. The env var
+        # masks that until someone removes it, at which point the graph goes
+        # dark with no operator having chosen to turn it off (review
+        # finding). `switch_value` is the one place the whole precedence
+        # lives — env (current, then retired), YAML (current, then retired),
+        # then the registry default — so deferring to it cannot drift from
+        # what the runtime does.
+        switch = next((sw for sw in SWITCHES if tuple(sw.config_keys) == tuple(config_keys)), None)
+        if switch is not None:
+            return switch_value(switch.name)
     return _switch_default_path(config_keys, fallback)
 
 
