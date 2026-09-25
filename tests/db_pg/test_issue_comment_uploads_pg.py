@@ -267,6 +267,32 @@ class TestACommentThatIsOnlyFiles:
             assert r.status_code == 400, (payload, r.text)
             assert r.json()["detail"]["error"] == "missing_body"
 
+    def test_a_stranger_gets_404_whatever_the_body(self, state_backend, seeded_app_both):
+        """The ownership check runs before the relaxed body check, so a blank
+        body cannot be used to tell a report that exists from one that does
+        not."""
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        from src.repositories import issue_reports_repo
+
+        theirs = issue_reports_repo().create(
+            title="somebody else's report",
+            body=None,
+            kind="bug",
+            created_by="other-user",
+            created_by_email=None,
+            source_surface="web",
+            page_url=None,
+            context=None,
+        )
+        for payload in ({"body": ""}, {"body": "", "attachment_count": 1}, {"body": "hi"}):
+            r = c.post(
+                f"/api/issues/{theirs['id']}/comments",
+                json=payload,
+                headers=_auth(seeded_app_both["analyst_token"]),
+            )
+            assert r.status_code == 404, (payload, r.text)
+
     def test_the_thread_carries_it_with_its_file(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         _pg_only(state_backend)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
