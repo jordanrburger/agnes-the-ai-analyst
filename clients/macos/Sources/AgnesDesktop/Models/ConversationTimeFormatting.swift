@@ -39,8 +39,12 @@ public enum ConversationTimeFormatting {
     }
     let digitCount = iso.distance(from: afterDot, to: digitsEnd)
     guard digitCount > 3 else { return iso }
-    let truncated = iso[afterDot..<digitsEnd].prefix(3)
-    return String(iso[..<afterDot]) + truncated + String(iso[digitsEnd...])
+    // Typed pieces: a single mixed String/Substring concatenation is slow
+    // enough to type-check that CI's compiler gives up on it.
+    let head: String = String(iso[..<afterDot])
+    let millis: String = String(iso[afterDot..<digitsEnd].prefix(3))
+    let tail: String = String(iso[digitsEnd...])
+    return head + millis + tail
   }
 
   /// `datetime.js::formatRelative`'s exact thresholds and rounding, ported
