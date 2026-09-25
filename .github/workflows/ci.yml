@@ -63,6 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     outputs:
       scope: ${{ steps.scope.outputs.scope }}
       tests: ${{ steps.scope.outputs.tests }}
@@ -80,7 +81,17 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           MQ_BASE: ${{ github.event.merge_group.base_sha }}
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # A merge-queue push to `main` is the commit its `merge_group` run
+          # already passed on; a bypass merge or a failed lookup falls through
+          # to the full suite.
+          if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
+             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.total_count > 0')" = true ]; then
+            echo "the merge queue's run already passed on $GITHUB_SHA"
+            printf 'scope=tested\ntests=\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "$EVENT" in
             pull_request) base="$PR_BASE"; head="$PR_HEAD" ;;
             merge_group) base="$MQ_BASE"; head="$MQ_HEAD" ;;
@@ -182,22 +193,29 @@ jobs:
           TESTING: "1"
 
   test-pg:
-    # Runs tests/db_pg/ split across 8 parallel jobs. Keeping these separate
+    # Runs tests/db_pg/ split across the matrix's parallel jobs (`--splits`
+    # follows the matrix length). Keeping these separate
     # from the main split shards avoids the pgserver session-fixture startup
     # overhead (~60 s per worker) from landing in shard 1 and skewing the main
     # shards. pytest-split balances the groups by `.test_durations`; tests
     # without timing data receive the mean duration.
     #
     # The width follows one rule: this job must not be the critical path of a
-    # CI run. It has been widened twice on that evidence (2 -> 4: two test-pg
-    # jobs at 26-34 min against main shards at 11-17; 4 -> 8 in #2295: four
-    # jobs at 22-27 min against main shards at 16-20, i.e. 5-7 min of every
-    # run spent waiting on this job alone). Widening is nearly free — a job's
-    # step timings show all but ~0.1 min is the pytest run itself
-    # (checkout/setup-python/uv are cached) — and the committed durations hold
-    # 57 min of db_pg test time against 102 min for the rest, so 8 ways puts
-    # both jobs at roughly 7-13 min of tests with the main shards as the
-    # (shorter) long pole. If test-pg is the slowest job again, widen it again.
+    # CI run. It has been widened three times on that evidence (2 -> 4: two
+    # test-pg jobs at 26-34 min against main shards at 11-17; 4 -> 8 in #2295:
+    # four jobs at 22-27 min against main shards at 16-20, i.e. 5-7 min of
+    # every run spent waiting on this job alone; 8 -> 16: the slowest of eight
+    # jobs at a median 28.8 min against main shards at 21.2 over 60 runs on
+    # 2026-09-24). The committed durations hold 208 min of db_pg test time
+    # against 212 min for the rest, so at 16 ways a test-pg job carries half
+    # a main shard's test time. Each extra job still costs ~40 s of
+    # collection plus the pgserver start, and more jobs compete for the same
+    # runners (see `concurrency` above).
+    #
+    # Width is a stopgap, not the fix: almost all of a db_pg test's time is
+    # its setup — a `create_app()` per test, an `alembic upgrade head` per
+    # `[pg]` variant, and a variant that skips itself in the body still pays
+    # both. Cutting that setup is what shortens this job for good.
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
     # hold the required `test` check for GitHub's 6 h default. Fail fast, re-run.
@@ -208,7 +226,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -225,15 +243,15 @@ jobs:
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server extraction
 
-      - name: Run Postgres contract tests (shard ${{ matrix.group }}/8)
+      - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         run: |
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
-          pytest tests/db_pg/ -v --tb=short -n logical --splits 8 --group ${{ matrix.group }}
+          pytest tests/db_pg/ -v --tb=short -n logical --splits ${{ strategy.job-total }} --group ${{ matrix.group }}
         env:
           TESTING: "1"
 
   # Single required status check. Branch protection requires `test`, but the
-  # matrices above publish `test-shard (1..8)` and `test-pg (1..8)` — this job
+  # matrices above publish `test-shard (1..8)` and `test-pg (1..16)` — this job
   # aggregates them into one `test` result so no branch-protection change is needed.
   lock-check:
     # `uv.lock` is what the image and every job above install from
@@ -296,6 +314,10 @@ jobs:
             echo "Markdown-only diff: the markdown lane and the uv.lock check passed."
             exit 0
           fi
+          if [ "${{ needs.decide.outputs.scope }}" = "tested" ]; then
+            echo "The merge queue's run already passed on this commit; the uv.lock check passed."
+            exit 0
+          fi
           if [ "${{ needs.test-shard.result }}" != "success" ]; then
             echo "::error::test-shard result was '${{ needs.test-shard.result }}' — one or more shards failed"
             exit 1
@@ -308,7 +330,7 @@ jobs:
             echo "::error::web result was '${{ needs.web.result }}' — the web check failed; run 'pnpm --dir web check' locally"
             exit 1
           fi
-          echo "All 8 test shards, all 8 Postgres contract shards, the uv.lock check and the web check passed."
+          echo "All 8 test shards, all Postgres contract shards, the uv.lock check and the web check passed."
 
   lint:
     # Advisory only (continue-on-error) — ruff + mypy surface issues but

@@ -2771,6 +2771,19 @@ _EXEMPT: dict[str, str] = {
         "client keeps a status socket open (no CLI), and the same facts are "
         "already on GET /api/chat/sessions as `status` (no MCP tool)"
     ),
+    # The product changelog (issue: CLI self-upgrade surfacing "what's new").
+    # CLI-reachable via `agnes changelog` — a human-awareness command, read
+    # after a self-upgrade to see what changed. Deliberately no MCP tool:
+    # there is no agent task this serves (an agent does not act on "what's
+    # new in the product"), and it would duplicate the standing `exempt:
+    # static` posture of the sibling web page (`GET /whats-new`) this
+    # endpoint mirrors — a static, bundled document, not user data.
+    "/api/whats-new": (
+        "CLI-reachable via `agnes changelog`; no MCP tool by design — a "
+        "human-awareness surface (self-upgrade's 'what changed'), not an "
+        "agent task, mirroring the exempt `GET /whats-new` web page it reads "
+        "the same parse as"
+    ),
 }
 
 

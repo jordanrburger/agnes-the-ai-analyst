@@ -1624,6 +1624,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v2/schema/{table_id}": "catalog.schema",
     # -- app.api.welcome --
     "GET /api/admin/welcome-template": "exempt:ui_support",
+    # -- app.api.whats_new --
+    # Same posture as `GET /whats-new` above: a static, bundled document
+    # (the shipped CHANGELOG.md + this build's pending changelog.d/
+    # fragments), not user data.
+    "GET /api/whats-new": "exempt:static",
     # -- app.auth.mcp_oauth --
     "GET /api/mcp/oauth/consent": "exempt:ui_support",
     # -- app.auth.providers.email --

@@ -774,6 +774,7 @@ from app.api.connectors import router as connectors_router
 from app.api.claude_md import router as claude_md_router
 from app.api.prompts import router as prompts_router
 from app.api.news import router as news_router
+from app.api.whats_new import router as whats_new_router
 from app.api.cowork_bundle import (
     user_router as cowork_user_router,
     auth_router as cowork_auth_router,
@@ -3409,6 +3410,7 @@ def create_app() -> FastAPI:
     app.include_router(claude_md_router)
     app.include_router(prompts_router)
     app.include_router(news_router)
+    app.include_router(whats_new_router)
     app.include_router(cowork_user_router)
     app.include_router(cowork_auth_router)
     app.include_router(mcp_connect_router)

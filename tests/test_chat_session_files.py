@@ -237,6 +237,28 @@ def test_list_excludes_the_workspace_template(client: TestClient, session_dir: P
     )
 
 
+def test_list_still_excludes_uploads_pending_teag_212(client: TestClient, session_dir: Path) -> None:
+    """TEAG-211 tried listing ``uploads/`` (it is symlinked into every
+    session dir the same way ``.claude``/``scaffolds`` are, and a user's own
+    upload is not a template) — Devin Review caught that ``uploads/`` is ONE
+    shared per-user directory with no chat id recorded, so listing it here
+    made an upload in chat A immediately appear, previewable and
+    downloadable, in chat B's Files drawer too. That is worse than the
+    original "No files here yet" bug, so this stays excluded until TEAG-212
+    scopes uploads per chat. See the comment on ``_TEMPLATE_ENTRIES``."""
+    ws = session_dir.resolve().parent.parent / "workspace"
+    (ws / "uploads").mkdir(parents=True, exist_ok=True)
+    (ws / "uploads" / "deck.pptx").write_bytes(b"uploaded bytes")
+    link = session_dir / "uploads"
+    if not link.exists():
+        link.symlink_to(ws / "uploads")
+
+    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
+    assert resp.status_code == 200
+    paths = {f["path"] for f in resp.json()["files"]}
+    assert "uploads/deck.pptx" not in paths, f"uploads/ leaked into another session's listing: {sorted(paths)}"
+
+
 def test_outputs_sort_ahead_of_other_session_files(client: TestClient, session_dir: Path) -> None:
     """`outputs/` is where the prompt tells the agent to leave deliverables, so
     it leads the list even when incidental scratch is newer."""
@@ -248,7 +270,7 @@ def test_outputs_sort_ahead_of_other_session_files(client: TestClient, session_d
     os.utime(deliverable, (1_000_000_000, 1_000_000_000))  # deliberately OLDER
 
     files = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()["files"]
-    assert [f["path"] for f in files][0] == "outputs/report.docx"
+    assert next(f["path"] for f in files) == "outputs/report.docx"
 
 
 def test_list_sorted_by_mtime_desc(client: TestClient, session_dir: Path) -> None:

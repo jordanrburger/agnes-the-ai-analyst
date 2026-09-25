@@ -2557,7 +2557,7 @@ studio:
 #     # approved its viewer data is held. Off, or with no model configured,
 #     # an admin approves each version by hand. Shared mode is unaffected.
 #     enabled: true                   # env AGNES_ARTIFACTS_CODE_REVIEW_ENABLED
-#     # model: claude-sonnet-4-5      # overrides the `ai:` block's model for this job only
+#     # model: claude-opus-5-5        # overrides the `ai:` block's model for this job only; also editable in /admin/server-config (live)
 #     timeout_seconds: 120            # whole-review budget, all chunks
 #     max_input_chars: 200000         # larger code is not auto-reviewed (held for an admin)
 #     chunk_chars: 60000              # one model call per chunk

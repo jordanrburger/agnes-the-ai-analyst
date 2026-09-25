@@ -197,6 +197,19 @@ _SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "ve
 #: dot-directories for the same reason, so a deliverable under ``.claude/``
 #: was never going to be reachable there either. The workspace prompt now
 #: tells the agent to write deliverables to ``outputs/`` instead.
+#:
+#: ``uploads`` stays in this exclusion — do not special-case it out again
+#: without reading this first. It is symlinked the same way
+#: (``WORKSPACE_LINK_ENTRIES``), but at ONE shared per-user directory that
+#: every one of the user's sessions links to; ``POST /api/chat/uploads``
+#: writes there with no chat id recorded (TEAG-212 is the fix for that).
+#: TEAG-211 tried excluding only the template entries and keeping ``uploads``
+#: listed; a file uploaded in chat A immediately showed up in chat B's Files
+#: drawer too, offering preview and
+#: download of another conversation's — potentially another client's —
+#: document. That is a worse failure than the original "No files here yet"
+#: bug, so ``uploads`` stays excluded from this listing until TEAG-212 scopes
+#: uploads per chat and this directory actually is that session's own.
 _TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 #: Deliverables live here by convention (the workspace prompt says so, and the

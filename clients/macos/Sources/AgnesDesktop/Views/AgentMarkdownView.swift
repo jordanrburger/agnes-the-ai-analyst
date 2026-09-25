@@ -7,6 +7,12 @@ struct AgentMarkdownView: View {
     blocks = AgentMarkdownParser.parse(markdown)
   }
 
+  /// For callers that already hold parsed blocks — the chat transcript parses
+  /// off the main actor and caches per (message id, revision).
+  init(blocks: [AgentMarkdownBlock]) {
+    self.blocks = blocks
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
