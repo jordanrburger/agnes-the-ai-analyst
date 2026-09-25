@@ -325,7 +325,7 @@ def template_workspace_entries(template_root: Path) -> frozenset[str]:
     (``needs_reinit`` keys on the Agnes version, not the template SHA), and it
     carries per-user files, so reading it would hide a ``docs/answer.md``
     after an operator drops ``docs/`` from the template, and could mistake a
-    reserved directory for a filled one. Found by Devin Review.
+    reserved directory for a filled one.
 
     So the shipped inventory is the floor and the template on disk supplies
     the rest — minus the directories it only RESERVED (see
