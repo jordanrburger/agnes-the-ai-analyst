@@ -811,7 +811,7 @@ final class ChatModelTests: XCTestCase {
       "the previous conversation is disconnected gracefully, exactly like detach() elsewhere")
   }
 
-  /// Devin review on #2488: a send still suspended in the OLD conversation's
+  /// A send still suspended in the OLD conversation's
   /// writer when the user switches away must not, on failing later, reset
   /// the turn the NEW conversation has since started — that reopened the
   /// gate for a second concurrent send.
@@ -846,7 +846,7 @@ final class ChatModelTests: XCTestCase {
     XCTAssertEqual(model.state(for: "s1").draft, "from s1", "the unsent text returns to its own composer")
   }
 
-  /// Devin review on #2488 (round 2): a fatal is a property of the
+  /// A fatal is a property of the
   /// connection that raised it; a fresh child that reaches SESSION on the
   /// same conversation must not inherit it and keep Send refused forever.
   func testAConversationRecoveredOnAFreshChildAfterAFatalCanSendAgain() async {
@@ -948,7 +948,7 @@ final class ChatModelTests: XCTestCase {
     _ = turnOpID
   }
 
-  /// Devin review on #2488 (round 2): a path change while a launch is
+  /// A path change while a launch is
   /// still waiting for SESSION must not let that child, started from the
   /// old executable, come up connected afterwards.
   func testHandleExecutablePathChangedDuringAStartingLaunchTearsThatChildDown() async throws {

@@ -170,7 +170,7 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertEqual(model.conversations.first?.id, "other", "server rows keep the server's order")
   }
 
-  /// Devin review on #2488: a row an earlier listing returned is server
+  /// A row an earlier listing returned is server
   /// state, so a later listing that omits it (archived, deleted) removes it.
   func testAConversationTheServerNoLongerListsIsDropped() async {
     cli.sessions = [ConversationRow(id: "s1", agentID: "a1"), ConversationRow(id: "s2", agentID: "a1")]
