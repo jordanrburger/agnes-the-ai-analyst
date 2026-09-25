@@ -218,3 +218,19 @@ class TestSameOrigin:
         # safe_next_path never .strip()s — a leading-space candidate must
         # NOT be treated as if it started with "/".
         assert classify(" /dashboard", SAME_ORIGIN).reason is UrlReason.NOT_RELATIVE
+
+    @pytest.mark.parametrize(
+        "value", ["/\t/evil.example", "/\t\t/evil.example", "/\r/evil.example", "/\n/evil.example"]
+    )
+    def test_refuses_a_tab_disguised_double_slash(self, value):
+        """#2775 review (Devin): a browser discards TAB/CR/LF ANYWHERE in a
+        URL before further parsing (WHATWG), so "/\\t/evil.example" resolves
+        to "//evil.example" -- leaving the origin -- even though it does not
+        literally start with "//". The literal-only check let this through;
+        judging on the browser's view (not the raw candidate) closes it."""
+        assert classify(value, SAME_ORIGIN).reason is UrlReason.PROTOCOL_RELATIVE
+
+    def test_does_not_falsely_flag_a_tab_that_leaves_a_single_slash(self):
+        # A tab that does NOT create a second slash is still a same-origin
+        # path once the browser drops it -- must not become a false refusal.
+        assert classify("/foo\tbar", SAME_ORIGIN).ok

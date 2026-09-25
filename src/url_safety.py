@@ -192,9 +192,17 @@ def classify(value: str | None, policy: UrlPolicy, *, max_length: int | None = N
         return UrlCheck(UrlReason.TOO_LONG, v)
 
     if policy.relative is RelativeMode.ABSOLUTE_PATH:
-        if not v.startswith("/"):
+        # Judged on the browser's view of *v* (TAB/CR/LF removed wherever
+        # they sit — a browser discards these before anything else), never
+        # on the raw candidate: "/\t/evil.example" does not literally start
+        # with "//", but a browser resolves it to "//evil.example" (leaves
+        # the origin) once it drops the tab (#2775 review). The returned
+        # value is still the untouched original -- only the verdict uses
+        # the browser's view.
+        browser_view = _INTERNAL_NOISE.sub("", v)
+        if not browser_view.startswith("/"):
             return UrlCheck(UrlReason.NOT_RELATIVE, v)
-        if _PROTOCOL_RELATIVE.match(v):
+        if _PROTOCOL_RELATIVE.match(browser_view):
             return UrlCheck(UrlReason.PROTOCOL_RELATIVE, v)
         return UrlCheck(UrlReason.OK, v)
 
