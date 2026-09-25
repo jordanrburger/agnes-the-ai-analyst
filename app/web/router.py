@@ -295,7 +295,9 @@ def _svg_scope(svg: str | None, scope: str) -> Markup:
         lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}",
         svg,
     )
-    out = re.sub(rf"""(url\(\s*["']?#)({alt})(["']?\s*\))""", lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}", out)
+    out = re.sub(
+        rf"""(url\(\s*["']?#)({alt})(["']?\s*\))""", lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}", out
+    )
     out = re.sub(
         rf"""(\bhref\s*=\s*["']#)({alt})(["'])""",
         lambda m: f"{m.group(1)}{m.group(2)}{suffix}{m.group(3)}",
@@ -2971,6 +2973,14 @@ async def _render_library(
     library_origins = _present("origin", "origin_label")
     library_requirements = _present("requirement", "requirement_label")
     library_owners = _present("owner_key", "owner_label")
+    #: Which registered marketplace a curated plugin came from — the filter an
+    #: organization with one marketplace per business domain browses by. Rows
+    #: built inside Agnes come from no marketplace and carry no value.
+    library_marketplaces = _present("marketplace_key", "marketplace_label")
+    # The marketplace Agnes bundles is not a domain; it trails the ones an
+    # admin registered rather than sorting among them by name.
+    _builtin_keys = {c.get("marketplace_key") for c in items if c.get("marketplace_builtin")}
+    library_marketplaces.sort(key=lambda o: o[0] in _builtin_keys)
 
     # Stack is a single "In stack only" TOGGLE, not a category: its two states
     # are complementary, so an Available/In-Stack submenu was a longer way to
@@ -3073,6 +3083,11 @@ async def _render_library(
         library_requirements = []
     if len(library_owners) < 2:
         library_owners = []
+    # One marketplace cannot be filtered BY: it would read as a choice with a
+    # single answer, and "everything not from a marketplace" is the Community
+    # tab's job, not this facet's.
+    if len(library_marketplaces) < 2:
+        library_marketplaces = []
     # Same rule for the Stack toggle: it renders only when flipping it would
     # actually change the page — something is in the Stack, and something isn't.
     # Unnarrowed Library: offer the toggle only when it would change the list.
@@ -3248,6 +3263,7 @@ async def _render_library(
         library_available_count=library_available_count,
         library_stack_toggle=library_stack_toggle,
         library_owners=library_owners,
+        library_marketplaces=library_marketplaces,
         library_tags=library_tags,
         library_entity_cats=library_entity_cats,
         #: The kind. Left out for a long time because "the list is already
