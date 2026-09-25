@@ -15279,6 +15279,19 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         backing_accounts = _artifact_backing_accounts()
         remote_tables_available = _any_remote_table_registered()
     page_admin = is_user_admin(human_id(user))
+    # "Each reader sees their own" is limited to approved authors (the
+    # service refuses the switch with 403 otherwise); the card says up front
+    # whether THIS manager qualifies and which group grants it, instead of
+    # letting them find out from the error. Manage-only, like the panel.
+    viewer_authors: dict | None = None
+    if at_least(level, "manage"):
+        from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
+
+        viewer_authors = {
+            "approved": is_approved_author(human_id(user)),
+            "group": AUTHORS_GROUP,
+            "group_id": authors_group_id() if page_admin else None,
+        }
     other_service_accounts = (
         _artifact_unoffered_service_accounts(len(backing_accounts)) if page_admin and at_least(level, "manage") else 0
     )
@@ -15357,6 +15370,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "shared_with": shared_with,
             "reach": reach,
             "data_settings": data_settings,
+            "viewer_authors": viewer_authors,
             "backing_accounts": backing_accounts,
             # The warehouse-tables switch only means something when the
             # instance HAS a live-queried (`query_mode='remote'`) table;

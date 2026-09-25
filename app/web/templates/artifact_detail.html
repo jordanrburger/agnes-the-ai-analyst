@@ -184,6 +184,7 @@
   .pd-account-pick > .fbar-select { flex: 1 1 auto; min-width: 0; }
   .pd-account-pick > .btn { flex: 0 0 auto; }
   .pd-account-pick > .btn[hidden] { display: none; }
+  .pd-mode.is-locked .pd-mode__choice { cursor: not-allowed; opacity: .6; }
   .pd-mode__empty { margin: 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary); background: var(--ds-surface-dim); border: 1px dashed var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-advanced { margin: 12px 0 0; }
   .pd-advanced > summary { cursor: pointer; font-size: 13px; color: var(--ds-text-secondary); }
@@ -835,14 +836,35 @@
         {% endif %}
       </div>
     </div>
-    <div class="pd-mode{% if _mode == 'viewer' %} is-selected{% endif %}" data-mode-card="viewer">
+    {#- Who may switch this on (the service's `require_approved_author`):
+        the manager is told whether THEY qualify and which group grants it,
+        the same way the card above names what its technical account needs.
+        Not approved and not already on: the choice is disabled rather than
+        failing on save. Already on stays selectable, since keeping it needs
+        no approval. -#}
+    {% set _va = viewer_authors or {} %}
+    {% set _viewer_locked = viewer_authors and not _va.approved and _mode != 'viewer' %}
+    <div class="pd-mode{% if _mode == 'viewer' %} is-selected{% endif %}{% if _viewer_locked %} is-locked{% endif %}" data-mode-card="viewer">
       <label class="pd-mode__choice">
-        <input type="radio" name="pd-data-mode" value="viewer"{% if _mode == 'viewer' %} checked{% endif %}>
+        <input type="radio" name="pd-data-mode" value="viewer"{% if _mode == 'viewer' %} checked{% endif %}{% if _viewer_locked %} disabled{% endif %} aria-describedby="pd-data-viewer-authors">
         <span class="pd-mode__title">Each reader sees their own</span>
         <span class="pd-mode__desc">Runs as the person reading, with their own access. Two readers
           may see different numbers. Only authors an Admin approved may choose this, and each
           version's code is security-checked before readers' data appears.</span>
       </label>
+      {% if viewer_authors %}
+      <div class="pd-mode__extra">
+        <p class="pd-mode__empty" id="pd-data-viewer-authors">
+        {%- if is_page_admin %}
+          You're an Admin, so you can always choose this. Other authors need to be in the
+          “{{ _va.group }}” group.{% if _va.group_id %} <a href="/admin/access?group={{ _va.group_id | urlencode }}" target="_blank" rel="noopener">Manage group</a>{% endif %}
+        {%- elif _va.approved %}
+          You can choose this — you're in the “{{ _va.group }}” group.
+        {%- else %}
+          Only members of the “{{ _va.group }}” group and Admins can choose this. Ask an admin to add you.
+        {%- endif %}</p>
+      </div>
+      {% endif %}
     </div>
   </fieldset>
 
