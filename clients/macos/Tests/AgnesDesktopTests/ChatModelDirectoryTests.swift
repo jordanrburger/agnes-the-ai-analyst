@@ -808,4 +808,46 @@ final class ChatModelDirectoryTests: XCTestCase {
       executable: URL(fileURLWithPath: "/tmp/agnes"))
     XCTAssertNil(rows)
   }
+
+  // MARK: - A listing overtaken twice publishes nothing
+
+  /// A listing is retried when the directory moved while it ran; if it moved
+  /// again during the retry, that answer is stale too and must be dropped,
+  /// never published into the directory.
+  func testAConversationListingOvertakenOnItsRetryPublishesNothing() async {
+    let cli = ChatTestCLI()
+    cli.sessions = [ConversationRow(id: "stale")]
+    let chat = ChatModel(cli: cli, executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+    cli.blockNext("listChatSessions", count: 2)
+    async let listed: Void = chat.refreshConversations()
+    await cli.waitUntilBlocked("listChatSessions")
+    chat.bumpDirectoryEpochForTesting()
+    cli.resume("listChatSessions")
+    await cli.waitUntilBlocked("listChatSessions")
+    chat.bumpDirectoryEpochForTesting()
+    cli.resume("listChatSessions")
+    await listed
+
+    XCTAssertTrue(chat.conversations.isEmpty, "\(chat.conversations.map(\.id))")
+    XCTAssertFalse(chat.lastRefreshSucceeded)
+    XCTAssertNil(chat.conversationsError)
+  }
+
+  func testAnAgentListingOvertakenOnItsRetryPublishesNothing() async {
+    let cli = ChatTestCLI()
+    cli.agents = [AgentRow(id: "a1", slug: "stale", name: "Stale")]
+    let chat = ChatModel(cli: cli, executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+    cli.blockNext("listAgents", count: 2)
+    async let listed: Void = chat.refreshAgents()
+    await cli.waitUntilBlocked("listAgents")
+    chat.bumpDirectoryEpochForTesting()
+    cli.resume("listAgents")
+    await cli.waitUntilBlocked("listAgents")
+    chat.bumpDirectoryEpochForTesting()
+    cli.resume("listAgents")
+    await listed
+
+    XCTAssertTrue(chat.agents.isEmpty)
+    XCTAssertNil(chat.agentsError)
+  }
 }

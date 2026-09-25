@@ -594,6 +594,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
         lock.withLock { _sessionsContinuation = continuation }
       }
     }
+    await gate("listChatSessions")
     try await hangIfArmed()
     if let error { throw error }
     return snapshot
@@ -676,6 +677,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
 
   func listAgents(executable: URL) async throws -> [AgentRow] {
     lock.withLock { _listAgentsCallCount += 1 }
+    await gate("listAgents")
     try await hangIfArmed()
     if let agentsError { throw agentsError }
     return agents

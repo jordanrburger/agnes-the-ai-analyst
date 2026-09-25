@@ -59,19 +59,21 @@ extension ChatModel {
     isTerminating || Task.isCancelled
   }
 
+  /// A listing whose directory epoch moved while it ran is retried against
+  /// the new world; every attempt — the retry included — is checked before
+  /// it publishes, and one that is overtaken on its last attempt publishes
+  /// nothing (no rows, no error), leaving the directory to its own refresh.
+  static let directoryListingAttempts = 2
+
   private func listConversations() async {
     guard case .success(let executable) = executableLocator() else { return }
-    var attempt = 0
-    while attempt < 2 {
+    for _ in 0..<Self.directoryListingAttempts {
       guard !directoryListingMustStop else { return }
       let epoch = directoryEpoch
       do {
         let rows = try await cli.listChatSessions(
           executable: executable, scope: .active, limit: nil, cursor: nil)
-        if epoch != directoryEpoch, attempt == 0 {
-          attempt += 1
-          continue
-        }
+        guard epoch == directoryEpoch else { continue }
         conversations = Self.mergedByID(
           existing: conversations, fresh: rows, keeping: pendingConversationIDs)
         pendingConversationIDs.subtract(rows.map(\.id))
@@ -81,10 +83,7 @@ extension ChatModel {
       } catch {
         // A listing cancelled on the way out is not an error to show.
         guard !directoryListingMustStop else { return }
-        if epoch != directoryEpoch, attempt == 0 {
-          attempt += 1
-          continue
-        }
+        guard epoch == directoryEpoch else { continue }
         // Keep the last good rows; the list is a convenience, not the session.
         conversationsError = error.localizedDescription
         lastRefreshSucceeded = false
@@ -132,28 +131,22 @@ extension ChatModel {
   /// Pages followed before giving up without reconciling (40 000 sessions).
   static let reconciliationPageCeiling = 200
 
+  /// Same attempt and publish rule as `listConversations()`.
   private func listAgentRows() async {
     guard case .success(let executable) = executableLocator() else { return }
-    var attempt = 0
-    while attempt < 2 {
+    for _ in 0..<Self.directoryListingAttempts {
       guard !directoryListingMustStop else { return }
       let epoch = directoryEpoch
       do {
         let rows = try await cli.listAgents(executable: executable)
-        if epoch != directoryEpoch, attempt == 0 {
-          attempt += 1
-          continue
-        }
+        guard epoch == directoryEpoch else { continue }
         // No agent row is ever created locally, so the listing is the list.
         agents = rows
         agentsError = nil
         return
       } catch {
         guard !directoryListingMustStop else { return }
-        if epoch != directoryEpoch, attempt == 0 {
-          attempt += 1
-          continue
-        }
+        guard epoch == directoryEpoch else { continue }
         agentsError = error.localizedDescription
         return
       }
