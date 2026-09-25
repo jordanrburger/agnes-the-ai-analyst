@@ -224,7 +224,9 @@ def test_upstream_error_is_an_error_row(otel_broker, otel_exporter, ledger):  # 
 
 
 def test_upstream_error_without_a_readable_type_falls_back_to_the_status(
-    otel_broker, otel_exporter, ledger  # noqa: F811
+    otel_broker,  # noqa: F811
+    otel_exporter,  # noqa: F811
+    ledger,  # noqa: F811
 ):
     """Not every refusal arrives as a Messages-API error envelope — a gateway
     or a proxy in front of the provider can answer with HTML or nothing at
@@ -674,3 +676,31 @@ def test_span_and_ledger_label_a_refusal_the_same_way(otel_broker, otel_exporter
     assert attrs["error.type"] == "overloaded_error"
     assert attrs["http.response.status_code"] == 529
     assert row["trace_id"] == format(span.context.trace_id, "032x")
+
+
+def test_a_deeply_nested_refusal_body_still_forwards_and_records(otel_broker, otel_exporter, ledger):  # noqa: F811
+    """`json.loads` recurses per nesting level and raises `RecursionError`
+    on a few thousand nested arrays. That body is as unreadable as HTML:
+    the provider's own status must still reach the client and the ledger,
+    never a broker 500 with no row."""
+    from app.api.broker import _upstream_error_type
+    from app.api.broker_agent_policy import usage_accumulator
+
+    nested = b"[" * 5000 + b"]" * 5000
+    assert _upstream_error_type(nested) is None
+    assert _upstream_error_type(b'{"error": ' + nested + b"}") is None
+
+    _FakeUpstream.status_code = 400
+    _FakeUpstream.body = nested
+    tok = ticket_repo().mint("chat_ledger_err_nested", "main", ttl_seconds=60)
+    r = _post(
+        otel_broker,
+        tok,
+        "/api/broker/anthropic/v1/messages",
+        {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert r.status_code == 400
+    usage_accumulator.flush()
+    (row,) = ledger
+    assert row["status"] == "error" and row["http_status"] == 400
+    assert row["error_type"] == "400"

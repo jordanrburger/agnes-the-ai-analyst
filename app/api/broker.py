@@ -1019,7 +1019,11 @@ def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
         return None
     try:
         parsed = json.loads(body)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
+        # RecursionError: the decoder recurses per nesting level, and a body
+        # of thousands of nested arrays is as unreadable as HTML — the
+        # provider's status must still be forwarded and recorded, not turned
+        # into a broker 500 with no row.
         return None
     if not isinstance(parsed, dict):
         return None
@@ -1956,14 +1960,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         )
                 summary = None
                 record = None
-                # One classification for the ledger row AND the span, so a
-                # joined observability view never sees `overloaded_error`
-                # on one side and `529` on the other.
-                refusal = (
-                    _upstream_error_type(bytes(head) if state["overflow"] else body)
-                    if resp.status_code >= 400
-                    else None
-                )
+                # No refusal to classify here: this branch is entered only
+                # for a 2xx `text/event-stream` (see the guard above), so a
+                # failing status always takes the buffered path below, and
+                # that is where the provider's `error.type` is read.
                 if completion_context is not None:
                     summary = _otel.describe_completion(
                         request_body=raw_body,
@@ -1987,7 +1987,6 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         latency_ms=int((time.monotonic() - forward_started) * 1000),
                         summary=summary,
                         response_truncated=state["overflow"],
-                        upstream_error_type=refusal,
                     )
                 if turn_session_id and resp.status_code == 200 and state["exhausted"]:
                     # Independent of the usage parse above (an over-long
@@ -2013,7 +2012,6 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         summary=summary,
                         cost_usd=record.cost_usd if record is not None else None,
                         workload=completion_context.workload if completion_context is not None else None,
-                        upstream_error_type=refusal,
                     )
 
         return StreamingResponse(
@@ -2073,7 +2071,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             )
     summary = None
     record = None
-    # See the streaming path: one classification for the row and the span.
+    # One classification for the ledger row AND the span, so a joined
+    # observability view never sees `overloaded_error` on one side and `529`
+    # on the other. Every failing status lands here (the streaming branch
+    # above is 2xx-only), so this is the one place a refusal is read.
     refusal = _upstream_error_type(resp.content) if resp.status_code >= 400 else None
     if completion_context is not None:
         summary = _otel.describe_completion(
