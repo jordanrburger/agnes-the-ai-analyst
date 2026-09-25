@@ -21,7 +21,8 @@ test.describe('parity: compare pipeline', () => {
   test('a deliberately altered render is reported as different', async ({ page }) => {
     const entry = manifest.pages.find((p) => !p.skip)
     test.skip(!entry, 'no un-skipped page in pages.json')
-    const a = await renderOnce(page, entry!.path, entry!, manifest)
+    const path = await runSeed(page, entry!, manifest)
+    const a = await renderOnce(page, path, entry!, manifest)
     // z-index is load-bearing, not decoration: the marker sits at the viewport's
     // top-left corner, which on every page of the rail chrome is already covered
     // by the fixed nav rail. Without it the box paints UNDER the rail, the two
@@ -77,9 +78,9 @@ test.describe('parity: selftest (each page against itself)', () => {
       // timeout rather than a diff. `test.slow()` triples the budget for the
       // tests that render twice; nothing about the comparison gets more tolerant.
       test.slow()
-      await runSeed(page, entry, manifest)
-      const first = await renderOnce(page, entry.path, entry, manifest)
-      const second = await renderOnce(page, entry.path, entry, manifest)
+      const path = await runSeed(page, entry, manifest)
+      const first = await renderOnce(page, path, entry, manifest)
+      const second = await renderOnce(page, path, entry, manifest)
       const result = comparePng(first, second, 'exact')
       const slug = `selftest-${slugForPath(entry.path)}`
       if (result.diffRatio > SELFTEST_MAX_DIFF_RATIO || result.sizeMismatch) {
@@ -112,9 +113,9 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
       ).toBeDefined()
       test.skip(Boolean(entry!.skip ?? entry!.skipParity), entry!.skip ?? entry!.skipParity)
       test.slow() // renders twice, same budget as the selftest above
-      await runSeed(page, entry!, manifest)
-      const react = await renderOnce(page, route.path, entry!, manifest)
-      const legacy = await renderOnce(page, `/_legacy${route.path}`, entry!, manifest)
+      const path = await runSeed(page, entry!, manifest)
+      const react = await renderOnce(page, path, entry!, manifest)
+      const legacy = await renderOnce(page, `/_legacy${path}`, entry!, manifest)
       const result = comparePng(react, legacy)
       const slug = `legacy-${slugForPath(route.path)}`
       const where = saveTriplet(slug, react, legacy, result.diff)

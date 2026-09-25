@@ -237,18 +237,42 @@ the manifest it can and still exits non-zero naming the route. A handler that on
 `RedirectResponse` is an alias, not a page, and is correctly in neither
 list.
 
-**Parameter-free routes only.** A path with a `{...}` segment in it never
-enters the manifest, so the detail pages — a library item, a semantic-layer
-model — are outside both gates entirely, and nothing reports that they are.
-This is a real hole rather than a subtlety of the generator: what a gate
-needs is one concrete URL that renders the same page twice, and a detail
-route has no such URL until something has been seeded behind it. The shape
-that would close it is per-route, not global — an entry naming the route
-template, a `seed` module that creates the entity, and the concrete path
-that seed makes reachable — which is why it is worth adding when the first
-detail page is rewritten and not before. Until then, treat a rewrite of a
-parameterized page as ungated work: the parity and a11y promises this
-document makes are about the pages in `pages.json`.
+**Parameterized routes.** A path with a `{...}` segment (a detail page — a
+data package, a semantic-layer model) is never added to the manifest
+automatically: nothing in `app/web` names the concrete entity a template's
+page needs to render, only a human writing a `seed` module can. The template
+stays the manifest's own lookup key (`/admin/data-packages/{package_id}`,
+the same spelling FastAPI's route and `web/spa-routes.json` use), and a
+templated entry survives regeneration only when it already carries BOTH a
+live route AND a `seed` — an unseeded or dead templated entry is dropped
+exactly like a stale literal page (`merged_manifest`/`drift` in
+`scripts/list_web_routes.py`; see `html_param_page_paths` for how a live
+route is found).
+
+A `seed` module's `seed(page)` returns the concrete path it made reachable
+(`{ path: '/admin/data-packages/pkg_123' }`) for a templated entry — a
+parameter-free page's seed returns nothing, since its own `path` is already
+concrete. `runSeed` (`web/gates/lib/render.ts`) is the one place either spec
+asks for that path: it caches the answer per `Page` (a legacy comparison
+renders both twins on one page, so the seed itself still runs once), and
+throws when a seed's returned path does not match the entry's own
+template — the guard against a gate silently auditing some OTHER route
+under this one's name. A templated entry with no `seed` at all throws the
+first time a spec asks for it: a template is not a URL, so with nothing to
+seed there is nothing to render.
+
+Add one by writing `web/gates/seed/<name>.ts`, adding the entry to
+`pages.json` by hand (`{ "path": "/x/{id}", "maxDiffRatio": ..., "masks":
+[], "seed": "<name>" }`), then running `scripts/list_web_routes.py --write`
+to fold in whatever else changed elsewhere — it preserves a seeded
+templated entry but never invents one. Mind instance-wide state doing it:
+`serve.sh` keeps one `DATA_DIR` across runs, so whatever an entity a seed
+creates lasts, and a page that lists everything the instance holds (the
+Library's `/data-packages`, `/library`, `/memory`) can pick up a row a
+DIFFERENT seed created — see `library-connected.ts`'s own docstring for the
+same problem from the other seed's side, and the a11y allowlist entries a
+new templated seed can add to an unrelated, already-gated literal page for
+exactly that reason.
 
 | Field | Meaning |
 |---|---|
@@ -256,7 +280,7 @@ document makes are about the pages in `pages.json`.
 | `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. Parity only — see the a11y section. |
 | `skip` | The page is not gated; the text says why and what would unblock it. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
-| `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. It runs under the fixed clock in the dev-mode session, so it can use `page.request` (the browser context's cookies come along) or drive the UI with `page.goto`. It runs **once per page**, not once per navigation: a legacy comparison renders both twins on one page, and a seed that inserts a row would otherwise leave them looking at different data. |
+| `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. It runs under the fixed clock in the dev-mode session, so it can use `page.request` (the browser context's cookies come along) or drive the UI with `page.goto`. It runs **once per page**, not once per navigation: a legacy comparison renders both twins on one page, and a seed that inserts a row would otherwise leave them looking at different data. Required on a templated (`{...}`) path — see *Parameterized routes* below — where it returns the concrete path it made reachable; optional and return-nothing on a parameter-free page. |
 | `globalMasks` | Applied to every page: `#toast-stack`, `.site-footer__build` (the footer's "updated Ns ago" is a live relative timestamp on every page) and `.version-badge` (the same build age, in the fixed corner badge the pre-auth chrome still carries). |
 
 A mask hides an element; it does not change layout. When the live thing
@@ -264,7 +288,8 @@ changes the page's **height** — a table that grows while the run is in
 progress, say — no mask can stabilise it, and the honest answer is `skip`
 with the reason written out.
 
-66 of the 97 manifest entries carry the full gate today; `/documentation/api`
+67 of the 98 manifest entries carry the full gate today (one of them
+templated: `/admin/data-packages/{package_id}`); `/documentation/api`
 carries the axe audit alone (`skipParity`), and the remaining 30 render
 nothing to compare. Those 31 fall into seven kinds, and each entry says which
 it is. The counts drift as pages are added and skips are repaired, so recount
@@ -307,8 +332,8 @@ python3 -c "import json;p=json.load(open('web/gates/pages.json'))['pages'];print
 
 ## The accessibility allowlist only shrinks
 
-`web/gates/a11y-allowlist.json` is the recorded baseline — 601 findings
-across 67 pages, as of the last re-record. Those two numbers move with every
+`web/gates/a11y-allowlist.json` is the recorded baseline — 607 findings
+across 68 pages, as of the last re-record. Those two numbers move with every
 recording pass, so read them from the file rather than from here when it
 matters:
 
