@@ -688,7 +688,8 @@
 {% else %}
   {% set _b = detail_back('plugin',
                           '/marketplace?tab=' ~ ('curated' if source == 'curated' else 'flea'),
-                          'Curated Marketplace' if source == 'curated' else 'Flea Market') %}
+                          'Curated Marketplace' if source == 'curated' else 'Flea Market',
+                          marketplace_tab=marketplace_tab | default(none)) %}
   {% set _back = _b.href %}
   {% set _back_label = _b.label %}
 {% endif %}

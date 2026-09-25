@@ -1,4 +1,4 @@
-"""CLI: `agnes admin usage next-actions` — request shape and rendering, mocked client."""
+"""CLI: `agnes admin telemetry next-actions` — request shape and rendering, mocked client."""
 
 from __future__ import annotations
 

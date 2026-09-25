@@ -99,7 +99,6 @@ usage_*, etc.). "Analytics" = parquet views and the connector
 | `cli/commands/sample.py` | shorthand for `agnes describe -n 5` | cli-glue | none | — | keep-as-is |
 | `cli/commands/schema.py` | `agnes schema <table>` — columns + BQ hints | cli-glue | none (HTTP) | — | keep-as-is |
 | `cli/commands/self_upgrade.py` | self-upgrade flow | cli-glue | none | — | keep-as-is |
-| `cli/commands/server.py` | server deploy/rollback/logs/status/backup | cli-glue | none | — | keep-as-is |
 | `cli/commands/setup.py` | setup init/bootstrap/test-connection/first-sync | cli-glue | none (HTTP) | — | keep-as-is |
 | `cli/commands/skills.py` | knowledge base for AI agents | cli-glue | none | — | keep-as-is |
 | `cli/commands/snapshot.py` | snapshot list/create/refresh/drop/prune | cli-glue | **L85**: `conn.execute(f'DROP VIEW IF EXISTS "{name}"')`; **L337-338**: `CREATE OR REPLACE VIEW "{name}" AS SELECT * FROM read_parquet(…)` over local analytics DuckDB | — (analytics views only) | keep-as-is |

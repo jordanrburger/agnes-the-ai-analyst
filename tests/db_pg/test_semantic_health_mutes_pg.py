@@ -383,7 +383,7 @@ class TestTheCli:
 
     Under `admin` since #1707 Block 6: every mute endpoint is `require_admin`,
     which the old `agnes semantic-model …` home did not say. The old spelling
-    still runs as a hidden deprecated alias (covered in
+    was a hidden deprecated alias for one release and is gone (pinned in
     `tests/test_cli_semantic_consolidation.py`)."""
 
     def test_mute_then_list_shows_who_and_why(self, state_backend, cli_client_both):

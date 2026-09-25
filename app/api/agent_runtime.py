@@ -51,17 +51,17 @@ import re
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import can_access, is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.agent_run_close import measured_cost_usd, reconcile_run_with_job
+from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
@@ -69,11 +69,13 @@ from app.chat.structured_output import schema_directive, validate
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
-from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer
+from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer, unattended_denial_outcome
 from src.audit_helpers import log_safe
 from src.repositories import (
     agent_runs_repo,
     agents_repo,
+    chat_message_feedback_repo,
+    chat_message_repo,
     idempotency_repo,
     jobs_repo,
     llm_usage_repo,
@@ -106,6 +108,9 @@ _CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
 #: `_CONCURRENCY_CAP_ERROR_PREFIX` above. The remainder of the string (after
 #: this prefix) is a JSON object — see `_serialize_error` below.
 _SCHEMA_VALIDATION_ERROR_PREFIX = "schema_validation_failed: "
+#: Duplicated from `app/worker/kinds.py::TURN_FAILED_ERROR_PREFIX`, same JSON
+#: body contract as the schema-validation prefix above.
+_TURN_FAILED_ERROR_PREFIX = "turn_failed: "
 
 _DEFAULT_TIMEOUT_S = 120
 _MIN_TIMEOUT_S = 1
@@ -283,11 +288,12 @@ def _serialize_error(raw_error: str | None) -> Any:
     falls back to the raw string rather than raising."""
     if raw_error is not None and raw_error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         return {"code": "concurrency_cap", "message": raw_error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]}
-    if raw_error is not None and raw_error.startswith(_SCHEMA_VALIDATION_ERROR_PREFIX):
-        try:
-            return json.loads(raw_error[len(_SCHEMA_VALIDATION_ERROR_PREFIX) :])
-        except (ValueError, TypeError):
-            return raw_error
+    for prefix in (_SCHEMA_VALIDATION_ERROR_PREFIX, _TURN_FAILED_ERROR_PREFIX):
+        if raw_error is not None and raw_error.startswith(prefix):
+            try:
+                return json.loads(raw_error[len(prefix) :])
+            except (ValueError, TypeError):
+                return raw_error
     return raw_error
 
 
@@ -485,22 +491,40 @@ def _close_sync_run(
     usage: dict[str, int],
     status_code: int,
     result_body: dict[str, Any],
+    outcome: Any = None,
 ) -> None:
     """Close the run for a synchronous turn that completed in-request.
 
     Cost comes from ``src.llm_pricing.cost_usd`` — the one model- and
     cache-aware price table in the codebase — never a second multiplication
     here.
+
+    ``outcome`` is the schema-validated ``parsed`` object from
+    ``response_format`` handling (never the raw/invalid shape — the caller
+    only passes it when validation actually succeeded) and lands in
+    ``agent_runs.outcome_json``, the durable state a LATER scheduled run of
+    the same agent can read back. A validated JSON ``null`` answer records
+    no outcome (``close_run`` treats ``None`` as absent) — documented in
+    ``docs/api-reference.md``.
     """
     ok = status_code == 200
     cost = measured_cost_usd(agent["id"], run_result.get("chat_id"))
+    # A still-successful sync turn that auto-denied a tool call nobody was
+    # there to approve is flagged rather than closed clean — see
+    # `src.agent_runs.unattended_denial_outcome`. Only ever demotes
+    # `succeeded`: a request that failed (`ok is False`) already has the
+    # owner's attention through that status.
+    status, attention_reason = unattended_denial_outcome(run_result, "succeeded" if ok else "failed")
     _run_repo_best_effort(
         "close_run",
+        close_run_with_outcome_fallback,
         agent_runs_repo().close_run,
         run_id,
-        "succeeded" if ok else "failed",
+        status,
         summary=summarize_answer(run_result.get("answer")) if ok else None,
         session_id=run_result.get("chat_id"),
+        outcome=outcome,
+        attention_reason=attention_reason,
         error_code=None if ok else str(result_body.get("code") or "response_not_returned"),
         error_message=None if ok else (str(result_body.get("message") or "")[:2000] or None),
         tokens_input=usage.get("input"),
@@ -708,7 +732,21 @@ async def _create_agent_response_impl(
                 # same Idempotency-Key replays this 422 verbatim instead of
                 # re-running `run_one_shot`.
                 ok, parsed, validation_error = validate(run_result["answer"], response_format)
-                if response_format is not None and not ok:
+                turn_error = run_result.get("error")
+                if isinstance(turn_error, dict) and not run_result["answer"]:
+                    # The turn ended on an `error` frame with nothing answered
+                    # (the engine refused it, the runner crashed, a budget cap):
+                    # a failure, exactly as the background path records it
+                    # (app/chat/agent_run_close.py) — never a 200 with an
+                    # empty answer. 502: the upstream turn failed, not the call.
+                    status_code = 502
+                    result_body = {
+                        "code": str(turn_error.get("kind") or "turn_failed"),
+                        "message": str(turn_error.get("message") or turn_error.get("kind") or "turn_failed"),
+                        "session_id": run_result["chat_id"],
+                        "usage": usage,
+                    }
+                elif response_format is not None and not ok:
                     status_code = 422
                     result_body = {
                         "code": "schema_validation_failed",
@@ -736,7 +774,30 @@ async def _create_agent_response_impl(
                 # session id (the C13 note above), and leaving it `queued`
                 # forever would show a phantom in-flight run on every surface.
                 if run_id:
-                    _close_sync_run(run_id, agent, run_result, usage, status_code, result_body)
+                    # `ok` alone is not enough here: `validate()` returns
+                    # `(True, None, None)` as a no-op pass-through when no
+                    # `response_format` was requested at all, so `parsed` is
+                    # always `None` in that case anyway — the explicit
+                    # `response_format is not None` guard documents that
+                    # this is never persisted as a *coincidentally* empty
+                    # outcome. A validation FAILURE (`ok` is False) must
+                    # never persist the raw/invalid shape either.
+                    #
+                    # A wait that timed out with a partial answer in hand is
+                    # served above, but it is not the turn's FINAL answer — the
+                    # turn is still generating server-side — so it is never
+                    # recorded as the run's outcome (the worker skips validation
+                    # on timed-out legs for the same reason).
+                    persist_outcome = response_format is not None and ok and not run_result.get("timed_out")
+                    _close_sync_run(
+                        run_id,
+                        agent,
+                        run_result,
+                        usage,
+                        status_code,
+                        result_body,
+                        outcome=parsed if persist_outcome else None,
+                    )
 
     response.status_code = status_code
 
@@ -1156,12 +1217,218 @@ async def list_owner_schedules(
     }
 
 
+#: What an external outcome can say happened to a run's work. Closed on
+#: purpose: the reconcile ladder reads only `result`, but `kind` is part of the
+#: feedback row's identity (`user_id="external:<run_id>:<kind>"`), so an open string
+#: would let one outcome be filed under unboundedly many keys.
+RUN_OUTCOME_KINDS = ("pr_merged", "pr_closed", "reverted", "reopened", "custom")
+
+#: Bound on the free-text note (and the reference URL). A note lands in
+#: `chat_message_feedback.comment`, which the admin queue and the conversation
+#: export both carry.
+_RUN_OUTCOME_TEXT_MAX = 2000
+
+
+class RunOutcomeRequest(BaseModel):
+    """Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`."""
+
+    result: Literal["success", "failure"]
+    kind: Literal["pr_merged", "pr_closed", "reverted", "reopened", "custom"]
+    url: str | None = Field(default=None, max_length=_RUN_OUTCOME_TEXT_MAX)
+    note: str | None = Field(default=None, max_length=_RUN_OUTCOME_TEXT_MAX)
+
+    @field_validator("url")
+    @classmethod
+    def _http_url_only(cls, value: str | None) -> str | None:
+        # The reference is rendered as a link wherever runs are shown; only an
+        # http(s) URL may become one (no `javascript:` / `data:` scheme).
+        if value is None or value == "":
+            return None
+        lowered = value.strip().lower()
+        if not lowered.startswith(("https://", "http://")):
+            raise ValueError("url must be an http(s) URL")
+        return value.strip()
+
+
+class RunUsageOut(BaseModel):
+    input: int | None = None
+    output: int | None = None
+    cache_read: int | None = None
+    cache_creation: int | None = None
+
+
+class AgentRunOut(BaseModel):
+    """Public shape of one run — mirrors :func:`_serialize_run`."""
+
+    id: str
+    agent_id: str
+    trigger_kind: str
+    trigger_ref: str | None = None
+    triggered_by_user_id: str | None = None
+    status: str
+    needs_attention: bool
+    attention_reason: str | None = None
+    summary: str | None = None
+    session_id: str | None = None
+    job_id: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    usage: RunUsageOut
+    cost_usd: float | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    acknowledged_at: str | None = None
+
+
+class RunOutcomeResponse(AgentRunOut):
+    """Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`."""
+
+    outcome: dict[str, Any] | None = None
+    feedback_id: str
+    turn_id: str
+
+
+def _outcome_turn_id(run: dict[str, Any], feedback_user_id: str) -> str | None:
+    """The turn an external outcome is filed against: the run's LAST turn.
+
+    "The run's", not "the session's": a chat-triggered run is one TURN of a
+    long-lived session (`app/chat/agent_run_chat.py`), so several runs share
+    a session and its newest turn may belong to a later run. The run's turns
+    are the ones written inside its own window, `[started_at, finished_at]`
+    (open-ended while it is still running).
+
+    If this outcome kind was already reported on one of those turns, that
+    turn is reused: idempotency is per `(run, kind)`, and a still-running run
+    that grew a turn since the first report would otherwise split one outcome
+    across two rows.
+    """
+    session_id = run.get("session_id")
+    if not session_id:
+        return None
+    window = {"since": _aware(run.get("started_at")), "until": _aware(run.get("finished_at"))}
+    messages = chat_message_repo()
+    # Each lookup is one indexed query for the newest matching turn — never a
+    # page of the session's tail, which a long-lived session outgrows.
+    existing = chat_message_feedback_repo().list_for_sessions([session_id]).get(session_id) or []
+    reported = [str(r["turn_id"]) for r in existing if r.get("user_id") == feedback_user_id and r.get("turn_id")]
+    if reported:
+        reused = messages.latest_turn_id(session_id, among=reported, **window)
+        if reused:
+            return reused
+    return messages.latest_turn_id(session_id, **window)
+
+
+def _aware(value: Any) -> datetime | None:
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value if isinstance(value, datetime) else None
+
+
+@router.post("/agents/{slug}/runs/{run_id}/outcome", response_model=RunOutcomeResponse)
+async def record_agent_run_outcome(
+    slug: str,
+    run_id: str,
+    body: RunOutcomeRequest,
+    request: Request,
+    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+) -> dict:
+    """Record what became of a run's work — its PR merged, closed, reverted.
+
+    The retrospective half of an autonomous agent (autonomous-coding-agents
+    design §G): the signal lands days after the run, from whoever watches the
+    outcome (a retrospective schedule, CI, a person). It is written twice, on
+    purpose:
+
+    - as a `chat_message_feedback` row on the run's own last turn,
+      `user_id="external:<run_id>:<kind>"`, `source="external_outcome"` — so session
+      analysis reconciles it on its own rung (after a human thumb, before
+      everything inferred) through the existing late-feedback sweep, with no
+      new LLM call;
+    - merged into `agent_runs.outcome_json` as `{"external_outcome": {kind,
+      result, url, recorded_at}}` — so the run itself says how it went.
+
+    Owner only: the owner's session or PAT, or this agent's own agent PAT
+    (the principal already refuses another agent's PAT). A grantee who may
+    RUN a shared agent may not rescore it. Idempotent per `(run, kind)`: a
+    re-report updates the same feedback row.
+
+    `409 run_has_no_session` when the run never reached a conversation turn
+    (queued, dispatch failed) — there is nothing for session analysis to
+    attach the outcome to.
+    """
+    agent = principal.agent
+    if agent.get("owner_user_id") != principal.user["id"]:
+        raise HTTPException(status_code=403, detail={"code": "agent_outcome_owner_only"})
+    run = _load_own_run(agent, run_id)
+
+    # The run is part of the identity: two runs of one session can share a
+    # turn, and one run's `pr_closed` must never overwrite another's.
+    # Session analysis recognises these rows by `source`, not by this id.
+    feedback_user_id = f"external:{run['id']}:{body.kind}"
+    session_id = run.get("session_id")
+    turn_id = _outcome_turn_id(run, feedback_user_id)
+    if not session_id or not turn_id:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "run_has_no_session",
+                "hint": "this run never reached a conversation turn, so there is nothing to attach an outcome to",
+            },
+        )
+
+    feedback = chat_message_feedback_repo().upsert(
+        session_id=session_id,
+        turn_id=turn_id,
+        user_id=feedback_user_id,
+        verdict="up" if body.result == "success" else "down",
+        comment=body.note or body.url,
+        source="external_outcome",
+        external_ref=body.url,
+    )
+    outcome = {
+        "kind": body.kind,
+        "result": body.result,
+        "url": body.url,
+        "recorded_at": datetime.now(UTC).isoformat(),
+    }
+    agent_runs_repo().merge_outcome(run["id"], {"external_outcome": outcome})
+
+    # Written here rather than left to the fallback middleware because the
+    # handler can say more — which outcome, on which session — and never the
+    # note or the URL (free text / a reference into someone's repository).
+    log_safe(
+        user_id=principal.user["id"],
+        action="agent.run_outcome.record",
+        resource=f"agent_run:{run['id']}",
+        params={
+            "agent_id": agent["id"],
+            "run_id": run["id"],
+            "session_id": session_id,
+            "kind": body.kind,
+            "result": body.result,
+            "has_url": body.url is not None,
+            "has_note": bool(body.note),
+            "via_agent_pat": agent_id_from_request(request) is not None,
+        },
+        result="success",
+    )
+
+    updated = _load_own_run(agent, run_id)
+    return {
+        **_serialize_run(updated),
+        "outcome": updated.get("outcome_json"),
+        "feedback_id": feedback["id"],
+        "turn_id": turn_id,
+    }
+
+
 @router.get("/agent-runs/attention")
 async def list_agent_run_attention(
     limit: int = 50,
     user: dict = Depends(get_current_user),
 ) -> dict:
-    """Unacknowledged questions and failures across every agent you own.
+    """Unacknowledged questions, failures and needs_attention runs across every agent you own.
 
     The one query behind the rail's attention badge. Scoped to
     `owner_user_id` — an agent shared TO you surfaces its runs on the

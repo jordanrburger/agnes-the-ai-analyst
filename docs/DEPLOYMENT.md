@@ -711,6 +711,19 @@ apply that changes `domain`: the running VM does not serve the new name until
 the `.env` edit or the recreate. That failure is expected — do not let it hold
 up the recreate.
 
+#### Artifacts reader host
+
+The bundled `Caddyfile` has a third, optional site block for the Artifacts
+reader host ([`docs/artifacts.md`](artifacts.md)). Set
+`AGNES_ARTIFACTS_HOST=hub.<DOMAIN>` in `.env` and point that name's DNS
+record at this host: Caddy obtains its own Let's Encrypt certificate for it
+(HTTP-01 on `:80`, like the alias) and proxies it to the same app. Unset or
+empty, the block sits on an inert loopback address, like `DOMAIN_ALIAS`. The
+block adds no framing or content headers — the app sets the reader host's
+own. The `customer-instance` Terraform module writes the variable for you
+(`artifacts_enabled` + `artifacts_host`). Setting only `artifacts.host` in
+`instance.yaml` does not reach Caddy.
+
 #### Reverse-proxy access logs — outbound MCP OAuth callback
 
 `GET /api/mcp/oauth-client/callback?code=…&state=…` (the outbound MCP OAuth
@@ -1884,6 +1897,18 @@ Keyless (workload-identity) auth for the LLM is out of scope here (tracked
 separately); in that mode use **Test connection**, which probes the federated
 token path instead of a static key.
 
+## Artifacts
+
+Publishing self-contained HTML/Markdown documents to a stable link (`agnes
+artifact`, the `/artifacts` web section, an agent's `artifact_*` MCP
+tools) is an optional, PG-only feature — off by default. It needs its own
+GCS bucket and its own dedicated hostname; the Terraform module provisions
+the bucket, an HMAC key pair, and the two Secret Manager secrets that reach
+the VM through the existing `runtime_secret_env` mechanism
+(`artifacts_enabled = true`, `artifacts_host = "hub.<your-domain>"` on
+`module.customer`). Full enable checklist — DNS, TLS, the bucket's `endpoint_
+url`, the startup guard's failure modes — is [`artifacts.md`](artifacts.md).
+
 ## Related documentation
 
 - [`ONBOARDING.md`](ONBOARDING.md) — end-to-end Terraform onboarding checklist
@@ -1891,4 +1916,5 @@ token path instead of a static key.
 - [`architecture.md`](architecture.md) — internal architecture (orchestrator, extractors, DB layout)
 - [`QUICKSTART.md`](QUICKSTART.md) — local development setup
 - [`cloud-chat.md`](cloud-chat.md) — cloud-hosted Claude Code (`/chat` + Slack)
+- [`artifacts.md`](artifacts.md) — publish self-contained documents to a stable link (enable checklist, sharing, security model)
 - [`archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model

@@ -1,0 +1,13 @@
+{
+  "routes": [
+    {
+      "path": "/admin/knowledge-digests",
+      "spa": false,
+      "title": "Knowledge digests",
+      "chrome": "admin",
+      "guard": "knowledge_digests",
+      "admin": true,
+      "stylesheets": ["css/icon_btn.css", "css/knowledge_digests.css"]
+    }
+  ]
+}

@@ -60,6 +60,7 @@
     running: "info",
     queued: "info",
     needs_input: "warn",
+    needs_attention: "warn",
     cancelled: "muted",
     expired: "warn",
   };

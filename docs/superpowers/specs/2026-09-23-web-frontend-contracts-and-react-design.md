@@ -113,6 +113,33 @@ A JSON list of SPA-owned paths is read by FastAPI; a path either renders the
 SPA shell or the legacy template. The SPA never tries to render a path it does
 not own. See §7.
 
+**ADR-FE-4 — A migrated page is a mirror, and every mirror is registered.**
+Flipping a page does not remove the old one: until its Jinja template is
+deleted in Phase 6 the page has two heads, plus whatever legacy CSS and JS the
+two share. That is a standing fact about the tree, not about one pull request,
+so it is recorded in the tree. `web/mirrors.json` gains one entry per flipped
+page naming both heads and every shared file; a post-edit hook names the twin
+whenever an agent edits a file that appears in an entry; a freshness test keeps
+the registry and `web/spa-routes.json` in step. Silent drift between two heads
+is the failure mode this migration produces *by construction*, and the pilot
+produced three of them in its first days — row-action markup that stacked
+instead of sitting inline, a scroll-cue module the React mount never registered
+with, and legacy `:root` tokens the design system redefined in an incompatible
+format. All three were found by a person comparing the two pages in a browser,
+none by a gate. See §7.
+
+**ADR-FE-5 — New features are built on the target head, and a feature request
+never reorders the migration.**
+From the pilot's flip onward a brand-new page is React and has no Jinja twin,
+so it costs one head rather than two. A change to a page that has not been
+migrated yet stays in Jinja and does *not* pull that page's migration forward:
+migration order belongs to the roadmap (§16), not to whoever files the next
+feature. The one sanctioned exception is explicit and recorded — flip the page
+first as its own change under the parity gate, then build the feature on the
+React head. Without this rule every feature becomes an argument about which
+stack it belongs in, and the migration and the product backlog take turns
+blocking each other. See §7.
+
 ## 5. Architecture: thin heads, thick contracts
 
 ```
@@ -122,6 +149,7 @@ not own. See §7.
                  │  config/schemas/brand.schema.json            │
                  │  config/schemas/ui-vocabulary.json           │
                  │  web/spa-routes.json                         │
+                 │  web/mirrors.json                            │
                  │  AG-UI event names (app/api/agent_sse.py)    │
                  └───────┬───────────────┬──────────────┬───────┘
                          │               │              │
@@ -142,6 +170,7 @@ Each contract has one owner file, one validator, and one CI guard:
 | Brand | `config/schemas/brand.schema.json` (JSON Schema 2020-12 mirroring `@keboola/brand-registry` 1.9.4 `brandSchema` + `extensions.agnes`) | `app/branding.py` → legacy `--ds-*` CSS and SPA `R G B` tokens; Swift later | `tests/test_branding.py` incl. parity of `config/brands/agnes-paper.json` with `design-tokens.css` |
 | UI vocabulary | `config/schemas/ui-vocabulary.json` (state kinds `nothing_found`, `empty`, `blocked`, `failed`; AG-UI event names) | Jinja `macros/_state.html`, SPA `EmptyState`/`ErrorState` mapping, `agent_sse.py` | `tests/test_ui_vocabulary_contract.py` |
 | Route ownership | `web/spa-routes.json` | `app/web/spa.py`, `web/src/routeTree.gen.ts` | `tests/test_spa_shell.py` + `web/src/spa-routes.test.ts` |
+| Mirrors (which pages currently have two heads) | `web/mirrors.json` | `scripts/frontend_mirror_notice.py` (post-edit hook), `web/gates/pages.json`, `.claude/rules/frontend-mirrors.md` | `tests/test_frontend_mirrors.py` |
 
 ## 6. SPA hosting: FastAPI serves it, no Node in production
 
@@ -171,7 +200,7 @@ Each contract has one owner file, one validator, and one CI guard:
   instead of being repainted paper. The SPA never fetches its own bootstrap.
 - Missing manifest (Node not run, Python-only test lane) renders the shared
   `failed` state panel instead of a 500; Python tests never need Node.
-- Dev: `AGNES_SPA_DEV_SERVER=http://localhost:5173` switches the shell to the
+- Dev: `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173` switches the shell to the
   Vite dev server's module script; Vite proxies `/api`, `/auth` to `:8000`.
 - Docker: a `node:22-alpine AS web` stage runs `pnpm install --frozen-lockfile
   && pnpm build`; the `app` stage `COPY --from=web`s the output. Same in
@@ -198,6 +227,68 @@ Consequences:
   attribute the shell sets from the request path (Phase 4).
 - Phase 6 replaces the Jinja chrome with the design system's `AppShell`, and
   only then may `ThemeProvider` mount at the root (see §9).
+
+### 7.1 Mirrors and the registry (ADR-FE-4)
+
+A flip creates a mirror and leaves it standing for the rest of the migration.
+The two heads share more than the URL: the same page CSS, the same legacy JS
+modules, the same `:root` token namespace, the same DOM contracts those modules
+bind to. Every one of those is a place where changing one head silently changes
+the other's behaviour, or fails to.
+
+The parity gate (Plan B) compares the two *renderings* on the pilot's own
+route, which catches drift only where a gate is already pointed and only for
+what a screenshot can see. The registry covers the other direction — the moment
+of editing, on any file in the pair:
+
+- **`web/mirrors.json`** is the list of pages that currently have two heads.
+  One entry per flipped page: canonical path, `/_legacy` path, the date of the
+  flip, and `shared` — every file both heads depend on, each with a one-line
+  note saying what the dependency is. An entry is *removed* in the same commit
+  that deletes the page's Jinja template, which makes the file the migration's
+  burn-down list as well as its warning list.
+- **A post-edit hook** (`scripts/frontend_mirror_notice.py`, an arm of the
+  existing `scripts/post-edit-quality.sh`) fires on an edit to any path an
+  entry names and prints the twin, the note, and the command that compares the
+  pair. This is the just-in-time half: it arrives when an agent touches the
+  file, not at session start, and it is matched on the path rather than on a
+  model's judgement of relevance.
+- **`.claude/rules/frontend-mirrors.md`** carries the standing rule for the
+  agent that reads project rules at session start. It stays one constant-size
+  file that points at the registry — it does not grow a paragraph per migrated
+  page, or it becomes the context nobody reads.
+- **`tests/test_frontend_mirrors.py`** is the freshness guard: every `spa: true`
+  route in `web/spa-routes.json` that still has a Jinja template has an entry,
+  every path an entry names exists, and every mirrored route is in
+  `web/gates/pages.json` so the parity gate actually covers the pair.
+
+### 7.2 Building a new feature during the migration (ADR-FE-5)
+
+The migration window is long enough that ordinary product work happens inside
+it, and the cost of leaving that unstated is not a bad page — it is the weekly
+argument about whether this feature should wait, and a migration whose order is
+set by whoever filed the last request.
+
+| The work | Where it is built | Its gate |
+|---|---|---|
+| A brand-new page | React, `spa: true`, **no `/_legacy` twin and no mirror entry** — it has no prior rendering to be at parity with | the parity gate's selftest + a11y gate + design-system contract + the page's own tests. Not the *legacy* comparison: that one diffs the React head against the Jinja one, and this page has only the one head |
+| A change to an already-flipped page | Both heads, in one change | parity gate + the hook's twin notice |
+| A change to a page still on Jinja | Jinja. It does **not** trigger that page's migration | the existing gates for a Jinja page |
+| A feature that needs a page migrated first | flip the page as its own change, then build the feature on the React head | the flip carries the parity gate; the feature carries the new-page gates |
+
+Two rules make this hold rather than merely describe it:
+
+- **No new legacy contract.** New work never adds a global file under
+  `app/web/static/css/` or `app/web/static/js/` that a future React head would
+  have to mirror. New styling lives in the React feature or in the design
+  system; new behaviour lives in the component. Every mirror defect the pilot
+  hit came from exactly such a shared file.
+- **New endpoints are typed from the first commit** — `response_model` plus the
+  typing ratchet (Plan A) — so a new page never owes an API migration later.
+
+This means a new React-only page, which `web/spa-routes.json` must be able to
+express: `SpaRoute` carries `legacy: bool = True`, and `legacy: false` declares
+a route with no Jinja twin, no `/_legacy` registration and no mirror entry.
 
 ## 8. Routing: TanStack Router
 
@@ -305,9 +396,13 @@ Docker on the critical path of every PR.
   the same page twice with a fixed clock, `reducedMotion`, and masked dynamic
   regions and asserts a zero diff — proves determinism before any migration.
   `legacy` renders `/_legacy<path>` (a server-side mirror of the old handler,
-  registered only for paths listed in `web/spa-routes.json`) and `<path>` and
-  compares with the per-page `maxDiffRatio` from `web/gates/pages.json`. The
-  tolerance is a reviewed number in a reviewed file, never a flag.
+  registered only for MIGRATED paths in `web/spa-routes.json` — a route
+  declaring `legacy: false` has no twin, and the gate filters it out rather
+  than compare it against a path nothing serves) and `<path>`, and compares
+  them with the per-page `maxDiffRatio` from `web/gates/pages.json`. That
+  tolerance is a reviewed number in a reviewed file, never a flag. The twin is
+  rendered from the canonical page's manifest entry and never has one of its
+  own — `/_legacy` is excluded from the manifest by construction.
 - **Accessibility** (`@axe-core/playwright`, tags `wcag2a wcag2aa wcag21a
   wcag21aa`). Every violation in that tag set fails, regardless of axe's
   `impact` — impact is recorded on each finding for triage, never used as a
@@ -407,9 +502,15 @@ Docker on the critical path of every PR.
 | 1 Contracts | 1 | brand schema + default brand + `app/branding.py`; typing ratchet; UI vocabulary; desktop/web gap runbook | A |
 | 2 Gates | 1 | `web/` gates package; parity `selftest`; axe; CI workflow; hook `.html` branch | B |
 | 3 SPA shell + pilot | 1–2 | `web/` app scaffold; `spa.py`; `spa_shell.html`; `/admin/knowledge-digests` in React with typed client; `/_legacy` mirror; parity `legacy` mode; Docker + CI `web` job | C |
-| 4 Admin slices | 3–5 | Remaining `/admin/*` pages route-by-route (each: `response_model`s → regenerate → page → parity → flip `spa: true` → delete template + `/_legacy` mirror); rail active-state sync | per-slice plans |
+| 4 Admin slices | 3–5 | Remaining `/admin/*` pages route-by-route (each: `response_model`s → regenerate → page → parity → flip `spa: true` → **register the mirror** → later delete template + `/_legacy` mirror); rail active-state sync | per-slice plans |
 | 5 Chat | 3–5 | Chat on AIKit over AG-UI SSE (the WebSocket path stays available until parity); highest risk | dedicated plan |
 | 6 Everything else + chrome | 5–8 | Remaining routes; React `AppShell` chrome; `ThemeProvider` decision; Swift generated client + brand JSON; delete `/_legacy`, template-asserting tests, Jinja chrome | dedicated plans |
+
+The mirror registry and the new-feature rule (§7.1, §7.2) ship at the end of
+Phase 3, with the pilot that first creates a mirror — before Phase 4 opens, not
+alongside it. A registry introduced after a dozen pages have been flipped is
+archaeology; introduced with the first mirror it is a single appended entry per
+slice.
 
 Phases 1 and 2 are independent and can run in parallel. Phase 3 needs both.
 Phase 4 slices are independent of each other and parallelisable across
@@ -424,8 +525,11 @@ throughput comes from — the per-slice recipe is mechanical once Phase 3 exists
 - 75 test files assert on template internals; each migrated page either
   re-points its tests at the API or deletes them with the template.
 - Dual stack for the duration of Phases 3–6: two ways to render a page, two
-  places a bug can hide. `/_legacy` mirrors and `pages.json`'s `spa` flag make
-  the state explicit and reviewable.
+  places a bug can hide, and a shared legacy CSS/JS layer under both. `/_legacy`
+  mirrors and `pages.json`'s `spa` flag make the state explicit and reviewable;
+  `web/mirrors.json` plus its post-edit hook (§7.1) make it arrive at the moment
+  an agent edits one side of a pair. This is the dominant recurring cost of the
+  migration window, not the per-page rewrite.
 - Pixel tolerance is a number someone reviews; a too-loose tolerance hides
   regressions, a too-tight one blocks on antialiasing. It lives per page in a
   reviewed file.

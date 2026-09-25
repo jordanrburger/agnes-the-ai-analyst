@@ -295,3 +295,94 @@ def test_list_for_owner_excludes_a_deleted_agents_schedules(repo_and_agents):
     agents.soft_delete("a1")
 
     assert repo.list_for_owner("u1") == []
+# ---------------------------------------------------------------------------
+# response_format — PG-only column on this frozen pre-A3 pair: a scheduled
+# run had no way to request structured output, so nothing durable survived
+# between two runs of the same schedule. The frozen DuckDB ladder has no
+# column for it, so it REFUSES a non-null value with the typed
+# RequiresPostgresBackend — never accept-and-drop, which would leave a
+# schedule that looks configured but runs unvalidated — and reads back None.
+# ---------------------------------------------------------------------------
+
+_A_RESPONSE_FORMAT = {"type": "json_schema", "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}}
+
+
+def _is_duckdb(repo) -> bool:
+    from src.repositories.agent_schedules import AgentSchedulesRepository
+
+    return isinstance(repo, AgentSchedulesRepository)
+
+
+def test_create_with_response_format_round_trips_on_pg_and_is_refused_on_duckdb(repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    kwargs = {
+        "id": "s1",
+        "agent_id": "a1",
+        "name": "morning",
+        "schedule": "daily 07:00",
+        "prompt": "p",
+        "response_format": _A_RESPONSE_FORMAT,
+    }
+    if _is_duckdb(repo):
+        with pytest.raises(RequiresPostgresBackend) as excinfo:
+            repo.create(**kwargs)
+        assert excinfo.value.feature == "agent_schedules.response_format"
+        # Refused BEFORE the INSERT — no half-configured schedule is left behind.
+        assert repo.get("s1") is None
+    else:
+        repo.create(**kwargs)
+        assert repo.get("s1")["response_format"] == _A_RESPONSE_FORMAT
+
+
+def test_create_without_response_format_is_none_on_both_backends(repo):
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    assert repo.get("s1")["response_format"] is None
+
+
+def test_get_by_name_and_list_also_carry_response_format(repo):
+    stored = None if _is_duckdb(repo) else _A_RESPONSE_FORMAT
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p", response_format=stored)
+    assert repo.get_by_name("a1", "morning")["response_format"] == stored
+    assert repo.list_for_agent("a1")[0]["response_format"] == stored
+    assert repo.list_enabled()[0]["response_format"] == stored
+
+
+def test_update_response_format_round_trips_on_pg_and_is_refused_on_duckdb(repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    if _is_duckdb(repo):
+        with pytest.raises(RequiresPostgresBackend):
+            repo.update("s1", response_format=_A_RESPONSE_FORMAT)
+        assert repo.get("s1")["response_format"] is None
+    else:
+        repo.update("s1", response_format=_A_RESPONSE_FORMAT)
+        assert repo.get("s1")["response_format"] == _A_RESPONSE_FORMAT
+
+
+def test_a_refused_response_format_update_changes_nothing_else(repo):
+    """The DuckDB refusal happens before any field is applied, so a PATCH that
+    pairs `response_format` with a real field is all-or-nothing there; PG
+    applies both."""
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    if _is_duckdb(repo):
+        with pytest.raises(RequiresPostgresBackend):
+            repo.update("s1", prompt="new prompt", response_format=_A_RESPONSE_FORMAT)
+        assert repo.get("s1")["prompt"] == "p"
+    else:
+        repo.update("s1", prompt="new prompt", response_format=_A_RESPONSE_FORMAT)
+        row = repo.get("s1")
+        assert row["prompt"] == "new prompt"
+        assert row["response_format"] == _A_RESPONSE_FORMAT
+
+
+def test_update_with_a_null_response_format_never_raises_and_leaves_none(repo):
+    """An explicit null is a "clear": it removes a stored format on PG and is
+    a no-op on DuckDB, which never held one — neither raises."""
+    stored = None if _is_duckdb(repo) else _A_RESPONSE_FORMAT
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p", response_format=stored)
+    repo.update("s1", response_format=None)
+    assert repo.get("s1")["response_format"] is None

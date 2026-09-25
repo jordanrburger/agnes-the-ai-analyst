@@ -309,6 +309,14 @@ class TestSupportMirrorSection:
         assert "[OK] inbound: changes are accepted" in self._render(tmp_env, _mirror())
         assert "[INFO] inbound: changes are not accepted" in self._render(tmp_env, _mirror(inbound_configured=False))
 
+    def test_where_each_secret_resolves_from_is_rendered(self, tmp_env):
+        sources = {"AGNES_SUPPORT_INTAKE_SECRET": "vault", "AGNES_SUPPORT_PUSH_SECRET": "env"}
+        out = self._render(tmp_env, _mirror(secret_sources=sources))
+        assert "secrets: AGNES_SUPPORT_INTAKE_SECRET from vault, AGNES_SUPPORT_PUSH_SECRET from env" in out
+
+    def test_a_server_without_secret_sources_renders_no_sources_line(self, tmp_env):
+        assert "secrets: AGNES_SUPPORT" not in self._render(tmp_env, _mirror())
+
     def test_an_unrecognized_verdict_renders_rather_than_crashing(self, tmp_env):
         """A newer server could grade a state this CLI has no wording for.
         The bundle must still be produced - that is the whole contract."""

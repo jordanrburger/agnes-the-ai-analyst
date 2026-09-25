@@ -1380,6 +1380,21 @@ class TestRailBrandMark:
             ":where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-full," in css
         )
 
+    def test_a_mark_given_as_an_img_is_sized_like_an_svg_one(self, web_client):
+        """`logo_mark_svg` is pasted HTML, and operators paste an
+        `<img src="data:image/svg+xml;base64,…">` as often as an inline
+        `<svg>`. Sized only by an `svg` selector, an `<img width="76">` rendered
+        at its own size in the 30px mark box and `.rail-logo`'s clip cut out
+        its top-left corner — a shard of the badge, reading as a broken logo.
+        The chat hero's `.cld-brand-mark` already sizes both; the rail must
+        too, and the lockup likewise."""
+        css = web_client.get("/static/css/rail.css").text
+        mark = css.split('html[data-ui-layout="rail"] .rail-logo-mark img {', 1)[1].split("}", 1)[0]
+        assert "width: 26px" in mark and "height: 26px" in mark
+        assert "object-fit: contain" in mark
+        lockup = css.split('html[data-ui-layout="rail"] .rail-logo img {', 1)[1].split("}", 1)[0]
+        assert "height: 28px" in lockup and "width: auto" in lockup
+
     def test_the_swap_is_stepped_when_motion_is_reduced(self, web_client):
         """Both halves, in the rail's existing reduced-motion opt-out. Listing one
         direction only would leave that direction cross-fading against a width

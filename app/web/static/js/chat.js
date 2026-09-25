@@ -2269,7 +2269,7 @@ async function fetchTranscriptMarkdown(chatId, title) {
   const msgs = await res.json();
   const out = [`# ${title}`, "", `Session: \`${chatId}\``, `Exported: ${new Date().toISOString()}`, ""];
   for (const m of msgs) {
-    const who = m.role === "user" ? "You" : m.role === "assistant" ? "Agnes" : m.role;
+    const who = m.role === "user" ? "You" : m.role === "assistant" ? _brandName() : m.role;
     out.push(`## ${who} · ${m.created_at}`, "", stripNextActionsFence((m.content || "").trim()), "");
     for (const tc of m.tool_calls || []) {
       const call = formatToolCall(tc);
@@ -4094,7 +4094,7 @@ function _submitFailureNotice(err) {
   // The sentence for a failure NOBODY explained: a socket that never opened, a
   // dropped connection, a fetch that threw. This is what the catch used to say
   // for every failure, and it is right for exactly these.
-  const UNREACHABLE = "Agnes couldn't be reached just now.";
+  const UNREACHABLE = `${_brandName()} couldn't be reached just now.`;
   const cause = refusalCopy({ ...(detail || {}), status, code }, UNREACHABLE);
   return {
     message: `${cause} ${BACK}`,
@@ -5811,7 +5811,7 @@ function renderMessage(m) {
     note.setAttribute("role", "status");
     note.textContent = (m.content || "").trim()
       ? "This answer was interrupted before it finished."
-      : "This answer was interrupted before Agnes wrote anything — ask again to retry.";
+      : `This answer was interrupted before ${_brandName()} wrote anything — ask again to retry.`;
     nodes.push(note);
   }
   // Runs of consecutive cards fold into groups here exactly as they do live,
@@ -7679,7 +7679,7 @@ function renderQuestionRequest(frame) {
   head.appendChild(icon);
   const name = document.createElement("span");
   name.className = "cloud-chat-tool-name";
-  name.textContent = questions.length > 1 ? "Agnes has some questions" : "Agnes has a question";
+  name.textContent = questions.length > 1 ? `${_brandName()} has some questions` : `${_brandName()} has a question`;
   head.appendChild(name);
   wrap.appendChild(head);
 
@@ -10930,6 +10930,46 @@ const ChatAttachments = (() => {
     return true;
   }
 
+  /** Register a chip for a file the CALLER already uploaded — the "+" menu's
+   *  Data/Image/Document dialogs build their own FormData (extra fields the
+   *  paste path never sends: table registration, a picker-derived kind) and
+   *  POST it themselves, so this is the strip-side half of ``add()`` without
+   *  the fetch. Before this the dialogs showed only a toast on success: no
+   *  chip, nothing in the outgoing message's attachments — the upload had
+   *  genuinely happened (the agent could find it by listing ``uploads/``
+   *  itself) but nothing in the conversation ever said so (TEAG-211).
+   *
+   *  ``deliveryWarning`` is passed through so the same note renders under the
+   *  chip as for a paste, but ``warningShown`` starts true: the dialog's own
+   *  success handler already toasted it once, and ``settle()``'s "late
+   *  warning" catch-up must not repeat that.
+   *
+   *  Returns false (with the same toast ``add()`` shows) when the strip is
+   *  already full — the file is on the server either way, only the chip is
+   *  refused. */
+  function addUploaded({ uploadName, path, kind, deliveryWarning = null }) {
+    if (_items.length >= MAX_ITEMS) {
+      showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
+      return false;
+    }
+    _seq += 1;
+    _items.push({
+      id: `att-${_seq}`,
+      file: null,
+      uploadName,
+      kind,
+      status: "ready",
+      path,
+      error: null,
+      deliveryWarning,
+      warningShown: true,
+      previewUrl: null,
+      promise: null,
+    });
+    _render();
+    return true;
+  }
+
   function remove(id) {
     const item = _items.find((i) => i.id === id);
     if (item && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -11214,6 +11254,32 @@ const ChatAttachments = (() => {
     _coDrive = !!on;
   }
 
+  /** Refuse — with the SAME toast paste/drop show — and return true when this
+   *  conversation cannot take an attachment at all. The "+" menu dialogs call
+   *  this before uploading: without it a co-drive upload still succeeded
+   *  server-side (the file lands in the personal workspace, which the
+   *  co-session's ephemeral sandbox never mounts), and the outgoing message
+   *  then told the agent to read ``uploads/<name>`` from a sandbox that could
+   *  never reach it. */
+  function refuseIfCoDrive() {
+    return _refusedForCoDrive();
+  }
+
+  /** Refuse — with the SAME toast ``add()`` shows — and return true when the
+   *  strip is already at ``MAX_ITEMS``. The "+" menu dialogs call this BEFORE
+   *  uploading: ``addUploaded()`` already declines a chip past the cap, but
+   *  by the time a dialog calls it the file has already been POSTed and
+   *  saved server-side, and the dialog has already closed on the "success"
+   *  toast — so the sender is told it worked while the next message quietly
+   *  omits that file. Checking capacity first turns that into "can't add
+   *  more" up front, before any request is made, matching what happens when
+   *  the strip is already full for a paste or a drop. */
+  function refuseIfFull() {
+    if (_items.length < MAX_ITEMS) return false;
+    showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
+    return true;
+  }
+
   /** The filename a §6 DIALOG upload should bind, sanitized the same way a
    *  pasted one is.
    *
@@ -11234,11 +11300,14 @@ const ChatAttachments = (() => {
 
   return {
     add,
+    addUploaded,
     count,
     take,
     restore,
     settle,
     setCoDrive,
+    refuseIfCoDrive,
+    refuseIfFull,
     composeText,
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
@@ -11589,14 +11658,23 @@ if (_recoveredDraftAttachments.length) {
   if (dataSubmitBtn) {
     dataSubmitBtn.addEventListener("click", async () => {
       if (!_dataFile) return;
+      // A co-drive sandbox never mounts the personal workspace this endpoint
+      // writes to — the same refusal the paste/drop path already shows.
+      if (ChatAttachments.refuseIfCoDrive()) return;
+      // Checked BEFORE uploading, not just at addUploaded() time: past this
+      // point the file is already saved server-side and the dialog closes on
+      // its own success toast, so a cap hit after the fact reads as "it
+      // worked" while the chip silently never lands.
+      if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(dataErrorEl);
       setSubmitBusy(dataSubmitBtn, true, "Uploading…");
 
       try {
+        const uploadName = ChatAttachments.uploadName(_dataFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _dataFile, ChatAttachments.uploadName(_dataFile));
+        fd.append("file", _dataFile, uploadName);
         fd.append("kind", "data");
         if (dataRegisterCb && dataRegisterCb.checked) {
           fd.append("register_as_table", "true");
@@ -11619,6 +11697,15 @@ if (_recoveredDraftAttachments.length) {
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
+          // Without this the upload succeeded but the conversation never
+          // learned about it: no chip, no attachment on the next message —
+          // just a toast that flashed and disappeared (TEAG-211).
+          ChatAttachments.addUploaded({
+            uploadName,
+            path: data.workspace_path || `uploads/${uploadName}`,
+            kind: "data",
+            deliveryWarning: data.delivery_warning || null,
+          });
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {
@@ -11894,15 +11981,24 @@ if (_recoveredDraftAttachments.length) {
   if (mediaSubmitBtn) {
     mediaSubmitBtn.addEventListener("click", async () => {
       if (!_mediaFile) return;
+      // A co-drive sandbox never mounts the personal workspace this endpoint
+      // writes to — the same refusal the paste/drop path already shows.
+      if (ChatAttachments.refuseIfCoDrive()) return;
+      // Checked BEFORE uploading, not just at addUploaded() time: past this
+      // point the file is already saved server-side and the dialog closes on
+      // its own success toast, so a cap hit after the fact reads as "it
+      // worked" while the chip silently never lands.
+      if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(mediaErrorEl);
       setSubmitBusy(mediaSubmitBtn, true, "Uploading…");
 
       try {
         const kind = _mediaKind(_mediaFile);
+        const uploadName = ChatAttachments.uploadName(_mediaFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _mediaFile, ChatAttachments.uploadName(_mediaFile));
+        fd.append("file", _mediaFile, uploadName);
         fd.append("kind", kind);
 
         const res = await fetch("/api/chat/uploads", {
@@ -11920,6 +12016,15 @@ if (_recoveredDraftAttachments.length) {
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
+          // Without this the upload succeeded but the conversation never
+          // learned about it: no chip, no attachment on the next message —
+          // just a toast that flashed and disappeared (TEAG-211).
+          ChatAttachments.addUploaded({
+            uploadName,
+            path: data.workspace_path || `uploads/${uploadName}`,
+            kind,
+            deliveryWarning: data.delivery_warning || null,
+          });
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {
@@ -11971,10 +12076,117 @@ if (_recoveredDraftAttachments.length) {
   // header "Files" button opens an overlay listing the session's files
   // (GET .../files), each row with a preview action (GET .../files/preview,
   // rendered by the shared modal in static/js/file_preview.js), a download
-  // link (GET .../files/download — served attachment+nosniff) and a
-  // save-to-Library action (POST .../files/save-artefact). Rows are built
-  // with createElement + textContent — file names/paths are agent-chosen
+  // link (GET .../files/download — served attachment+nosniff), a
+  // save-to-Library action (POST .../files/save-artefact) and — for
+  // .html/.htm/.md/.markdown files — a Publish action (POST
+  // .../files/publish, plan Task 11 / spec §19). Rows are built with
+  // createElement + textContent — file names/paths are agent-chosen
   // strings, never innerHTML.
+
+  const PUBLISHABLE_FILE_EXTS = ["html", "htm", "md", "markdown"];
+  function _fileExt(name) {
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  }
+
+  /** A small, dynamically-built form (title / visibility / design system) —
+   *  the "Publish" action's own dialog, built the same way modal.js builds
+   *  confirm/alert/prompt (same `.modal-backdrop`/`.modal-card`/
+   *  `.modal-actions` global classes) since this repo's design-system
+   *  contract keeps page CSS out of chat.js and there is no chat template
+   *  this task owns to carry static dialog markup instead.
+   *  Resolves `{title, visibility, design_system}` or `null` on cancel. */
+  function openPublishDialog(defaultTitle) {
+    return new Promise((resolve) => {
+      const backdrop = document.createElement("div");
+      backdrop.className = "modal-backdrop is-open";
+      backdrop.setAttribute("role", "dialog");
+      backdrop.setAttribute("aria-modal", "true");
+      backdrop.dataset.noEscClose = "1"; // this dialog owns its own Escape handling below
+
+      const card = document.createElement("div");
+      card.className = "modal-card";
+      card.innerHTML =
+        '<h3>Publish</h3>' +
+        '<p class="sub">Creates an Artifact at a stable link.</p>' +
+        '<label for="pub-dlg-title">Title</label>' +
+        '<input type="text" id="pub-dlg-title" placeholder="Derived from the content when left blank">' +
+        '<label for="pub-dlg-visibility">Visibility</label>' +
+        '<select id="pub-dlg-visibility">' +
+        '<option value="">Instance default</option>' +
+        '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
+        '<option value="public">Public — anyone with the link</option>' +
+        '</select>' +
+        '<label for="pub-dlg-design-system">Design system</label>' +
+        '<select id="pub-dlg-design-system"><option value="">None</option></select>';
+      backdrop.appendChild(card);
+
+      const titleInput = card.querySelector("#pub-dlg-title");
+      const visSelect = card.querySelector("#pub-dlg-visibility");
+      const dsSelect = card.querySelector("#pub-dlg-design-system");
+      titleInput.value = defaultTitle || "";
+
+      // Best-effort: an unreachable/disabled catalogue just leaves "None".
+      fetch("/api/design-systems", { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : { data: [] }))
+        .then((body) => {
+          (body.data || []).forEach((d) => {
+            // `design_system` is provenance and must pin a VERSION:
+            // `ArtifactsService._require_design_system` only accepts
+            // `<ref>@<number>`, so a bare slug 422s. A system with no
+            // version yet has nothing to render against, so it is not
+            // offered at all.
+            if (!d.head_version) return;
+            const opt = document.createElement("option");
+            opt.value = `${d.id}@${d.head_version}`;
+            opt.textContent = `${d.name} (${d.slug}) \u00b7 v${d.head_version}`;
+            dsSelect.appendChild(opt);
+          });
+        })
+        .catch(() => {});
+
+      const actions = document.createElement("div");
+      actions.className = "modal-actions";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-secondary";
+      cancelBtn.textContent = "Cancel";
+      const okBtn = document.createElement("button");
+      okBtn.type = "button";
+      okBtn.className = "btn btn-primary";
+      okBtn.textContent = "Publish";
+      actions.appendChild(cancelBtn);
+      actions.appendChild(okBtn);
+      card.appendChild(actions);
+
+      let done = false;
+      function settle(value) {
+        if (done) return;
+        done = true;
+        document.removeEventListener("keydown", onKey, true);
+        backdrop.remove();
+        resolve(value);
+      }
+      function onKey(e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); settle(null); }
+        else if (e.key === "Enter" && e.target !== dsSelect && e.target !== visSelect) {
+          e.preventDefault();
+          settle({ title: titleInput.value.trim() || null, visibility: visSelect.value || null, design_system: dsSelect.value || null });
+        }
+      }
+      backdrop.addEventListener("click", (e) => { if (e.target === backdrop) settle(null); });
+      cancelBtn.addEventListener("click", () => settle(null));
+      okBtn.addEventListener("click", () => settle({
+        title: titleInput.value.trim() || null,
+        visibility: visSelect.value || null,
+        design_system: dsSelect.value || null,
+      }));
+      document.addEventListener("keydown", onKey, true);
+
+      document.body.appendChild(backdrop);
+      titleInput.focus();
+    });
+  }
 
   const filesListEl = $("chat-files-list");
   const filesStatusEl = $("chat-files-status");
@@ -12149,6 +12361,64 @@ if (_recoveredDraftAttachments.length) {
     actions.appendChild(preview);
     actions.appendChild(dl);
     actions.appendChild(save);
+
+    // Publish — only for the extensions an Artifact accepts (spec §9,
+    // §19). A stable button (never replaced on success, unlike Save above):
+    // publishing again creates a NEW Artifact rather than updating one,
+    // so there is no single "open it" state to collapse into.
+    if (PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name))) {
+      const ICON_PUBLISH =
+        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M8 1.5v8.5"/><path d="M4.5 5 8 1.5 11.5 5"/>' +
+        '<path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>';
+      const publish = document.createElement("button");
+      publish.type = "button";
+      publish.className = "cloud-chat-files-btn";
+      publish.innerHTML = ICON_PUBLISH;
+      publish.setAttribute("data-tip", "Publish — a stable link anyone with access can open");
+      publish.setAttribute("aria-label", "Publish " + f.name);
+      publish.addEventListener("click", async () => {
+        const opts = await openPublishDialog(f.name.replace(/\.[^.]+$/, ""));
+        if (!opts) return;
+        publish.disabled = true;
+        clearDialogError(filesErrorEl);
+        try {
+          const res = await fetch(
+            "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/publish",
+            {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ path: f.path, ...opts }),
+            }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const link = data.url || "";
+            showToast(link ? "Published — " + link : "Published to your Artifacts", "ok", { durationMs: 8000 });
+            if (link && navigator.clipboard) {
+              try { await navigator.clipboard.writeText(link); } catch (_) { /* clipboard denied — toast still has it */ }
+            }
+          } else {
+            let msg = "Could not publish.";
+            try {
+              const j = await res.json();
+              const d = j && j.detail;
+              if (d && typeof d === "object") msg = d.message || d.error || msg;
+              else if (typeof d === "string" && d) msg = d;
+            } catch (_) {}
+            showDialogError(filesErrorEl, msg);
+          }
+        } catch (err) {
+          showDialogError(filesErrorEl, "Could not publish: " + String(err));
+        } finally {
+          publish.disabled = false;
+        }
+      });
+      actions.appendChild(publish);
+    }
+
     li.appendChild(icon);
     li.appendChild(meta);
     li.appendChild(actions);

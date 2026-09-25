@@ -1094,7 +1094,7 @@ function hlWhen(value) {
 
 function hlMutedScopes(mutes) {
   // A finding is "muted" when its own scope, its whole domain, or its whole
-  // source is silenced — the three forms `agnes semantic-model mute` accepts.
+  // source is silenced — the three forms `agnes admin semantic mute` accepts.
   const scopes = new Set();
   for (const m of mutes) if (m.scope) scopes.add(m.scope);
   return scopes;

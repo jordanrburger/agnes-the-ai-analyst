@@ -78,13 +78,19 @@ ATTENTION_TRIGGER_KINDS = frozenset({"schedule"})
 
 #: Lifecycle of one run.
 #:
-#: ``queued``      opened at dispatch, no worker has claimed it yet
-#: ``running``     a worker claimed it
-#: ``succeeded``   finished and produced an answer
-#: ``failed``      finished with an error
-#: ``needs_input`` the agent asked its owner something (wave 3)
-#: ``cancelled``   stopped on request
-#: ``expired``     parked on a question nobody answered in time (wave 3)
+#: ``queued``           opened at dispatch, no worker has claimed it yet
+#: ``running``          a worker claimed it
+#: ``succeeded``        finished and produced an answer
+#: ``failed``           finished with an error
+#: ``needs_input``      the agent asked its owner something (wave 3)
+#: ``needs_attention``  finished (an answer WAS produced), but an unattended
+#:   turn's approval gate auto-denied at least one tool call nobody could
+#:   answer for — see the module docstring's "unattended denial" note. A
+#:   run in this state is honest that the agent's owner never got to weigh
+#:   in on a refusal that may have changed what it did, which a bare
+#:   ``succeeded`` would hide entirely.
+#: ``cancelled``        stopped on request
+#: ``expired``          parked on a question nobody answered in time (wave 3)
 RUN_STATUSES = frozenset(
     {
         "queued",
@@ -92,21 +98,23 @@ RUN_STATUSES = frozenset(
         "succeeded",
         "failed",
         "needs_input",
+        "needs_attention",
         "cancelled",
         "expired",
     }
 )
 
 #: Statuses that no longer move on their own.
-TERMINAL_STATUSES = frozenset({"succeeded", "failed", "cancelled", "expired"})
+TERMINAL_STATUSES = frozenset({"succeeded", "failed", "needs_attention", "cancelled", "expired"})
 
 #: Statuses that put a run in front of its owner. ``needs_input`` is a
 #: question waiting for an answer; ``failed`` is a problem waiting to be
-#: looked at. They are deliberately DIFFERENT states rather than one flag —
-#: the two carry different glyphs and different copy on every surface
-#: (design note §4.2), and collapsing them loses the distinction that makes
-#: the signal worth acting on.
-ATTENTION_STATUSES = frozenset({"needs_input", "failed"})
+#: looked at; ``needs_attention`` is a run that finished but auto-denied a
+#: tool call nobody was there to approve. They are deliberately DIFFERENT
+#: states rather than one flag — each carries its own glyph and copy on
+#: every surface (design note §4.2), and collapsing them loses the
+#: distinction that makes the signal worth acting on.
+ATTENTION_STATUSES = frozenset({"needs_input", "failed", "needs_attention"})
 
 
 def needs_attention(row: Mapping[str, Any]) -> bool:
@@ -119,6 +127,37 @@ def needs_attention(row: Mapping[str, Any]) -> bool:
     if row.get("status") not in ATTENTION_STATUSES:
         return False
     return row.get("acknowledged_at") is None
+
+
+def unattended_denial_outcome(result: Mapping[str, Any], status: str) -> tuple[str, str | None]:
+    """Demote a run about to close ``succeeded`` to ``needs_attention`` when
+    its turn auto-denied a tool call nobody could approve.
+
+    ``result`` is whatever shape the two closers already carry —
+    ``app/chat/agent_run_close.py``'s job result and
+    ``app/api/agent_runtime.py``'s synchronous ``run_one_shot`` result both
+    thread ``unattended_denials``/``unattended_denied_tool`` through from
+    ``app/chat/headless.py`` (itself reading them off the ``LiveSession``
+    ``ChatManager._resolve_if_unattended`` stamped them on — see that
+    method's docstring). Only ``succeeded`` is ever demoted: a run already
+    ``failed`` already has its owner's attention through that status, and
+    demoting it would erase the actual failure reason.
+
+    Returns ``(status, attention_reason)`` — the second unchanged (``None``)
+    unless a demotion happened, since ``close_run``/``close_by_job_id`` only
+    ever overwrite ``attention_reason`` via ``COALESCE`` and must not clobber
+    a reason a different code path already wrote (e.g. a question's text).
+    """
+    denials = result.get("unattended_denials") or 0
+    if status != "succeeded" or not denials:
+        return status, None
+    tool = result.get("unattended_denied_tool") or "a tool"
+    plural = "s" if denials != 1 else ""
+    reason = (
+        f"this run auto-denied {denials} tool call{plural} nobody was there to approve "
+        f"(first: {tool}) — review whether it needed access it didn't get"
+    )
+    return "needs_attention", reason
 
 
 #: Cap on the stored one-line summary. Long enough for a real sentence,

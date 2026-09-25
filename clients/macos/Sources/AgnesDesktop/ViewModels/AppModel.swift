@@ -3,6 +3,7 @@ import Foundation
 @MainActor
 final class AppModel: ObservableObject {
   enum Destination: String, CaseIterable, Identifiable {
+    case chat
     case marketplace
     case runs
     case settings
@@ -11,14 +12,16 @@ final class AppModel: ObservableObject {
 
     var title: String {
       switch self {
+      case .chat: "Chat"
       case .marketplace: "Marketplace"
-      case .runs: "Agent Runs"
+      case .runs: "One-shot runs"
       case .settings: "Settings"
       }
     }
 
     var systemImage: String {
       switch self {
+      case .chat: "bubble.left.and.bubble.right"
       case .marketplace: "storefront"
       case .runs: "terminal"
       case .settings: "gearshape"
@@ -98,7 +101,7 @@ final class AppModel: ObservableObject {
     let message: String
   }
 
-  @Published var selectedDestination: Destination = .marketplace
+  @Published var selectedDestination: Destination = .chat
   @Published var preferredExecutablePath: String {
     didSet {
       UserDefaults.standard.set(preferredExecutablePath, forKey: Self.executablePathKey)
@@ -281,6 +284,7 @@ final class AppModel: ObservableObject {
 
   func loadPresentedMarketplaceDetail() async {
     guard
+      !isTerminating,
       !isLoadingMarketplaceDetail,
       !isRefreshingMarketplace,
       !isChangingMarketplaceStack,
@@ -311,6 +315,7 @@ final class AppModel: ObservableObject {
 
   func setPresentedMarketplaceItemInstalled(_ installed: Bool) async {
     guard
+      !isTerminating,
       !hasActiveMarketplaceCommand,
       let executable = executableURL,
       let item = presentedMarketplaceItem,
@@ -350,7 +355,7 @@ final class AppModel: ObservableObject {
   }
 
   func submitRun() {
-    guard canRun, let executable = executableURL else { return }
+    guard !isTerminating, canRun, let executable = executableURL else { return }
 
     let slug = agentSlug.trimmingCharacters(in: .whitespacesAndNewlines)
     let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -455,12 +460,35 @@ final class AppModel: ObservableObject {
     await refreshAgentUsage(for: slug, executable: executable)
   }
 
-  func cancelForTermination() {
+  /// Latched synchronously by `TerminationCoordinator.beginTermination`,
+  /// mirroring `ChatModel.beginTerminating()` — a one-shot run requested
+  /// after termination has begun must never spawn, regardless of how
+  /// `submitRun()`'s caller is scheduled
+  /// relative to the coordinator's own `Task`.
+  private var isTerminating = false
+
+  func beginTerminating() {
+    isTerminating = true
+  }
+
+  /// Cancels an in-flight one-shot run and awaits its own task's completion
+  /// rather than firing the cancel and moving on — paired
+  /// with `beginTerminating()` above: without the `await`, `runTask` could
+  /// still be talking to the CLI process after `applicationShouldTerminate`
+  /// has already replied `true`. `cli.cancel`/`cancelAll` (implemented by
+  /// `SystemAgnesCLIProcessRunner`) now escalate SIGINT to bounded SIGTERM
+  /// then SIGKILL on their own — a run
+  /// whose CLI ignores SIGINT no longer hangs this `await` (and therefore
+  /// the whole quit) forever. `TerminationCoordinator` additionally bounds
+  /// this whole call under its own single deadline, so even a bug in that
+  /// escalation cannot hang the quit past the coordinator's own bound.
+  func cancelForTermination() async {
     if let activeRequestID {
       isStoppingAgent = true
       cli.cancel(requestID: activeRequestID)
     }
     cli.cancelAll()
+    await runTask?.value
   }
 
   private var normalizedMarketplaceQuery: String? {
@@ -500,6 +528,7 @@ final class AppModel: ObservableObject {
   }
 
   private func resolveAndVerifyExecutable() async -> URL? {
+    guard !isTerminating else { return nil }
     guard let executable = resolveExecutable() else {
       let message = "Agnes CLI was not found. Choose its executable in Settings."
       cliStatus = .unavailable(message)
@@ -517,6 +546,7 @@ final class AppModel: ObservableObject {
   }
 
   private func refreshMarketplaceShelf(_ shelf: MarketplaceShelf, executable: URL) async {
+    guard !isTerminating else { return }
     setMarketplaceError(nil, for: shelf)
 
     do {
@@ -580,6 +610,13 @@ final class AppModel: ObservableObject {
   }
 
   private func refreshAgentUsage(for slug: String, executable: URL) async {
+    // `submitRun()`'s own `runTask` tail
+    // calls this unconditionally once the run finishes — a run that
+    // finishes normally (not cancelled) after `beginTerminating()` latched
+    // would otherwise still spawn a fresh `agnes agent usage` child inside
+    // the shutdown window, the same class of orphan the quit path already
+    // closes on the chat side.
+    guard !isTerminating else { return }
     guard !isLoadingAgentUsage else { return }
     isLoadingAgentUsage = true
     agentUsageError = nil

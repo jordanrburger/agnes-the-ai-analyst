@@ -990,6 +990,22 @@ class ChatRepository:
             return self._messages_pg.has_turn(session_id, turn_id)
         return False
 
+    def latest_turn_id(
+        self,
+        session_id: str,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        among: list[str] | None = None,
+    ) -> str | None:
+        """See ``ChatMessagePgRepository.latest_turn_id``. Same reason as
+        ``has_turn``: ``turn_id`` has no DuckDB column, so the frozen backend
+        knows no turn and answers ``None`` (its one caller, the external
+        outcome endpoint, is Postgres-only and answers 501 first)."""
+        if self._messages_pg is not None:
+            return self._messages_pg.latest_turn_id(session_id, since=since, until=until, among=among)
+        return None
+
     def has_message(self, session_id: str, message_id: str) -> bool:
         """Whether ``message_id`` is a message of ``session_id``.
 
@@ -1194,9 +1210,7 @@ class ChatRepository:
             return self._sessions_pg.release_profile_subject(profile_subject_id)
         return 0
 
-    def find_profile_session(
-        self, user_email: str, profile: str, profile_subject_id: str
-    ) -> Optional[ChatSession]:
+    def find_profile_session(self, user_email: str, profile: str, profile_subject_id: str) -> Optional[ChatSession]:
         """The caller's live builder conversation for this subject, or None.
 
         Always None on the frozen DuckDB app-state backend, which stores no

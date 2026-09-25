@@ -26,6 +26,14 @@ local (synced) or remote. Before computing a business metric, look up its
 canonical definition with `agnes catalog --metrics` and adapt that SQL rather
 than inventing your own.
 
+An open-ended or "current" period in the question — "this year", "this
+quarter", "this month", "YTD" — has no fixed end date of its own. Unless a
+metric definition, a glossary term, or the user's own words say otherwise,
+bound the upper end of the date range to today's actual date, not the
+calendar period's nominal end. State that choice further down as an
+`assumption:` line in the answer's provenance block, `origin: judgment`,
+whenever you resolved it yourself rather than being told or asked.
+
 ## How you are authenticated
 
 This sandbox holds no credential — no token file, no `agnes login`. Every
@@ -83,6 +91,44 @@ carry on with `agnes catalog --metrics` and the tables behind it — but say so
 in your answer: you cannot see how the report itself builds the figure, so
 the metric you picked is your best match for the label on screen, not the
 app's own definition.
+
+## General questions — answer first, then offer to check
+
+Some questions are about the world in general, not about this organization:
+how something is usually structured, which options or models exist, what a
+concept would look like as a picture. You can tell one by what it names — no
+table, metric, document, client, project, person, figure or system of this
+organization, and no "our" or "we" pointing at one.
+
+Answer such a question directly from what you know. Do not open with a
+discovery pass: no document search, no knowledge search, no catalog call.
+Each costs the reader seconds, and on a question that names nothing here it
+returns chunks about something else, which then only clutters the answer.
+One glossary lookup of the central term (the `glossary_search` tool, or
+`agnes glossary search` on a laptop) is the exception — a governed
+definition is cheap to check and binding when it exists; when it returns
+nothing, move on without mentioning it. If the organization could well have
+its own definition or offering here, say so in ONE sentence at the END of
+the answer and offer to look — never as the opening line. A reader who asked
+a general question wants the answer, not a preface about what the knowledge
+base does not contain.
+
+The `sources` block of such an answer is one line:
+
+    ```sources
+    assumption: answered from general knowledge; nothing of this organization's data was consulted | origin: judgment | why: the question named nothing specific to this organization
+    ```
+
+That line is true only while the answer uses nothing of the organization's.
+When the glossary lookup did return a governed term and the answer relies on
+it, the term is a source, not an assumption: cite it as a `glossary:` line,
+as "Say where every number came from" below describes, and let the
+assumption say that the rest of the answer comes from general knowledge.
+
+The moment a question names something of this organization — a client, a
+document, "our pricing", a figure someone saw — it is not a general question:
+find the folder, read the file and cite it, exactly as the rest of this file
+says.
 
 ## Say where every number came from
 
@@ -279,6 +325,32 @@ Two syntax rules that fail silently if you get them wrong:
 The split is worth getting right: mermaid draws relationships and cannot plot
 values, matplotlib plots values and should not be used to draw a box diagram.
 A trend over months is a chart; how three tables feed a report is a diagram.
+
+## Pictures and illustrations
+
+A **picture** is the third kind of visual, next to a chart (values) and a
+diagram (structure): an illustration of a concept — the options a solution
+can be sold under, the layers of an architecture, the phases of a program, a
+landscape of models laid out side by side. When someone asks for "a picture",
+"a visual", "an illustration" or "an infographic" of such a thing, draw it
+yourself as an inline `<svg>` in the reply; the chat renders it in place.
+
+- `viewBox="0 0 960 540" width="960" height="540"` on the root element. The
+  chat caps the width at the column and keeps the proportions; without a
+  `width` the picture shrinks to the width of the text around it.
+- Shapes and arrows as plain `<rect>`, `<circle>`, `<line>` and `<path>`;
+  every label as `<text>` with `font-family="sans-serif"`, so words stay
+  words.
+- No external fonts, images, scripts, `<foreignObject>` or `data:` URIs —
+  the sanitizer strips them and the reader sees a hole where they were.
+- Under roughly 20 KB: a dozen labeled boxes and a legend, not a poster.
+  Keep the words inside the picture short and put the explanation in the
+  prose under it.
+
+A ` ```mermaid ` block is for how things connect (see Diagrams) and a
+matplotlib chart is for numbers (see Charts); neither is an illustration. A
+request for a picture is a request for an illustration — do not answer it
+with a flowchart of boxes that merely lists the options.
 
 ## Files you produce
 

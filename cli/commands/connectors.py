@@ -6,11 +6,9 @@ SKILL.md body: ``agnes tools list`` shows what this instance offers
 ``agnes tools show <slug>`` prints the full inline setup prompt for
 one connector, ready to follow in a Claude Code session.
 
-``connectors``/``connector`` remain as deprecated aliases (registered in
-``cli/main.py``) — this module named the group after the underlying
-concept it lists (optional MCP *tool* connectors, e.g. Asana, Atlassian),
-which collided with "Connector" = data source (Keboola/BigQuery/…) used
-throughout the docs. `tools` is now canonical.
+The group is called ``tools``, not ``connectors``: this module lists optional
+MCP *tool* connectors (e.g. Asana, Atlassian), and "Connector" already means
+a data source (Keboola/BigQuery/…) throughout the docs.
 
 Server surface: ``GET /api/connectors/manifest`` and
 ``GET /api/connectors/{slug}/prompt`` (``app/api/connectors.py``).

@@ -37,7 +37,7 @@
 {%- if s.last_run -%}
   {%- set st = s.last_run.status -%}
   {%- set tone = {'succeeded': 'success', 'failed': 'danger', 'running': 'info', 'queued': 'info',
-                  'needs_input': 'warn', 'cancelled': 'muted', 'expired': 'warn'}.get(st, 'muted') -%}
+                  'needs_input': 'warn', 'needs_attention': 'warn', 'cancelled': 'muted', 'expired': 'warn'}.get(st, 'muted') -%}
   <span class="badge badge--{{ tone }}">{{ st | replace('_', ' ') | capitalize }}</span>
   {%- if s.last_run.started_at %}
   <time class="act-when" datetime="{{ s.last_run.started_at }}" data-hydrated="1" data-act-when>{{ s.last_run.started_at[:16] | replace('T', ' ') }} UTC</time>

@@ -149,6 +149,36 @@ class TestClosingARun:
         # reliably know when the run was opened.
         assert row["duration_ms"] == 252_000
 
+    @pytest.mark.parametrize(
+        "outcome",
+        ["hello", "true", "123", "null", '{"a": 1}', "", 7, 3.5, True, False, 0, ["a", 1], {"n": None}],
+    )
+    def test_any_validated_json_value_reads_back_unchanged(self, repo, outcome):
+        """A schema-validated answer is ANY JSON value. The JSON column comes back
+        already decoded, so a string outcome must not be parsed a second time
+        (`"true"` -> True, `"hello"` -> None)."""
+        _open(repo, "run_1")
+        assert repo.close_run("run_1", "succeeded", outcome=outcome) is True
+        read = repo.get("run_1")["outcome_json"]
+        assert read == outcome
+        assert type(read) is type(outcome)
+
+    def test_an_outcome_the_column_cannot_store_does_not_keep_the_run_open(self, repo):
+        from app.chat.agent_run_close import close_run_with_outcome_fallback
+
+        _open(repo, "run_1")
+        # The premise: Postgres refuses a NUL inside a JSON string, and the failed
+        # UPDATE takes the terminal status down with it.
+        with pytest.raises(Exception):
+            repo.close_run("run_1", "succeeded", outcome="a\u0000b")
+        assert repo.get("run_1")["status"] == "queued"
+        # The fallback closes the run WITHOUT the outcome instead of stranding it.
+        assert close_run_with_outcome_fallback(repo.close_run, "run_1", "succeeded", outcome="a\u0000b", summary="done")
+        row = repo.get("run_1")
+        assert row["status"] == "succeeded"
+        assert row["summary"] == "done"
+        assert row["outcome_json"] is None
+
     def test_a_second_close_cannot_overwrite_a_committed_outcome(self, repo):
         # Four worker paths reach a terminal agent_response outcome, and a
         # late shutdown notify can arrive after a result is already
@@ -505,3 +535,46 @@ def test_latest_for_trigger_does_not_match_across_kinds(repo):
 
 def test_latest_for_trigger_is_none_when_nothing_has_run(repo):
     assert repo.latest_for_trigger("schedule", "never_fired") is None
+class TestMergingAnOutcome:
+    """``merge_outcome`` — the external-outcome endpoint's write
+    (autonomous-coding-agents design §G). It adds keys to ``outcome_json``;
+    it never replaces what the run itself recorded."""
+
+    def test_merge_keeps_the_runs_own_outcome(self, repo):
+        _open(repo, "run_1")
+        repo.close_run("run_1", "succeeded", outcome={"pr": 12})
+        assert repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}}) is True
+        assert repo.get("run_1")["outcome_json"] == {"pr": 12, "external_outcome": {"kind": "pr_merged"}}
+
+    def test_a_later_merge_replaces_the_same_key(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "reverted"}})
+        assert repo.get("run_1")["outcome_json"] == {"external_outcome": {"kind": "reverted"}}
+
+    def test_a_non_object_outcome_is_kept_under_value(self, repo):
+        _open(repo, "run_1")
+        repo.close_run("run_1", "succeeded", outcome=["a", "b"])  # type: ignore[arg-type]
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "custom"}})
+        assert repo.get("run_1")["outcome_json"] == {"value": ["a", "b"], "external_outcome": {"kind": "custom"}}
+
+    def test_an_outcome_reported_before_the_close_survives_it(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        assert repo.close_run("run_1", "succeeded", outcome={"pr": 42}) is True
+        assert repo.get("run_1")["outcome_json"] == {"pr": 42, "external_outcome": {"kind": "pr_merged"}}
+
+    def test_an_early_outcome_survives_a_non_object_close(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        repo.close_run("run_1", "succeeded", outcome=["a"])  # type: ignore[arg-type]
+        assert repo.get("run_1")["outcome_json"] == {"value": ["a"], "external_outcome": {"kind": "pr_merged"}}
+
+    def test_a_close_without_an_outcome_keeps_the_early_one(self, repo):
+        _open(repo, "run_1")
+        repo.merge_outcome("run_1", {"external_outcome": {"kind": "pr_merged"}})
+        repo.close_run("run_1", "failed", error_code="x")
+        assert repo.get("run_1")["outcome_json"] == {"external_outcome": {"kind": "pr_merged"}}
+
+    def test_an_unknown_run_is_a_no_op(self, repo):
+        assert repo.merge_outcome("run_nope", {"external_outcome": {}}) is False

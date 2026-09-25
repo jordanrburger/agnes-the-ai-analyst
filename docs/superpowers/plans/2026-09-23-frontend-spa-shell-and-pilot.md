@@ -73,7 +73,7 @@ Every change below alters how other team members develop. Post a short update to
 > If you touch `web/`: install Node ≥ 22, `corepack enable`, `pnpm --dir web install`, and run `pnpm --dir web check` (lint + format + typecheck + unit tests + build) before pushing. New blocking CI job `web`. `web/src/api/schema.d.ts` and `web/src/routeTree.gen.ts` are generated **and committed**; CI fails if they drift — regenerate with `pnpm --dir web gen:api` / `pnpm --dir web build`. Prettier + ESLint apply to `web/` only.
 
 **6. After Task 6 (pilot flipped)**
-> `/admin/knowledge-digests` is now React. Same look, same behaviour; parity + a11y gates pass. Legacy page: `/_legacy/admin/knowledge-digests`. Dev loop: `pnpm --dir web dev` in one terminal and `AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` in another — the shell then loads from Vite with HMR. Docker builds the bundle in a `node:22-alpine` stage; the runtime image has no Node.
+> `/admin/knowledge-digests` is now React. Same look, same behaviour; parity + a11y gates pass. Legacy page: `/_legacy/admin/knowledge-digests`. Dev loop: `pnpm --dir web dev` in one terminal and `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` in another — the shell then loads from Vite with HMR. Docker builds the bundle in a `node:22-alpine` stage; the runtime image has no Node.
 
 **7. After Task 7 (hook + docs + guidelines)**
 > The post-edit hook now runs `eslint --fix`, `prettier --write` and `tsc --noEmit` when you edit `web/**/*.ts(x)` (skips with a hint if `web/node_modules` is missing). New: `docs/frontend-spa.md` (how to flip a page), three sync-map rows in `CONTRIBUTING.md`, a `### Frontend toolchain (web/)` subsection, and SPA paragraphs in `CLAUDE.md` + the `agnes-conventions` web-page / design-system references.
@@ -104,7 +104,7 @@ The named alternative when the gate says no is not "Jinja as-is". It is the same
 
 Ordered by value; each item is a wave under the same gates. Nothing here touches the desktop client.
 
-1. **More admin pages in generous, gated waves.** Pick by churn and complaints (TCRD issues), not alphabetically. Each flip = file route + JSON entry + posture + page test + parity baseline (recipe in `docs/frontend-spa.md`).
+1. **More admin pages in generous, gated waves.** Pick by churn and complaints (TCRD issues), not alphabetically. Each flip = file route + JSON entry + posture + page test + parity baseline + **mirror entry** (recipe in `docs/frontend-spa.md`). Task 8 is a precondition for this wave, not a parallel nicety: the registry and the new-feature rule exist so that a dozen flips do not have to be reconstructed afterwards, and so that ordinary product work during the wave has a stated home (spec §7.2).
 2. **Gated / feature-flagged pages last** — they have the fewest users and the least parity evidence.
 3. **~22 suspicious API routes + stale fetch literals** → deprecate-or-wire follow-ups per census §3 (not re-listed here).
 4. **Telemetry for behavioural deadness** (`usage_turns`, `llm_calls`, `audit_log`, proxy log) before pruning anything the census marked *live but unused*.
@@ -140,7 +140,11 @@ Ordered by value; each item is a wave under the same gates. Nothing here touches
 | `app/web/static/css/knowledge_digests.css` | Page CSS extracted from the legacy template | 5 |
 | `.github/workflows/ci.yml`, `frontend-gates.yml`, `Dockerfile`, `.dockerignore`, `.gitignore` | CI + image | 4, 6 |
 | `scripts/post-edit-quality.sh` | TS/TSX hook arm | 7 |
-| `docs/frontend-spa.md`, `CONTRIBUTING.md`, `CLAUDE.md`, skill references | Recipe + guidelines | 7 |
+| `docs/frontend-spa.md`, `CONTRIBUTING.md`, `CLAUDE.md`, skill references | Recipe + guidelines | 7, 8 |
+| `web/mirrors.json` | Registry: which pages currently have two heads, and the files they share | 8 |
+| `scripts/frontend_mirror_notice.py` | Post-edit hook arm — names the twin when either head is edited | 8 |
+| `tests/test_frontend_mirrors.py` | Guard: the registry stays in step with `spa-routes.json` and the gate manifest | 8 |
+| `.claude/rules/frontend-mirrors.md` | Session-start rule: mirrors exist, the registry is where they are listed | 8 |
 
 ---
 
@@ -1929,7 +1933,7 @@ source .venv/bin/activate
 .venv/bin/pytest tests/test_html_cache_control.py tests/test_design_system_contract.py tests/test_web_asset_reachability.py -q --tb=short
 ```
 
-Expected: `check` green; `app/web/static/spa/.vite/manifest.json` exists and is ignored by git; the reachability guard from Task 1 skips `spa/` (its `SKIP_PARTS`). Smoke the shell: `AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` plus `pnpm --dir web dev` — with the pilot still `spa: false` no page uses it yet; Task 6 flips.
+Expected: `check` green; `app/web/static/spa/.vite/manifest.json` exists and is ignored by git; the reachability guard from Task 1 skips `spa/` (its `SKIP_PARTS`). Smoke the shell: `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` plus `pnpm --dir web dev` — with the pilot still `spa: false` no page uses it yet; Task 6 flips.
 
 - [ ] **Step 12: Commit**
 
@@ -2728,7 +2732,7 @@ source .venv/bin/activate
 
 Expected: `check` green (lint, format, typecheck, 9 + 3 vitest files, build writes `app/web/static/spa/`); pytest green — `test_real_route_list_is_valid` accepts the second stylesheet, the reachability guard sees `knowledge_digests.css` linked from the template.
 
-To eyeball the React page before the flip: temporarily set `"spa": true` in `web/spa-routes.json` (do NOT commit), run `pnpm --dir web dev` (or the `agnes-web-dev` launch entry) and `AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload`, open `/admin/knowledge-digests`, compare with `/_legacy/admin/knowledge-digests`. Revert the flag before committing — Task 6 flips it under the gates.
+To eyeball the React page before the flip: temporarily set `"spa": true` in `web/spa-routes.json` (do NOT commit), run `pnpm --dir web dev` (or the `agnes-web-dev` launch entry) and `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload`, open `/admin/knowledge-digests`, compare with `/_legacy/admin/knowledge-digests`. Revert the flag before committing — Task 6 flips it under the gates.
 
 - [ ] **Step 10: Commit**
 
@@ -3086,11 +3090,14 @@ able to tell which one they got.
 ```bash
 pnpm --dir web install          # once
 pnpm --dir web dev              # Vite on :5173 (or the agnes-web-dev launch entry)
-AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload
+LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload
 pnpm --dir web check            # lint + format + typecheck + test + build — what CI runs
 ```
 
 With `AGNES_SPA_DEV_SERVER` set the shell loads the bundle from Vite (HMR) instead of the manifest. Unset, it serves the last `pnpm build`.
+`LOCAL_DEV_MODE=1` is not optional company for it: `dev_server_from_env` returns `None` outside local dev mode
+(`app/web/spa.py`), so the variable alone is read and discarded and the shell quietly serves the built bundle —
+the one failure that looks like HMR simply not working.
 
 ## Gotchas
 
@@ -3225,6 +3232,629 @@ git commit -m "docs(web): SPA recipe, guidelines, sync-map rows, post-edit hook 
 
 ---
 
+### Task 8: Mirror registry, the twin notice, and the rule for building new features
+
+**Files:**
+- Create: `web/mirrors.json`, `scripts/frontend_mirror_notice.py`, `tests/test_frontend_mirrors.py`, `.claude/rules/frontend-mirrors.md`
+- Modify: `.gitignore` (the `.claude/*` allowlist at :2–11), `scripts/post-edit-quality.sh` (after `FILE_PATH` is parsed, before the `KIND` dispatch), `app/web/spa.py` (`SpaRoute`, `load_spa_routes`, `build_spa_router`), `web/spa-routes.json`, `tests/test_spa_shell.py`, `docs/frontend-spa.md`, `CONTRIBUTING.md` (sync-map), `CLAUDE.md`, `changelog.d/frontend-spa-shell.md`
+
+**Interfaces:**
+- Consumes: Task 3's `SpaRoute` / `load_spa_routes` / `SPA_ROUTES_PATH`, Task 6's flipped pilot route and its `/_legacy` twin, Plan B's `web/gates/pages.json`, Task 7's `scripts/post-edit-quality.sh` `KIND` dispatcher and `docs/frontend-spa.md`.
+- Produces: `web/mirrors.json` (the registry every later flip appends to), `scripts/frontend_mirror_notice.py::notices_for(path, registry) -> list[str]`, and `SpaRoute.legacy: bool` — `legacy: false` declares a React page with no Jinja twin, which is what makes a *new* page cheaper than a migrated one.
+
+This task is why the plan does not end at Task 7. Tasks 1–7 produce the
+project's first mirror: one page rendered two ways, sharing one stylesheet and
+one legacy JS module. Nothing in the tree says so, and nothing tells the agent
+editing one side that the other exists — which is how the pilot's first days
+produced three drift defects (row actions stacking instead of sitting inline, a
+scroll-cue module the React mount never registered with, legacy `:root` tokens
+the design system redefined in an incompatible format), each found by a person
+in a browser rather than by a gate. Spec §7.1 and §7.2.
+
+The registry is written now, with one entry, rather than after a dozen flips,
+when it would be archaeology.
+
+- [ ] **Step 1: Write the failing freshness test**
+
+```python
+# tests/test_frontend_mirrors.py
+"""The mirror registry is a fact about the tree, so the tree must enforce it.
+
+Project: Agnes — platform for analyzing structured data with extraction,
+  facts, and semantic search; operates offline, in-app.
+Module: tests/test_frontend_mirrors.py
+Deps:   pytest
+Tested: web/mirrors.json, scripts/frontend_mirror_notice.py
+
+A page flipped to React keeps its Jinja head until Phase 6. Both heads read the
+same page CSS and the same legacy JS, so a change to either side can move the
+other, or fail to. ``web/mirrors.json`` is the list of pages in that state and
+``scripts/frontend_mirror_notice.py`` is what says so at the moment of editing.
+A registry nobody keeps current is worse than none, hence this test.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MIRRORS = REPO_ROOT / "web" / "mirrors.json"
+SPA_ROUTES = REPO_ROOT / "web" / "spa-routes.json"
+GATE_PAGES = REPO_ROOT / "web" / "gates" / "pages.json"
+
+
+def _mirrors() -> list[dict]:
+    return json.loads(MIRRORS.read_text())["mirrors"]
+
+
+def _spa_routes() -> list[dict]:
+    return json.loads(SPA_ROUTES.read_text())["routes"]
+
+
+def test_every_mirrored_route_is_an_spa_route() -> None:
+    by_path = {r["path"]: r for r in _spa_routes()}
+    for m in _mirrors():
+        route = by_path.get(m["route"])
+        assert route is not None, f"{m['route']} is in mirrors.json but not in spa-routes.json"
+        assert route["spa"] is True, f"{m['route']} is registered as a mirror but is not served as SPA"
+        assert route.get("legacy", True) is True, (
+            f"{m['route']} declares legacy:false (no Jinja twin) yet has a mirror entry"
+        )
+
+
+def test_every_flipped_route_with_a_jinja_twin_is_registered() -> None:
+    registered = {m["route"] for m in _mirrors()}
+    missing = [
+        r["path"]
+        for r in _spa_routes()
+        if r["spa"] and r.get("legacy", True) and r["path"] not in registered
+    ]
+    assert not missing, (
+        "flipped pages with a Jinja twin and no mirrors.json entry: "
+        + ", ".join(missing)
+        + " — add the entry in the PR that flips the page (docs/frontend-spa.md)"
+    )
+
+
+def test_every_registered_path_exists() -> None:
+    for m in _mirrors():
+        for label, rel in (("jinja", m["heads"]["jinja"]), ("react", m["heads"]["react"])):
+            assert (REPO_ROOT / rel).exists(), f"{m['route']} {label} head missing: {rel}"
+        for shared in m["shared"]:
+            assert (REPO_ROOT / shared["path"]).exists(), (
+                f"{m['route']} shared file missing: {shared['path']}"
+            )
+            assert shared["note"].strip(), (
+                f"{m['route']} shared file {shared['path']} has no note — say what the "
+                "dependency is, or the notice tells an agent nothing"
+            )
+
+
+def test_mirror_metadata_is_well_formed() -> None:
+    for m in _mirrors():
+        assert m["legacy_route"] == f"/_legacy{m['route']}", m["route"]
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", m["flipped"]), m["route"]
+
+
+def test_both_heads_are_covered_by_the_parity_gate(shared_app) -> None:
+    """A mirror the gate does not render is a mirror nothing compares.
+
+    The two heads are covered asymmetrically, and deliberately. Only the
+    CANONICAL path is a manifest entry: ``scripts/list_web_routes.py`` excludes
+    ``/_legacy/`` because the twin is the *reference* side of the comparison,
+    rendered from the canonical entry through ``legacyEntryOf`` — same masks,
+    same tolerance. Adding the twin to ``pages.json`` to satisfy an assertion
+    here would fail ``test_manifest_matches_router`` as an entry with no route.
+    So the twin's half of the check is that it is actually SERVED: a mirror
+    whose ``/_legacy`` route was never registered fails the gate on a 404,
+    which reads as a rendering difference and costs an afternoon to unpick.
+    """
+    if not GATE_PAGES.exists():  # pragma: no cover - Plan B not landed in this tree
+        pytest.skip("web/gates/pages.json not present")
+    gated = {p["path"] for p in json.loads(GATE_PAGES.read_text())["pages"]}
+    served = {getattr(r, "path", None) for r in shared_app.routes}
+    for m in _mirrors():
+        assert m["route"] in gated, (
+            f"{m['route']} is not in web/gates/pages.json — run "
+            "scripts/list_web_routes.py --write"
+        )
+        assert m["legacy_route"] in served, (
+            f"{m['legacy_route']} is not registered in app/web — the parity gate's "
+            "legacy render would 404. Register the mirror route in the PR that "
+            "flips the page (it is NOT in web/gates/pages.json, and must not be)"
+        )
+
+
+def test_every_stylesheet_the_route_declares_is_registered_as_shared() -> None:
+    """The one class of shared asset a machine can enumerate, enumerated.
+
+    ``spa-routes.json`` already names the legacy stylesheets the shell links
+    for a flipped page — they are shared with the Jinja twin by construction,
+    since that is where the list came from. Anything beyond them (a JS module
+    that binds the page's DOM, a token file two stylesheets both import)
+    remains a judgement call the flipping PR makes; see the note below.
+    """
+    by_path = {r["path"]: r for r in _spa_routes()}
+    for m in _mirrors():
+        declared = {s.lstrip("/") for s in by_path[m["route"]].get("stylesheets", [])}
+        registered = {s["path"].split("app/web/static/", 1)[-1] for s in m["shared"]}
+        missing = sorted(declared - registered)
+        assert not missing, (
+            f"{m['route']} links {missing} from spa-routes.json but does not list "
+            "them in mirrors.json — the notice would stay silent on an edit to a "
+            "file both heads render from"
+        )
+```
+
+`test_every_stylesheet_…` closes the half of registry completeness that is
+derivable. The other half is not: a legacy JS module that binds the page's DOM,
+or a token file a stylesheet imports, is shared through behaviour rather than
+through a list anything already holds, and inferring it would mean parsing
+templates and JS for a guess that fails open. That half stays with the PR that
+flips the page — which is why **Step 7** puts the registry entry in the same
+checklist as the flip, and why every `shared` entry is required to carry a
+`note`: an entry nobody could justify writing is an entry the reviewer
+challenges.
+
+- [ ] **Step 2: Run it and watch it fail**
+
+```bash
+source .venv/bin/activate
+.venv/bin/pytest tests/test_frontend_mirrors.py -q --tb=short
+```
+
+Expected: every test errors with `FileNotFoundError: web/mirrors.json`.
+
+- [ ] **Step 3: Write the registry with the pilot's entry**
+
+```json
+{
+  "$comment": "Pages that currently have TWO heads: a React page and the Jinja twin it was migrated from. One entry per flipped page, appended by the PR that flips it and DELETED by the PR that deletes the Jinja template (Phase 6) — so this file is both the drift warning and the migration's burn-down list. scripts/frontend_mirror_notice.py reads it on every edit; tests/test_frontend_mirrors.py keeps it honest. A new React page that never had a Jinja head does not belong here: give its spa-routes.json entry legacy:false instead.",
+  "mirrors": [
+    {
+      "route": "/admin/knowledge-digests",
+      "legacy_route": "/_legacy/admin/knowledge-digests",
+      "flipped": "2026-09-24",
+      "heads": {
+        "jinja": "app/web/templates/admin_knowledge_digests.html",
+        "react": "web/src/features/knowledge-digests/"
+      },
+      "shared": [
+        {
+          "path": "app/web/static/css/knowledge_digests.css",
+          "note": "the page stylesheet both heads link; a selector that stops matching one head's markup silently restyles only the other"
+        },
+        {
+          "path": "app/web/static/js/table_scroll_cue.js",
+          "note": "binds .data-table-wrap at DOMContentLoaded, which on an SPA page is before React has rendered one; the React table must call window.AgnesTableScrollCue.scan() on mount or the pinned-column shadow is missing"
+        },
+        {
+          "path": "app/web/static/css/design-tokens.css",
+          "note": "owns the legacy :root token names; the compiled design system declares thirteen of the same names in channel format, which is why web/src/build-plugins/scope-design-tokens.ts moves the design system's copies onto #agnes-spa"
+        },
+        {
+          "path": "app/web/static/css/icon_btn.css",
+          "note": "row-action button styling; both heads must emit the same wrapper markup or the buttons stack instead of sitting inline"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- [ ] **Step 4: Run the test and watch it pass**
+
+```bash
+.venv/bin/pytest tests/test_frontend_mirrors.py -q --tb=short
+```
+
+Expected: 5 passed.
+
+- [ ] **Step 5: Write the failing test for the notice, then the notice**
+
+Append to `tests/test_frontend_mirrors.py`:
+
+```python
+def test_notice_fires_for_every_registered_path() -> None:
+    """Every path in an entry must produce a notice naming the twin."""
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from frontend_mirror_notice import notices_for  # noqa: PLC0415
+
+    registry = _mirrors()
+    for m in registry:
+        for rel in (m["heads"]["jinja"], m["heads"]["react"], *(s["path"] for s in m["shared"])):
+            out = "\n".join(notices_for(rel, registry))
+            assert m["route"] in out, f"no notice for {rel}"
+            assert m["legacy_route"] in out, f"notice for {rel} does not name the Jinja twin"
+
+
+def test_notice_fires_for_a_file_inside_a_registered_directory() -> None:
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from frontend_mirror_notice import notices_for  # noqa: PLC0415
+
+    registry = _mirrors()
+    react_dir = registry[0]["heads"]["react"].rstrip("/")
+    assert notices_for(f"{react_dir}/DigestTable.tsx", registry), (
+        "an edit inside the React feature directory must be recognised"
+    )
+
+
+def test_notice_is_silent_for_an_unrelated_file() -> None:
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from frontend_mirror_notice import notices_for  # noqa: PLC0415
+
+    assert notices_for("src/db.py", _mirrors()) == []
+    assert notices_for("app/web/static/css/design-tokens.css.bak", _mirrors()) == []
+```
+
+Run: `.venv/bin/pytest tests/test_frontend_mirrors.py -q` → the three new tests fail with `ModuleNotFoundError: frontend_mirror_notice`.
+
+Then write it:
+
+```python
+#!/usr/bin/env python3
+"""Name the other head when an agent edits one side of a mirrored page.
+
+Project: Agnes — platform for analyzing structured data with extraction,
+  facts, and semantic search; operates offline, in-app.
+Module: scripts/frontend_mirror_notice.py
+Deps:   stdlib only
+Tested: tests/test_frontend_mirrors.py
+
+Called by scripts/post-edit-quality.sh with the edited path. Reads
+``web/mirrors.json`` and prints, to stderr, the twin of any mirrored page the
+path belongs to. ADVISORY on purpose: it always exits 0. Plenty of edits
+legitimately touch one head only, so blocking here would train the reader to
+ignore it; what blocks is the parity gate in CI. The value is timing — the
+notice arrives while the file is open, not at session start, and it is matched
+on the path rather than on a judgement about relevance.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MIRRORS_PATH = REPO_ROOT / "web" / "mirrors.json"
+
+
+def load_registry(path: Path = MIRRORS_PATH) -> list[dict]:
+    try:
+        return json.loads(path.read_text())["mirrors"]
+    except (OSError, ValueError, KeyError):
+        return []  # never break an edit over a missing or malformed registry
+
+
+def _relative(path: str) -> str:
+    """Normalise an absolute or repo-relative path to repo-relative POSIX form."""
+    p = Path(path)
+    if p.is_absolute():
+        try:
+            p = p.resolve().relative_to(REPO_ROOT.resolve())
+        except ValueError:
+            return path
+    return p.as_posix()
+
+
+def _covers(entry_path: str, edited: str) -> bool:
+    """True when ``edited`` IS ``entry_path`` or lives inside it as a directory.
+
+    The directory branch compares on a trailing slash rather than ``startswith``
+    so ``.../knowledge_digests.css.bak`` does not match
+    ``.../knowledge_digests.css``.
+    """
+    entry_path = entry_path.rstrip("/")
+    return edited == entry_path or edited.startswith(f"{entry_path}/")
+
+
+def notices_for(path: str, registry: list[dict] | None = None) -> list[str]:
+    edited = _relative(path)
+    out: list[str] = []
+    for m in registry if registry is not None else load_registry():
+        hits = [
+            ("react head", m["heads"]["react"], ""),
+            ("jinja head", m["heads"]["jinja"], ""),
+            *(("shared", s["path"], s["note"]) for s in m["shared"]),
+        ]
+        hit = next((h for h in hits if _covers(h[1], edited)), None)
+        if hit is None:
+            continue
+        kind, _, note = hit
+        lines = [
+            f"frontend-mirror: {edited} is the {kind} of a page that currently has TWO heads.",
+            f"  {m['route']}  (React, flipped {m['flipped']})",
+            f"  {m['legacy_route']}  (Jinja)",
+            f"  heads:  {m['heads']['jinja']}",
+            f"          {m['heads']['react']}",
+        ]
+        if note:
+            lines.append(f"  why:    {note}")
+        lines.append(f"  verify: pnpm --dir web gates -- --grep \"{m['route']}\"")
+        lines.append("  Change that lands on one head only? Say so in the PR body, or fix both.")
+        out.append("\n".join(lines))
+    return out
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        return 0
+    for notice in notices_for(argv[1]):
+        print(notice, file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
+```
+
+Run the file's tests again: 8 passed.
+
+- [ ] **Step 6: Wire it into the post-edit hook**
+
+In `scripts/post-edit-quality.sh`, immediately after `FILE_PATH` is parsed and
+the `cd` to the repo root, *before* the `KIND` dispatch:
+
+```bash
+# Mirrored page? Name the other head while the file is open. Advisory: never
+# changes the hook's exit status (docs/frontend-spa.md → Mirrors).
+if [ -f web/mirrors.json ] && command -v python3 >/dev/null 2>&1; then
+  python3 scripts/frontend_mirror_notice.py "$FILE_PATH" || true
+fi
+```
+
+It runs before the dispatch on purpose: a mirror's shared files span `.html`,
+`.css`, `.js` and `.tsx`, and each of those leaves the script through a
+different arm.
+
+Smoke test without an editor:
+
+```bash
+printf '{"tool_input":{"file_path":"%s/app/web/static/js/table_scroll_cue.js"}}' "$PWD" | scripts/post-edit-quality.sh; echo "exit=$?"
+printf '{"tool_input":{"file_path":"%s/src/db.py"}}' "$PWD" | scripts/post-edit-quality.sh >/dev/null; echo "exit=$?"
+```
+
+Expected: the first prints the `frontend-mirror:` block naming
+`/_legacy/admin/knowledge-digests` and exits 0; the second prints no
+`frontend-mirror:` line (ruff output only).
+
+- [ ] **Step 7: The session-start rule file**
+
+`.claude/rules/` is currently ignored (`/.gitignore:2` ignores `.claude/*` with
+an allowlist). Add one line after `!.claude/launch.json`:
+
+```gitignore
+!.claude/rules/
+```
+
+Then `.claude/rules/frontend-mirrors.md`:
+
+```markdown
+# Frontend: some pages currently have two heads
+
+While the React migration runs, a migrated page exists twice — a React page and
+the Jinja twin it came from, at `/_legacy<path>` — and the two share page CSS,
+legacy JS modules and the `:root` token namespace. Changing one head without
+the other is the characteristic defect of this migration; it has already
+shipped three times, each caught by a person comparing the pages in a browser.
+
+**Which pages, and which files:** `web/mirrors.json`. Do not keep a copy of
+that list here — the registry is generated per flip and this file must not grow
+with it.
+
+**You do not have to remember any of this.** Editing a file that belongs to a
+mirrored page prints a `frontend-mirror:` notice naming the twin
+(`scripts/frontend_mirror_notice.py`, an arm of the post-edit hook). When it
+fires: change both heads, or state in the PR body why one side is deliberately
+different.
+
+**Building something new rather than migrating?** New pages are React with no
+Jinja twin, and a feature on a page that has not been migrated stays in Jinja —
+the feature does not pull that page's migration forward. Full rules:
+`docs/frontend-spa.md` → *Building a new feature while the migration is
+running*.
+```
+
+The file is deleted when the last entry leaves `web/mirrors.json`.
+
+- [ ] **Step 8: `legacy: false` — a React page with no Jinja twin**
+
+Add the failing test to `tests/test_spa_shell.py`:
+
+```python
+def test_route_without_a_jinja_twin_declares_legacy_false(tmp_path: Path) -> None:
+    """A brand-new React page has no page to mirror; the route list must say so."""
+    p = tmp_path / "r.json"
+    p.write_text(
+        json.dumps({"routes": [{"path": "/admin/new-thing", "spa": True, "legacy": False}]})
+    )
+    (route,) = spa.load_spa_routes(p)
+    assert route.legacy is False
+
+
+def test_legacy_defaults_to_true_for_a_migrated_route(tmp_path: Path) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/admin/knowledge-digests", "spa": True}]}))
+    (route,) = spa.load_spa_routes(p)
+    assert route.legacy is True
+```
+
+Then in `app/web/spa.py`, add the field to `SpaRoute` (after `admin`):
+
+```python
+    # False for a page that was BUILT in React and never had a Jinja rendering:
+    # there is no /_legacy twin to register, no parity baseline to compare
+    # against and no mirrors.json entry. A migrated page is always True.
+    legacy: bool = True
+```
+
+and read it in `load_spa_routes` alongside `admin`:
+
+```python
+            legacy=bool(entry.get("legacy", True)),
+```
+
+The `/_legacy` route is registered in `app/web/router.py` per page, not
+generated here, so `legacy: false` simply means no such registration is
+written. `tests/test_frontend_mirrors.py` (Step 1) already asserts the two
+directions — a `legacy: false` route may not have a mirror entry, and a
+`legacy: true` flipped route must.
+
+**The gate must read the field too, or `legacy: false` is a Python-only
+opinion.** `web/gates/parity.spec.ts` selects its legacy pairs from
+`spa-routes.json`, and a filter on `spa` alone walks a React-only page into a
+comparison against a `/_legacy` path nothing serves — the gate then fails on a
+404 that reads as a rendering difference. Plan B's Task 3 carries that half:
+`SpaRoute` declares `legacy?: boolean`, `loadSpaRoutes` normalises an absent
+field to `true`, and the legacy describe filters `r.spa && r.legacy !== false`
+(*Plan B, Task 3, Step 1 and Step 4*). If Plan B has already landed when this
+task runs, make that change here instead — the selftest and a11y gates keep
+covering the page either way, since both iterate the manifest, not this list.
+
+- [ ] **Step 9: `docs/frontend-spa.md` — the two sections this task exists for**
+
+Append after the `## Gotchas` list:
+
+```markdown
+## Mirrors: a flipped page has two heads until Phase 6
+
+Flipping a page does not delete the Jinja one. Until its template is removed,
+the page is rendered two ways from one set of shared assets — the page CSS, the
+legacy JS modules that bind to its DOM, and the `:root` design tokens. Three
+defects shipped from exactly that shape in the pilot's first days: row-action
+buttons that stacked because only one head kept the wrapper markup, a missing
+pinned-column shadow because the React mount never registered with
+`table_scroll_cue.js`, and a filter input that lost its border because the
+compiled design system redefined thirteen legacy `:root` token names in a
+format the legacy rules cannot use.
+
+`web/mirrors.json` lists every page in that state, both heads, and each shared
+file with a note saying what the dependency is. Two things read it:
+
+- `scripts/frontend_mirror_notice.py`, an arm of the post-edit hook, prints the
+  twin when you edit any file an entry names. Advisory — it never blocks.
+- `tests/test_frontend_mirrors.py` keeps the registry in step with
+  `web/spa-routes.json` and `web/gates/pages.json`.
+
+**Flipping a page adds an entry** (step 7 of *Adding a page*). **Deleting the
+Jinja template removes it**, in the same commit — which makes the file the
+migration's burn-down list. A React page that never had a Jinja head is not a
+mirror: give it `"legacy": false` in `web/spa-routes.json` instead.
+
+## Building a new feature while the migration is running
+
+The migration takes long enough that ordinary product work happens inside it.
+Without a rule, each feature becomes an argument about which stack it belongs
+in, and the migration order ends up set by the feature backlog.
+
+| The work | Build it | Its gate |
+|---|---|---|
+| A brand-new page | React. `"spa": true, "legacy": false` — no `/_legacy` twin, no mirror entry, one head | the parity gate's **selftest** (it renders like any other page, and must render identically twice), the a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. Only the *legacy* comparison is skipped — that one diffs a React head against a Jinja one, and this page has no Jinja head |
+| A change to an already-flipped page | Both heads, one change | parity gate + the twin notice |
+| A change to a page still on Jinja | Jinja, unchanged recipe. It does **not** trigger that page's migration | the gates a Jinja page already has |
+| A feature that really wants the React head first | Flip the page as its own PR, then build the feature on top | the flip carries the parity gate; the feature carries the new-page gates |
+
+Two rules make the table hold:
+
+- **Add no new legacy contract.** New work does not add a global file under
+  `app/web/static/css/` or `app/web/static/js/` that a future React head would
+  have to mirror. New styling belongs in the React feature or the design
+  system; new behaviour belongs in the component. Every mirror defect so far
+  came from a shared file of exactly that kind.
+- **Type new endpoints on the first commit** (`response_model` + the typing
+  ratchet), so a new page never owes an API migration later.
+
+Migration order lives in the roadmap
+(`../specs/2026-09-23-web-frontend-contracts-and-react-design.md` §16), not in
+whoever files the next request. Pulling a page forward is a decision recorded
+in that plan, not a side effect of a feature PR.
+```
+
+And extend *Adding a page* — a paragraph above the numbered list, which splits
+the two cases the one recipe had been conflating, and a seventh step:
+
+```markdown
+Steps 3, 5, 6 and 7 are the *migration* path: they exist because the page
+already renders from Jinja. **A brand-new page has no Jinja twin**, so it takes
+a shorter route: step 2 declares `"spa": true, "legacy": false` straight away
+(there is no `false` → `true` flip later), its CSS is written in the React
+feature instead of extracted from a template (step 3), nothing is registered
+under `/_legacy` and no page test is re-pointed at it (steps 5 and 6), and
+there is no second head to mirror (step 7). What remains is: type the API
+(1), add the route entry (2), write the page (4), add a shell test and run the
+gates (the tail of 6).
+
+It also owes one step a flip never does: a new page is a **new route**, and
+both the selftest and the a11y gate iterate `web/gates/pages.json`. Run
+`.venv/bin/python scripts/list_web_routes.py --write` and commit the manifest,
+or the page is in neither run — `tests/test_web_pages_manifest.py` fails the
+PR rather than letting it land ungated. Flipping a page changes no route, so
+its manifest entry is already there.
+```
+
+```markdown
+7. **Register the mirror.** Append an entry to `web/mirrors.json`: both heads,
+   and every file the two share with a note saying what the dependency is.
+   `tests/test_frontend_mirrors.py` fails the PR if the entry is missing. A new
+   page with no Jinja twin skips this and declares `"legacy": false` instead.
+```
+
+- [ ] **Step 10: Sync-map row, `CLAUDE.md`, changelog**
+
+Append to the sync-map table in `CONTRIBUTING.md`, after the rows Task 7 added:
+
+```markdown
+| A page is flipped to React (`spa: true`) while its Jinja template still exists | An entry in `web/mirrors.json` naming both heads and every shared CSS/JS file; removed again in the commit that deletes the template | BLOCKING | yes — `tests/test_frontend_mirrors.py` |
+| A file named by a `web/mirrors.json` entry changes | The other head of that page changes too, or the PR body says why one side is deliberately different | advisory at edit time (`scripts/frontend_mirror_notice.py`), blocking in CI | partial — `frontend-gates` compares the two renderings |
+```
+
+In `CLAUDE.md`, extend the `**SPA pages (React, `web/`).**` paragraph Task 7
+added with one sentence:
+
+```markdown
+A flipped page keeps two heads until Phase 6: `web/mirrors.json` lists them with the files they share, and editing one prints the twin. New pages are React with `"legacy": false` and no twin; a feature on a page that has not been migrated stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*).
+```
+
+Add to `changelog.d/frontend-spa-shell.md` under `### Internal`:
+
+```markdown
+- `web/mirrors.json` records every page that currently has both a React and a Jinja rendering, with the CSS and JS the two share; editing one side prints the other (post-edit hook), and `tests/test_frontend_mirrors.py` keeps the list in step with the route list and the gate manifest.
+```
+
+- [ ] **Step 11: Run the guards**
+
+```bash
+source .venv/bin/activate
+.venv/bin/pytest tests/test_frontend_mirrors.py tests/test_spa_shell.py tests/test_changelog_integrity.py -q --tb=short
+python scripts/verify_syncmap.py
+```
+
+Expected: PASS, and `verify_syncmap.py` reports no missing mirror for the two
+new rows.
+
+- [ ] **Step 12: Commit**
+
+```bash
+git add web/mirrors.json scripts/frontend_mirror_notice.py tests/test_frontend_mirrors.py \
+        .claude/rules/frontend-mirrors.md .gitignore scripts/post-edit-quality.sh \
+        app/web/spa.py web/spa-routes.json tests/test_spa_shell.py \
+        docs/frontend-spa.md CONTRIBUTING.md CLAUDE.md changelog.d/frontend-spa-shell.md
+git commit -m "feat(web): register mirrored pages and warn on edits to either head"
+```
+
+---
+
 ## Appendix: API routes the census flagged as suspicious
 
 Task 2 types only the five knowledge-digest routes. The liveness census (`../specs/2026-09-23-web-frontend-liveness-census.md` §3) lists ≈20–25 routes with no non-test consumer; none is touched by this plan. The rule for later waves: when a page flip needs a route from that list, type it (Task 2 pattern) and it leaves the list; when a wave finishes and a route on the list still has no consumer, deprecate it with a `changelog.d` fragment rather than carrying it into the typed API. Do not delete routes in a frontend wave.
@@ -3252,6 +3882,8 @@ Run after the last task was written, against the spec with fresh eyes. Issues fo
 | Guidelines: CLAUDE.md `### Web pages`, `web-page.md`, `design-system.md`, CONTRIBUTING sync-map rows, post-edit hook for TypeScript | Task 7 Steps 1–7 | covered |
 | Team communication: an update for every change that affects how others work | `## Team communication` (seven drafts, `#<team-channel>` placeholder; posting needs the user's per-message go-ahead) | covered |
 | Dead-code pruning first, guarded | Task 1 (nine files; `tests/test_web_asset_reachability.py`) | covered |
+| ADR-FE-4: a migrated page is a mirror, and every mirror is registered (spec §7.1) | Task 8 Steps 1–7 (`web/mirrors.json`, `scripts/frontend_mirror_notice.py` as a post-edit hook arm, `.claude/rules/frontend-mirrors.md`, `tests/test_frontend_mirrors.py`) | covered |
+| ADR-FE-5: new features are built on the target head and never reorder the migration (spec §7.2) | Task 8 Steps 8–10 (`SpaRoute.legacy`, the decision table in `docs/frontend-spa.md`, the two supporting rules, sync-map row) | covered |
 | Brand registry / per-customer theme packs; layout (menu position) configurability | `## What comes after Plan C` — deliberately after the pilot proves the shell; Plan A carries the token contract this builds on | deferred, stated |
 | Chat (WebSocket) page migration; the `router.py` split; typing the remaining ~417 untyped API routes | `## What comes after Plan C`; Appendix lists the suspicious routes and forbids deleting any in a frontend wave | deferred, stated |
 | Desktop client (`clients/macos/`) | Global Constraints: out of scope for this plan by the user's decision; the census §4 remains the record | out of scope, stated |
@@ -3266,7 +3898,8 @@ No spec requirement is without either a task or an explicit deferral line.
 
 Checked by grep across Tasks 2–7; every later use matches its definition.
 
-- `SpaRoute` fields `path, spa, title, chrome, guard, admin, stylesheets` (Task 3 dataclass) ↔ the keys in `web/spa-routes.json` (Task 3) ↔ the flip in Task 6 Step 1 (`"spa": true`) ↔ the recipe table in `docs/frontend-spa.md` (Task 7).
+- `SpaRoute` fields `path, spa, title, chrome, guard, admin, stylesheets` (Task 3 dataclass) ↔ the keys in `web/spa-routes.json` (Task 3) ↔ the flip in Task 6 Step 1 (`"spa": true`) ↔ the recipe table in `docs/frontend-spa.md` (Task 7) ↔ the `legacy` field Task 8 Step 8 appends (defaulting to `True`, so every route literal written in Tasks 3 and 6 stays valid unchanged).
+- `web/mirrors.json` entry keys `route, legacy_route, flipped, heads.{jinja,react}, shared[].{path,note}` (Task 8 Step 3) ↔ every access in `tests/test_frontend_mirrors.py` (Steps 1 and 5) ↔ `notices_for` in `scripts/frontend_mirror_notice.py` (Step 5) ↔ the recipe step in `docs/frontend-spa.md` (Step 9).
 - `GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}` (Task 3) ↔ `"guard": "knowledge_digests"` in the route JSON ↔ Task 7's recipe step "add a `GUARDS` entry".
 - Template context keys `spa_title`, `spa_stylesheets`, `spa_bootstrap_json`, `spa_asset_tags`, `spa_build_missing`, `spa_tokens_css` (Task 3 `render_spa_shell`) ↔ `_spa_shell.html` / `_spa_admin_shell.html` ↔ the Task 6 shell test, which asserts on the rendered ids (`agnes-spa`, `agnes-bootstrap`) and the page CSS, not on context keys.
 - Pydantic models `KnowledgeDigestPreview`, `KnowledgeDigestDetail`, `KnowledgeDigestList`, `CreateKnowledgeDigestRequest`, `UpdateKnowledgeDigestRequest` (Task 2 `response_model`s) ↔ TS aliases `DigestPreview`, `DigestDetail`, `CreateDigestRequest`, `UpdateDigestRequest` = `components['schemas'][…]` (Task 5 `types.ts`) ↔ the generated `src/api/schema.d.ts` (Task 4 `pnpm gen:api`).

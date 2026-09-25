@@ -164,7 +164,7 @@
       }
     },
     "menu.my_activity": {
-      "text": "My activity",
+      "text": "Activity center",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
