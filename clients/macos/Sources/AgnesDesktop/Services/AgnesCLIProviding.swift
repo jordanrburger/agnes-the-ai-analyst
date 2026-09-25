@@ -225,7 +225,7 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     case .all: arguments.append("--all")
     }
     if let limit {
-      // Task 6, Finding 12: a non-positive limit is a caller bug, not a
+      // A non-positive limit is a caller bug, not a
       // value to silently rewrite into something else the caller never
       // asked for.
       precondition(limit > 0, "listChatSessions(limit:) must be positive, got \(limit)")

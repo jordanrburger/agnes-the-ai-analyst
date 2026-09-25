@@ -464,7 +464,7 @@ public enum ChatRecordDecoder {
       // `id`): this positional id is shared by `SESSION` and the `history`
       // `OP_RESULT` (`decodeHistoryResult` below), and the history window is
       // capped at the last N messages — once that window slides, `hist-0`
-      // names a different message than it used to. Task 6's reconciliation
+      // names a different message than it used to. Reconciliation
       // should key its diffing on `(role, createdAt, content)` for any row
       // with this synthetic id shape rather than trusting id stability alone.
       id: value["id"]?.stringValue ?? "hist-\(index)",
