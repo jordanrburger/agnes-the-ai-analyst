@@ -1553,16 +1553,21 @@
     // 07:00:00.123" vs ISO with a T) — normalize to "YYYY-MM-DD HH:MM".
     return String(v).replace('T', ' ').slice(0, 16);
   }
+  // The same three words the Schedules tab uses for the same fact (its
+  // `_dispatch` map): the two surfaces are one click apart, and a status
+  // that reads "backlogged" here and "Still queued" there is two vocabularies
+  // for one thing. The titles keep the distinction that matters — whether
+  // Agnes got the job onto the queue, never whether the agent then succeeded.
   function schedStatusBadge(row) {
     var st = row.last_status;
     if (!st) return '';
     if (st === 'backlogged') {
-      return '<span class="ag-sch-status ag-sch-status--backlogged" title="The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.">backlogged</span>';
+      return '<span class="ag-sch-status ag-sch-status--backlogged" title="The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.">Still queued</span>';
     }
     if (st === 'failed_enqueue') {
-      return '<span class="ag-sch-status ag-sch-status--failed" title="The last due tick could not queue a run — check the server logs.">enqueue failed</span>';
+      return '<span class="ag-sch-status ag-sch-status--failed" title="The last due tick could not queue a run — check the server logs.">Could not queue</span>';
     }
-    return '<span class="ag-sch-status ag-sch-status--enqueued" title="The last due tick queued a run.">' + esc(st) + '</span>';
+    return '<span class="ag-sch-status ag-sch-status--enqueued" title="The last due tick queued a run.">' + (st === 'enqueued' ? 'Queued' : esc(st)) + '</span>';
   }
 
   function scheduleRows() {

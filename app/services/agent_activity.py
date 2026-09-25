@@ -142,6 +142,10 @@ def owner_schedules(
             and (r.get("agent_status") or "") != "draft"
             and any(i["id"] == c["id"] for i in issues_by_agent.get(r["agent_id"], ()))
         )
+    # A lapsed connection only a paused schedule or a draft's reaches is not
+    # about to fail anything: the card would say "its schedules will fail"
+    # over "(0 schedules)". Warn about what is actually in the way.
+    lapsed = [c for c in lapsed if c["affected"]]
 
     latest: dict[str, dict[str, Any]] = {}
     # EVERY run still asking for this owner, not only each schedule's newest.
@@ -150,6 +154,12 @@ def owner_schedules(
     # find: the failure had been followed by a success, so its row read
     # "Succeeded" with nothing on it to click. One read, grouped by cause.
     asking: dict[str, list[dict[str, Any]]] = {}
+    # How many runs of each schedule are asking — from the badge's own
+    # predicate with no limit, so the tab, the rail and the rows count the
+    # same schedules however many runs one noisy schedule has piled up. The
+    # run LIST below is capped and only supplies the ids a client can dismiss
+    # or fetch; it never decides whether a row is marked.
+    counts: dict[str, int] = {}
     runs_available = True
     try:
         repo = agent_runs_repo()
@@ -164,6 +174,7 @@ def owner_schedules(
             asking.setdefault(run.get("trigger_ref"), []).append(run)
         known = {row["id"] for row in rows}
         asking = {ref: runs for ref, runs in asking.items() if ref in known}
+        counts = {ref: n for ref, n in repo.count_attention_by_schedule(owner_user_id).items() if ref in known}
     except RequiresPostgresBackend:
         runs_available = False
     except Exception:
@@ -176,14 +187,22 @@ def owner_schedules(
     return OwnerSchedules(
         rows=sorted(
             (
-                _row(r, latest.get(r["id"]), asking.get(r["id"], ()), issues_by_agent.get(r["agent_id"], ()), now=now)
+                _row(
+                    r,
+                    latest.get(r["id"]),
+                    asking.get(r["id"], ()),
+                    issues_by_agent.get(r["agent_id"], ()),
+                    now=now,
+                    attention_count=counts.get(r["id"], 0),
+                )
                 for r in rows
             ),
             key=_order,
         ),
         runs_available=runs_available,
-        # Schedules with something asking, not runs — see `attention_total`.
-        attention_total=sum(1 for v in asking.values() if v),
+        # Schedules with something asking, not runs — the same number the rail
+        # badge shows (`count_attention_for_owner`), from the same predicate.
+        attention_total=len(counts),
         lapsed_connections=lapsed,
     )
 
@@ -367,6 +386,7 @@ def _row(
     connection_issues: Any = (),
     *,
     now: datetime,
+    attention_count: int | None = None,
 ) -> dict[str, Any]:
     last_run_at = row.get("last_run_at")
     enabled = bool(row.get("enabled"))
@@ -418,7 +438,11 @@ def _row(
         # case in which the reader could not otherwise find what the badge
         # counted. The ids let a client dismiss them and fetch them even when
         # they have scrolled off the bottom of the run history.
-        "attention_count": len(asking),
+        # The count comes from the unbounded per-schedule query when the
+        # caller has it; the ids are the capped list's, so a client can dismiss
+        # what it can see. A count above the ids means more is asking than the
+        # page fetched — still a marked row, still one problem.
+        "attention_count": attention_count if attention_count is not None else len(asking),
         "attention_run_ids": [r["id"] for r in asking],
         # The owner's connections this schedule's agent reaches that no longer
         # work — said BEFORE the run, with the fix. See `_connection_issues`.

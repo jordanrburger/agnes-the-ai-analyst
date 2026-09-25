@@ -179,7 +179,25 @@
 
   /** A Dismiss button that has done its job. */
   function settleDismissed(button) {
+    var body = button.closest("[data-act-runs-body]");
     button.replaceWith(cell("act-run-nolink", "Dismissed"));
+    recountOlderCaption(body);
+  }
+
+  /** The "N still asking for you" caption over the older runs counts the
+   *  Dismiss buttons still live under it; after one is pressed it says one
+   *  fewer, and goes quiet when the last one does — a caption still saying
+   *  "2" over one button and one "Dismissed" was the panel arguing with itself. */
+  function recountOlderCaption(body) {
+    var cap = body && body.querySelector(".act-runs-cap");
+    if (!cap || !/still asking/.test(cap.textContent)) return;
+    var left = 0, el = cap.nextElementSibling;
+    while (el && !el.classList.contains("act-runs-cap")) {
+      if (el.querySelector(".act-run-ack")) left++;
+      el = el.nextElementSibling;
+    }
+    if (left === 0) cap.textContent = "Dismissed — older than the runs below";
+    else cap.textContent = left === 1 ? "Still asking for you — older than the runs below" : left + " still asking for you — older than the runs below";
   }
 
   /** The ids of this schedule's runs still asking for the reader. */
@@ -323,6 +341,7 @@
       // Re-read rather than patching the row by hand: pausing changes the Next
       // run cell too (a paused schedule has none), and the server is what
       // decides that. One reload is cheaper than replicating the rule here.
+      saveView();
       window.location.reload();
     });
   }
@@ -357,6 +376,22 @@
     if (!left.length) {
       row.classList.remove("act-row--attn");
       row.removeAttribute("data-needs-attention");
+      // The FILTER reads the row too: "Needs you" matched this row through
+      // `data-state`, the sort pinned it through `data-attn`, and the menu's
+      // count said how many rows answer to it. A dismissed row that stayed in
+      // all three was a filter that showed a row with nothing asking on it.
+      row.dataset.state = (row.dataset.state || "")
+        .split("|")
+        .filter(function (t) { return t && t !== "attention"; })
+        .join("|");
+      row.removeAttribute("data-attn");
+      var opener = row.querySelector(".act-open");
+      if (opener && opener.getAttribute("aria-label")) {
+        opener.setAttribute("aria-label", opener.getAttribute("aria-label").replace(", needs you", ""));
+      }
+      var optCount = document.querySelector('#act-filter-menu [data-opt-count="attention"]');
+      if (optCount) optCount.textContent = String(Math.max(0, (parseInt(optCount.textContent, 10) || 0) - 1));
+      if (toolbar) toolbar.refresh();
       // The number counts SCHEDULES asking, not runs: it moves when this
       // row's last asking run is dismissed, not on every one — one schedule
       // failing nightly against one dead token is one problem.
@@ -457,7 +492,20 @@
               id: "dismiss",
               label: "Dismiss",
               run: function () {
-                dismissRow(row);
+                dismissRow(row).then(function (ok) {
+                  if (ok) return;
+                  // The inline button says "Couldn’t dismiss" in place; the
+                  // menu has closed by now, so the row says it instead — a
+                  // menu that closed and changed nothing looked like it worked.
+                  var last = row.cells && row.cells[3];
+                  if (last && !last.querySelector(".act-attn-note--err")) {
+                    var err = document.createElement("span");
+                    err.className = "act-attn-note act-attn-note--err";
+                    err.textContent = "· Couldn’t dismiss — try again";
+                    last.appendChild(err);
+                  }
+                  if (window.appToast) window.appToast({ msg: "Couldn’t dismiss — try again.", kind: "error" });
+                });
               },
             }
           : null,
@@ -496,9 +544,50 @@
    *  whatever open/closed state the reader left it in; and rows that need the
    *  reader stay on top through every sort — that band is the table's shape,
    *  the reason the badge sent anyone here, not one order among several. */
+  var toolbar = null;
+  var VIEW_KEY = "agnes.schedules.view";
+
+  /** Search, filters and sort are page state the toolbar keeps in the DOM.
+   *  Pausing a schedule reloads the page (the server decides the Next run
+   *  cell), and a reload that came back to the whole list threw away the
+   *  narrowing the reader was in the middle of. Kept across that one reload,
+   *  and only that one: a fresh visit starts from everything. */
+  function saveView() {
+    try {
+      var facets = {};
+      Array.prototype.forEach.call(document.querySelectorAll("#act-filter-menu input[data-facet]:checked"), function (i) {
+        if (i.value === "all") return;
+        var key = i.getAttribute("data-facet");
+        (facets[key] = facets[key] || []).push(i.value);
+      });
+      var search = document.getElementById("act-search");
+      var sort = document.getElementById("act-sort");
+      sessionStorage.setItem(VIEW_KEY, JSON.stringify({
+        q: search ? search.value : "",
+        facets: facets,
+        sort: sort ? sort.value : "",
+      }));
+    } catch (e) { /* private mode: the view is simply not kept */ }
+  }
+  function restoreView() {
+    var raw = null;
+    try { raw = sessionStorage.getItem(VIEW_KEY); sessionStorage.removeItem(VIEW_KEY); } catch (e) { return; }
+    if (!raw || !toolbar) return;
+    var v;
+    try { v = JSON.parse(raw); } catch (e) { return; }
+    var search = document.getElementById("act-search");
+    if (search && v.q) search.value = v.q;
+    Object.keys(v.facets || {}).forEach(function (key) {
+      (v.facets[key] || []).forEach(function (val) { toolbar.setFacet(key, val, true); });
+    });
+    var sort = document.getElementById("act-sort");
+    if (sort && v.sort && sort.value !== v.sort) toolbar.setSort(v.sort);
+    toolbar.apply();
+  }
+
   function wireToolbar() {
     if (!window.FilterToolbar || !document.getElementById("act-search")) return;
-    window.FilterToolbar.init({
+    toolbar = window.FilterToolbar.init({
       rows: ".act-table .act-row",
       search: { el: "#act-search", attr: "data-search" },
       facets: [
@@ -538,6 +627,7 @@
   function wire() {
     hydrateTimes(document);
     wireToolbar();
+    restoreView();
     var rows = document.querySelectorAll(".act-row");
     Array.prototype.forEach.call(rows, function (row) {
       // The MENU first, and unconditionally. It used to be wired after the

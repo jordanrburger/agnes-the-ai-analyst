@@ -45,4 +45,16 @@
 - The shared empty/failed state panel draws its action as a button on every
   page — it used to depend on a stylesheet only a few pages load, so on the
   others the action rendered as a bare underlined link.
+- The Show filter's counts mean what the rows show: "Connection expired" is
+  the schedules about to run into one (the rows carrying Reconnect), and
+  "Hasn't run yet" excludes a schedule that was queued but has no recorded
+  outcome. Dismissing a run takes its row out of "Needs you" at once, and
+  pausing or resuming a schedule keeps the search, filter and sort you were in.
+- A Dismiss from the row menu that did not go through now says so on the row,
+  and the count over a schedule's older asking runs follows each Dismiss.
+- The expired-connection card is shown only when a schedule about to run
+  reaches the connection; one only a paused schedule or a draft's uses is not
+  a warning yet.
+- The builder's schedule list uses the same words for a run's queue status as
+  the Schedules tab (Queued, Still queued, Could not queue).
 

@@ -441,6 +441,7 @@
     color: var(--ds-accent-danger-ink);
     white-space: nowrap;
 }
+.act-attn-note--err { color: var(--ds-accent-danger-ink); }
 
 /* ── The toolbar and its count line ───────────────────────────────────────
    Look and controls come from filter_toolbar.css — /chats, /library and this

@@ -348,9 +348,25 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
 
         result = owner_schedules("admin1", now=NOW, connections=[self.JIRA_LAPSED, self.NEVER])
 
-        assert [c["name"] for c in result.lapsed_connections] == ["Jira"], "the owner-wide list is still the owner's"
+        assert result.lapsed_connections == [], (
+            "Jira lapsed, but no schedule about to run reaches it — a card saying "
+            "'its schedules will fail' over '(0 schedules)' warns about nothing"
+        )
         assert [(c["name"], c["kind"]) for c in result.rows[0]["connection_issues"]] == [("Linear", "not_connected")], (
             "the agent chose Linear by name and never connected it; Jira is not in its scope"
+        )
+
+    def test_a_lapsed_connection_only_a_paused_schedule_reaches_is_not_a_warning(self, web_client, admin_cookie):
+        from app.services.agent_activity import owner_schedules
+
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s1", "a1", "morning-check", enabled=False)
+
+        result = owner_schedules("admin1", now=NOW, connections=[self.JIRA_LAPSED])
+
+        assert result.lapsed_connections == [], "nothing is about to run into it"
+        assert [c["name"] for c in result.rows[0]["connection_issues"]] == ["Jira"], (
+            "the row still knows, for the moment the schedule is resumed"
         )
 
     def test_no_connections_means_no_warning(self, web_client, admin_cookie):
@@ -443,9 +459,7 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
         monkeypatch.setattr(svc, "owner_schedules", fake)
         html = _get(web_client, admin_cookie)
 
-        assert html.count('id="act-conn-card"') == 1, (
-            "one card, however many connections"
-        )
+        assert html.count('id="act-conn-card"') == 1, "one card, however many connections"
         assert "2 connections have expired" in html
         assert "Jira (1 schedule) · Snowflake (1 schedule)" in html, "each connection is named with its count"
         assert 'href="/me/connections"' in html, "several lapsed: the button goes to My connections as a whole"
@@ -467,10 +481,59 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
 class TestTheBadgeCountsSchedules:
     """One schedule failing nightly against one dead token is one problem."""
 
+    def test_a_noisy_schedule_cannot_hide_another_ones_failures(self, web_client, admin_cookie, monkeypatch):
+        """The run LIST the page fetches is capped and ordered newest-first
+        across the owner, so a schedule failing every five minutes can fill it
+        entirely. The rows and the tab must still count from the unbounded
+        per-schedule query — the rail badge says 2, and the page has to show
+        the second one, however old its failures are."""
+        import app.services.agent_activity as svc
+        from src.repositories import agent_runs_pg
+
+        _agent("a1", "Delivery Health", "dh")
+        _schedule("s_noisy", "a1", "every-five-minutes", schedule="every 5m")
+        _schedule("s_quiet", "a1", "weekly-digest", schedule="daily 06:00")
+
+        class FakeRuns:
+            def latest_for_trigger(self, kind, ref):
+                return None
+
+            def list_attention_for_owner(self, owner, *, limit=50):
+                # The window is all the noisy schedule's runs; the quiet one's
+                # week-old failure is past it.
+                return [
+                    {"id": f"r{i}", "trigger_ref": "s_noisy", "status": "failed", "started_at": "2026-09-24T00:00:00Z"}
+                    for i in range(limit)
+                ]
+
+            def count_attention_by_schedule(self, owner):
+                return {"s_noisy": 500, "s_quiet": 1}
+
+        monkeypatch.setattr(svc, "agent_runs_repo", lambda: FakeRuns())
+        monkeypatch.setattr(agent_runs_pg, "MAX_LIMIT", 200, raising=False)
+
+        result = svc.owner_schedules("admin1", now=NOW)
+
+        by_id = {r["id"]: r for r in result.rows}
+        assert result.attention_total == 2, "two schedules asking — what the rail badge says"
+        assert by_id["s_quiet"]["attention_count"] == 1, "the quiet schedule's row is still marked"
+        assert by_id["s_noisy"]["attention_count"] == 500
+        assert len(by_id["s_noisy"]["attention_run_ids"]) == 200, "the ids a client can dismiss are the capped list's"
+        assert [r["id"] for r in result.rows][:2] == ["s_noisy", "s_quiet"] or [r["id"] for r in result.rows][:2] == [
+            "s_quiet",
+            "s_noisy",
+        ], "both sit in the needs-you band"
+
     def test_the_assembly_counts_schedules_with_something_asking(self, web_client, admin_cookie, monkeypatch):
         import app.services.agent_activity as svc
 
         class FakeRuns:
+            def count_attention_by_schedule(self, owner):
+                out = {}
+                for r in self.list_attention_for_owner(owner, limit=10**6):
+                    out[r["trigger_ref"]] = out.get(r["trigger_ref"], 0) + 1
+                return out
+
             def latest_for_trigger(self, kind, ref):
                 return None
 
@@ -1287,6 +1350,12 @@ class TestEveryUnseenFailureIsFindable:
         import app.services.agent_activity as svc
 
         class FakeRuns:
+            def count_attention_by_schedule(self, owner):
+                out = {}
+                for r in self.list_attention_for_owner(owner, limit=10**6):
+                    out[r["trigger_ref"]] = out.get(r["trigger_ref"], 0) + 1
+                return out
+
             def latest_for_trigger(self, kind, ref):
                 return dict(TestEveryUnseenFailureIsFindable.LATEST_SUCCESS)
 

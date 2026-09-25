@@ -459,6 +459,28 @@ class AgentRunsPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
+    def count_attention_by_schedule(self, owner_user_id: str) -> dict[str, int]:
+        """``{schedule_id: runs still asking}`` for this owner — the badge's
+        predicate, grouped, with no limit.
+
+        The Schedules page marks and counts rows from this, never from the
+        capped run LIST (`list_attention_for_owner`): that list is the newest
+        N runs across the whole owner, so one schedule failing every five
+        minutes could fill it and hide another schedule's week-old failures —
+        the tab would then say one thing and the rail another, and the hidden
+        row would have nothing to dismiss. Keys are `trigger_ref`; the sum of
+        keys equals `count_attention_for_owner` by construction."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT trigger_ref, COUNT(*) AS n FROM agent_runs WHERE owner_user_id = :o "
+                    "AND status IN ('needs_input', 'failed') AND acknowledged_at IS NULL "
+                    f"AND {_ATTENTION_SQL} GROUP BY trigger_ref"
+                ),
+                {"o": owner_user_id},
+            ).all()
+        return {str(r[0]): int(r[1]) for r in rows if r[0]}
+
     def count_attention_for_owner(self, owner_user_id: str) -> int:
         """How many SCHEDULES have a run still asking for the owner — the
         rail badge's number. Distinct causes, not runs: a schedule that fails

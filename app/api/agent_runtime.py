@@ -1131,7 +1131,14 @@ async def list_owner_schedules(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     from app.services.per_user_connections import connection_statuses
 
-    result = owner_schedules(user["id"], connections=connection_statuses(user))
+    # Same posture as the page (`_connection_statuses_or_none`): a broken
+    # connections read costs the warning, never the list.
+    try:
+        connections: list[dict] | None = connection_statuses(user)
+    except Exception:
+        logger.exception("agent-schedules: reading per-user connections failed")
+        connections = None
+    result = owner_schedules(user["id"], connections=connections)
     # No re-serialisation: `owner_schedules` already hands back wire-ready rows
     # (timestamps as strings, the run narrowed to what a listing shows). It did
     # not always, and the page — which consumes the same rows and does NOT run

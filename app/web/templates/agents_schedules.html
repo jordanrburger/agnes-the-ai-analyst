@@ -210,8 +210,8 @@
         ('succeeded', 'Succeeded', _st_succeeded | length),
         ('paused', 'Paused', _paused | length),
         ('draft', 'Held by a draft agent', _draft | length),
-        ('never', 'Hasn’t run yet', schedules | rejectattr('last_run') | list | length),
-        ('connection', 'Connection expired', schedules | selectattr('connection_issues') | list | length),
+        ('never', 'Hasn’t run yet', schedules | rejectattr('last_run') | rejectattr('last_dispatch_status') | list | length),
+        ('connection', 'Connection expired', schedules | selectattr('next_run_at') | selectattr('connection_issues') | list | length),
       ] -%}
   {%- set _agent_slugs = schedules | map(attribute='agent_slug') | unique | list -%}
   <div class="fbar act-fbar fbar--ranked" role="group" aria-label="Search, filter and sort schedules">
@@ -331,14 +331,18 @@
                 revenue" is how people remember a schedule. -#}
             data-item-id="{{ s.id }}"
             data-search="{{ (s.name ~ ' ' ~ (s.agent_name or '') ~ ' ' ~ (s.prompt or '')) | lower }}"
-            data-state="all{% if _needs %}|attention{% endif %}{% if s.last_run and s.last_run.status == 'failed' %}|failed{% endif %}{% if s.last_run and s.last_run.status in ['running', 'queued'] %}|running{% endif %}{% if s.last_run and s.last_run.status == 'succeeded' %}|succeeded{% endif %}{% if not s.enabled %}|paused{% endif %}{% if s.enabled and s.agent_is_draft %}|draft{% endif %}{% if not s.last_run %}|never{% endif %}{% if s.connection_issues %}|connection{% endif %}"
+            data-state="all{% if _needs %}|attention{% endif %}{% if s.last_run and s.last_run.status == 'failed' %}|failed{% endif %}{% if s.last_run and s.last_run.status in ['running', 'queued'] %}|running{% endif %}{% if s.last_run and s.last_run.status == 'succeeded' %}|succeeded{% endif %}{% if not s.enabled %}|paused{% endif %}{% if s.enabled and s.agent_is_draft %}|draft{% endif %}{% if not s.last_run and not s.last_dispatch_status %}|never{% endif %}{% if s.next_run_at and s.connection_issues %}|connection{% endif %}"
             data-agent="{{ s.agent_slug }}"
             data-agent-name="{{ (s.agent_name or '') | lower }}"
             data-name="{{ s.name | lower }}"
             data-next="{{ s.next_run_at or '9999' }}"
             data-last="{{ s.last_run.started_at if s.last_run else '' }}"
             {% if _needs %}data-attn="1"{% endif %}
-            {% if s.connection_issues %}data-connection-name="{{ s.connection_issues[0].name }}" data-connection-href="{{ s.connection_issues[0].href }}"{% endif %}
+            {#- "Connection expired" is the set of rows whose NEXT RUN will hit
+                the lapsed connection — the rows that carry the Reconnect note
+                and the ones the card above counts. A paused schedule or a
+                draft's is not about to run into it, so it is not in the set. -#}
+            {% if s.next_run_at and s.connection_issues %}data-connection-name="{{ s.connection_issues[0].name }}" data-connection-href="{{ s.connection_issues[0].href }}"{% endif %}
             {% if _needs %}data-needs-attention="1" data-attention-count="{{ s.attention_count }}" data-attention-run-ids="{{ s.attention_run_ids | join(',') }}"{% endif %}
             data-agent-slug="{{ s.agent_slug }}"
             {#- The schedule's OWN switch, which is NOT the same question as
