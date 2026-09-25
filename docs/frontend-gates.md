@@ -5,10 +5,13 @@ The web UI is being rewritten page by page (see
 The promise to current users is that they lose nothing: every feature,
 action, record, permission and keyboard path survives the move to React.
 It is not a promise that pages look identical — pages of one kind converge
-on a shared layout (ADR-FE-6), so a migrated page is held to *structural*
-parity with its legacy twin, and the pixel comparison against `/_legacy` is
-a review aid in the flip PR. These gates are how that promise is checked on
-every pull request, against a plain
+on a shared layout (ADR-FE-6), so a migrated page will be held to
+*structural* parity with its legacy twin, and the pixel comparison against
+`/_legacy` will become a review aid in the flip PR. That switch is planned,
+not built: until the structural gate lands (with the `IndexPage`
+extraction), the `legacy` pixel comparison described below still blocks a
+flip. These gates are how the promise is checked on every pull request,
+against a plain
 `uvicorn` in `LOCAL_DEV_MODE=1` — no Docker, no credentials.
 
 Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).

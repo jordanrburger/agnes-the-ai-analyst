@@ -499,16 +499,22 @@ Docker on the critical path of every PR.
   them with the per-page `maxDiffRatio` from `web/gates/pages.json`. That
   tolerance is a reviewed number in a reviewed file, never a flag. The twin is
   rendered from the canonical page's manifest entry and never has one of its
-  own — `/_legacy` is excluded from the manifest by construction. Since
-  ADR-FE-6 the `legacy` mode is a **review aid, not the flip gate**: its diff
-  goes into the flip PR for a person to read, and a migrated page is then
-  guarded by `selftest` against its own recorded baseline.
-- **Structural parity** at the flip (ADR-FE-6, §7.3): the same seeded records
-  and fields as text, an action inventory by accessible name, the page's role
-  tests against the React head, axe not worse than the twin. This is the gate
-  that blocks a flip.
-- **Archetype guard**: `web/src/patterns/archetype-guard.test.ts` and the
-  `no-restricted-imports` rule for `web/src/routes/**` (§7.3).
+  own — `/_legacy` is excluded from the manifest by construction.
+  **Planned (ADR-FE-6), not yet built:** the `legacy` mode becomes a **review
+  aid, not the flip gate** — its diff goes into the flip PR for a person to
+  read — and a migrated page is then guarded by `selftest` against a recorded
+  baseline of its own. Today `web/gates/parity.spec.ts` still fails a flip on
+  the legacy pixel diff, and `selftest` compares two renders of the current
+  head; both change in the same PR that adds the structural gate below, and
+  not before it, so a page is never left with neither gate.
+- **Structural parity** at the flip (ADR-FE-6, §7.3) — *planned, lands with
+  the `IndexPage` extraction*: the same seeded records and fields as text, an
+  action inventory by accessible name, the page's role tests against the React
+  head, axe not worse than the twin. Once it exists, this is the gate that
+  blocks a flip.
+- **Archetype guard** — *planned, same change*:
+  `web/src/patterns/archetype-guard.test.ts` and the `no-restricted-imports`
+  rule for `web/src/routes/**` (§7.3).
 - **Accessibility** (`@axe-core/playwright`, tags `wcag2a wcag2aa wcag21a
   wcag21aa`). Every violation in that tag set fails, regardless of axe's
   `impact` — impact is recorded on each finding for triage, never used as a

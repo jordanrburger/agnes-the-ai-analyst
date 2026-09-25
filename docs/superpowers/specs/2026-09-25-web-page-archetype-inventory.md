@@ -16,7 +16,8 @@ hand-built structure does it replace?
   a file, or render through a helper (`_render_library`, `_connect_page`,
   `_tokens_page`). The helpers were followed by hand. Templates rendered from
   auth providers, the CLI auth flow, data apps and the error handler were added
-  from a repo-wide grep.
+  from a repo-wide grep, as was `/admin/chat`, which `app/api/admin_chat.py`
+  content-negotiates (HTML to a browser, JSON to its own table script).
 - **Classification.** Each template was sorted by what the page *is* for the
   user, checked against structural signals (tables, forms and inputs, tabs,
   cards, `fetch(` calls, base template). Where signals disagreed, the purpose
@@ -130,7 +131,7 @@ Sorted by template size within each archetype.
 | `admin_issues.html` | `/admin/issues` | 115 |  |
 | `admin_store_lint.html` | `/admin/store/lint` | 111 | report list |
 | `me_issues.html` | `/me/issues` | 95 |  |
-| `admin_chat.html` | `(no route)` | 91 | not routed from app/web — candidate for deletion |
+| `admin_chat.html` | `/admin/chat` | 91 | served from `app/api/admin_chat.py` by content negotiation, so it is outside `web/gates/pages.json` (which scans `app/web`); its slice adds it |
 | `data_apps.html` | `/apps` | 66 |  |
 | `admin_studio_suggestions.html` | `/admin/studio/suggestions` | 62 |  |
 | `me_artifact_watches.html` | `/me/artifact-watches` | 49 |  |
