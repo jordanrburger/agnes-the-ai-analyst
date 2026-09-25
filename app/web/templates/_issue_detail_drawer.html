@@ -118,13 +118,14 @@
           {{ ds.drawer_field(id="iss-comment-body", label="Reply", type="textarea",
                               placeholder="Reply to the reporter…",
                               attrs='maxlength="8000" rows="3"') }}
-          {{ ds.button('Send reply', variant='secondary', id='iss-comment-submit') }}
           {% else %}
           {{ ds.drawer_field(id="iss-comment-body", label="Add a comment", type="textarea",
                               placeholder="Add more detail, or answer a question…",
                               attrs='maxlength="8000" rows="3"') }}
-          {{ ds.button('Post comment', variant='secondary', id='iss-comment-submit') }}
           {% endif %}
+          {# The picked files, previewed as they will be sent. See chipNode in js/issue_pages.js. #}
+          <div class="iss-chips" id="iss-attach-chips"></div>
+          {{ ds.button('Send reply' if is_admin_queue else 'Post comment', variant='secondary', id='iss-comment-submit') }}
           {#
             The picker is MARKUP, not something js/issue_pages.js creates, so
             it is on the page before any script runs and stays there if the
@@ -143,7 +144,6 @@
             <label class="iss-attach-btn" for="iss-attach-input">Attach files</label>
             <span class="iss-attach-hint">or drop them here, or paste a screenshot</span>
           </div>
-          <div class="iss-chips" id="iss-attach-chips"></div>
         </div>
       </div>
     </div>
