@@ -52,10 +52,11 @@ export async function extractStructure(
         ;(el as HTMLElement).style.display = previousDisplay[i] ?? ''
       })
 
-      const isVisible = (el: Element): boolean => {
-        const style = window.getComputedStyle(el)
-        return style.display !== 'none' && style.visibility !== 'hidden'
-      }
+      // An element's own computed `display` says nothing about its ancestors: a link inside a
+      // `hidden` strip keeps `display: inline-block` while nothing of it renders. Ask the layout
+      // instead, which walks the ancestors (`display: none` anywhere up the tree) and honours
+      // `visibility`, the same way `innerText` does for the records.
+      const isVisible = (el: Element): boolean => el.checkVisibility({ visibilityProperty: true })
 
       const isMasked = (el: Element): boolean =>
         maskSelector ? el.closest(maskSelector) !== null : false
