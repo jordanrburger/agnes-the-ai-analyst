@@ -200,12 +200,37 @@ def test_model_unknown_holds_for_an_admin_never_approves(env, monkeypatch):
 # -- the model's reasoning ----------------------------------------------------------
 
 
-def test_the_schema_asks_for_an_assessment_but_does_not_require_it():
-    # Asked for (so the model supplies it), never required: it explains a
-    # verdict, it never decides one, so its absence must not fail a check.
-    assert "assessment" in cr.REVIEW_SCHEMA["properties"]
-    assert "assessment" not in cr.REVIEW_SCHEMA["required"]
+def test_the_schema_is_valid_for_strict_structured_output():
+    # OpenAI-compatible strict mode rejects a schema whose properties are not
+    # all required, so `assessment` is required in the SCHEMA (the parser
+    # still tolerates its absence — see the fallback tests below).
+    assert set(cr.REVIEW_SCHEMA["required"]) == set(cr.REVIEW_SCHEMA["properties"])
+    item = cr.REVIEW_SCHEMA["properties"]["findings"]["items"]
+    assert set(item["required"]) == set(item["properties"])
     assert "assessment" in cr.SYSTEM_PROMPT
+
+
+def test_a_flagged_version_shows_the_rejecting_chunks_reason_not_an_approvals(env, monkeypatch):
+    svc, _jobs, _notes = env
+    answers = iter(
+        [
+            {"verdict": "approve", "assessment": "a" * 300, "findings": []},
+            {"verdict": "approve", "assessment": "b" * 300, "findings": []},
+            {"verdict": "reject", "assessment": "Rows are joined into location.href.", "findings": []},
+        ]
+    )
+
+    class _PerChunk(_FakeModel):
+        def extract_json(self, *args, **kwargs):
+            super().extract_json(*args, **kwargs)
+            return next(answers)
+
+    monkeypatch.setattr(cr, "_chunks", lambda html, scan, cfg: ("code", ["one", "two", "three"]))
+    monkeypatch.setattr(cr, "_parser_differential", lambda *a, **k: False)
+    _model(monkeypatch, _PerChunk())
+    pub = _viewer_artifact(svc, SAFE)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "flagged"
+    assert svc.repo.get_version(pub["id"], 1)["code_review_note"] == "Rows are joined into location.href."
 
 
 def test_an_approval_shows_the_models_reasoning(env, monkeypatch):

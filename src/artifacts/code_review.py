@@ -473,7 +473,11 @@ REVIEW_SCHEMA: dict = {
             },
         },
     },
-    "required": ["verdict", "findings"],
+    # `assessment` is required HERE because OpenAI-compatible strict
+    # structured output (`response_format.json_schema.strict`) rejects a
+    # schema whose properties are not all required. It is still optional to
+    # the parser (`_parse_verdict`): it explains a verdict, never decides one.
+    "required": ["verdict", "assessment", "findings"],
     "additionalProperties": False,
 }
 
@@ -766,7 +770,7 @@ def run_code_review_job(payload: dict) -> dict:
     deadline = time.monotonic() + cfg["timeout_seconds"]
     verdicts: list[str] = []
     llm_findings: list[dict] = []
-    assessments: list[str] = []
+    assessments: list[tuple[str, str]] = []  # (chunk verdict, its assessment)
     title = str(version.get("title") or "")
     for index, chunk in enumerate(chunks, start=1):
         remaining = deadline - time.monotonic()
@@ -793,29 +797,35 @@ def run_code_review_job(payload: dict) -> dict:
         verdict, found, assessment = parsed
         verdicts.append(verdict)
         llm_findings += found
-        if assessment and assessment not in assessments:
-            assessments.append(assessment)
+        if assessment and (verdict, assessment) not in assessments:
+            assessments.append((verdict, assessment))
     findings = [*llm_findings, *scan_findings]
+
     # The note carries the model's own reasoning, so a person reading the
-    # check sees WHY — not just the verdict. It explains, never decides: with
-    # no assessment a held version keeps its fixed explanation and an
-    # approval shows none, exactly as before.
-    reasoning = _clip(" ".join(assessments)) if assessments else None
+    # check sees WHY — not just the verdict. Only the chunks whose verdict
+    # decided the outcome speak for it: a flagged version must show the
+    # rejecting chunk's reason, never an approving chunk's that happened to
+    # come first. It explains, never decides: with no such assessment a held
+    # version keeps its fixed explanation and an approval shows none.
+    def reasoning_for(decisive: str) -> str | None:
+        texts = [text for verdict, text in assessments if verdict == decisive]
+        return _clip(" ".join(texts)) if texts else None
+
     if "reject" in verdicts:
         return finish(
             "flagged",
             findings,
             reviewer=model,
-            note=reasoning or "the model found a way for reader data to leave the page",
+            note=reasoning_for("reject") or "the model found a way for reader data to leave the page",
         )
     if "unknown" in verdicts:
         return finish(
             "needs_admin",
             findings,
             reviewer=model,
-            note=reasoning or "the model could not decide; an admin reviews this version",
+            note=reasoning_for("unknown") or "the model could not decide; an admin reviews this version",
         )
-    return finish("approved", findings, reviewer=model, note=reasoning)
+    return finish("approved", findings, reviewer=model, note=reasoning_for("approve"))
 
 
 def _record(artifact: dict, number: int, *, state: str, findings: list[dict], reviewer: str | None) -> None:
