@@ -895,19 +895,78 @@ def test_validate_never_fetches_a_reference_to_a_url():
     assert "could not be evaluated" in err
 
 
-def test_validate_reports_an_evaluator_that_fails_as_a_verdict_not_a_crash(monkeypatch):
-    """The child could not start, crashed, or ran out of memory: the run is
-    already paid for, so the caller gets a verdict (and the raw answer with it),
-    never an exception, and the schema is never evaluated in the API process."""
+@pytest.fixture
+def no_retry_pause(monkeypatch):
+    monkeypatch.setattr(structured_output, "_EVALUATION_RETRY_PAUSE_S", 0)
+
+
+def test_validate_raises_evaluator_unavailable_when_the_child_keeps_failing(monkeypatch, no_retry_pause):
+    """The child exits abnormally, every time: the schema was never evaluated, so there is no
+    verdict to give. Returning one (`schema_validation_failed`) would tell the caller their schema
+    is wrong about an answer that was never checked, in a response replayed under an
+    Idempotency-Key and for a job that is never retried. It raises, after trying the configured
+    number of times, and the schema is never evaluated in the API process."""
     from src._subprocess_runner import SubprocessJobError
 
+    attempts: list[int] = []
+
     def _boom(*args, **kwargs):
-        raise SubprocessJobError("subprocess exited -9", exit_code=-9)
+        attempts.append(1)
+        raise SubprocessJobError("subprocess exited 1", exit_code=1)
 
     monkeypatch.setattr(structured_output, "run_subprocess_job", _boom)
+    with pytest.raises(structured_output.EvaluatorUnavailable):
+        validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    assert len(attempts) == structured_output._EVALUATION_ATTEMPTS
+
+
+def test_validate_retries_an_evaluator_that_fails_once(monkeypatch, no_retry_pause):
+    """A fork that fails once under memory pressure usually works a moment later, and the answer
+    is already in hand, so the CHECK is retried without touching the paid turn."""
+    calls: list[int] = []
+
+    def _flaky(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError(11, "Resource temporarily unavailable")
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _flaky)
     ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
-    assert ok is False and parsed is None
-    assert "could not be evaluated" in err
+    assert ok and err is None and parsed == {"name": "Ada", "age": 30}
+    assert len(calls) == 2
+
+
+def test_validate_does_not_retry_a_child_killed_by_a_signal(monkeypatch, no_retry_pause):
+    """Out of memory or out of CPU is the evaluation itself, and a retry would do it again."""
+    from src._subprocess_runner import SubprocessJobError
+
+    attempts: list[int] = []
+
+    def _killed(*args, **kwargs):
+        attempts.append(1)
+        raise SubprocessJobError("subprocess exited -9", exit_code=-9)
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _killed)
+    with pytest.raises(structured_output.EvaluatorUnavailable):
+        validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    assert len(attempts) == 1
+
+
+def test_validate_does_not_retry_a_timeout_and_it_stays_a_verdict(monkeypatch, no_retry_pause):
+    """The schema ran too long: that is about the schema, so it is a verdict and never retried."""
+    from src._subprocess_runner import SubprocessJobError
+
+    attempts: list[int] = []
+
+    def _slow(*args, **kwargs):
+        attempts.append(1)
+        raise SubprocessJobError("subprocess timed out after 5s", exit_code=None)
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _slow)
+    ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    assert ok is False and parsed is None and "did not finish within" in err
+    assert len(attempts) == 1
 
 
 def _nested_items_schema(depth: int) -> dict:
@@ -940,25 +999,25 @@ def test_validate_carries_awkward_json_across_the_process_boundary(answer, schem
         assert expected_in_err in err
 
 
-def test_validate_reports_an_evaluator_that_cannot_start_as_a_verdict(monkeypatch):
+def test_validate_raises_evaluator_unavailable_when_the_child_cannot_start(monkeypatch, no_retry_pause):
     def _cannot_fork(*args, **kwargs):
         raise OSError(11, "Resource temporarily unavailable")
 
     monkeypatch.setattr(structured_output, "run_subprocess_job", _cannot_fork)
-    ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
-    assert ok is False and parsed is None
-    assert "could not be evaluated" in err
-    # The OS's own words can carry a server path; they stay in the log, not in the caller's 422.
-    assert "Resource temporarily unavailable" not in err
+    with pytest.raises(structured_output.EvaluatorUnavailable) as raised:
+        validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    # The OS's own words can carry a server path; they stay in the log, not in what callers show.
+    assert "Resource temporarily unavailable" not in str(raised.value)
+    assert "could not be started" in str(raised.value)
 
 
 @pytest.mark.parametrize("reply", [{"verdict": "shrug"}, {}, "ok", None, ["ok"]])
-def test_validate_fails_closed_on_a_reply_it_does_not_recognise(monkeypatch, reply):
-    """Only an explicit `ok` lets an answer through."""
+def test_validate_raises_evaluator_unavailable_on_a_reply_it_does_not_recognise(monkeypatch, reply):
+    """Only an explicit `ok` lets an answer through, and a reply nobody wrote means the
+    evaluator is broken: no verdict about the schema can be read out of it."""
     monkeypatch.setattr(structured_output, "run_subprocess_job", lambda *args, **kwargs: reply)
-    ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
-    assert ok is False and parsed is None
-    assert "could not be evaluated" in err
+    with pytest.raises(structured_output.EvaluatorUnavailable):
+        validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
 
 
 def test_responses_catastrophic_pattern_leaves_the_event_loop_turning(
@@ -1306,3 +1365,252 @@ def test_a_nested_draft_3_node_really_is_evaluated_as_draft_3():
 def test_response_format_error_still_accepts_a_nested_dialect_that_is_not_draft_3(draft):
     schema = {"type": "object", "properties": {"x": {"$schema": draft, "type": "string"}}}
     assert response_format_error({"type": "json_schema", "schema": schema}) is None
+
+
+def test_validate_async_turns_a_burst_away_instead_of_queueing_without_bound(monkeypatch):
+    """The pool bounds how many children run, not how many requests wait, and every waiter holds
+    its answer and schema in memory. What is held (running plus waiting) is capped, and a burst
+    beyond it is turned away at once, with the slot freed when the evaluation ENDS."""
+    import asyncio
+    import threading
+
+    monkeypatch.setattr(structured_output, "_EVALUATION_ADMISSION_LIMIT", 3)
+    release = threading.Event()
+
+    def _child(*args, **kwargs):
+        release.wait(10)
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _child)
+    answer = '{"name": "Ada", "age": 30}'
+
+    async def _drive():
+        held = [asyncio.ensure_future(structured_output.validate_async(answer, _RESPONSE_FORMAT)) for _ in range(3)]
+        try:
+            await asyncio.sleep(0.2)  # two running, one waiting
+            with pytest.raises(structured_output.EvaluatorUnavailable):
+                await structured_output.validate_async(answer, _RESPONSE_FORMAT)
+        finally:
+            release.set()
+        results = await asyncio.gather(*held)
+        return results, await structured_output.validate_async(answer, _RESPONSE_FORMAT)
+
+    results, after = asyncio.run(_drive())
+    assert all(ok for ok, _, _ in results) and after[0]
+    assert structured_output._evaluations_held == 0
+
+
+def test_validate_async_frees_its_slot_when_the_awaiting_request_is_cancelled(monkeypatch):
+    """A cancelled request leaves its child running, and that child still occupies the pool, so the
+    slot is released when the evaluation ends, not when the awaiting task gives up."""
+    import asyncio
+    import threading
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def _child(*args, **kwargs):
+        started.set()
+        release.wait(10)
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _child)
+
+    async def _drive():
+        task = asyncio.ensure_future(structured_output.validate_async('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT))
+        await asyncio.sleep(0.2)
+        assert started.is_set()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        held_while_running = structured_output._evaluations_held
+        release.set()
+        await asyncio.sleep(0.3)
+        return held_while_running
+
+    held_while_running = asyncio.run(_drive())
+    assert held_while_running == 1
+    assert structured_output._evaluations_held == 0
+
+
+def test_responses_an_evaluator_that_fails_is_a_503_that_keeps_the_paid_answer(env, monkeypatch, no_retry_pause):
+    """An evaluator outage says nothing about the caller's schema. It must not be a 422 that is
+    cached under the Idempotency-Key for a day: it is a retryable 503 that keeps the paid answer,
+    closes the run `failed` with its usage, and is replayed only briefly."""
+    import app.api.agent_runtime as runtime
+    from src._subprocess_runner import SubprocessJobError
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    calls: list[dict] = []
+    _patch_run_one_shot(monkeypatch, chat_id="chat-outage", answer='{"name": "Ada", "age": 30}', calls=calls)
+
+    def _down(*args, **kwargs):
+        raise SubprocessJobError("subprocess exited 1", exit_code=1)
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _down)
+
+    headers = {**_auth(env["owner_token"]), "Idempotency-Key": "evaluator-down"}
+    payload = {"input": "give me a person", "response_format": _RESPONSE_FORMAT}
+    r = env["client"].post("/api/v1/agents/support-bot/responses", json=payload, headers=headers)
+
+    assert r.status_code == 503
+    body = r.json()
+    assert body["code"] == "evaluator_unavailable"
+    assert body["message"] == "the answer could not be checked against the schema: the evaluator failed to answer"
+    assert body["session_id"] == "chat-outage"
+    assert body["raw_answer"] == '{"name": "Ada", "age": 30}'
+    assert body["usage"] == {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0, "total": 0}
+    assert r.headers["retry-after"] == str(runtime._EVALUATOR_RETRY_AFTER_S)
+    # Kept for seconds, not for the day a real response is, and for less than the client was told to
+    # wait: a client that waits as told must reach a working evaluator, not read the failure back.
+    from datetime import UTC, datetime
+
+    row = runtime.idempotency_repo().get("evaluator-down", "owner1", env["agent_id"])
+    assert row is not None and row["status_code"] == 503
+    expires_at = row["expires_at"]
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    assert 0 < (expires_at - datetime.now(UTC)).total_seconds() <= runtime._SERVICE_FAULT_REPLAY_TTL_S
+    assert runtime._SERVICE_FAULT_REPLAY_TTL_S < runtime._EVALUATOR_RETRY_AFTER_S
+    # The paid turn is recorded with what it spent, under its own code.
+    assert len(fake_repo.closed) == 1
+    assert fake_repo.closed[0]["status"] == "failed"
+    assert fake_repo.closed[0]["error_code"] == "evaluator_unavailable"
+    assert fake_repo.closed[0]["session_id"] == "chat-outage"
+    # And within that window a retry replays it rather than re-running the (paid) turn.
+    again = env["client"].post("/api/v1/agents/support-bot/responses", json=payload, headers=headers)
+    assert again.status_code == 503 and len(calls) == 1
+    assert again.json() == body
+    assert again.headers["retry-after"] == str(runtime._EVALUATOR_RETRY_AFTER_S)
+
+
+def test_responses_a_request_cancelled_while_its_answer_is_validated_still_records_the_run(
+    env, monkeypatch, shared_app
+):
+    """The `await` after the paid turn is a new place a request can be cancelled. The dispatch
+    guard alone would file that run `cancelled` with neither the session nor the usage the turn
+    spent, so it is closed first, with both. A run keeps its FIRST terminal write, which the
+    fake below reproduces (the real `close_run` is guarded on the row being non-terminal)."""
+    import asyncio
+
+    import httpx
+
+    import app.api.agent_runtime as runtime
+
+    class _FirstCloseWins(_FakeAgentRunsRepo):
+        def close_run(self, run_id, status, **kw):
+            if any(closed["id"] == run_id for closed in self.closed):
+                return False
+            return super().close_run(run_id, status, **kw)
+
+    fake_repo = _FirstCloseWins()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, chat_id="chat-cancelled", answer='{"name": "Ada", "age": 30}')
+
+    async def _drive():
+        validating = asyncio.Event()
+
+        async def _hangs(answer, response_format):
+            validating.set()
+            await asyncio.sleep(30)
+
+        monkeypatch.setattr(runtime, "validate_async", _hangs)
+        transport = httpx.ASGITransport(app=shared_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            request = asyncio.ensure_future(
+                client.post(
+                    "/api/v1/agents/support-bot/responses",
+                    json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+                    headers=_auth(env["owner_token"]),
+                )
+            )
+            await asyncio.wait_for(validating.wait(), 10)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+
+    asyncio.run(_drive())
+
+    assert len(fake_repo.closed) == 1
+    closed = fake_repo.closed[0]
+    assert closed["status"] == "cancelled"
+    assert closed["error_code"] == "cancelled_during_validation"
+    assert closed["session_id"] == "chat-cancelled"
+    assert closed["tokens_input"] == 0 and closed["tokens_output"] == 0  # the usage rode along, not omitted
+
+
+def test_background_job_evaluator_outage_fails_the_job_under_its_own_code_and_keeps_the_answer(
+    env, monkeypatch, no_retry_pause
+):
+    """A job cannot be retried (that would re-run the paid turn), but a failure that is the
+    service's own must not read as `schema_validation_failed`, and the answer must not be lost."""
+    import asyncio
+
+    from app.chat import headless
+    from src._subprocess_runner import SubprocessJobError
+
+    async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
+        return {"chat_id": "chat-bg-down", "answer": '{"name": "Ada", "age": 30}', "timed_out": False}
+
+    monkeypatch.setattr(headless, "run_one_shot", _fake_run_one_shot)
+
+    def _down(*args, **kwargs):
+        raise SubprocessJobError("subprocess exited 1", exit_code=1)
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _down)
+
+    from app.worker.kinds import _run_agent_response
+
+    async def _drive():
+        from app.chat.manager import set_current_chat_manager
+        from src.repositories import jobs_repo
+
+        set_current_chat_manager(object())
+        try:
+            job = jobs_repo().enqueue(
+                "agent_response",
+                {
+                    "mode": "fresh",
+                    "owner_user_id": "owner1",
+                    "owner_email": "owner@test.com",
+                    "agent_id": env["agent_id"],
+                    "prompt": "give me a person",
+                    "response_format": _RESPONSE_FORMAT,
+                },
+            )
+            claimed = jobs_repo().claim_next(kinds=["agent_response"], worker_id="w1")
+            assert claimed["id"] == job["id"]
+            try:
+                await asyncio.to_thread(_run_agent_response, claimed["payload_json"])
+            except RuntimeError as exc:
+                jobs_repo().fail(job["id"], "w1", claimed["lease_token"], str(exc), retry_in_seconds=None)
+            return job["id"]
+        finally:
+            set_current_chat_manager(None)
+
+    job_id = asyncio.run(_drive())
+
+    r = env["client"].get(f"/api/v1/jobs/{job_id}", headers=_auth(env["owner_token"]))
+    assert r.status_code == 200
+    finished = r.json()
+    assert finished["status"] == "failed"
+    assert finished["error"]["code"] == "evaluator_unavailable"
+    assert finished["error"]["session_id"] == "chat-bg-down"
+    assert finished["error"]["raw_answer"] == '{"name": "Ada", "age": 30}'
+
+
+def test_the_api_and_the_worker_agree_on_every_job_error_prefix():
+    """`agent_runtime` duplicates the worker's prefixes on purpose (it must not import the worker),
+    so the contract is the string value. A drift would turn a structured job error back into an
+    opaque string."""
+    import app.api.agent_runtime as runtime
+    from app.worker import kinds
+
+    assert runtime._SCHEMA_VALIDATION_ERROR_PREFIX == kinds.SCHEMA_VALIDATION_ERROR_PREFIX
+    assert runtime._TURN_FAILED_ERROR_PREFIX == kinds.TURN_FAILED_ERROR_PREFIX
+    assert runtime._EVALUATOR_UNAVAILABLE_ERROR_PREFIX == kinds.EVALUATOR_UNAVAILABLE_ERROR_PREFIX
+    body = {"code": "evaluator_unavailable", "message": "m", "session_id": "s", "usage": {}, "raw_answer": "a"}
+    assert runtime._serialize_error(kinds.EVALUATOR_UNAVAILABLE_ERROR_PREFIX + json.dumps(body)) == body

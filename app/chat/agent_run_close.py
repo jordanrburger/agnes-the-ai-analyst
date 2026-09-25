@@ -87,6 +87,31 @@ def parse_turn_failed_error(error: str) -> Optional[dict]:
     }
 
 
+def parse_evaluator_unavailable_error(error: str) -> dict | None:
+    """The structured body behind an ``evaluator_unavailable`` job error (the answer could
+    not be checked because the evaluator itself failed,
+    ``app/worker/kinds.py::EVALUATOR_UNAVAILABLE_ERROR_PREFIX``): the finished, PAID
+    turn's session, usage and raw answer, or ``None`` for any other error or a malformed
+    payload."""
+    from app.worker.kinds import EVALUATOR_UNAVAILABLE_ERROR_PREFIX
+
+    idx = error.find(EVALUATOR_UNAVAILABLE_ERROR_PREFIX)
+    if idx == -1:
+        return None
+    try:
+        payload = json.loads(error[idx + len(EVALUATOR_UNAVAILABLE_ERROR_PREFIX) :])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {
+        "session_id": payload.get("session_id"),
+        "usage": payload.get("usage") or {},
+        "answer": payload.get("raw_answer"),
+        "message": payload.get("message"),
+    }
+
+
 def measured_cost_usd(agent_id: Optional[str], session_id: Optional[str]) -> Optional[float]:
     """The turn's measured USD cost, or ``None`` if it cannot be measured.
 
@@ -169,10 +194,19 @@ def close_agent_run_for_job(
         # most expensive run shape as the emptiest one.
         if run_status == "failed" and (error or job.get("error")):
             parsed = parse_schema_validation_error(str(error or job.get("error")))
+            unavailable = (
+                None if parsed is not None else parse_evaluator_unavailable_error(str(error or job.get("error")))
+            )
             if parsed is not None:
                 result = {**parsed, **result}
                 error_code = "schema_validation_failed"
                 error_message = str(parsed.get("message") or error or job.get("error"))
+            elif unavailable is not None:
+                # The answer could not be CHECKED (the evaluator itself failed): the run failed for
+                # that, and the finished, paid turn's session, usage and answer ride along.
+                result = {**unavailable, **result}
+                error_code = "evaluator_unavailable"
+                error_message = str(unavailable.get("message") or error or job.get("error"))
             else:
                 # The job's turn ended on an engine error with no answer
                 # (`TURN_FAILED_ERROR_PREFIX`): the error's own kind and the
