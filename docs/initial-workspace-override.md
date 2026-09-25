@@ -374,6 +374,14 @@ you don't ship the Agnes entries:
             "command": "bash -c \"( nohup agnes update --quiet </dev/null >/dev/null 2>&1 & ) ; true\""
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c \"agnes statusline --session-start 2>/dev/null ; true\""
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -397,9 +405,11 @@ you don't ship the Agnes entries:
 These hook/statusLine entries mirror what Agnes installs automatically, so you
 normally leave them OUT of your repo — Agnes re-asserts them on every
 `agnes update`. They are shown only so you can see what the converged
-workspace ends up with. The single SessionStart `agnes update` runs the whole
-convergence (self-upgrade, template, marketplace, session push catch-up, pull)
-in the background; the SessionEnd `agnes push` is detached so headless-mode
+workspace ends up with. The first SessionStart entry, `agnes update`, runs the
+whole convergence (self-upgrade, template, marketplace, session push catch-up,
+pull) in the background. The second runs synchronously, because its output is
+the point: when the previous update run reported a problem it hands it to
+Claude as `additionalContext`, and it prints nothing otherwise. The SessionEnd `agnes push` is detached so headless-mode
 SIGTERM can't truncate it.
 
 ### Slash commands

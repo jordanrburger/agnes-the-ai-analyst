@@ -305,19 +305,38 @@ def _is_auth_failure(step: dict) -> bool:
     return step.get("status") == "error" and isinstance(detail, str) and bool(_AUTH_FAILURE_RE.search(detail))
 
 
+# Steps that talk to the server with the stored PAT. When the credential is
+# bad these all fail together, whatever their detail says (`exit_code=1`,
+# `check exit=1`), so under an auth failure they are counted, not listed.
+# Any OTHER failing step — a CLI install that rolled back, an unwritable
+# config dir — is not something `agnes auth login` fixes and stays named.
+_CREDENTIAL_STAGES = frozenset({"workspace", "marketplace", "pull", "push", "global"})
+
+
 def _auth_failure_line(steps: list[dict]) -> Optional[str]:
     """One actionable line when sync is failing because the credential is bad.
 
     An expired PAT fails every authenticated step at once; listing them one
     by one ("workspace error · marketplace error · data pull error · …")
-    overflows the line and never names the fix."""
+    overflows the line and never names the fix. Failures the credential
+    does not explain lead the line instead of hiding behind the advice."""
     expired = any(_token_expired(s) for s in steps)
     if not expired and not any(_is_auth_failure(s) for s in steps):
         return None
-    failing = sum(1 for s in steps if s.get("status") == "error")
+    independent: list[str] = []
+    failing = 0
+    for step in steps:
+        if step.get("status") != "error" and _stage_phrase(step) != _CLI_FAILED:
+            continue
+        if step.get("stage") in _CREDENTIAL_STAGES or _is_auth_failure(step):
+            failing += 1
+        else:
+            phrase = _stage_phrase(step)
+            if phrase:
+                independent.append(phrase)
     head = "token expired" if expired else "sign-in rejected"
-    tail = f", sync failing ({failing} step{'s' if failing != 1 else ''})" if failing else ""
-    return f"Agnes: {head}{tail} — run `agnes auth login`"
+    tail = f", {failing} step{'s' if failing != 1 else ''} failing" if failing else ""
+    return "Agnes: " + " · ".join([*independent, f"{head}{tail} — run agnes auth login"])
 
 
 def _truncate(line: str, max_len: int) -> str:
@@ -389,12 +408,26 @@ def _update_summary_line_safe(workspace: Path, session_id: str) -> Optional[str]
 _CONTEXT_DETAIL_MAX = 160
 
 
-def _token_renewed_since() -> bool:
-    """True iff the token stored NOW is valid and outside the renewal window."""
+def _token_renewed_since(report_ts: object) -> bool:
+    """True iff the stored token was rewritten AFTER the report and is valid.
+
+    Validity alone proves nothing: a revoked PAT keeps its future `exp` and
+    goes on 401ing. What `agnes auth login` does leave behind is a freshly
+    written `token.json`, so the file must postdate the report. A token that
+    only lives in the environment cannot show that, and keeps the warning.
+    """
     try:
-        from cli.config import get_token
+        from datetime import UTC, datetime
+
+        from cli.config import _config_dir, get_token
         from cli.token_status import days_remaining, get_renew_days
 
+        if not isinstance(report_ts, str):
+            return False
+        reported_at = datetime.strptime(report_ts, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC).timestamp()
+        token_file = _config_dir() / "token.json"
+        if token_file.stat().st_mtime <= reported_at:
+            return False
         token = get_token()
         if not token:
             return False
@@ -404,8 +437,28 @@ def _token_renewed_since() -> bool:
         return False
 
 
+# Credential-shaped substrings an error detail can carry (an echoed header, a
+# URL with userinfo, a `key=value` pair). Agnes PATs are JWTs and are covered
+# by the transcript scrub; these catch the rest before it reaches the model.
+_SECRET_PATTERNS = (
+    # A credential carries a digit; prose after "basic"/"token" does not.
+    re.compile(r"(?i)\b(bearer|basic|token)\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\b([a-z_]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key)[a-z_]*)\s*[=:]\s*[^\s,;&]+"),
+    re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"),
+)
+
+
+def _redact(text: str) -> str:
+    from cli.lib.transcript_redact import redact_text
+
+    text = redact_text(text)
+    text = _SECRET_PATTERNS[0].sub(lambda m: f"{m.group(1)} [REDACTED]", text)
+    text = _SECRET_PATTERNS[1].sub(lambda m: f"{m.group(1)}=[REDACTED]", text)
+    return _SECRET_PATTERNS[2].sub(lambda m: f"{m.group(1)}[REDACTED]@", text)
+
+
 def _one_line(text: object) -> str:
-    flat = " ".join(str(text).split())
+    flat = " ".join(_redact(str(text)).split())
     return _truncate(flat, _CONTEXT_DETAIL_MAX)
 
 
@@ -423,18 +476,26 @@ def _session_start_context(workspace: Path) -> Optional[str]:
         phrase = _stage_phrase(step)
         if phrase and _is_problem(step, phrase):
             problems.append(step)
-    if problems and _token_renewed_since():
+    if problems and _token_renewed_since(entry.get("ts")):
         problems = [s for s in problems if s.get("stage") != "token" and not _is_auth_failure(s)]
     if not problems:
         return None
 
     auth = any(_token_expired(s) or _is_auth_failure(s) for s in problems)
+    failing = any(s.get("stage") != "token" for s in problems)
+    expiring = next((s for s in problems if s.get("stage") == "token" and not _token_expired(s)), None)
+    login = "`agnes auth login` (it opens their browser, so do not run it for them)"
     # The ask comes first: measured against a small model, an instruction
     # trailing the step list was skipped in some sessions.
+    if failing or auth:
+        ask = "that Agnes background sync is failing and how to fix it (below)"
+    else:
+        # A token inside its renewal window: nothing is broken yet, and
+        # saying so would be a false alarm.
+        ask = "that their Agnes token expires soon (below) — sync still works — and how to renew it"
     lines = [
-        "IMPORTANT — start your first reply by telling the user, in one or two sentences, that Agnes "
-        "background sync is failing and how to fix it (below); then answer what they asked. "
-        "Do not attempt the fix unless they ask.",
+        f"IMPORTANT — start your first reply by telling the user, in one or two sentences, {ask}; "
+        "then answer what they asked. Do not attempt the fix unless they ask.",
         "Why they don't know: `agnes update` runs detached at every session start with its output "
         f"discarded. Last run ({_one_line(entry.get('ts', 'unknown time'))}) reported:",
     ]
@@ -444,13 +505,26 @@ def _session_start_context(workspace: Path) -> Optional[str]:
             f"— {_one_line(step.get('detail', ''))}"
         )
     if auth:
-        lines.append(
-            "Fix: the user runs `agnes auth login` (it opens their browser, so do not run it for them), "
-            "then `agnes update`."
-        )
-    else:
+        lines.append(f"Fix: the user runs {login}, then `agnes update`.")
+    elif failing:
         lines.append("To retry and see the full output: `agnes update` (without --quiet).")
+        if expiring is not None:
+            lines.append(f"Separately, renew the expiring token with {login}.")
+    else:
+        lines.append(f"Renew: the user runs {login} before it expires.")
     return "\n".join(lines)
+
+
+def _update_report_workspace() -> Path:
+    """The workspace whose `update.log` the detached `agnes update` writes.
+
+    Resolved exactly as the updater resolves it (`AGNES_LOCAL_DIR`, then the
+    configured `workspace_root`, then an initialised cwd) — not by the data
+    resolver, which prefers a workspace-shaped cwd and so, with two
+    initialised workspaces, would read a report the updater never wrote."""
+    from cli.commands.update import _resolve_workspace
+
+    return _resolve_workspace() or Path.cwd().resolve()
 
 
 def _emit_session_start_context(workspace: Path) -> None:
@@ -493,9 +567,7 @@ def statusline(
         return
 
     if session_start:
-        from cli.lib.workspace_resolve import resolve_data_workspace
-
-        _emit_session_start_context(resolve_data_workspace() or Path.cwd().resolve())
+        _emit_session_start_context(_update_report_workspace())
         return
 
     session_id = payload.get("session_id")
@@ -514,7 +586,12 @@ def statusline(
 
     # Private marker takes precedence over the update summary (both are
     # single-line status segments; showing both would blow the width budget
-    # and the private indicator is the higher-priority signal).
-    line = _update_summary_line_safe(workspace, session_id)
+    # and the private indicator is the higher-priority signal). The summary
+    # reads the report where the updater wrote it, same as the hook.
+    try:
+        report_workspace = _update_report_workspace()
+    except Exception:
+        return
+    line = _update_summary_line_safe(report_workspace, session_id)
     if line:
         typer.echo(line)

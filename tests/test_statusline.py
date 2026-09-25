@@ -1,6 +1,7 @@
 """Tests for `agnes statusline` — Claude Code statusLine helper."""
 
 import json
+from pathlib import Path
 
 from typer.testing import CliRunner
 
@@ -335,7 +336,7 @@ def test_statusline_expired_token_run_is_one_actionable_sticky_line(tmp_path, mo
     first = _render()
     assert first.startswith("Agnes: token expired")
     assert "agnes auth login" in first
-    assert "4 steps" in first
+    assert "4 steps failing" in first
     assert len(first) <= 80
     # Sticky: every refresh, every later session, until a run clears it.
     assert _render() == first
@@ -427,10 +428,22 @@ def test_statusline_cli_now_despite_normalised_version_spelling(tmp_path, monkey
 # --------------------------------------------------------------------------- #
 
 
-def _session_start(monkeypatch, *, token=None):
-    import cli.config as cfg
+def _session_start(monkeypatch, *, token=None, written=None):
+    """Run the hook against an isolated config dir. `token` lands in
+    `token.json`; `written` ("before"/"after") dates the file relative to the
+    report `ts` the `_entry` helper uses (2026-07-07)."""
+    import os
 
-    monkeypatch.setattr(cfg, "get_token", lambda: token)
+    cfg_dir = Path(os.environ["AGNES_LOCAL_DIR"]) / "cfg"
+    cfg_dir.mkdir(exist_ok=True)
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg_dir))
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
+    if token is not None:
+        token_file = cfg_dir / "token.json"
+        token_file.write_text(json.dumps({"access_token": token}), encoding="utf-8")
+        stamp = {"before": 1767225600, "after": 1788000000}[written or "before"]  # 2026-01-01 / 2026-08-30
+        os.utime(token_file, (stamp, stamp))
     result = runner.invoke(
         statusline_app,
         ["--session-start"],
@@ -502,7 +515,9 @@ def test_session_start_drops_auth_findings_after_relogin(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
     monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
     _write_update_log(tmp_path, _entry(steps=_EXPIRED_RUN))
-    ctx = json.loads(_session_start(monkeypatch, token=_jwt(90)))["hookSpecificOutput"]["additionalContext"]
+    ctx = json.loads(_session_start(monkeypatch, token=_jwt(90), written="after"))["hookSpecificOutput"][
+        "additionalContext"
+    ]
     assert "- token:" not in ctx
     assert "- workspace:" not in ctx  # its detail was a 401
     assert "- marketplace:" in ctx
@@ -517,7 +532,104 @@ def test_session_start_silent_when_relogin_cleared_everything(tmp_path, monkeypa
         tmp_path,
         _entry(steps=[{"stage": "token", "status": "expired", "detail": "expired 1 day ago (2026-09-24)"}]),
     )
-    assert _session_start(monkeypatch, token=_jwt(90)) == ""
+    assert _session_start(monkeypatch, token=_jwt(90), written="after") == ""
+
+
+def test_session_start_keeps_401s_for_a_revoked_token_that_still_has_time(tmp_path, monkeypatch):
+    # A revoked PAT keeps its future `exp`; only a token.json written after
+    # the report shows the user actually signed in again.
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    _write_update_log(
+        tmp_path,
+        _entry(steps=[{"stage": "workspace", "status": "error", "detail": "HTTPStatusError: 401 Unauthorized"}]),
+    )
+    ctx = json.loads(_session_start(monkeypatch, token=_jwt(60), written="before"))["hookSpecificOutput"][
+        "additionalContext"
+    ]
+    assert "- workspace:" in ctx
+    assert "agnes auth login" in ctx
+
+
+def test_session_start_env_only_token_cannot_prove_renewal(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(tmp_path, _entry(steps=_EXPIRED_RUN))
+    monkeypatch.setenv("AGNES_TOKEN", _jwt(90))
+    out = _session_start(monkeypatch)  # no token.json at all
+    monkeypatch.setenv("AGNES_TOKEN", _jwt(90))
+    assert "agnes auth login" in out
+
+
+def test_session_start_expiring_token_is_not_called_a_sync_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(
+            steps=[
+                {"stage": "token", "status": "renew-soon", "detail": "valid until 2026-07-12 (5 days)"},
+                {"stage": "pull", "status": "ok", "detail": "3 tables"},
+            ]
+        ),
+    )
+    ctx = json.loads(_session_start(monkeypatch))["hookSpecificOutput"]["additionalContext"]
+    assert "failing" not in ctx
+    assert "sync still works" in ctx
+    assert "agnes auth login" in ctx
+    assert "To retry" not in ctx  # retrying the update cannot renew a token
+
+
+def test_session_start_expiring_token_alongside_a_real_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(
+            steps=[
+                {"stage": "token", "status": "renew-soon", "detail": "valid until 2026-07-12 (5 days)"},
+                {"stage": "pull", "status": "error", "detail": "ConnectError: timed out"},
+            ]
+        ),
+    )
+    ctx = json.loads(_session_start(monkeypatch))["hookSpecificOutput"]["additionalContext"]
+    assert "sync is failing" in ctx
+    assert "agnes update" in ctx
+    assert "renew the expiring token" in ctx
+
+
+def test_session_start_redacts_credentials_in_step_details(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    jwt_value = _jwt(30)
+    detail = (
+        f"HTTP 500 Authorization: Bearer abc123def456ghi token={jwt_value} "
+        "api_key=sk-live-XYZ98765 https://alice:hunter2@git.example.com/repo.git basic authentication failed"
+    )
+    _write_update_log(tmp_path, _entry(steps=[{"stage": "marketplace", "status": "error", "detail": detail}]))
+    ctx = json.loads(_session_start(monkeypatch))["hookSpecificOutput"]["additionalContext"]
+    for secret in ("abc123def456ghi", jwt_value, "sk-live-XYZ98765", "hunter2", "alice:"):
+        assert secret not in ctx, secret
+    assert "git.example.com" in ctx
+    assert "basic authentication failed" in ctx  # prose is not a credential
+
+
+def test_session_start_reads_the_report_the_updater_writes(tmp_path, monkeypatch):
+    # Two initialised workspaces: the configured anchor A (where the detached
+    # update writes) and the cwd B. The hook must read A's report.
+    import cli.commands.update as upd
+
+    anchor = tmp_path / "anchor"
+    other = tmp_path / "other"
+    for ws in (anchor, other):
+        (ws / ".claude").mkdir(parents=True)
+        (ws / ".claude" / "init-complete").write_text("")
+    _write_update_log(anchor, _entry(steps=[{"stage": "pull", "status": "error", "detail": "anchor broke"}]))
+    _write_update_log(other, _entry(steps=[{"stage": "pull", "status": "error", "detail": "cwd broke"}]))
+    monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(upd, "get_workspace_root", lambda: str(anchor))
+    monkeypatch.chdir(other)
+    result = runner.invoke(statusline_app, ["--session-start"], input="{}")
+    assert result.exit_code == 0
+    assert "anchor broke" in result.output
+    assert "cwd broke" not in result.output
 
 
 def test_session_start_flattens_and_caps_step_details(tmp_path, monkeypatch):
@@ -539,3 +651,21 @@ def test_session_start_ignores_private_sessions_marker(tmp_path, monkeypatch):
     add_private(tmp_path, "abc-123")
     _write_update_log(tmp_path, _entry(steps=[{"stage": "pull", "status": "error", "detail": "boom"}]))
     assert "additionalContext" in _session_start(monkeypatch)
+
+
+def test_statusline_auth_line_keeps_failures_login_cannot_fix(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(
+            steps=[
+                {"stage": "cli", "status": "error", "detail": "install failed; rolled back to current"},
+                {"stage": "token", "status": "expired", "detail": "expired 2 days ago (2026-07-05)"},
+                {"stage": "pull", "status": "error", "detail": "exit_code=1"},
+            ]
+        ),
+    )
+    line = _render()
+    assert line.startswith("Agnes: CLI update failed · token expired, 1 step failing")
+    assert "agnes auth login" in line
+    assert len(line) <= 80
