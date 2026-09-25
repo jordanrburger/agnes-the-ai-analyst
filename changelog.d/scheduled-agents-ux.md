@@ -47,7 +47,8 @@
   scheduled run, works on a paused schedule and a draft agent, and a failure
   of a run you started yourself doesn't count towards what needs you, since
   you're watching it. `POST /api/v1/agents/{slug}/schedules/{id}/runs`; CLI:
-  `agnes agent schedule run <slug> <name>`.
+  `agnes agent schedule run <slug> <name>`. It isn't offered on a deployment
+  that keeps no run history.
 - **Cadences in words, in your time.** The Schedules tab, the agent builder
   and `agnes agent schedule list` say "Weekdays at 06:00 UTC" instead of
   `cron 0 6 * * 1-5` ("Every 3 months on the 1st at 09:00 UTC" too), and the

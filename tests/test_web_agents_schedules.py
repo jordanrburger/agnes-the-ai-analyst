@@ -17,6 +17,7 @@ Three contracts:
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
@@ -2187,3 +2188,15 @@ class TestEveryFailureSaysWhatFixesIt:
     def test_an_admin_cause_is_said_without_a_link(self, web_client, admin_cookie, monkeypatch):
         html = self._page(web_client, admin_cookie, monkeypatch, "daily_budget")
         assert '<span class="act-fix act-fix--note">Ask an admin' in html
+
+
+class TestRunNowOnlyWhereARunCanBeRecorded:
+    def test_the_page_tells_the_script_when_run_history_is_missing(self, web_client, admin_cookie):
+        """The web tests run on the DuckDB backend, which records no runs:
+        Run now would always answer 501 there, so the menu must not offer it."""
+        _agent("a1", "Delivery Health", "delivery-health")
+        _schedule("s1", "a1", "Morning")
+        html = _get(web_client, admin_cookie)
+        assert 'data-runs-available="0"' in html
+        js = (Path(__file__).resolve().parents[1] / "app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+        assert "runsAvailable()\n          ? {\n              id: \"run-now\"" in js

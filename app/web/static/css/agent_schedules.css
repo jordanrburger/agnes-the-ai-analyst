@@ -700,3 +700,15 @@
 .act-fix:hover, .act-fix:focus-visible { text-decoration: underline; }
 .act-fix--note { font-weight: 400; color: var(--ds-text-secondary); cursor: default; white-space: normal; }
 .act-fix--note:hover { text-decoration: none; }
+
+/* Narrow screens: the actions move under the line instead of beside it. As a
+   third column they squeezed the schedule's name to one word per line, and a
+   long "Ask an admin …" note spilled over it. */
+@media (max-width: 720px) {
+    .act-needs__item { grid-template-columns: 6px minmax(0, 1fr); row-gap: 6px; }
+    .act-needs__acts { grid-column: 2; flex-wrap: wrap; gap: 8px 14px; padding-top: 0; }
+    .act-needs__head { flex-wrap: wrap; }
+    .act-new-wrap { margin-left: 0; }
+}
+/* An admin-only cause can be a sentence; it may wrap, but within its own box. */
+.act-needs__acts .act-fix--note { min-width: 0; max-width: 32ch; }

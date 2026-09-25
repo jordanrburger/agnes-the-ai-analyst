@@ -873,6 +873,11 @@
       });
   }
 
+  function runsAvailable() {
+    var wrap = document.querySelector(".act-table-wrap");
+    return !wrap || wrap.getAttribute("data-runs-available") !== "0";
+  }
+
   function menuFor(row) {
     if (!window.chatRowMenu) return null;
     var name = (row.querySelector(".act-name") || {}).textContent || "this schedule";
@@ -920,13 +925,18 @@
               },
             }
           : null,
-        {
-          id: "run-now",
-          label: "Run now",
-          run: function () {
-            runNow(row);
-          },
-        },
+        // Only where a run can be recorded and followed: on a deployment
+        // without run history the server refuses Run now (a typed 501), and
+        // offering a control that always fails is worse than not offering it.
+        runsAvailable()
+          ? {
+              id: "run-now",
+              label: "Run now",
+              run: function () {
+                runNow(row);
+              },
+            }
+          : null,
         {
           id: "toggle",
           label: paused ? "Resume" : "Pause",

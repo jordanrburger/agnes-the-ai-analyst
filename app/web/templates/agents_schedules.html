@@ -399,7 +399,7 @@
                  cta_label='Clear search and filters', cta_attrs='data-fbar-reset',
                  id='act-noresults', hidden=True) }}
 
-  <div class="data-table-wrap act-table-wrap">
+  <div class="data-table-wrap act-table-wrap" data-runs-available="{{ '1' if runs_available else '0' }}">
     <table class="ds-table act-table">
       <thead>
         <tr>

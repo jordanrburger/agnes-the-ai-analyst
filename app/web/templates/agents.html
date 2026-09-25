@@ -3329,6 +3329,11 @@
       return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; });
     }).then(function (res) {
       if (res.status === 409) { done(); if (window.appToast) window.appToast({ kind: 'info', msg: name + ' is already running.' }); return; }
+      if (res.status === 501) {
+        done();
+        if (window.appToast) window.appToast({ kind: 'info', msg: 'Run now needs run history, which this deployment doesn’t keep. Ask an admin.' });
+        return;
+      }
       if (res.status !== 202 || !res.body.run_id) {
         done();
         if (window.appToast) window.appToast({ kind: 'error', msg: 'Couldn’t start ' + name + ' — try again.' });
