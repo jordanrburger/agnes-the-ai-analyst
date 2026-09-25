@@ -246,9 +246,16 @@ def main(argv: list[str] | None = None) -> int:
                 errors += result.startswith("error")
         rows.append(f"| `{branch.name}` | `{branch.head_oid}` | {decision.reason} | {result} |")
 
-    mode = "Deleted" if args.apply else "Would delete (dry-run)"
+    if args.apply:
+        deleted = sum(row.endswith("| deleted |") for row in rows)
+        headline = (
+            f"Deleted {deleted} of {len(branches)} branches "
+            f"({len(doomed)} candidates; the rest kept on re-check or refused)"
+        )
+    else:
+        headline = f"Would delete (dry-run) {len(doomed)} of {len(branches)} branches"
     lines = [
-        f"## Branch sweep: {mode} {len(doomed)} of {len(branches)} branches",
+        f"## Branch sweep: {headline}",
         "",
         'Restore one with the "Restore branch" button on its PR page.',
         "",
