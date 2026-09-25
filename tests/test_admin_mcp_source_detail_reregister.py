@@ -22,6 +22,7 @@ import subprocess
 
 import pytest
 
+from src import identifier_validation
 from src.sql_safe import is_safe_identifier
 
 
@@ -315,8 +316,9 @@ def test_a_failed_row_is_named_and_the_rest_still_go(seeded_app):
         ok=False,
     )
     assert len(res["calls"]) == 2, "one failure stopped the others"
-    kind, msg, *_ = res["toasts"][0]
+    kind, msg, ms = res["toasts"][0]
     assert kind == "error" and "a_tool" in msg and "b_tool" in msg
+    assert ms >= 10000, "a failure that names rows must stay up long enough to read them"
 
 
 def test_the_form_offers_the_exposed_name_the_row_already_has(seeded_app):
@@ -425,6 +427,8 @@ _ROW = {"tool_id": "s7.x", "original_name": "get_data_apps", "exposed_name": "cr
 def test_a_disabled_row_is_marked_and_not_offered_a_run(seeded_app):
     html = _registered_row_html(seeded_app, {**_ROW, "enabled": False})
     assert ">disabled<" in html, "nothing on the page says the row is disabled"
+    assert 'class="mode-pill mode-disabled"' in html, "the pill has no look of its own"
+    assert ".mode-disabled" in _page(seeded_app), "the pill's class has no CSS"
     assert re.search(r'data-act="materialize"[^>]* disabled>', html), "a disabled row is offered Materialize now"
 
 
@@ -476,6 +480,8 @@ def test_the_note_survives_a_partial_failure(seeded_app):
     )
     kind, msg, _ms = res["toasts"][0]
     assert kind == "error" and "get_issue" in msg and "allow_mutating" in msg, msg
+    # The server's own detail must not run into the note.
+    assert re.search(r"boom\. \d+ new passthrough", msg), msg
 
 
 def test_tightening_an_existing_tool_is_said_too(seeded_app):
@@ -486,6 +492,97 @@ def test_tightening_an_existing_tool_is_said_too(seeded_app):
         registered=[{"tool_id": "s7.x", "original_name": "search"}],
     )
     assert "1 existing tool(s) are now mutating" in res["toasts"][0][1], res["toasts"]
+
+
+@pytest.mark.parametrize(
+    "row, said",
+    [
+        ({"mode": "passthrough", "mutating": False}, True),  # a real tightening
+        ({"mode": "passthrough", "mutating": True}, False),  # already mutating: nothing changed
+        ({"mode": "materialize", "mutating": False}, False),  # no group calls a table
+    ],
+    ids=["was-a-read", "already-mutating", "materialized"],
+)
+def test_only_a_real_tightening_is_said(seeded_app, row, said):
+    res = _save_tools(
+        seeded_app,
+        rows=[_row("search", row["mode"], exposed="crm_search", schedule="daily 03:00")],
+        proposals=[{"name": "search", "read_only": False}],
+        registered=[{"tool_id": "s7.x", "original_name": "search", "exposed_name": "crm_search", **row}],
+    )
+    assert ("are now mutating" in res["toasts"][0][1]) is said, res["toasts"]
+
+
+def _clash_run(seeded_app, rows, registered=()):
+    return _save_tools(
+        seeded_app,
+        rows=rows,
+        proposals=[{"name": r["name"], "read_only": True} for r in rows],
+        registered=list(registered),
+    )
+
+
+def test_two_tools_with_one_exposed_name_are_refused(seeded_app):
+    """The sanitized default maps every unsafe character to `_` and cuts at 64, so
+    `get-docs` and `get.docs` suggest one name — and one table, or one reachable tool."""
+    res = _clash_run(seeded_app, [_row("get-docs", exposed="crm_get_docs"), _row("get.docs", exposed="crm_get_docs")])
+    assert res["calls"] == [], "two tools with one name were sent"
+    kind, msg, _ms = res["toasts"][0]
+    assert kind == "error" and "crm_get_docs" in msg and "get-docs" in msg and "get.docs" in msg, msg
+
+
+def test_a_name_another_registered_tool_already_has_is_refused(seeded_app):
+    res = _clash_run(
+        seeded_app,
+        [_row("create_widget", exposed="crm_apps")],
+        registered=[{"tool_id": "s7.x", "original_name": "get_data_apps", "exposed_name": "crm_apps"}],
+    )
+    assert res["calls"] == [] and "crm_apps" in res["toasts"][0][1]
+
+
+def test_re_saving_a_tool_under_its_own_name_is_not_a_clash(seeded_app):
+    res = _clash_run(
+        seeded_app,
+        [_row("get_data_apps", exposed="crm_apps")],
+        registered=[{"tool_id": "s7.x", "original_name": "get_data_apps", "exposed_name": "crm_apps"}],
+    )
+    assert len(res["calls"]) == 1 and res["calls"][0]["method"] == "PUT"
+
+
+def test_two_tools_can_swap_names_in_one_save(seeded_app):
+    """A rename that frees a name another tool takes in the same save is not a clash."""
+    res = _clash_run(
+        seeded_app,
+        [_row("a_tool", exposed="crm_b"), _row("b_tool", exposed="crm_a")],
+        registered=[
+            {"tool_id": "s7.a", "original_name": "a_tool", "exposed_name": "crm_a"},
+            {"tool_id": "s7.b", "original_name": "b_tool", "exposed_name": "crm_b"},
+        ],
+    )
+    assert len(res["calls"]) == 2, res["toasts"]
+
+
+def test_the_real_toast_honors_how_long_it_was_asked_to_stay(seeded_app):
+    """Every other test replaces `toast` with a recorder, so this is the only one that
+    runs it: the message stays up for `ms`, and for 3.5 seconds when not asked."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    fn = _extract_function(_page(seeded_app), "function toast(")
+    script = f"""
+const delays = [];
+global.setTimeout = (fn, ms) => {{ delays.push(ms); return 0; }};
+global.requestAnimationFrame = (f) => f();
+const stack = {{ appendChild() {{}} }};
+global.document = {{ createElement: () => ({{ classList: {{ add() {{}}, remove() {{}} }}, remove() {{}} }}), getElementById: () => stack }};
+{fn}
+toast('a', 'error', 12345);
+toast('b');
+console.log(JSON.stringify(delays));
+"""
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [12345, 3500]
 
 
 def test_both_blocking_errors_are_reported_together(seeded_app):
@@ -501,6 +598,8 @@ def test_both_blocking_errors_are_reported_together(seeded_app):
     assert res["calls"] == []
     _kind, msg, _ms = res["toasts"][0]
     assert "Schedule is required" in msg and "a_tool" in msg and "lin.b" in msg, msg
+    assert "ASCII letters" in msg, "the rule is ASCII-only and the message must say so"
+    assert _ms >= 10000, "blocking errors must stay up long enough to read"
 
 
 @pytest.mark.parametrize(
@@ -541,81 +640,104 @@ def _js_accepts(page: str, names: list[str]) -> list[bool]:
 
 
 def test_the_page_rule_is_at_least_as_strict_as_the_servers_for_every_case(seeded_app):
-    """Run under the JS engine. The one place the two engines disagree is a trailing
-    newline: Python's `$` matches before it, so the server accepts `abc\\n`; the page
-    refuses it, which is the safe direction."""
+    """Run under the JS engine, against BOTH server-side copies (the API's and the one the
+    orchestrator applies). The engines disagree on a trailing newline: Python's `$` matches
+    before it, so the servers accept `abc\\n`. The page refuses it, which is the safe
+    direction, and this test does not pin the servers' side of that."""
     names = _NAME_CASES + ["abc\n", "é_x", "a b", "a.b", "a-b", "9"]
     js = dict(zip(names, _js_accepts(_page(seeded_app), names), strict=True))
     for name in names:
-        if is_safe_identifier(name):
-            continue
-        assert js[name] is False, f"the page takes {name!r}, which the server refuses"
+        for server in (is_safe_identifier, identifier_validation.is_safe_identifier):
+            if server(name):
+                continue
+            assert js[name] is False, f"the page takes {name!r}, which {server.__module__} refuses"
     for name in _NAME_CASES:
-        assert js[name] is is_safe_identifier(name), name
-    assert js["abc\n"] is False and is_safe_identifier("abc\n") is True
+        assert js[name] is is_safe_identifier(name) is identifier_validation.is_safe_identifier(name), name
+    assert js["abc\n"] is False
 
 
 _STUB = r"""
+// A forgiving recording DOM for running a page's whole inline script: any element property that is not
+// modelled is a callable/chainable stub, browser globals that a page may touch at load exist, and a stray
+// error (uncaught exception / unhandled rejection) is reported instead of killing the process.
 const vm = require('vm');
 const listeners = {};
-function stub(id) {
-  const t = { style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, children: [],
-    value: '', checked: false, innerHTML: '', textContent: '',
-    appendChild(c) { this.children.push(c); return c; }, remove() {}, setAttribute() {}, getAttribute: () => null,
-    closest: () => null, querySelector: () => stub(id + '>q'), querySelectorAll: () => [], focus() {}, click() {},
-    addEventListener(ev, fn) { ((listeners[id] = listeners[id] || {})[ev] = listeners[id][ev] || []).push(fn); } };
-  return new Proxy(t, {
-    get: (o, k) => (k in o ? o[k] : (typeof k === 'string' ? (() => undefined) : undefined)),
-    set: (o, k, v) => { o[k] = v; return true; },
+const errors = [];
+process.on('unhandledRejection', (e) => errors.push('unhandledRejection: ' + (e && e.message)));
+process.on('uncaughtException', (e) => errors.push('uncaughtException: ' + (e && e.message)));
+
+function chain(label) {                       // callable + chainable + primitive-coercible universal stub
+  const f = function () { return chain(label + '()'); };
+  return new Proxy(f, {
+    get: (_o, k) => (k === Symbol.toPrimitive ? () => '' : k === 'then' ? undefined : k === 'length' ? 0 : chain(label + '.' + String(k))),
+    set: () => true, apply: () => chain(label + '()'), construct: () => chain('new ' + label),
   });
 }
+function el(id) {
+  const t = { style: {}, dataset: {}, children: [], value: '', checked: false, innerHTML: '', textContent: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    appendChild(c) { this.children.push(c); return c; }, remove() {}, setAttribute() {}, getAttribute: () => null,
+    querySelector: () => el(id + '>q'), querySelectorAll: () => [], focus() {}, click() {},
+    addEventListener(ev, fn) { ((listeners[id] = listeners[id] || {})[ev] = listeners[id][ev] || []).push(fn); } };
+  return new Proxy(t, { get: (o, k) => (k in o ? o[k] : chain(id + '.' + String(k))), set: (o, k, v) => { o[k] = v; return true; } });
+}
 const els = {};
-const doc = {
-  getElementById: (id) => (els[id] = els[id] || stub(id)), querySelector: () => stub('q'), querySelectorAll: () => [],
-  createElement: (tag) => stub('new-' + tag), addEventListener() {}, body: stub('body'), documentElement: stub('html'), cookie: '',
-};
-const sandbox = {
-  document: doc, console, setTimeout, clearTimeout, setInterval() {}, requestAnimationFrame: (f) => f(),
-  URLSearchParams, encodeURIComponent, decodeURIComponent, JSON, Promise, Set, Map, Object, Array, String, Number, Date, Math,
-  RegExp, Error, Intl, fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }), location: { href: '' },
-  navigator: {}, confirm: () => true, alert() {}, history: {}, getComputedStyle: () => ({}),
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-  sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-  matchMedia: () => ({ matches: false, addEventListener() {} }),
-};
-sandbox.window = sandbox; sandbox.globalThis = sandbox;
+const doc = { getElementById: (id) => (els[id] = els[id] || el(id)), querySelector: () => el('q'), querySelectorAll: () => [],
+  createElement: (tag) => el('new-' + tag), addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
+  body: el('body'), head: el('head'), documentElement: el('html'), cookie: '' };
+const noop = function () {};
+const sandbox = { document: doc, console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: (f) => f(),
+  queueMicrotask, structuredClone, performance, URL, URLSearchParams, AbortController, TextEncoder, TextDecoder, atob, btoa, Blob,
+  encodeURIComponent, decodeURIComponent, Intl, crypto: { randomUUID: () => '00000000-0000-4000-8000-000000000000', getRandomValues: (a) => a },
+  fetch: async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '' }), location: { href: '', search: '', hash: '', pathname: '/' },
+  navigator: { clipboard: { writeText: async () => {}, readText: async () => '' }, userAgent: 'stub' }, confirm: () => true, alert: noop, history: { replaceState: noop, pushState: noop },
+  getComputedStyle: () => ({}), localStorage: { getItem: () => null, setItem: noop, removeItem: noop }, sessionStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+  matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }),
+  addEventListener: noop, removeEventListener: noop, dispatchEvent: () => true, requestIdleCallback: (f) => f(),
+  Event: class { constructor(t) { this.type = t; } }, CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+  ResizeObserver: class { observe() {} disconnect() {} }, IntersectionObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} },
+  FormData: class { append() {} }, XMLHttpRequest: class { open() {} send() {} } };
+sandbox.window = sandbox; sandbox.self = sandbox; sandbox.globalThis = sandbox;
 const ctx = vm.createContext(sandbox);
-new vm.Script(require('fs').readFileSync(0, 'utf8')).runInContext(ctx);
+try { new vm.Script(require('fs').readFileSync(0, 'utf8')).runInContext(ctx); } catch (e) { errors.push('load: ' + e.message); }
 setTimeout(() => {
-  const save = (listeners['save-tools-btn'] || {}).click || [];
-  vm.runInContext(`
-    source = { name: 'Keboola CRM' };
-    registered = [{ tool_id: 's7.x', original_name: 'get_data_apps', exposed_name: 'crm_apps', mode: 'passthrough', enabled: true }];
-    proposals = [{ name: 'get_data_apps', suggested_mode: 'passthrough', description: 'd' },
-                 { name: 'create_widget', suggested_mode: 'skip', reason: 'mutating-named', description: 'w' }];
-    renderProposals();
-  `, ctx);
-  const html = els['discover-body'].innerHTML || '';
-  const values = [...html.matchAll(/data-field="exposed_name" value="([^"]*)"/g)].map((m) => m[1]);
-  console.log(JSON.stringify({
-    saveListeners: save.length, isSaveTools: save.length === 1 && save[0] === sandbox.saveTools, exposedInputs: values,
-  }));
+  let result = { loadErrors: errors.slice() };
+  try {
+    const save = (listeners['save-tools-btn'] || {}).click || [];
+    vm.runInContext(`
+      source = { name: 'Keboola CRM' };
+      registered = [{ tool_id: 's7.x', original_name: 'get_data_apps', exposed_name: 'crm_apps', mode: 'passthrough', enabled: true }];
+      proposals = [{ name: 'get_data_apps', suggested_mode: 'passthrough', description: 'd' },
+                   { name: 'create_widget', suggested_mode: 'skip', reason: 'mutating-named', description: 'w' }];
+      renderProposals();`, ctx);
+    const html = els['discover-body'].innerHTML || '';
+    result.saveListeners = save.length;
+    result.isSaveTools = save.length === 1 && save[0] === sandbox.saveTools;
+    result.exposedInputs = [...html.matchAll(/data-field="exposed_name" value="([^"]*)"/g)].map((m) => m[1]);
+  } catch (e) { result.error = String(e); }
+  process.stdout.write('\n__WIRING__' + JSON.stringify(result) + '\n');   // a marker, so page logging cannot corrupt the parse
 }, 50);
 """
 
 
 def test_the_page_wires_the_save_button_and_seeds_the_form(seeded_app):
-    """The page's WHOLE inline script, run under a recording DOM stub: the Save button's
+    """The page's WHOLE inline script, run under a forgiving recording DOM: the Save button's
     click listener is the page's `saveTools`, and the proposals table is seeded from the
-    registered row through `exposedNameFor`. A commented-out line or a helper called only
-    in a comment cannot pass this, which a substring match could."""
+    registered row through `exposedNameFor`. A commented-out line or a helper called only in a
+    comment cannot pass this, which a substring match could. The script is chosen by what it
+    contains, the stub models the browser globals a page may touch at load, and a stray error
+    is reported instead of crashing, so an unrelated addition to the page does not break it."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
     scripts = re.findall(r"<script>(.*?)</script>", _page(seeded_app), re.DOTALL)
-    out = subprocess.run([node, "-e", _STUB], input=max(scripts, key=len), capture_output=True, text=True, check=False)
-    assert out.returncode == 0 and out.stdout.strip(), f"the page script did not run under the stub: {out.stderr[:400]}"
-    res = json.loads(out.stdout)
+    page_script = next((sc for sc in scripts if "async function saveTools(" in sc), None)
+    assert page_script is not None, "the page's inline script no longer defines saveTools"
+    out = subprocess.run([node, "-e", _STUB], input=page_script, capture_output=True, text=True, check=False)
+    marked = [ln for ln in out.stdout.splitlines() if ln.startswith("__WIRING__")]
+    assert out.returncode == 0 and marked, f"the page script did not run under the stub: {out.stderr[:400]}"
+    res = json.loads(marked[-1][len("__WIRING__") :])
+    assert not res.get("loadErrors") and not res.get("error"), f"the page script raised under the stub: {res}"
     assert res["isSaveTools"], f"the Save button is not wired to saveTools: {res}"
     assert res["exposedInputs"] == ["crm_apps", "keboola_crm_create_widget"], (
         f"the form is not seeded from the row: {res}"

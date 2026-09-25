@@ -1335,8 +1335,9 @@ function toolRequestFor(sel, registeredRows) {
 
 // A materialized tool becomes a table, and the sync engine only catalogs a table
 // whose name is a safe SQL identifier — anything else is dropped silently. Mirrors
-// `is_safe_identifier` in src/sql_safe.py; tests/test_admin_mcp_source_detail_reregister.py
-// keeps the two in step.
+// `is_safe_identifier` in src/sql_safe.py and in src/identifier_validation.py (the one the
+// orchestrator applies); tests/test_admin_mcp_source_detail_reregister.py keeps the page
+// in step with both.
 const SAFE_TABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 async function saveTools() {
@@ -1383,7 +1384,24 @@ async function saveTools() {
       declared_write: proposal.read_only === false,
     });
   });
-  if (validationErrors.length || nameErrors.length) {
+  // Two tools that end up with one exposed name are one tool to everything downstream: a
+  // materialized pair share a table (and the later run overwrites the earlier), and only the
+  // first of a passthrough pair is reachable by that name. The suggested name maps every
+  // unsafe character to "_" and is cut at 64, so two different tools can suggest the same one.
+  const owners = new Map((registered || []).map(t => [t.exposed_name, t.original_name]));
+  selections.forEach(sel => {
+    const row = (registered || []).find(t => t.original_name === sel.original_name);
+    if (row && owners.get(row.exposed_name) === row.original_name) owners.delete(row.exposed_name);
+  });
+  const clashes = [];
+  selections.forEach(sel => {
+    const owner = owners.get(sel.exposed_name);
+    if (owner !== undefined && owner !== sel.original_name) {
+      clashes.push(`${sel.exposed_name} (${owner} and ${sel.original_name})`);
+    }
+    owners.set(sel.exposed_name, sel.original_name);
+  });
+  if (validationErrors.length || nameErrors.length || clashes.length) {
     const parts = [];
     if (validationErrors.length) {
       parts.push(`Schedule is required for materialize mode. Add one for: ${validationErrors.join(", ")}.`);
@@ -1393,6 +1411,9 @@ async function saveTools() {
         `A materialized tool becomes a table, so its exposed name must be ASCII letters, digits and ` +
         `underscores, not start with a digit, and be at most 64 characters: ${nameErrors.join(", ")}.`,
       );
+    }
+    if (clashes.length) {
+      parts.push(`Two tools would share one exposed name — rename one of them: ${clashes.join("; ")}.`);
     }
     toast(parts.join(" "), "error", 10000);
     return;
@@ -1420,7 +1441,10 @@ async function saveTools() {
         ok++;
         // Only a passthrough tool is CALLED by a group; a materialized one is read as a table.
         if (req.method === "POST" && req.body.mutating && req.body.mode === "passthrough") createdMutating++;
-        if (req.method === "PUT" && req.body.mutating) tightened++;
+        if (req.method === "PUT" && req.body.mutating && req.body.mode === "passthrough") {
+          const before = registered.find(t => t.original_name === sel.original_name);
+          if (before && !before.mutating) tightened++;
+        }
       } else {
         // Surface the server's detail string in the per-row error toast.
         let detail = `HTTP ${r.status}`;
@@ -1455,7 +1479,7 @@ async function saveTools() {
   } else {
     const head = failures.length === 1 ? "1 tool failed:" : `${failures.length} tools failed:`;
     const summary = failures.map(f => `${f.row} — ${f.detail}`).join("; ");
-    toast(`${head} ${summary}${note}`, "error", 14000);
+    toast(`${head} ${summary}.${note}`, "error", 14000);
   }
   await loadRegistered();
 }
