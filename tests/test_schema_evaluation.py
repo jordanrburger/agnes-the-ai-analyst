@@ -1,0 +1,229 @@
+"""`src/schema_evaluation.py`: the one door a JSON Schema someone else wrote goes through.
+
+Two callers reach it (a `response_format` schema in `app/chat/structured_output.py`, an
+upstream tool's `outputSchema` in `connectors/mcp/bounded_session.py`) and each phrases the
+verdict in its own words, so what is pinned here is the verdict itself: which of the four
+kinds a pair ends in, that every way the evaluation can fail is one of them rather than an
+exception, and that the bound and the isolation hold whatever the caller does with the
+answer. The hostile inputs are the ones `tests/test_agent_structured_output.py` was written
+against.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import http.server
+import threading
+import time
+
+import pytest
+from src._subprocess_runner import SubprocessJobError
+from src.schema_evaluation import Verdict, evaluate, evaluate_async
+
+from src import schema_evaluation
+
+#: What the hostile cases shrink the bound to, and how long a bounded call may then take: the
+#: bound, plus starting and killing a child, plus a loaded runner. Unbounded, each runs for minutes.
+_TEST_BOUND_S = 1
+_TEST_BUDGET_S = 15
+
+
+@pytest.fixture
+def short_bound(monkeypatch):
+    monkeypatch.setattr(schema_evaluation, "EVALUATION_TIMEOUT_S", _TEST_BOUND_S)
+
+
+def _fan_out(depth: int) -> dict:
+    """`anyOf: [d(n-1), d(n-1)]` all the way down: 2**depth evaluations of a schema a
+    kilobyte or two long, no regex anywhere."""
+    defs: dict = {"d0": {"type": "integer"}}
+    for i in range(1, depth):
+        ref = {"$ref": f"#/$defs/d{i - 1}"}
+        defs[f"d{i}"] = {"anyOf": [ref, ref]}
+    return {"$defs": defs, "$ref": f"#/$defs/d{depth - 1}"}
+
+
+def test_an_instance_that_satisfies_the_schema_is_ok():
+    assert evaluate({"n": 1}, {"type": "object", "properties": {"n": {"type": "integer"}}}) == Verdict("ok", "")
+
+
+def test_an_instance_that_violates_the_schema_is_a_mismatch_that_says_why():
+    verdict = evaluate({"n": "one"}, {"type": "object", "properties": {"n": {"type": "integer"}}})
+    assert verdict.kind == "mismatch"
+    assert "'one' is not of type 'integer'" in verdict.message
+
+
+def test_a_schema_that_is_not_json_schema_is_reported_as_the_schemas_fault():
+    verdict = evaluate(1, {"type": 5})
+    assert verdict.kind == "schema"
+    assert verdict.message
+
+
+def test_an_ordinary_pattern_is_applied_as_written():
+    schema = {"type": "string", "pattern": r"^[A-Z]{3}-\d+$"}
+    assert evaluate("ABC-123", schema).kind == "ok"
+    assert evaluate("abc-123", schema).kind == "mismatch"
+
+
+def test_a_reference_inside_the_schema_still_resolves():
+    schema = {"$defs": {"n": {"type": "integer"}}, "properties": {"x": {"$ref": "#/$defs/n"}}}
+    assert evaluate({"x": 1}, schema).kind == "ok"
+    assert evaluate({"x": "a"}, schema).kind == "mismatch"
+
+
+def test_a_catastrophic_pattern_is_unevaluable_inside_the_bound_not_a_stall(short_bound):
+    started = time.monotonic()
+    verdict = evaluate("a" * 32 + "!", {"type": "string", "pattern": "^(a+)+$"})
+
+    assert time.monotonic() - started < _TEST_BUDGET_S
+    assert verdict.kind == "unevaluable"
+    assert verdict.message == f"it did not finish within {_TEST_BOUND_S} seconds"
+
+
+def test_a_reference_fan_out_is_unevaluable_inside_the_bound_not_a_stall(short_bound):
+    started = time.monotonic()
+    verdict = evaluate("not-an-integer", _fan_out(30))
+
+    assert time.monotonic() - started < _TEST_BUDGET_S
+    assert verdict == Verdict("unevaluable", f"it did not finish within {_TEST_BOUND_S} seconds")
+
+
+def test_a_reference_to_a_url_is_never_fetched():
+    hits: list[str] = []
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            body = b'{"type": "integer"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/schema.json"
+        verdict = evaluate(1, {"$ref": url})
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert hits == []
+    assert verdict.kind == "unevaluable"
+
+
+def test_a_reference_to_a_local_file_is_never_read(tmp_path):
+    """jsonschema reads a `file:` reference and applies the file as the schema."""
+    target = tmp_path / "schema.json"
+    target.write_text('{"type": "string"}')
+    verdict = evaluate(1, {"$ref": target.as_uri()})
+    assert verdict.kind == "unevaluable"
+    assert "is not of type" not in verdict.message
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        SubprocessJobError("subprocess exited -9", exit_code=-9),
+        OSError(11, "Resource temporarily unavailable"),
+    ],
+    ids=["the child crashed", "the child could not start"],
+)
+def test_a_child_that_fails_is_a_verdict_never_an_exception(monkeypatch, failure):
+    def _fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _fail)
+    verdict = evaluate({}, {})
+    assert verdict.kind == "unevaluable"
+    # The OS's own words can carry a server path: they stay in the log.
+    assert "Resource temporarily unavailable" not in verdict.message
+
+
+@pytest.mark.parametrize("reply", [{"verdict": "shrug"}, {}, "ok", None, ["ok"]])
+def test_only_an_explicit_ok_lets_an_instance_through(monkeypatch, reply):
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", lambda *args, **kwargs: reply)
+    assert evaluate({}, {}).kind == "unevaluable"
+
+
+def test_a_pair_that_cannot_be_sent_to_the_child_is_a_verdict():
+    nested: dict = {}
+    for _ in range(3000):
+        nested = {"items": nested}
+    assert evaluate([], nested).kind == "unevaluable"
+
+
+def test_the_bound_is_a_few_seconds_and_is_what_the_runner_is_given(monkeypatch):
+    seen = {}
+
+    def _runner(module, args, *, timeout_sec, **kwargs):
+        seen["timeout_sec"] = timeout_sec
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _runner)
+    assert evaluate({}, {}).kind == "ok"
+
+    assert seen["timeout_sec"] == schema_evaluation.EVALUATION_TIMEOUT_S
+    assert 1 <= schema_evaluation.EVALUATION_TIMEOUT_S <= 10
+
+
+def test_evaluate_async_gives_the_same_verdict_without_using_the_loops_default_executor():
+    """`/api/health` and the LLM broker share the loop's default executor, and an evaluation
+    parks a thread for as long as its child runs: a flood of them must not be able to fill it."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    class _Forbidden(ThreadPoolExecutor):
+        def submit(self, *args, **kwargs):
+            raise AssertionError("schema evaluation must not run on the shared default executor")
+
+    async def _drive():
+        asyncio.get_running_loop().set_default_executor(_Forbidden(max_workers=1))
+        return await asyncio.gather(evaluate_async(1, {"type": "integer"}), evaluate_async("x", {"type": "integer"}))
+
+    ok, mismatch = asyncio.run(_drive())
+    assert ok == Verdict("ok", "")
+    assert mismatch.kind == "mismatch"
+
+
+def test_evaluate_async_never_runs_more_children_than_the_pool_allows(monkeypatch):
+    """The pool is what caps how many children (and memory allowances) the API process runs at
+    once, whoever is asking. Counted, not timed."""
+    lock = threading.Lock()
+    running = peak = 0
+
+    def _child(*args, **kwargs):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.2)
+        with lock:
+            running -= 1
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _child)
+
+    async def _drive():
+        return await asyncio.gather(*(evaluate_async({}, {}) for _ in range(6)))
+
+    assert all(v.kind == "ok" for v in asyncio.run(_drive()))
+    # Two by design. The bounds let it be tuned without letting the pool go serial or unbounded.
+    assert 2 <= peak <= 4
+
+
+def test_the_callers_context_variables_travel_into_the_pool():
+    """`asyncio.to_thread` copies them (the request id in the logs among them);
+    `run_in_executor` does not, so the pool helper does it itself."""
+    import contextvars
+
+    marker = contextvars.ContextVar("marker", default="unset")
+
+    async def _drive():
+        marker.set("from-the-request")
+        return await schema_evaluation.run_in_pool(marker.get)
+
+    assert asyncio.run(_drive()) == "from-the-request"
