@@ -28,11 +28,13 @@
 export const SAY = {
   // A finished conversation and one waiting on a question card no longer
   // hold a slot (TEAG-214 / #2833) — every conversation this can still name
-  // is genuinely running right now, so "delete one" was never true advice
-  // (it throws away an answer the reader just got) and "wait" always is.
+  // is genuinely running right now, so deleting one no longer throws away an
+  // answer the reader already has (the old reason this stayed unsaid). It
+  // still throws away whatever that turn was doing, so it rides alongside
+  // waiting rather than replacing it.
   conversationCap:
     "You already have the maximum number of conversations running. " +
-    "Wait for one to finish, then try again.",
+    "Wait for one to finish, or delete it, then try again.",
   // "instance" is a deployment word; the reader has a workspace.
   monthlyBudget:
     "This workspace has used its AI budget for the month. An admin can raise it.",
@@ -101,7 +103,7 @@ export function conversationCapCopy(open, cap) {
   if (!Number.isFinite(n) || !Number.isFinite(c) || n < 1 || c < 1) return SAY.conversationCap;
   return (
     `You have ${n} conversation${n === 1 ? "" : "s"} running and this workspace allows ${c} at a time. ` +
-    "Wait for one to finish, then try again."
+    "Wait for one to finish, or delete it, then try again."
   );
 }
 
