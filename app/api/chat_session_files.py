@@ -213,14 +213,14 @@ _SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "ve
 #:
 #: This set is deliberately the SHIPPED inventory and nothing more, unlike
 #: the engine walk (``app/chat/kai_engine_files.py``), which derives its set
-#: from the owner's workspace. The two differ because what lands in the
+#: from the template it packs. The two differ because what lands in the
 #: session differs: ``WorkdirManager.prepare_session_dir`` links exactly these
 #: entries into a host session dir, so an operator's own top-level tree (a
 #: ``docs/`` the ``initial_workspace`` ships) never appears there — and when a
 #: name like ``docs/`` DOES appear at the top of a host session, the turn
 #: created it, and it is the deliverable this listing exists to show. The
-#: engine sandbox, by contrast, receives the whole workspace tarball, template
-#: trees included, which is why it needs the wider set.
+#: engine sandbox, by contrast, receives the whole template tarball, the
+#: operator's own trees included, which is why it needs the wider set.
 _TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 #: Deliverables live here by convention (the workspace prompt says so, and the
@@ -868,11 +868,6 @@ async def _list_engine_files(user: dict, chat_id: str, cfg: object) -> SessionFi
         chat_id=chat_id,
         token=token,
         max_files=_MAX_LIST_FILES,
-        # The engine sandbox holds the owner's whole workspace, template trees
-        # included, so its listing derives the skip set from that workspace
-        # (`workspace_template_entries`) — the operator's own trees too, not
-        # only the shipped inventory the host walk above is limited to.
-        owner_email=user.get("email") or "",
         transport=_ENGINE_TRANSPORT,
     )
     if listing is None:

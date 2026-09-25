@@ -306,38 +306,44 @@ def _is_template_dir(path: Path) -> bool:
     return False
 
 
-def workspace_template_entries(user_email: str) -> frozenset[str]:
-    """Top-level names a session that holds the WHOLE workspace inherits
+def template_workspace_entries(template_root: Path) -> frozenset[str]:
+    """Top-level names a session that holds the WHOLE template inherits
     rather than produces.
 
     The engine session-file listing skips these at the top level so the
-    workspace does not bury the deliverable the reader came for. The set used
+    template does not bury the deliverable the reader came for. The set used
     to be ``WORKSPACE_LINK_ENTRIES`` alone — an inventory of the template THIS
     repo ships — which silently assumed no operator adds to it. An
     ``initial_workspace`` that ships its own trees (a data-package reference
     tree, a docs tree) fell straight through and filled the drawer with files
     no turn ever wrote.
 
-    Only a listing over a copy of the whole workspace wants this set. A host
+    ``template_root`` is the tree the engine actually packs into its sandbox
+    (``app.api.kai._workspace_template_root``: the admin's synced template
+    when one is registered, else the bundled default) — NOT the owner's
+    per-user workspace. The workspace is a copy that can lag the template
+    (``needs_reinit`` keys on the Agnes version, not the template SHA), and it
+    carries per-user files, so reading it would hide a ``docs/answer.md``
+    after an operator drops ``docs/`` from the template, and could mistake a
+    reserved directory for a filled one. Found by Devin Review.
+
+    So the shipped inventory is the floor and the template on disk supplies
+    the rest — minus the directories it only RESERVED (see
+    :func:`_is_template_dir`), which are where a turn puts things.
+
+    Only a listing over a copy of the whole template wants this set. A host
     session dir gets just ``WORKSPACE_LINK_ENTRIES`` linked in
     (:meth:`WorkdirManager.prepare_session_dir`), so the host walk keeps
     skipping exactly that — an operator's ``docs/`` never reaches a host
     session, and a ``docs/`` that does appear there is the turn's own output.
 
-    So the shipped inventory is the floor and the workspace on disk supplies
-    the rest — minus the directories it only RESERVED (see
-    :func:`_is_template_dir`), which are where a turn puts things.
-
-    Fails toward showing MORE: an unreadable or absent workspace yields just
+    Fails toward showing MORE: an unreadable or absent template yields just
     the shipped set, so the worst case is the old behaviour, never a hidden
     deliverable.
     """
-    from app.utils import get_data_dir
-
     base = frozenset(WORKSPACE_LINK_ENTRIES)
     try:
-        ws = get_data_dir() / "users" / _safe_email_dir(user_email) / "workspace"
-        found = {p.name for p in ws.iterdir() if not p.is_dir() or _is_template_dir(p)}
+        found = {p.name for p in template_root.iterdir() if not p.is_dir() or _is_template_dir(p)}
     except (OSError, ValueError):
         return base
     return (base | found) - _NEVER_TEMPLATE

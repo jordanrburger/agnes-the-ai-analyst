@@ -153,21 +153,23 @@ def test_listing_skips_the_workspace_template(data_dir: Path, monkeypatch: pytes
     assert "scaffolds" not in requested and "snapshots" not in requested
 
 
-def test_listing_skips_an_operators_own_workspace_tree(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
+def test_listing_skips_an_operators_own_template_tree(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict, tmp_path: Path
 ) -> None:
-    """The engine sandbox holds the owner's WHOLE workspace, so a tree the
-    operator's ``initial_workspace`` ships — one this repo never heard of —
-    lands there too. The skip set is derived from that workspace, so the
-    tree is not even requested; a directory the template only reserved
-    (a lone ``.gitkeep``) is, because that is where the turn writes."""
-    from app.chat.workdir import _safe_email_dir
+    """The engine sandbox holds the WHOLE template the archive packs, so a
+    tree the operator's ``initial_workspace`` ships — one this repo never
+    heard of — lands there too. The skip set is derived from that same
+    template, so the tree is not even requested; a directory the template
+    only reserved (a lone ``.gitkeep``) is, because that is where the turn
+    writes."""
+    from app.api import kai
 
-    ws = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace"
-    (ws / "data" / "pkg").mkdir(parents=True)
-    (ws / "data" / "pkg" / "_brief.md").write_text("reference")
-    (ws / "deliverables").mkdir()
-    (ws / "deliverables" / ".gitkeep").write_text("")
+    template = tmp_path / "template"
+    (template / "data" / "pkg").mkdir(parents=True)
+    (template / "data" / "pkg" / "_brief.md").write_text("reference")
+    (template / "deliverables").mkdir()
+    (template / "deliverables" / ".gitkeep").write_text("")
+    monkeypatch.setattr(kai, "_workspace_template_root", lambda: template)
     requested: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
