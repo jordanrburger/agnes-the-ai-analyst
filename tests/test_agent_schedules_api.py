@@ -203,11 +203,26 @@ def test_create_schedule_rejects_empty_prompt(owner_client):
     assert resp.json()["detail"]["code"] == "invalid_prompt"
 
 
-@pytest.mark.parametrize("name", ["", "has spaces", "has/slash", "a" * 65])
+@pytest.mark.parametrize("name", ["", "   ", "a" * 65, "line\nbreak", "tab\there", "nul\x00byte"])
 def test_create_schedule_rejects_invalid_name(owner_client, name):
     resp = owner_client.post("/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "name": name})
     assert resp.status_code == 400
     assert resp.json()["detail"]["code"] == "invalid_name"
+
+
+@pytest.mark.parametrize("name", ["Morning delivery check", "每日营收", "morning-briefing", "Q3 review / finance", "a" * 64])
+def test_a_schedule_is_named_the_way_a_person_calls_it(owner_client, name):
+    """Human names are the row's title everywhere; every old slug stays valid."""
+    resp = owner_client.post("/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "name": name})
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["name"] == name
+
+
+def test_a_name_is_trimmed(owner_client):
+    resp = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "name": "  Morning briefing  "}
+    )
+    assert resp.json()["name"] == "Morning briefing"
 
 
 def test_create_schedule_duplicate_name_returns_409(owner_client):

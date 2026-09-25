@@ -62,10 +62,15 @@ router = APIRouter(
 #: Design doc "Storage" — the "unattended fan-out needs a ceiling" cap.
 MAX_SCHEDULES_PER_AGENT = 20
 
-#: A single safe path-ish segment (mirrors the run-type-label examples in
-#: the design doc, e.g. "morning-briefing") — letters/digits/dash/underscore
-#: only, no "/" or "..", so a schedule name is never mistakable for a path.
-_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+#: A schedule's name is what a PERSON calls it — "Morning delivery check",
+#: 每日营收 — and it is shown as the row's title everywhere. It used to be a
+#: path-ish slug ("morning-briefing"), but nothing uses it as a path or a key:
+#: it is stored, shown, matched by the CLI, and carried as job metadata. So
+#: any printable text up to 64 characters, trimmed; control characters are
+#: refused (they would break a terminal listing and every rendering of it).
+#: Every name the old rule allowed is still valid.
+_NAME_MAX = 64
+_NAME_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 #: The existing background job kind a schedule fires — see
 #: `app/worker/kinds.py::_run_agent_response` for the payload shape this
@@ -110,11 +115,11 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
 
 def _validate_name(name: str) -> str:
     name = (name or "").strip()
-    if not _NAME_RE.match(name):
+    if not name or len(name) > _NAME_MAX or _NAME_CONTROL_RE.search(name):
         raise _err(
             400,
             "invalid_name",
-            "name must be a single path-ish segment: letters, digits, '-' or '_' only, max 64 chars",
+            f"name must be 1 to {_NAME_MAX} characters of plain text (no line breaks or control characters)",
         )
     return name
 

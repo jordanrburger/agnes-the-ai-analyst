@@ -2032,3 +2032,65 @@ class TestAShowLinkOpensTheRightView:
         apply = apply[: apply.index("\n  }\n")]
         assert 'get("show")' in apply and 'toolbar.setFacet("state"' in apply
         assert "if (!opt) return;" in apply, "an unknown value must not leave an empty filter"
+
+
+class TestNewScheduleFromTheSchedulesTab:
+    """"New schedule" on the toolbar: a door into the builder's one form —
+    straight in with one agent, a pick of agents with several."""
+
+    def _page(self, web_client, admin_cookie, monkeypatch, agents):
+        import app.services.agent_activity as svc
+
+        base = {
+            "id": "s1", "agent_id": "a1", "agent_name": "Default", "agent_slug": "default",
+            "agent_is_default": True, "name": "Morning", "schedule": "daily 06:00", "prompt": "p",
+            "enabled": True, "last_run_at": None,
+        }
+        monkeypatch.setattr(
+            svc, "owner_schedules",
+            lambda owner_user_id, *, now=None, connections=None: svc.OwnerSchedules(
+                rows=[svc._row(base, None, (), (), now=NOW)], runs_available=True
+            ),
+        )
+        monkeypatch.setattr(svc, "owner_agents", lambda owner: agents)
+        return _get(web_client, admin_cookie)
+
+    _A = {"id": "a1", "name": "Delivery Health", "status": "ready", "kind": "named", "initials": "DH"}
+    _B = {"id": "a2", "name": "Default", "status": "ready", "kind": "default", "initials": ""}
+    _C = {"id": "a3", "name": "Weekly Digest", "status": "draft", "kind": "named", "initials": "WD"}
+
+    def test_one_agent_goes_straight_to_its_form(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, [self._A])
+        assert 'href="/agents?open=a1&amp;new_schedule=1">New schedule</a>' in html
+        assert 'id="act-new-menu"' not in html
+
+    def test_several_agents_are_a_choice_with_drafts_marked(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, [self._A, self._B, self._C])
+        assert 'id="act-new-menu"' in html
+        for aid in ("a1", "a2", "a3"):
+            assert f'href="/agents?open={aid}&amp;new_schedule=1"' in html
+        menu = html[html.index('id="act-new-menu"') :]
+        menu = menu[: menu.index("</div>\n    </div>")]
+        assert "Draft" in menu
+
+    def test_the_default_agent_is_called_by_the_brand(self, web_client, admin_cookie, monkeypatch):
+        """Its stored name is the word "Default", which no other surface shows —
+        the card and the conversation list say the instance's short brand."""
+        html = self._page(web_client, admin_cookie, monkeypatch, [self._A, self._B])
+        menu = html[html.index('id="act-new-menu"') :]
+        assert '<span class="act-new-agent__name">Default</span>' not in menu
+        row = html[html.index('class="act-agent"') :]
+        assert not row[: row.index("</a>")].endswith(">Default")
+
+    def test_no_agents_means_no_button(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, [])
+        assert "act-new" not in html
+
+    def test_the_builder_focuses_the_add_form(self):
+        from pathlib import Path
+
+        page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
+            encoding="utf-8"
+        )
+        assert "params.get('new_schedule')" in page and "params.delete('new_schedule')" in page
+        assert "else if (opts && opts.newSchedule) focus = true;" in page

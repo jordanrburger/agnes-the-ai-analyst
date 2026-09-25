@@ -25,6 +25,11 @@
    detail behind one row, and fetching every schedule's history up front would
    be one request per row for data most callers never open. #}
 
+{#- The default agent is called by the instance's short brand, as it is on
+    its card and in the conversation list (`agentMark.agentLabel`); its stored
+    name is the word "Default", which no other surface shows. -#}
+{% macro agent_label(kind, name) -%}{{ (instance_brand_short or 'Agnes') if kind == 'default' else name }}{%- endmacro %}
+
 {% macro act_last_run(s, runs_available) %}
 {#- The cell that answers "did it work". Three cases, and the difference
     between the second and third is the point of the whole view:
@@ -115,7 +120,7 @@
                    cta_label='Create an agent', cta_href='/agents?new=1') }}
   {% elif owner_agents | length == 1 %}
     {{ state.panel('empty', 'No schedules yet', body=_body,
-                   cta_label='Add a schedule to ' ~ owner_agents[0].name,
+                   cta_label='Add a schedule to ' ~ agent_label(owner_agents[0].kind, owner_agents[0].name),
                    cta_href='/agents?open=' ~ owner_agents[0].id ~ '&section=schedules') }}
   {% else %}
     {% call state.panel('empty', 'No schedules yet', body=_body) %}
@@ -123,12 +128,12 @@
         <span class="act-empty-agents__label">Add a schedule to</span>
         {% for a in owner_agents[:8] %}
         <a class="act-empty-agent" href="/agents?open={{ a.id }}&amp;section=schedules"
-           title="Open {{ a.name }} in the builder, at its schedules">
+           title="Open {{ agent_label(a.kind, a.name) }} in the builder, at its schedules">
           <span class="agent-mark agent-mark--{{ a.kind }}" aria-hidden="true">
             {%- if a.initials -%}{{ a.initials }}
             {%- else -%}<svg class="agent-mark-ico" aria-hidden="true"><use href="#sparkles"/></svg>
             {%- endif -%}
-          </span><span class="act-empty-agent__name">{{ a.name }}</span>{% if a.status == 'draft' %}<span class="act-empty-agent__draft">Draft</span>{% endif %}
+          </span><span class="act-empty-agent__name">{{ agent_label(a.kind, a.name) }}</span>{% if a.status == 'draft' %}<span class="act-empty-agent__draft">Draft</span>{% endif %}
         </a>
         {% endfor %}
         {% if owner_agents | length > 8 %}<a class="act-empty-agents__more" href="/agents">All {{ owner_agents | length }} agents →</a>{% endif %}
@@ -178,7 +183,7 @@
         <div class="act-needs__body">
           <p class="act-needs__line">
             <button type="button" class="act-needs__name" data-needs-open="{{ s.id }}" title="Show this schedule’s runs">{{ s.name }}</button>
-            <span class="act-needs__agent">{{ s.agent_name }}</span>
+            <span class="act-needs__agent">{{ agent_label(s.agent_kind, s.agent_name) }}</span>
             <span class="act-needs__what">
               {%- if a.count == 1 -%}
                 {{ _verb }}{% if a.last_at %} <time datetime="{{ a.last_at }}" data-hydrated="1" data-act-when>{{ a.last_at[:16] | replace('T', ' ') }} UTC</time>{% endif %}
@@ -307,7 +312,7 @@
           </button>
           <div class="fbar-cat__pop" hidden>
             {% for slug in _agent_slugs %}{% set _rows = schedules | selectattr('agent_slug', 'equalto', slug) | list %}
-            <label class="fbar-menu__opt"><input type="checkbox" data-facet="agent" value="{{ slug }}"><span class="fbar-menu__opt-text">{{ _rows[0].agent_name }}</span><span class="fbar-menu__opt-n">{{ _rows | length }}</span></label>
+            <label class="fbar-menu__opt"><input type="checkbox" data-facet="agent" value="{{ slug }}"><span class="fbar-menu__opt-text">{{ agent_label(_rows[0].agent_kind, _rows[0].agent_name) }}</span><span class="fbar-menu__opt-n">{{ _rows | length }}</span></label>
             {% endfor %}
           </div>
         </div>
@@ -340,6 +345,31 @@
         ],
       ) }}
     </div>
+    {#- "New schedule" — a schedule is made in its agent's builder (one form,
+        one set of rules), so this is a door, not a second editor. One agent:
+        straight there, the add form focused. Several: pick which, drafts
+        marked (a draft's schedules wait until it is marked ready). -#}
+    {% if owner_agents %}
+    {% if owner_agents | length == 1 %}
+    <a class="btn btn-secondary btn-sm act-new" href="/agents?open={{ owner_agents[0].id }}&amp;new_schedule=1">New schedule</a>
+    {% else %}
+    <div class="act-new-wrap">
+      <button type="button" class="btn btn-secondary btn-sm act-new" id="act-new-btn" aria-haspopup="true" aria-expanded="false" aria-controls="act-new-menu">New schedule</button>
+      <div class="fbar-menu act-new-menu" id="act-new-menu" role="menu" aria-label="Choose the agent it runs" hidden>
+        <p class="fbar-menu__title">On which agent?</p>
+        {% for a in owner_agents %}
+        <a class="act-new-agent" role="menuitem" href="/agents?open={{ a.id }}&amp;new_schedule=1">
+          <span class="agent-mark agent-mark--{{ a.kind }}" aria-hidden="true">
+            {%- if a.initials -%}{{ a.initials }}
+            {%- else -%}<svg class="agent-mark-ico" aria-hidden="true"><use href="#sparkles"/></svg>
+            {%- endif -%}
+          </span><span class="act-new-agent__name">{{ agent_label(a.kind, a.name) }}</span>{% if a.status == 'draft' %}<span class="act-empty-agent__draft">Draft</span>{% endif %}
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    {% endif %}
   </div>
   {#- Applied filters as chips on the toolbar's second row, the Library's
       arrangement: a chip describes what the toolbar did and sits under it.
@@ -386,10 +416,10 @@
                 pinFirst. Search covers the prompt: "the one that reconciles
                 revenue" is how people remember a schedule. -#}
             data-item-id="{{ s.id }}"
-            data-search="{{ (s.name ~ ' ' ~ (s.agent_name or '') ~ ' ' ~ (s.prompt or '')) | lower }}"
+            data-search="{{ (s.name ~ ' ' ~ agent_label(s.agent_kind, s.agent_name or '') ~ ' ' ~ (s.prompt or '')) | lower }}"
             data-state="all{% if _needs %}|attention{% endif %}{% if s.last_run and s.last_run.status == 'failed' %}|failed{% endif %}{% if s.last_run and s.last_run.status in ['running', 'queued'] %}|running{% endif %}{% if s.last_run and s.last_run.status == 'succeeded' %}|succeeded{% endif %}{% if not s.enabled %}|paused{% endif %}{% if s.enabled and s.agent_is_draft %}|draft{% endif %}{% if not s.last_run and not s.last_dispatch_status %}|never{% endif %}{% if s.next_run_at and s.connection_issues %}|connection{% endif %}"
             data-agent="{{ s.agent_slug }}"
-            data-agent-name="{{ (s.agent_name or '') | lower }}"
+            data-agent-name="{{ agent_label(s.agent_kind, s.agent_name or '') | lower }}"
             data-name="{{ s.name | lower }}"
             data-next="{{ s.next_run_at or '9999' }}"
             data-last="{{ s.last_run.started_at if s.last_run else '' }}"
@@ -423,8 +453,8 @@
                        stays), so the control that opens the row has to carry it
                        — for a hover and for a screen reader, which the mark is
                        hidden from. #}
-                    title="{{ s.name }} — {{ s.agent_name }}"
-                    aria-label="{{ s.name }}, agent {{ s.agent_name }}{% if _needs %}, needs you{% endif %} — show recent runs"
+                    title="{{ s.name }} — {{ agent_label(s.agent_kind, s.agent_name) }}"
+                    aria-label="{{ s.name }}, agent {{ agent_label(s.agent_kind, s.agent_name) }}{% if _needs %}, needs you{% endif %} — show recent runs"
                     {% if not runs_available %}disabled title="Run history isn’t available on this deployment"{% endif %}>
               {#- The end of the trail the rail badge starts. A dot, not a
                   pill: the row already says "Failed" in the status column, so
@@ -452,7 +482,7 @@
                 menu's "Edit schedule" goes to the same place, and a name that
                 looks like the way there and is not gets clicked anyway. -#}
             <a class="act-agent" href="/agents?open={{ s.agent_id }}&amp;section=schedules"
-               title="Open {{ s.agent_name }} in the builder, at its schedules">{{ s.agent_name }}</a>
+               title="Open {{ agent_label(s.agent_kind, s.agent_name) }} in the builder, at its schedules">{{ agent_label(s.agent_kind, s.agent_name) }}</a>
             </div>
           </td>
           <td><code class="act-cadence">{{ s.schedule }}</code></td>
@@ -489,7 +519,7 @@
                   further off the right edge. The short form is the register
                   the column already speaks in ("Paused"), and the full
                   explanation stays on the title either way. -#}
-              <span class="act-muted" title="{{ s.agent_name }} is still a draft, so Agnes won’t run it unattended. Mark it Ready in the agent builder and this schedule resumes on its own."><span class="act-wide">Agent is a draft</span><span class="act-narrow">Draft</span></span>
+              <span class="act-muted" title="{{ agent_label(s.agent_kind, s.agent_name) }} is still a draft, so Agnes won’t run it unattended. Mark it Ready in the agent builder and this schedule resumes on its own."><span class="act-wide">Agent is a draft</span><span class="act-narrow">Draft</span></span>
             {%- else -%}
               <span class="act-muted">—</span>
             {%- endif -%}

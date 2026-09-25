@@ -34,6 +34,13 @@
   which opens the form filled in; the Schedules tab's "Edit schedule" opens
   that schedule's form directly. The schedule keeps its run history. CLI:
   `agnes agent schedule edit <slug> <name> [--name] [--schedule] [--prompt]`.
+- **Name a schedule the way you'd say it.** Schedule names may now be any
+  text up to 64 characters ("Morning delivery check", 每日营收), not only a
+  dash-separated label; every existing name stays valid.
+- **New schedule from the Schedules tab.** A toolbar button goes straight to
+  your agent's add form, or lets you pick the agent when you have several
+  (drafts marked). The default agent is now called by the instance's name
+  on this page, as it is everywhere else, not "Default".
 
 ### Fixed
 

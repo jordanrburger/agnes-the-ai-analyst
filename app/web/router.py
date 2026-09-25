@@ -3482,11 +3482,9 @@ async def agents_activity_page(
         rows, runs_available, failed = activity.rows, activity.runs_available, False
         lapsed_connections = activity.lapsed_connections
         attention_total = activity.attention_total
-        if not rows:
-            # The empty state's door: which agent to put the first schedule
-            # on. Only fetched when there is nothing to list — a page with
-            # rows links to each row's agent already.
-            owner_agent_rows = owner_agents(user["id"])
+        # Which agent a schedule can go on: the empty state's door, and the
+        # toolbar's "New schedule" once there are rows. One small read.
+        owner_agent_rows = owner_agents(user["id"])
     except Exception:
         # The page still renders — as the `failed` state, never as an empty
         # one. Collapsing a failed read into "you have nothing scheduled" is

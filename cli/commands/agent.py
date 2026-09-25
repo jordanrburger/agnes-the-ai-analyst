@@ -1289,7 +1289,7 @@ def _skill_templated_prompt(skill: str) -> str:
 @schedule_app.command("add")
 def schedule_add(
     slug: str = typer.Argument(..., help="Agent slug"),
-    name: str = typer.Option(..., "--name", help="Run-type label, unique per agent (e.g. morning-briefing)"),
+    name: str = typer.Option(..., "--name", help="What you call it, unique per agent (e.g. 'Morning briefing')"),
     schedule: str = typer.Option(
         ...,
         "--schedule",

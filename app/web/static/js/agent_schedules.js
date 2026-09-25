@@ -735,6 +735,33 @@
     });
   }
 
+  /** The toolbar's "New schedule" menu (several agents): open on click,
+   *  close on a second click, Escape, or a click anywhere else. Each item is a
+   *  plain link into that agent's builder. */
+  function wireNewSchedule() {
+    var btn = document.getElementById("act-new-btn");
+    var menu = document.getElementById("act-new-menu");
+    if (!btn || !menu) return;
+    function set(open) {
+      menu.hidden = !open;
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) {
+        var first = menu.querySelector("[role=menuitem]");
+        if (first) first.focus();
+      }
+    }
+    btn.addEventListener("click", function () { set(menu.hidden); });
+    document.addEventListener("click", function (e) {
+      if (!menu.hidden && !menu.contains(e.target) && e.target !== btn) set(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !menu.hidden) {
+        set(false);
+        btn.focus();
+      }
+    });
+  }
+
   function menuFor(row) {
     if (!window.chatRowMenu) return null;
     var name = (row.querySelector(".act-name") || {}).textContent || "this schedule";
@@ -938,6 +965,7 @@
     restoreView();
     applyUrlView();
     wireNeeds();
+    wireNewSchedule();
     var rows = document.querySelectorAll(".act-row");
     Array.prototype.forEach.call(rows, function (row) {
       // The MENU first, and unconditionally. It used to be wired after the

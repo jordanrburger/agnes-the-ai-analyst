@@ -1663,7 +1663,7 @@
   /* Server error codes -> owner-readable messages. Anything unmapped falls
      back to the server's own message text. */
   var SCHED_ERR = {
-    invalid_name: 'Name must be a single label — letters, digits, dashes or underscores, max 64 characters (e.g. morning-briefing).',
+    invalid_name: 'Give the schedule a name of up to 64 characters, on one line (e.g. Morning briefing).',
     invalid_schedule: 'Cadence not recognized. Use "every 30m" / "every 2h", "daily 07:00" (comma-separate several times), or "cron 0 7 * * 1-5" — note the literal "cron " prefix. All times are UTC.',
     invalid_prompt: 'Prompt is required — it is what the agent is asked to do on every run.',
     invalid_enabled: 'Enabled must be on or off.',
@@ -1734,7 +1734,7 @@
     return '<div class="ag-sch-form' + (editing ? ' ag-sch-form--edit' : '') + '">' +
       '<h4>' + (editing ? 'Edit “' + esc(editedName) + '”' : 'Add a scheduled run') + '</h4>' +
       '<label class="ag-field"><span>Name <em>— unique per agent</em></span>' +
-        '<input type="text" data-ag-sch-field="name" value="' + esc(schedForm.name) + '" placeholder="e.g. morning-briefing" maxlength="64" autocomplete="off"></label>' +
+        '<input type="text" data-ag-sch-field="name" value="' + esc(schedForm.name) + '" placeholder="e.g. Morning briefing" maxlength="64" autocomplete="off"></label>' +
       '<label class="ag-field"><span>Cadence <em>— all times UTC</em></span>' +
         '<input type="text" data-ag-sch-field="schedule" value="' + esc(schedForm.schedule) + '" placeholder="e.g. cron 0 7 * * 1-5" autocomplete="off">' +
         '<span class="ag-hint">Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code> (comma-separate several times) · <code>cron 0 7 * * 1-5</code> — note the literal <code>cron </code> prefix.</span></label>' +
