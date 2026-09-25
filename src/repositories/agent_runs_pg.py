@@ -56,10 +56,17 @@ MAX_LIMIT = 200
 #: there is nothing left to pause, edit or open, and Dismiss alone is not a
 #: reason to interrupt anyone.
 _ATTENTION_KINDS_SQL = ", ".join(f"'{k}'" for k in sorted(ATTENTION_TRIGGER_KINDS))
+#: A schedule-triggered run asks for attention only while its schedule is
+#: still something the owner can see: the schedule row exists AND its agent
+#: is live. The Schedules page lists exactly that set (`list_for_owner` joins
+#: agents with `deleted_at IS NULL`), so the badge and the table count the
+#: same things — a run whose agent was soft-deleted but whose schedule row
+#: outlived the cascade would otherwise be a "1" nobody can find.
 _ATTENTION_SQL = (
     f"trigger_kind IN ({_ATTENTION_KINDS_SQL}) "
     "AND (trigger_kind <> 'schedule' OR EXISTS "
-    "(SELECT 1 FROM agent_schedules s WHERE s.id = agent_runs.trigger_ref))"
+    "(SELECT 1 FROM agent_schedules s JOIN agents a ON a.id = s.agent_id "
+    "WHERE s.id = agent_runs.trigger_ref AND a.deleted_at IS NULL))"
 )
 
 #: Bound on what this repo will actually fetch. Deliberately one more than

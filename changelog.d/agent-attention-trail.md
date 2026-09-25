@@ -67,3 +67,7 @@
   readers), and the shared row menu accepts `actions` as a function so a
   caller's actions can follow live row state — the same reason it already reads
   `session` at open time rather than at build time.
+- The count on the Schedules tab is taken from the same read as the table
+  under it, and a schedule whose agent has been deleted no longer counts
+  anywhere — so the badge can never say "2" over a page with nothing to show.
+

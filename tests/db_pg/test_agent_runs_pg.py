@@ -55,12 +55,25 @@ def _open(repo, run_id="run_1", *, agent="ag_1", owner="u_owner", kind="schedule
     return run_id
 
 
+def _live_agent(pg_engine, agent="ag_1", *, owner="u_owner"):
+    """An agent row the schedule can belong to. Attention is scoped to what
+    the owner can still SEE, and the Schedules page lists a schedule only
+    while its agent is live — so the badge's predicate joins agents too."""
+    from src.repositories.agents_pg import AgentsPgRepository
+
+    repo = AgentsPgRepository(pg_engine)
+    if repo.get_by_id(agent) is None:
+        repo.create(id=agent, owner_user_id=owner, name=agent, slug=agent, status="ready")
+    return agent
+
+
 def _live_schedule(pg_engine, sid="sch_1", *, agent="ag_1"):
     """A schedule row for attention runs to hang off: the badge counts only
     runs whose schedule still exists (there is nothing else to open, pause or
-    edit), so every attention test needs one."""
+    edit), so every attention test needs one — on a live agent."""
     from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository
 
+    _live_agent(pg_engine, agent)
     AgentSchedulesPgRepository(pg_engine).create(id=sid, agent_id=agent, name=sid, schedule="daily 06:00", prompt="p")
     return sid
 
@@ -258,6 +271,23 @@ class TestAttention:
         AgentSchedulesPgRepository(pg_engine).delete(sid)
 
         assert repo.count_attention_for_owner("u_owner") == 0
+
+    def test_deleting_the_agent_stops_its_schedules_asking_even_if_a_row_survives(self, repo, pg_engine):
+        """The Schedules page lists a schedule only while its agent is live.
+        If the agent is soft-deleted but its schedule row outlives the cascade
+        (a half-finished delete), the badge must not keep saying "1" over a
+        table that has nothing to show for it."""
+        from src.repositories.agents_pg import AgentsPgRepository
+
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_bad", trigger_ref=sid)
+        repo.close_run("run_bad", "failed", error_code="boom")
+        assert repo.count_attention_for_owner("u_owner") == 1
+
+        AgentsPgRepository(pg_engine).soft_delete("ag_1")
+
+        assert repo.count_attention_for_owner("u_owner") == 0
+        assert repo.list_attention_for_owner("u_owner") == []
 
     def test_acknowledging_clears_it_without_changing_the_outcome(self, repo, pg_engine):
         sid = _live_schedule(pg_engine)

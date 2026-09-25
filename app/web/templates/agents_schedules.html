@@ -82,7 +82,10 @@
 {% endblock %}
 
 {% block page_head %}
-{{ agent_tabs.head(active_tab, agent_attention_count) }}
+{#- The tab's number comes from the SAME read as the rows below it, so the
+    strip can never say "2" over a table that shows nothing. Only when that
+    read failed does the page fall back to the rail's independent count. -#}
+{{ agent_tabs.head(active_tab, agent_attention_count if load_failed else (attention_total or 0)) }}
 {% endblock %}
 
 {% block page_surface %}
