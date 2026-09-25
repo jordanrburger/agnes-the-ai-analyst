@@ -923,3 +923,20 @@ def test_statusline_bar_shows_a_token_that_expired_after_the_report(tmp_path, mo
     os.utime(token_file, (1767225600, 1767225600))  # before the report
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg_dir))
     assert _render() == "Agnes: token expired — run agnes auth login"
+
+
+def test_statusline_same_second_reports_do_not_share_the_news_marker(tmp_path, monkeypatch):
+    # Two reports stamped in the same second but with different content: the
+    # second one's news must still reach a later session.
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    _write_update_log(
+        tmp_path,
+        _entry(ts="20260925T105055Z", steps=[{"stage": "workspace", "status": "refreshed", "detail": "a"}]),
+    )
+    assert _render("session-a") == "Agnes: workspace refreshed"
+    _write_update_log(
+        tmp_path,
+        _entry(ts="20260925T105055Z", steps=[{"stage": "workspace", "status": "merged", "detail": "b"}]),
+    )
+    assert _render("session-b") == "Agnes: workspace updated"
+    assert _render("session-c") == ""
