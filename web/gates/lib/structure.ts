@@ -7,8 +7,10 @@ import type { Page } from '@playwright/test'
  *  footer that live outside it. */
 export const CONTENT_ROOT = '.admin-main'
 
+/** `field` is a visible form control (a search box, a select): losing one takes a capability away
+ *  just as surely as losing a button, and neither the records nor the link/button inventory see it. */
 export interface Action {
-  role: 'link' | 'button'
+  role: 'link' | 'button' | 'field'
   name: string
   href?: string
 }
@@ -61,6 +63,10 @@ export async function extractStructure(
       const isMasked = (el: Element): boolean =>
         maskSelector ? el.closest(maskSelector) !== null : false
 
+      const FIELD_SELECTOR =
+        'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea'
+      const isField = (el: Element): boolean => el.matches(FIELD_SELECTOR)
+
       const nameOf = (el: Element): string => {
         const ariaLabel = el.getAttribute('aria-label')
         if (ariaLabel) return ariaLabel.trim()
@@ -74,8 +80,21 @@ export async function extractStructure(
             .trim()
           if (text) return text
         }
-        const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
-        if (text) return text
+        // A form control's own text is its value or options, never its name: it is named by its
+        // `<label>`, else its placeholder, the way a reader identifies it.
+        if (isField(el)) {
+          const label = Array.from((el as HTMLInputElement).labels ?? [])
+            .map((l) => l.textContent ?? '')
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+          if (label) return label
+          const placeholder = (el.getAttribute('placeholder') ?? '').trim()
+          if (placeholder) return placeholder
+        } else {
+          const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+          if (text) return text
+        }
         return (el.getAttribute('title') ?? '').trim()
       }
 
@@ -83,8 +102,13 @@ export async function extractStructure(
         const href = el.getAttribute('href')
         if (href === null) return undefined
         try {
+          // Same-origin targets lose only the origin, which differs between the twins' hosts
+          // never; the fragment stays (it picks the section a link opens), and a link off the
+          // instance keeps its whole URL, so `/docs` and `https://example.com/docs` differ.
           const url = new URL(href, window.location.href)
-          return url.pathname + url.search
+          return url.origin === window.location.origin
+            ? url.pathname + url.search + url.hash
+            : url.href
         } catch {
           return href
         }
@@ -92,11 +116,11 @@ export async function extractStructure(
 
       const actions: Action[] = []
       const candidates = root.querySelectorAll(
-        'a[href], button, [role="button"], input[type="submit"], input[type="button"]',
+        `a[href], button, [role="button"], input[type="submit"], input[type="button"], ${FIELD_SELECTOR}`,
       )
       candidates.forEach((el) => {
         if (isMasked(el) || !isVisible(el)) return
-        const role = el.tagName === 'A' ? 'link' : 'button'
+        const role = el.tagName === 'A' ? 'link' : isField(el) ? 'field' : 'button'
         const action: Action = { role, name: nameOf(el) }
         if (role === 'link') action.href = hrefOf(el)
         actions.push(action)
