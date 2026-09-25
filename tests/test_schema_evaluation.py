@@ -17,10 +17,10 @@ import threading
 import time
 
 import pytest
-from src._subprocess_runner import SubprocessJobError
-from src.schema_evaluation import Verdict, evaluate, evaluate_async
 
 from src import schema_evaluation
+from src._subprocess_runner import SubprocessJobError
+from src.schema_evaluation import Verdict, evaluate, evaluate_async
 
 #: What the hostile cases shrink the bound to, and how long a bounded call may then take: the
 #: bound, plus starting and killing a child, plus a loaded runner. Unbounded, each runs for minutes.
@@ -65,8 +65,27 @@ def test_an_ordinary_pattern_is_applied_as_written():
     assert evaluate("abc-123", schema).kind == "mismatch"
 
 
-def test_a_reference_inside_the_schema_still_resolves():
-    schema = {"$defs": {"n": {"type": "integer"}}, "properties": {"x": {"$ref": "#/$defs/n"}}}
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$defs": {"n": {"type": "integer"}}, "properties": {"x": {"$ref": "#/$defs/n"}}},
+        {"$defs": {"n": {"$anchor": "num", "type": "integer"}}, "properties": {"x": {"$ref": "#num"}}},
+        {
+            "$id": "https://example.test/root",
+            "$defs": {"n": {"$id": "n", "type": "integer"}},
+            "properties": {"x": {"$ref": "n"}},
+        },
+        {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "definitions": {"n": {"type": "integer"}},
+            "properties": {"x": {"$ref": "#/definitions/n"}},
+        },
+    ],
+    ids=["defs-pointer", "anchor", "embedded-id", "draft-07-definitions"],
+)
+def test_a_reference_inside_the_schema_still_resolves(schema):
+    """Only a reference that points OUTSIDE the schema is refused (below); the ordinary ways a
+    schema reuses its own definitions keep working, whichever dialect it declares."""
     assert evaluate({"x": 1}, schema).kind == "ok"
     assert evaluate({"x": "a"}, schema).kind == "mismatch"
 

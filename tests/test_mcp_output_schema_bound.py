@@ -396,21 +396,65 @@ def test_a_schema_that_cannot_be_evaluated_fails_as_the_same_kind_of_error(schem
 # ---------------------------------------------------------------------------
 
 
-def test_no_module_builds_the_sdks_own_client_session():
+def _sdk_session_uses(source: str) -> tuple[list[int], list[int]]:
+    """Where ``source`` builds the SDK's own ``ClientSession`` or derives from it: ``(construction lines,
+    subclass lines)``. Any spelling of the import counts: ``ClientSession(...)``, ``mcp.ClientSession(...)``,
+    ``session.ClientSession(...)`` and an ``import ... as`` alias. A guard against an accident, not against
+    someone set on dodging it."""
+    tree = ast.parse(source)
+    names = {"ClientSession"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "mcp":
+            names.update(alias.asname for alias in node.names if alias.name == "ClientSession" and alias.asname)
+
+    def _name(expr: ast.expr) -> str | None:
+        return getattr(expr, "id", None) or getattr(expr, "attr", None)
+
+    constructions = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call) and _name(n.func) in names]
+    subclasses = [
+        n.lineno for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and any(_name(b) in names for b in n.bases)
+    ]
+    return constructions, subclasses
+
+
+@pytest.mark.parametrize(
+    ("source", "constructions", "subclasses"),
+    [
+        ("from mcp import ClientSession\nClientSession(r, w)\n", [2], []),
+        ("from mcp import ClientSession as S\nS(r, w)\n", [2], []),
+        ("import mcp\nmcp.ClientSession(r, w)\n", [2], []),
+        ("from mcp.client import session\nsession.ClientSession(r, w)\n", [2], []),
+        (
+            "from mcp import ClientSession\nasync def f():\n    async with ClientSession(r, w) as s:\n        pass\n",
+            [3],
+            [],
+        ),
+        ("from mcp import ClientSession\nclass Mine(ClientSession):\n    pass\n", [], [2]),
+        ("from mcp import ClientSession\ndef f(s: ClientSession) -> ClientSession:\n    return s\n", [], []),
+        ("from connectors.mcp.bounded_session import BoundedClientSession\nBoundedClientSession(r, w)\n", [], []),
+    ],
+    ids=["plain", "aliased", "attribute", "module-attribute", "async-with", "subclass", "annotation-only", "bounded"],
+)
+def test_the_guard_below_sees_every_spelling_of_building_the_sdks_session(source, constructions, subclasses):
+    """A guard that cannot fail is worth nothing: pin what it catches, and what it must leave alone."""
+    assert _sdk_session_uses(source) == (constructions, subclasses)
+
+
+def test_no_module_builds_or_extends_the_sdks_own_client_session():
     """The check lives in `BoundedClientSession`, so a new transport that constructs the SDK's
-    `ClientSession` directly would quietly bring the in-process evaluation back."""
+    `ClientSession` directly, or a second subclass that does not derive from the bounded one, would
+    quietly bring the in-process evaluation back."""
+    allowed_subclass = REPO / "connectors" / "mcp" / "bounded_session.py"
     offenders = []
     for top in ("app", "src", "connectors", "cli", "services"):
         for path in sorted((REPO / top).rglob("*.py")):
             if "tests" in path.relative_to(REPO).parts:
                 continue
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
-                if not isinstance(node, ast.Call):
-                    continue
-                name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-                if name == "ClientSession":
-                    offenders.append(f"{path.relative_to(REPO)}:{node.lineno}")
+            constructions, subclasses = _sdk_session_uses(path.read_text(encoding="utf-8"))
+            offenders += [f"{path.relative_to(REPO)}:{line} builds it" for line in constructions]
+            if path != allowed_subclass:
+                offenders += [f"{path.relative_to(REPO)}:{line} subclasses it" for line in subclasses]
     assert not offenders, (
-        "build `connectors.mcp.bounded_session.BoundedClientSession` instead of the SDK's ClientSession "
+        "use `connectors.mcp.bounded_session.BoundedClientSession` instead of the SDK's ClientSession "
         f"(it evaluates an upstream's outputSchema in-process): {offenders}"
     )
