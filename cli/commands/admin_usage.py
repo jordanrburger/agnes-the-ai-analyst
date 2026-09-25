@@ -574,3 +574,5 @@ def prune(
             f"Pruned {data['deleted']} events older than {data['retention_days']} days; "
             f"{data['remaining']} remain."
         )
+        if data.get("capped"):
+            typer.echo("This run was capped (DuckDB app-state backend); the next runs continue with the rest.")

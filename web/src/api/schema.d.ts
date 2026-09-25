@@ -10437,6 +10437,11 @@ export interface paths {
          *     see ``app.instance_config.get_usage_events_retention_days``. Default
          *     retention: unset or ``0`` → no pruning (forever). Daily rollup tables
          *     untouched — they're tiny and lossy-by-design.
+         *
+         *     On the DuckDB app-state backend one call deletes at most a fixed number of
+         *     expired rows, oldest first; ``capped`` is true in the response when it
+         *     stopped at that limit, and the daily job carries on with the rest on its
+         *     next runs. Postgres deletes every expired row in one call.
          */
         post: operations["prune_usage_api_admin_telemetry_prune_post"];
         delete?: never;

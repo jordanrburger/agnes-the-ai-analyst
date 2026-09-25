@@ -99,7 +99,7 @@ agnes admin telemetry export --format parquet --since 30d
 
 ### Retention
 
-`USAGE_EVENTS_RETENTION_DAYS` (default `0` = forever). When set > 0, the daily scheduler prune deletes `usage_events` rows older than that many days. Rollup tables (`usage_marketplace_item_daily`, `usage_marketplace_item_window`, `usage_tool_daily`) are not pruned.
+`USAGE_EVENTS_RETENTION_DAYS` (default `0` = forever). When set > 0, the daily scheduler prune deletes `usage_events` rows older than that many days. Rollup tables (`usage_marketplace_item_daily`, `usage_marketplace_item_window`, `usage_tool_daily`) are not pruned. On the DuckDB app-state backend one prune call deletes at most 100,000 expired rows, oldest first, so a larger backlog drains over several daily runs (the response and the audit row carry `capped: true` while more is left); Postgres deletes every expired row in one call.
 
 Manual prune:
 ```bash

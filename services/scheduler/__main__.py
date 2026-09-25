@@ -1128,8 +1128,10 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Usage event retention pruning. The server reads the window from
         # USAGE_EVENTS_RETENTION_DAYS or `retention.usage_events_days` and
         # short-circuits when it is unset or 0. Runs daily (default 86400s).
-        # Rollup tables untouched. The route sits under the admin telemetry
-        # router (`/api/admin/telemetry`), not `/api/admin/usage`.
+        # On the DuckDB app-state backend one run deletes a bounded batch of
+        # rows, so a big backlog drains over several runs. Rollup tables
+        # untouched. The route sits under the admin telemetry router
+        # (`/api/admin/telemetry`), not `/api/admin/usage`.
         ("usage-prune", _seconds_to_schedule(usageprune), "/api/admin/telemetry/prune", "POST", 60),
         # Jira self-healing pair (parity with the legacy Data Broker
         # ``jira-sla-poll.timer`` and ``jira-consistency.timer`` systemd

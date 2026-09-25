@@ -189,3 +189,65 @@ def test_prune_respects_retention_config_key_when_env_var_unset(seeded_app, admi
     assert body["status"] == "ok"
     assert body["retention_days"] == 7
     assert body["deleted"] == 1
+
+
+def _insert_usage_event(conn, event_id, days_old):
+    from datetime import UTC
+
+    conn.execute(
+        """INSERT INTO usage_events
+        (id, session_id, session_file, username, event_type, tool_name,
+         is_error, source, occurred_at, processor_version)
+        VALUES (?, 's', 'a/x.jsonl', 'a', 'tool_use', 'Bash', false, 'builtin', ?, 1)""",
+        [event_id, datetime.now(UTC) - timedelta(days=days_old)],
+    )
+
+
+def _usage_event_ids():
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    try:
+        return {r[0] for r in conn.execute("SELECT id FROM usage_events").fetchall()}
+    finally:
+        conn.close()
+
+
+def test_prune_deletes_at_most_the_cap_per_call_on_duckdb(seeded_app, admin_user, monkeypatch):
+    """The DuckDB app-state backend aborts the process when one delete empties a large usage_events table, so a
+    prune call deletes at most a fixed number of expired rows, oldest first, and says when it stopped short.
+    Breaks if the handler passes no limit (all five expired rows go at once) or never reports the cap."""
+    from app.api import admin_usage
+    from src.db import get_system_db
+
+    monkeypatch.setenv("USAGE_EVENTS_RETENTION_DAYS", "7")
+    monkeypatch.setattr(admin_usage, "_DUCKDB_PRUNE_MAX_ROWS", 2)
+    conn = get_system_db()
+    for event_id, days_old in (("d40", 40), ("d39", 39), ("d38", 38), ("d37", 37), ("d36", 36), ("recent", 1)):
+        _insert_usage_event(conn, event_id, days_old)
+    conn.close()
+
+    def prune():
+        resp = seeded_app["client"].post("/api/admin/telemetry/prune", headers=admin_user)
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    first = prune()
+    assert (first["deleted"], first["capped"]) == (2, True)
+    assert _usage_event_ids() == {"d38", "d37", "d36", "recent"}  # the two oldest went first
+    second = prune()
+    assert (second["deleted"], second["capped"]) == (2, True)
+    last = prune()
+    assert (last["deleted"], last["capped"]) == (1, False)
+    assert _usage_event_ids() == {"recent"}
+
+
+def test_the_prune_cap_is_a_duckdb_backend_limit(monkeypatch):
+    """Postgres has no such limit and must keep deleting a whole backlog in one call."""
+    from app.api import admin_usage
+
+    monkeypatch.setattr(admin_usage, "use_pg", lambda: False)
+    limit = admin_usage._prune_batch_limit()
+    assert isinstance(limit, int) and limit >= 1
+    monkeypatch.setattr(admin_usage, "use_pg", lambda: True)
+    assert admin_usage._prune_batch_limit() is None

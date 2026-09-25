@@ -6,16 +6,18 @@
   (`USAGE_EVENTS_RETENTION_DAYS` or `retention.usage_events_days`) was never applied
   from the scheduler.
   **Behavior change on upgrade:** on an instance that has set a retention window, the
-  first scheduled run after this ships deletes every `usage_events` row older than that
-  window, which is what the job was always meant to do. With the window unset or `0`
-  nothing is deleted (the handler short-circuits), though each run records one
+  first scheduled run after this ships starts deleting every `usage_events` row older
+  than that window, which is what the job was always meant to do. With the window unset
+  or `0` nothing is deleted (the handler short-circuits), though each run records one
   `usage.prune` audit row.
-  **Large backlogs:** that first delete is not free. On Postgres it takes about a
-  second per million rows and holds about 150 MiB of memory per million while it counts.
-  On the DuckDB app-state backend it takes about 40 s per million rows, and from a couple
-  of hundred thousand expired rows the process can crash at the next checkpoint
-  (reproduced at 200,000). If you use that backend and have a window set, raise or
-  clear it before upgrading, then lower it in steps toward the target.
+  **Large backlogs:** on the DuckDB app-state backend one run deletes at most 100,000
+  expired rows, oldest first, so a large backlog drains over several daily runs; the
+  response and the audit row carry `capped: true` while more is left, and
+  `agnes admin telemetry prune` says so. The bound exists because deleting all of a
+  large `usage_events` table in one statement crashes DuckDB 1.5.2 at the next
+  checkpoint (reproduced from about 175,000 rows). Postgres deletes every expired row
+  in one call: about a second per million rows, holding about 150 MiB of memory per
+  million while it counts.
 
 ### Internal
 - New `tests/test_scheduler_job_routes.py` fails when a scheduler job row targets a

@@ -413,6 +413,17 @@ def reprocess_usage(
 # POST /api/admin/telemetry/prune — retention-based event pruning (Phase C.4)
 # ---------------------------------------------------------------------------
 
+# Most expired rows ONE prune call deletes on the DuckDB app-state backend, oldest first; the daily job carries a
+# larger backlog over to its next runs. duckdb 1.5.2 aborts the whole process at the next checkpoint when a single
+# delete (nearly) empties a large usage_events table (see UsageRepository.delete_older_than), and a call this size
+# finishes in a few seconds, well inside the scheduler's request timeout. Postgres has no such limit.
+_DUCKDB_PRUNE_MAX_ROWS = 100_000
+
+
+def _prune_batch_limit() -> int | None:
+    """Rows one prune call may delete: capped on the DuckDB app-state backend, unlimited on Postgres."""
+    return None if use_pg() else _DUCKDB_PRUNE_MAX_ROWS
+
 
 @router.post("/prune")
 def prune_usage(
@@ -425,30 +436,38 @@ def prune_usage(
     see ``app.instance_config.get_usage_events_retention_days``. Default
     retention: unset or ``0`` → no pruning (forever). Daily rollup tables
     untouched — they're tiny and lossy-by-design.
+
+    On the DuckDB app-state backend one call deletes at most a fixed number of
+    expired rows, oldest first; ``capped`` is true in the response when it
+    stopped at that limit, and the daily job carries on with the rest on its
+    next runs. Postgres deletes every expired row in one call.
     """
     from app.instance_config import get_usage_events_retention_days
 
     retention = get_usage_events_retention_days()
     if retention <= 0:
         return {"status": "skipped", "reason": "usage_events retention window unset or 0"}
+    limit = _prune_batch_limit()
     try:
-        deleted = usage_repo().delete_older_than(retention)
+        deleted = usage_repo().delete_older_than(retention, limit=limit)
         after = usage_repo().count_events()
     except Exception as e:
         logger.exception("prune failed")
         raise HTTPException(status_code=500, detail=f"prune failed: {e}")
+    # Stopped at the cap, so there may be more: the next run continues. Never true on Postgres, which has no cap.
+    capped = limit is not None and deleted >= limit
 
     try:
         audit_repo().log(
             user_id=user.get("id"),
             action="usage.prune",
-            params={"retention_days": retention, "deleted": deleted, "remaining": after},
+            params={"retention_days": retention, "deleted": deleted, "remaining": after, "capped": capped},
             result="success",
         )
     except Exception:
         logger.exception("audit_log write failed for usage.prune; continuing")
 
-    return {"status": "ok", "retention_days": retention, "deleted": deleted, "remaining": after}
+    return {"status": "ok", "retention_days": retention, "deleted": deleted, "remaining": after, "capped": capped}
 
 
 # Alias kept for the two sibling endpoints below (llm_cost, feedback) that

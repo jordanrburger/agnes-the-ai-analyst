@@ -44,7 +44,7 @@ doesn't appear in `build_jobs()` either.
 | `store-lint-audit` | `POST /api/admin/store/lint-audit` | stays-HTTP | Fingerprint-gated (zero-cost when nothing changed) weekly audit; not yet migrated. |
 | `bq-metadata-refresh` | `POST /api/admin/run-bq-metadata-refresh` | stays-HTTP | Long interval (4h default), not cadence-sensitive; not yet migrated. |
 | `semantic-sources-refresh` | `POST /api/admin/run-semantic-sources-refresh` | stays-HTTP | Long interval (6h default), low request volume; not yet migrated. Replaced the per-connector `keboola-semantic-layer-refresh` / `databricks-semantic-layer-refresh` rows (#1707 Block 3). |
-| `usage-prune` | `POST /api/admin/telemetry/prune` | stays-HTTP | Daily retention prune, short-circuits when disabled; not yet migrated. |
+| `usage-prune` | `POST /api/admin/telemetry/prune` | stays-HTTP | Daily retention prune, short-circuits when disabled; deletes a bounded batch per run on the DuckDB app-state backend, so a big backlog drains over several runs; not yet migrated. |
 | `jira-sla-poll` | `POST /api/admin/run-jira-sla-poll` | stays-HTTP | Short-circuits when Jira isn't configured; not yet migrated. |
 | `jira-consistency-check` | `POST /api/admin/run-jira-consistency-check` | stays-HTTP | Short-circuits when Jira isn't configured; not yet migrated. |
 | `jira-refresh` | enqueued from the Jira webhook path (no scheduler row) | queued | HEAVY lane orchestrator rebuild, previously called inline from the webhook's incremental-transform path; now a durable job so a slow rebuild can't block the webhook response. |
