@@ -17,7 +17,6 @@ struct ChatComposerView: View {
     Binding(get: { model.currentState.draft }, set: { model.setDraft($0) })
   }
 
-  private var brand: String { account.identity?.brand.name ?? Vocabulary.brandDefaultName }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 9) {
@@ -68,7 +67,7 @@ struct ChatComposerView: View {
 
         ZStack(alignment: .topLeading) {
           if draft.wrappedValue.isEmpty {
-            Text(Vocabulary.chatComposerPlaceholder(brand: brand))
+            Text(Vocabulary.chatComposerPlaceholder)
               .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
               .foregroundStyle(AgnesTheme.textMuted)
               .padding(.horizontal, 10)

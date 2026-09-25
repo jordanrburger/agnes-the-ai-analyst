@@ -48,16 +48,10 @@ public enum Vocabulary {
   public static let menuProfile = "Profile"
   public static let menuChangePassword = "Change password"
   public static let menuMyConnections = "My connections"
-  public static let menuMyActivity = "My activity"
+  public static let menuMyActivity = "Activity center"
   public static let menuNews = "News"
   public static func menuHowAgnesWorks(brand: CustomStringConvertible) -> String {
     "How \(brand) works"
-  }
-  public static func chatAskAnything(brand: CustomStringConvertible) -> String {
-    "Ask \(brand) anything"
-  }
-  public static func chatAskAnythingLede(brand: CustomStringConvertible) -> String {
-    "\(brand) answers from your company's own data, documents and shared memory — and shows you where each answer came from."
   }
   public static func chatGreetingMorning(firstName: CustomStringConvertible) -> String {
     "Good morning, \(firstName)"
@@ -68,32 +62,13 @@ public enum Vocabulary {
   public static func chatGreetingEvening(firstName: CustomStringConvertible) -> String {
     "Good evening, \(firstName)"
   }
-  public static let chatSuggestedForYou = "Suggested for you"
-  public static let chatSuggestionsEmptyTitle = "No suggested actions yet"
-  public static func chatSuggestionsEmptyLede(brand: CustomStringConvertible) -> String {
-    "Ask \(brand) anything below, or add more relevant sources and capabilities to your Stack."
-  }
-  public static func chatDoorSeeWhatAgnesKnows(brand: CustomStringConvertible) -> String {
-    "See what \(brand) knows"
-  }
-  public static let chatDoorSeeWhatAgnesKnowsLede = "Data packages, skills, memory and agents you can reach"
-  public static let chatTrustLine = "Secure. Private. Always in sync."
-  public static func chatSeeHowAgnesWorks(brand: CustomStringConvertible) -> String {
-    "See how \(brand) works"
-  }
-  public static func chatComposerPlaceholder(brand: CustomStringConvertible) -> String {
-    "Ask \(brand) anything... (try: summarize revenue trends)"
-  }
+  public static let chatComposerPlaceholder = "Ask a question…"
   public static let chatAttachFile = "Upload a file"
   public static let chatManageAgents = "Manage agents"
   public static let chatFiles = "Files"
   public static let chatCopyTranscript = "Copy transcript"
   public static let chatCopyMessage = "Copy"
   public static let chatAskAgain = "Ask again"
-  public static let chatAgentIntroEyebrow = "You’re chatting with"
-  public static func chatAgentIntroHeading(name: CustomStringConvertible) -> String {
-    "\(name) agent"
-  }
   public static let libraryTitle = "Library"
   public static let libraryLede = "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it."
   public static let libraryDefinitions = "Definitions"
@@ -111,9 +86,9 @@ public enum Vocabulary {
   public static let libraryColumnOwner = "Owner"
   public static let libraryColumnSharing = "Sharing"
   public static let libraryColumnAccess = "Access"
-  public static let libraryAccessInStack = "Your agents use this"
   public static let libraryAccessAdd = "Add to my agents"
   public static let libraryAccessRemove = "Remove"
+  public static let libraryAccessInStack = "Agents can query this"
   public static let libraryEmpty = "Your library is empty"
   public static let libraryEmptyFiltered = "Nothing matches these filters"
   public static let agentsTitle = "Agents"
@@ -126,9 +101,6 @@ public enum Vocabulary {
   public static let agentsStatusDraft = "○ Draft"
   public static let agentsUntitled = "Untitled"
   public static let agentsNoRole = "No role yet — open to configure."
-  public static func agentsCounts(knowledge: CustomStringConvertible, tools: CustomStringConvertible, surfaces: CustomStringConvertible) -> String {
-    "\(knowledge) knowledge · \(tools) tools · \(surfaces) surfaces"
-  }
   public static let agentsChat = "Chat"
   public static let agentsDelete = "Delete"
   public static let agentsDefault = "Default"
@@ -188,11 +160,6 @@ public enum Vocabulary {
   public static let searchGroupPlugin = "Plugins"
   public static let searchGroupKnowledge = "Knowledge"
   public static let searchGroupChunk = "Documents"
-  public static let libraryLoadMore = "Load more"
-  public static let chatsLoadMore = "Load more"
-  public static let chatAgentIntroRoleFallback = "One of your agents, with its own knowledge and permissions."
-  public static let libraryFilterYours = "Created by you"
-  public static let libraryFilterShared = "Shared with you"
 
   public static let desktopSettings = "Desktop settings…"
   public static let desktopSettingsHeading = "Desktop settings"
@@ -305,9 +272,40 @@ public enum Vocabulary {
   public static let desktopInspectorStderrTail = "stderr tail"
   public static let desktopInspectorNoRawTitle = "No raw records yet"
   public static let desktopInspectorNoRawMessage = "Tool calls, unknown events and refused commands appear here."
+  public static let libraryFilterYours = "Created by you"
+  public static let libraryFilterShared = "Shared with you"
+  public static func agentsCounts(knowledge: CustomStringConvertible, tools: CustomStringConvertible, surfaces: CustomStringConvertible) -> String {
+    "\(knowledge) knowledge · \(tools) tools · \(surfaces) surfaces"
+  }
+  public static let libraryLoadMore = "Load more"
+  public static let chatsLoadMore = "Load more"
+  public static func chatAgentIntroHeading(name: CustomStringConvertible) -> String {
+    "\(name) agent"
+  }
   public static let desktopAccountOfflineCachedToken = "Offline — showing your last known sign-in."
   public static let desktopChatFilesTruncated = "Listing truncated — not every file is shown."
   public static let desktopAccountIdentityIncomplete = "Couldn't confirm your account — showing your last known sign-in."
+  public static func chatAskAnything(brand: CustomStringConvertible) -> String {
+    "Ask \(brand) anything"
+  }
+  public static func chatAskAnythingLede(brand: CustomStringConvertible) -> String {
+    "\(brand) answers from your company's own data, documents and shared memory — and shows you where each answer came from."
+  }
+  public static let chatSuggestedForYou = "Suggested for you"
+  public static let chatSuggestionsEmptyTitle = "No suggested actions yet"
+  public static func chatSuggestionsEmptyLede(brand: CustomStringConvertible) -> String {
+    "Ask \(brand) anything below, or add more relevant sources and capabilities to your Stack."
+  }
+  public static func chatDoorSeeWhatAgnesKnows(brand: CustomStringConvertible) -> String {
+    "See what \(brand) knows"
+  }
+  public static let chatDoorSeeWhatAgnesKnowsLede = "Data packages, skills, memory and agents you can reach"
+  public static let chatTrustLine = "Secure. Private. Always in sync."
+  public static func chatSeeHowAgnesWorks(brand: CustomStringConvertible) -> String {
+    "See how \(brand) works"
+  }
+  public static let chatAgentIntroEyebrow = "You’re chatting with"
+  public static let chatAgentIntroRoleFallback = "One of your agents, with its own knowledge and permissions."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -416,8 +414,25 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.inspector_stderr_tail", text: "stderr tail", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
     VocabularyException(key: "desktop.inspector_no_raw_title", text: "No raw records yet", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
     VocabularyException(key: "desktop.inspector_no_raw_message", text: "Tool calls, unknown events and refused commands appear here.", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "library.filter_yours", text: "Created by you", rationale: "Final review, C2: the single \"Yours or shared\" filter sent a token pair the server can never satisfy (yours + shared intersect to nothing — app/library_model.py). Replaced by the two independent CLI filter tokens the server actually supports; the web has no single verified chrome string for this exact partition (its own ownership facet is Created by you / Shared by you / Shared with you), so this is the CLI tokens own vocabulary word, not a rendered web string. Residual N6: the text is the web's own ownership chip label (app/web/router.py _OWNERSHIP_LABELS['mine']), but that chip renders only when the page holds a row the caller created, so it cannot be rendered-checked against the seeded app; it stays desktop_only with the web's wording."),
+    VocabularyException(key: "library.filter_shared", text: "Shared with you", rationale: "Final review, C2: the counterpart to library.filter_yours — see its rationale. Residual N6: the web's own chip label (app/web/router.py _OWNERSHIP_LABELS['shared_with_me']); same rendered-check limitation as library.filter_yours."),
+    VocabularyException(key: "agents.counts", text: "{knowledge} knowledge · {tools} tools · {surfaces} surfaces", rationale: "The web computes this string entirely in agentCounts() (app/web/templates/agents.html) with its own shape ('N knowledge · N tool(s) · web chat[ · N planned]', pluralized and with a fixed 'web chat' clause) that does not match this fixed three-clause template verbatim for any input; kept as the CLI/desktop's own summary wording, not claimed as a verified web string (moved here per the T12 web-location audit)."),
+    VocabularyException(key: "library.load_more", text: "Load more", rationale: "No 'Load more' control exists on library.html or its JS — the desktop catalog originally pointed this at activity_center.html's #obs-loadmore, which belongs to the unrelated /admin/activity page. Task 12's web-location audit found no verified library pagination control carrying this text; kept as the desktop's own wording pending a real one."),
+    VocabularyException(key: "chats.load_more", text: "Load more", rationale: "Same audit finding as library.load_more: no 'Load more' control exists on chats.html or its JS. The desktop catalog originally pointed this at activity_center.html's #obs-loadmore (the unrelated /admin/activity page)."),
+    VocabularyException(key: "chat.agent_intro_heading", text: "{name} agent", rationale: "The name and the 'agent' suffix are two separate DOM nodes: chat.js sets #chat-agent-intro-name.textContent = name at runtime, while 'agent' is a static span (.cld-agent-intro-kind) in chat.html. No single literal '{name} agent' string exists anywhere in the web source to be verbatim with; kept as the desktop's own composed heading."),
     VocabularyException(key: "desktop.account_offline_cached_token", text: "Offline — showing your last known sign-in.", rationale: "Final review, I2: cli/commands/auth.py whoami falls back to decoding the stored JWT locally when the server is totally unreachable (source: cached_token) — the desktop renders this as its own unavailable state rather than crashing on the shape or treating it as a normal, fully-populated signed-in identity. The web has no offline JWT-decode fallback of its own."),
     VocabularyException(key: "desktop.chat_files_truncated", text: "Listing truncated — not every file is shown.", rationale: "Final review, M5: SessionFilesResponse.truncated (cli/commands/chat.py:1151-1152 prints the same fact to stderr as \"(listing truncated — not every file is shown)\") — the desktop Files drawer says the same rather than reading a truncated listing as complete. No web equivalent (the web Files drawer has no truncation notice of its own)."),
     VocabularyException(key: "desktop.account_identity_incomplete", text: "Couldn't confirm your account — showing your last known sign-in.", rationale: "Residual round, N1: a whoami body that decodes (I2s tolerant init(from:)) but is missing account_id/instance (not the labelled cached_token fallback, just a degenerate or truncated 200 body) must not be announced as a workspace (the I1 phantom-key failure mode) or rendered as a blank-named signed-in identity. No web equivalent — the web trusts /api/me unconditionally."),
+    VocabularyException(key: "chat.ask_anything", text: "Ask {brand} anything", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".rdb-ask-heading\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "chat.ask_anything_lede", text: "{brand} answers from your company's own data, documents and shared memory — and shows you where each answer came from.", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-lede\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "chat.suggested_for_you", text: "Suggested for you", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#rdb-actions h2\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "chat.suggestions_empty_title", text: "No suggested actions yet", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#rdb-actions-empty .rdb-actions-empty-title\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "chat.suggestions_empty_lede", text: "Ask {brand} anything below, or add more relevant sources and capabilities to your Stack.", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#rdb-actions-empty .rdb-panel-note\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "chat.door_see_what_agnes_knows", text: "See what {brand} knows", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-door--know .cld-door-t\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "chat.door_see_what_agnes_knows_lede", text: "Data packages, skills, memory and agents you can reach", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-door--know .cld-door-d\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "chat.trust_line", text: "Secure. Private. Always in sync.", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-trust-claim\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "chat.see_how_agnes_works", text: "See how {brand} works", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-trust-link\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "chat.agent_intro_eyebrow", text: "You’re chatting with", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro .cld-agent-intro-eyebrow\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "chat.agent_intro_role_fallback", text: "One of your agents, with its own knowledge and permissions.", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro-role\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
   ]
 }

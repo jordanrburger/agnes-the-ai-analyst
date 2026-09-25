@@ -78,7 +78,7 @@ final class VocabularyTests: XCTestCase {
       Vocabulary.libraryLede,
       "Everything here is what your agents can draw on. Your admin decides what data you can "
         + "reach; you choose what your agents can do with it.")
-    XCTAssertEqual(Vocabulary.libraryAccessInStack, "Your agents use this")
+    XCTAssertEqual(Vocabulary.libraryAccessInStack, "Agents can query this")
     XCTAssertEqual(Vocabulary.libraryAccessAdd, "Add to my agents")
     XCTAssertEqual(Vocabulary.libraryEmpty, "Your library is empty")
     XCTAssertEqual(Vocabulary.libraryEmptyFiltered, "Nothing matches these filters")
@@ -152,9 +152,15 @@ final class VocabularyTests: XCTestCase {
       // named "Knowledge" — two different screens, one correct word each.
       ["library.tab_knowledge", "search.group_knowledge"],
       // Deferred wave, B3: Library and Chats each get their own paging
-      // "Load more" row — same web control (`activity_center.html`'s
-      // `ds.button('Load more', ...)`), two independent lists.
-      ["chats.load_more", "library.load_more"],
+      // "Load more" row — two independent lists, one word. Both are
+      // desktop_only since the main merge (the web pages page by cursor
+      // without a "Load more" control of their own).
+      ["desktop_only:chats.load_more", "desktop_only:library.load_more"],
+      // The Agents card's "Shared with you" lock badge and the Library
+      // ownership filter's "Shared with you" chip (the web's own
+      // `_OWNERSHIP_LABELS['shared_with_me']`) are the same relationship
+      // described on two screens.
+      ["agents.shared_with_you", "desktop_only:library.filter_shared"],
       // Deferred wave, B8: the developer-only protocol inspector's field
       // labels are the plain English words for what they show, coinciding
       // with an existing chrome string by accident of vocabulary, not by

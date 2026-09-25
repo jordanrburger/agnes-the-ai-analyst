@@ -1516,14 +1516,14 @@
       "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent \u2014 the web has no such inspector."
     },
     "library.filter_yours": {
-      "text": "Yours",
+      "text": "Created by you",
       "vars": [],
-      "rationale": "Final review, C2: the single \"Yours or shared\" filter sent a token pair the server can never satisfy (yours + shared intersect to nothing \u2014 app/library_model.py). Replaced by the two independent CLI filter tokens the server actually supports; the web has no single verified chrome string for this exact partition (its own ownership facet is Created by you / Shared by you / Shared with you), so this is the CLI tokens own vocabulary word, not a rendered web string."
+      "rationale": "Final review, C2: the single \"Yours or shared\" filter sent a token pair the server can never satisfy (yours + shared intersect to nothing \u2014 app/library_model.py). Replaced by the two independent CLI filter tokens the server actually supports; the web has no single verified chrome string for this exact partition (its own ownership facet is Created by you / Shared by you / Shared with you), so this is the CLI tokens own vocabulary word, not a rendered web string. Residual N6: the text is the web's own ownership chip label (app/web/router.py _OWNERSHIP_LABELS['mine']), but that chip renders only when the page holds a row the caller created, so it cannot be rendered-checked against the seeded app; it stays desktop_only with the web's wording."
     },
     "library.filter_shared": {
-      "text": "Shared",
+      "text": "Shared with you",
       "vars": [],
-      "rationale": "Final review, C2: the counterpart to library.filter_yours \u2014 see its rationale."
+      "rationale": "Final review, C2: the counterpart to library.filter_yours \u2014 see its rationale. Residual N6: the web's own chip label (app/web/router.py _OWNERSHIP_LABELS['shared_with_me']); same rendered-check limitation as library.filter_yours."
     },
     "agents.counts": {
       "text": "{knowledge} knowledge \u00b7 {tools} tools \u00b7 {surfaces} surfaces",
@@ -1550,6 +1550,86 @@
         "name"
       ],
       "rationale": "The name and the 'agent' suffix are two separate DOM nodes: chat.js sets #chat-agent-intro-name.textContent = name at runtime, while 'agent' is a static span (.cld-agent-intro-kind) in chat.html. No single literal '{name} agent' string exists anywhere in the web source to be verbatim with; kept as the desktop's own composed heading."
+    },
+    "desktop.account_offline_cached_token": {
+      "text": "Offline \u2014 showing your last known sign-in.",
+      "vars": [],
+      "rationale": "Final review, I2: cli/commands/auth.py whoami falls back to decoding the stored JWT locally when the server is totally unreachable (source: cached_token) \u2014 the desktop renders this as its own unavailable state rather than crashing on the shape or treating it as a normal, fully-populated signed-in identity. The web has no offline JWT-decode fallback of its own."
+    },
+    "desktop.chat_files_truncated": {
+      "text": "Listing truncated \u2014 not every file is shown.",
+      "vars": [],
+      "rationale": "Final review, M5: SessionFilesResponse.truncated (cli/commands/chat.py:1151-1152 prints the same fact to stderr as \"(listing truncated \u2014 not every file is shown)\") \u2014 the desktop Files drawer says the same rather than reading a truncated listing as complete. No web equivalent (the web Files drawer has no truncation notice of its own)."
+    },
+    "desktop.account_identity_incomplete": {
+      "text": "Couldn't confirm your account \u2014 showing your last known sign-in.",
+      "vars": [],
+      "rationale": "Residual round, N1: a whoami body that decodes (I2s tolerant init(from:)) but is missing account_id/instance (not the labelled cached_token fallback, just a degenerate or truncated 200 body) must not be announced as a workspace (the I1 phantom-key failure mode) or rendered as a blank-named signed-in identity. No web equivalent \u2014 the web trusts /api/me unconditionally."
+    },
+    "chat.ask_anything": {
+      "text": "Ask {brand} anything",
+      "vars": [
+        "brand"
+      ],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".rdb-ask-heading\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "chat.ask_anything_lede": {
+      "text": "{brand} answers from your company's own data, documents and shared memory \u2014 and shows you where each answer came from.",
+      "vars": [
+        "brand"
+      ],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-lede\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "chat.suggested_for_you": {
+      "text": "Suggested for you",
+      "vars": [],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#rdb-actions h2\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "chat.suggestions_empty_title": {
+      "text": "No suggested actions yet",
+      "vars": [],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#rdb-actions-empty .rdb-actions-empty-title\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "chat.suggestions_empty_lede": {
+      "text": "Ask {brand} anything below, or add more relevant sources and capabilities to your Stack.",
+      "vars": [
+        "brand"
+      ],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#rdb-actions-empty .rdb-panel-note\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "chat.door_see_what_agnes_knows": {
+      "text": "See what {brand} knows",
+      "vars": [
+        "brand"
+      ],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-door--know .cld-door-t\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "chat.door_see_what_agnes_knows_lede": {
+      "text": "Data packages, skills, memory and agents you can reach",
+      "vars": [],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-door--know .cld-door-d\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "chat.trust_line": {
+      "text": "Secure. Private. Always in sync.",
+      "vars": [],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-trust-claim\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "chat.see_how_agnes_works": {
+      "text": "See how {brand} works",
+      "vars": [
+        "brand"
+      ],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-trust-link\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "chat.agent_intro_eyebrow": {
+      "text": "You\u2019re chatting with",
+      "vars": [],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro .cld-agent-intro-eyebrow\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "chat.agent_intro_role_fallback": {
+      "text": "One of your agents, with its own knowledge and permissions.",
+      "vars": [],
+      "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro-role\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
     }
   }
 }
