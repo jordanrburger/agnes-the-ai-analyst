@@ -80,12 +80,14 @@ listener that accepts the connection and never answers would otherwise hold
 rather than seconds, one such probe would hang `start` straight past the
 readiness deadline it exists to enforce.
 
-`stop` applies the same distinction to the other direction: a pid number
+Both commands apply the same distinction to the pidfile itself: a pid number
 outlives the process that held it and is eventually handed to something
-else, so `stop` kills the recorded pid only after `ps` confirms it is this
-script's uvicorn on this port. A pidfile whose pid now belongs to a stranger
-is removed without a signal — which is the whole cleanup a stale pidfile
-needs, and what lets the next `start` past the "already running" guard.
+else, so `ps` has to confirm the recorded pid is this script's uvicorn on
+this port before either command believes it. `stop` kills only a pid that
+passes, and removes a pidfile that does not without sending it a signal.
+`start` clears such a pidfile too, rather than reading a stranger's pid as a
+wedged server — that mismatch used to leave a crashed run refusing every
+later `start`, on a port that was free, until someone thought to run `stop`.
 
 ### What the gate server is, and what it is not
 
