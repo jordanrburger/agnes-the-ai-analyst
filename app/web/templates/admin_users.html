@@ -1033,8 +1033,13 @@ function renderUsers(users) {
       <td>${accessCell(u)}</td>
       <td>${pullCell(u)}</td>
       <td>
+        {# The wrapping label has no text of its own — the control is drawn
+           entirely by `.toggle-slider` — so the checkbox needs its own name,
+           and a name per row rather than a shared "Active": a screen reader
+           reaching the twelfth toggle in this table has to hear WHOSE account
+           it flips. #}
         <label class="toggle">
-          <input type="checkbox" ${u.active ? "checked" : ""} data-action="toggle-active" data-user-id="${esc(u.id)}" data-user-email="${esc(u.email)}">
+          <input type="checkbox" ${u.active ? "checked" : ""} aria-label="Active — ${esc(u.email)}" data-action="toggle-active" data-user-id="${esc(u.id)}" data-user-email="${esc(u.email)}">
           <span class="toggle-slider"></span>
         </label>
       </td>
@@ -1647,8 +1652,6 @@ function showInviteLink(email, url, emailSent) {
   openModal("invite-modal");
 }
 
-loadUsers();
-
 // ── Service accounts (issue #1534) ──────────────────────────────────────
 const SA_API = "/api/admin/service-accounts";
 
@@ -1872,7 +1875,22 @@ async function saAudienceSave() {
 
 document.getElementById("sa-audience-save").addEventListener("click", saAudienceSave);
 
-loadServiceAccounts();
+// Wait for DOMContentLoaded: deferred scripts (identity.js → window.AgnesIdentity,
+// datetime.js → window.AgnesTime) execute just before it fires, and both tables
+// reach for them the moment their fetch resolves — initials()/avatarColor() for
+// every avatar, fmtDate() for every timestamp. Booting at parse time raced them,
+// and on a fast local server the fetch won: the page rendered "Failed to load
+// people: AgnesIdentity is not defined" instead of the table. The same gate the
+// other admin pages already boot behind.
+function boot() {
+  loadUsers();
+  loadServiceAccounts();
+}
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", boot, { once: true });
+} else {
+  boot();
+}
 </script>
 {% endblock %}
 
