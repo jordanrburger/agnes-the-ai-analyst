@@ -740,3 +740,61 @@ def test_an_empty_file_is_refused_when_picked():
     out = json.loads(_node_run(script))
     assert out["picked"] == ["shot.png"]
     assert out["toasts"] == ['"empty.txt" is empty']
+
+
+def _run_submit_answered(*, text: str, drafts: int, moved_on: bool, status: int = 201) -> dict:
+    """`submitComment` through to its answer, the drawer changing meanwhile
+    when ``moved_on``: the reporter opened another report before the 201."""
+    script = (
+        DOM_SHIM
+        + "var currentDetailId = 'iss_1';\n"
+        + "var detailGeneration = 1;\n"
+        + "var CALLS = { cleared: 0, appended: 0, listed: 0, toasts: 0, batch: null };\n"
+        + "var BUTTON = { disabled: false };\n"
+        + "document.getElementById = function (id) { return id === 'iss-comment-submit' ? BUTTON : {}; };\n"
+        + f"function commentValue() {{ return {json.dumps(text)}; }}\n"
+        + "function focusCommentBox() {}\n"
+        + "function setCommentValue() { CALLS.cleared += 1; }\n"
+        + "function appendComments() { CALLS.appended += 1; return 'CARD'; }\n"
+        + "function commentCard() { return 'CARD'; }\n"
+        + "function loadList() { CALLS.listed += 1; }\n"
+        + "function toast() { CALLS.toasts += 1; }\n"
+        + "function detailMessage(b, f) { return f; }\n"
+        + "function uploadBatch(entries) { CALLS.batch = entries.map(function (e) {"
+        + " return { name: e.file.name, issueId: e.issueId, commentId: e.commentId, card: e.card }; }); }\n"
+        + "var ANSWER;\n"
+        + "function postJson() { return new Promise(function (resolve) { ANSWER = resolve; }); }\n"
+        + "var pendingUploads = [];\n"
+        + f"for (var i = 0; i < {drafts}; i++) pendingUploads.push({{ file: {{ name: 'f' + i }}, commentId: null }});\n"
+        + _function_source("draftUploads")
+        + _function_source("claimUploads")
+        + _function_source("submitComment")
+        + "\nsubmitComment();\n"
+        + ("detailGeneration += 1; currentDetailId = 'iss_2'; pendingUploads = [];\n" if moved_on else "")
+        + f"ANSWER({{ status: {status}, body: {{ id: 'isc_9', uploads: [] }} }});\n"
+        + "setTimeout(function () { process.stdout.write(JSON.stringify(Object.assign(CALLS, { disabled: BUTTON.disabled }))); }, 0);\n"
+    )
+    return json.loads(_node_run(script))
+
+
+def test_a_file_only_reply_still_uploads_when_the_drawer_moved_on():
+    """Devin review, #2934: the 201 arrived after the reporter opened another
+    report, the generation guard returned first, and the stored comment's
+    file was never sent. The view waits on the drawer; the upload does not."""
+    out = _run_submit_answered(text="", drafts=1, moved_on=True)
+    assert out["batch"] == [{"name": "f0", "issueId": "iss_1", "commentId": "isc_9", "card": None}]
+    assert out["cleared"] == 0, "the other report's reply box is not wiped"
+    assert out["appended"] == 0, "and its thread is not given this comment"
+    assert out["disabled"] is False
+
+
+def test_on_the_same_drawer_the_files_go_into_the_new_card():
+    out = _run_submit_answered(text="see this", drafts=2, moved_on=False)
+    assert [b["card"] for b in out["batch"]] == ["CARD", "CARD"]
+    assert out["cleared"] == 1 and out["appended"] == 1 and out["listed"] == 1
+
+
+def test_a_refusal_after_the_drawer_moved_on_says_nothing_and_sends_nothing():
+    out = _run_submit_answered(text="", drafts=1, moved_on=True, status=422)
+    assert out["batch"] is None
+    assert out["toasts"] == 0, "a toast about another report's reply would read as this one's"

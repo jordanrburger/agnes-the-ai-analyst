@@ -1599,21 +1599,33 @@
         // guard without restoring it left the next opening with a dead
         // Comment button until a reload (#2402).
         btn.disabled = false;
-        if (generation !== detailGeneration) return;
+        var current = generation === detailGeneration;
         if (res.status !== 201) {
-          toast("warn", detailMessage(res.body, "Couldn't post the comment."));
+          if (current) toast("warn", detailMessage(res.body, "Couldn't post the comment."));
           return;
         }
-        setCommentValue("");
-        // A live refresh can land between the commit and this 201 and put the
-        // comment on screen first. That card is the one the files go into.
-        var card = appendComments([res.body]) || commentCard(res.body.id);
-        // The list's Updated cell moved with this comment.
-        loadList(true);
+        // The drawer is only the VIEW, so only the view waits on it. The
+        // comment is stored and has announced its files, and a reply that is
+        // only a file is nothing without them: returning here when the
+        // reporter had moved on to another report left an empty comment on
+        // the server and its file never sent (Devin review, #2934). The
+        // entries are held by `drafts`, whatever the new drawer did to the
+        // list, and each one carries its own report and comment ids.
+        var card = null;
+        if (current) {
+          setCommentValue("");
+          // A live refresh can land between the commit and this 201 and put
+          // the comment on screen first. That card is the one the files go
+          // into.
+          card = appendComments([res.body]) || commentCard(res.body.id);
+          // The list's Updated cell moved with this comment.
+          loadList(true);
+        }
         // The files go up AFTER the comment exists, one at a time, each
-        // putting itself into the card as it lands. Not awaited: the comment
-        // is stored and on screen, and holding the box disabled through five
-        // uploads would make posting feel like it failed.
+        // putting itself into the card as it lands (no card: nothing on
+        // screen to update, and the next open reads the thread). Not awaited:
+        // the comment is stored and on screen, and holding the box disabled
+        // through five uploads would make posting feel like it failed.
         //
         // `claimUploads` first, which is what binds these entries to THIS
         // comment — from that moment a second Post neither counts them nor
