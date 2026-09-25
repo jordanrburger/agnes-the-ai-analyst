@@ -1186,8 +1186,8 @@ class ChatManager:
         # `chat_sessions.delegation_depth` (the frozen DuckDB app-state
         # backend, A3). The durable column is the source of truth; this is
         # only its in-process stand-in there, so a session this process did
-        # not create has an UNKNOWN depth and `_delegation_depth_of` refuses
-        # it delegation (fail closed). One small entry per session created
+        # not create has an UNKNOWN depth, which `_delegation_depth_of`
+        # resolves fail-closed for an agent-API session. One small entry per session created
         # in the process's lifetime; DuckDB app-state is single-process.
         self._unpersisted_delegation_depth: dict[str, int] = {}
         # #2268: in-flight turn-end artifact harvest per chat_id. One at a
@@ -3256,14 +3256,22 @@ class ChatManager:
 
         The row's ``delegation_depth`` when the backend persists it; else the
         value this process recorded when it created the session (the frozen
-        DuckDB backend); else unknown — a session this process did not create
-        on a backend that cannot say, or a Postgres row that predates the
-        column and could be a delegate child. Unknown fails CLOSED: it is
-        treated as already at the limit, so such a session may not delegate.
+        DuckDB backend); else it is unknown. Only an agent-API session
+        (``Surface.API`` with an ``agent_id``) can be a delegate child —
+        ``handle_delegation`` creates nothing else — so any other session of
+        unknown depth is safely 0. An agent-API session of unknown depth (a
+        Postgres row that predates the column, or a DuckDB row this process
+        did not create) fails CLOSED: it is treated as already at the limit
+        and may not delegate. The 0167 backfill applies the same rule.
         """
         if session.delegation_depth is not None:
             return session.delegation_depth
-        return self._unpersisted_delegation_depth.get(session.id, _MAX_DELEGATION_DEPTH)
+        known = self._unpersisted_delegation_depth.get(session.id)
+        if known is not None:
+            return known
+        if session.surface == Surface.API and session.agent_id is not None:
+            return _MAX_DELEGATION_DEPTH
+        return 0
 
     def _is_current_protocol(self, session: ChatSession) -> bool:
         """True when ``session``'s runner is safe to reconnect via

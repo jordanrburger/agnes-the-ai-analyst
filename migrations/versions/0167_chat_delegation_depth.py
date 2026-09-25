@@ -19,8 +19,8 @@ server default 0.
 
 PG-only under the A3 ratchet: no ``src/db.py`` step, no DuckDB sibling. On the
 frozen DuckDB app-state backend the value reads back as NULL and the manager
-keeps it in-process for sessions it created itself; any other session there is
-refused delegation.
+keeps it in-process for sessions it created itself; any other agent-API session
+there is refused delegation, by the same rule as this backfill.
 """
 
 from __future__ import annotations

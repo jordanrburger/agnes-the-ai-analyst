@@ -13,8 +13,9 @@ on every rebuild (``ChatManager._delegation_depth_of``).
 Real ``ChatManager`` code throughout; only the sandbox is faked. The app-state
 backend here is DuckDB, which has no ``delegation_depth`` column (A3): a
 rebuild in a new process therefore cannot learn the depth and must fail
-closed. The Postgres twin, where the depth is read back from the row, is
-``tests/db_pg/test_chat_delegation_depth_pg.py``.
+closed for an agent-API session (the only kind a delegation creates), while
+any other session is safely depth 0. The Postgres twin, where the depth is
+read back from the row, is ``tests/db_pg/test_chat_delegation_depth_pg.py``.
 """
 
 from __future__ import annotations
@@ -94,7 +95,7 @@ def test_a_delegate_child_stays_depth_one_after_its_live_session_is_rebuilt(tmp_
     async def _run():
         # Exactly what handle_delegation does for child B: create it at
         # depth 1, then attach.
-        child = await mgr1.create_session(user_email="u@x", surface=Surface.API, delegation_depth=1)
+        child = await mgr1.create_session(user_email="u@x", surface=Surface.API, agent_id="agent-b", delegation_depth=1)
         await mgr1.attach(child.id, FakeWS())
         depth_before = mgr1._live[child.id].delegation_depth
         refused_before = await _delegation_reason(mgr1, child.id)
@@ -124,7 +125,7 @@ def _paused_child(tmp_path):
     mgr1 = _mgr(repo, workdir_mgr, provider)
 
     async def _make():
-        child = await mgr1.create_session(user_email="u@x", surface=Surface.API, delegation_depth=1)
+        child = await mgr1.create_session(user_email="u@x", surface=Surface.API, agent_id="agent-b", delegation_depth=1)
         await mgr1.attach(child.id, FakeWS())
         await mgr1._pause_live(mgr1._live[child.id])
         return child
@@ -167,3 +168,36 @@ def test_an_ordinary_session_created_in_this_process_may_still_delegate(tmp_path
 
     _, reason = asyncio.run(_run())
     assert reason.startswith("passed_guards"), reason
+
+
+@pytest.mark.parametrize(
+    ("surface", "agent_id", "expect_refused"),
+    [
+        (Surface.WEB, None, False),
+        (Surface.API, None, False),
+        (Surface.WEB, "agent-a", False),
+        # The only shape a delegate child has: unknown depth fails closed.
+        (Surface.API, "agent-a", True),
+    ],
+)
+def test_a_session_of_unknown_depth_rebuilt_by_a_new_process(tmp_path, surface, agent_id, expect_refused):
+    """DuckDB cannot persist the depth, so a new process never knows it. A
+    session that cannot be a delegate child keeps its one hop; an agent-API
+    session, which might be one, is refused."""
+    repo, workdir_mgr, provider = _parts(tmp_path)
+    mgr1 = _mgr(repo, workdir_mgr, provider)
+
+    async def _run():
+        s = await mgr1.create_session(user_email="u@x", surface=surface, agent_id=agent_id)
+        mgr2 = _mgr(repo, workdir_mgr, provider)
+        await mgr2.attach(s.id, FakeWS())
+        await _wait_until(lambda: s.id in mgr2._live)
+        reason = await _delegation_reason(mgr2, s.id)
+        await mgr2.kill(s.id, reason="test_done")
+        return reason
+
+    reason = asyncio.run(_run())
+    if expect_refused:
+        assert reason == "depth_exceeded", reason
+    else:
+        assert reason.startswith("passed_guards"), reason

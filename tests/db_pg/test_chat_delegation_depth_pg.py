@@ -112,3 +112,17 @@ def test_a_delegate_child_rebuilt_by_a_new_process_reads_its_depth_back(chat_rep
         reset_coordination_for_tests()
     assert child_result == (1, "depth_exceeded")
     assert plain_result[0] == 0 and plain_result[1].startswith("passed_guards"), plain_result
+
+
+def test_a_pre_0167_row_of_unknown_depth_is_refused_only_if_it_could_be_a_child(chat_repo, pg_engine):
+    from app.chat.config import ChatConfig
+    from app.chat.manager import _MAX_DELEGATION_DEPTH, ChatManager
+
+    agent_api = chat_repo.create_session(user_email="u@x", surface=Surface.API, agent_id="a1")
+    web = chat_repo.create_session(user_email="u@x", surface=Surface.WEB)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE chat_sessions SET delegation_depth = NULL"))
+    mgr = ChatManager(provider=None, workdir_mgr=None, repo=chat_repo, config=ChatConfig(enabled=True))
+
+    assert mgr._delegation_depth_of(chat_repo.get_session(agent_api.id)) == _MAX_DELEGATION_DEPTH
+    assert mgr._delegation_depth_of(chat_repo.get_session(web.id)) == 0

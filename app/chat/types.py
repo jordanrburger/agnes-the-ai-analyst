@@ -86,7 +86,7 @@ class ChatSession:
     #: means unknown — every row on the frozen DuckDB app-state backend (A3,
     #: no column) and a Postgres row that predates the column and could be a
     #: delegate child. ``ChatManager._delegation_depth_of`` treats unknown as
-    #: "may not delegate".
+    #: "may not delegate" for an agent-API session, and as 0 otherwise.
     delegation_depth: Optional[int] = None
 
 
