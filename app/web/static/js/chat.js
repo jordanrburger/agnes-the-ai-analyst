@@ -2024,18 +2024,18 @@ function stripNextActionsFence(markdown) {
 // apart from "you can't see it" after a fact-graph-using turn.
 
 /** Append the end-of-turn scope line under an answer, when this turn's
- *  `fact_claims` tool results named at least one document.
+ *  `graph_claims` tool results named at least one document.
  *
  *  MECHANISM, stated plainly: N/M are a purely CLIENT-SIDE tally of the
  *  `corpus_file_id`/`corpus_id` pairs already shown in this turn's rendered
- *  `fact_claims` result cards (`_turnFactDocumentIds` / `_turnFactCollectionIds`,
+ *  `graph_claims` result cards (`_turnFactDocumentIds` / `_turnFactCollectionIds`,
  *  filled by `_recordFactClaimsEvidence` as each tool_result frame arrives) —
  *  NOT a fresh server-side aggregate query. That makes it honest in one
- *  direction only: since every `fact_claims` call already ran through the
+ *  direction only: since every `graph_claims` call already ran through the
  *  caller-scoped repository (spec §5), the tally can never OVERCLAIM more
  *  than the caller can actually see — but it CAN undercount, e.g. an agent
- *  that called `fact_search`/`fact_neighbors` without ever reading evidence
- *  via `fact_claims` shows no line at all, same as a turn with no sources.
+ *  that called `graph_search`/`graph_neighbors` without ever reading evidence
+ *  via `graph_claims` shows no line at all, same as a turn with no sources.
  *  Resets the tally after rendering — see `_resetFactsTurnEvidence`. */
 function renderFactsScopeLine(bubble) {
   if (!bubble) return;
@@ -7315,12 +7315,25 @@ const _TOOL_LABELS = {
   // row, which otherwise read "Exitplanmode".
   EnterPlanMode: "Entering plan mode",
   ExitPlanMode: "Presenting a plan",
-  // Fact graph over Collections (design doc §13.2 "Chat") — the same
+  // Node graph over Collections (design doc §13.2 "Chat") — the same
   // "raw tool id -> human head" precedent as everything else in this table;
-  // `fact_claims` additionally gets a bespoke RESULT preview instead of the
+  // `graph_claims` additionally gets a bespoke RESULT preview instead of the
   // generic JSON/table fallback (see _renderFactClaimsPreview below).
+  graph_search: "Searched the knowledge graph",
+  graph_neighbors: "Walked related nodes",
+  graph_edges: "Listed relationships",
+  graph_claims: "Read the evidence",
+  // TRANSCRIPT COMPATIBILITY — not missed migration sites. These are the
+  // `fact_*` names the 2026-09-22 vocabulary alignment retired. They are kept
+  // deliberately: the tools stay callable over MCP for one release, and a turn
+  // REPLAYED FROM HISTORY carries whichever name was recorded at the time, so
+  // a stored transcript would otherwise render the raw tool id forever —
+  // outliving the alias window. Remove the MCP aliases with the legacy router;
+  // revisit these labels only once no stored transcript can still contain the
+  // old names. Mirrored in cli/commands/chat.py::_TOOL_LABELS, which a drift
+  // guard pins equal.
   fact_search: "Searched the knowledge graph",
-  fact_neighbors: "Walked related facts",
+  fact_neighbors: "Walked related nodes",
   fact_edges: "Listed relationships",
   fact_claims: "Read the evidence",
   // Track C7 (@delegation MVP) — the in-sandbox SDK tool
@@ -7973,7 +7986,7 @@ function _buildToolCard({ tool, args, status, state, result, isError, approval }
   // SAME preview builder the live path uses in renderToolCallEnd, so a table
   // is a table and an MCP envelope is unwrapped on both paths — the card is
   // one component with one body, not two that resemble each other. `tool`
-  // is passed through so a replayed `fact_claims` card gets the SAME
+  // is passed through so a replayed `graph_claims` card gets the SAME
   // bespoke quote/document preview a live one does (see
   // _renderFactClaimsPreview) instead of a generic JSON dump.
   if (status !== "running" && result !== undefined) {
@@ -8279,12 +8292,12 @@ function renderToolCallEnd(frame) {
   // `wrap.dataset.tool` (not `frame.tool`, which for a tool_result frame is
   // often the CALL ID, not the name — see the tool_result case's own
   // comment) is the reliable tool name: `_buildToolCard` stamped it at
-  // tool_call time. Facts-graph evidence (fact_claims only — search/
+  // tool_call time. Facts-graph evidence (graph_claims only — search/
   // neighbors carry no document identifiers) is recorded here too, once per
   // result, for the end-of-turn scope-line footer (see
   // _recordFactClaimsEvidence / finalizeAssistantMessage).
   const toolName = wrap.dataset.tool;
-  if (_bareToolName(toolName) === "fact_claims") {
+  if (_isClaimsTool(toolName)) {
     _recordFactClaimsEvidence(_asToolResultObject(result));
   }
   const body = _renderToolResultPreview(result, toolName, isError);
@@ -8459,9 +8472,9 @@ function _asToolResultObject(result) {
   return _unwrapMcpEnvelope(result);
 }
 
-/** Fact-graph evidence gathered from `fact_claims` tool results during the
+/** Node-graph evidence gathered from `graph_claims` tool results during the
  *  turn in progress — the ONLY fact tool whose response names documents
- *  (`fact_search`/`fact_neighbors` don't carry document identifiers, so
+ *  (`graph_search`/`graph_neighbors` don't carry document identifiers, so
  *  they contribute nothing here). Read once at the end of the turn by
  *  `renderFactsScopeLine` and reset there — see its docstring for the full
  *  mechanism and its honesty note. */
@@ -8481,7 +8494,7 @@ function _recordFactClaimsEvidence(result) {
   }
 }
 
-/** The `fact_claims` tool result's bespoke preview (design doc §13.2
+/** The `graph_claims` tool result's bespoke preview (design doc §13.2
  *  "Chat"): each claim's verbatim quote + evidencing document name, with an
  *  "Open in source" link only when `document.source_url` is present. Falls
  *  back to `null` (letting the generic renderer take over) for anything
@@ -8579,17 +8592,17 @@ const _CONSOLE_TABLE_RE = /[\u2500-\u257F]/;
  *  Returns a DOM element ready to append, or null if the result is
  *  empty.
  *
- *  `toolName` (optional) routes ONE tool — `fact_claims` — through a
+ *  `toolName` (optional) routes ONE tool — `graph_claims` — through a
  *  bespoke preview instead of this generic ladder (design doc §13.2
  *  "Chat"): the endpoint that carries quotes/documents reads far better as
- *  a quote list than as a JSON dump or an accidental table. `fact_search`/
- *  `fact_neighbors` are left on the generic path — their JSON already reads
+ *  a quote list than as a JSON dump or an accidental table. `graph_search`/
+ *  `graph_neighbors` are left on the generic path — their JSON already reads
  *  fine here, and they get their human head from `_TOOL_LABELS` alone.
  */
 function _renderToolResultPreview(result, toolName, isError) {
   if (result == null || result === "") return null;
 
-  if (_bareToolName(toolName) === "fact_claims") {
+  if (_isClaimsTool(toolName)) {
     const preview = _renderFactClaimsPreview(_asToolResultObject(result));
     if (preview) return preview;
     // Unexpected shape (e.g. an error payload) — fall through to the
@@ -8972,6 +8985,21 @@ const _DEFINITION_LOOKUP_TOOLS = {
 
 function _definitionLookupLabel(toolName) {
   return _DEFINITION_LOOKUP_TOOLS[_bareToolName(toolName)] || null;
+}
+
+/** True for the evidence-reading tool under EITHER spelling.
+ *
+ *  `fact_claims` is the name the 2026-09-22 vocabulary alignment retired. It
+ *  stays callable over MCP for one release, so a long-lived agent sandbox — or
+ *  any turn replayed from history — can still produce a claims payload. Both
+ *  the evidence tally and the bespoke quote preview key off this one predicate
+ *  so a legacy call cannot be handled by one and missed by the other, which
+ *  would show the card as generic JSON and drop its documents from the turn's
+ *  provenance scope line.
+ */
+function _isClaimsTool(toolName) {
+  const bare = _bareToolName(toolName);
+  return bare === "graph_claims" || bare === "fact_claims";
 }
 
 function _bareToolName(toolName) {
@@ -10853,6 +10881,46 @@ const ChatAttachments = (() => {
     return true;
   }
 
+  /** Register a chip for a file the CALLER already uploaded — the "+" menu's
+   *  Data/Image/Document dialogs build their own FormData (extra fields the
+   *  paste path never sends: table registration, a picker-derived kind) and
+   *  POST it themselves, so this is the strip-side half of ``add()`` without
+   *  the fetch. Before this the dialogs showed only a toast on success: no
+   *  chip, nothing in the outgoing message's attachments — the upload had
+   *  genuinely happened (the agent could find it by listing ``uploads/``
+   *  itself) but nothing in the conversation ever said so (TEAG-211).
+   *
+   *  ``deliveryWarning`` is passed through so the same note renders under the
+   *  chip as for a paste, but ``warningShown`` starts true: the dialog's own
+   *  success handler already toasted it once, and ``settle()``'s "late
+   *  warning" catch-up must not repeat that.
+   *
+   *  Returns false (with the same toast ``add()`` shows) when the strip is
+   *  already full — the file is on the server either way, only the chip is
+   *  refused. */
+  function addUploaded({ uploadName, path, kind, deliveryWarning = null }) {
+    if (_items.length >= MAX_ITEMS) {
+      showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
+      return false;
+    }
+    _seq += 1;
+    _items.push({
+      id: `att-${_seq}`,
+      file: null,
+      uploadName,
+      kind,
+      status: "ready",
+      path,
+      error: null,
+      deliveryWarning,
+      warningShown: true,
+      previewUrl: null,
+      promise: null,
+    });
+    _render();
+    return true;
+  }
+
   function remove(id) {
     const item = _items.find((i) => i.id === id);
     if (item && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -11137,6 +11205,32 @@ const ChatAttachments = (() => {
     _coDrive = !!on;
   }
 
+  /** Refuse — with the SAME toast paste/drop show — and return true when this
+   *  conversation cannot take an attachment at all. The "+" menu dialogs call
+   *  this before uploading: without it a co-drive upload still succeeded
+   *  server-side (the file lands in the personal workspace, which the
+   *  co-session's ephemeral sandbox never mounts), and the outgoing message
+   *  then told the agent to read ``uploads/<name>`` from a sandbox that could
+   *  never reach it. */
+  function refuseIfCoDrive() {
+    return _refusedForCoDrive();
+  }
+
+  /** Refuse — with the SAME toast ``add()`` shows — and return true when the
+   *  strip is already at ``MAX_ITEMS``. The "+" menu dialogs call this BEFORE
+   *  uploading: ``addUploaded()`` already declines a chip past the cap, but
+   *  by the time a dialog calls it the file has already been POSTed and
+   *  saved server-side, and the dialog has already closed on the "success"
+   *  toast — so the sender is told it worked while the next message quietly
+   *  omits that file. Checking capacity first turns that into "can't add
+   *  more" up front, before any request is made, matching what happens when
+   *  the strip is already full for a paste or a drop. */
+  function refuseIfFull() {
+    if (_items.length < MAX_ITEMS) return false;
+    showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
+    return true;
+  }
+
   /** The filename a §6 DIALOG upload should bind, sanitized the same way a
    *  pasted one is.
    *
@@ -11157,11 +11251,14 @@ const ChatAttachments = (() => {
 
   return {
     add,
+    addUploaded,
     count,
     take,
     restore,
     settle,
     setCoDrive,
+    refuseIfCoDrive,
+    refuseIfFull,
     composeText,
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
@@ -11512,14 +11609,23 @@ if (_recoveredDraftAttachments.length) {
   if (dataSubmitBtn) {
     dataSubmitBtn.addEventListener("click", async () => {
       if (!_dataFile) return;
+      // A co-drive sandbox never mounts the personal workspace this endpoint
+      // writes to — the same refusal the paste/drop path already shows.
+      if (ChatAttachments.refuseIfCoDrive()) return;
+      // Checked BEFORE uploading, not just at addUploaded() time: past this
+      // point the file is already saved server-side and the dialog closes on
+      // its own success toast, so a cap hit after the fact reads as "it
+      // worked" while the chip silently never lands.
+      if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(dataErrorEl);
       setSubmitBusy(dataSubmitBtn, true, "Uploading…");
 
       try {
+        const uploadName = ChatAttachments.uploadName(_dataFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _dataFile, ChatAttachments.uploadName(_dataFile));
+        fd.append("file", _dataFile, uploadName);
         fd.append("kind", "data");
         if (dataRegisterCb && dataRegisterCb.checked) {
           fd.append("register_as_table", "true");
@@ -11542,6 +11648,15 @@ if (_recoveredDraftAttachments.length) {
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
+          // Without this the upload succeeded but the conversation never
+          // learned about it: no chip, no attachment on the next message —
+          // just a toast that flashed and disappeared (TEAG-211).
+          ChatAttachments.addUploaded({
+            uploadName,
+            path: data.workspace_path || `uploads/${uploadName}`,
+            kind: "data",
+            deliveryWarning: data.delivery_warning || null,
+          });
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {
@@ -11817,15 +11932,24 @@ if (_recoveredDraftAttachments.length) {
   if (mediaSubmitBtn) {
     mediaSubmitBtn.addEventListener("click", async () => {
       if (!_mediaFile) return;
+      // A co-drive sandbox never mounts the personal workspace this endpoint
+      // writes to — the same refusal the paste/drop path already shows.
+      if (ChatAttachments.refuseIfCoDrive()) return;
+      // Checked BEFORE uploading, not just at addUploaded() time: past this
+      // point the file is already saved server-side and the dialog closes on
+      // its own success toast, so a cap hit after the fact reads as "it
+      // worked" while the chip silently never lands.
+      if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(mediaErrorEl);
       setSubmitBusy(mediaSubmitBtn, true, "Uploading…");
 
       try {
         const kind = _mediaKind(_mediaFile);
+        const uploadName = ChatAttachments.uploadName(_mediaFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _mediaFile, ChatAttachments.uploadName(_mediaFile));
+        fd.append("file", _mediaFile, uploadName);
         fd.append("kind", kind);
 
         const res = await fetch("/api/chat/uploads", {
@@ -11843,6 +11967,15 @@ if (_recoveredDraftAttachments.length) {
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
+          // Without this the upload succeeded but the conversation never
+          // learned about it: no chip, no attachment on the next message —
+          // just a toast that flashed and disappeared (TEAG-211).
+          ChatAttachments.addUploaded({
+            uploadName,
+            path: data.workspace_path || `uploads/${uploadName}`,
+            kind,
+            deliveryWarning: data.delivery_warning || null,
+          });
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {

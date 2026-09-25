@@ -24,9 +24,9 @@ without a Postgres backend for the ontology types/document text (the
 Collections repos are a frozen full pair), even though the OTHER routes in
 this router need Postgres for draft persistence.
 
-Router-level ``require_facts_enabled``: the whole ``/api/admin/ontology*``
+Router-level ``require_graph_enabled``: the whole ``/api/admin/ontology*``
 surface 404s when the ``facts`` feature flag is off, matching
-``app/api/facts.py``.
+``app/api/graph.py``.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from app.auth.access import require_admin, require_facts_enabled
+from app.auth.access import require_admin, require_graph_enabled
 from scripts.ontology.import_ontology import translate_ontology
 from src.repositories import ontology_drafts_repo
 from src.semantic.document_validation import validate_document
@@ -46,7 +46,7 @@ from src.semantic.document_validation import validate_document
 router = APIRouter(
     prefix="/api/admin/ontology",
     tags=["ontology"],
-    dependencies=[Depends(require_facts_enabled)],
+    dependencies=[Depends(require_graph_enabled)],
 )
 
 # Document text is capped before it reaches the dry-run prompt, same

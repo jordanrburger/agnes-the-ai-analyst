@@ -789,9 +789,9 @@ const SECTION_META = {
     title: "Session analysis",
     help: "Conversation facet extraction \u2014 distills every conversation (web chat, Slack, Telegram, agent API, and uploaded analyst sessions) into PII-free facets aggregated at /admin/session-analysis. OFF by default: it costs one LLM call per conversation, and enabling it starts a pass over existing history \u2014 price that first from the page's estimate button. Postgres-only. A blank model inherits ai.model above; pinning a small model here is the cost control.",
   },
-  facts: {
-    title: "Fact graph",
-    help: "Typed facts and edges extracted from Collections documents, each claim carrying its evidencing document and a verbatim quote. Postgres-only; visibility derives from collection grants. visibility_mode: any_evidence (default) shows a subject when any readable claim evidences it, all_evidence requires every claim to be readable.",
+  graph: {
+    title: "Node graph",
+    help: "Typed nodes and edges extracted from Collections documents, each claim carrying its evidencing document and a verbatim quote. Postgres-only; visibility derives from collection grants. visibility_mode: any_evidence (default) shows a subject when any readable claim evidences it, all_evidence requires every claim to be readable.",
   },
   sharepoint: {
     title: "SharePoint connector",
@@ -808,6 +808,10 @@ const SECTION_META = {
   support: {
     title: "Support mirror",
     help: "Mirrors issue reports to an external support tracker. Non-secret settings only; the two shared secrets are set in the Support mirror secrets card below, never here. A field an AGNES_SUPPORT_* variable sets renders read-only.",
+  },
+  artifacts: {
+    title: "Artifacts security check",
+    help: "The model that checks each version of an artifact before per-reader live data (\"Each reader sees their own\") reaches its script. Only this is editable here; turning Artifacts on, its reader host and its storage are set by the deployment.",
   },
   mcp: {
     title: "MCP access",
@@ -1416,13 +1420,13 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "facts", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio"] },
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio"] },
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
   // exclusive (buildSidenav()/renderAll() read them independently). "Chat
   // access" is a real registry section (SECTION_META above) that belongs in
   // the same group as "Cloud chat", just not the same card: it toggles the
   // feature, the bespoke card holds the provider keys the feature needs.
-  { label: "Services",     sections: ["chat", "support"], bespoke: [
+  { label: "Services",     sections: ["chat", "support", "artifacts"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "support-secrets-section", title: "Support mirror secrets" },

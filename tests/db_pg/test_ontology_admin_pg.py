@@ -3,7 +3,7 @@
 
 PG-only, no DuckDB half to parametrize against (A3 ratchet) -- see
 ``docs/migrations.md`` -> "Adding a PG-only feature". Two layers, mirroring
-``tests/db_pg/test_facts_ingest_pg.py``:
+``tests/db_pg/test_graph_ingest_pg.py``:
 
 * Direct :class:`OntologyDraftsPgRepository` calls -- precise, fast.
 * HTTP round-trips via ``build_seeded_client("pg", ...)`` -- draft CRUD,
@@ -79,7 +79,7 @@ def _auth(token: str) -> dict:
 def _pg_client(tmp_path, monkeypatch, pg_engine):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     return client, admin_token
 

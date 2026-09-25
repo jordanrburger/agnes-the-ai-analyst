@@ -3707,6 +3707,9 @@ KNOWN_UNTESTED = {
     # Changelog reader over the bundled CHANGELOG.md — no app-state read, so
     # nothing backend-specific. Rendering covered by tests/test_whats_new.py.
     "GET /whats-new",
+    # Same changelog parse as JSON (app/api/whats_new.py) — no app-state
+    # read either. Covered by tests/test_api_whats_new.py.
+    "GET /api/whats-new",
     # Logout (#1675): GET renders the CSRF confirm form, POST validates the
     # double-submit token, revokes server-side and clears the cookie. Both
     # verbs are covered behaviourally in tests/test_web_logout.py, and the
@@ -4724,15 +4727,15 @@ KNOWN_UNTESTED = {
     # tests/test_admin_sharepoint.py::TestFactsExtractionTrigger; not
     # duplicated in this PG smoke sweep.
     "POST /api/admin/sharepoint/connections/{connection_id}/facts-extract",
-    # Fact-graph collection-stats summary rebuild (TCRD-296 synthesis
-    # E.21) — NEW schema surface (fact_collection_stats/*_membership,
+    # Node-graph collection-stats summary rebuild (TCRD-296 synthesis
+    # E.21) — NEW schema surface (graph_collection_stats/*_membership,
     # PG-only, A3 ratchet), so unlike the "no new schema" admin/ops
     # triggers above it IS covered per-backend, just not in this file:
     # maintenance on ingest/purge/reassign/merge/split/consolidation,
     # rebuild idempotence, and reader parity between the fallback and
-    # summary paths are in tests/db_pg/test_fact_collection_stats_pg.py;
-    # auth matrix and the DuckDB typed-501 are in tests/test_admin_facts.py.
-    "POST /api/admin/facts/stats/rebuild",
+    # summary paths are in tests/db_pg/test_graph_collection_stats_pg.py;
+    # auth matrix and the DuckDB typed-501 are in tests/test_admin_graph.py.
+    "POST /api/admin/graph/stats/rebuild",
     # Split-a-large-site pair (bulk scope-add from folder paths + connection
     # clone): both write only `source_connections` (config_patch / insert), a
     # frozen pre-A3 pair present on BOTH backends, and both need a body — not
@@ -4752,7 +4755,7 @@ KNOWN_UNTESTED = {
     "PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk",
     "PATCH /api/admin/sharepoint/connections/{connection_id}/acl-site-group-map",
     # Collection consolidation — PG-only by construction (it touches
-    # corpus_file_sources/corpus_file_events/claims/fact_alias_sources,
+    # corpus_file_sources/corpus_file_events/claims/node_alias_sources,
     # themselves PG-only, A3 ratchet): the DuckDB side answers the typed
     # 501 the ratchet requires (asserted by
     # assert_pg_only_exemptions_fail_clean in the mutation-status parity
@@ -4812,15 +4815,15 @@ KNOWN_UNTESTED = {
     "POST /api/admin/ontology/drafts/{draft_id}/save",
     "POST /api/admin/ontology/dry-run",
     # Persisted ingest-run reports for the source card (spec §7.2/§13.2) —
-    # covered by tests/db_pg/test_facts_ingest_runs_pg.py + the source-card
-    # PG test; the write happens post-ingest in tests/db_pg/test_facts_ingest_pg.py.
-    "GET /api/facts/ingest-runs",
+    # covered by tests/db_pg/test_graph_ingest_runs_pg.py + the source-card
+    # PG test; the write happens post-ingest in tests/db_pg/test_graph_ingest_pg.py.
+    "GET /api/graph/ingest-runs",
     # Node-type counts for the Library's Knowledge tab (TCRD-250) — covered
-    # by tests/test_api_facts.py (flag-off 404, auth, DuckDB typed-501) and
-    # tests/db_pg/test_facts_read_pg.py (per-caller counts, a type the
+    # by tests/test_api_graph.py (flag-off 404, auth, DuckDB typed-501) and
+    # tests/db_pg/test_graph_read_pg.py (per-caller counts, a type the
     # caller cannot see is absent, agreement with search()); not duplicated
     # here.
-    "GET /api/facts/type-map",
+    "GET /api/graph/type-map",
     # The maintained digests a caller can read (TCRD-250) — covered by
     # tests/test_api_knowledge_digests_distribution.py::TestAnalystDigestList
     # (401, RBAC both ways, never-generated omitted, staleness, no markdown
@@ -5655,7 +5658,6 @@ class TestSessionAnalysisSmoke:
         r = env["client"].get("/admin/session-analysis", headers=self._headers(env))
         assert r.status_code == 200, r.text
         assert "Session analysis" in r.text
-
 
     def test_status_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both

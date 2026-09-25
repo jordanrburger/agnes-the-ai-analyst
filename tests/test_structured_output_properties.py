@@ -21,10 +21,20 @@ import random
 
 import pytest
 
+from app.chat import structured_output
 from app.chat.structured_output import validate
 
 _ANY = {"type": "json_schema", "schema": {}}
 _CASES = 300
+
+
+@pytest.fixture(autouse=True)
+def _no_child_process(monkeypatch):
+    """`validate` evaluates the schema in a child process (one per answer that parses, ~60 ms). The
+    schema here is `{}`, which every value satisfies, and these tests are about FINDING the JSON in an
+    answer: tens of thousands of children would take an hour and pin nothing about that."""
+    monkeypatch.setattr(structured_output, "_evaluation_problem", lambda parsed, schema: None)
+
 
 _WORDS = ["alpha", "beta", "gamma", "review", "merge", "PR", "2738", "blocked", "check", "ok"]
 _STRING_ATOMS = ["a", "b", " ", "`", "{", "}", "[", "]", '"', "\\", "\n", ":", ",", "é", "1"]

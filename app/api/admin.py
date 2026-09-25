@@ -929,6 +929,64 @@ _SUPPORT_SECRET_KEYS = frozenset({"intake_secret", "push_secret"})
 _SUPPORT_RETRY_INTERVAL_MIN = support_config.RETRY_INTERVAL_STEP_SECONDS
 
 
+#: The only `artifacts` leaves this editor writes: the model the security check
+#: for per-reader live data uses. The rest of the section is startup-owned —
+#: `enabled` is the `artifacts` switch, deliberately not runtime-editable
+#: (turning the feature on needs a reader host, a bucket and a restart), and
+#: `host` / `object_store` come from the deployment's `.env` on a
+#: Terraform-managed VM.
+_ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS: frozenset[str] = frozenset({"model"})
+
+
+def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Allow ``artifacts.code_review.model`` and nothing else.
+
+    The generic editor deep-merges whatever a section patch holds, so opening
+    ``artifacts`` would otherwise let a save flip ``artifacts.enabled`` (a
+    switch that must not change at runtime) or repoint the object store. The
+    model id is read on every review job (``src/artifacts/code_review.py::
+    review_config``), so a save reaches the next check without a restart; an
+    empty value clears it and the check falls back to the ``ai:`` model.
+    """
+    patch = sections.get("artifacts")
+    if patch is None:
+        return
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="artifacts must be an object")
+    unknown = sorted(k for k in patch if k != "code_review")
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model is "
+                "editable at runtime. The rest of artifacts is set in instance.yaml or by the deployment."
+            ),
+        )
+    if "code_review" not in patch:
+        return
+    code_review = patch["code_review"]
+    # A null (or any non-object) would REPLACE the whole code_review subtree
+    # in the deep merge, silently resetting its other settings to defaults.
+    if not isinstance(code_review, dict):
+        raise HTTPException(status_code=422, detail="artifacts.code_review must be an object")
+    extra = sorted(k for k in code_review if k not in _ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=f"artifacts.code_review.{extra[0]} cannot be changed here; only artifacts.code_review.model is.",
+        )
+    model = code_review.get("model")
+    if model is not None and not isinstance(model, str):
+        raise HTTPException(status_code=422, detail="artifacts.code_review.model must be a string (a model id)")
+    if isinstance(model, str) and model and not model.strip():
+        # The resolver strips it to "unset", so the panel would show spaces
+        # while the check silently used the `ai:` model.
+        raise HTTPException(
+            status_code=422,
+            detail="artifacts.code_review.model is blank; send an empty value to use the model in the AI settings",
+        )
+
+
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse what ``support_config`` would ignore or refuse at read time.
 
@@ -1606,7 +1664,57 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # secrets are never written here: `_validate_support_section` refuses
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
+    # `artifacts` is editable for ONE leaf, `code_review.model` — see
+    # `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked switch
+    # stays locked.
+    "artifacts",
 )
+
+#: Sections that are editable here although their registry switch is locked
+#: (`Switch.editable=False` with a `lock_reason`). Allowed only when the
+#: locked switch cannot be written through the section: its key is NOT
+#: declared in `_KNOWN_FIELDS[section]` (so the section form never renders it
+#: — it stays in the feature-flags table with its lock) AND the section's
+#: validator refuses it on save. `tests/test_admin_configure_api.py` holds
+#: every entry to both conditions.
+_PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
+    "artifacts": (
+        "only artifacts.code_review.model (the security check's model); the artifacts switch "
+        "stays locked and _validate_artifacts_section refuses it"
+    ),
+}
+
+#: The leaves of each partially editable section that this editor shows and
+#: exports. Everything else in the section stays on disk (a save deep-merges)
+#: but is never sent to the form or into an export: the form posts back every
+#: key it renders, and an export must be valid `apply` input, so either would
+#: otherwise carry a key the section's validator refuses.
+_PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "artifacts": (("code_review", "model"),),
+}
+
+
+def _project_partial_section(section: str, value: Any) -> Any:
+    """``value`` reduced to the section's editable leaves when it is a
+    partially editable section; any other section passes through unchanged.
+    """
+    leaves = _PARTIAL_SECTION_LEAVES.get(section)
+    if leaves is None or not isinstance(value, dict):
+        return value
+    out: dict[str, Any] = {}
+    for path in leaves:
+        node: Any = value
+        for key in path:
+            node = node.get(key) if isinstance(node, dict) else None
+            if node is None:
+                break
+        if node is None:
+            continue
+        target = out
+        for key in path[:-1]:
+            target = target.setdefault(key, {})
+        target[path[-1]] = node
+    return out
 
 _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
     sorted(set(_STATIC_EDITABLE_SECTIONS) | {s.config_keys[0] for s in SWITCHES if s.editable and s.config_keys})
@@ -1740,10 +1848,11 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "features": "live",  # matches its switch
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
-    "facts": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
+    "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
+    "artifacts": "live",  # its one editable leaf, code_review.model, is read per review job (review_config() -> artifacts_config() -> get_value()); _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
@@ -1850,6 +1959,52 @@ def _flag_default_path(config_keys: tuple[str, ...], fallback: bool) -> bool:
         if s.config_keys == config_keys:
             return bool(s.default)
     return fallback
+
+
+def _renamed_knob_default(config_keys: tuple[str, ...], fallback: Any) -> Any:
+    """The value a RENAMED knob currently resolves to, for the editor's
+    "unset" display.
+
+    The panel renders the writable overlay where a value exists and this
+    declared default where it does not, and SAVING a section materializes
+    what it rendered. For a knob whose config key was renamed, those two
+    facts combine badly: an instance upgraded with `facts.enabled: true` in
+    `instance.yaml` and no `graph.enabled` runs with the graph ON (the
+    runtime falls back through `get_value_with_legacy`), while the editor
+    shows the registry default — off. Saving the section for any unrelated
+    reason then writes `graph.enabled: false` into the overlay, which now
+    OUTRANKS the legacy key, and the graph silently goes dark. The same
+    shape on `visibility_mode` would silently widen visibility from
+    `all_evidence` to `any_evidence`, which is worse: a vocabulary rename
+    must not be able to change who sees what.
+
+    So for these knobs the displayed default is the value the runtime would
+    resolve right now — env var and YAML, each under both the current and the
+    retired spelling — so saving re-materializes what was already in effect
+    instead of overwriting it. Falls back to the registry default when
+    nothing is set anywhere.
+
+    Retire this with `LEGACY_CONFIG_KEYS` itself.
+    """
+    from app.instance_config import LEGACY_CONFIG_KEYS
+    from app.switches import SWITCHES, switch_value
+
+    if tuple(config_keys) in LEGACY_CONFIG_KEYS:
+        # Resolve through `switch_value`, NOT `get_value_with_legacy`. The
+        # latter reads YAML only, while the runtime checks the env var first
+        # — under both spellings — so an instance enabled solely by
+        # `AGNES_FACTS_ENABLED=1` rendered "off" here and a routine section
+        # save wrote `graph.enabled: false` into the overlay. The env var
+        # masks that until someone removes it, at which point the graph goes
+        # dark with no operator having chosen to turn it off (review
+        # finding). `switch_value` is the one place the whole precedence
+        # lives — env (current, then retired), YAML (current, then retired),
+        # then the registry default — so deferring to it cannot drift from
+        # what the runtime does.
+        switch = next((sw for sw in SWITCHES if tuple(sw.config_keys) == tuple(config_keys)), None)
+        if switch is not None:
+            return switch_value(switch.name)
+    return _switch_default_path(config_keys, fallback)
 
 
 def _session_analysis_default(key: str) -> int:
@@ -2092,6 +2247,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    # Only `code_review.model`: `_validate_artifacts_section` refuses every
+    # other `artifacts` key on save, and `enabled` (a locked switch) is
+    # deliberately not declared, so the form never renders it.
+    "artifacts": {
+        "code_review": {
+            "kind": "object",
+            "hint": (
+                "The security check a version must pass before per-reader live data "
+                "(\"Each reader sees their own\") reaches its script."
+            ),
+            "fields": {
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Model id the security check uses, e.g. claude-opus-5-5. Empty = the "
+                        "model in the AI settings (`ai:`). Read on every check, so a save "
+                        "applies to the next check without a restart. Must be a model the "
+                        "configured AI provider serves."
+                    ),
+                },
+            },
+        },
+    },
     "session_analysis": {
         "enabled": {
             "kind": "bool",
@@ -2205,18 +2384,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
-    "facts": {
+    "graph": {
         "enabled": {
             "kind": "bool",
-            "default": _flag_default("facts", "enabled", False),
+            "default": bool(_renamed_knob_default(("graph", "enabled"), False)),
             "hint": (
-                "Fact graph over Collections — typed subjects (facts/edges) extracted "
+                "Node graph over Collections — typed subjects (facts/edges) extracted "
                 "from Collections documents, each claim carrying its evidencing "
-                "document, verbatim quote and date. Gates the whole /api/facts* router "
+                "document, verbatim quote and date. Gates the whole /api/graph* router "
                 "(404 when off). Postgres-only (A3 ratchet) — a DuckDB-backed instance "
                 "answers a typed 501 regardless of this flag. Covers both the read "
                 "surface (search/neighbors/claims — any authenticated caller, over "
-                "REST, `agnes facts` and the MCP foundation tools) and the write "
+                "REST, `agnes graph` and the MCP foundation tools) and the write "
                 "surface (ingest + corrections, scheduler-token-or-admin, REST only "
                 "by design). New feature — off by default."
             ),
@@ -2224,9 +2403,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "visibility_mode": {
             "kind": "select",
             "options": ["any_evidence", "all_evidence"],
-            "default": _switch_default_path(("facts", "visibility_mode"), "any_evidence"),
+            "default": _renamed_knob_default(("graph", "visibility_mode"), "any_evidence"),
             "hint": (
-                "Fact-graph subject existence rule. any_evidence (default): a subject "
+                "Node-graph subject existence rule. any_evidence (default): a subject "
                 "is visible if at least one of its claims is in a readable collection. "
                 "all_evidence: visible only if ALL of its claims are readable — hides "
                 "strictly more within one grant snapshot. Facts and edges use the same "
@@ -2415,7 +2594,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "that spends model tokens per document — a live 187-document pass "
                         "measured $0.0542/document on the default Haiku-class model, roughly "
                         "3x on Sonnet; re-measure rather than trust either figure blindly. Needs "
-                        "facts.enabled too: with the fact-graph surface off the pass is skipped "
+                        "graph.enabled too: with the fact-graph surface off the pass is skipped "
                         "rather than writing claims no endpoint would serve. Spreadsheets and "
                         "CSVs are never sent to the model, and a re-run re-extracts only "
                         "documents whose content, model, or effective prompt changed."
@@ -4467,6 +4646,20 @@ def _known_fields_resolved() -> dict:
     # chat-section save would silently lower the cap. Same failure mode as the
     # preset-coupled leaves above, so the same fix — render what is in force.
     fields["chat"]["concurrency_per_user"]["default"] = _chat_concurrency_in_force()
+    # The two knobs the 2026-09-22 vocabulary alignment renamed resolve
+    # LIVE through the legacy fallback (`graph.*`, then the retired
+    # `facts.*`), but `_KNOWN_FIELDS` is built once at import — so the
+    # registry froze whatever the legacy key held at boot. An operator who
+    # changed `facts.enabled` or `facts.visibility_mode` afterwards reached
+    # the runtime but not this panel, and `collectSection` posts every
+    # rendered leaf, so a routine graph-section save persisted the stale
+    # boot-time value under the preferred key and outranked the live one.
+    # Exactly the failure mode the preset-coupled leaves above describe, so
+    # the same fix: resolve at request time. Retire with LEGACY_CONFIG_KEYS.
+    fields["graph"]["enabled"]["default"] = bool(_renamed_knob_default(("graph", "enabled"), False))
+    fields["graph"]["visibility_mode"]["default"] = _renamed_knob_default(
+        ("graph", "visibility_mode"), "any_evidence"
+    )
     # Same rule for the navigation chrome, which now has a layer BELOW the
     # overlay: an operator brand's `shell`. Under a `topnav` brand and no
     # explicit choice the runtime serves topbar while the registry's static
@@ -4533,11 +4726,36 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
     """
     from app.instance_config import (
         FEATURE_FLAGS,
+        LEGACY_CONFIG_KEYS,
+        LEGACY_ENV_VARS,
         PRESET_COUPLED_FLAGS,
-        feature_enabled,
+        feature_enabled_with_legacy,
         get_value,
         preset_flag_default,
     )
+
+    def _flag_source(flag: Any) -> str:
+        """Where a flag's effective value actually came from.
+
+        Legacy-aware on BOTH halves, because the runtime is: a knob renamed by
+        the 2026-09-22 vocabulary alignment is still honoured under its retired
+        spelling for one release, and a probe that checks only the current one
+        reports "default" for an instance that has the flag explicitly set.
+        That makes this panel say the opposite of what the instance is doing —
+        the one thing an operator consults it to rule out. The retired spelling
+        is still `env`/`config`; it is the same operator decision, written
+        differently.
+        """
+        if os.environ.get(flag.env_var) is not None:
+            return "env"
+        if flag.env_var in LEGACY_ENV_VARS and os.environ.get(LEGACY_ENV_VARS[flag.env_var]) is not None:
+            return "env"
+        if get_value(*flag.config_keys, default=_UNSET) is not _UNSET:
+            return "config"
+        legacy_keys = LEGACY_CONFIG_KEYS.get(tuple(flag.config_keys))
+        if legacy_keys and get_value(*legacy_keys, default=_UNSET) is not _UNSET:
+            return "config"
+        return ""
 
     out: list[dict[str, Any]] = []
     for flag in FEATURE_FLAGS:
@@ -4564,11 +4782,7 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                 from app.switches import switch_value
 
                 value = str(switch_value(flag.name))
-                if os.environ.get(flag.env_var) is not None:
-                    source = "env"
-                else:
-                    probe = get_value(*flag.config_keys, default=_UNSET)
-                    source = "default" if probe is _UNSET else "config"
+                source = _flag_source(flag) or "default"
             out.append(
                 {
                     "name": flag.name,
@@ -4592,14 +4806,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
             # reports "off/default" while the running instance has the flag
             # on via ``experience: redesign``.
             default_val = preset_flag_default(flag.name) if flag.name in PRESET_COUPLED_FLAGS else flag.default
-            effective = feature_enabled(*flag.config_keys, env_var=flag.env_var, default=default_val)
-            if os.environ.get(flag.env_var) is not None:
-                source = "env"
-            else:
-                probe = get_value(*flag.config_keys, default=_UNSET)
-                if probe is not _UNSET:
-                    source = "config"
-                elif flag.name in PRESET_COUPLED_FLAGS and default_val != flag.default:
+            effective = feature_enabled_with_legacy(*flag.config_keys, env_var=flag.env_var, default=default_val)
+            source = _flag_source(flag)
+            if not source:
+                if flag.name in PRESET_COUPLED_FLAGS and default_val != flag.default:
                     source = "preset"
                 else:
                     source = "default"
@@ -4689,7 +4899,9 @@ async def get_server_config(
     # Surface every editable section so the UI renders them even when the
     # file omits them — operator can populate from scratch without manual
     # JSON edits.
-    sections = {section: redacted.get(section, {}) for section in _EDITABLE_SECTIONS}
+    sections = {
+        section: _project_partial_section(section, redacted.get(section, {})) for section in _EDITABLE_SECTIONS
+    }
     # Always surface the optional BQ knobs so the operator sees them in the
     # UI's JSON editor instead of having to know they exist (Phase J).
     _ensure_bq_optional_fields(sections)
@@ -4776,13 +4988,13 @@ async def get_server_config_overlay(
     omitted: list[str] = []
     sections = {
         section: _export_scrub(
-            raw[section],
+            _project_partial_section(section, raw[section]),
             free_form=section in _FREE_FORM_EXPORT_SECTIONS,
             path=section,
             omitted=omitted,
         )
         for section in _EDITABLE_SECTIONS
-        if isinstance(raw.get(section), dict)
+        if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
     }
     log_safe(
         user_id=user.get("id"),
@@ -4959,6 +5171,7 @@ async def update_server_config(
     # masked `support.push_secret` must not be refused for a sentinel it
     # never typed.
     _validate_support_section(scrubbed_sections)
+    _validate_artifacts_section(scrubbed_sections)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their

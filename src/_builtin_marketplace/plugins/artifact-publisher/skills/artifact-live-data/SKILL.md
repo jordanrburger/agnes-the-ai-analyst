@@ -117,11 +117,85 @@ mean "this version drops its predecessor's queries."
 The reader host injects `/_static/agnes-artifact.js` and a short-lived,
 artifact-bound data token into every document response — the artifact does
 not authenticate itself; the page already carries what it needs. One global,
-`Agnes`, is available to the document's own inline script:
+`Agnes`, is available to the document's own inline script.
+
+### `Agnes` does not exist yet while your script runs — wait for the page
+
+The helper is appended **after** the document's own bytes, so an inline
+script that touches `Agnes` at the top level runs before the helper is
+loaded and fails with `ReferenceError: Agnes is not defined` — the page
+stays on its loading state forever and nothing tells the reader why. Start
+every use of `Agnes` from `DOMContentLoaded` (by then the appended helper
+has run):
 
 ```js
-// One query's current result — resolves immediately from the stored
-// (or per-viewer cached) snapshot; never re-queries on its own.
+// One wiring helper for every live panel. `Agnes.onData` draws once the
+// first data has loaded and after every refresh. If that first load fails
+// (network, an expired token) the helper stays silent, so after a few
+// seconds draw anyway and let the panel say what went wrong. Draws never
+// overlap: a request that arrives mid-draw waits and runs once afterwards,
+// by when the first read has cached the reader's result. So a slow first
+// load cannot run the reader's queries twice, and newer data is not missed.
+function startLive(render) {
+  let fired = false;
+  let busy = false;
+  let again = false;
+  const draw = async () => {
+    if (busy) { again = true; return; }
+    busy = true;
+    try { await render(); } finally { busy = false; }
+    if (again) { again = false; draw(); }
+  };
+  Agnes.onData(() => { fired = true; draw(); });
+  setTimeout(() => { if (!fired) draw(); }, 4000);
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  if (!window.Agnes) {
+    // The helper is missing: a local preview, a public-link reader of an
+    // artifact that does not publish its stored snapshot (with that opt-in
+    // the helper IS present and serves the snapshot), or it failed to load. Replace only the "Loading…" placeholders — never a
+    // panel that holds a static snapshot published for anonymous readers.
+    document.querySelectorAll("[data-live-loading]").forEach((el) => {
+      el.textContent = "Live data is not available here.";
+    });
+    return;
+  }
+  startLive(render);
+});
+```
+
+Put `data-live-loading` on each "Loading…" placeholder (not on a panel
+that already holds a static, audience-safe snapshot) so that message
+reaches only what would otherwise never finish loading. `render` must cope with a failed read: wrap its `Agnes.data` call in
+`try/catch`, keep what the panel already shows, and show the error only if
+nothing was drawn yet.
+
+The same holds for `<script src>` files of your own and for `defer`/`type=
+"module"` scripts placed before the helper: never read `Agnes` before
+`DOMContentLoaded`.
+
+Two rules for wiring it up:
+
+- **Register through `startLive` (or `Agnes.onData`), and do not also call
+  the function yourself right away.** `onData` calls it as soon as the
+  first data has loaded (or at once, if it already has) and again after
+  every refresh. An extra immediate call reads the same query twice — and
+  on a reader's first visit in `viewer` mode both reads may run the
+  warehouse query. `startLive`'s delayed fallback runs only when `onData`
+  has not fired.
+- **Never add a `DOMContentLoaded` listener from inside another one** — a
+  listener added while that event is being handled never fires. Either put
+  all your `Agnes` wiring in one handler, or give each snippet its own
+  handler at the top level of the script, as the examples below do. The
+  one-line calls in the next block belong inside such a handler.
+
+```js
+// One query's current result — resolves from the stored (or per-viewer
+// cached) snapshot. In `viewer` mode a reader opening the page for the first
+// time has no result yet; `Agnes.data` then runs the queries for them once
+// (the server answers `409 refresh_required`, the helper refreshes and
+// re-reads), so the first load may take as long as the query does.
 const { columns, rows, refreshed_at, stale_seconds } = await Agnes.data("revenue_by_region");
 
 // Re-run every query for this artifact (respects the author's cadence —
@@ -154,8 +228,7 @@ Agnes.live(300); // check every 5 minutes
        : "No data yet";
      document.querySelector("#refresh-btn").disabled = !can_refresh;
    }
-   Agnes.onData(renderFreshness);
-   renderFreshness();
+   document.addEventListener("DOMContentLoaded", () => startLive(renderFreshness));
    ```
 
 2. **A Refresh control**, wired to `Agnes.refresh()`, disabled (or showing
@@ -172,10 +245,21 @@ that only reads data once on load will show a stale "Data as of" line next to
 numbers that quietly never update.
 
 ```js
-Agnes.onData(async () => {
-  const rev = await Agnes.data("revenue_by_region");
-  drawBarChart("#chart", rev.columns, rev.rows);
-});
+let chartDrawn = false;
+async function renderCharts() {
+  try {
+    const rev = await Agnes.data("revenue_by_region");
+    drawBarChart("#chart", rev.columns, rev.rows);
+    chartDrawn = true;
+  } catch (err) {
+    // Keep the last good chart on a transient failure; the reader chrome
+    // reports the error. Only an empty panel gets a message.
+    if (!chartDrawn) document.querySelector("#chart").textContent = "Live data could not be loaded.";
+  }
+}
+// startLive (defined above) draws on the first data and every refresh, with
+// a fallback if the first load fails — no separate first call.
+document.addEventListener("DOMContentLoaded", () => startLive(renderCharts));
 ```
 
 ### Errors and truncation
@@ -197,7 +281,13 @@ let `Agnes.onData` re-render when a real one arrives.
 3. Write `queries.json` with tight `max_rows` and only the columns the
    document renders.
 4. Author the document to call `Agnes.data`/`Agnes.freshness`/`Agnes.onData`
-   as shown above — never bake in the first result as if it were static.
+   as shown above — never bake in the first result as if it were static —
+   and start every one of those calls from `DOMContentLoaded`, never at the
+   top level of an inline script (the helper loads after your code). Render
+   through `startLive`/`Agnes.onData` (no extra immediate call, but a delayed
+   fallback for a failed first load), handle a failed `Agnes.data` read in
+   the panel, and never register a `DOMContentLoaded` listener inside
+   another one.
 5. Publish with `queries` set (`artifact_create`/`artifact_update`, or
    `--queries FILE.json`), then set the data settings
    (`artifact_data_settings` / `agnes artifact data-settings`) — mode,

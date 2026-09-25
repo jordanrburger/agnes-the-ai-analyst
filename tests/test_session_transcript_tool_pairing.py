@@ -235,7 +235,16 @@ class TestDetailPagePairsCallsWithResults:
 
     @staticmethod
     def _template() -> str:
-        return Path("app/web/templates/admin_session_detail.html").read_text(encoding="utf-8")
+        """The page is a shell plus two static scripts; read all three."""
+        root = Path("app/web")
+        return "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in (
+                root / "templates/admin_session_detail.html",
+                root / "static/js/session_transcript.js",
+                root / "static/js/session_transcript_model.js",
+            )
+        )
 
     def test_call_and_result_render_as_one_card(self):
         """Complaint 1: a call and its output rendered as two cards, often
@@ -282,28 +291,41 @@ class TestDetailPagePairsCallsWithResults:
             "event cards must stay deep-linkable (#ev-N) on load and on in-page clicks"
         )
 
-    def test_filter_has_three_states_and_lives_in_the_url(self):
-        """Complaint 2: no way to read the conversation without the tools."""
+    def test_hide_tool_calls_toggle_lives_in_the_url(self):
+        """The three-state filter became one toggle: reading the conversation
+        without the tools is the only view anyone asked for."""
         t = self._template()
-        for view in ("all", "conversation", "tools"):
-            assert f"'{view}'" in t or f'"{view}"' in t, f"the filter must offer the {view} view"
-        assert "fbar-seg" in t, "the filter must use the shared segmented control, not a bespoke one"
-        assert "filter_toolbar.css" in t, "the shared segmented control needs its stylesheet"
-        assert "view" in t and "replaceState" in t, (
-            "the active view must ride in the URL so a filtered link is shareable"
+        assert 'id="td-hide-tools"' in t, "the page must offer a single Hide tool calls toggle"
+        assert "'tools', 'hidden'" in t, "the toggle must persist as ?tools=hidden"
+        assert "replaceState" in t, "flipping the toggle must not stack history entries"
+        assert "fbar-seg__btn" not in t, "the All/Conversation/Tools segmented control is retired"
+
+    def test_legacy_view_links_still_resolve(self):
+        t = self._template()
+        assert "'conversation'" in t and "get('view')" in t, (
+            "old ?view=conversation links must map to hidden tool calls"
         )
 
-    def test_a_filtered_view_admits_what_it_hides(self):
-        """House rule: a filtered view that does not say it is filtered is a
-        defect. The segment counts alone are not enough — a reader who
-        lands on a deep link never looks at the control."""
+    def test_hidden_tool_calls_leave_a_pill_that_admits_failures(self):
+        """A hidden run of tool calls must say it is there, and must not hide
+        that one of them failed."""
         t = self._template()
-        assert "td-filter-note" in t, "an active filter must render a visible notice"
-        assert "hidden." in t, "the notice must say what is being hidden"
-        assert "whole session" in t, (
-            "the header's tool/error counts are session totals; under a filter the notice must say so "
-            "rather than let them read as a count of what is on screen"
-        )
+        assert "td-run-pill" in t, "hidden tool calls must collapse to a pill, not vanish"
+        assert "failed" in t, "the pill must say how many of the hidden calls failed"
+
+    def test_failed_calls_are_marked_everywhere(self):
+        t = self._template()
+        assert "td-out-error" in t, "a failed call's output block must be styled as an error"
+        assert ".td-wf-bar.is-error" in t, "the waterfall bar of a failed call must be red"
+        assert "td-turn-errors" in t, "a turn header must badge its failures"
+
+    def test_markdown_goes_through_the_node_building_renderer(self):
+        """Transcript text is untrusted: markdown renders through the
+        createElement-based issue renderer, never marked -> innerHTML."""
+        t = self._template()
+        assert "AgnesIssueMarkdown" in t and ".render(" in t
+        assert "issue_markdown.js" in t
+        assert "marked.parse" not in t, "transcript text must never go through marked -> innerHTML"
 
     def test_a_filter_never_strands_the_reader(self):
         """Two ways a hidden card could be navigated to: the Next error
@@ -324,3 +346,28 @@ class TestDetailPagePairsCallsWithResults:
         assert "/admin/activity?user_id=" in t, (
             "the header must link into the activity timeline for the session's user"
         )
+
+
+class TestRenderFailureIsVisible:
+    def test_a_render_exception_reaches_the_page(self):
+        """The loading node is detached before rendering; a throw during
+        rendering must append its message to the events root, not to it."""
+        js = Path("app/web/static/js/session_transcript.js").read_text(encoding="utf-8")
+        tail = js[js.index(".catch(function (e) {") :]
+        assert "eventsRoot.appendChild" in tail.split("});")[0]
+
+
+class TestDevinReviewFindings:
+    def test_markdown_container_keeps_soft_line_breaks(self):
+        """AgnesIssueMarkdown leaves soft breaks as newline characters and
+        relies on its container's pre-wrap, as the issue thread's does."""
+        t = Path("app/web/templates/admin_session_detail.html").read_text(encoding="utf-8")
+        rule = t[t.index(".td-md {") :].split("}")[0]
+        assert "white-space: pre-wrap" in rule
+
+    def test_turn_cost_lookup_is_not_a_plain_object(self):
+        """Turn keys are file-derived uuids; a uuid like `constructor` must not
+        resolve to an inherited property of a plain-object lookup."""
+        js = Path("app/web/static/js/session_transcript.js").read_text(encoding="utf-8")
+        assert "costByKey[" not in js
+        assert "new Map()" in js and "costByKey.get(" in js

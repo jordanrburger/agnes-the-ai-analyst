@@ -1102,11 +1102,43 @@ class TestDocumentedServerConfigKeysAreWritable:
 
     def test_no_locked_section_is_also_editable(self):
         """Shrinks-only, in its new form: a switch that became editable must
-        clear `lock_reason`, and its section must not appear in both sets."""
-        from app.api.admin import _EDITABLE_SECTIONS
+        clear `lock_reason`, and its section must not appear in both sets —
+        unless it is a declared partial exception, held to its own test below."""
+        from app.api.admin import _EDITABLE_SECTIONS, _PARTIALLY_EDITABLE_LOCKED_SECTIONS
 
-        stale = self._locked_sections() & set(_EDITABLE_SECTIONS)
+        stale = self._locked_sections() & set(_EDITABLE_SECTIONS) - set(_PARTIALLY_EDITABLE_LOCKED_SECTIONS)
         assert not stale, f"now editable — clear lock_reason on: {sorted(stale)}"
+
+    def test_a_partially_editable_locked_section_cannot_write_its_locked_switch(self):
+        """The one way a locked switch's section may also be editable: the
+        locked key is not declared for the section form (so it never renders
+        as an input) AND saving it through the section is refused. Otherwise
+        the panel would offer a toggle whose save fails — the trap the rule
+        above exists to prevent."""
+        from fastapi import HTTPException
+
+        from app.api import admin
+        from app.switches import SWITCHES
+
+        for section in admin._PARTIALLY_EDITABLE_LOCKED_SECTIONS:
+            assert section in admin._EDITABLE_SECTIONS, section
+            assert section in self._locked_sections(), f"{section} is no longer locked; drop the exception"
+            validator = getattr(admin, f"_validate_{section}_section")
+            declared = admin._KNOWN_FIELDS.get(section, {})
+            for switch in SWITCHES:
+                if not switch.config_keys or switch.config_keys[0] != section or switch.editable:
+                    continue
+                leaf = switch.config_keys[1]
+                assert leaf not in declared, f"{section}.{leaf} is locked but declared for the form"
+                patch = {leaf: switch.default}
+                for key in reversed(switch.config_keys[2:]):
+                    patch = {key: patch}
+                try:
+                    validator({section: patch})
+                except HTTPException as exc:
+                    assert exc.status_code == 422
+                else:
+                    raise AssertionError(f"saving locked {'.'.join(switch.config_keys)} was not refused")
 
     def test_editable_switch_section_derivation_is_pinned(self):
         """NOT a regression guard: `_EDITABLE_SECTIONS` is defined as

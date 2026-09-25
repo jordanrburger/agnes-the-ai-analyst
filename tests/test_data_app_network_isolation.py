@@ -266,7 +266,39 @@ class TestTheIsolationIsNotTakenOnTrust:
         assert spec["internal_network"] is True
 
 
+def _wait_for_free_probe_slots(timeout_s: float = 10.0) -> None:
+    """Block until every readiness-probe slot is back in the module semaphore.
+
+    A slot is returned when the probe WORK ends, not when the caller stops
+    waiting. The wedged-probe tests below `release.set()` in their `finally`,
+    but the worker threads still have to wake and run their own `finally`
+    before the slots come back — on a loaded CI runner the next test in the
+    same xdist worker started first and found the semaphore empty ("no
+    readiness probe slot free"). Waiting for the drain, rather than swapping
+    in a fresh semaphore, is deliberate: a late worker would release into the
+    replacement and leave it over-counted.
+    """
+    import time
+
+    import services.apps_runner.api as runner
+
+    deadline = time.monotonic() + timeout_s
+    while runner._probe_slots._value < runner._PROBE_POOL_WORKERS:
+        if time.monotonic() > deadline:
+            raise AssertionError(
+                f"readiness probe slots still held after {timeout_s}s "
+                f"({runner._probe_slots._value}/{runner._PROBE_POOL_WORKERS} free)"
+            )
+        time.sleep(0.01)
+
+
 class TestTheReadinessProbeIsBounded:
+    @pytest.fixture(autouse=True)
+    def _probe_slots_start_and_end_free(self):
+        _wait_for_free_probe_slots()
+        yield
+        _wait_for_free_probe_slots()
+
     def test_a_wedged_probe_releases_the_caller(self):
         """The deadline has to actually bound the WAIT, not just be declared.
 

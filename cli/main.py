@@ -30,6 +30,7 @@ from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
+from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
 from cli.commands.collections import collections_app
 from cli.commands.config import config_app
@@ -42,7 +43,7 @@ from cli.commands.disk_info import disk_info_app
 from cli.commands.docs import docs_app
 from cli.commands.doctor import doctor_app
 from cli.commands.explore import explore_app
-from cli.commands.facts import facts_app
+from cli.commands.graph import graph_app
 from cli.commands.global_scope import global_app
 from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
@@ -150,6 +151,22 @@ _MAINTENANCE_COMMANDS = frozenset(
 )
 
 
+# Commands that must not touch the network from the root callback. The
+# statusline runs on every status-bar refresh, and `agnes statusline
+# --session-start` is a SYNCHRONOUS SessionStart hook: the version probe's
+# 3 s timeout, paid whenever its 24 h cache lapses, would stall the bar or
+# the session start. The detached SessionStart `agnes update` already covers
+# version drift.
+_NO_PROBE_COMMANDS = frozenset({"statusline"})
+
+
+def _first_command() -> str | None:
+    for arg in sys.argv[1:]:
+        if not arg.startswith("-"):
+            return arg
+    return None
+
+
 def _is_maintenance_command() -> bool:
     """True if the current invocation IS an update-family command.
 
@@ -222,7 +239,11 @@ def _maybe_warn_outdated() -> None:
     try:
         import os
 
-        if not os.environ.get("AGNES_NO_UPDATE_CHECK") and not _is_maintenance_command():
+        if (
+            not os.environ.get("AGNES_NO_UPDATE_CHECK")
+            and not _is_maintenance_command()
+            and _first_command() not in _NO_PROBE_COMMANDS
+        ):
             from cli.config import get_server_url
             from cli.update_check import check
 
@@ -335,6 +356,7 @@ from cli.commands.auth import whoami as _whoami
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
 # Hidden verb alias: `agnes self-update` resolves to the SAME callback as
 # `agnes self-upgrade` (issue #617 asked for `self-update`; `self-upgrade`
@@ -367,7 +389,11 @@ app.add_typer(pull_app, name="pull", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(semantic_model_app, name="semantic-model", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(glossary_app, name="glossary", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(collections_app, name="collections", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
-app.add_typer(facts_app, name="facts", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(graph_app, name="graph", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+# Retired `agnes facts …` verb — one release of grace. `hidden=True` keeps it
+# out of `--help` so nothing teaches it, while muscle memory and any script
+# written against the old name keep working. Remove with the 0166 view drop.
+app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)

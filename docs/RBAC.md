@@ -84,7 +84,7 @@ table for the visibility half, and forks in two for the row half:
   table has a per-row owner column. A crawl run is keyed on a data-source
   connection (an admin-managed entity with no per-user access model of its
   own); a fact-ingest run is keyed on a set of collections it touched, and
-  the route that creates the row (`POST /api/facts/ingest`) is itself
+  the route that creates the row (`POST /api/graph/ingest`) is itself
   admin-only. Inventing a per-user filter here would claim a scoping
   guarantee the columns cannot back up, so instead every non-admin caller
   gets an unconditional zero-row result — the query still succeeds (the
@@ -629,7 +629,7 @@ stderr nudge on non-quiet commands once the token is within
 `AGNES_TOKEN_RENEW_DAYS` (default 7 days; `0` disables) of expiring, at
 most once per UTC day. `agnes auth whoami` shows the same expiry
 year-round; `agnes update`'s convergence report carries a `token` stage
-(status `ok` / `renew-soon` / `skipped`) for the same info without ever
+(status `ok` / `renew-soon` / `expired` / `skipped`) for the same info without ever
 prompting from the unattended SessionStart hook. Renewal is just
 `agnes auth login` again — it overwrites the stored token in place.
 

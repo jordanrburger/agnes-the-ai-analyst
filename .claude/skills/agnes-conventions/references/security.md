@@ -80,6 +80,27 @@ alternation branches **disjoint** (e.g. `[^'\\]` first, then `\\.`), bound the
 match length, or use a real tokenizer. Anything applying a regex to
 analyst-supplied SQL or free text is in scope.
 
+When the **pattern itself** is caller-supplied (a `pattern` in a `response_format` JSON
+Schema) you cannot make it disjoint, and a thread does not help: `re` holds the GIL for the
+whole match. Evaluate the untrusted schema in a killable child under a wall-clock bound and a
+memory cap (`app/chat/structured_output.py` -> `src/_schema_eval_worker.py`, through
+`src/_subprocess_runner.py`: `RLIMIT_AS` as headroom above the child's own address
+space, on a small pool of its own), and never let jsonschema fetch a `$ref` from a URL. Do not
+answer with a hand-rolled "safe regex" check: `^(a+)+$` and its relatives are not the only
+way a schema costs unbounded time (a `$ref` chain over `anyOf` needs no regex at all).
+Keep the two failure classes apart: what the child says about the input (it does not match,
+it ran too long, it ran out of memory) is a verdict on that input, but the child failing
+itself (it cannot start, it crashes) is a retryable service error, never a verdict. A
+verdict about input that was never checked is false, and replayed under an `Idempotency-Key`
+it is permanent (`EvaluatorUnavailable`, `503 evaluator_unavailable`).
+
+Text the model wrote is untrusted too, because whoever writes the prompt steers it: a
+`(.*?)` after an opening delimiter that may never close is quadratic. The answer's fence regex was
+(40,000 spaces after an unclosed fence: 3.6 s, in the API process); fences are read by a
+line-anchored scan with no lazy quantifier now (`app/chat/structured_output.py::_fence_blocks`;
+`app/chat/sources.py::_first_block_span` is the same idea: an anchored search for the opener and a
+`str.find` for the closer).
+
 ## 6. Filesystem paths from untrusted names — validate + contain (F6, F15)
 
 Two layers, always both:
