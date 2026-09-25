@@ -196,7 +196,7 @@ jobs:
           echo "versioned_tag=${TAG}" >> "$GITHUB_OUTPUT"
           # Build id for the CLI version stamp. Deliberately NOT the CalVer N
           # above: N restarts at 1 every month and lives in the hundreds, while
-          # the variant workflows (image-rich, keboola-deploy) have no claimed
+          # the variant workflow (image-rich) has no claimed
           # counter at all. Mixing magnitudes in a PEP 440 local segment breaks
           # ACROSS channels — a CLI installed from one would outrank every
           # later build of another and stop upgrading when its owner switched

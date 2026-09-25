@@ -7,3 +7,6 @@
   `pinned`. Dependabot now uses the `uv` ecosystem, so it updates `uv.lock`
   (the `pip` ecosystem never did), waits 7 days before proposing a freshly
   published version, and groups minor/patch bumps into one PR.
+- The tag-triggered `keboola-deploy.yml` image workflow is removed. It had not
+  run since May; deployments go through the release channels. Images it already
+  published stay in the registry.
