@@ -775,24 +775,46 @@ def _metrics_fail_to_execute(metrics: list[dict[str, Any]]) -> list[dict[str, An
     query --remote``). A metric with no ``sql``, no ``table_name``, or bound
     to an unregistered/remote table is skipped rather than reported — this
     check is for catching definition bugs, not for probing connectivity.
+
+    Every table the metric's own ``tables`` list names (a JOIN metric — see
+    ``try_join_composition``) is checked, not just ``table_name``: a metric
+    joining one local and one remote table is skipped entirely, same as one
+    bound to remote alone (Devin Review on this PR — the query_mode gate
+    used to run only against ``table_name``, so a mixed-mode join still
+    reached the analytics connection). That resolution happens BEFORE
+    ``get_analytics_db_readonly()`` is ever called, and the call is skipped
+    outright when nothing survives it: that function unconditionally
+    re-attaches every registered remote source's credentials
+    (``src/db.py``'s ``_reattach_remote_extensions``), so opening it at all
+    is exactly the uncontrolled remote touch this check exists to avoid —
+    it must never happen on account of a metric this check is about to skip
+    anyway.
     """
     import duckdb
 
     from src.db import get_analytics_db_readonly
     from src.repositories import table_registry_repo
 
-    checkable = [m for m in metrics if (m.get("sql") or "").strip() and m.get("table_name")]
+    registry = table_registry_repo()
+
+    def _all_tables_local_or_materialized(metric: dict[str, Any]) -> bool:
+        names = metric.get("tables") or ([metric["table_name"]] if metric.get("table_name") else [])
+        if not names:
+            return False
+        for name in names:
+            table = registry.get_by_name(name)
+            if table is None or table.get("query_mode") not in ("local", "materialized"):
+                return False
+        return True
+
+    checkable = [m for m in metrics if (m.get("sql") or "").strip() and _all_tables_local_or_materialized(m)]
     if not checkable:
         return []
 
-    registry = table_registry_repo()
     findings: list[dict[str, Any]] = []
     conn = get_analytics_db_readonly()
     try:
         for metric in checkable:
-            table = registry.get_by_name(metric["table_name"])
-            if table is None or table.get("query_mode") not in ("local", "materialized"):
-                continue
             try:
                 conn.execute(f"EXPLAIN {metric['sql']}")
             except duckdb.Error as exc:

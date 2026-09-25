@@ -629,6 +629,33 @@ class TestMetricsFailToExecute:
         health = compute_semantic_layer_health()
         assert health["metrics_fail_to_execute"] == []
 
+    def test_a_join_metric_with_one_remote_table_is_never_checked(self, pg_state):
+        """Devin Review on this PR: the query_mode gate used to run only
+        against `table_name`, so a JOIN metric's `tables` list (one local,
+        one remote) still reached `get_analytics_db_readonly()` — which
+        unconditionally re-attaches every registered remote source's
+        credentials, the exact uncontrolled remote touch this check exists
+        to avoid. Resolving every referenced table's query_mode BEFORE
+        opening that connection closes it."""
+        from src.repositories import table_registry_repo
+        from src.semantic.coverage import compute_semantic_layer_health
+
+        self._seed_local_table("shop_orders", "CREATE TABLE shop_orders (id INTEGER)")
+        table_registry_repo().register(
+            id="bq_payments", name="bq_payments", source_type="bigquery", query_mode="remote"
+        )
+        _metric(
+            "met1",
+            name="revenue",
+            sql='SELECT SUM(t."amount") FROM "shop_orders" AS t LEFT JOIN "bq_payments" AS j ON t."id" = j."id"',
+            description="d",
+            table_name="shop_orders",
+            tables=["shop_orders", "bq_payments"],
+        )
+
+        health = compute_semantic_layer_health()
+        assert health["metrics_fail_to_execute"] == []
+
 
 class TestCoverageSummary:
     def test_counts_missing_and_partial_cells_across_sources(self, pg_state):
