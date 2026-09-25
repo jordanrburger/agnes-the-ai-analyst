@@ -781,20 +781,22 @@ def _harvested_entries(chat_id: str) -> list[dict]:
     what lets the two lists merge on ``path`` without ever showing a file
     twice — and what makes a download of a listed path resolvable from either
     side.
+
+    A name saved more than once is listed once, as its newest copy — the one
+    ``_harvested_row_for_path`` serves for that path.
     """
-    entries: list[dict] = []
+    by_path: dict[str, dict] = {}
     for row in _harvested_rows(chat_id):
         name = sanitize_filename(str(row.get("filename") or ""))
         created = row.get("created_at")
-        entries.append(
-            {
-                "path": f"{_OUTPUTS_PREFIX}{name}",
-                "name": name,
-                "size_bytes": int(row.get("size_bytes") or 0),
-                "modified_at": created.isoformat() if hasattr(created, "isoformat") else created,
-            }
-        )
-    return entries
+        # Rows arrive oldest first, so a later row replaces an earlier one.
+        by_path[f"{_OUTPUTS_PREFIX}{name}"] = {
+            "path": f"{_OUTPUTS_PREFIX}{name}",
+            "name": name,
+            "size_bytes": int(row.get("size_bytes") or 0),
+            "modified_at": created.isoformat() if hasattr(created, "isoformat") else created,
+        }
+    return list(by_path.values())
 
 
 def _harvested_row_for_path(chat_id: str, rel: str) -> dict | None:

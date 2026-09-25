@@ -9048,9 +9048,10 @@ let previewSlug = null;
 /** Lazily build the split-pane DOM the first time a preview directive
  *  arrives. Idempotent — a second call just returns the existing pane. */
 function _ensurePreviewPane() {
-  if (previewPaneEl) return previewPaneEl;
-  // One right-hand pane at a time: the deck preview island yields to an app preview.
+  // One right-hand pane at a time: the deck preview island yields to an app
+  // preview, on every activation — a reused pane included.
   document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
+  if (previewPaneEl) return previewPaneEl;
   const shell = document.querySelector(".cloud-chat-shell");
   if (!shell) return null;
 
@@ -9098,6 +9099,11 @@ function _ensurePreviewPane() {
   return pane;
 }
 
+/** The deck preview island shares the app pane's grid track. */
+function _deckPaneOpen() {
+  return !!document.querySelector('[data-agnes-island="deck-preview"]:not([hidden])');
+}
+
 function _teardownPreviewPane({ keepGrid = false } = {}) {
   if (previewIframeEl) {
     // Drop the iframe's document so the app's JS stops running once the
@@ -9106,15 +9112,16 @@ function _teardownPreviewPane({ keepGrid = false } = {}) {
   }
   if (previewPaneEl) previewPaneEl.remove();
   const shell = document.querySelector(".cloud-chat-shell");
-  if (shell && !keepGrid) shell.classList.remove("has-preview-pane");
+  // Keep the track while the deck pane holds it, or it collapses under the deck.
+  if (shell && !keepGrid && !_deckPaneOpen()) shell.classList.remove("has-preview-pane");
   previewPaneEl = null;
   previewIframeEl = null;
   previewSlug = null;
 }
 
 document.addEventListener("chat:side-panel-open", (e) => {
-  // The deck pane takes the same grid track: keep it, or the track collapses
-  // for a frame until the island re-adds the class.
+  // The deck is taking the track but has not unhidden its mount yet: keep the
+  // class, or the track collapses for a frame until the island re-adds it.
   if (e.detail === "deck-preview" && previewPaneEl) _teardownPreviewPane({ keepGrid: true });
 });
 
@@ -9201,6 +9208,8 @@ async function renderDataAppPreview(directive) {
   // The cookie MUST land on the app origin before the iframe's first request,
   // so the proxy's preview-token branch authorizes it.
   await _installPreviewCookie(directive.slug);
+  // A deck (or a close directive) may have taken the slot while this waited.
+  if (previewPaneEl !== pane) return;
   if (placeholder) placeholder.hidden = true;
   if (iframe) {
     iframe.hidden = false;
@@ -9220,6 +9229,8 @@ function refreshDataAppPreview(directive) {
 }
 
 function closeDataAppPreview(directive) {
+  // Nothing to close: the pane is already gone (a deck may hold the slot now).
+  if (!previewPaneEl) return;
   if (previewSlug && directive.slug && previewSlug !== directive.slug) return;
   _teardownPreviewPane();
 }

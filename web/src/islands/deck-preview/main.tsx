@@ -21,6 +21,4 @@ if (mount) {
       </QueryClientProvider>
     </StrictMode>,
   )
-  // The host falls back to its text modal until it sees this (ADR-FE-7 rule 4).
-  mount.dataset.ready = '1'
 }

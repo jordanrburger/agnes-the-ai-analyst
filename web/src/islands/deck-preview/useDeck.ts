@@ -2,6 +2,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { fetchDeck, type DeckApi, type DeckPreview } from './api'
 import type { DeckTarget } from './events'
 
+/** A ready deck is re-fetched this often while its pane is open: the fetch
+ *  renews the server's 24-hour binding of the slide URLs to this deck, so a
+ *  pane left open overnight can still load a slide it has not shown yet. */
+export const READY_REFRESH_MS = 60 * 60 * 1000
+
 /** Fetch a deck, polling while the server renders it. A poll passes the key
  *  the previous answer carried, so the server skips re-reading the file.
  *  `revision` bumps on every open and every turn end: the file may have been
@@ -18,7 +23,12 @@ export function useDeck(api: DeckApi, target: DeckTarget | null, revision: numbe
       const known = queryClient.getQueryData<DeckPreview>(queryKey)?.key ?? undefined
       return fetchDeck(api, target.chatId, target.path, known)
     },
-    refetchInterval: (query) =>
-      query.state.data?.status === 'rendering' ? (query.state.data.retry_after_ms ?? 1500) : false,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      if (data?.status === 'rendering') return data.retry_after_ms ?? 1500
+      return data?.status === 'ready' ? READY_REFRESH_MS : false
+    },
+    // A hidden tab is exactly the pane left open overnight.
+    refetchIntervalInBackground: true,
   })
 }

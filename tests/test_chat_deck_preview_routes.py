@@ -133,3 +133,20 @@ def test_an_unpublished_failure_expires(client: TestClient, session_dir: Path, m
     monkeypatch.setattr(m, "_DECK_RECENT_TTL_S", -1.0)
     assert m._recent_deck_result(key) is None
     assert key not in m._DECK_RECENT
+
+
+def test_a_resaved_harvested_file_is_listed_once_as_its_newest_copy(monkeypatch) -> None:
+    """The listing and the saved-copy lookup must name the same row: the lookup
+    serves the newest copy, so the listing shows only that one."""
+    from app.api import chat_session_files as mod
+
+    rows = [
+        {"filename": "deck.pptx", "size_bytes": 10, "created_at": "2026-09-01T00:00:00", "id": 1},
+        {"filename": "notes.md", "size_bytes": 3, "created_at": "2026-09-01T00:00:01", "id": 2},
+        {"filename": "deck.pptx", "size_bytes": 20, "created_at": "2026-09-02T00:00:00", "id": 3},
+    ]
+    monkeypatch.setattr(mod, "_harvested_rows", lambda _chat_id: rows)
+    entries = mod._harvested_entries("c1")
+    assert [e["path"] for e in entries] == ["outputs/deck.pptx", "outputs/notes.md"]
+    assert entries[0]["size_bytes"] == 20
+    assert mod._harvested_row_for_path("c1", "outputs/deck.pptx")["id"] == 3

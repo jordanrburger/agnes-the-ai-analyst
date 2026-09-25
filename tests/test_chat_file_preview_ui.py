@@ -417,3 +417,26 @@ def test_deleting_the_open_chat_closes_the_deck_pane() -> None:
 def test_opening_a_deck_keeps_the_shared_grid_track() -> None:
     js = CHAT_JS.read_text(encoding="utf-8")
     assert "_teardownPreviewPane({ keepGrid: true })" in js
+
+
+def test_every_app_preview_activation_closes_the_deck_pane() -> None:
+    """A reused app pane must still close the deck, so the latest directive wins
+    the slot — the close is dispatched before the existing-pane return."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    body = js[js.index("function _ensurePreviewPane(") : js.index("function _teardownPreviewPane(")]
+    assert body.index('"agnes:deck-preview-close"') < body.index("if (previewPaneEl) return previewPaneEl;")
+
+
+def test_app_preview_teardown_keeps_the_track_while_the_deck_holds_it() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    teardown = js[js.index("function _teardownPreviewPane(") :]
+    teardown = teardown[: teardown.index("\n}\n")]
+    assert "_deckPaneOpen()" in teardown
+    close = js[js.index("function closeDataAppPreview(") :]
+    close = close[: close.index("\n}\n")]
+    # A late close directive after a deck took the slot is a no-op.
+    assert "if (!previewPaneEl) return;" in close
+    render = js[js.index("async function renderDataAppPreview(") :]
+    render = render[: render.index("\n}\n")]
+    # A render that awaited the cookie gives up if the pane was replaced meanwhile.
+    assert "if (previewPaneEl !== pane) return;" in render

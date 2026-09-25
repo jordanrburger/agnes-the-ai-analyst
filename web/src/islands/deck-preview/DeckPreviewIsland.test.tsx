@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { DeckPreviewIsland } from './DeckPreviewIsland'
 import { OPEN } from './events'
+import { READY_REFRESH_MS } from './useDeck'
 
 const KEY = 'a'.repeat(64)
 const slide = (n: number) => ({ index: n, width: 1600, height: 900, image_url: `/img/${n}` })
@@ -177,5 +178,26 @@ describe('DeckPreviewIsland', () => {
     open()
     await waitFor(() => expect(calls).toHaveLength(2))
     expect(calls[1]).toBe('/api/chat/sessions/c1/files/deck?path=outputs%2Fq3.pptx')
+  })
+
+  it('marks itself ready only while its listeners are installed', () => {
+    const view = renderIsland()
+    expect(mount.dataset.ready).toBe('1')
+    view.unmount()
+    expect(mount.dataset.ready).toBeUndefined()
+  })
+
+  it('re-fetches a ready deck while open, renewing its slide URLs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      renderIsland()
+      open()
+      await screen.findByRole('img', { name: 'Slide 1 of 3' })
+      expect(calls).toHaveLength(1)
+      await act(() => vi.advanceTimersByTimeAsync(READY_REFRESH_MS))
+      await waitFor(() => expect(calls).toHaveLength(2))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -48,14 +48,18 @@ export function DeckPreviewIsland({ mount, api }: { mount: HTMLElement; api: Dec
     document.addEventListener(SIDE_PANEL_OPEN, onTenant)
     document.addEventListener(SESSION_OPEN, onSession)
     document.addEventListener(TURN_END, onTurnEnd)
+    // The host falls back to its text modal until it sees this (ADR-FE-7
+    // rule 4), so it goes up only once the listeners above can hear it.
+    mount.dataset.ready = '1'
     return () => {
+      delete mount.dataset.ready
       document.removeEventListener(OPEN, onOpen)
       document.removeEventListener(CLOSE, onClose)
       document.removeEventListener(SIDE_PANEL_OPEN, onTenant)
       document.removeEventListener(SESSION_OPEN, onSession)
       document.removeEventListener(TURN_END, onTurnEnd)
     }
-  }, [])
+  }, [mount])
 
   useEffect(() => {
     const shell = mount.closest('.cloud-chat-shell')
