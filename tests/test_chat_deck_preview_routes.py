@@ -126,6 +126,15 @@ def test_a_deleted_deck_stops_serving_its_slides(client: TestClient, session_dir
     assert client.get(url).status_code == 404
 
 
+def test_a_slide_pruned_before_the_read_is_404(client: TestClient, session_dir: Path, monkeypatch) -> None:
+    (session_dir / "outputs").mkdir()
+    (session_dir / "outputs" / "q3.pptx").write_bytes(_pptx_bytes(("Q3", [])))
+    first = _deck(client, "outputs/q3.pptx").json()
+    url = _deck(client, "outputs/q3.pptx", key=first["key"]).json()["slides"][0]["image_url"]
+    monkeypatch.setattr(deck_preview, "slide_path", lambda key, n: session_dir / "pruned.png")
+    assert client.get(url).status_code == 404
+
+
 def test_an_unpublished_failure_expires(client: TestClient, session_dir: Path, monkeypatch) -> None:
     key = "c" * 64
     m._remember_deck_result(key, deck_preview.DeckRender(key=key, status="failed", error_class="missing_dependency"))

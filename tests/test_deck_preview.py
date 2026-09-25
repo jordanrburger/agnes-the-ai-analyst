@@ -78,6 +78,23 @@ def test_missing_libreoffice_is_not_cached() -> None:
     assert deck_preview.load_render(result.key) is None
 
 
+def test_a_missing_rasteriser_is_not_cached(monkeypatch) -> None:
+    def no_pdfium(pdf_path: Path, out_dir: Path):
+        raise ImportError("No module named 'pypdfium2'")
+
+    monkeypatch.setattr(deck_preview, "_pdf_to_pngs", no_pdfium)
+    result = deck_preview.render_deck(b"y", "y.pptx", to_pdf=_fake_to_pdf(1))
+    assert result.status == "failed" and result.error_class == "missing_dependency"
+    assert deck_preview.load_render(result.key) is None
+
+
+def test_a_deck_with_no_pages_is_failed_not_ready(monkeypatch) -> None:
+    monkeypatch.setattr(deck_preview, "_rasterise", lambda pdfium, pdf_path, out_dir: ([], 0))
+    result = deck_preview.render_deck(b"empty", "empty.pptx", to_pdf=_fake_to_pdf(1))
+    assert result.status == "failed" and result.error_class == "empty_deck"
+    assert deck_preview.load_render(result.key) == result
+
+
 @pytest.mark.parametrize("error_class", ["timeout", "memory_kill", "worker_crash"])
 def test_a_host_failure_is_not_cached(error_class: str) -> None:
     def overloaded(src: Path, filename: str) -> Path:

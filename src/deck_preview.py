@@ -184,15 +184,20 @@ def render_deck(data: bytes, filename: str, *, to_pdf: Callable[[Path, str], Pat
         try:
             pdf_path = convert(src, filename)
             slides, total = _pdf_to_pngs(pdf_path, staging)
-            result = DeckRender(
-                key=key,
-                status="ready",
-                slides=tuple(slides),
-                slide_total=total,
-                truncated=total > len(slides),
-            )
-        except MissingConversionDependency:
-            # An environment problem, not a property of the deck: never cache it.
+            if slides:
+                result = DeckRender(
+                    key=key,
+                    status="ready",
+                    slides=tuple(slides),
+                    slide_total=total,
+                    truncated=total > len(slides),
+                )
+            else:
+                # A zero-page PDF: say so, so the pane can offer the text preview.
+                result = DeckRender(key=key, status="failed", error_class="empty_deck")
+        except (MissingConversionDependency, ImportError):
+            # An environment problem (no LibreOffice, or no pypdfium2 from the
+            # `extraction` extra), not a property of the deck: never cache it.
             return DeckRender(key=key, status="failed", error_class="missing_dependency")
         except ConversionError as exc:
             result = DeckRender(key=key, status="failed", error_class=exc.error_class or "conversion_failed")

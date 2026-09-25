@@ -308,6 +308,7 @@ _DECK_REASONS = {
     "timeout": "The deck took too long to render.",
     "missing_dependency": "Slide rendering is not available on this server.",
     "memory_kill": "The deck is too large to render.",
+    "empty_deck": "The deck has no slides.",
 }
 
 
@@ -1489,7 +1490,11 @@ async def deck_preview_slide(
     png = deck_preview.slide_path(key, n)
     if png is None:
         raise HTTPException(status_code=404, detail="slide not found")
-    data = await asyncio.to_thread(png.read_bytes)
+    try:
+        data = await asyncio.to_thread(png.read_bytes)
+    except OSError:
+        # The cache pruned this deck between the lookup and the read.
+        raise HTTPException(status_code=404, detail="slide not found") from None
     headers = _inline_headers(f"slide-{n}.png")
     # Content-addressed: this URL can only ever mean these bytes.
     headers["Cache-Control"] = "private, max-age=86400, immutable"
