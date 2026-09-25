@@ -586,6 +586,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func pinConversation(executable: URL, conversationID: String, pinned: Bool) async throws
     -> ConversationRow
   {
+    await gate("pinConversation")
     let result = lock.withLock { () -> Result<ConversationRow, Error>? in
       _pinCalls.append((id: conversationID, pinned: pinned))
       if !_conversationRowResultsQueue.isEmpty { return _conversationRowResultsQueue.removeFirst() }
@@ -598,6 +599,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func renameConversation(executable: URL, conversationID: String, title: String) async throws
     -> ConversationRow
   {
+    await gate("renameConversation")
     let result = lock.withLock { () -> Result<ConversationRow, Error>? in
       _renameCalls.append((id: conversationID, title: title))
       if !_conversationRowResultsQueue.isEmpty { return _conversationRowResultsQueue.removeFirst() }
@@ -610,6 +612,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func setConversationArchived(executable: URL, conversationID: String, archived: Bool) async throws
     -> ConversationRow
   {
+    await gate("setConversationArchived")
     let result = lock.withLock { () -> Result<ConversationRow, Error>? in
       _archiveCalls.append((id: conversationID, archived: archived))
       if !_conversationRowResultsQueue.isEmpty { return _conversationRowResultsQueue.removeFirst() }
@@ -620,6 +623,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
 
   func deleteConversation(executable: URL, conversationID: String, permanent: Bool) async throws {
+    await gate("deleteConversation")
     let error = lock.withLock { () -> Error? in
       _deleteCalls.append((id: conversationID, permanent: permanent))
       return _deleteConversationError

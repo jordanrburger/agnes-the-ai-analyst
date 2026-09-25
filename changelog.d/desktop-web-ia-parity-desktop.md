@@ -57,10 +57,11 @@
   one.** Output the old chat process had already written — its session, a
   late answer, its exit — is discarded instead of reappearing in the rail,
   and a conversation switch still in progress at the switch is cancelled.
-- **Library actions finish in the workspace that started them.** An add,
-  remove or upload still running when the workspace changes no longer edits
-  or reports errors into the next workspace's Library, and clicking two
-  Library items quickly always shows the one clicked last.
+- **Library and Chats actions finish in the workspace that started them.**
+  An add, remove or upload in Library, or a pin, rename, archive or delete
+  on the Chats page, still running when the workspace changes no longer
+  edits, reports errors into, or updates the rail of the next workspace; and
+  clicking two Library items quickly always shows the one clicked last.
 - **Typing a first message after "New chat" works.** Send was disabled on
   the new-chat screen because no conversation was open yet; it now opens
   your default agent and sends the message, as a suggestion does.

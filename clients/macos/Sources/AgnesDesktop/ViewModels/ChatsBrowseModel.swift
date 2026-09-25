@@ -56,6 +56,11 @@ public final class ChatsBrowseModel: ObservableObject {
   /// leaves it alone — before, it never cleared the flag at all, and Load
   /// more stayed disabled until the app restarted.
   private var loadMoreOwner = 0
+  /// The Library S3 fix, applied to Chats: bumped by `invalidate()`. A pin,
+  /// rename, archive or delete stamps it before its CLI call and, once it
+  /// moved, applies nothing — no row splice, no rail callback, no follow-up
+  /// call, no error — and no longer holds `isMutating`.
+  private var workspaceEpoch = 0
 
   public init(cli: any AgnesCLIProviding = AgnesCLIClient()) {
     self.cli = cli
@@ -156,12 +161,15 @@ public final class ChatsBrowseModel: ObservableObject {
   /// at all means the two have disagreed.
   public func setPinned(_ row: ConversationRow, on pinned: Bool, executable: URL) async {
     guard Self.canPin(row) else { return }
-    await mutate {
-      let updated = try await self.cli.pinConversation(
-        executable: executable, conversationID: row.id, pinned: pinned)
-      self.onConversationPinnedOrArchived?(updated)
-      return updated
-    }
+    // Callbacks fire only after `mutate` confirmed the answer still belongs
+    // to this workspace (it returns `nil` otherwise).
+    guard
+      let updated = await mutate({
+        try await self.cli.pinConversation(
+          executable: executable, conversationID: row.id, pinned: pinned)
+      })
+    else { return }
+    onConversationPinnedOrArchived?(updated)
   }
 
   public func rename(_ row: ConversationRow, to title: String, executable: URL) async {
@@ -170,12 +178,13 @@ public final class ChatsBrowseModel: ObservableObject {
     // current` short-circuit — an unchanged title is a no-op, not a CLI
     // round-trip and an `onConversationRenamed` fire for nothing.
     guard !trimmed.isEmpty, trimmed != (row.title ?? "") else { return }
-    await mutate {
-      let updated = try await self.cli.renameConversation(
-        executable: executable, conversationID: row.id, title: trimmed)
-      self.onConversationRenamed?(updated)
-      return updated
-    }
+    guard
+      let updated = await mutate({
+        try await self.cli.renameConversation(
+          executable: executable, conversationID: row.id, title: trimmed)
+      })
+    else { return }
+    onConversationRenamed?(updated)
   }
 
   public func setArchived(_ row: ConversationRow, on archived: Bool, executable: URL) async {
@@ -198,14 +207,16 @@ public final class ChatsBrowseModel: ObservableObject {
     // needs no follow-up); only a still-`pinned` row after an `archived:
     // true` mutation gets an explicit unpin call, so a server that behaves
     // correctly costs nothing extra.
-    if archived, updated.pinned == true {
-      await mutate {
-        let unpinned = try await self.cli.pinConversation(
+    let epoch = workspaceEpoch
+    if archived, updated.pinned == true,
+      let unpinned = await mutate({
+        try await self.cli.pinConversation(
           executable: executable, conversationID: row.id, pinned: false)
-        self.onConversationPinnedOrArchived?(unpinned)
-        return unpinned
-      }
+      })
+    {
+      onConversationPinnedOrArchived?(unpinned)
     }
+    guard epoch == workspaceEpoch else { return }
     // A row that just left this view's filter (unarchiving while viewing
     // Archived, or archiving while viewing the active list) leaves the list
     // too, without waiting for a full re-fetch.
@@ -220,16 +231,19 @@ public final class ChatsBrowseModel: ObservableObject {
   public func delete(_ row: ConversationRow, permanent: Bool, executable: URL) async {
     guard !permanent || Self.canDeletePermanently(row) else { return }
     guard !isMutating else { return }
+    let epoch = workspaceEpoch
     isMutating = true
-    defer { isMutating = false }
+    defer { if epoch == workspaceEpoch { isMutating = false } }
     do {
       try await cli.deleteConversation(
         executable: executable, conversationID: row.id, permanent: permanent)
+      guard epoch == workspaceEpoch else { return }
       rows.removeAll { $0.id == row.id }
       onConversationDeleted?(row.id)
       errorMessage = nil
       needsCLIUpdate = false
     } catch {
+      guard epoch == workspaceEpoch else { return }
       apply(error)
     }
   }
@@ -241,6 +255,9 @@ public final class ChatsBrowseModel: ObservableObject {
 
   public func invalidate() {
     latestRefreshSequence += 1
+    workspaceEpoch += 1
+    // The previous workspace's in-flight mutation no longer owns the lock.
+    isMutating = false
     releaseLoadMore()
     rows = []
     nextCursor = nil
@@ -256,10 +273,14 @@ public final class ChatsBrowseModel: ObservableObject {
   @discardableResult
   private func mutate(_ body: @escaping () async throws -> ConversationRow) async -> ConversationRow? {
     guard !isMutating else { return nil }
+    let epoch = workspaceEpoch
     isMutating = true
-    defer { isMutating = false }
+    defer { if epoch == workspaceEpoch { isMutating = false } }
     do {
       let updated = try await body()
+      // A previous workspace's answer: dropped, and `nil` tells the caller
+      // to skip its callbacks and follow-ups too.
+      guard epoch == workspaceEpoch else { return nil }
       // Residual round, N4: the real mutation routes return only the
       // fields they changed (`{"id","pinned"}` / `{"id","archived"}` /
       // `{"id","title"}` — `app/api/chat.py:415/473/654`, verified
@@ -275,6 +296,7 @@ public final class ChatsBrowseModel: ObservableObject {
       needsCLIUpdate = false
       return updated
     } catch {
+      guard epoch == workspaceEpoch else { return nil }
       apply(error)
       return nil
     }
