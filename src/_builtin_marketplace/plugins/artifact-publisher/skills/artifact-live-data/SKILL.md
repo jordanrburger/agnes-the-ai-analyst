@@ -152,8 +152,9 @@ function startLive(render) {
 
 document.addEventListener("DOMContentLoaded", () => {
   if (!window.Agnes) {
-    // The helper is missing: a local preview, a public-link reader, or it
-    // failed to load. Replace only the "Loading…" placeholders — never a
+    // The helper is missing: a local preview, a public-link reader of an
+    // artifact that does not publish its stored snapshot (with that opt-in
+    // the helper IS present and serves the snapshot), or it failed to load. Replace only the "Loading…" placeholders — never a
     // panel that holds a static snapshot published for anonymous readers.
     document.querySelectorAll("[data-live-loading]").forEach((el) => {
       el.textContent = "Live data is not available here.";
