@@ -475,8 +475,14 @@ public final class ChatModel: ObservableObject {
     if let index = conversations.firstIndex(where: { $0.id == id }) {
       conversations[index] = fresh
     }
+    // Read-only follows the listing both ways: archived elsewhere locks the
+    // composer, unarchived elsewhere unlocks it again. Unlocking is only
+    // done for the live session — a conversation shown without a connection
+    // may be read-only for another reason (no agent to resume it with).
     if fresh.archived == true {
       mutate(id) { $0.isReadOnly = true }
+    } else if fresh.archived == false, controller != nil, sessionInfo?.sessionID == id {
+      mutate(id) { $0.isReadOnly = false }
     }
   }
 

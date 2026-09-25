@@ -295,4 +295,24 @@ final class WorkspaceIsolationTests: XCTestCase {
       file: fileOfA, to: URL(fileURLWithPath: "/tmp/a.csv"), executable: executable)
     XCTAssertTrue(cli.downloadCalls.isEmpty, "\(cli.downloadCalls.map(\.conversationID))")
   }
+
+  // MARK: - Archive state of the open conversation
+
+  /// Archiving the open conversation elsewhere makes it read-only;
+  /// unarchiving it again must make it sendable again, without reconnecting.
+  func testUnarchivingTheOpenConversationLiftsReadOnly() async {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    await connect(chat, runner: runner, sessionID: "s1")
+
+    chat.reconcileSelectedConversation(with: [ConversationRow(id: "s1", agentID: "a1", archived: true)])
+    XCTAssertTrue(chat.currentState.isReadOnly)
+
+    chat.reconcileSelectedConversation(with: [ConversationRow(id: "s1", agentID: "a1", archived: false)])
+    XCTAssertFalse(chat.currentState.isReadOnly, "an unarchived conversation must be sendable again")
+    chat.setDraft("hello")
+    XCTAssertTrue(chat.canSend, chat.sendBlockedReason ?? "")
+  }
 }
