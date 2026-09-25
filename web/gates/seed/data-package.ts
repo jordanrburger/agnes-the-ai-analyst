@@ -5,13 +5,14 @@ const SLUG = 'gates-detail-package'
 /** One package, shared with Everyone, so the detail page renders its sharing and delivery panels
  *  rather than only the two warning strips. Idempotent: serve.sh keeps DATA_DIR across runs.
  *
- *  Looked up by `slug` over the unfiltered list (bounded by the endpoint's own default
- *  `limit=200`), never by `?search=`: `DataPackagesRepository.list` matches `search` against
+ *  Looked up by `slug` over the unfiltered list at the endpoint's maximum page (`limit=5000`: at
+ *  the default 200 a long-lived instance could sort the row off the page and every re-run would
+ *  then hit `409 slug_exists`), never by `?search=`: `DataPackagesRepository.list` matches `search` against
  *  `name ILIKE %...%` only, and this seed's slug (hyphenated) is not a substring of its
  *  human-readable name — searching by slug would never find the row this seed itself created,
  *  and every re-run would hit `409 slug_exists` trying to create it again. */
 export async function seed(page: Page): Promise<{ path: string }> {
-  const list = await page.request.get('/api/admin/data-packages')
+  const list = await page.request.get('/api/admin/data-packages?limit=5000')
   if (!list.ok()) throw new Error(`list packages: ${list.status()}`)
   let id = ((await list.json()) as { id: string; slug: string }[]).find((p) => p.slug === SLUG)?.id
   if (!id) {

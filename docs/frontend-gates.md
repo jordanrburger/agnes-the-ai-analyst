@@ -294,7 +294,9 @@ progress, say — no mask can stabilise it, and the honest answer is `skip`
 with the reason written out.
 
 67 of the 98 manifest entries carry the full gate today (one of them
-templated: `/admin/data-packages/{package_id}`); `/documentation/api`
+templated: `/admin/data-packages/{package_id}`, which, like every page not
+yet flipped, runs the pixel selftest and the axe audit; the structure gate and
+the `/_legacy` comparison start when its `spa-routes.json` entry flips); `/documentation/api`
 carries the axe audit alone (`skipParity`), and the remaining 30 render
 nothing to compare. Those 31 fall into seven kinds, and each entry says which
 it is. The counts drift as pages are added and skips are repaired, so recount
@@ -444,10 +446,11 @@ forced-`spa:true` route and its Jinja twin.
 The **pixel diff** (`gates:parity`'s "legacy" mode against `/_legacy<path>`)
 is a review aid attached to the PR, not a gate: it still renders both sides,
 saves the diff triplet, and annotates the test plus a line in
-`output/gates/pixel-report.md` when the ratio exceeds `maxDiffRatio` (the
+`web/gates/output/pixel-report.md` when the ratio exceeds `maxDiffRatio` (the
 per-page value measured on the first run and committed with a `reason`
 naming what differs — sub-pixel table rounding, say), but never fails the
-build. A deliberate visual rewrite is *expected* to diff in pixels; it was
+build. CI uploads the report and the diff images as the
+`frontend-gates-pixel-report` artifact on every run, green ones included. A deliberate visual rewrite is *expected* to diff in pixels; it was
 never the right signal to block a flip on, only something worth a reviewer's
 look before it ships. The same page's **selftest** (two renders of the same
 page, compared exact) stays blocking — that catches nondeterminism, not a

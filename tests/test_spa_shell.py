@@ -322,10 +322,46 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
             {"path": "/admin/gated", "spa": True},
             {"path": "/me", "spa": True},
             {"path": "/admin/still-jinja", "spa": False},
-            {"path": "/admin/things/{thing_id}", "spa": True},
-            {"path": "/admin/other-things/{thing_id}", "spa": True},
+            {"path": "/admin/things/{thing_id}", "spa": True, "literal_siblings": []},
+            {"path": "/admin/other-things/{thing_id}", "spa": True, "literal_siblings": []},
         ],
     }
+
+
+def test_literal_siblings_lists_only_literal_get_paths_the_template_matches() -> None:
+    from fastapi.responses import PlainTextResponse
+
+    web = APIRouter()
+
+    @web.get("/admin/things/new", response_class=PlainTextResponse)
+    def new():
+        return "builder"
+
+    @web.post("/admin/things/bulk", response_class=PlainTextResponse)
+    def bulk():
+        return "post only"
+
+    @web.get("/admin/things/{thing_id}/edit", response_class=PlainTextResponse)
+    def edit(thing_id: str):
+        return "two segments"
+
+    @web.get("/admin/things/{thing_id}", response_class=PlainTextResponse)
+    def detail(thing_id: str):
+        return "jinja twin"
+
+    app = FastAPI()
+    app.include_router(web)
+    assert spa.literal_siblings(app.router.routes, "/admin/things/{thing_id}") == ["/admin/things/new"]
+
+
+def test_build_bootstrap_carries_literal_siblings_for_a_param_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
+    data = spa.build_bootstrap(
+        PLAIN_USER, "tok", ROUTES[2], list(ROUTES), {"/admin/things/{thing_id}": ["/admin/things/new"]}
+    )
+    by_path = {r["path"]: r for r in data["routes"]}
+    assert by_path["/admin/things/{thing_id}"]["literal_siblings"] == ["/admin/things/new"]
+    assert "literal_siblings" not in by_path["/me"]
 
 
 # ---------------------------------------------------------------- shell rendering

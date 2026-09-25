@@ -110,6 +110,19 @@ jobs:
         if: always()
         run: web/gates/serve.sh stop
 
+      # Advisory, so a GREEN run is exactly when a reviewer needs it: an over-budget pixel diff no
+      # longer fails the job, and a failure-only upload would drop the report with it.
+      - name: Upload pixel report (advisory)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: frontend-gates-pixel-report
+          path: |
+            web/gates/output/pixel-report.md
+            web/gates/output/diffs
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload diffs and logs
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

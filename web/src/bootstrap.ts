@@ -10,7 +10,14 @@ export const BootstrapSchema = z.object({
   csrf_token: z.string(),
   instance: z.object({ name: z.string() }),
   route: z.string(),
-  routes: z.array(z.object({ path: z.string(), spa: z.boolean() })),
+  routes: z.array(
+    z.object({
+      path: z.string(),
+      spa: z.boolean(),
+      // On a parameterized entry only: the literal paths the server answers ahead of it.
+      literal_siblings: z.array(z.string()).optional(),
+    }),
+  ),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>
