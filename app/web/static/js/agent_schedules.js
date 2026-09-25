@@ -223,7 +223,7 @@
     return head;
   }
 
-  function render(body, runs, hadRun, older) {
+  function render(body, runs, hadRun, older, page) {
     body.textContent = "";
     if (!runs.length && !(older && older.length)) {
       body.appendChild(cell(null, hadRun
@@ -231,12 +231,14 @@
         : "This schedule hasn’t run yet. Its first run is the next cadence tick."));
       return;
     }
-    var headed = false;
     // Unseen failures OLDER than the recent runs, first. Without this a run
     // that failed six successes ago was counted by the badge and reachable
     // from nowhere: the row said "Succeeded", the history showed five green
-    // lines, and the number stayed. Its own heading, so it cannot be misread
-    // as one of the recent runs.
+    // lines, and the number stayed. Its own caption, so it cannot be misread
+    // as one of the recent runs — and the only caption the panel carries: the
+    // column header names the list, and "Last 5 runs" over it said nothing
+    // the header and the rows did not.
+    body.appendChild(runHead());
     if (older && older.length) {
       var ocap = document.createElement("p");
       ocap.className = "act-runs-cap";
@@ -244,21 +246,60 @@
         ? "Still asking for you — older than the runs below"
         : older.length + " still asking for you — older than the runs below";
       body.appendChild(ocap);
-      body.appendChild(runHead());
-      headed = true;
       older.forEach(function (r) {
         body.appendChild(runRow(r));
       });
+      if (runs.length) {
+        var rcap = document.createElement("p");
+        rcap.className = "act-runs-cap";
+        rcap.textContent = "Recent";
+        body.appendChild(rcap);
+      }
     }
     if (!runs.length) return;
-    var cap = document.createElement("p");
-    cap.className = "act-runs-cap";
-    cap.textContent = runs.length === 1 ? "Last run" : "Last " + runs.length + " runs";
-    body.appendChild(cap);
-    if (!headed) body.appendChild(runHead());
+    var list = document.createElement("div");
+    list.className = "act-run-list";
     runs.forEach(function (r) {
-      body.appendChild(runRow(r));
+      list.appendChild(runRow(r));
     });
+    body.appendChild(list);
+    // Tens of runs: the page shows the newest few and the list continues on
+    // request, a page at a time, in place — the reader who wants last month's
+    // run scrolls into it here rather than being sent to another page.
+    if (page && page.has_more && page.next_cursor) body.appendChild(moreRuns(list, page));
+  }
+
+  function moreRuns(list, page) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "act-run-more";
+    btn.textContent = "Show older runs";
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      btn.textContent = "Loading…";
+      fetch(page.url + "&cursor=" + encodeURIComponent(page.next_cursor), { credentials: "same-origin" })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        })
+        .then(function (d) {
+          ((d && d.data) || []).forEach(function (r) {
+            list.appendChild(runRow(r));
+          });
+          if (d && d.has_more && d.next_cursor) {
+            page.next_cursor = d.next_cursor;
+            btn.disabled = false;
+            btn.textContent = "Show older runs";
+          } else {
+            btn.remove();
+          }
+        })
+        .catch(function () {
+          btn.disabled = false;
+          btn.textContent = "Couldn’t load older runs — try again";
+        });
+    });
+    return btn;
   }
 
   /** Runs still asking for the reader that the recent-runs page did not
@@ -311,7 +352,7 @@
       .then(function (d) {
         var recent = (d && d.data) || [];
         return loadOlderAsking(row, recent).then(function (older) {
-          render(body, recent, hadRun, older);
+          render(body, recent, hadRun, older, { url: url, has_more: !!(d && d.has_more), next_cursor: d && d.next_cursor });
         });
       })
       .catch(function () {
@@ -602,6 +643,23 @@
     toolbar.apply();
   }
 
+  /** The prompt is one line; "More" shows only when that line is actually
+   *  cut, which can only be measured once the panel is on screen. Unfolds in
+   *  place and folds back — the row's height is the reader's choice. */
+  function revealPromptToggle(panel) {
+    var text = panel.querySelector(".act-prompt-t");
+    var more = panel.querySelector("[data-act-prompt-more]");
+    if (!text || !more || more.dataset.wired) return;
+    more.dataset.wired = "1";
+    var prompt = more.closest(".act-prompt");
+    if (text.scrollWidth > text.clientWidth + 1) more.hidden = false;
+    more.addEventListener("click", function () {
+      var full = prompt.classList.toggle("act-prompt--full");
+      more.textContent = full ? "Less" : "More";
+      more.setAttribute("aria-expanded", full ? "true" : "false");
+    });
+  }
+
   function wireToolbar() {
     if (!window.FilterToolbar || !document.getElementById("act-search")) return;
     toolbar = window.FilterToolbar.init({
@@ -672,6 +730,7 @@
         // goes while the history is open (the history carries the group's),
         // so the eye reads row + runs as one thing, not a row with a box under it.
         row.classList.toggle("act-row--open", !open);
+        if (!open) revealPromptToggle(panel);
         // Fetched once per row and kept. Re-opening a row is a re-read of
         // something the reader just looked at, not a request for fresher data
         // — and a reload is one keystroke away when they do want that.

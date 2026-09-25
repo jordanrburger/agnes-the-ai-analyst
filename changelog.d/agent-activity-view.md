@@ -59,5 +59,7 @@
   the Schedules tab (Queued, Still queued, Could not queue).
 - An opened schedule reads as one group with its runs: the row's divider goes
   while it is open, and the runs sit in a labeled grid (Outcome, When, Took,
-  Cost, What happened) so they scan down a column like the table above.
+  Cost, What happened) so they scan down a column like the table above. The
+  prompt is one line with More to unfold it, and a schedule with many runs
+  continues a page at a time under "Show older runs".
 

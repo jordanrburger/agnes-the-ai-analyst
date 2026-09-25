@@ -444,7 +444,12 @@
                 given, and it appeared nowhere on this page — a reader looking
                 at a failed "Morning delivery check" had to open the builder to
                 learn what it had been trying to do. -#}
-            <p class="act-prompt" title="{{ s.prompt }}"><span class="act-prompt-k">Asks the agent to</span> {{ s.prompt }}</p>
+            {#- One line, however long the prompt: this is a history, not the
+                editor, and a paragraph here pushed the runs — the reason the
+                row was opened — below the fold. "More" appears only when the
+                line is actually cut (agent_schedules.js measures it) and
+                unfolds it in place; the full text is also the tooltip. -#}
+            <p class="act-prompt" title="{{ s.prompt }}"><span class="act-prompt-k">Asks the agent to</span><span class="act-prompt-t">{{ s.prompt }}</span><button type="button" class="act-prompt-more" data-act-prompt-more aria-expanded="false" hidden>More</button></p>
             <div data-act-runs-body>Loading…</div>
           </div></td>
         </tr>
