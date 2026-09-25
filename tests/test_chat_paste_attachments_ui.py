@@ -980,3 +980,54 @@ def test_drop_in_a_co_drive_session_is_refused_with_the_same_reason_as_paste():
 def test_the_composer_shows_a_drop_target():
     css = _read(CHAT_CSS)
     assert ".cloud-chat-form.is-dragover .cloud-chat-composer {" in css
+
+
+def test_switching_to_a_different_live_chat_drops_the_strip():
+    """A chip parked in chat A is scoped, server-side, to A's chat_id — if it
+    is still in the shared composer strip after switching to a DIFFERENT
+    live chat B, sending it there names a path B's sandbox can never open
+    (Devin Review round 2 on #2869)."""
+    out = _run("""
+      ChatAttachments.setChatId("chat-a");
+      drag("drop", [png]);
+      const before = ChatAttachments.count();
+      ChatAttachments.setChatId("chat-b");
+      console.log(JSON.stringify({
+        before,
+        after: ChatAttachments.count(),
+        said: toasts.map((t) => t[0]).join(" "),
+      }));
+    """)
+    assert out["before"] == 1
+    assert out["after"] == 0
+    assert "left behind" in out["said"]
+
+
+def test_the_first_ever_chat_id_assignment_keeps_the_strip():
+    """`_ensureUploadChatId` creates the FIRST session out of the very
+    upload already sitting in the strip — `_chatId` going from null to a
+    real id is that assignment, not a switch, and must never clear the item
+    that triggered it."""
+    out = _run("""
+      drag("drop", [png]);
+      const before = ChatAttachments.count();
+      ChatAttachments.setChatId("chat-new");
+      console.log(JSON.stringify({ before, after: ChatAttachments.count() }));
+    """)
+    assert out["before"] == 1
+    assert out["after"] == 1
+
+
+def test_reconnecting_to_the_same_chat_keeps_the_strip():
+    """`openSession` re-enters on every socket reconnect for the CURRENT
+    chat, not only on an actual switch — `setChatId` called again with the
+    SAME id must be a no-op."""
+    out = _run("""
+      ChatAttachments.setChatId("chat-a");
+      drag("drop", [png]);
+      const before = ChatAttachments.count();
+      ChatAttachments.setChatId("chat-a");
+      console.log(JSON.stringify({ before, after: ChatAttachments.count() }));
+    """)
+    assert out["before"] == 1
+    assert out["after"] == 1

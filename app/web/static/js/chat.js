@@ -11264,9 +11264,25 @@ const ChatAttachments = (() => {
   }
 
   /** Told which chat this composer belongs to (TEAG-212), so a
-   *  paste/drop upload records the chat that should be allowed to see it. */
+   *  paste/drop upload records the chat that should be allowed to see it.
+   *
+   *  A REAL switch (a live chat, non-null, changing to a DIFFERENT non-null
+   *  one — never the first-ever assignment when `_chatId` was null, which
+   *  is `_ensureUploadChatId` creating THIS chat out of the very upload
+   *  already sitting in `_items`) drops whatever is parked in the shared
+   *  composer strip: each item was scoped, server-side, to the chat_id it
+   *  uploaded under, but the strip itself carries no such tag, so a chip
+   *  parked in chat A and still visible after switching to B sent B a path
+   *  its sandbox — scoped only to A — can never open (#2869, round 2).
+   */
   function setChatId(id) {
-    _chatId = id || null;
+    const next = id || null;
+    if (_chatId && next && next !== _chatId && _items.length) {
+      _items = [];
+      _render();
+      showToast("Attachments from the previous conversation were left behind.", "warn");
+    }
+    _chatId = next;
   }
 
   /** Told how to get (creating one if needed) a chat_id when none exists yet
