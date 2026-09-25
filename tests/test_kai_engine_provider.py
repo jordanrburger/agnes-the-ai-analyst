@@ -143,6 +143,10 @@ class FakeEngine(httpx.AsyncBaseTransport):
         #: mid-await.
         self.approval_gate: asyncio.Event | None = None
         self.approvals: list[dict] = []
+        #: When set, POST /stop blocks until the test releases it — the
+        #: window in which the turn it was meant to interrupt can finish on
+        #: its own underneath the parked stop.
+        self.stop_gate: asyncio.Event | None = None
         #: Per-turn scripts, consumed in order. Each: {"status": int,
         #: "body": dict}, {"raise": exc} or
         #: {"pre": [...], "gate": Event|None, "post": [...]}.
@@ -167,6 +171,8 @@ class FakeEngine(httpx.AsyncBaseTransport):
             return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=stream)
         if request.method == "POST" and path.endswith("/stop"):
             self.stop_count += 1
+            if self.stop_gate is not None:
+                await self.stop_gate.wait()
             if self.stop_status != 200:
                 return httpx.Response(self.stop_status, json={"message": "cannot stop"})
             return httpx.Response(200, json={"stopped": True})
@@ -2344,16 +2350,20 @@ def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
     asyncio.run(_run())
 
 
-def test_a_no_answer_stop_does_not_persist_a_second_empty_assistant_row():
+def test_a_no_answer_stop_still_emits_finish_turns_assistant_message():
     """After a question times out with no preceding prose, the SSE stream
     still winds down normally once the stop lands (the `finish` event that
     follows in `_question_turn`'s `post` script), and `_finish_turn` still
-    runs. Its tail used to fire an `assistant_message` frame with EMPTY
-    content because the question's own tool call left `state.tool_names`
-    non-empty — a second, near-empty assistant row with the orphaned
-    question's tool card, right after the `human_input_timeout` notice
-    (#2834 / TEAG-215 follow-up). Exactly one terminal content-bearing
-    outcome (the `error` frame) must reach the client for this turn."""
+    runs. Its tail fires an `assistant_message` frame with EMPTY content
+    because the question's own tool call left `state.tool_names` non-empty
+    — that frame is NOT suppressed here any more (#2834 / TEAG-215
+    follow-up, then Devin review: suppressing it at the provider silently
+    dropped this turn's broker-observed usage, since ChatManager only
+    drains it on an `assistant_message` frame). Deduplicating the second,
+    near-empty assistant ROW against the `human_input_timeout` notice
+    already on the wire is now `ChatManager`'s job
+    (`live.turn_interrupted_notice_persisted`, see test_chat_manager.py) —
+    this provider-level test only proves the frame keeps flowing."""
 
     async def _run():
         engine = FakeEngine()
@@ -2382,12 +2392,12 @@ def test_a_no_answer_stop_does_not_persist_a_second_empty_assistant_row():
         gate.set()
         frames = await _read_trailing(handle, quiet_for=0.4)
         assistant_messages = [f for f in frames if f.get("type") == "assistant_message"]
-        assert not assistant_messages, (
-            f"expected no assistant_message frame after a no-answer stop, got {assistant_messages}"
+        assert len(assistant_messages) == 1, (
+            f"expected _finish_turn to still emit its assistant_message frame, got {assistant_messages}"
         )
+        assert assistant_messages[0]["content"] == ""
         # The question's own tool call still resolves normally (the engine's
-        # `tool-output-available`/`finish` script) — only the redundant
-        # empty `assistant_message` is suppressed, and the stream still ends
+        # `tool-output-available`/`finish` script), and the stream still ends
         # on exactly one `done`.
         assert frames[-1]["type"] == "done", f"expected the stream to end on done, got {frames}"
         assert [f["type"] for f in frames].count("done") == 1
@@ -2564,6 +2574,65 @@ def test_a_question_that_expires_after_its_turn_ended_never_stops_the_next_one()
         await asyncio.sleep(0.4)
         assert engine.stop_count == 0, "the timeout stopped the turn the user had just asked for"
         assert handle._stop_requested is False
+
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_stop_resolving_after_its_turn_already_finished_posts_no_notice():
+    """The SAME race `_expire_question` already guards against
+    (`self._turn_state is not state`, checked before it posts the stop), on
+    the OTHER side of the same await: `_stop_within_budget` itself posts to
+    the engine and waits, and the SSE turn can finish on its own — clearing
+    `_turn_state` (`_finish_turn`) — while that POST is still in flight.
+    Emitting the `human_input_timeout` error frame once it resolves would
+    tell the reader (and make ChatManager persist an interrupted notice for)
+    a turn that actually completed normally, or attach it to whatever turn
+    is live by then (Devin review, #2834 / TEAG-215 follow-up)."""
+
+    async def _run():
+        engine = FakeEngine()
+        stop_gate = asyncio.Event()
+        engine.stop_gate = stop_gate
+        turn_gate = asyncio.Event()
+        engine.turns = [_question_turn(turn_gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
+        assert resolved["decision"] == "timeout"
+
+        # The expiry's own stop POST is now parked on `stop_gate`, having
+        # already passed `_expire_question`'s pre-stop turn-state check.
+        for _ in range(100):
+            if engine.stop_count:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.stop_count == 1
+
+        # Let the turn's SSE stream finish underneath the parked stop —
+        # `_finish_turn` clears `_turn_state` the instant it runs.
+        turn_gate.set()
+        finished = await _read_trailing(handle, quiet_for=0.3)
+        assert any(f["type"] == "done" for f in finished), f"expected the turn to finish normally, got {finished}"
+        assert not [f for f in finished if f.get("kind") == "human_input_timeout"], (
+            f"no notice expected before the stop even resolves: {finished}"
+        )
+
+        # Now release the stop POST — it "lands" after its own turn is gone.
+        stop_gate.set()
+        trailing = await _read_trailing(handle, quiet_for=0.4)
+        assert not trailing, f"a stop resolving after its turn ended must post nothing: {trailing}"
 
         await handle.kill()
 

@@ -1566,6 +1566,135 @@ def test_kill_racing_human_timeout_notice_persists_only_once(manager: ChatManage
     asyncio.run(_run())
 
 
+def test_assistant_message_after_notice_skips_persist_but_still_drains_usage(manager: ChatManager):
+    """An engine turn that stopped for no answer still reaches
+    ``_finish_turn``'s unconditional ``assistant_message`` frame (reverted
+    from the provider-level suppression in 8f816c80b) — this frame must not
+    add a second persisted row next to the ``human_input_timeout`` notice,
+    but its usage draining/recording must still run exactly as it would for
+    any other ``assistant_message`` (Devin review: suppressing the frame at
+    the provider silently dropped the turn's real spend, and left it to be
+    misattributed to whatever the user's next turn drains)."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        with (
+            patch.object(manager, "_hydrate_frame_usage", wraps=manager._hydrate_frame_usage) as hydrate,
+            patch.object(manager, "_record_daily_tokens", wraps=manager._record_daily_tokens) as record_daily,
+            patch.object(manager, "_record_turn_usage", wraps=manager._record_turn_usage) as record_turn,
+        ):
+            live.handle.emit(
+                {
+                    "type": "error",
+                    "kind": "human_input_timeout",
+                    "message": turn_stopped_no_answer_message(),
+                    "resumable": True,
+                }
+            )
+            await _wait_until(lambda: live.turn_interrupted_notice_persisted)
+
+            # The reverted provider still emits this frame unconditionally —
+            # empty content, the question's tool card already accounted for
+            # by the notice above.
+            live.handle.emit({"type": "assistant_message", "content": ""})
+            live.handle.emit({"type": "done"})
+            await _wait_until(lambda: not live.turn_in_flight)
+
+            pump_task.cancel()
+            try:
+                await pump_task
+            except asyncio.CancelledError:
+                pass
+
+            hydrate.assert_called_once()
+            record_daily.assert_called_once()
+            record_turn.assert_called_once()
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        assert len(assistant_rows) == 1, (
+            f"expected only the durable notice, no second row from assistant_message, got {assistant_rows}"
+        )
+        assert assistant_rows[0].content == turn_stopped_no_answer_message()
+
+    asyncio.run(_run())
+
+
+def test_failed_notice_persist_does_not_set_the_dedup_flag(manager: ChatManager):
+    """`_persist_interrupted_message` is best-effort — it swallows its own
+    write failure — so the `human_input_timeout` `error`-frame handler must
+    only set `live.turn_interrupted_notice_persisted` when the write
+    actually landed. Setting it unconditionally (the pre-fix behavior) told
+    a `kill()` racing in right after that a durable row already exists, so
+    `_partial_save` trusted the flag and skipped its own persist — leaving
+    the turn with NO row at all (Devin review, #2834 / TEAG-215
+    follow-up)."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+
+        real_append_message = manager._repo.append_message
+        calls = {"n": 0}
+
+        def _flaky_append_message(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("simulated DB failure on the notice's own write")
+            return real_append_message(*args, **kwargs)
+
+        with patch.object(manager._repo, "append_message", side_effect=_flaky_append_message):
+            live.handle.emit(
+                {
+                    "type": "error",
+                    "kind": "human_input_timeout",
+                    "message": turn_stopped_no_answer_message(),
+                    "resumable": True,
+                }
+            )
+            await _wait_until(lambda: calls["n"] >= 1)
+            # The failed write must not have set the flag.
+            assert not live.turn_interrupted_notice_persisted, (
+                "the dedup flag must stay False when the notice's own write failed"
+            )
+
+            # kill() races in right after — with the flag correctly False,
+            # `_partial_save` must still attempt its own persist rather than
+            # trusting a row that never landed.
+            await manager.kill(s.id, reason="idle_ttl")
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+        assert calls["n"] >= 2, "expected _partial_save to retry the persist after the flag stayed False"
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        interrupted_rows = [
+            m
+            for m in assistant_rows
+            if any(isinstance(tc, dict) and tc.get("interrupted") is True for tc in (m.tool_calls or []))
+        ]
+        assert interrupted_rows, (
+            f"expected _partial_save to leave a durable row despite the earlier failed write, got {assistant_rows}"
+        )
+
+    asyncio.run(_run())
+
+
 def test_kill_midturn_with_pending_question_persists_timeout_notice(manager: ChatManager):
     """kill() firing while a question card is still open (e.g. an idle-TTL
     reap or an explicit session delete racing QuestionGate's own timeout)

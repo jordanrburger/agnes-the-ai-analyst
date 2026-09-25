@@ -322,17 +322,6 @@ class _TurnState:
         #: does not degrade into a silently empty answer (the same reason
         #: the CLI's SSE consumer keeps a drop counter).
         self.dropped_events = 0
-        #: Set by ``_expire_question`` once its own graceful timeout has
-        #: actually stopped this turn (#2834 / TEAG-215 follow-up). The SSE
-        #: stream still winds down normally after that stop and reaches
-        #: ``_finish_turn`` like any other turn end — but the question's own
-        #: tool call already left ``state.tool_names`` non-empty, so without
-        #: this flag ``_finish_turn`` would emit an ``assistant_message``
-        #: frame with EMPTY content (there is nothing to say) on top of the
-        #: ``human_input_timeout`` notice the manager already persisted —
-        #: a second, near-empty assistant row with the orphaned question's
-        #: tool card.
-        self.stopped_for_no_answer = False
 
     def text(self) -> str:
         # Blank line between parts — the same block join the runner applies
@@ -786,13 +775,24 @@ class KaiEngineHandle:
             # suppress — and leaving the flag up would swallow a genuine
             # engine error for the rest of a turn that is still running.
             self._stop_requested = False
-        else:
-            # The turn actually stopped here, with nothing more to say — see
-            # the flag's docstring on `_TurnState`. Only when the stop
-            # actually landed: an unstopped turn is still running and its
-            # eventual `_finish_turn` must not have this turn's empty-content
-            # suppression applied to a real, later answer.
-            state.stopped_for_no_answer = True
+        if self._turn_state is not state:
+            # The SAME race as the check above, on the OTHER side of the
+            # await: `_stop_within_budget` posts to the engine and waits, and
+            # in that window this turn can finish on its own (`_finish_turn`
+            # clears `_turn_state`) — or even a queued message can already be
+            # running as the next turn. Emitting the `human_input_timeout`
+            # error now would persist an "interrupted" notice for a turn that
+            # actually completed, or worse, attach it to whatever turn is
+            # live by the time control returns (Devin review, #2834 / TEAG-215
+            # follow-up). Nothing to post either way: a stop that landed here
+            # stopped a turn nobody is listening for any more, and a stop
+            # that didn't land has nothing to report.
+            logger.info(
+                "kai engine handle: question %s on %s stop resolved after its turn ended — not posting a notice",
+                request_id,
+                self._chat_id,
+            )
+            return
         self.stdout.feed_frame(
             {
                 "type": "error",
@@ -1490,22 +1490,23 @@ class KaiEngineHandle:
                 expiry.cancel()
         state.question_expiries.clear()
         content = state.text()
-        if state.stopped_for_no_answer and not content:
-            # The question's own tool call left `state.tool_names`
-            # non-empty, which would otherwise satisfy the `or` below and
-            # emit an `assistant_message` with EMPTY content — a second,
-            # near-empty assistant row alongside the `human_input_timeout`
-            # notice the manager already persisted, carrying nothing but the
-            # orphaned question's tool card (#2834 / TEAG-215 follow-up).
-            # Real partial prose generated before the stop landed still
-            # takes the branch below unchanged.
-            pass
-        elif content or state.tool_names:
+        if content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface
             # usage on this stream. The manager hydrates both at persist from
             # the broker-observed turn counters (ChatManager._hydrate_frame_usage
             # over app/chat/turn_usage.py), which is what meters the
             # token-derived caps for engine sessions.
+            #
+            # Emitted even when a graceful question/approval timeout just
+            # stopped this turn with nothing to say (the question's own tool
+            # call already left `state.tool_names` non-empty): the manager,
+            # not this provider, is what decides whether this frame still
+            # needs its own persisted row alongside the `human_input_timeout`
+            # notice it already wrote (#2834 / TEAG-215 follow-up; Devin
+            # review — suppressing the frame here also silently dropped this
+            # turn's broker-observed usage, since `_hydrate_frame_usage`
+            # drains only on an `assistant_message` frame reaching the
+            # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
         self.stdout.feed_frame({"type": "done"})
 

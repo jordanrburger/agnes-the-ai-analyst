@@ -4443,10 +4443,19 @@ class ChatManager:
                     # teardown racing the very next frame still leaves the row
                     # behind (``_partial_save`` would otherwise find no pending
                     # card left to notice, since the resolution already ran).
-                    self._persist_interrupted_message(
+                    #
+                    # The flag is set ONLY on a genuine write: a failed
+                    # attempt (swallowed inside `_persist_interrupted_message`
+                    # as best-effort) must not tell a `kill()` racing in right
+                    # after that this turn already has a durable row — that
+                    # would make `_partial_save` skip its own persist and
+                    # leave the turn with none at all (Devin review, #2834 /
+                    # TEAG-215 follow-up).
+                    persisted = self._persist_interrupted_message(
                         live, reason="human_input_timeout", content=live.turn_error_message
                     )
-                    live.turn_interrupted_notice_persisted = True
+                    if persisted:
+                        live.turn_interrupted_notice_persisted = True
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.
@@ -4499,23 +4508,41 @@ class ChatManager:
                 # Broker-observed usage: drain once per turn, hydrate a
                 # usage-less frame BEFORE persist so chat_messages, the
                 # daily counters and usage_turns all see one set of numbers.
+                # ALWAYS drained here, even when the persisted row below is
+                # skipped: `_hydrate_frame_usage` is the ONLY place the
+                # broker's per-turn counters are drained, and its own
+                # docstring calls the drain "ALWAYS (destructively)" —
+                # leaving it undrained for this turn would silently hand its
+                # real spend to whatever the user's NEXT turn hydrates
+                # (Devin review of #2834 / TEAG-215 follow-up).
                 self._hydrate_frame_usage(live, frame)
-                self._repo.append_message(
-                    session_id=live.chat_id,
-                    role="assistant",
-                    content=frame.get("content", ""),
-                    tool_calls=frame.get("tool_calls"),
-                    parts=frame.get("parts"),
-                    tokens_in=frame.get("tokens_in"),
-                    tokens_out=frame.get("tokens_out"),
-                    cache_read_tokens=frame.get("cache_read_tokens"),
-                    cache_creation_tokens=frame.get("cache_creation_tokens"),
-                    llm_calls=frame.get("llm_calls"),
-                    llm_duration_ms=frame.get("llm_duration_ms"),
-                    llm_ttfb_ms=frame.get("llm_ttfb_ms"),
-                    model=frame.get("model"),
-                    turn_id=live.turn_id,
-                )
+                if live.turn_interrupted_notice_persisted:
+                    # The `human_input_timeout` handler above already wrote
+                    # this turn's durable notice row the instant the engine's
+                    # graceful stop landed — this frame carries no real
+                    # content of its own (kai_engine_provider._finish_turn
+                    # still emits it, now unconditionally, so usage keeps
+                    # draining through the branch below). Persisting it too
+                    # would put a second, near-empty assistant row next to
+                    # the notice the user already sees.
+                    pass
+                else:
+                    self._repo.append_message(
+                        session_id=live.chat_id,
+                        role="assistant",
+                        content=frame.get("content", ""),
+                        tool_calls=frame.get("tool_calls"),
+                        parts=frame.get("parts"),
+                        tokens_in=frame.get("tokens_in"),
+                        tokens_out=frame.get("tokens_out"),
+                        cache_read_tokens=frame.get("cache_read_tokens"),
+                        cache_creation_tokens=frame.get("cache_creation_tokens"),
+                        llm_calls=frame.get("llm_calls"),
+                        llm_duration_ms=frame.get("llm_duration_ms"),
+                        llm_ttfb_ms=frame.get("llm_ttfb_ms"),
+                        model=frame.get("model"),
+                        turn_id=live.turn_id,
+                    )
                 # Feed the turn's token delta into the shared daily-spend
                 # counters _daily_token_totals checks in send_user_message.
                 self._record_daily_tokens(
@@ -7092,7 +7119,7 @@ class ChatManager:
         async with self._get_session_lock(chat_id):
             await self._kill_locked(chat_id, reason=reason)
 
-    def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> None:
+    def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
         """Persist one assistant row for a turn that did not end normally:
         ``tool_calls=[{"interrupted": True, "reason": reason}]`` ahead of the
         ordered ``parts`` of whatever tool calls the turn had already made
@@ -7104,6 +7131,16 @@ class ChatManager:
         own timeout) go through, so a turn cut short by EITHER path renders
         through the identical marker shape on reload — ``_isInterruptedRow``
         in chat.js is the one client-side reader of it (#2834 / TEAG-215).
+
+        Returns whether the row was actually written. The write is still
+        best-effort (a failure here must never abort the caller's teardown),
+        but the caller needs to know whether it landed: the ``error``-frame
+        handler below sets ``live.turn_interrupted_notice_persisted`` only on
+        a ``True`` return — a swallowed failure that still set the flag
+        would tell a racing ``kill()`` this turn already has a durable row
+        when it does not, and ``_partial_save`` would then skip its own
+        persist and leave the turn with none at all (Devin review, #2834 /
+        TEAG-215 follow-up).
         """
         parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
         tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
@@ -7135,6 +7172,8 @@ class ChatManager:
             # failed write must not abort the rest of the caller (kill's
             # sandbox destroy / lease release, or the still-live frame pump).
             logger.exception("interrupted-turn persist failed for %s (reason=%s)", live.chat_id, reason)
+            return False
+        return True
 
     def _partial_save(self, live: LiveSession, *, reason: str) -> None:
         """Persist an interrupted turn so a torn-down session never dead-ends.
