@@ -195,7 +195,39 @@ def test_register_pkce_fail_closed_returns_502(seeded_app, monkeypatch):
 
     r = seeded_app["client"].post(f"/api/admin/mcp-sources/{source_id}/oauth/register", headers=_hdr(seeded_app))
     assert r.status_code == 502
-    assert "S256" in r.json()["detail"]
+    assert "S256" in r.json()["detail"]["message"]
+
+
+def test_register_no_dcr_support_returns_discovered_endpoints(seeded_app, monkeypatch):
+    """An AS with no ``registration_endpoint`` fails DCR, but discovery itself
+    already succeeded — the manual-entry fallback the error message points at
+    shouldn't make an admin re-find endpoints the server just verified."""
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    source_id = _seed_oauth_source()
+
+    import connectors.mcp.oauth_client as oc
+
+    async def _fake_discover_pr(source_url, *, client):
+        return {"authorization_servers": ["https://as.example.com"]}
+
+    async def _fake_discover_as_no_dcr(issuer, *, client):
+        metadata = dict(_AS_METADATA)
+        del metadata["registration_endpoint"]
+        return metadata
+
+    monkeypatch.setattr(oc, "discover_protected_resource_metadata", _fake_discover_pr)
+    monkeypatch.setattr(oc, "discover_as_metadata", _fake_discover_as_no_dcr)
+    # register_dynamic_client is NOT mocked here — the real function is what
+    # raises OAuthDiscoveryError on a missing registration_endpoint, and it's
+    # that real code path's behavior this test verifies.
+
+    r = seeded_app["client"].post(f"/api/admin/mcp-sources/{source_id}/oauth/register", headers=_hdr(seeded_app))
+    assert r.status_code == 502
+    detail = r.json()["detail"]
+    assert "registration_endpoint" in detail["message"]
+    assert detail["authorization_endpoint"] == _AS_METADATA["authorization_endpoint"]
+    assert detail["token_endpoint"] == _AS_METADATA["token_endpoint"]
+    assert detail["issuer"] == _AS_METADATA["issuer"]
 
 
 def test_register_idempotent_revokes_old_registration(seeded_app, monkeypatch):

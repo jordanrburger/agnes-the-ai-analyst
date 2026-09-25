@@ -1028,7 +1028,7 @@ async function runConnect() {
         // not something pasting client details would fix, so it keeps the
         // generic retry-or-Detail message instead.
         if ((e.message || "").includes("oauth/client")) {
-          renderOauthManualPhase(e.message.replace(/^oauth_discovery_failed:\s*/, ""));
+          renderOauthManualPhase(e.detail || e.message);
           return;
         }
         showConnectError(
@@ -1187,10 +1187,21 @@ async function runGrant() {
    RFC 7591 dynamic registration — HubSpot, notably — doesn't dead-end the
    connect flow at a page trip to Detail. Reached only from runConnect()'s
    oauth branch, when the discovery failure itself names this as the fix. */
-function renderOauthManualPhase(reason) {
+function renderOauthManualPhase(detail) {
+  // `detail` is the register endpoint's error body — an object carrying
+  // authorization_endpoint/token_endpoint/issuer whenever RFC 9728+8414
+  // discovery itself succeeded and only DCR (registration) didn't (the
+  // common case), or a bare string/undefined otherwise. Those endpoints are
+  // real, just-verified values the server already has in hand — pre-filling
+  // them means the admin only has to supply what discovery COULDN'T have
+  // found: the client ID/secret from an OAuth app they create on the
+  // vendor's site.
+  const info = (detail && typeof detail === "object") ? detail : { message: String(detail || "") };
+  const reason = (info.message || "").replace(/^oauth_discovery_failed:\s*/, "");
   document.getElementById("connect-title").textContent = `${connectEntry.name} — enter OAuth client details`;
-  document.getElementById("connect-desc").textContent =
-    `${connectEntry.name} is registered on the instance, but its authorization server doesn't support automatic client setup (${reason}). Paste the client details from one you create there instead.`;
+  document.getElementById("connect-desc").textContent = info.authorization_endpoint
+    ? `${connectEntry.name} is registered on the instance, but its authorization server doesn't support automatic client setup (${reason}). Its authorization and token endpoints were already found and are filled in below — paste the client ID (and secret, if it has one) from an OAuth app you create there.`
+    : `${connectEntry.name} is registered on the instance, but its authorization server doesn't support automatic client setup (${reason}). Paste the client details from one you create there instead.`;
   hideConnectError();
   document.getElementById("connect-body").innerHTML = `
     <label for="connect-oauth-clientid">Client ID</label>
@@ -1198,11 +1209,11 @@ function renderOauthManualPhase(reason) {
     <label for="connect-oauth-secret">Client secret</label>
     <input type="password" id="connect-oauth-secret" placeholder="Leave blank for a public/PKCE-only client" autocomplete="new-password">
     <label for="connect-oauth-authz">Authorization endpoint</label>
-    <input type="url" id="connect-oauth-authz" placeholder="https://…">
+    <input type="url" id="connect-oauth-authz" placeholder="https://…" value="${esc(info.authorization_endpoint || "")}">
     <label for="connect-oauth-token">Token endpoint</label>
-    <input type="url" id="connect-oauth-token" placeholder="https://…">
+    <input type="url" id="connect-oauth-token" placeholder="https://…" value="${esc(info.token_endpoint || "")}">
     <label for="connect-oauth-issuer">Issuer <span style="font-weight:400; color:var(--ds-text-muted);">(optional — defaults to the authorization endpoint's origin)</span></label>
-    <input type="text" id="connect-oauth-issuer" placeholder="https://…">
+    <input type="text" id="connect-oauth-issuer" placeholder="https://…" value="${esc(info.issuer || "")}">
     <label for="connect-oauth-scopes">Scopes <span style="font-weight:400; color:var(--ds-text-muted);">(optional, space-separated)</span></label>
     <input type="text" id="connect-oauth-scopes" placeholder="e.g. read write">`;
   setActions(`

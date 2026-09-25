@@ -1495,6 +1495,10 @@ async def register_oauth_client(
     # says. That is intended: discovery negotiates with an authorization
     # server, and relaxing the client to reach one on the intranet would give
     # up the guard that makes every OAuth hop safe (Devin on #1204).
+    # Assigned inside the try below; stays None if discovery itself never got
+    # this far, which is exactly when there's nothing to hand the manual-entry
+    # fallback (see the except clause).
+    as_metadata: dict[str, Any] | None = None
     try:
         async with build_oauth_http_client() as http_client:
             resource_meta = await discover_protected_resource_metadata(src["url"], client=http_client)
@@ -1530,7 +1534,22 @@ async def register_oauth_client(
                     client=http_client,
                 )
     except OAuthDiscoveryError as exc:
-        raise HTTPException(status_code=502, detail=f"oauth_discovery_failed: {_exc_summary(exc)}")
+        # DCR (RFC 7591) is what actually failed — RFC 9728+8414 discovery
+        # already succeeded by this point in the common case (that's how we
+        # know the AS has no registration_endpoint at all), so the
+        # authorization/token endpoints it just handed back are real,
+        # verified values, not something the admin should have to go re-find
+        # in the vendor's docs to fill the manual-entry form that follows.
+        detail: dict[str, Any] = {
+            "error": "oauth_discovery_failed",
+            "message": f"oauth_discovery_failed: {_exc_summary(exc)}",
+        }
+        if as_metadata:
+            for key in ("authorization_endpoint", "token_endpoint", "issuer"):
+                value = as_metadata.get(key)
+                if value:
+                    detail[key] = value
+        raise HTTPException(status_code=502, detail=detail)
     except SSRFRejected as exc:
         # The discovery target (or an endpoint it advertised) resolved to a
         # blocked address — an admin-actionable configuration problem, not an
