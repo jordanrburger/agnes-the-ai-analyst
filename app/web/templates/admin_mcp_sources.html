@@ -972,6 +972,20 @@ async function runConnect() {
       try {
         await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/oauth/register`, {});
       } catch (e) {
+        // Every discovery failure the backend considers recoverable this way
+        // says so in its own message (see connectors/mcp/oauth_client.py) —
+        // an authorization server with no registration_endpoint, one that
+        // grants an auth method Agnes doesn't implement, or one that issues
+        // an unusable registration. Detecting on that phrase, rather than a
+        // fixed list of messages, means a new discovery failure the backend
+        // adds automatically gets the same treatment here. Anything else
+        // (network error, the 409 for an unconfigured server.public_url) is
+        // not something pasting client details would fix, so it keeps the
+        // generic retry-or-Detail message instead.
+        if ((e.message || "").includes("oauth/client")) {
+          renderOauthManualPhase(e.message.replace(/^oauth_discovery_failed:\s*/, ""));
+          return;
+        }
         showConnectError(
           `${connectEntry.name} is already registered on the instance (see Connected sources), but its OAuth client could not be created: ${e.message}. ` +
           `Press Connect to retry, or close this and finish from ${connectEntry.name}'s Detail page — it has the same Register OAuth client action, plus a manual-entry fallback.`
@@ -1122,6 +1136,71 @@ async function runGrant() {
   }
 }
 
+/* ── OAuth manual client entry (authorization servers without DCR) ────
+   Mirrors the Detail page's own "Enter manually instead" form (same six
+   fields, same PUT …/oauth/client payload) so a server that can't complete
+   RFC 7591 dynamic registration — HubSpot, notably — doesn't dead-end the
+   connect flow at a page trip to Detail. Reached only from runConnect()'s
+   oauth branch, when the discovery failure itself names this as the fix. */
+function renderOauthManualPhase(reason) {
+  document.getElementById("connect-title").textContent = `${connectEntry.name} — enter OAuth client details`;
+  document.getElementById("connect-desc").textContent =
+    `${connectEntry.name} is registered on the instance, but its authorization server doesn't support automatic client setup (${reason}). Paste the client details from one you create there instead.`;
+  hideConnectError();
+  document.getElementById("connect-body").innerHTML = `
+    <label for="connect-oauth-clientid">Client ID</label>
+    <input type="text" id="connect-oauth-clientid" placeholder="Client ID" autocomplete="off">
+    <label for="connect-oauth-secret">Client secret</label>
+    <input type="password" id="connect-oauth-secret" placeholder="Leave blank for a public/PKCE-only client" autocomplete="new-password">
+    <label for="connect-oauth-authz">Authorization endpoint</label>
+    <input type="url" id="connect-oauth-authz" placeholder="https://…">
+    <label for="connect-oauth-token">Token endpoint</label>
+    <input type="url" id="connect-oauth-token" placeholder="https://…">
+    <label for="connect-oauth-issuer">Issuer <span style="font-weight:400; color:var(--ds-text-muted);">(optional — defaults to the authorization endpoint's origin)</span></label>
+    <input type="text" id="connect-oauth-issuer" placeholder="https://…">
+    <label for="connect-oauth-scopes">Scopes <span style="font-weight:400; color:var(--ds-text-muted);">(optional, space-separated)</span></label>
+    <input type="text" id="connect-oauth-scopes" placeholder="e.g. read write">`;
+  setActions(`
+    <button type="button" class="btn btn-secondary" data-close-modal="connect-modal">Close</button>
+    <button type="button" class="btn btn-primary" data-connect-action="save-oauth-manual">Save &amp; continue</button>
+  `);
+}
+
+async function runOauthManualSave() {
+  const clientId = document.getElementById("connect-oauth-clientid").value.trim();
+  const authzEndpoint = document.getElementById("connect-oauth-authz").value.trim();
+  const tokenEndpoint = document.getElementById("connect-oauth-token").value.trim();
+  if (!clientId || !authzEndpoint || !tokenEndpoint) {
+    showConnectError("Client ID, authorization endpoint and token endpoint are required.");
+    return;
+  }
+  const payload = {
+    client_id: clientId,
+    authorization_endpoint: authzEndpoint,
+    token_endpoint: tokenEndpoint,
+    // Always sent, even blank: the backend treats an OMITTED client_secret as
+    // "leave the stored one alone" but an explicit "" as "clear it — this is
+    // now a public PKCE-only client" (same contract the Detail page's own
+    // manual form relies on).
+    client_secret: document.getElementById("connect-oauth-secret").value,
+  };
+  const issuer = document.getElementById("connect-oauth-issuer").value.trim();
+  if (issuer) payload.issuer = issuer;
+  const scopes = document.getElementById("connect-oauth-scopes").value.trim();
+  if (scopes) payload.scopes = scopes;
+
+  hideConnectError();
+  setBusyOn('[data-connect-action="save-oauth-manual"]', true, "Saving…", "Save & continue");
+  try {
+    await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/oauth/client`, payload, "PUT");
+    renderOauthDonePhase();
+  } catch (e) {
+    showConnectError(e.message || "Could not save the OAuth client.");
+  } finally {
+    setBusyOn('[data-connect-action="save-oauth-manual"]', false, "Saving…", "Save & continue");
+  }
+}
+
 /* ── OAuth completion phase ──────────────────────────────────────────── */
 function renderOauthDonePhase() {
   document.getElementById("connect-title").textContent = `${connectEntry.name} registered`;
@@ -1143,6 +1222,7 @@ document.getElementById("connect-actions").addEventListener("click", (e) => {
   if (!act) return;
   const action = act.dataset.connectAction;
   if (action === "submit") { runConnect(); return; }
+  if (action === "save-oauth-manual") { runOauthManualSave(); return; }
   if (action === "continue-curation") { runCurationContinue(); return; }
   if (action === "grant") { runGrant(); return; }
   if (action === "skip-grant") {
