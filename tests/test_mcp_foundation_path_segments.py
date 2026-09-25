@@ -55,6 +55,9 @@ class TestPathSegment:
             assert "/" not in raw_path[len("/api/jobs/") :]
 
 
+_TOOLS = ("schema", "admin_job_get", "data_app_get", "collection_file_read", "agent_run_get", "store_delete")
+
+
 @pytest.fixture
 def harness(seeded_app):
     """Foundation tools registered against the real app: ``httpx.AsyncClient``
@@ -75,7 +78,7 @@ def harness(seeded_app):
 
     mcp = FastMCP("test")
     register_foundation_tools(mcp, base_url=BASE_URL, headers_fn=lambda: {"Authorization": f"Bearer {token}"})
-    tools = {name: mcp._tool_manager.get_tool(name).fn for name in ("schema", "admin_job_get", "data_app_get")}
+    tools = {name: mcp._tool_manager.get_tool(name).fn for name in _TOOLS}
     with patch("app.api.mcp.foundation_tools.httpx.AsyncClient", side_effect=_client_factory):
         yield {"tools": tools, "sent": sent, "client": seeded_app["client"], "token": token}
 
@@ -120,3 +123,38 @@ class TestTraversalArgumentsStayOnTheirRoute:
         assert exc.value.response.status_code in (400, 404)
         raw_path = harness["sent"][0].url.raw_path.decode()
         assert raw_path.endswith("/%2E%2E")
+
+    @pytest.mark.parametrize(
+        ("tool", "kwargs", "expected_path"),
+        [
+            # Nested routes: every segment is encoded on its own, so a
+            # traversal in EITHER position stays inside the route.
+            (
+                "collection_file_read",
+                {"collection_id": "c1", "file_id": TRAVERSAL},
+                f"/api/collections/c1/files/{_path_segment(TRAVERSAL)}/preview",
+            ),
+            (
+                "collection_file_read",
+                {"collection_id": TRAVERSAL, "file_id": "f1"},
+                f"/api/collections/{_path_segment(TRAVERSAL)}/files/f1/preview",
+            ),
+            (
+                "agent_run_get",
+                {"slug": "..", "run_id": TRAVERSAL},
+                f"/api/v1/agents/%2E%2E/runs/{_path_segment(TRAVERSAL)}",
+            ),
+            # A mutation: a DELETE must never be steered onto another resource.
+            ("store_delete", {"entity_id": TRAVERSAL}, f"/api/store/entities/{_path_segment(TRAVERSAL)}"),
+        ],
+    )
+    def test_nested_and_mutating_routes_stay_on_their_route(self, harness, tool, kwargs, expected_path):
+        with pytest.raises(httpx.HTTPStatusError) as exc:
+            _run(harness["tools"][tool](**kwargs))
+        # Starlette routes on the DECODED path, so an encoded `/` inside one
+        # segment can make a DELETE fall through to the web UI's GET-only
+        # `/{full_path:path}` catch-all, which answers 405 — still no handler
+        # ran and no other resource was touched.
+        assert exc.value.response.status_code in (400, 404, 405), exc.value.response.text
+        assert len(harness["sent"]) == 1
+        assert harness["sent"][0].url.raw_path.decode().split("?")[0] == expected_path
