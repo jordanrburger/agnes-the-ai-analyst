@@ -1282,6 +1282,38 @@ document.getElementById("introspect-btn").addEventListener("click", async () => 
   }
 });
 
+// The request that registers ONE selected tool.
+//
+// A tool the source already has a row for is UPDATED in place, under the id that
+// row carries: `agnes admin mcp` writes `<source>.<exposed name>`, the API mints
+// one when none is given, and this page writes `<source>__<name>`. POSTing the
+// derived id instead answered 409 for a row this page had made and inserted a
+// SECOND row for the same upstream tool for any other. A tool the source has not
+// seen is created under the deterministic id, so pressing Save twice cannot
+// create it twice.
+function toolRequestFor(sel, registeredRows) {
+  const existing = (registeredRows || []).find(t => t.original_name === sel.original_name);
+  if (existing) {
+    return {
+      method: "PUT",
+      url: `${TOOLS_API}/${encodeURIComponent(existing.tool_id)}`,
+      // What the admin chose. `schedule` is always sent because null is how a row
+      // leaves materialize mode; a description or schema the upstream did not send
+      // is left out, not sent as null, so the stored one is not wiped.
+      body: Object.assign(
+        { exposed_name: sel.exposed_name, mode: sel.mode, schedule: sel.schedule, enabled: true },
+        sel.description != null ? { description: sel.description } : {},
+        sel.input_schema != null ? { input_schema: sel.input_schema } : {},
+      ),
+    };
+  }
+  return {
+    method: "POST",
+    url: TOOLS_API,
+    body: Object.assign({}, sel, { tool_id: `${SOURCE_ID}__${sel.original_name}` }),
+  };
+}
+
 document.getElementById("save-tools-btn").addEventListener("click", async () => {
   const btn = document.getElementById("save-tools-btn");
   const rows = document.querySelectorAll("#discover-body tr[data-tool-name]");
@@ -1330,14 +1362,12 @@ document.getElementById("save-tools-btn").addEventListener("click", async () => 
   for (const sel of selections) {
     const rowName = sel.__row_name;
     delete sel.__row_name;
-    // tool_id is server-generated; the contract expects it but we pass a deterministic
-    // composite so the server can de-dupe (a re-save on the same original_name overwrites).
-    sel.tool_id = `${SOURCE_ID}__${sel.original_name}`;
+    const req = toolRequestFor(sel, registered);
     try {
-      const r = await fetch(TOOLS_API, {
-        method: "POST", credentials: "include",
+      const r = await fetch(req.url, {
+        method: req.method, credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(sel),
+        body: JSON.stringify(req.body),
       });
       if (r.ok) {
         ok++;

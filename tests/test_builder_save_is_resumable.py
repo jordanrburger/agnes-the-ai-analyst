@@ -945,7 +945,9 @@ def test_editing_never_overwrites_the_draft_slot():
 # ── Editing a source that lists apps ─────────────────────────────────────────
 
 
-def _lister_edit_script(tool_id: str, tail: str, *, registered_tools: str | None = None) -> str:
+def _lister_edit_script(
+    tool_id: str, tail: str, *, registered_tools: str | None = None, probe_tools: str | None = None
+) -> str:
     """Open the builder on a registered source whose lister carries `tool_id`.
 
     The id is the variable: the builder gives every tool IT registers
@@ -954,6 +956,10 @@ def _lister_edit_script(tool_id: str, tail: str, *, registered_tools: str | None
     """
     # `registerTool` sends the upstream name as the exposed name; a CLI row carries whatever it was given.
     exposed = "get_data_apps" if tool_id.endswith("__get_data_apps") else "keboola_get_data_apps"
+    probe = probe_tools or (
+        "[{ name: 'search', description: 'find', read_only: true },"
+        " { name: 'list_data_apps', description: 'apps hosted upstream', read_only: true }]"
+    )
     tools = registered_tools or (
         "[{ tool_id: " + json.dumps(tool_id) + ", original_name: 'get_data_apps',"
         " exposed_name: '" + exposed + "', description: 'lists apps', mutating: false, enabled: true }]"
@@ -975,10 +981,9 @@ installFetch({
         + r""",
     grants: [], partial_grants: [],
   } },
-  'POST /api/admin/mcp-sources/preview-introspect': { status: 200, body: { tools: [
-    { name: 'search', description: 'find', read_only: true },
-    { name: 'list_data_apps', description: 'apps hosted upstream', read_only: true },
-  ] } },
+  'POST /api/admin/mcp-sources/preview-introspect': { status: 200, body: { tools: """
+        + probe
+        + r""" } },
   // Only the source's own rows exist. A PUT to an id that is not one of them answers what the API
   // answers, so a read through a rebuilt `<source>__<name>` fails on screen here as it did live.
   'PUT /api/admin/mcp-tools/s7__get_data_apps': { status: 404, body: { detail: 'mcp_tool_not_found' } },
@@ -1371,3 +1376,114 @@ def test_a_registration_is_recorded_as_it_succeeds():
         "the registered lister is not offered although its row exists"
     )
     assert "s1__get_data_apps" not in res["html"], "the lister whose registration failed is offered"
+
+
+# ── "Check again" on the edit page ───────────────────────────────────────────
+
+#: What the source already has: two tools, both registered and switched on, with
+#: ids somebody else chose.
+_TWO_REGISTERED = (
+    "[{ tool_id: 's7.get_data_apps', original_name: 'get_data_apps', description: 'lists apps',"
+    " mutating: false, enabled: true },"
+    " { tool_id: 's7.list_data_apps', original_name: 'list_data_apps', description: 'lists apps too',"
+    " mutating: false, enabled: true }]"
+)
+
+#: A server that sends no read-only hints at all — the common case — and offers
+#: one tool the source has never seen.
+_UNANNOTATED_PROBE = (
+    "[{ name: 'get_data_apps', description: 'lists apps' },"
+    " { name: 'list_data_apps', description: 'lists apps too' },"
+    " { name: 'create_widget', description: 'writes something' }]"
+)
+
+_SWITCHES_JS = r"""
+  const switches = {};
+  (mount.innerHTML.match(/data-mcp-tool="[^"]+">(?:✓ On|Off)<\/button>/g) || []).forEach((m) => {
+    const mm = m.match(/data-mcp-tool="([^"]+)">(✓ On|Off)</);
+    switches[mm[1]] = mm[2];
+  });
+"""
+
+_SAVE_AND_REPORT_JS = r"""
+  fire('click', { id: 'mcp-save' });
+  for (let i = 0; i < 16; i++) await flush();
+  process.stdout.write(JSON.stringify({
+    switches,
+    toolPuts: CALLS.filter((c) => c.indexOf('PUT /api/admin/mcp-tools/') === 0),
+    disabled: CALLS.filter((c) => c.indexOf('PUT /api/admin/mcp-tools/') === 0
+      && (BODIES[c] || []).some((b) => b.enabled === false)),
+    savedSource: CALLS.indexOf('PUT /api/admin/mcp-sources/s7') >= 0,
+  }));
+"""
+
+
+def test_a_recheck_keeps_the_switches_of_tools_the_source_already_has():
+    """"Check again" re-probes the server and rebuilt every switch from what the
+    server said about the tool: on a server that sends no read-only hints that is
+    all of them Off, and Save then DISABLED every registered tool that was on. A
+    re-probe reports what the server offers, not what anyone decided."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 10; i++) await flush();
+"""
+            + _SWITCHES_JS
+            + _SAVE_AND_REPORT_JS,
+            registered_tools=_TWO_REGISTERED,
+            probe_tools=_UNANNOTATED_PROBE,
+        )
+    )
+    assert res["switches"]["get_data_apps"] == "✓ On", f"a registered tool lost its switch: {res['switches']}"
+    assert res["switches"]["list_data_apps"] == "✓ On", f"a registered tool lost its switch: {res['switches']}"
+    assert res["switches"]["create_widget"] == "Off", (
+        f"a tool new to the source must still arrive off when unmarked: {res['switches']}"
+    )
+    assert res["savedSource"], "the harness never saved, so this measured nothing"
+    assert res["disabled"] == [], f"Save disabled tools nobody switched off: {res['disabled']}"
+
+
+def test_a_switch_the_admin_turned_off_survives_a_recheck():
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('click', { 'data-mcp-tool': 'list_data_apps' });     // the admin switches it Off
+  for (let i = 0; i < 4; i++) await flush();
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 10; i++) await flush();
+"""
+            + _SWITCHES_JS
+            + _SAVE_AND_REPORT_JS,
+            registered_tools=_TWO_REGISTERED,
+            probe_tools=_UNANNOTATED_PROBE,
+        )
+    )
+    assert res["switches"]["list_data_apps"] == "Off", f"the admin's Off was overwritten: {res['switches']}"
+    assert res["switches"]["get_data_apps"] == "✓ On"
+    assert res["disabled"] == ["PUT /api/admin/mcp-tools/s7.list_data_apps"], (
+        f"exactly the tool the admin switched off should be disabled: {res['disabled']}"
+    )
+
+
+def test_saving_after_a_recheck_leaves_a_tool_the_server_no_longer_lists_alone():
+    """A tool that dropped out of the probe is not on screen, so Save must not
+    act on it — the admin cannot have decided anything about a row they cannot see."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 10; i++) await flush();
+"""
+            + _SWITCHES_JS
+            + _SAVE_AND_REPORT_JS,
+            registered_tools=_TWO_REGISTERED,
+            probe_tools="[{ name: 'get_data_apps', description: 'lists apps' }]",
+        )
+    )
+    assert "list_data_apps" not in res["switches"], "the harness still shows the tool the probe dropped"
+    assert res["savedSource"]
+    assert res["toolPuts"] == [], f"Save touched a tool that was not on screen: {res['toolPuts']}"

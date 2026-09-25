@@ -423,8 +423,21 @@
            an absent annotation. Off is where an unmarked tool belongs; being
            CALLED a write is a separate claim, and `toolMark` below does not
            make it. */
+        var before = draft.enabled || {};
         draft.enabled = {};
         draft.tools.forEach(function (t) { draft.enabled[t.name] = t.read_only === true; });
+        /* On an edit page a tool the source already has a row for keeps the switch
+           it had — the admin's, or the registry's — because a re-probe says what
+           the server offers, not what anyone decided. Rebuilding it from the probe
+           turned every registered tool Off on a server that sends no read-only
+           hints, and Save then disabled them. Only a tool that is new to the
+           source gets the default above. */
+        if (editing) {
+          draft.tools.forEach(function (t) {
+            var row = editing.tools.filter(function (r) { return r.name === t.name; })[0];
+            if (row) draft.enabled[t.name] = before[t.name] !== undefined ? before[t.name] : row.enabled;
+          });
+        }
         draft.introspected = true;
         // Nothing to call it yet? The host is the honest first guess, and the
         // admin is standing right here to correct it.
@@ -549,6 +562,10 @@
     wanted.forEach(function (t) { wantedNames[t.name] = true; });
     var haveNames = {};
     editing.tools.forEach(function (t) { haveNames[t.name] = t.tool_id; });
+    // What the admin can see. A registered tool that a re-check no longer lists
+    // is not on screen, so nothing was decided about it and Save leaves it alone.
+    var shownNames = {};
+    (draft.tools || []).forEach(function (t) { shownNames[t.name] = true; });
 
     postJson(SOURCES_API + '/' + encodeURIComponent(id), {
       name: draft.name.trim(), scope: draft.scope,
@@ -580,7 +597,7 @@
            the description and the input schema, with no confirmation and no
            undo, for someone doing the cautious thing. Disabling takes the
            tool out of the callable set just as completely. */
-        var off = editing.tools.filter(function (t) { return t.enabled && !wantedNames[t.name]; });
+        var off = editing.tools.filter(function (t) { return t.enabled && shownNames[t.name] && !wantedNames[t.name]; });
         var on = editing.tools.filter(function (t) { return !t.enabled && wantedNames[t.name]; });
         if (!off.length && !on.length) return null;
         return Promise.all(off.map(function (t) {

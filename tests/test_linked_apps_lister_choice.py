@@ -338,3 +338,34 @@ def test_choosing_another_tool_drops_what_was_read():
     assert res["state"]["fetched"] is False
     assert res["state"]["total"] == 0
     assert '<option value="t5" selected>' in res["html"], "the new tool is not the chosen one"
+
+
+# --------------------------------------------------------------------------
+# A disabled row cannot be read through
+# --------------------------------------------------------------------------
+
+
+def test_a_disabled_row_is_never_a_candidate():
+    """The materialize step skips a disabled row, so a read through one PUTs it
+    into materialize mode, runs nothing, and reports a source with no apps —
+    which is not what is wrong. `/admin/linked-apps` hands the panel registry
+    rows, which carry `enabled`."""
+    got = _candidates([{"tool_id": "t1", "original_name": "get_data_apps", "mutating": False, "enabled": False}])
+    assert got == [], f"a disabled lister was offered: {got}"
+
+
+def test_an_enabled_sibling_is_chosen_over_a_disabled_lister():
+    got = _candidates(
+        [
+            {"tool_id": "t1", "original_name": "get_data_apps", "mutating": False, "enabled": False},
+            {"tool_id": "t2", "original_name": "list_data_apps", "mutating": False, "enabled": True},
+        ]
+    )
+    assert [c["tool_id"] for c in got] == ["t2"]
+
+
+def test_a_probe_row_without_the_flag_is_still_a_candidate():
+    """The MCP builder hands the panel rows it probed or rebuilt from the
+    registry, and those carry no `enabled`. Absent is not disabled."""
+    got = _candidates([{"name": "list_data_apps", "read_only": True}])
+    assert [c["name"] for c in got] == ["list_data_apps"]
