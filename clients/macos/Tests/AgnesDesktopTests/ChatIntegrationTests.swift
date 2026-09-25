@@ -198,16 +198,97 @@ final class ChatIntegrationTests: XCTestCase {
     XCTAssertEqual(records.last, .processExited(0))
   }
 
+  /// "Continue anyway" over the real CLI: the first turn ends uncertain
+  /// (`TURN_END transport_error remote_state:unknown`), after which that
+  /// child refuses every `send` with `session_uncertain`. Continuing must
+  /// resume the same session on a fresh child so the next send succeeds.
+  func testContinueAnywayAfterAnUncertainTurnLetsTheNextSendSucceed() async throws {
+    try XCTSkipUnless(
+      ProcessInfo.processInfo.environment["AGNES_DESKTOP_INTEGRATION"] == "1",
+      "set AGNES_DESKTOP_INTEGRATION=1 to run the integration test")
+    let root = ChatFixture.repositoryRoot
+    let python = root.appendingPathComponent(".venv/bin/python")
+    let agnes = root.appendingPathComponent(".venv/bin/agnes")
+    try XCTSkipUnless(
+      FileManager.default.isExecutableFile(atPath: python.path)
+        && FileManager.default.isExecutableFile(atPath: agnes.path),
+      "the checkout has no .venv/bin/python + .venv/bin/agnes")
+
+    let url = try await startFakeServer(
+      python: python, root: root, extraArguments: ["--first-turn-uncertain"])
+    let configDir = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("agnes-desktop-integration-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: configDir) }
+
+    // `ChatModel` builds its own launch; the server/auth environment (and
+    // PYTHONPATH, so the CLI under test is this checkout's `cli/`, whatever
+    // the venv's editable install points at) is layered on by the runner.
+    let environment = [
+      "AGNES_SERVER": url,
+      "AGNES_TOKEN": "test",
+      "AGNES_CONFIG_DIR": configDir.path,
+      "AGNES_CHAT_JSONL_HARD_EXIT_S": String(Self.hardExitSeconds),
+      "AGNES_CHAT_JSONL_STDIN_POLL_S": String(Self.stdinPollSeconds),
+      "PYTHONPATH": root.path,
+      "PYTHONUNBUFFERED": "1",
+    ]
+    let model = ChatModel(
+      runnerFactory: { EnvironmentLayeringRunner(environment: environment) },
+      cli: ChatTestCLI(),
+      executableLocator: { .success(agnes) })
+    defer { Task { @MainActor in _ = await model.disconnect(cancelRunningTurn: false) } }
+
+    await model.openNew(agentSlug: "bot")
+    XCTAssertTrue(model.isConnected, model.connectionError ?? "not connected")
+
+    model.setDraft("first")
+    await model.send()
+    let uncertain = await Self.waitUntil(seconds: Self.turnEndTimeout) {
+      model.currentState.executionMayContinue && model.turn == .idle
+    }
+    XCTAssertTrue(uncertain, "the first turn never ended uncertain")
+
+    model.setDraft("second")
+    await model.continueAnyway()
+    XCTAssertTrue(model.canSend, model.sendBlockedReason ?? "")
+    XCTAssertEqual(model.currentState.draft, "second")
+
+    await model.send()
+    let answered = await Self.waitUntil(seconds: Self.turnEndTimeout) {
+      model.turn == .idle
+        && model.currentState.items.contains { $0.kind == .agent && $0.text == "pong" }
+    }
+    let texts = model.currentState.items.map(\.text)
+    XCTAssertTrue(answered, "the send after Continue anyway got no answer: \(texts)")
+    XCTAssertFalse(
+      texts.contains { $0.contains("session_uncertain") },
+      "the CLI still refused the send as uncertain: \(texts)")
+  }
+
+  private static func waitUntil(
+    seconds: TimeInterval, _ condition: @MainActor () -> Bool
+  ) async -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while !condition() {
+      if Date() > deadline { return false }
+      try? await Task.sleep(nanoseconds: 20_000_000)
+    }
+    return true
+  }
+
   /// Fix round 1 / Important 3: a real, enforced deadline via
   /// `raceAsyncWithTimeout` (not a decorative `Date()` check between blocking
   /// reads), and a harness failure — the process exiting before printing a
   /// line, or the deadline expiring — is reported as `XCTFail`/a thrown
   /// error, never as a skip. `XCTSkip` remains reserved for the genuine
   /// environmental precondition checked before this is called.
-  private func startFakeServer(python: URL, root: URL) async throws -> String {
+  private func startFakeServer(
+    python: URL, root: URL, extraArguments: [String] = []
+  ) async throws -> String {
     let process = Process()
     process.executableURL = python
-    process.arguments = ["-m", "tests.chat_jsonl_fake_server"]
+    process.arguments = ["-m", "tests.chat_jsonl_fake_server"] + extraArguments
     process.currentDirectoryURL = root
     var environment = ProcessInfo.processInfo.environment
     environment["PYTHONUNBUFFERED"] = "1"
@@ -441,5 +522,19 @@ private final class ByteBuffer: @unchecked Sendable {
 
   func snapshot() -> Data {
     lock.withLock { data }
+  }
+}
+
+/// Delegates to the real `ChatSessionRunner`, layering test-only environment
+/// (server URL, token, config dir) over the launch `ChatModel` builds.
+private struct EnvironmentLayeringRunner: ChatSessionRunning {
+  let environment: [String: String]
+
+  func start(launch: ChatLaunch) async throws -> ChatConnection {
+    let layered = ChatLaunch(
+      executable: launch.executable,
+      arguments: launch.arguments,
+      environment: launch.environment.merging(environment) { _, new in new })
+    return try await ChatSessionRunner().start(launch: layered)
   }
 }

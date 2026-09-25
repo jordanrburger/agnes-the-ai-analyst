@@ -651,17 +651,55 @@ final class ChatModelDirectoryTests: XCTestCase {
       "the ack is reported honestly")
   }
 
-  func testContinueAnywayIsTheOnlyExplicitClearAndItRecordsTheUserPolicy() async {
+  /// The CLI child keeps its own `uncertain_op_id` after an uncertain
+  /// `TURN_END` and refuses every later `send` with `session_uncertain`;
+  /// only a fresh child starts without it. So "Continue anyway" must resume
+  /// the same session on a new child before Send comes back.
+  func testContinueAnywayRestartsTheChildOnTheSameSessionBeforeReEnablingSend() async {
     await connect(emptySession)
     model.setUncertainForTesting()
+    model.setDraft("keep me")
+    let startsBefore = runner.startCount
 
-    model.continueAnyway()
+    async let continued: Void = model.continueAnyway()
+    await runner.waitUntilStartCount(atLeast: startsBefore + 1)
+    XCTAssertFalse(model.canSend, "Send must stay off until the fresh child is ready")
+    runner.emitLine(hello)
+    runner.emitLine(
+      """
+      {"type":"SESSION","op_id":null,"session_id":"s1","agent_id":"a1","agent_slug":null,\
+      "state":"active","resumed":true,"messages":[],"history_truncated":false}
+      """)
+    await continued
 
+    XCTAssertEqual(runner.shutdownCalls(), [.graceful(cancelRunningTurn: nil)])
+    XCTAssertEqual(model.lastLaunch?.arguments, ["chat", "--session", "s1", "--jsonl"])
+    XCTAssertEqual(model.selectedConversationID, "s1")
     XCTAssertFalse(model.currentState.executionMayContinue)
     XCTAssertNil(model.currentState.uncertainOpID)
+    XCTAssertEqual(model.currentState.draft, "keep me", "the user's draft survives the restart")
     XCTAssertTrue(
       model.currentState.items.contains { $0.text.contains("checked on the web") },
       "\(model.currentState.items.map(\.text))")
+    XCTAssertTrue(model.canSend, model.sendBlockedReason ?? "")
+  }
+
+  func testContinueAnywayKeepsTheBannerWhenTheFreshChildCannotStart() async {
+    await connect(emptySession)
+    model.setUncertainForTesting()
+    let startsBefore = runner.startCount
+
+    async let continued: Void = model.continueAnyway()
+    await runner.waitUntilStartCount(atLeast: startsBefore + 1)
+    runner.emit(.processExited(1))
+    runner.finish()
+    await continued
+
+    XCTAssertFalse(model.isConnected)
+    XCTAssertTrue(
+      model.currentState.executionMayContinue,
+      "a restart that failed must not silently clear the uncertainty")
+    XCTAssertFalse(model.canSend)
   }
 
   func testStartFreshOpensANewConversationWithTheSameAgentResolvedByID() async {

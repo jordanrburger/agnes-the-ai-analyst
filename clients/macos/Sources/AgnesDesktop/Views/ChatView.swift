@@ -64,7 +64,7 @@ struct ChatView: View {
               .buttonStyle(AgnesPrimaryButtonStyle())
             Button("Refresh history") { Task { await model.refreshHistory() } }
               .buttonStyle(AgnesSecondaryButtonStyle())
-            Button("Continue anyway") { model.continueAnyway() }
+            Button("Continue anyway") { Task { await model.continueAnyway() } }
               .buttonStyle(AgnesSecondaryButtonStyle())
           }
         }

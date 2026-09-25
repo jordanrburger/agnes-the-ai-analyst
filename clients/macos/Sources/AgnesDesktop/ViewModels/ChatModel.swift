@@ -266,6 +266,14 @@ public final class ChatModel: ObservableObject {
     isTerminating = true
   }
 
+  /// Replaces the live child with a fresh one on the same session: a real
+  /// detach (graceful exit, no cancel) then a resume launch, through the same
+  /// coordinator every switch uses. Used by "Continue anyway", whose whole
+  /// point is shedding the old child's `uncertain_op_id`.
+  func restartOnFreshChild(conversationID: String) async {
+    await transition(.resume(conversationID: conversationID))
+  }
+
   private func transition(_ request: Transition) async {
     guard !isTerminating else { return }
     pendingTransition = request

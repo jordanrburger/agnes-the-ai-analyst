@@ -288,13 +288,37 @@ extension ChatModel {
   }
 
   /// The one explicit clear. It is a user policy decision and is recorded as one.
-  public func continueAnyway() {
-    mutate(conversationKey) { state in
+  ///
+  /// Clearing only this model's flag is not enough: after an uncertain
+  /// `TURN_END` the CLI child keeps its own `uncertain_op_id` and refuses
+  /// every later `send` with `session_uncertain` — only a delivered `cancel`
+  /// clears it there, and "Continue anyway" is precisely the path for when
+  /// that did not happen. A fresh child starts without it, so the same
+  /// session is resumed on a new child first, and the flags are cleared (and
+  /// Send comes back) only once that child is connected. If the restart
+  /// fails the banner stays, so the user can retry or start fresh. The draft
+  /// lives in the per-conversation state, which a resume keeps.
+  public func continueAnyway() async {
+    let key = conversationKey
+    guard state(for: key).executionMayContinue else { return }
+    // A conversation that never reached `SESSION` is still keyed locally
+    // (`new:<UUID>`) and has no session a child could hold uncertainty for.
+    if !key.isEmpty, !key.hasPrefix("new:") {
+      await restartOnFreshChild(conversationID: key)
+      guard conversationKey == key, isConnected else {
+        appendActivity(
+          "Could not reconnect to continue this conversation"
+            + (connectionError.map { ": \($0)" } ?? "."),
+          raw: nil, key: key)
+        return
+      }
+    }
+    mutate(key) { state in
       state.executionMayContinue = false
       state.uncertainOpID = nil
     }
     appendActivity(
-      "You checked on the web and continued this conversation.", raw: nil, key: conversationKey)
+      "You checked on the web and continued this conversation.", raw: nil, key: key)
   }
 
   /// The strictly safe recovery from uncertainty.

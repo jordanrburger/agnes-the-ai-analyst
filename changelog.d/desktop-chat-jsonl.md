@@ -13,3 +13,8 @@
   one is chosen. Quitting cancels an in-flight turn and waits for the child to
   exit rather than killing it. The one-shot screen is unchanged and is now
   called "One-shot runs".
+- **"Continue anyway" reconnects the conversation before Send comes back.**
+  After a turn ends uncertain the CLI keeps refusing new messages in that
+  process, so continuing now resumes the same conversation on a fresh `agnes
+  chat --jsonl` process (your unsent draft is kept) and only then re-enables
+  Send; if the reconnect fails, the uncertainty banner stays.
