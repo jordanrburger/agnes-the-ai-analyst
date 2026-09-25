@@ -163,6 +163,34 @@ final class WorkspaceIsolationTests: XCTestCase {
     XCTAssertFalse(chat.isConnected)
   }
 
+  /// A workspace change while a chat child is still being spawned — before
+  /// the runner has handed back its connection — must still terminate that
+  /// child once it exists, and nothing it later says may be published.
+  func testAWorkspaceChangeDuringStartupTerminatesTheStartingChild() async {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    runner.holdNextStart()
+    async let opened: Void = chat.openNew(agentSlug: "bot")
+    await runner.waitUntilStartIsHeld()
+
+    chat.invalidateWorkspace()
+    runner.releaseStart()
+    // The child comes up and completes its handshake after the switch.
+    await runner.waitUntilStarted()
+    runner.emitLine(Self.hello)
+    runner.emitLine(Self.session("wsA-late"))
+    await waitUntil(
+      { !runner.shutdownCalls().isEmpty }, timeout: 1,
+      "the starting child must be terminated at once, not left running")
+    await opened
+
+    XCTAssertFalse(chat.isConnected)
+    XCTAssertNil(chat.selectedConversationID)
+    XCTAssertTrue(chat.states.isEmpty, "\(Array(chat.states.keys))")
+  }
+
   /// A conversation switch already detaching the old child when the
   /// workspace changes is cancelled: it named the previous workspace's
   /// conversation, so no child may be launched for it.

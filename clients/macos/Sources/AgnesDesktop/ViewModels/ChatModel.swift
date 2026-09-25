@@ -939,7 +939,12 @@ public final class ChatModel: ObservableObject {
 
     switch await controller.start() {
     case .ready(let info):
-      guard generation == connectionGeneration else { return }
+      guard generation == connectionGeneration else {
+        // Overtaken while starting (a workspace change): nobody else owns
+        // this child now, so it is reaped here rather than left running.
+        _ = await controller.shutdown(.graceful(cancelRunningTurn: nil))
+        return
+      }
       isConnected = true
       sessionInfo = info
       adopt(info, key: key)

@@ -84,8 +84,40 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   /// entries are the writer's unarmed starting state, if ever re-cleared.
   func stdinLimitCalls() -> [Int?] { lock.withLock { stdinLimits } }
 
+  private var _holdNextStart = false
+  private var _startHold: CheckedContinuation<Void, Never>?
+
+  /// Makes the next `start(launch:)` suspend — the child is being spawned
+  /// but no connection has been handed back yet — until `releaseStart()`.
+  func holdNextStart() { lock.withLock { _holdNextStart = true } }
+
+  func waitUntilStartIsHeld(maxAttempts: Int = 10_000) async {
+    var attempts = 0
+    while lock.withLock({ _startHold == nil }), attempts < maxAttempts {
+      await Task.yield()
+      attempts += 1
+    }
+  }
+
+  func releaseStart() {
+    let hold = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+      defer { _startHold = nil }
+      return _startHold
+    }
+    hold?.resume()
+  }
+
   func start(launch: ChatLaunch) async throws -> ChatConnection {
-    lock.withLock { starts += 1 }
+    let hold = lock.withLock { () -> Bool in
+      starts += 1
+      defer { _holdNextStart = false }
+      return _holdNextStart
+    }
+    if hold {
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        lock.withLock { _startHold = continuation }
+      }
+    }
     if let startError { throw startError }
 
     var made: AsyncStream<ChatRecord>.Continuation!
