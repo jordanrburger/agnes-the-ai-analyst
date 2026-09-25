@@ -182,6 +182,25 @@
   }
   .mcp-connect-note { font-size: 12.5px; color: var(--ds-text-secondary); line-height: 1.5; }
 
+  .mcp-curation-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+  .mcp-curation-row {
+    display: flex; align-items: flex-start; gap: 10px; padding: 10px 4px;
+    border-bottom: 1px solid var(--ds-border-light); cursor: pointer;
+  }
+  .mcp-curation-row:last-child { border-bottom: none; }
+  .mcp-curation-check { margin-top: 2px; flex-shrink: 0; }
+  .mcp-curation-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .mcp-curation-name {
+    font-size: 13px; font-weight: 600; color: var(--ds-text-primary);
+    font-family: var(--font-mono, ui-monospace, monospace); display: flex; align-items: center; gap: 6px;
+  }
+  .mcp-curation-write {
+    font-family: inherit; font-size: 10px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .02em; padding: 1px 6px; border-radius: 999px;
+    background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
+  }
+  .mcp-curation-desc { font-size: 12px; color: var(--ds-text-secondary); line-height: 1.4; }
+
   /* Toast — same vocabulary as the other admin pages */
   .toast-stack {
     position: fixed; bottom: 24px; right: 24px; z-index: 2000;
@@ -874,11 +893,10 @@ async function runConnect() {
       return;
     }
 
-    // bearer / none: a working credential exists right now — discover and
-    // register its tools (existing /introspect + /mcp-tools primitives, the
-    // same two calls the guided builder makes, just automatic instead of
-    // admin-curated: which tools EXIST isn't the safety-relevant choice here,
-    // who gets to call them still is — see the grant phase below).
+    // bearer / none: a working credential exists right now — discover its
+    // tools (existing /introspect primitive, the same call the guided
+    // builder makes). Which ones actually get REGISTERED is the admin's
+    // call, not automatic — see renderCurationPhase() below.
     let tools = [];
     try {
       const introspected = await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/introspect`, {});
@@ -897,13 +915,70 @@ async function runConnect() {
       return;
     }
 
-    await registerDiscoveredTools(connectSourceId, tools);
-    renderGrantPhase(tools.length);
+    renderCurationPhase(tools);
   } catch (e) {
     showConnectError(e.message || "Something went wrong.");
   } finally {
     connectBusy = false;
     setBusyOn('[data-connect-action="submit"]', false, "Connecting…", "Connect");
+  }
+}
+
+/* ── Tool curation phase (bearer/none) ────────────────────────────────
+   The guided builder never registers a tool the admin hasn't reviewed —
+   each one defaults ON only if the server itself declared it read-only;
+   anything unmarked or mutating starts OFF and the admin switches it on
+   deliberately. The first pass of this flow skipped straight to
+   registering everything as enabled, which meant a connection was "live"
+   with its full read surface exposed the instant Connect succeeded, no
+   review step at all. This mirrors the builder's own default instead of
+   inventing a new rule (#2828 follow-up audit). */
+let curationTools = [];
+
+function renderCurationPhase(tools) {
+  curationTools = tools;
+  document.getElementById("connect-title").textContent = `${connectEntry.name} — choose tools`;
+  document.getElementById("connect-desc").textContent =
+    `${tools.length} tool${tools.length === 1 ? "" : "s"} discovered. Turn on the ones agents and analysts should be able to call — anything left off is never registered.`;
+  hideConnectError();
+  document.getElementById("connect-body").innerHTML = `
+    <div class="mcp-curation-list">
+      ${tools.map((t, i) => {
+        const defaultOn = t.read_only === true;
+        const mutating = toolIsMutating(t);
+        return `
+        <label class="mcp-curation-row">
+          <input type="checkbox" class="mcp-curation-check" data-idx="${i}" ${defaultOn ? "checked" : ""}>
+          <span class="mcp-curation-text">
+            <span class="mcp-curation-name">${esc(t.name)}${mutating ? '<span class="mcp-curation-write">writes</span>' : ""}</span>
+            ${t.description ? `<span class="mcp-curation-desc">${esc(t.description)}</span>` : ""}
+          </span>
+        </label>`;
+      }).join("")}
+    </div>`;
+  setActions(`
+    <button type="button" class="btn btn-secondary" data-close-modal="connect-modal">Cancel</button>
+    <button type="button" class="btn btn-primary" data-connect-action="continue-curation">Continue</button>
+  `);
+}
+
+async function runCurationContinue() {
+  const checked = Array.from(document.querySelectorAll(".mcp-curation-check:checked"))
+    .map((el) => curationTools[Number(el.dataset.idx)]);
+  setBusyOn('[data-connect-action="continue-curation"]', true, "Registering…", "Continue");
+  try {
+    if (checked.length) {
+      await registerDiscoveredTools(connectSourceId, checked);
+      renderGrantPhase(checked.length);
+    } else {
+      closeModal("connect-modal");
+      toast(`Connected to ${connectEntry.name} — no tools turned on yet. Enable some from Detail whenever you're ready.`, "success");
+      await Promise.all([loadSources(), loadCatalog()]);
+    }
+  } catch (e) {
+    showConnectError(e.message || "Could not register the selected tools.");
+  } finally {
+    setBusyOn('[data-connect-action="continue-curation"]', false, "Registering…", "Continue");
   }
 }
 
@@ -959,10 +1034,8 @@ function renderOauthDonePhase() {
   document.getElementById("connect-title").textContent = `${connectEntry.name} registered`;
   document.getElementById("connect-desc").textContent = "";
   document.getElementById("connect-body").innerHTML = `
-    <p class="mcp-connect-note">${esc(connectEntry.name)} is now available on this instance. Tool discovery needs a working
-    connection, so the fastest way to finish setup — curate which tools are exposed and grant a group — is to connect your
-    own account now. You can also leave that for later: analysts can connect their own account any time from
-    <a href="/me/connections">My Connections</a>, and setup finishes from this source's Detail page once someone has.</p>`;
+    <p class="mcp-connect-note">${esc(connectEntry.name)} is registered and ready for the whole organization.</p>
+    <p class="mcp-connect-note" style="margin-top:8px;">Nobody's connected yet — OAuth needs a real sign-in before its tools can be discovered. Connect your own account now to pick which tools are on and who can use them right away, or leave it for later: anyone can connect from <a href="/me/connections">My Connections</a>, and you'll finish tool selection and access from this source's Detail page once someone has.</p>`;
   hideConnectError();
   setActions(`
     <button type="button" class="btn btn-secondary" data-connect-action="done">Done for now</button>
@@ -977,6 +1050,7 @@ document.getElementById("connect-actions").addEventListener("click", (e) => {
   if (!act) return;
   const action = act.dataset.connectAction;
   if (action === "submit") { runConnect(); return; }
+  if (action === "continue-curation") { runCurationContinue(); return; }
   if (action === "grant") { runGrant(); return; }
   if (action === "skip-grant") {
     closeModal("connect-modal");
