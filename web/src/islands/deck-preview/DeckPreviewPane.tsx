@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { DeckPreview } from './api'
+import { DeckGoneError, type DeckPreview } from './api'
 import { filesUrl, type DeckTarget } from './events'
 
 type Props = {
@@ -18,9 +18,11 @@ declare global {
 export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
   const [current, setCurrent] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
-  // A failed refetch keeps the last good `deck` (React Query's behaviour), but
-  // its slide URLs may be dead — a deleted deck drops them — so show none.
-  const slides = !error && deck?.status === 'ready' ? deck.slides : []
+  // A failed refetch keeps the last good `deck` (React Query's behaviour).
+  // Its slide URLs stay valid through a transient failure, but a deleted deck
+  // drops them, so only that case hides the slides.
+  const gone = error instanceof DeckGoneError
+  const slides = !gone && deck?.status === 'ready' ? deck.slides : []
   useEffect(() => {
     setCurrent(0)
   }, [deck?.key])
@@ -75,7 +77,7 @@ export function DeckPreviewPane({ target, deck, error, onClose }: Props) {
       </header>
 
       <div className="deck-pane__body">
-        {error && (
+        {error && (gone || slides.length === 0) && (
           <p className="deck-pane__note" role="alert">
             {error.message}
           </p>

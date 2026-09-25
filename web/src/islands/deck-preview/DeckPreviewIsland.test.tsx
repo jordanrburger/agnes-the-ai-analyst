@@ -30,6 +30,7 @@ const rendering = {
 }
 
 const GONE = Symbol('404')
+const BAD_GATEWAY = Symbol('502')
 
 // Same idiom as the pilot's KnowledgeDigestsPage.test.tsx: a queue of bodies,
 // and every request's path + query recorded.
@@ -45,8 +46,9 @@ beforeEach(() => {
     const url = new URL(new Request(input, init).url)
     calls.push(url.pathname + url.search)
     const body = responses.length > 1 ? responses.shift() : responses[0]
-    const status = body === GONE ? 404 : 200
-    return new Response(JSON.stringify(body === GONE ? { detail: 'gone' } : body), {
+    const status = body === GONE ? 404 : body === BAD_GATEWAY ? 502 : 200
+    const failed = body === GONE || body === BAD_GATEWAY
+    return new Response(JSON.stringify(failed ? { detail: 'failed' } : body), {
       status,
       headers: { 'Content-Type': 'application/json' },
     })
@@ -199,6 +201,23 @@ describe('DeckPreviewIsland', () => {
       expect(calls).toHaveLength(1)
       await act(() => vi.advanceTimersByTimeAsync(READY_REFRESH_MS))
       await waitFor(() => expect(calls).toHaveLength(2))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the slides through a transient refetch failure', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      responses = [ready, BAD_GATEWAY]
+      renderIsland()
+      open()
+      await screen.findByRole('img', { name: 'Slide 1 of 3' })
+      await act(() => vi.advanceTimersByTimeAsync(READY_REFRESH_MS))
+      await waitFor(() => expect(calls).toHaveLength(2))
+      await act(() => vi.advanceTimersByTimeAsync(50))
+      expect(screen.getByRole('img', { name: 'Slide 1 of 3' })).toBeTruthy()
+      expect(screen.queryByRole('alert')).toBeNull()
     } finally {
       vi.useRealTimers()
     }

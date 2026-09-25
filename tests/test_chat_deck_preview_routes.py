@@ -151,3 +151,19 @@ def test_a_resaved_harvested_file_is_listed_once_as_its_newest_copy(monkeypatch)
     assert [e["path"] for e in entries] == ["outputs/notes.md", "outputs/deck.pptx"]
     assert entries[1]["size_bytes"] == 20
     assert mod._harvested_row_for_path("c1", "outputs/deck.pptx")["id"] == 3
+
+
+def test_the_listing_cap_drops_the_oldest_harvested_files(monkeypatch) -> None:
+    """A re-saved file moves to the end of the save order; the cap must not
+    then cut it off — it drops the oldest harvested files instead."""
+    from app.api import chat_session_files as mod
+
+    monkeypatch.setattr(mod, "_MAX_LIST_FILES", 3)
+    live = mod.SessionFilesResponse(files=[], truncated=False, source="host", supported=True)
+    harvested = [
+        {"path": f"outputs/{n}", "name": n, "size_bytes": 1, "modified_at": None}
+        for n in ("a.md", "b.md", "c.md", "deck.pptx")
+    ]
+    merged = mod._merge_harvested(live, harvested)
+    assert [f.path for f in merged.files] == ["outputs/b.md", "outputs/c.md", "outputs/deck.pptx"]
+    assert merged.truncated is True

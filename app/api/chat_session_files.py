@@ -873,14 +873,22 @@ def _merge_harvested(live: SessionFilesResponse, harvested: list[dict]) -> Sessi
     that was rewritten after its harvest, and its entry carries the mtime the
     harvested one cannot. Deliverables stay first (a stable sort, so each
     group keeps the order its source produced) and the whole thing stays
-    capped at ``_MAX_LIST_FILES``.
+    capped at ``_MAX_LIST_FILES``. When the harvested files do not all fit,
+    the cap drops the OLDEST ones: they arrive in save order, and the newest
+    saves are the ones a reader (and the turn-end deck pick) is looking for.
     """
     if not harvested:
         return live
     known = {f.path for f in live.files}
-    merged = list(live.files) + [SessionFileEntry(**h) for h in harvested if h["path"] not in known]
+    extra = [SessionFileEntry(**h) for h in harvested if h["path"] not in known]
+    # Harvested files sort right after the live deliverables, so that is the
+    # room the cap leaves them.
+    room = max(0, _MAX_LIST_FILES - sum(f.path.startswith(_OUTPUTS_PREFIX) for f in live.files))
+    dropped = len(extra) > room
+    extra = extra[len(extra) - room :] if dropped else extra
+    merged = list(live.files) + extra
     merged.sort(key=lambda f: not f.path.startswith(_OUTPUTS_PREFIX))
-    truncated = live.truncated or len(merged) > _MAX_LIST_FILES
+    truncated = live.truncated or dropped or len(merged) > _MAX_LIST_FILES
     return SessionFilesResponse(
         files=merged[:_MAX_LIST_FILES],
         truncated=truncated,

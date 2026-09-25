@@ -5,6 +5,9 @@ export type DeckPreview = components['schemas']['DeckPreviewResponse']
 /** Injected, as the pilot page does, so tests can give it an absolute base URL. */
 export type DeckApi = ReturnType<typeof createApiClient>
 
+/** The deck's file is gone: its slide URLs no longer resolve either. */
+export class DeckGoneError extends Error {}
+
 export async function fetchDeck(
   api: DeckApi,
   chatId: string,
@@ -15,11 +18,8 @@ export async function fetchDeck(
     params: { path: { chat_id: chatId }, query: key ? { path, key } : { path } },
   })
   if (error !== undefined || !response.ok || data === undefined) {
-    throw new Error(
-      response.status === 404
-        ? 'This file is no longer in the session.'
-        : `Deck preview failed (${response.status}).`,
-    )
+    if (response.status === 404) throw new DeckGoneError('This file is no longer in the session.')
+    throw new Error(`Deck preview failed (${response.status}).`)
   }
   return data
 }
