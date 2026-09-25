@@ -22,8 +22,8 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-# pytest's default `norecursedirs`.
-NORECURSE = (".*", "*.egg", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}")
+# pytest's default `norecursedirs` that can occur in this repo.
+NORECURSE = (".*", "*.egg", "build", "dist", "node_modules", "venv")
 PATTERNS = ("test_*.py", "*_test.py")
 
 
