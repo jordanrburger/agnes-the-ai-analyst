@@ -599,9 +599,24 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return snapshot
   }
 
+  private var _sessionPages: [ChatSessionScope: [String: Result<ConversationPage, Error>]] = [:]
+
+  /// Scripts a paged listing for `scope`: each cursor (`""` for the first
+  /// page) maps to that page's answer. Consulted by `listChatSessionsPage`
+  /// before the unpaged `sessions` fallbacks.
+  func setSessionPages(_ pages: [String: Result<ConversationPage, Error>], forScope scope: ChatSessionScope) {
+    lock.withLock { _sessionPages[scope] = pages }
+  }
+
   func listChatSessionsPage(
     executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
   ) async throws -> ConversationPage {
+    let scripted = lock.withLock { () -> Result<ConversationPage, Error>? in
+      guard let pages = _sessionPages[scope] else { return nil }
+      _listChatSessionsCalls.append((scope: scope, limit: limit, cursor: cursor))
+      return pages[cursor ?? ""] ?? .failure(AgnesCLIError.invalidJSON("unscripted cursor"))
+    }
+    if let scripted { return try scripted.get() }
     let rows = try await listChatSessions(
       executable: executable, scope: scope, limit: limit, cursor: cursor)
     let nextCursor = lock.withLock { () -> String? in

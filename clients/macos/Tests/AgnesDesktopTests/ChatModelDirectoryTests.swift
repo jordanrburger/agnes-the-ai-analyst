@@ -768,4 +768,44 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertTrue(model.isAgentPickerPresented)
     XCTAssertEqual(runner.startCount, 1, "no second launch was attempted")
   }
+
+  // MARK: - Reconciliation listing covers every page
+
+  /// The server answers 50 sessions by default; the listing that proves a
+  /// deletion must page through all of them, or an older open conversation
+  /// is taken for deleted.
+  func testTheReconciliationListingPagesThroughEverySession() async {
+    let cli = ChatTestCLI()
+    let first = (1...200).map { ConversationRow(id: "s\($0)") }
+    cli.setSessionPages(
+      [
+        "": .success(ConversationPage(rows: first, nextCursor: "p2")),
+        "p2": .success(ConversationPage(rows: [ConversationRow(id: "s275")], nextCursor: nil)),
+      ], forScope: .all)
+    let chat = ChatModel(cli: cli, executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+
+    let rows = await chat.fetchAllConversationsForReconciliation(
+      executable: URL(fileURLWithPath: "/tmp/agnes"))
+
+    XCTAssertEqual(rows?.count, 201)
+    XCTAssertEqual(rows?.last?.id, "s275")
+    XCTAssertEqual(cli.listChatSessionsCalls.map(\.cursor), [nil, "p2"])
+    XCTAssertTrue(cli.listChatSessionsCalls.allSatisfy { $0.scope == .all && $0.limit != nil })
+  }
+
+  /// A later page that fails leaves the listing incomplete, so nothing may
+  /// be judged deleted from it.
+  func testAFailedLaterPageYieldsNoReconciliationListing() async {
+    let cli = ChatTestCLI()
+    cli.setSessionPages(
+      [
+        "": .success(ConversationPage(rows: [ConversationRow(id: "s1")], nextCursor: "p2")),
+        "p2": .failure(AgnesCLIError.invalidJSON("boom")),
+      ], forScope: .all)
+    let chat = ChatModel(cli: cli, executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+
+    let rows = await chat.fetchAllConversationsForReconciliation(
+      executable: URL(fileURLWithPath: "/tmp/agnes"))
+    XCTAssertNil(rows)
+  }
 }

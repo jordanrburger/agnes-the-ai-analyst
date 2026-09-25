@@ -101,14 +101,36 @@ extension ChatModel {
   /// absent here is proof the server does not have it (deleted), not merely
   /// "this particular listing hasn't caught up". `--all` (rather than
   /// `--active`) is what lets an archived row be told apart from a deleted one
-  /// at all — both are absent from `--active`. Returns `nil` on any failure
-  /// (including mid-shutdown), so a caller never reconciles against a failed
-  /// fetch.
+  /// at all — both are absent from `--active`.
+  ///
+  /// Absence only proves deletion against EVERY session, and the server
+  /// answers one page (50 rows by default), so this follows `next_cursor`
+  /// to the end at the server's largest page size. Returns `nil` — never a
+  /// partial list — when any page fails, the workspace changes, quitting
+  /// begins, or the page ceiling is reached, so a caller never reconciles
+  /// against an incomplete fetch.
   public func fetchAllConversationsForReconciliation(executable: URL) async -> [ConversationRow]? {
-    guard !isTerminating else { return nil }
-    return try? await cli.listChatSessions(
-      executable: executable, scope: .all, limit: nil, cursor: nil)
+    let epoch = workspaceEpoch
+    var rows: [ConversationRow] = []
+    var cursor: String?
+    for _ in 0..<Self.reconciliationPageCeiling {
+      guard !isTerminating, epoch == workspaceEpoch else { return nil }
+      guard
+        let page = try? await cli.listChatSessionsPage(
+          executable: executable, scope: .all, limit: Self.reconciliationPageSize, cursor: cursor),
+        epoch == workspaceEpoch
+      else { return nil }
+      rows += page.rows
+      guard let next = page.nextCursor else { return rows }
+      cursor = next
+    }
+    return nil
   }
+
+  /// The server's largest `chat sessions` page (`SESSIONS_MAX_PAGE_SIZE`).
+  static let reconciliationPageSize = 200
+  /// Pages followed before giving up without reconciling (40 000 sessions).
+  static let reconciliationPageCeiling = 200
 
   private func listAgentRows() async {
     guard case .success(let executable) = executableLocator() else { return }
