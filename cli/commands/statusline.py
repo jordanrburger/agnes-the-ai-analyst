@@ -445,6 +445,9 @@ _SECRET_PATTERNS = (
     re.compile(r"(?i)\b(bearer|basic|token)\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"(?i)\b([a-z_]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key)[a-z_]*)\s*[=:]\s*[^\s,;&]+"),
     re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"),
+    # A URL's whole query string: signed URLs and tokens ride there under
+    # names no list keeps up with (`sig`, `key`, `X-Amz-Signature`, `code`).
+    re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^\s?#]*)\?[^\s#]*"),
 )
 
 
@@ -454,7 +457,8 @@ def _redact(text: str) -> str:
     text = redact_text(text)
     text = _SECRET_PATTERNS[0].sub(lambda m: f"{m.group(1)} [REDACTED]", text)
     text = _SECRET_PATTERNS[1].sub(lambda m: f"{m.group(1)}=[REDACTED]", text)
-    return _SECRET_PATTERNS[2].sub(lambda m: f"{m.group(1)}[REDACTED]@", text)
+    text = _SECRET_PATTERNS[2].sub(lambda m: f"{m.group(1)}[REDACTED]@", text)
+    return _SECRET_PATTERNS[3].sub(lambda m: f"{m.group(1)}?[REDACTED]", text)
 
 
 def _one_line(text: object) -> str:

@@ -602,12 +602,22 @@ def test_session_start_redacts_credentials_in_step_details(tmp_path, monkeypatch
         f"HTTP 500 Authorization: Bearer abc123def456ghi token={jwt_value} "
         "api_key=sk-live-XYZ98765 https://alice:hunter2@git.example.com/repo.git basic authentication failed"
     )
-    _write_update_log(tmp_path, _entry(steps=[{"stage": "marketplace", "status": "error", "detail": detail}]))
+    signed = "GET https://storage.example.com/b/o?X-Amz-Signature=deadbeef42&sig=Qz9 failed"
+    _write_update_log(
+        tmp_path,
+        _entry(
+            steps=[
+                {"stage": "marketplace", "status": "error", "detail": detail},
+                {"stage": "pull", "status": "error", "detail": signed},
+            ]
+        ),
+    )
     ctx = json.loads(_session_start(monkeypatch))["hookSpecificOutput"]["additionalContext"]
-    for secret in ("abc123def456ghi", jwt_value, "sk-live-XYZ98765", "hunter2", "alice:"):
+    for secret in ("abc123def456ghi", jwt_value, "sk-live-XYZ98765", "hunter2", "alice:", "deadbeef42", "Qz9"):
         assert secret not in ctx, secret
     assert "git.example.com" in ctx
     assert "basic authentication failed" in ctx  # prose is not a credential
+    assert "https://storage.example.com/b/o?[REDACTED]" in ctx
 
 
 def test_session_start_reads_the_report_the_updater_writes(tmp_path, monkeypatch):
@@ -669,3 +679,21 @@ def test_statusline_auth_line_keeps_failures_login_cannot_fix(tmp_path, monkeypa
     assert line.startswith("Agnes: CLI update failed · token expired, 1 step failing")
     assert "agnes auth login" in line
     assert len(line) <= 80
+
+
+def test_statusline_command_never_probes_the_server(monkeypatch):
+    # The bar renders constantly and `--session-start` is a synchronous hook:
+    # the root callback's version probe (3 s timeout) must not run for either.
+    import cli.main as main_mod
+    import cli.update_check as uc
+
+    calls = []
+    monkeypatch.delenv("AGNES_NO_UPDATE_CHECK", raising=False)
+    monkeypatch.setattr(uc, "check", lambda *a, **k: calls.append(a))
+    for argv in (["agnes", "statusline"], ["agnes", "statusline", "--session-start"]):
+        monkeypatch.setattr(main_mod.sys, "argv", argv)
+        main_mod._maybe_warn_outdated()
+    assert calls == []
+    monkeypatch.setattr(main_mod.sys, "argv", ["agnes", "catalog"])
+    main_mod._maybe_warn_outdated()
+    assert len(calls) == 1  # other commands still probe

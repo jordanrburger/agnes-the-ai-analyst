@@ -150,6 +150,22 @@ _MAINTENANCE_COMMANDS = frozenset(
 )
 
 
+# Commands that must not touch the network from the root callback. The
+# statusline runs on every status-bar refresh, and `agnes statusline
+# --session-start` is a SYNCHRONOUS SessionStart hook: the version probe's
+# 3 s timeout, paid whenever its 24 h cache lapses, would stall the bar or
+# the session start. The detached SessionStart `agnes update` already covers
+# version drift.
+_NO_PROBE_COMMANDS = frozenset({"statusline"})
+
+
+def _first_command() -> str | None:
+    for arg in sys.argv[1:]:
+        if not arg.startswith("-"):
+            return arg
+    return None
+
+
 def _is_maintenance_command() -> bool:
     """True if the current invocation IS an update-family command.
 
@@ -222,7 +238,11 @@ def _maybe_warn_outdated() -> None:
     try:
         import os
 
-        if not os.environ.get("AGNES_NO_UPDATE_CHECK") and not _is_maintenance_command():
+        if (
+            not os.environ.get("AGNES_NO_UPDATE_CHECK")
+            and not _is_maintenance_command()
+            and _first_command() not in _NO_PROBE_COMMANDS
+        ):
             from cli.config import get_server_url
             from cli.update_check import check
 
