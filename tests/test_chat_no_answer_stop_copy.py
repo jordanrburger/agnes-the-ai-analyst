@@ -280,6 +280,65 @@ class TestReloadRendersTheSameNoAnswerCopy:
         assert "This answer was interrupted before it finished." in body
 
 
+class TestReloadDoesNotDoubleRenderTheInterruptedNotice:
+    """A tool-first turn (a question raised with no preceding prose) has NO
+    text part, so ``m.parts`` is all-tool — the "degenerate row" branch below
+    used to push ``m.content`` into its own bubble via ``pushTextBubble``
+    unconditionally, and ``m.content`` IS the interrupted-turn notice for a
+    row ``_isInterruptedRow`` flags. The SEPARATE branch above then renders
+    the SAME text again (via ``chatErrorCopy``) in the warning note under it
+    — a reload showed the identical sentence twice.
+
+    Pinned structurally like ``TestReloadRendersTheSameNoAnswerCopy`` above
+    (the branch builds a DOM node; this repo has no jsdom to execute it),
+    node-executed where the logic is a pure ternary that does not need one.
+    """
+
+    def _degenerate_row_branch(self) -> str:
+        js = CHAT_JS.read_text()
+        start = js.index("// Degenerate row: tools but no text at all.")
+        end = js.index("\n", js.index("if (primary === null) pushTextBubble("))
+        return js[start:end]
+
+    def test_the_degenerate_branch_suppresses_content_for_an_interrupted_row(self):
+        body = self._degenerate_row_branch()
+        assert 'if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content);' in body, (
+            "an interrupted degenerate row must not re-push m.content — the warning note below already renders it"
+        )
+
+    def test_pushtextbubble_still_runs_for_an_interrupted_row(self):
+        """`primary` is dereferenced unconditionally right after this whole
+        `if/else` block (`const bubble = primary.querySelector(...)`), so
+        skipping the call outright for an interrupted row would crash on a
+        null `primary` — only the CONTENT is suppressed, never the call."""
+        body = self._degenerate_row_branch()
+        assert "pushTextBubble(" in body
+        assert "if (_isInterruptedRow(m)) return;" not in body, (
+            "the fix must still call pushTextBubble, just with empty content"
+        )
+
+    def test_the_ternary_evaluates_correctly_under_node(self):
+        script = """
+            function _isInterruptedRow(m) {
+              return Array.isArray(m.tool_calls) && m.tool_calls.some(tc => tc && tc.interrupted === true);
+            }
+            const calls = [];
+            const pushTextBubble = (text) => { calls.push(text); };
+            function degenerateRowPush(m) {
+              if (true) pushTextBubble(_isInterruptedRow(m) ? "" : m.content);
+            }
+            const interrupted = {
+              content: "This answer was interrupted before it finished.",
+              tool_calls: [{ interrupted: true, reason: "human_input_timeout" }],
+            };
+            const ordinary = { content: "ran a tool, said nothing else", tool_calls: [{ tool: "Bash" }] };
+            degenerateRowPush(interrupted);
+            degenerateRowPush(ordinary);
+            process.stdout.write(JSON.stringify(calls));
+            """
+        assert json.loads(_run_chat_js_snippet(script)) == ["", "ran a tool, said nothing else"]
+
+
 class TestNoAnswerMessageIsWhiteLabelSafe:
     """The server-authored half of the same bug: both sentences hardcoded
     the literal "Agnes" instead of the instance's configurable product

@@ -322,6 +322,17 @@ class _TurnState:
         #: does not degrade into a silently empty answer (the same reason
         #: the CLI's SSE consumer keeps a drop counter).
         self.dropped_events = 0
+        #: Set by ``_expire_question`` once its own graceful timeout has
+        #: actually stopped this turn (#2834 / TEAG-215 follow-up). The SSE
+        #: stream still winds down normally after that stop and reaches
+        #: ``_finish_turn`` like any other turn end — but the question's own
+        #: tool call already left ``state.tool_names`` non-empty, so without
+        #: this flag ``_finish_turn`` would emit an ``assistant_message``
+        #: frame with EMPTY content (there is nothing to say) on top of the
+        #: ``human_input_timeout`` notice the manager already persisted —
+        #: a second, near-empty assistant row with the orphaned question's
+        #: tool card.
+        self.stopped_for_no_answer = False
 
     def text(self) -> str:
         # Blank line between parts — the same block join the runner applies
@@ -775,6 +786,13 @@ class KaiEngineHandle:
             # suppress — and leaving the flag up would swallow a genuine
             # engine error for the rest of a turn that is still running.
             self._stop_requested = False
+        else:
+            # The turn actually stopped here, with nothing more to say — see
+            # the flag's docstring on `_TurnState`. Only when the stop
+            # actually landed: an unstopped turn is still running and its
+            # eventual `_finish_turn` must not have this turn's empty-content
+            # suppression applied to a real, later answer.
+            state.stopped_for_no_answer = True
         self.stdout.feed_frame(
             {
                 "type": "error",
@@ -1472,7 +1490,17 @@ class KaiEngineHandle:
                 expiry.cancel()
         state.question_expiries.clear()
         content = state.text()
-        if content or state.tool_names:
+        if state.stopped_for_no_answer and not content:
+            # The question's own tool call left `state.tool_names`
+            # non-empty, which would otherwise satisfy the `or` below and
+            # emit an `assistant_message` with EMPTY content — a second,
+            # near-empty assistant row alongside the `human_input_timeout`
+            # notice the manager already persisted, carrying nothing but the
+            # orphaned question's tool card (#2834 / TEAG-215 follow-up).
+            # Real partial prose generated before the stop landed still
+            # takes the branch below unchanged.
+            pass
+        elif content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface
             # usage on this stream. The manager hydrates both at persist from
             # the broker-observed turn counters (ChatManager._hydrate_frame_usage

@@ -2344,6 +2344,59 @@ def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
     asyncio.run(_run())
 
 
+def test_a_no_answer_stop_does_not_persist_a_second_empty_assistant_row():
+    """After a question times out with no preceding prose, the SSE stream
+    still winds down normally once the stop lands (the `finish` event that
+    follows in `_question_turn`'s `post` script), and `_finish_turn` still
+    runs. Its tail used to fire an `assistant_message` frame with EMPTY
+    content because the question's own tool call left `state.tool_names`
+    non-empty — a second, near-empty assistant row with the orphaned
+    question's tool card, right after the `human_input_timeout` notice
+    (#2834 / TEAG-215 follow-up). Exactly one terminal content-bearing
+    outcome (the `error` frame) must reach the client for this turn."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
+        assert resolved["decision"] == "timeout"
+
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+
+        # Let the gated stream's `post` script (tool-output-available, finish)
+        # run and the SSE stream close, which is what drives `_finish_turn`.
+        gate.set()
+        frames = await _read_trailing(handle, quiet_for=0.4)
+        assistant_messages = [f for f in frames if f.get("type") == "assistant_message"]
+        assert not assistant_messages, (
+            f"expected no assistant_message frame after a no-answer stop, got {assistant_messages}"
+        )
+        # The question's own tool call still resolves normally (the engine's
+        # `tool-output-available`/`finish` script) — only the redundant
+        # empty `assistant_message` is suppressed, and the stream still ends
+        # on exactly one `done`.
+        assert frames[-1]["type"] == "done", f"expected the stream to end on done, got {frames}"
+        assert [f["type"] for f in frames].count("done") == 1
+
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
 def test_the_stop_suppresses_the_engines_own_interruption_error():
     """One successful stop must reach the reader as ONE notice.
 

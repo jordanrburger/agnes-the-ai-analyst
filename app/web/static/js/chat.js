@@ -5699,8 +5699,14 @@ function renderMessage(m) {
     }
     // Degenerate row: tools but no text at all. The message still needs a
     // primary article to carry the copy row — appended LAST so the cards keep
-    // the positions they actually had.
-    if (primary === null) pushTextBubble(m.content);
+    // the positions they actually had. An interrupted row's `m.content` IS
+    // the timeout notice, and the `_isInterruptedRow` branch below already
+    // renders it (via `chatErrorCopy`) in the warning note under this
+    // bubble — passing it here too would show the identical sentence twice
+    // on reload (#2834 / TEAG-215). The bubble itself still must exist (code
+    // right after this block dereferences `primary` unconditionally), so it
+    // is pushed empty instead of skipped.
+    if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content);
   }
 
   const bubble = primary.querySelector(".msg-bubble");
