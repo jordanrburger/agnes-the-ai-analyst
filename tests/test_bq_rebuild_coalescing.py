@@ -275,3 +275,26 @@ def test_register_timeout_does_not_schedule_a_second_rebuild(fresh_slot, monkeyp
 
     assert any("slow-rebuild failure" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR)
     assert calls["n"] == 1
+
+
+def test_thread_start_failure_releases_the_slot(fresh_slot, monkeypatch):
+    """Thread exhaustion must not strand the slot: a claimed slot with no runner
+    would turn every later rebuild in the process into a silent no-op."""
+    calls = {"n": 0}
+    monkeypatch.setattr(admin_mod, "_materialize_bigquery_extract", lambda: calls.update(n=calls["n"] + 1) or {})
+
+    def refuse_start(self):
+        raise RuntimeError("can't start new thread")
+
+    real_start = threading.Thread.start
+    monkeypatch.setattr(threading.Thread, "start", refuse_start)
+    bg = BackgroundTasks()
+    assert admin_mod._run_bigquery_materialize_with_timeout(bg) == {"status": "timeout"}
+    assert fresh_slot.is_idle()
+    monkeypatch.setattr(threading.Thread, "start", real_start)
+
+    # The fallback BackgroundTask acquires the slot and runs the rebuild.
+    assert len(bg.tasks) == 1
+    bg.tasks[0].func()
+    assert calls["n"] == 1
+    assert fresh_slot.is_idle()

@@ -7307,9 +7307,11 @@ class _SingleFlightRebuild:
     runner ``pending`` and returns. The runner, when its pass finishes, runs
     exactly one more pass if anything was marked while it ran — that pass
     reads the registry after every write that asked for it — and releases the
-    slot otherwise. Scope is one process: separate uvicorn workers each keep
-    their own slot, and ``_INIT_EXTRACT_LOCK`` in the extractor still
-    serializes the file swap across them.
+    slot otherwise. Scope is one process: with ``UVICORN_WORKERS > 1`` each
+    worker keeps its own slot, and nothing here serializes their extract-file
+    swaps — ``_INIT_EXTRACT_LOCK`` in the extractor is a process-local RLock
+    too. That cross-process gap predates this class; it only narrows it, by
+    running fewer rebuilds per process.
     """
 
     def __init__(self) -> None:
@@ -7342,6 +7344,17 @@ class _SingleFlightRebuild:
                 run_pass()
             except Exception:  # pragma: no cover — run_pass logs its own failures
                 logger.exception("BQ coalesced rebuild pass crashed")
+
+    def abandon(self) -> None:
+        """Release the slot without running — for a holder that could not start its pass.
+
+        Also clears ``pending``: the caller hands the work to a fresh
+        BackgroundTask, whose pass reads the registry after every write that
+        marked it, so those requests are covered there.
+        """
+        with self._lock:
+            self._running = False
+            self._pending = False
 
     def is_idle(self) -> bool:
         with self._lock:
@@ -7535,7 +7548,18 @@ def _run_bigquery_materialize_with_timeout(
             done.set()
 
     t = threading.Thread(target=_worker, daemon=True, name="bq-register-rebuild")
-    t.start()
+    try:
+        t.start()
+    except RuntimeError:
+        # `Thread.start` raises when the process cannot start a thread (thread
+        # exhaustion). The slot was claimed above for a runner that will never
+        # exist; holding it would make every later rebuild in this process
+        # coalesce into nothing until a restart. Release it and fall back to
+        # the BackgroundTask path, which re-acquires the slot itself.
+        logger.exception("BQ post-register rebuild thread failed to start — falling back to a BackgroundTask")
+        _BQ_REBUILD.abandon()
+        background.add_task(_materialize_bigquery_extract_bg)
+        return {"status": "timeout"}
     done.wait(_BQ_SYNC_REGISTER_TIMEOUT_S)
     with state_lock:
         finished = done.is_set()
