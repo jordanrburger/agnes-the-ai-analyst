@@ -405,16 +405,19 @@
               <time datetime="{{ s.next_run_at }}" data-hydrated="1" data-act-when>{{ s.next_run_at[:16] | replace('T', ' ') }} UTC</time>
               {#- The run is going to happen AND it is going to hit a source the
                   owner's sign-in to has lapsed. Said in the cell that promises
-                  the run, with the fix beside it — a confident "in 6h" over a
-                  run that cannot use its data is the one thing this page
-                  exists not to do. -#}
+                  the run — a confident "in 6h" over a run that cannot use its
+                  data is the one thing this page exists not to do. -#}
+              {#- The fix lives ONCE, on the card above the table, for every
+                  lapsed sign-in. A row repeats a link only for what the card
+                  does not list: a connection never set up (`not_connected`),
+                  whose way out is Connect, not Reconnect. -#}
               {%- if s.connection_issues | length == 1 %}{% set c = s.connection_issues[0] %}
-              <span class="act-conn-note"><span class="act-conn-note__txt">{{ 'Connection to ' ~ c.name ~ ' expired' if c.kind == 'expired' else c.name ~ ' not connected' }}</span> · <a class="act-conn-note__fix" href="{{ c.href }}">Reconnect</a></span>
+              <span class="act-conn-note"><span class="act-conn-note__txt">{{ 'Connection to ' ~ c.name ~ ' expired' if c.kind == 'expired' else c.name ~ ' not connected' }}</span>{% if c.kind != 'expired' %} · <a class="act-conn-note__fix" href="{{ c.href }}">Connect</a>{% endif %}</span>
               {%- elif s.connection_issues | length > 1 %}
               {#- Several at once: one line, to My connections as a whole —
                   a stack of one line per connection turned the row into a
                   paragraph, and the card above names each of them. -#}
-              <span class="act-conn-note" title="{{ s.connection_issues | map(attribute='name') | join(', ') }}"><span class="act-conn-note__txt">{{ s.connection_issues | length }} connections expired</span> · <a class="act-conn-note__fix" href="/me/connections">Reconnect</a></span>
+              <span class="act-conn-note" title="{{ s.connection_issues | map(attribute='name') | join(', ') }}"><span class="act-conn-note__txt">{{ s.connection_issues | length }} connection{{ 's' if s.connection_issues | length != 1 }} {{ 'expired' if s.connection_issues | selectattr('kind', 'equalto', 'expired') | list | length == s.connection_issues | length else 'unavailable' }}</span>{% if s.connection_issues | rejectattr('kind', 'equalto', 'expired') | list %} · <a class="act-conn-note__fix" href="/me/connections">Connect</a>{% endif %}</span>
               {%- endif -%}
             {%- elif not s.enabled -%}
               <span class="act-muted">Paused</span>

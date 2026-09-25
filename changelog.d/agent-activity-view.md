@@ -46,7 +46,7 @@
   page — it used to depend on a stylesheet only a few pages load, so on the
   others the action rendered as a bare underlined link.
 - The Show filter's counts mean what the rows show: "Connection expired" is
-  the schedules about to run into one (the rows carrying Reconnect), and
+  the schedules about to run into one (the rows warning under Next run), and
   "Hasn't run yet" excludes a schedule that was queued but has no recorded
   outcome. Dismissing a run takes its row out of "Needs you" at once, and
   pausing or resuming a schedule keeps the search, filter and sort you were in.

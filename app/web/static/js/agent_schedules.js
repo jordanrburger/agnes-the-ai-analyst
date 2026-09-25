@@ -102,7 +102,7 @@
     // putting it here rather than only in the transcript matters — see below.
     var failed = run.status === "failed";
     var text = run.summary || run.error_message || (failed ? "Failed with no message" : "");
-    row.appendChild(cell("act-run-sum" + (failed ? " act-run-sum--error" : ""), text));
+    row.appendChild(cell("act-run-sum", text));
 
     // A run that failed never got far enough to write a conversation, so
     // there is nothing to open. Said in words rather than offered as a link

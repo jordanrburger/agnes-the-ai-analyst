@@ -417,6 +417,48 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
         assert "Connection to Jira expired" in html, "the Next run cell promised a run that will fail"
         assert "|connection" in html and 'value="connection"' in html, "not findable through the Show filter"
         assert "act-narrative" not in html, "the summary sentence is back"
+        assert 'class="act-conn-note__fix"' not in html, (
+            "the card above already carries Reconnect; repeating it on every row made one lapsed "
+            "sign-in read as many problems"
+        )
+
+    def test_a_connection_never_set_up_keeps_its_link_on_the_row(self, web_client, admin_cookie, monkeypatch):
+        """The card lists LAPSED sign-ins only, so a `not_connected` issue has
+        no fix anywhere else on the page: the row keeps a Connect link."""
+        import app.services.agent_activity as svc
+
+        def fake(owner_user_id, *, now=None, connections=None):
+            base = {
+                "id": "s1",
+                "agent_id": "a1",
+                "agent_name": "Delivery Health",
+                "agent_slug": "dh",
+                "agent_is_default": False,
+                "name": "morning-check",
+                "schedule": "daily 06:00",
+                "prompt": "p",
+                "enabled": True,
+                "last_run_at": None,
+            }
+            issue = {
+                "id": "src_linear",
+                "name": "Linear",
+                "auth_kind": "oauth",
+                "kind": "not_connected",
+                "href": "/me/connections?source=src_linear",
+            }
+            return svc.OwnerSchedules(
+                rows=[svc._row(base, None, (), [issue], now=NOW)],
+                runs_available=True,
+                lapsed_connections=[],
+            )
+
+        monkeypatch.setattr(svc, "owner_schedules", fake)
+        html = _get(web_client, admin_cookie)
+
+        assert 'id="act-conn-card"' not in html
+        assert "Linear not connected" in html
+        assert '<a class="act-conn-note__fix" href="/me/connections?source=src_linear">Connect</a>' in html
 
     def test_several_expired_at_once_read_as_one_card_and_one_line(self, web_client, admin_cookie, monkeypatch):
         import app.services.agent_activity as svc
@@ -466,11 +508,10 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
         assert "2 connections expired" in html, "the row should say how many, on one line"
         assert "Connection to Jira expired" not in html, "the row must not stack one line per connection"
 
-    def test_the_script_leaves_reconnect_to_the_two_places_that_own_it(self):
-        """The card and the Next run cell. Not the row menu (it acts on the
-        schedule, and the row already carries the link) and not a failed run's
-        line (that run failed for its own reason; a fix beside it implies a
-        cause nobody established)."""
+    def test_the_script_leaves_reconnect_to_the_card(self):
+        """Reconnect lives on the card above the table. Not the row menu (it
+        acts on the schedule) and not a failed run's line (that run failed for
+        its own reason; a fix beside it implies a cause nobody established)."""
         from pathlib import Path
 
         js = Path("app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")

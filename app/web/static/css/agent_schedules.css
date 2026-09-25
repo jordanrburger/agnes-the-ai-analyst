@@ -311,13 +311,12 @@
 }
 /* The summary is the agent's own sentence about what it did, so it gets the
    room. It wraps rather than truncating — a half-sentence is worse than two
-   lines. */
+   lines. A failed run's error reads in body ink like any other summary: the
+   Failed badge beside it already carries the colour, and a red sentence on
+   top of a red badge made one failure read as two. */
 .act-run-sum {
     min-width: 0;
     line-height: 1.5;
-}
-.act-run-sum--error {
-    color: var(--ds-accent-danger-ink);
 }
 .act-run-link {
     font-size: 12.5px;
@@ -493,7 +492,9 @@
    second word would only repeat it — what the dot adds is that nobody has
    acknowledged it, which is precisely what the count counts. The same
    affordance an unread marker uses, for the same reason, and it clears on
-   Dismiss while the run stays failed.
+   Dismiss while the run stays failed — so it wears the unread colour, not
+   danger. Red on this page means "this run failed" and lives on the badge;
+   the dot means "you have not looked yet", which is a different fact.
 
    It occupies its slot on every row (transparent when there is nothing to
    say), so a row gaining or losing one never shifts the name beside it. */
@@ -505,7 +506,7 @@
     background: transparent;
 }
 .act-row--attn .act-attn-dot {
-    background: var(--ds-accent-danger-line, var(--ds-accent-danger-ink));
+    background: var(--ds-primary);
 }
 .act-row--attn .act-name {
     font-weight: 700;
@@ -514,12 +515,13 @@
 /* ── "· 1 earlier needs you" beside a Succeeded badge ─────────────────────
    The newest run succeeded, an older one failed and nobody has seen it. The
    dot on the row says SOMETHING is unseen; this says what, in the cell that
-   would otherwise be claiming all is well. Danger ink, small, because it is a
-   qualification of the badge beside it rather than a second badge. */
+   would otherwise be claiming all is well. Secondary ink, small, because it is
+   a qualification of the badge beside it rather than a second badge — and the
+   row's dot already carries the "unseen" colour. */
 .act-attn-note {
     margin-left: 6px;
     font-size: 12px;
-    color: var(--ds-accent-danger-ink);
+    color: var(--ds-text-secondary);
     white-space: nowrap;
 }
 .act-attn-note--err { color: var(--ds-accent-danger-ink); }
@@ -541,12 +543,15 @@
 .act-listhead { display: flex; align-items: center; margin: 12px 0 6px; padding: 0 2px; min-height: 22px; }
 .act-count { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-muted); }
 
-/* ── "Connection to X expired · Reconnect", under a Next run time ─────────
-   The run is going to happen and is going to fail; this is said where the
-   run is promised, with the fix beside it. Danger ink for the fact, the
-   page's link colour for the way out. */
+/* ── "Connection to X expired", under a Next run time ────────────────────
+   The run is going to happen and will be short of that data; this is said
+   where the run is promised. Warning ink, not danger: nothing has failed yet,
+   and the same lapsed sign-in repeated in red on every row it touches made
+   one problem read as many. The fix lives once, on the card above the table;
+   a row carries its own link only when that card does not cover it (a
+   connection never set up — the card lists lapsed sign-ins only). */
 .act-conn-note { display: block; margin-top: 3px; font-size: 12px; line-height: 1.35; white-space: nowrap; }
-.act-conn-note__txt { color: var(--ds-accent-danger-ink); }
+.act-conn-note__txt { color: var(--ds-accent-warn-ink); }
 .act-conn-note__fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
 .act-conn-note__fix:hover, .act-conn-note__fix:focus-visible { text-decoration: underline; }
 

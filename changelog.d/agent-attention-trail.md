@@ -42,9 +42,16 @@
   watching. `/agents/schedules` now says so up front, in two places that
   each say something the other cannot: one notice at the top — the same
   panel the Agents tab uses — naming every lapsed connection with how many
-  schedules it blocks, with **Reconnect**, and "Connection to X expired · Reconnect" (or "2 connections
-  expired") under the next run of every affected schedule. A `Connection
-  expired` filter finds them.
+  schedules it blocks, with **Reconnect**, and "Connection to X expired" (or
+  "2 connections expired") under the next run of every affected schedule. A
+  `Connection expired` filter finds them.
+- **Red on the Schedules page means a run failed, and nothing else.** The
+  unseen-run dot and "· 1 earlier needs you" read as unread markers, a failed
+  run's error sentence reads in body text beside its Failed badge, and a
+  lapsed connection is a warning under Next run with its Reconnect on the
+  card alone — only a connection never set up, which the card does not list,
+  keeps a Connect link on its row. Before, one expired sign-in repeated in
+  red on every row it touched made a mostly healthy page look broken.
 - The summary sentence above the table is gone: the toolbar's Show filter
   carries the same counts against each option, and the badge already says
   how many schedules need you.
