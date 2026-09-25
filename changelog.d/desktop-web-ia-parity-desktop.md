@@ -45,3 +45,11 @@
   in the web's own group order and labels; `chat sessions files` reads the
   CLI's `files` array (`path`/`name`/`size_bytes`/`modified_at`) instead of
   an invented `items` shape.
+- **Rail search works against the real Agnes CLI, and Library detail lists
+  what it contains.** The desktop sent `agnes search <term> --limit N --json`,
+  which the CLI rejects; it now sends the options first. A Library item's
+  skills, agents, commands, MCP servers and tables were silently empty
+  because the CLI returns them as objects; they now show.
+- **Signing out or switching workspace clears the rail search.** The typed
+  term, its results and a pending jump into Library no longer carry over to
+  the next account, and a search still running at the switch is discarded.

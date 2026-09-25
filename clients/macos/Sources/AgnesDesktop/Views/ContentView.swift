@@ -40,7 +40,7 @@ struct ContentView: View {
     _coordinator = StateObject(
       wrappedValue: RefreshCoordinator(
         account: account, library: library, agents: agents, chats: chats,
-        dashboard: chatDashboard, chat: chat))
+        dashboard: chatDashboard, chat: chat, app: model))
   }
 
   var body: some View {

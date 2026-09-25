@@ -367,6 +367,11 @@ final class AppModel: ObservableObject {
 
   // MARK: - Rail search (spec 5.9)
 
+  /// Bumped by `invalidateWorkspace()`. A search stamps it when it starts
+  /// and drops its own completion if it moved meanwhile, so hits (or an
+  /// error) from the previous workspace never land in the new one.
+  private var searchWorkspaceEpoch = 0
+
   func runSearch(executable: URL) async {
     let term = railSearchTerm.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !term.isEmpty else {
@@ -375,16 +380,38 @@ final class AppModel: ObservableObject {
       return
     }
     guard !isSearching else { return }
+    let epoch = searchWorkspaceEpoch
     isSearching = true
-    defer { isSearching = false }
+    // Only the search that still owns the spinner may clear it: after a
+    // workspace change the new workspace's own search may be running.
+    defer { if epoch == searchWorkspaceEpoch { isSearching = false } }
     do {
-      searchResults = try await cli.search(
+      let results = try await cli.search(
         executable: executable, term: term, limit: Self.searchResultLimit)
+      guard epoch == searchWorkspaceEpoch else { return }
+      searchResults = results
       searchError = nil
     } catch {
+      guard epoch == searchWorkspaceEpoch else { return }
       searchResults = nil
       searchError = error.localizedDescription
     }
+  }
+
+  /// External review S1: a workspace change (sign-out included) drops the
+  /// rail search — the typed term, its hits, its error — and any pending
+  /// Library reveal a hit had queued, synchronously, and fences off every
+  /// search still in flight. `RefreshCoordinator.invalidateCaches()` calls
+  /// this alongside every other cache it drops.
+  func invalidateWorkspace() {
+    searchWorkspaceEpoch += 1
+    isSearching = false
+    railSearchTerm = ""
+    searchResults = nil
+    searchError = nil
+    pendingLibraryRowKey = nil
+    pendingLibraryRowFallbackPath = nil
+    pendingLibraryRowFallbackWebURL = nil
   }
 
   /// Final review, I6: native when the server said so, browser otherwise —

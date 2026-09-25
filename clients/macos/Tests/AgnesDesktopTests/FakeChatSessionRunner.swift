@@ -441,6 +441,63 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     continuation?.resume()
   }
 
+  // MARK: - Generic call gates (workspace-isolation review fixes)
+
+  private var _armedGates: [String: Int] = [:]
+  private var _gateWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+  private var _detailByID: [String: Result<LibraryDetail, Error>] = [:]
+  private var _filesByConversation: [String: [ConversationFile]] = [:]
+
+  /// Arms the next `count` calls of `method` (e.g. "search", "libraryShow")
+  /// to suspend until `resume(_:)` releases them one at a time, FIFO. A call
+  /// reads its scripted answer only AFTER it is released, so a test can
+  /// change the answer while the call is suspended.
+  func blockNext(_ method: String, count: Int = 1) {
+    lock.withLock { _armedGates[method, default: 0] += count }
+  }
+
+  func waitUntilBlocked(_ method: String, count: Int = 1, maxAttempts: Int = 10_000) async {
+    var attempts = 0
+    while lock.withLock({ (_gateWaiters[method]?.count ?? 0) < count }), attempts < maxAttempts {
+      await Task.yield()
+      attempts += 1
+    }
+  }
+
+  /// Releases the OLDEST suspended call of `method`; `last: true` releases
+  /// the newest instead, for an out-of-order completion.
+  func resume(_ method: String, last: Bool = false) {
+    let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+      guard var waiters = _gateWaiters[method], !waiters.isEmpty else { return nil }
+      let next = last ? waiters.removeLast() : waiters.removeFirst()
+      _gateWaiters[method] = waiters
+      return next
+    }
+    continuation?.resume()
+  }
+
+  private func gate(_ method: String) async {
+    let armed = lock.withLock { () -> Bool in
+      guard let count = _armedGates[method], count > 0 else { return false }
+      _armedGates[method] = count - 1
+      return true
+    }
+    guard armed else { return }
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      lock.withLock { _gateWaiters[method, default: []].append(continuation) }
+    }
+  }
+
+  /// A per-id `libraryShow` answer, consulted before `libraryDetailResult`.
+  func setLibraryDetail(_ result: Result<LibraryDetail, Error>, forID id: String) {
+    lock.withLock { _detailByID[id] = result }
+  }
+
+  /// A per-conversation file listing, consulted before `filesResult`.
+  func setFiles(_ files: [ConversationFile], forConversation id: String) {
+    lock.withLock { _filesByConversation[id] = files }
+  }
+
   private var _hangListingsUntilCancelled = false
   private var _listingsInFlight = 0
   private var _listingsCancelled = 0
@@ -619,6 +676,8 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return try result.get()
   }
   func libraryShow(executable: URL, kind: String, id: String) async throws -> LibraryDetail {
+    await gate("libraryShow")
+    if let byID = lock.withLock({ _detailByID[id] }) { return try byID.get() }
     guard let result = libraryDetailResult else {
       throw AgnesCLIError.invalidJSON("not used")
     }
@@ -626,6 +685,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
   func libraryAdd(executable: URL, kind: String, id: String) async throws -> LibraryRow {
     lock.withLock { _libraryAddRemoveCalls.append((kind: kind, id: id)) }
+    await gate("libraryAdd")
     guard let result = libraryMutateResult else {
       throw AgnesCLIError.invalidJSON("not used")
     }
@@ -639,6 +699,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return try result.get()
   }
   func libraryUpload(executable: URL, file: URL) async throws -> LibraryRow {
+    await gate("libraryUpload")
     guard let result = libraryMutateResult else {
       throw AgnesCLIError.invalidJSON("not used")
     }
@@ -671,6 +732,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func conversationFilesPage(executable: URL, conversationID: String) async throws
     -> ConversationFilesPage
   {
+    await gate("conversationFilesPage")
+    if let byID = lock.withLock({ _filesByConversation[conversationID] }) {
+      return ConversationFilesPage(files: byID, truncated: false)
+    }
     guard let result = filesResult else { return ConversationFilesPage(files: [], truncated: false) }
     return ConversationFilesPage(files: try result.get(), truncated: filesTruncated)
   }
@@ -704,7 +769,8 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func cancel(requestID: UUID) {}
   func cancelAll() {}
   func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse {
-    try searchResult.get()
+    await gate("search")
+    return try searchResult.get()
   }
 
   // Every other `AgnesCLIProviding` surface (whoami through search) is

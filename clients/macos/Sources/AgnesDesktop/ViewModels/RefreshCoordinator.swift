@@ -39,6 +39,9 @@ public final class RefreshCoordinator: ObservableObject {
   private let chats: ChatsBrowseModel
   private let dashboard: ChatDashboardModel
   private let chat: ChatModel
+  /// The rail search's owner. Optional only so a test that does not care
+  /// about search can leave it out; production always passes it.
+  private let app: AppModel?
   private let scheduler: any RefreshScheduling
   private var timerTask: Task<Void, Never>?
   /// The last executable any `refreshAll` was given — what a mutation fired
@@ -93,11 +96,14 @@ public final class RefreshCoordinator: ObservableObject {
   /// produced without inferring it from CLI call counts.
   var onSweepForTesting: (@MainActor (Reason) -> Void)?
 
-  public init(
+  // Internal, not public: `AppModel` is an internal type.
+  init(
     account: AccountModel, library: LibraryBrowseModel, agents: AgentsBrowseModel,
     chats: ChatsBrowseModel, dashboard: ChatDashboardModel, chat: ChatModel,
+    app: AppModel? = nil,
     scheduler: any RefreshScheduling = SystemRefreshScheduler()
   ) {
+    self.app = app
     self.account = account
     self.library = library
     self.agents = agents
@@ -228,6 +234,7 @@ public final class RefreshCoordinator: ObservableObject {
   /// Drops every cached list — the chat directory (Fix round 1, Critical
   /// 2) included, not just Library/Agents/Chats/the dashboard.
   public func invalidateCaches() {
+    app?.invalidateWorkspace()
     library.invalidate()
     agents.invalidate()
     chats.invalidate()
