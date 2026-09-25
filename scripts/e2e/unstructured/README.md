@@ -1,6 +1,6 @@
 # Unstructured-data pipeline — E2E test pack
 
-Small, dependency-light Python scripts that exercise the fact-graph-over-
+Small, dependency-light Python scripts that exercise the node-graph-over-
 Collections pipeline against a **live, running Agnes instance** over its
 real HTTP API — never mocked, never in-process. They prove (or catch a
 regression in) the acceptance gates described in
@@ -11,15 +11,15 @@ and the first live execution of this style of probe,
 [`docs/superpowers/runs/2026-08-28-run-p-planted.md`](../../../docs/superpowers/runs/2026-08-28-run-p-planted.md).
 
 This is an *ops/verification* tool, not a pytest suite — it belongs beside
-the pytest-based `tests/db_pg/test_facts_*.py` files (which prove the same
+the pytest-based `tests/db_pg/test_graph_*.py` files (which prove the same
 gates at the repository layer, in-process, with a real Postgres fixture),
 not instead of them. Run this pack when you need to know whether a
 **deployed** instance actually enforces these gates end-to-end.
 
 ## Prerequisites
 
-- A running Agnes instance with a Postgres backend (`facts_repo()` and
-  `facts_ingest_runs_repo()` are PG-only — the A3 ratchet; every check that
+- A running Agnes instance with a Postgres backend (`graph_repo()` and
+  `graph_ingest_runs_repo()` are PG-only — the A3 ratchet; every check that
   needs them fails clean with `501 requires_postgres_backend` on a
   DuckDB-backed instance rather than crashing, but the checks themselves
   won't pass).
@@ -71,7 +71,7 @@ python scripts/e2e/unstructured/05_extraction_seam.py     # needs sharepoint.ena
 
 Each script is standalone and idempotent — run any subset, in any order,
 any number of times. 01 is the recommended first step only because its
-output (facts/extraction flag state) tells you which of 02-05 can possibly
+output (graph/extraction flag state) tells you which of 02-05 can possibly
 pass before you spend time chasing a false failure.
 
 ## What each PASS proves
@@ -79,7 +79,7 @@ pass before you spend time chasing a false failure.
 - **01** — the instance is reachable and its DB schema check passes; the
   admin token actually authenticates (and a missing/garbage token is
   actually refused — auth that always says yes would pass this test too if
-  it only checked the happy path); the live `facts`/`extraction` flag
+  it only checked the happy path); the live `graph`/`extraction` flag
   states are reported (informational — a flag being off is not itself a
   failure of this script).
 - **02** — `POST /api/graph/ingest` enforces its two door-gates *before*
@@ -88,7 +88,7 @@ pass before you spend time chasing a false failure.
   with no `anonymization` declaration is refused (403
   `anonymization_not_declared`) — closing the fail-open path a silent
   connect-wizard config wipe used to open (see `docs/anonymization.md`).
-- **03** — RBAC on the fact graph holds over the real HTTP surface: an
+- **03** — RBAC on the node graph holds over the real HTTP surface: an
   ungranted caller sees nothing of a fact evidenced only in collections
   they cannot read (S1); a hidden attribute never surfaces via `search`'s
   projection *or* its `filters` (S2, "the attribute oracle" — the one most
@@ -97,7 +97,7 @@ pass before you spend time chasing a false failure.
   is nothing here" from "there is something you can't see" (S6); an edge's
   visibility is never inferred from its endpoints' visibility (S3).
 - **04** — a string that should have been redacted before it ever reached
-  Agnes does not resurface on any Agnes-side reader surface (facts search,
+  Agnes does not resurface on any Agnes-side reader surface (graph search,
   a bounded sample of claims, collections search, and optionally a named
   collection's document preview/raw endpoints). **This does not prove the
   anonymizer ran or ran correctly** on a batch pushed in through
@@ -116,7 +116,7 @@ pass before you spend time chasing a false failure.
 |---|---|---|
 | `401` on everything, even with a token set | Token expired/revoked, or wrong instance URL | Reissue the PAT; confirm `AGNES_BASE_URL` |
 | `403 anonymization_not_declared` on a batch you did NOT expect to be anonymize-marked | A stale SharePoint scope from a prior test run, or a real connection's scope config | `GET /api/admin/sharepoint/connections/{id}/scopes` — check `anonymize` per row |
-| `501 requires_postgres_backend` on any facts endpoint | The instance is DuckDB-backed | Facts is PG-only by design (A3 ratchet) — point the pack at a PG-backed instance, or expect 02/03/04's facts-dependent checks to SKIP/fail clean, never crash |
+| `501 requires_postgres_backend` on any graph endpoint | The instance is DuckDB-backed | The node graph is PG-only by design (A3 ratchet) — point the pack at a PG-backed instance, or expect 02/03/04's graph-dependent checks to SKIP/fail clean, never crash |
 | `404` on every `/api/graph/*` call | `graph.enabled` is off | Check via 01's flag report, or `POST /api/admin/server-config` with `{"graph": {"enabled": true}}` |
 | 05 SKIPs with "sharepoint.enabled is off" | Feature flag off by default | `instance.yaml`'s `sharepoint: enabled:` key, or `AGNES_SHAREPOINT_ENABLED=1` |
 | 05 fails with `extraction_dependencies_missing` | `sharepoint.enabled` is on but the `extraction` optional extra is not installed on this process | `pip install 'agnes[extraction]'` (or an image built with `--build-arg EXTRA_EXTRAS=,extraction`) |
