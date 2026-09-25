@@ -3629,6 +3629,55 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   line-height: 1.4;
 }
 
+/* TEAG-212: the "Choose from previous uploads" picker (Dialog 4). */
+.cloud-chat-existing-uploads-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.cloud-chat-existing-upload-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md, 8px);
+  background: var(--ds-surface-dim);
+}
+.cloud-chat-existing-upload-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cloud-chat-existing-upload-name {
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-chat-existing-upload-meta {
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+}
+.cloud-chat-existing-upload-use {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+#chat-existing-status,
+#chat-existing-empty {
+  text-align: center;
+  padding: var(--space-4) 0;
+}
+
 /* Drop zone — shared across data / image+doc / store dialogs. */
 .cloud-chat-drop-zone {
   border: 1.5px dashed var(--ds-border);

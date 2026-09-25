@@ -610,6 +610,13 @@
               <span class="cloud-chat-plus-menu-item-hint">PDF, image, text &mdash; or just paste or drag one into the box</span>
             </span>
           </li>
+          <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
+              data-upload-action="existing">
+            <span class="cloud-chat-plus-menu-item-text">
+              <span class="cloud-chat-plus-menu-item-label">Previous upload</span>
+              <span class="cloud-chat-plus-menu-item-hint">Reuse a file from one of your other conversations</span>
+            </span>
+          </li>
         </ul>
       </span>
       {# The placeholder says what the FIELD is for, and nothing else.
@@ -952,6 +959,34 @@
         <div class="cloud-chat-upload-actions">
           <button type="button" class="btn btn-secondary" data-close-upload>Cancel</button>
           <button type="button" id="chat-media-submit" class="btn btn-primary" disabled>Upload</button>
+        </div>
+      </div>
+    </div>
+
+    {# Dialog 4: Attach an existing upload from another chat (TEAG-212).
+       An upload is scoped to the chat it landed in; this is the explicit,
+       user-driven way to reuse one elsewhere instead of it happening
+       automatically. #}
+    <div id="chat-upload-existing-overlay" class="cloud-chat-upload-overlay" hidden
+         role="dialog" aria-modal="true" aria-labelledby="chat-upload-existing-title">
+      <div class="cloud-chat-upload-panel">
+        <div class="cloud-chat-upload-panel-head">
+          <h2 id="chat-upload-existing-title" class="cloud-chat-upload-panel-title">Choose from previous uploads</h2>
+          <button type="button" class="cloud-chat-upload-close" data-close-upload aria-label="Close">&#x2715;</button>
+        </div>
+        <p class="cloud-chat-upload-desc">
+          Files you've uploaded in your other conversations. Picking one makes it
+          available here too &mdash; it stays available in the conversation it
+          came from as well.
+        </p>
+        <div id="chat-existing-status" class="cloud-chat-upload-desc" hidden>Loading&hellip;</div>
+        <div id="chat-existing-empty" class="cloud-chat-upload-desc" hidden>
+          No uploads from other conversations yet. Use "Data file" or "Image / Document" above instead.
+        </div>
+        <ul id="chat-existing-list" class="cloud-chat-existing-uploads-list"></ul>
+        <div id="chat-existing-error" class="cloud-chat-upload-error" hidden></div>
+        <div class="cloud-chat-upload-actions">
+          <button type="button" class="btn btn-secondary" data-close-upload>Close</button>
         </div>
       </div>
     </div>

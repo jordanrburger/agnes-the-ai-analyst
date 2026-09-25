@@ -11883,6 +11883,144 @@ if (_recoveredDraftAttachments.length) {
     });
   }
 
+  // ── Dialog 4: Attach an existing upload from another chat (TEAG-212) ──────
+  //
+  // An upload is scoped to the chat it landed in (server-side, TEAG-212);
+  // this dialog is the explicit, user-driven way to widen that — never
+  // automatic. GET /api/chat/uploads lists the caller's OWN uploads across
+  // their OWN chats (never another user's); POST .../attach widens the
+  // chosen upload's visibility to include the current chat. No file is
+  // re-uploaded: attaching drops a ready chip straight in, referencing the
+  // same on-disk file the original upload already put in the workspace.
+
+  const EXISTING_OVERLAY   = "chat-upload-existing-overlay";
+  wireCloseButtons(EXISTING_OVERLAY);
+
+  const existingStatusEl = $("chat-existing-status");
+  const existingEmptyEl  = $("chat-existing-empty");
+  const existingListEl   = $("chat-existing-list");
+  const existingErrorEl  = $("chat-existing-error");
+
+  function _fmtWhen(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  }
+
+  /** One row: filename, which chat it came from, when, and a button to use
+   *  it here. Built with createElement/textContent throughout — filenames
+   *  and chat ids are caller-controlled but still untrusted-by-origin data
+   *  reaching the DOM. */
+  function _renderExistingRow(upload) {
+    const li = document.createElement("li");
+    li.className = "cloud-chat-existing-upload-row";
+
+    const info = document.createElement("span");
+    info.className = "cloud-chat-existing-upload-info";
+
+    const name = document.createElement("span");
+    name.className = "cloud-chat-existing-upload-name";
+    name.textContent = upload.filename;
+    info.appendChild(name);
+
+    const meta = document.createElement("span");
+    meta.className = "cloud-chat-existing-upload-meta";
+    const already = (upload.visible_chat_ids || []).includes(currentChatId);
+    const when = _fmtWhen(upload.created_at);
+    meta.textContent = already
+      ? "Already available in this conversation"
+      : `From another conversation${when ? " · " + when : ""}`;
+    info.appendChild(meta);
+
+    li.appendChild(info);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-secondary cloud-chat-existing-upload-use";
+    if (already) {
+      btn.textContent = "Already here";
+      btn.disabled = true;
+    } else {
+      btn.textContent = "Use here";
+      btn.addEventListener("click", () => _attachExisting(upload, btn));
+    }
+    li.appendChild(btn);
+
+    return li;
+  }
+
+  async function _attachExisting(upload, btn) {
+    clearDialogError(existingErrorEl);
+    btn.disabled = true;
+    const originalLabel = btn.textContent;
+    btn.textContent = "Attaching…";
+    try {
+      const res = await fetch(`/api/chat/uploads/${encodeURIComponent(upload.id)}/attach`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ chat_id: currentChatId }),
+      });
+      if (!res.ok) {
+        const msg = await requestErrorCopy(res, "Could not attach that file.");
+        showDialogError(existingErrorEl, msg, await _responseTone(res));
+        btn.disabled = false;
+        btn.textContent = originalLabel;
+        return;
+      }
+      const data = await res.json();
+      // Drop it straight in as a ready chip — the file is already on disk
+      // (the flat per-user uploads directory), so there is nothing to
+      // upload; only the visibility just changed server-side.
+      ChatAttachments.restore([
+        {
+          id: `att-existing-${data.id}`,
+          uploadName: data.filename,
+          path: `uploads/${data.filename}`,
+          kind: ChatAttachments._pure.kindFor(data.filename, ""),
+          status: "ready",
+          promise: null,
+          previewUrl: null,
+          error: null,
+          deliveryWarning: null,
+          warningShown: true,
+        },
+      ]);
+      showToast(`${data.filename} is ready to use in this conversation.`, "ok");
+      closeOverlay(EXISTING_OVERLAY);
+    } catch (err) {
+      showDialogError(existingErrorEl, "Could not attach that file: " + String(err));
+      btn.disabled = false;
+      btn.textContent = originalLabel;
+    }
+  }
+
+  async function _loadExistingUploads() {
+    clearDialogError(existingErrorEl);
+    existingListEl.replaceChildren();
+    existingEmptyEl.hidden = true;
+    existingStatusEl.hidden = false;
+    try {
+      const res = await fetch("/api/chat/uploads", { credentials: "same-origin" });
+      if (!res.ok) {
+        const msg = await requestErrorCopy(res, "Could not load your previous uploads.");
+        showDialogError(existingErrorEl, msg, await _responseTone(res));
+        return;
+      }
+      const uploads = await res.json();
+      if (!Array.isArray(uploads) || uploads.length === 0) {
+        existingEmptyEl.hidden = false;
+        return;
+      }
+      existingListEl.replaceChildren(...uploads.map(_renderExistingRow));
+    } catch (err) {
+      showDialogError(existingErrorEl, "Could not load your previous uploads: " + String(err));
+    } finally {
+      existingStatusEl.hidden = true;
+    }
+  }
+
   // ── Wire menu items → dialogs ─────────────────────────────────────────────
 
   if (plusMenu) {
@@ -11899,6 +12037,9 @@ if (_recoveredDraftAttachments.length) {
         } else if (action === "media") {
           resetMediaDialog();
           openOverlay(MEDIA_OVERLAY);
+        } else if (action === "existing") {
+          openOverlay(EXISTING_OVERLAY);
+          _loadExistingUploads();
         }
       };
       item.addEventListener("click", handler);
