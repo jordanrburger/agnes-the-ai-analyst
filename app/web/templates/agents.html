@@ -137,6 +137,9 @@
   button.ag-chat { border: 0; background: none; font-family: inherit; line-height: inherit; cursor: pointer; }
   .ag-chat:hover { background: var(--ds-primary-light); }
   .ag-del { border: none; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 8px; font-family: inherit; }
+  .ag-sch-history { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
+  .ag-sch-history:hover, .ag-sch-history:focus-visible { text-decoration: underline; }
+  .ag-sch-needs { color: var(--ds-text-primary); font-weight: 600; }
   .ag-cad { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .ag-cad select, .ag-cad input { width: auto; min-width: 0; }
   .ag-cad input[type="number"] { width: 64px; }
@@ -299,6 +302,7 @@
    before the page script below runs. Same reason modal.js loads eagerly. #}
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
 <script src="{{ static_url('js/components/cadence_time.js') }}"></script>
+<script src="{{ static_url('js/components/run_status.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
 {# The owner-only autonomy sections (§H of the autonomous-coding-agents
@@ -1685,11 +1689,6 @@
     return 'Could not save the schedule — try again.';
   }
 
-  function fmtSchedTs(v) {
-    // DuckDB and Postgres serialize timestamps differently ("2026-08-18
-    // 07:00:00.123" vs ISO with a T) — normalize to "YYYY-MM-DD HH:MM".
-    return String(v).replace('T', ' ').slice(0, 16);
-  }
   // The same three words the Schedules tab uses for the same fact (its
   // `_dispatch` map): the two surfaces are one click apart, and a status
   // that reads "backlogged" here and "Still queued" there is two vocabularies
@@ -1713,17 +1712,43 @@
     return (typeof window !== 'undefined' && window.cadenceLocal) ? window.cadenceLocal(label) : label;
   }
 
+  /* How this schedule's last run went — the same facts, in the same words, as
+     its row on the Schedules tab: the list endpoint carries `last_run` and
+     `attention_count` from the assembly that tab renders. It used to say
+     "Last fired <time>" from the dispatch record alone, so a schedule that
+     queued fine and failed every night read as healthy here.
+
+     `last_run_at` is deliberately NOT read: it is the cadence ANCHOR, stamped
+     at creation and moved when a cadence is edited, so it is not "when it
+     last ran". */
+  function agoText(iso) {
+    var t = Date.parse(iso || '');
+    if (isNaN(t)) return '';
+    var n = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (n < 60) return 'just now';
+    if (n < 3600) return Math.round(n / 60) + 'm ago';
+    if (n < 86400) return Math.round(n / 3600) + 'h ago';
+    return Math.round(n / 86400) + 'd ago';
+  }
+  function scheduleLastHtml(s) {
+    var history = '<a class="ag-sch-history" href="/agents/schedules#schedule-' + encodeURIComponent(s.id) + '">History →</a>';
+    if (s.last_run) {
+      var badge = window.runStatus ? window.runStatus.badgeHtml(s.last_run.status) : esc(s.last_run.status);
+      var n = s.attention_count || 0;
+      return badge + ' <span>' + esc(agoText(s.last_run.started_at)) + '</span>' +
+        (n ? ' · <strong class="ag-sch-needs">' + n + ' need' + (n === 1 ? 's' : '') + ' you</strong>' : '') +
+        ' · ' + history;
+    }
+    if (s.last_status) return 'No outcome recorded yet · ' + history;
+    return 'Hasn’t run yet — its first run is the next time on its cadence';
+  }
+
   function scheduleRows() {
     if (!schedules || !schedules.length) {
       return '<p class="ag-emptyrows">No scheduled runs yet — add one below to run this agent unattended.</p>';
     }
     return schedules.map(function (s) {
-      // `last_run_at` is stamped at CREATION to anchor the cadence (a new
-      // schedule never fires an immediate catch-up run), so it is only a real
-      // "last fired" once a dispatch recorded a status.
-      var fired = s.last_status
-        ? 'Last fired ' + esc(fmtSchedTs(s.last_run_at)) + ' UTC'
-        : 'Hasn’t fired yet — first run is the next cadence tick';
+      var fired = scheduleLastHtml(s);
       return '<div class="ag-row' + (s.enabled ? '' : ' ag-row--sch-off') + '">' +
         '<div class="ag-row-body">' +
           '<div class="ag-row-name">' + esc(s.name) +
@@ -1733,7 +1758,7 @@
             ((s.schedule_label && s.schedule_label !== s.schedule)
               ? ' <span class="ag-sch-cadence-label" title="' + esc(s.schedule) + '" data-act-cadence>' + esc(localizeCadence(s.schedule_label)) + '</span> '
               : ' <code class="ag-sch-cadence">' + esc(s.schedule) + '</code> ') +
-            schedStatusBadge(s) + '</div>' +
+            (s.last_run ? '' : schedStatusBadge(s)) + '</div>' +
           '<div class="ag-row-desc" title="' + esc(s.prompt) + '">' + esc(s.prompt) + '</div>' +
           '<div class="ag-sch-last">' + fired + '</div>' +
         '</div>' +

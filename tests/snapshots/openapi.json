@@ -17180,6 +17180,11 @@
             "title": "Agent Id",
             "type": "string"
           },
+          "asks_owner": {
+            "default": false,
+            "title": "Asks Owner",
+            "type": "boolean"
+          },
           "attention_reason": {
             "anyOf": [
               {
@@ -17728,6 +17733,11 @@
               }
             ],
             "title": "Acknowledged At"
+          },
+          "asks_owner": {
+            "default": false,
+            "title": "Asks Owner",
+            "type": "boolean"
           },
           "attention_reason": {
             "anyOf": [

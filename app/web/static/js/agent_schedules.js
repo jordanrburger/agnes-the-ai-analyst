@@ -54,24 +54,11 @@
     return usd < 0.01 ? "<$0.01" : "$" + usd.toFixed(2);
   }
 
-  var TONE = {
-    succeeded: "success",
-    failed: "danger",
-    running: "info",
-    queued: "info",
-    needs_input: "warn",
-    needs_attention: "warn",
-    cancelled: "muted",
-    expired: "warn",
-  };
-
+  /** The outcome badge — drawn by the shared vocabulary
+   *  (components/run_status.js) so this page and the builder colour and name
+   *  a status the same way. */
   function badge(status) {
-    var el = document.createElement("span");
-    el.className = "badge badge--" + (TONE[status] || "muted");
-    el.textContent = String(status || "").replace(/_/g, " ").replace(/^./, function (c) {
-      return c.toUpperCase();
-    });
-    return el;
+    return window.runStatus.badgeEl(status);
   }
 
   function cell(cls, text) {
@@ -114,7 +101,7 @@
     // thing it is waiting about. Acknowledging does not change what the run
     // did — a failed run stays failed — it records that a person has seen it,
     // so the rail badge stops asking.
-    if (run.needs_attention) {
+    if (run.asks_owner) {
       var ack = document.createElement("button");
       ack.type = "button";
       ack.className = "act-run-ack";
@@ -555,30 +542,11 @@
     n = Math.max(0, n);
     var p = document.querySelector("[data-attention-total]");
     if (p) p.setAttribute("data-attention-total", String(n));
-    var shown = n < 10 ? String(n) : "9+";
-    var label = n === 1 ? "1 schedule needs you" : n + " schedules need you";
-
-    var count = document.querySelector(".tab-strip__count");
-    if (count) {
-      if (n) {
-        count.textContent = shown;
-        count.setAttribute("aria-label", label);
-      } else {
-        count.remove();
-      }
-    }
-    // The rail: the same badge on every page, so the reader who dismissed
-    // here does not carry a stale number to the next page.
-    var rail = document.querySelector(".rail-i-attn");
-    if (rail) {
-      if (n) rail.textContent = shown;
-      else rail.remove();
-    }
-    var link = document.getElementById("nav-agents");
-    if (link) {
-      if (n) link.setAttribute("aria-label", "Agents — " + label);
-      else link.removeAttribute("aria-label");
-    }
+    // The tab's count, the rail badge and the Agents row's spoken label: the
+    // same number on every page, moved by the one shared function the
+    // builder uses too, so a reader who dismissed here carries no stale
+    // number to the next page.
+    window.runStatus.setAttentionCount(n);
   }
 
   /** Dismiss what is asking — one schedule's runs, or (no id) everything —
@@ -733,6 +701,31 @@
         if (btn) btn.focus({ preventScroll: true });
       }
     });
+  }
+
+  /** `#schedule-<id>` (the builder's "History →") opens that schedule's row
+   *  with its runs, scrolled into view — the answer to "how has THIS one been
+   *  doing" without hunting a table for it. A filter hiding the row is
+   *  cleared first. */
+  function openFromHash() {
+    var m = /^#schedule-(.+)$/.exec(window.location.hash || "");
+    if (!m) return;
+    var id = decodeURIComponent(m[1]);
+    var row = document.querySelector('.act-row[data-schedule-id="' + id.replace(/"/g, "") + '"]');
+    if (!row) return;
+    if (row.hidden && toolbar) toolbar.setFacet("state", "all", true);
+    var btn = row.querySelector(".act-open");
+    if (btn && !btn.disabled && btn.getAttribute("aria-expanded") !== "true") btn.click();
+    // After the page has fully loaded: the browser's scroll restoration and
+    // late page scripts otherwise put the page back where it was a moment
+    // after this ran.
+    function go() {
+      setTimeout(function () {
+        row.scrollIntoView({ block: "start" });
+      }, 80);
+    }
+    if (document.readyState === "complete") go();
+    else window.addEventListener("load", go, { once: true });
   }
 
   /** The toolbar's "New schedule" menu (several agents): open on click,
@@ -1108,6 +1101,8 @@
         }
       });
     });
+    // Last: the rows' disclosure buttons are wired only in the loop above.
+    openFromHash();
   }
 
   if (document.readyState === "loading") {

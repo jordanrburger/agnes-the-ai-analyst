@@ -507,6 +507,38 @@ class TestARunSomeoneStartedIsNotNews:
         assert repo.count_attention_for_owner("u_owner") == 0
 
 
+class TestTheRowAndTheBadgeAgree:
+    """`asks_owner` (per row) and `_ATTENTION_SQL` (the badge) are two
+    spellings of one rule; on the same runs they must give the same answer,
+    or a page would mark a run the badge is not counting."""
+
+    def test_one_answer_on_every_kind_of_run(self, repo, pg_engine):
+        from src.agent_runs import asks_owner
+
+        sid = _live_schedule(pg_engine)
+        # The success comes FIRST: a later one would clear the rest (D1).
+        cases = [
+            ("r_ok", {"trigger_ref": sid}, "succeeded"),
+            ("r_sweep", {"trigger_ref": sid}, "failed"),
+            ("r_ask", {"trigger_ref": sid}, "needs_input"),
+            ("r_flag", {"trigger_ref": sid}, "needs_attention"),
+            ("r_now", {"trigger_ref": sid, "triggered_by_user_id": "u_owner"}, "failed"),
+            ("r_chat", {"kind": "chat"}, "failed"),
+            ("r_api", {"kind": "api"}, "failed"),
+            ("r_hook", {"kind": "webhook", "triggered_by_user_id": "u_owner"}, "failed"),
+            ("r_seen", {"trigger_ref": sid}, "failed"),
+        ]
+        for i, (rid, kw, status) in enumerate(cases):
+            _open(repo, rid, started=_T0 - timedelta(hours=20 - i), **kw)
+            repo.close_run(rid, status, error_code="boom" if status == "failed" else None)
+        repo.acknowledge("r_seen", "u_owner")
+
+        counted = {r["id"] for r in repo.list_attention_for_owner("u_owner")}
+        per_row = {rid for rid, _, _ in cases if asks_owner(repo.get(rid))}
+
+        assert per_row == counted == {"r_sweep", "r_ask", "r_flag"}
+
+
 class TestDismissingManyAtOnce:
     """`acknowledge_attention_for_owner` — "Dismiss all", and a row's Dismiss,
     as one statement over exactly the set the badge counts."""

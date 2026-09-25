@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.chat.agent_display import initials
-from src.agent_runs import needs_attention
+from src.agent_runs import asks_owner, needs_attention
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -340,7 +340,7 @@ def _order(row: dict[str, Any]) -> tuple:
     # where the reader looks first.
     # The newest run asking is normally IN that set; the fallback keeps the
     # order right for a caller that built the row without the set.
-    asking = bool(row.get("attention_count")) or bool(last_run.get("needs_attention"))
+    asking = bool(row.get("attention_count")) or bool(last_run.get("asks_owner"))
     not_failed = last_run.get("status") != "failed"
     dormant = not row["enabled"] or row["agent_is_draft"]
     return (not asking, dormant, not_failed, row.get("next_run_at") or "9999")
@@ -414,6 +414,7 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
         return None
     out = {k: _iso(run.get(k)) for k in _RUN_FIELDS}
     out["needs_attention"] = needs_attention(run)
+    out["asks_owner"] = asks_owner(run)
     return out
 
 

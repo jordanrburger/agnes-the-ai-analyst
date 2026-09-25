@@ -52,7 +52,7 @@
       a row saying "Succeeded" with nothing on it to click: the failure had
       happened, nobody had seen it, and a later run had covered it. Named
       here, in the cell that made the claim, and the row's dot marks it. -#}
-  {%- set _older = s.attention_count - (1 if s.last_run.needs_attention else 0) -%}
+  {%- set _older = s.attention_count - (1 if s.last_run.asks_owner else 0) -%}
   {%- if _older > 0 %}
   <span class="act-attn-note" data-attn-note title="{{ _older }} earlier run{{ 's' if _older != 1 }} of this schedule failed and nobody has dismissed {{ 'it' if _older == 1 else 'them' }} yet — open the row to see {{ 'it' if _older == 1 else 'them' }}.">{{ _older }} earlier need{{ 's' if _older == 1 }} you</span>
   {%- endif -%}
@@ -560,5 +560,6 @@
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/filter_toolbar.js') }}" defer></script>
 <script src="{{ static_url('js/components/cadence_time.js') }}" defer></script>
+<script src="{{ static_url('js/components/run_status.js') }}" defer></script>
 <script src="{{ static_url('js/agent_schedules.js') }}" defer></script>
 {% endblock %}

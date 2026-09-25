@@ -55,6 +55,14 @@
   as the tooltip. The builder's form picks the cadence from **Every few
   hours / Every day at / Weekdays at / Every week on**, with **Custom…** for
   anything else. Schedule rows gain `schedule_label`.
+- **The builder tells the same story as the Schedules tab.** Each schedule
+  in the agent builder shows how its last run went (Failed, Needs input,
+  Succeeded), how many runs need you, and a **History →** link that opens
+  that schedule's runs on the Schedules tab; it used to say only that a job
+  was queued. The builder's Runs list gains **Dismiss** for runs that need
+  you, and marks "needs you" only on runs the badge counts: a chat turn or a
+  Run now you watched is no longer marked. Runs gain `asks_owner`; per-agent
+  schedule rows gain `last_run`, `attention_count` and `run_count`.
 
 ### Fixed
 

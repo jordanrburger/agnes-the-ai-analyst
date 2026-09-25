@@ -124,6 +124,26 @@ ATTENTION_STATUSES = frozenset({"needs_input", "failed", "needs_attention"})
 SUPERSEDED_BY = "system:superseded"
 
 
+def asks_owner(row: Mapping[str, Any]) -> bool:
+    """Whether this run is one of those asking its OWNER — the per-row form of
+    the badge's own predicate (`agent_runs_pg._ATTENTION_SQL`).
+
+    `needs_attention` answers "is this run unresolved"; this answers "is it
+    in the set the rail badge, the Needs-you panel and every Dismiss count".
+    They differ on purpose for runs someone was present for — a chat turn, an
+    API call, a schedule run a person started with Run now — which are failed
+    and unacknowledged yet not news to anyone. Every surface that shows a
+    "needs you" mark or a Dismiss keys off THIS, so no page can mark a run the
+    badge is not counting. The one clause SQL has and this cannot — "its
+    schedule still exists" — is a join; a caller showing a deleted schedule's
+    run has no row for it anyway. `tests/db_pg/test_agent_runs_pg.py` pins
+    the two definitions to the same answer on the same runs.
+    """
+    if not needs_attention(row) or row.get("trigger_kind") not in ATTENTION_TRIGGER_KINDS:
+        return False
+    return not (row.get("trigger_kind") == "schedule" and row.get("triggered_by_user_id"))
+
+
 def cleared_by(row: Mapping[str, Any]) -> str | None:
     """Who stopped this run asking: ``"person"``, ``"later_success"``, or
     ``None`` while it still asks (or never did). The wire form of

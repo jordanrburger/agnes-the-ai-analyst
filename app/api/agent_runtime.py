@@ -72,6 +72,7 @@ from app.services.agent_activity import owner_schedules
 from src.agent_runs import (
     RUN_STATUSES,
     TRIGGER_KINDS,
+    asks_owner,
     cleared_by,
     needs_attention,
     summarize_answer,
@@ -970,6 +971,9 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "triggered_by_user_id": row.get("triggered_by_user_id"),
         "status": row["status"],
         "needs_attention": needs_attention(row),
+        # In the set the owner's badge counts — the mark and the Dismiss key
+        # off this, not `needs_attention` (see `src.agent_runs.asks_owner`).
+        "asks_owner": asks_owner(row),
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
         "session_id": row.get("session_id"),
@@ -1136,6 +1140,7 @@ class ScheduleRunOut(BaseModel):
     finished_at: str | None = None
     acknowledged_at: str | None = None
     needs_attention: bool
+    asks_owner: bool = False
 
 
 class ConnectionIssueOut(BaseModel):
@@ -1292,6 +1297,7 @@ class AgentRunOut(BaseModel):
     triggered_by_user_id: str | None = None
     status: str
     needs_attention: bool
+    asks_owner: bool = False
     attention_reason: str | None = None
     summary: str | None = None
     session_id: str | None = None

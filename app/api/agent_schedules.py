@@ -192,7 +192,40 @@ async def list_schedules(
 ):
     agent = _load_agent_by_slug(slug, user)
     rows = agent_schedules_repo().list_for_agent(agent["id"])
-    return {"data": [_serialize(r) for r in rows], "has_more": False, "next_cursor": None}
+    outcomes = _outcomes_for(user["id"], agent["id"]) if rows else {}
+    return {
+        "data": [{**_serialize(r), **outcomes.get(r["id"], _NO_OUTCOME)} for r in rows],
+        "has_more": False,
+        "next_cursor": None,
+    }
+
+
+#: What a schedule row carries when its outcome is unknown (no runs yet, or
+#: an instance that cannot record them).
+_NO_OUTCOME: Dict[str, Any] = {"last_run": None, "attention_count": 0, "run_count": 0}
+
+
+def _outcomes_for(owner_user_id: str, agent_id: str) -> Dict[str, Dict[str, Any]]:
+    """``{schedule_id: {last_run, attention_count, run_count}}`` for one agent —
+    taken from the SAME assembly the Schedules tab renders
+    (`app.services.agent_activity.owner_schedules`), so the builder and that
+    tab cannot disagree about whether a schedule is healthy. They used to: the
+    builder knew only the dispatch status, and called a schedule "Queued"
+    while the tab called it "Failed". Best-effort: a failed read costs the
+    outcomes, never the list.
+    """
+    from app.services.agent_activity import owner_schedules
+
+    try:
+        rows = owner_schedules(owner_user_id).rows
+    except Exception:
+        logger.exception("agent_schedules: reading outcomes for agent %s failed", agent_id)
+        return {}
+    return {
+        r["id"]: {"last_run": r["last_run"], "attention_count": r["attention_count"], "run_count": r["run_count"]}
+        for r in rows
+        if r["agent_id"] == agent_id
+    }
 
 
 @router.post("/{slug}/schedules", status_code=201)

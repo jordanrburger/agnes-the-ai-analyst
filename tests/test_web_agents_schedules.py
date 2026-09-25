@@ -633,7 +633,8 @@ class TestTheBadgeCountsSchedules:
         body = body[: body.index("\n  }\n")]
         # The decrement sits INSIDE the "row has nothing left asking" branch.
         assert body.index("if (!left.length) {") < body.index("setAttentionTotal(attentionTotal() - 1)")
-        assert "schedule needs you" in js and "schedules need you" in js
+        shared = Path("app/web/static/js/components/run_status.js").read_text(encoding="utf-8")
+        assert "schedule needs you" in shared and "schedules need you" in shared
 
 
 class TestTheToolbar:
@@ -1222,8 +1223,8 @@ class TestTheOrderTheRowsArriveIn:
         return sorted(out, key=svc._order)
 
     def test_a_failure_comes_first_and_a_quiet_paused_schedule_last(self):
-        ok = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
-        bad = {"id": "r", "status": "failed", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        ok = {"id": "r", "status": "succeeded", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        bad = {"id": "r", "status": "failed", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
         seen = {**bad, "acknowledged_at": datetime(2026, 3, 15, 1, tzinfo=UTC)}
         order = [
             r["name"]
@@ -1245,8 +1246,8 @@ class TestTheOrderTheRowsArriveIn:
         rows. Sinking one because its schedule is paused puts the thing they
         were sent to find underneath the things that are fine — and paused
         BECAUSE it broke is the likeliest order of events."""
-        ok = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
-        bad = {"id": "r", "status": "failed", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        ok = {"id": "r", "status": "succeeded", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        bad = {"id": "r", "status": "failed", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
         order = [
             r["name"]
             for r in self._rows(
@@ -1542,8 +1543,16 @@ class TestDismissMovesEveryCount:
         js = self._js()
         body = js[js.index("function setAttentionTotal") :]
         body = body[: body.index("\n  }\n")]
+        # The page keeps its own number and hands the three restatements to
+        # the ONE shared setter the builder uses too (components/run_status.js).
+        assert "window.runStatus.setAttentionCount(n)" in body
+        from pathlib import Path
+
+        shared = Path("app/web/static/js/components/run_status.js").read_text(encoding="utf-8")
+        setter = shared[shared.index("function setAttentionCount") :]
+        setter = setter[: setter.index("\n  }\n")]
         for needle in (".rail-i-attn", ".tab-strip__count", "nav-agents"):
-            assert needle in body, f"setAttentionTotal no longer moves {needle}"
+            assert needle in setter, f"setAttentionCount no longer moves {needle}"
 
     def test_every_dismiss_goes_through_it(self):
         """Both doors — the row menu and the opened history — settle a run
@@ -1609,8 +1618,12 @@ class TestTheRowMenuFollowsTheRow:
     def test_dismissing_clears_the_tab_count_too(self):
         """The count and the row dots are the same set. A number that outlives
         what it counted sends the reader back to a page with nothing to find."""
+        from pathlib import Path
+
         js = self._js()
-        assert "tab-strip__count" in js
+        assert "window.runStatus.setAttentionCount(n)" in js
+        shared = Path("app/web/static/js/components/run_status.js").read_text(encoding="utf-8")
+        assert "tab-strip__count" in shared
 
 
 class TestADraftAgentsSchedules:
@@ -2118,3 +2131,22 @@ class TestRunNowOnBothPages:
         run = page[page.index("function runScheduleNow") :]
         run = run[: run.index("\n  }\n")]
         assert "/runs'" in run and "loadSchedules(a).then(refreshSchedulesRows)" in run
+
+
+class TestOneStatusVocabulary:
+    def test_the_server_cell_and_the_shared_script_colour_a_status_alike(self):
+        """The Last run cell is server-rendered from a Jinja map; everything
+        drawn later (the opened history, the builder) goes through
+        components/run_status.js. The two must agree pair for pair."""
+        import json
+        import re
+        from pathlib import Path
+
+        tpl = Path("app/web/templates/agents_schedules.html").read_text(encoding="utf-8")
+        m = re.search(r"set tone = (\{.*?\})\.get\(st", tpl, re.S)
+        assert m, "the Jinja tone map moved"
+        jinja = json.loads(m.group(1).replace("'", '"'))
+        js = Path("app/web/static/js/components/run_status.js").read_text(encoding="utf-8")
+        block = js[js.index("var TONE = {") : js.index("};", js.index("var TONE = {"))]
+        shared = dict(re.findall(r"(\w+): \"(\w+)\"", block))
+        assert jinja == shared

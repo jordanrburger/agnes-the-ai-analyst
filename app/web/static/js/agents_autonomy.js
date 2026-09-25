@@ -1193,29 +1193,60 @@
         (r.loadingMore ? ' disabled' : '') + '>' + (r.loadingMore ? 'Loading…' : 'Show older runs') + '</button></div>' : '');
   }
 
+  function runLabel(status) {
+    return (typeof window !== 'undefined' && window.runStatus) ? window.runStatus.label(status) : String(status || '');
+  }
+
   function runRow(r) {
     var open = S.runs.detail[r.id];
     var meta = [r.trigger_kind ? '<span class="ag-kind ag-kind--agent">' + esc(r.trigger_kind) + '</span>' : '',
       esc(fmtTs(r.started_at)),
       r.duration_ms != null ? esc(fmtDuration(r.duration_ms)) : '',
       r.cost_usd != null ? esc(fmtCost(r.cost_usd)) : ''].filter(Boolean).join(' · ');
-    var attn = r.needs_attention
+    /* "needs you" only for a run in the set the badge counts (`asks_owner`),
+       never merely an unresolved one: a chat turn that failed in front of
+       its typist, or a Run now someone watched, is not news — and a mark the
+       badge does not count sends the reader hunting for a number that is not
+       there. The same rule gives the Dismiss below. */
+    var attn = r.asks_owner
       ? ' ' + statusChip('needs you', 'warn', r.attention_reason || 'Needs your attention') : '';
+    var cleared = !r.asks_owner && r.cleared_by === 'later_success'
+      ? '<span class="aa-muted" title="A later run of this schedule succeeded, so this one stopped asking for attention.">Cleared by a later run</span>' : '';
     return '<div class="ag-row aa-row-col">' +
       '<div class="aa-row-top">' +
         '<div class="ag-row-body">' +
-          '<div class="ag-row-name">' + statusChip(r.status, RUN_TONE[r.status] || 'muted') + attn + '</div>' +
+          // The status in the words every run surface uses ("Needs input",
+          // not "needs_input") — components/run_status.js, when loaded.
+          '<div class="ag-row-name">' + statusChip(runLabel(r.status), RUN_TONE[r.status] || 'muted') + attn + '</div>' +
           (r.summary ? '<div class="ag-row-desc" title="' + esc(r.summary) + '">' + esc(r.summary) + '</div>' : '') +
           (r.error_message ? '<div class="ag-row-desc aa-err-text">' + esc(r.error_code ? r.error_code + ': ' : '') + esc(r.error_message) + '</div>' : '') +
           '<div class="ag-sch-last">' + meta + '</div>' +
         '</div>' +
         '<span class="ag-sch-acts">' +
+          cleared +
+          (r.asks_owner ? '<button type="button" class="cc-btn aa-sm" data-aa-run-dismiss="' + esc(r.id) + '" title="Stop this run asking for attention. It keeps its status.">Dismiss</button>' : '') +
           (r.session_id ? '<a class="cc-btn aa-sm" href="/chat?session=' + encodeURIComponent(r.session_id) + '">Transcript</a>' : '') +
           '<button type="button" class="cc-btn aa-sm" data-aa-run-detail="' + esc(r.id) + '" aria-expanded="' + !!open + '">' + (open ? 'Hide' : 'Details') + '</button>' +
         '</span>' +
       '</div>' +
       (open ? runDetailHtml(open) : '') +
     '</div>';
+  }
+
+  /* Dismiss one run from the builder's history — the same acknowledgement the
+     Schedules tab makes, and the same badge afterwards: the shared
+     `runStatus.refreshAttentionCount` re-reads the number the rail shows, so
+     the rail, the Schedules tab and the agent card cannot disagree. */
+  function dismissRun(id, btn) {
+    btn.disabled = true;
+    api(slugUrl(S.agent, '/runs/' + encodeURIComponent(id) + '/acknowledge'), { method: 'POST' }).then(function (updated) {
+      S.runs.rows = (S.runs.rows || []).map(function (r) { return r.id === id ? (updated || r) : r; });
+      refresh('runs');
+      if (window.runStatus) window.runStatus.refreshAttentionCount();
+    }).catch(function () {
+      btn.disabled = false;
+      btn.textContent = 'Couldn’t dismiss — try again';
+    });
   }
 
   function runDetailHtml(d) {
@@ -1580,7 +1611,7 @@
     '[data-aa-appr-area],[data-aa-appr-more],' +
     '[data-aa-cred-kind],[data-aa-cred-save],[data-aa-cred-replace],[data-aa-cred-del],[data-aa-rep-save],' +
     '[data-aa-conn-toggle],' +
-    '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail]';
+    '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail],[data-aa-run-dismiss]';
 
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;
@@ -1623,6 +1654,7 @@
     else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.moreErr = null; S.runs.detail = {}; refresh('runs'); loadRuns(gen); }
     else if (t.hasAttribute('data-aa-runs-more')) { if (!S.runs.loadingMore) loadRuns(gen, true); }
     else if (t.hasAttribute('data-aa-run-detail')) toggleRunDetail(at('data-aa-run-detail'));
+    else if (t.hasAttribute('data-aa-run-dismiss')) dismissRun(at('data-aa-run-dismiss'), t);
   });
 
   /* Typing only updates state — no re-render, so the caret never moves. */
