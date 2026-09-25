@@ -74,4 +74,17 @@ describe('the server’s route list decides what the bundle renders', () => {
     // moment it stops handing a listed SPA path back to the server.
     expect(go).not.toHaveBeenCalled()
   })
+
+  it('hands a literal sibling of a parameterized route to the server, as the server would serve it', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    mountAt('/admin/data-packages/new', [
+      {
+        path: '/admin/data-packages/{package_id}',
+        spa: true,
+        literal_siblings: ['/admin/data-packages/new'],
+      },
+    ])
+
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/admin/data-packages/new'))
+  })
 })

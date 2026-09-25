@@ -14,3 +14,19 @@ export function matchesTemplate(template: string, pathname: string): boolean {
     .join('')
   return new RegExp(`^${source}$`).test(pathname)
 }
+
+export type ServerRoute = { path: string; spa: boolean; literal_siblings?: string[] }
+
+// Whether the server answers `pathname` with the SPA shell, with the server's own precedence: a
+// literal sibling the template would also match (`/admin/data-packages/new` under
+// `/admin/data-packages/{package_id}`) is a different page, and the server serves it first. A
+// client-side transition never reaches the server's router, so the bootstrap names those siblings
+// and this is the one place both the gate and the handoff ask.
+export function servedAsSpa(routes: ServerRoute[], pathname: string): boolean {
+  return routes.some(
+    (r) =>
+      r.spa &&
+      (r.path === pathname ||
+        (matchesTemplate(r.path, pathname) && !(r.literal_siblings ?? []).includes(pathname))),
+  )
+}

@@ -8,7 +8,7 @@
  *   audit (`a11y.spec.ts`) are what blocks a flip now — a pixel diff is expected on a
  *   deliberate visual rewrite and was never the right signal to fail a build on. A diff over
  *   `maxDiffRatio` is recorded as a Playwright annotation and a line in
- *   `output/gates/pixel-report.md` for the reviewer to look at, not a failed assertion.
+ *   `gates/output/pixel-report.md` for the reviewer to look at, not a failed assertion.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -22,15 +22,13 @@ const manifest = loadManifest()
 const DIFFS = resolve(OUTPUT_DIR, 'diffs')
 mkdirSync(DIFFS, { recursive: true })
 
-const PIXEL_REPORT = resolve(OUTPUT_DIR, 'pixel-report.md')
-/** Written lazily, on the first over-budget diff a worker in THIS process observes, rather than
- *  at import time — importing the file must not truncate a report another shard's workers are
- *  still appending to. Advisory only: a race between parallel workers here costs the review aid
- *  a line, never a red build, so this stays a plain module-level flag rather than a lock. */
-let pixelReportStarted = false
+export const PIXEL_REPORT = resolve(OUTPUT_DIR, 'pixel-report.md')
+/** Every worker is its own process, so a per-process "header written" flag let each worker's first
+ *  diff truncate the report and drop the lines other workers had already appended. The header is
+ *  now claimed with an exclusive create (`wx`): exactly one process wins it, the rest only append.
+ *  `instance.setup.ts` removes the previous run's report before any worker starts. */
 function appendPixelReport(line: string): void {
-  if (!pixelReportStarted) {
-    pixelReportStarted = true
+  try {
     writeFileSync(
       PIXEL_REPORT,
       '# Pixel diff report (advisory)\n\n' +
@@ -38,7 +36,10 @@ function appendPixelReport(line: string): void {
         'a11y twin audit (`a11y.spec.ts`) for what blocks a flip. Each line below is one page whose ' +
         'React render differs from its Jinja mirror by more than `maxDiffRatio`: worth a look before ' +
         'the flip ships, not something to chase to zero.\n\n',
+      { flag: 'wx' },
     )
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
   }
   writeFileSync(PIXEL_REPORT, `- ${line}\n`, { flag: 'a' })
 }

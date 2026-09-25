@@ -31,7 +31,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -39,6 +39,7 @@ from typing import Any, Final
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
+from starlette.routing import compile_path
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user, is_local_dev_mode
@@ -380,7 +381,42 @@ def island_tags(entry: str) -> Markup:
 templates.env.globals["spa_island_tags"] = island_tags
 
 
-def build_bootstrap(user: dict, csrf_token: str, route: SpaRoute, routes: list[SpaRoute]) -> dict[str, Any]:
+def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
+    """Literal GET paths the server answers that `template` would also match.
+
+    The server serves them ahead of the template (`anchor_param_routes`, and the
+    guard in tests/test_spa_shell.py that no literal sibling comes after it), so
+    `/admin/data-packages/new` is the builder, never package "new". The client
+    router has no view of the server's other routes, so the bootstrap carries
+    this list for it to honour the same precedence on a client-side transition.
+    """
+    regex = compile_path(template)[0]
+    return sorted(
+        {
+            path
+            for r in app_routes
+            if (path := getattr(r, "path", None))
+            and "{" not in path
+            and "GET" in (getattr(r, "methods", None) or ())
+            and regex.fullmatch(path)
+        }
+    )
+
+
+def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
+    entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
+    if "{" in route.path:
+        entry["literal_siblings"] = list(siblings.get(route.path, []))
+    return entry
+
+
+def build_bootstrap(
+    user: dict,
+    csrf_token: str,
+    route: SpaRoute,
+    routes: list[SpaRoute],
+    siblings: Mapping[str, list[str]] | None = None,
+) -> dict[str, Any]:
     uid = user.get("id")
     return {
         "user": {
@@ -392,7 +428,7 @@ def build_bootstrap(user: dict, csrf_token: str, route: SpaRoute, routes: list[S
         "csrf_token": csrf_token,
         "instance": {"name": get_instance_name()},
         "route": route.path,
-        "routes": [{"path": r.path, "spa": r.spa} for r in routes],
+        "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
 
 
@@ -432,11 +468,12 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     # one is ignored downstream, and skipping the read for it would hide a built
     # bundle behind the missing-build notice.
     dev_server = dev_server_from_env()
+    siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
-        spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes)),
+        spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes, siblings)),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
         spa_tokens_css=Markup(brand_tokens_css()),
     )

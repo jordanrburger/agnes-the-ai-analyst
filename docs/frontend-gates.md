@@ -444,10 +444,11 @@ forced-`spa:true` route and its Jinja twin.
 The **pixel diff** (`gates:parity`'s "legacy" mode against `/_legacy<path>`)
 is a review aid attached to the PR, not a gate: it still renders both sides,
 saves the diff triplet, and annotates the test plus a line in
-`output/gates/pixel-report.md` when the ratio exceeds `maxDiffRatio` (the
+`web/gates/output/pixel-report.md` when the ratio exceeds `maxDiffRatio` (the
 per-page value measured on the first run and committed with a `reason`
 naming what differs — sub-pixel table rounding, say), but never fails the
-build. A deliberate visual rewrite is *expected* to diff in pixels; it was
+build. CI uploads the report and the diff images as the
+`frontend-gates-pixel-report` artifact on every run, green ones included. A deliberate visual rewrite is *expected* to diff in pixels; it was
 never the right signal to block a flip on, only something worth a reviewer's
 look before it ships. The same page's **selftest** (two renders of the same
 page, compared exact) stays blocking — that catches nondeterminism, not a
