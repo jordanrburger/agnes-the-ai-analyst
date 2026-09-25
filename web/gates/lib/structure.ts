@@ -1,0 +1,154 @@
+import type { Page } from '@playwright/test'
+
+/** Both shells put the page body into the same chrome:
+ *  `app/web/templates/base_admin.html` wraps `{% block admin_content %}` in `<div class="admin-main">`,
+ *  and both the SPA shell (`spa_shell_admin.html`) and every Jinja admin page extend that base and fill
+ *  `admin_content` — so `.admin-main` is the one wrapper both twins share, excluding the rail, nav and
+ *  footer that live outside it. */
+export const CONTENT_ROOT = '.admin-main'
+
+export interface Action {
+  role: 'link' | 'button'
+  name: string
+  href?: string
+}
+
+export interface Structure {
+  records: string[]
+  actions: Action[]
+}
+
+/** Extract the page body's text records and action inventory, with `masks` and the manifest's
+ *  `globalMasks` removed first — the same live regions the pixel gate hides, dropped here rather
+ *  than merely hidden, since `innerText` still reads a `visibility:hidden` node. */
+export async function extractStructure(
+  page: Page,
+  rootSelector: string,
+  masks: string[],
+): Promise<Structure> {
+  return page.evaluate(
+    ({ rootSelector, masks }) => {
+      const root = document.querySelector(rootSelector) as HTMLElement | null
+      if (!root) throw new Error(`no element matches ${rootSelector}`)
+
+      // `innerText` on a DETACHED clone is not "rendered" per spec, so it falls back to
+      // textContent-like behaviour — script/style contents and all, and none of the
+      // block-level newlines a connected node gets. Masking therefore hides elements
+      // in the LIVE, connected root (restored immediately after) rather than removing
+      // them from a clone, so innerText keeps reading real layout throughout.
+      const maskSelector = masks.join(',')
+      const masked = maskSelector ? Array.from(root.querySelectorAll(maskSelector)) : []
+      const previousDisplay = masked.map((el) => (el as HTMLElement).style.display)
+      masked.forEach((el) => {
+        ;(el as HTMLElement).style.display = 'none'
+      })
+
+      const records = (root.innerText ?? '')
+        .split('\n')
+        .map((line) => line.replace(/\s+/g, ' ').trim())
+        .filter((line) => line.length > 0)
+
+      masked.forEach((el, i) => {
+        ;(el as HTMLElement).style.display = previousDisplay[i] ?? ''
+      })
+
+      const isVisible = (el: Element): boolean => {
+        const style = window.getComputedStyle(el)
+        return style.display !== 'none' && style.visibility !== 'hidden'
+      }
+
+      const isMasked = (el: Element): boolean =>
+        maskSelector ? el.closest(maskSelector) !== null : false
+
+      const nameOf = (el: Element): string => {
+        const ariaLabel = el.getAttribute('aria-label')
+        if (ariaLabel) return ariaLabel.trim()
+        const labelledBy = el.getAttribute('aria-labelledby')
+        if (labelledBy) {
+          const text = labelledBy
+            .split(/\s+/)
+            .map((id) => document.getElementById(id)?.textContent ?? '')
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+          if (text) return text
+        }
+        const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+        if (text) return text
+        return (el.getAttribute('title') ?? '').trim()
+      }
+
+      const hrefOf = (el: Element): string | undefined => {
+        const href = el.getAttribute('href')
+        if (href === null) return undefined
+        try {
+          const url = new URL(href, window.location.href)
+          return url.pathname + url.search
+        } catch {
+          return href
+        }
+      }
+
+      const actions: Action[] = []
+      const candidates = root.querySelectorAll(
+        'a[href], button, [role="button"], input[type="submit"], input[type="button"]',
+      )
+      candidates.forEach((el) => {
+        if (isMasked(el) || !isVisible(el)) return
+        const role = el.tagName === 'A' ? 'link' : 'button'
+        const action: Action = { role, name: nameOf(el) }
+        if (role === 'link') action.href = hrefOf(el)
+        actions.push(action)
+      })
+
+      return { records, actions }
+    },
+    { rootSelector, masks },
+  )
+}
+
+function actionKey(a: Action): string {
+  return `${a.role}\u0000${a.name}\u0000${a.href ?? ''}`
+}
+
+function multisetDiff<T>(a: T[], b: T[], keyOf: (v: T) => string): T[] {
+  const counts = new Map<string, number>()
+  for (const item of b) counts.set(keyOf(item), (counts.get(keyOf(item)) ?? 0) + 1)
+  const missing: T[] = []
+  for (const item of a) {
+    const key = keyOf(item)
+    const count = counts.get(key) ?? 0
+    if (count > 0) {
+      counts.set(key, count - 1)
+    } else {
+      missing.push(item)
+    }
+  }
+  return missing
+}
+
+/** Compare two structures as sorted multisets (order-insensitive, multiplicity-sensitive) and
+ *  report one finding per surplus element on either side — empty when equal. */
+export function diffStructure(react: Structure, legacy: Structure): string[] {
+  const findings: string[] = []
+
+  for (const record of multisetDiff(legacy.records, react.records, (r) => r)) {
+    findings.push(`record missing in React: "${record}"`)
+  }
+  for (const record of multisetDiff(react.records, legacy.records, (r) => r)) {
+    findings.push(`record extra in React: "${record}"`)
+  }
+
+  for (const action of multisetDiff(legacy.actions, react.actions, actionKey)) {
+    findings.push(
+      `action missing in React: ${action.role} "${action.name}"${action.href ? ` → ${action.href}` : ''}`,
+    )
+  }
+  for (const action of multisetDiff(react.actions, legacy.actions, actionKey)) {
+    findings.push(
+      `action extra in React: ${action.role} "${action.name}"${action.href ? ` → ${action.href}` : ''}`,
+    )
+  }
+
+  return findings
+}

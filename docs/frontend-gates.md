@@ -418,19 +418,47 @@ commit.
 
 ## Flipping a page to React (the SPA plan)
 
-Mark the route `spa: true` in `web/spa-routes.json`. The legacy mode then
-compares it to `/_legacy<path>`. The per-page `maxDiffRatio` is measured on
-the first green run and committed with a `reason` naming what differs
-(sub-pixel table rounding, say). It is never raised afterwards.
+Mark the route `spa: true` in `web/spa-routes.json`. What blocks the flip is
+**structural parity** (`web/gates/structure.spec.ts`) plus the **accessibility
+twin audit** (`a11y.spec.ts`) — not a pixel comparison. `structure.spec.ts`
+extracts the page body's text records and its action inventory (every visible
+link/button by accessible name and, for a link, its target) from both the
+React page and its `/_legacy` twin, and fails on any surplus or missing
+record or action — order-insensitive, multiplicity-sensitive, so a
+re-ordered card and a genuinely dropped row are told apart. It runs against
+the shared `.admin-main` content root (`app/web/templates/base_admin.html`),
+so pixel-only cosmetics (spacing, colour) never enter the comparison, and
+never against a detached DOM clone — `innerText` on a node that is not
+connected to the document falls back to `textContent`, which does not
+respect `display:none` (a `<script>` tag's contents would show up as a
+"missing" record) or block-level newlines. `tests/test_spa_role_parity.py`
+covers the fourth part: every legacy role plus anonymous gets the identical
+status code — and, for a redirect, the identical `Location` — from the
+forced-`spa:true` route and its Jinja twin.
 
-Both gates flip together. The accessibility gate audits the same pair and
-fails if the React page raises the count of any WCAG rule over its Jinja
-twin — pixels and the accessibility tree are different promises, and a
-rewrite that matches the screenshot can still drop a landmark, a label or a
-heading level. It counts per rule rather than per element on purpose: the
-React page wraps its content in `#agnes-spa`, so every selector
-legitimately differs and a node-by-node comparison would report the wrapper
-as a regression on every rule.
+The **pixel diff** (`gates:parity`'s "legacy" mode against `/_legacy<path>`)
+is a review aid attached to the PR, not a gate: it still renders both sides,
+saves the diff triplet, and annotates the test plus a line in
+`output/gates/pixel-report.md` when the ratio exceeds `maxDiffRatio` (the
+per-page value measured on the first run and committed with a `reason`
+naming what differs — sub-pixel table rounding, say), but never fails the
+build. A deliberate visual rewrite is *expected* to diff in pixels; it was
+never the right signal to block a flip on, only something worth a reviewer's
+look before it ships. The same page's **selftest** (two renders of the same
+page, compared exact) stays blocking — that catches nondeterminism, not a
+rewrite.
+
+The structural, a11y and pixel gates all read the same `spa: true` flip, so
+land it only with the `frontend-gates` workflow green on structure and a11y
+for the flipped entry (a red pixel-diff annotation is informational, not a
+blocker). The accessibility gate audits the same pair and fails if the React
+page raises the count of any WCAG rule over its Jinja twin — pixels and the
+accessibility tree are different promises, and a rewrite that matches the
+screenshot can still drop a landmark, a label or a heading level. It counts
+per rule rather than per element on purpose: the React page wraps its
+content in `#agnes-spa`, so every selector legitimately differs and a
+node-by-node comparison would report the wrapper as a regression on every
+rule.
 
 **The flip re-records that page's accessibility allowlist, once.** The
 per-page baseline is pinned per (rule, node) and a node is named by a CSS

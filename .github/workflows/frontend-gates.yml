@@ -117,6 +117,8 @@ jobs:
           name: frontend-gates-output
           path: |
             web/gates/output/diffs
+            web/gates/output/structure
+            web/gates/output/pixel-report.md
             web/gates/output/report
             web/gates/output/test-results
             web/gates/output/uvicorn-*.log
