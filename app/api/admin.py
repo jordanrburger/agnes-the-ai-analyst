@@ -7290,8 +7290,69 @@ def _materialize_bigquery_extract() -> dict[str, Any]:
                 pass
 
 
-def _materialize_bigquery_extract_bg() -> None:
-    """BackgroundTask wrapper around `_materialize_bigquery_extract`.
+class _SingleFlightRebuild:
+    """At most one in-process BigQuery rebuild at a time, plus at most one queued.
+
+    The rebuild is registry-wide, so N requests that each want "the extract to
+    reflect the registry as of now" are all satisfied by ONE rebuild that
+    starts after the last of them wrote. Without this, every register/update
+    of a BigQuery row added its own BackgroundTask and a burst of ten edits
+    ran ten back-to-back full rebuilds (``rebuild_from_registry`` +
+    ``SyncOrchestrator.rebuild``, minutes each on a large registry), holding
+    memory the whole time. The role-split job path already coalesces through
+    the ``analytics-rebuild`` idempotency key; this is the same guarantee for
+    the in-process path.
+
+    A caller that finds a rebuild running does not run one; it marks the
+    runner ``pending`` and returns. The runner, when its pass finishes, runs
+    exactly one more pass if anything was marked while it ran — that pass
+    reads the registry after every write that asked for it — and releases the
+    slot otherwise. Scope is one process: separate uvicorn workers each keep
+    their own slot, and ``_INIT_EXTRACT_LOCK`` in the extractor still
+    serializes the file swap across them.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running = False
+        self._pending = False
+
+    def try_acquire(self) -> bool:
+        """Take the runner slot, or record that one more pass is wanted."""
+        with self._lock:
+            if self._running:
+                self._pending = True
+                return False
+            self._running = True
+            return True
+
+    def next_pass(self) -> bool:
+        """Called by the slot holder after a pass: ``True`` = run again, ``False`` = slot released."""
+        with self._lock:
+            if self._pending:
+                self._pending = False
+                return True
+            self._running = False
+            return False
+
+    def drain(self, run_pass: Callable[[], Any]) -> None:
+        """Run the queued passes (if any) and release the slot. Caller holds the slot."""
+        while self.next_pass():
+            try:
+                run_pass()
+            except Exception:  # pragma: no cover — run_pass logs its own failures
+                logger.exception("BQ coalesced rebuild pass crashed")
+
+    def is_idle(self) -> bool:
+        with self._lock:
+            return not self._running and not self._pending
+
+
+_BQ_REBUILD = _SingleFlightRebuild()
+
+
+def _bq_rebuild_pass() -> None:
+    """One rebuild pass whose result is only logged (no caller waits on it).
 
     BackgroundTasks discard return values, but `rebuild_from_registry` can
     surface auth / config / identifier errors via the ``errors`` list. Log
@@ -7305,6 +7366,10 @@ def _materialize_bigquery_extract_bg() -> None:
     except Exception:
         logger.exception("BQ post-register background materialize crashed")
         return
+    _log_background_rebuild_errors(result)
+
+
+def _log_background_rebuild_errors(result: dict[str, Any] | None) -> None:
     errors = (result or {}).get("errors") or []
     if errors:
         logger.error(
@@ -7312,6 +7377,52 @@ def _materialize_bigquery_extract_bg() -> None:
             len(errors),
             errors,
         )
+
+
+def _materialize_bigquery_extract_bg() -> None:
+    """BackgroundTask entry for a BQ rebuild, coalesced through `_BQ_REBUILD`.
+
+    If a rebuild is already running in this process, this returns at once and
+    the running one does a single follow-up pass instead (see
+    `_SingleFlightRebuild`).
+    """
+    if not _BQ_REBUILD.try_acquire():
+        logger.info("BQ rebuild already running — coalesced into its follow-up pass")
+        return
+    try:
+        _bq_rebuild_pass()
+    finally:
+        _BQ_REBUILD.drain(_bq_rebuild_pass)
+
+
+# Registry columns whose value the BigQuery rebuild turns into something
+# observable. `connectors/bigquery/extractor.py` (`_rebuild_from_registry_locked`
+# + `init_extract`) selects rows by `source_type`, skips `query_mode=
+# 'materialized'` ones, and builds each view from `name` + `bucket` /
+# `source_table` or `bq_fqn`; `SyncOrchestrator.rebuild` keys master views and
+# `sync_state` on `name` and `query_mode`. `id` is read too (the entity-type
+# cache key) but a PUT cannot change it. `description` is copied into the
+# extract's `_meta`, but nothing reads that column back for this source — the
+# orchestrator reads `table_name, rows, size_bytes, query_mode` and the catalog
+# serves descriptions from the registry — so it is deliberately absent.
+# `tests/test_bq_rebuild_coalescing.py` fails if the extractor starts reading a
+# key this list does not account for.
+_BQ_EXTRACT_FIELDS: tuple[str, ...] = ("source_type", "query_mode", "name", "bucket", "source_table", "bq_fqn")
+
+
+def _bq_extract_affected(before: dict[str, Any] | None, after: dict[str, Any] | None) -> bool:
+    """Whether an edit from ``before`` to ``after`` changes the BigQuery extract.
+
+    True only when the row is BigQuery on at least one side of the edit (a row
+    moved OFF BigQuery must drop out of the extract too) and a field in
+    `_BQ_EXTRACT_FIELDS` actually changed. ``None`` and ``""`` compare equal:
+    the extractor treats an empty ``bq_fqn`` exactly like an absent one.
+    """
+    before = before or {}
+    after = after or {}
+    if "bigquery" not in (before.get("source_type"), after.get("source_type")):
+        return False
+    return any((before.get(f) or None) != (after.get(f) or None) for f in _BQ_EXTRACT_FIELDS)
 
 
 def _schedule_bq_materialize(background: BackgroundTasks) -> bool:
@@ -7360,7 +7471,10 @@ def _run_bigquery_materialize_with_timeout(
       - "errors"   → 500 (rebuild ran but reported errors — propagate so
                      the operator knows the registry row exists but the
                      view wasn't created)
-      - "timeout"  → 202 (rebuild still running on a BackgroundTask)
+      - "timeout"  → 202 (rebuild still running on its daemon thread, or
+                     another in-process rebuild was already running and
+                     will run one follow-up pass that covers this write —
+                     see `_SingleFlightRebuild`)
       - "enqueued" → 202 (process lacks the worker role — the rebuild rides
                      the ``analytics-rebuild`` job on the worker plane; the
                      api plane is analytics-write-free per three-plane §3.1)
@@ -7372,8 +7486,6 @@ def _run_bigquery_materialize_with_timeout(
     event loop — we still off-load to a daemon so the wait is bounded
     even if `rebuild_from_registry` ignores its own timeouts.
     """
-    import threading
-
     from app.roles import Role, role_enabled
 
     if not role_enabled(Role.WORKER):
@@ -7382,21 +7494,53 @@ def _run_bigquery_materialize_with_timeout(
         _schedule_bq_materialize(background)
         return {"status": "enqueued"}
 
+    if not _BQ_REBUILD.try_acquire():
+        # A rebuild is already running in this process. Its registry read may
+        # predate the write this request just made, so its result cannot
+        # answer for it — but it will run one more pass when it finishes, and
+        # that pass sees this write. Same 202 contract as a timeout.
+        logger.info("BQ rebuild already running — this request rides its follow-up pass")
+        return {"status": "timeout"}
+
     done = threading.Event()
+    state_lock = threading.Lock()
     err_holder: dict[str, Any] = {}
     result_holder: dict[str, Any] = {}
+    abandoned = {"value": False}
 
     def _worker():
         try:
-            result_holder["result"] = _materialize_bigquery_extract()
-        except Exception as e:  # pragma: no cover — logged below
-            err_holder["error"] = e
+            try:
+                result_holder["result"] = _materialize_bigquery_extract()
+            except Exception as e:  # pragma: no cover — logged below
+                err_holder["error"] = e
+            # Release the slot (or claim the queued pass) BEFORE waking the
+            # request, so a follow-up request from the same client never finds
+            # a slot held only by this thread's epilogue and gets a 202.
+            more = _BQ_REBUILD.next_pass()
+            with state_lock:
+                done.set()
+                gave_up = abandoned["value"]
+            if gave_up:
+                # The request already answered 202 — nobody else will report
+                # what this run found, so log it the background way.
+                if "error" in err_holder:
+                    logger.error("BQ post-register background materialize crashed: %r", err_holder["error"])
+                else:
+                    _log_background_rebuild_errors(result_holder.get("result"))
+            if more:
+                _bq_rebuild_pass()
+                _BQ_REBUILD.drain(_bq_rebuild_pass)
         finally:
             done.set()
 
     t = threading.Thread(target=_worker, daemon=True, name="bq-register-rebuild")
     t.start()
-    finished = done.wait(_BQ_SYNC_REGISTER_TIMEOUT_S)
+    done.wait(_BQ_SYNC_REGISTER_TIMEOUT_S)
+    with state_lock:
+        finished = done.is_set()
+        if not finished:
+            abandoned["value"] = True
 
     if finished:
         if "error" in err_holder:
@@ -7434,17 +7578,15 @@ def _run_bigquery_materialize_with_timeout(
             return {"status": "errors", "errors": errors}
         return {"status": "ok"}
 
-    # Timed out — let the worker keep running on its thread (already daemon)
-    # and also schedule a BackgroundTask so the orchestrator gets called via
-    # the supported FastAPI path. `_INIT_EXTRACT_LOCK` in the BQ extractor
-    # serializes the two file-swap calls so the slow daemon thread and the
-    # background task can't tear `extract.duckdb`; the orchestrator's own
-    # `_rebuild_lock` protects the master-view rebuild step downstream.
+    # Timed out — the worker keeps running on its daemon thread and logs its
+    # own errors (it sees `abandoned`). No second rebuild is scheduled: the
+    # daemon's pass started after this request's registry write, so it already
+    # covers it, and a BackgroundTask here used to run a whole second
+    # registry-wide rebuild right behind it.
     logger.info(
-        "BQ post-register rebuild exceeded %ss budget — handing off to BackgroundTask",
+        "BQ post-register rebuild exceeded %ss budget — continuing in background",
         _BQ_SYNC_REGISTER_TIMEOUT_S,
     )
-    background.add_task(_materialize_bigquery_extract_bg)
     return {"status": "timeout"}
 
 
@@ -8971,7 +9113,8 @@ async def update_table(
 
     For BQ rows, schedules a background rebuild so the master view picks
     up changes (e.g. a renamed dataset) without waiting for the next
-    scheduled sync.
+    scheduled sync — only when the edit touches a field the rebuild reads
+    (`_BQ_EXTRACT_FIELDS`); a description-only edit schedules none.
     """
     # R17-2 (review follow-up on PR #2023) — the WHOLE read -> validate ->
     # write sequence below runs under the per-table registry write lock, not
@@ -9659,13 +9802,13 @@ async def update_table(
             ),
         )
 
-    # If we updated a BQ row (or one that's now BQ), refresh the extract in
-    # the background so the view picks up renames / column-list changes.
-    # Use the BG wrapper so any rebuild errors are logged at ERROR level
-    # instead of being silently dropped by BackgroundTasks (which discards
-    # return values).
+    # If we updated a BQ row (or one that's now / no longer BQ) in a way the
+    # extract can see, refresh it in the background so the view picks up
+    # renames / re-pointed sources. A description-only (or schedule-, docs-,
+    # policy-only) edit changes nothing the rebuild reads, and on a large
+    # registry that rebuild costs minutes — see `_bq_extract_affected`.
     after = repo.get(table_id) or {}
-    if after.get("source_type") == "bigquery":
+    if _bq_extract_affected(existing, after):
         _schedule_bq_materialize(background)
     if after.get("source_type") == "snowflake" and after.get("query_mode") == "remote":
         # The POST-update name, not `existing`'s. `sync_state.table_id ==
