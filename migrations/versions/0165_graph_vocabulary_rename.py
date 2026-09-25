@@ -17,7 +17,11 @@ VIEW under its old name, exposing any renamed column under its old name via
 `AS`. Verified on PG 16: SELECT/INSERT/UPDATE/DELETE and `INSERT .. ON
 CONFLICT` all work through such a view, including inference against the
 functional unique index on `claims`. Revision 0166 (next release) drops the
-views; nothing else.
+views. It is not the only thing that comes out then, and the pieces do NOT
+all expire together — see the retirement checklist in
+docs/superpowers/specs/2026-09-22-fact-graph-vocabulary-alignment.md §6b,
+which groups them by what actually gates each one (a deploy, stored data,
+or never).
 
 WHAT IS DELIBERATELY *NOT* RENAMED, and why:
 

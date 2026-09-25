@@ -346,6 +346,48 @@ them buys nothing for the API, MCP and CLI surfaces the lessons teach.
 Everything else in §2.3 shipped, with the one-release aliases of §5.3 on every
 wire-visible row.
 
+## 6b. Retirement checklist — what comes out, and when
+
+Everything this change added for compatibility has to come out eventually,
+and **the pieces do not all expire together.** A single "remove the legacy
+stuff" sweep would break two of the groups below, so they are listed by what
+actually gates each one. Raised in review: the follow-up revision is named
+in prose but nothing tracks it.
+
+**Group A — one release after this lands.** These exist only to carry the
+OUTGOING image through a rolling recreate, so they can go as soon as no
+instance is still running the previous image.
+
+| What | Where |
+|---|---|
+| The seven compatibility views | a new revision (prose in `0165_graph_vocabulary_rename` calls it `0166`; use whatever number is free) |
+| MCP `fact_*` aliases | `RETIRED_TOOL_ALIASES` + `_register_retired_alias` in `app/api/mcp/foundation_tools.py` |
+| REST `/api/facts/*` routes | `legacy_router` in `app/api/graph.py` and `app/api/admin_graph.py` |
+| Their audit-posture rows | the two "retired alias" blocks in `src/audit_posture.py` |
+| CLI `agnes facts` / `agnes admin facts` | the `hidden=True` typers in `cli/main.py`, `cli/commands/admin.py` |
+| Config fallback | `LEGACY_CONFIG_KEYS`, `LEGACY_ENV_VARS`, `get_value_with_legacy`, `feature_enabled_with_legacy`, `_warn_legacy_once` in `app/instance_config.py`; the legacy branch in `app/switches.py`; `_renamed_knob_default` in `app/api/admin.py` |
+| The parity-sweep exemptions for the alias routes | both `_PG_ONLY_ROUTE_EXEMPTIONS` blocks |
+
+**Group B — outlives Group A, gated on stored data, not on deploys.** These
+read names recorded in the past, which no deploy erases.
+
+| What | Gated on | Where |
+|---|---|---|
+| Tool-head labels for `fact_*` | no stored transcript still containing the old names | `app/web/static/js/chat.js`, `cli/commands/chat.py` (a drift guard pins the pair equal) |
+| `FACT_CHAIN`'s `fact_*` halves | no stored eval trace still containing them | `scripts/eval/tool_chain.py` |
+
+Removing these with Group A would silently degrade a replayed transcript to
+a raw tool id, and drop historical runs out of the eval completion rate.
+
+**Group C — permanent.** Not compatibility shims at all.
+
+- The audit `LEGACY_ALIASES` entries: historical `audit_log` rows keep the
+  action names they were written under, forever.
+- `connectors/internal/access.py`'s `registry_id="agnes_facts_ingest_runs"`:
+  the identifier analysts type in SQL, with no alias mechanism available —
+  see the comment there.
+- The extraction stage's own `facts` vocabulary, which was never renamed.
+
 ## 7. Open questions for the reviewer
 
 1. **Does the external producer repo's deploy cadence tolerate a

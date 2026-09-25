@@ -82,7 +82,7 @@ pass before you spend time chasing a false failure.
   it only checked the happy path); the live `facts`/`extraction` flag
   states are reported (informational — a flag being off is not itself a
   failure of this script).
-- **02** — `POST /api/facts/ingest` enforces its two door-gates *before*
+- **02** — `POST /api/graph/ingest` enforces its two door-gates *before*
   touching the database: a malformed `evidence[].audience` tag is refused
   whole-batch (422), and a batch documenting an anonymize-marked corpus
   with no `anonymization` declaration is refused (403
@@ -101,7 +101,7 @@ pass before you spend time chasing a false failure.
   a bounded sample of claims, collections search, and optionally a named
   collection's document preview/raw endpoints). **This does not prove the
   anonymizer ran or ran correctly** on a batch pushed in through
-  `POST /api/facts/ingest` by something other than the built-in crawl. A
+  `POST /api/graph/ingest` by something other than the built-in crawl. A
   PASS means Agnes did not re-expose an already-anonymized batch; it is not
   proof the batch was anonymized in the first place.
 - **05** — triggering `corpus-extraction` for a SharePoint connection
@@ -117,7 +117,7 @@ pass before you spend time chasing a false failure.
 | `401` on everything, even with a token set | Token expired/revoked, or wrong instance URL | Reissue the PAT; confirm `AGNES_BASE_URL` |
 | `403 anonymization_not_declared` on a batch you did NOT expect to be anonymize-marked | A stale SharePoint scope from a prior test run, or a real connection's scope config | `GET /api/admin/sharepoint/connections/{id}/scopes` — check `anonymize` per row |
 | `501 requires_postgres_backend` on any facts endpoint | The instance is DuckDB-backed | Facts is PG-only by design (A3 ratchet) — point the pack at a PG-backed instance, or expect 02/03/04's facts-dependent checks to SKIP/fail clean, never crash |
-| `404` on every `/api/facts/*` call | `facts.enabled` is off | Check via 01's flag report, or `POST /api/admin/server-config` with `{"facts": {"enabled": true}}` |
+| `404` on every `/api/graph/*` call | `graph.enabled` is off | Check via 01's flag report, or `POST /api/admin/server-config` with `{"graph": {"enabled": true}}` |
 | 05 SKIPs with "sharepoint.enabled is off" | Feature flag off by default | `instance.yaml`'s `sharepoint: enabled:` key, or `AGNES_SHAREPOINT_ENABLED=1` |
 | 05 fails with `extraction_dependencies_missing` | `sharepoint.enabled` is on but the `extraction` optional extra is not installed on this process | `pip install 'agnes[extraction]'` (or an image built with `--build-arg EXTRA_EXTRAS=,extraction`) |
 | 03 SKIPs "full plant-based probes" | `AGNES_E2E_GROUP_A` not set | Only the baseline 404-parity check runs; set the group id for full S1/S2/S3 coverage |
