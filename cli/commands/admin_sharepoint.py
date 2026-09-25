@@ -2049,7 +2049,7 @@ def facts_config(
         and retry_mode is None
         and (touching_transport or touching_provider or touching_vertex_region or touching_cache_user_turn)
     ):
-        current = api_get(f"/api/admin/sharepoint/connections/{connection_id}")
+        current = api_get(f"/api/admin/source-connections/{connection_id}")
         if current.status_code != 200:
             # Same hard stop `crawl-config`'s own pre-read takes, and for
             # the same reason: `retry_mode` keeps the "omitted == cleared"
@@ -2158,7 +2158,7 @@ def crawl_config(
     if touching_min_modified:
         payload["min_modified"] = None if clear else min_modified
     elif schedule is not None:
-        current = api_get(f"/api/admin/sharepoint/connections/{connection_id}")
+        current = api_get(f"/api/admin/source-connections/{connection_id}")
         if current.status_code != 200:
             # A pre-read that fails is a hard stop, never a shrug: sending
             # the PATCH without `min_modified` would let that "omitted ==
@@ -2283,7 +2283,7 @@ def acl_map_site_group(
         typer.echo("Error: pass --group (repeatable) or --unmap", err=True)
         raise typer.Exit(1)
 
-    current = api_get(f"/api/admin/sharepoint/connections/{connection_id}")
+    current = api_get(f"/api/admin/source-connections/{connection_id}")
     if current.status_code != 200:
         _fail(current)
     mapping = dict((current.json().get("config") or {}).get("acl_site_group_map") or {})
