@@ -41,7 +41,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-# YYYY.MM.N. Every publishing workflow (release, image-rich, keboola-deploy)
+# YYYY.MM.N. Every publishing workflow (release, image-rich)
 # passes the Actions RUN ID as N, from `date -u +%Y.%m`'s month. One source for
 # all of them, because the comparison is not confined to a channel: an analyst
 # has one CLI install and points it at whichever instance they are using, so a
