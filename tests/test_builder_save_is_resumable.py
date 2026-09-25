@@ -43,6 +43,7 @@ SHELL = JS / "builder_shell.js"
 APPS_PANEL = JS / "linked_apps_panel.js"
 MCP = JS / "mcp_builder.js"
 LINKED = JS / "linked_apps_builder.js"
+PAGE = JS / "linked_apps_page.js"
 
 
 def _node(script: str) -> dict:
@@ -946,7 +947,12 @@ def test_editing_never_overwrites_the_draft_slot():
 
 
 def _lister_edit_script(
-    tool_id: str, tail: str, *, registered_tools: str | None = None, probe_tools: str | None = None
+    tool_id: str,
+    tail: str,
+    *,
+    registered_tools: str | None = None,
+    probe_tools: str | None = None,
+    probe_sequence: list[str] | None = None,
 ) -> str:
     """Open the builder on a registered source whose lister carries `tool_id`.
 
@@ -960,6 +966,11 @@ def _lister_edit_script(
         "[{ name: 'search', description: 'find', read_only: true },"
         " { name: 'list_data_apps', description: 'apps hosted upstream', read_only: true }]"
     )
+    # One answer for every probe, or a queue: the Nth "Check again" gets the Nth answer.
+    if probe_sequence:
+        probe_answer = "[" + ", ".join("{ status: 200, body: { tools: " + p + " } }" for p in probe_sequence) + "]"
+    else:
+        probe_answer = "{ status: 200, body: { tools: " + probe + " } }"
     tools = registered_tools or (
         "[{ tool_id: " + json.dumps(tool_id) + ", original_name: 'get_data_apps',"
         " exposed_name: '" + exposed + "', description: 'lists apps', mutating: false, enabled: true }]"
@@ -981,9 +992,9 @@ installFetch({
         + r""",
     grants: [], partial_grants: [],
   } },
-  'POST /api/admin/mcp-sources/preview-introspect': { status: 200, body: { tools: """
-        + probe
-        + r""" } },
+  'POST /api/admin/mcp-sources/preview-introspect': """
+        + probe_answer
+        + r""",
   // Only the source's own rows exist. A PUT to an id that is not one of them answers what the API
   // answers, so a read through a rebuilt `<source>__<name>` fails on screen here as it did live.
   'PUT /api/admin/mcp-tools/s7__get_data_apps': { status: 404, body: { detail: 'mcp_tool_not_found' } },
@@ -1487,3 +1498,192 @@ def test_saving_after_a_recheck_leaves_a_tool_the_server_no_longer_lists_alone()
     assert "list_data_apps" not in res["switches"], "the harness still shows the tool the probe dropped"
     assert res["savedSource"]
     assert res["toolPuts"] == [], f"Save touched a tool that was not on screen: {res['toolPuts']}"
+
+
+def test_a_disabled_tool_stays_off_when_a_recheck_calls_it_read_only():
+    """The other symptom of the same reset, and the riskier one: a registered tool
+    the admin had DISABLED came back On when the probe said read-only, and Save
+    then re-enabled it — with its old grants still attached."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 10; i++) await flush();
+"""
+            + _SWITCHES_JS
+            + _SAVE_AND_REPORT_JS,
+            registered_tools=(
+                "[{ tool_id: 's7.get_data_apps', original_name: 'get_data_apps', description: 'lists apps',"
+                " mutating: false, enabled: false }]"
+            ),
+            probe_tools="[{ name: 'get_data_apps', description: 'lists apps', read_only: true }]",
+        )
+    )
+    assert res["switches"]["get_data_apps"] == "Off", f"a disabled tool came back on: {res['switches']}"
+    assert res["toolPuts"] == [], f"Save re-enabled a tool nobody switched on: {res['toolPuts']}"
+
+
+def test_a_second_recheck_remembers_the_switch_the_first_one_dropped():
+    """Off, then a check that no longer lists the tool, then a check that lists it
+    again: the admin's Off must still be there, not the registry's On."""
+    res = _node(
+        _lister_edit_script(
+            "s7.get_data_apps",
+            r"""
+  fire('click', { 'data-mcp-tool': 'list_data_apps' });     // Off
+  for (let i = 0; i < 4; i++) await flush();
+  fire('click', { 'data-mcp-check': '1' });                 // the probe drops list_data_apps
+  for (let i = 0; i < 10; i++) await flush();
+  const dropped = mount.innerHTML.indexOf('data-mcp-tool="list_data_apps"') < 0;
+  fire('click', { 'data-mcp-check': '1' });                 // ...and the next one lists it again
+  for (let i = 0; i < 10; i++) await flush();
+"""
+            + _SWITCHES_JS
+            + r"""
+  process.stdout.write(JSON.stringify({ switches, dropped }));
+""",
+            registered_tools=_TWO_REGISTERED,
+            probe_sequence=[
+                "[{ name: 'get_data_apps', description: 'x' }]",
+                "[{ name: 'get_data_apps', description: 'x' }, { name: 'list_data_apps', description: 'y' }]",
+            ],
+        )
+    )
+    assert res["dropped"], "the first check never dropped the tool, so this measured nothing"
+    assert res["switches"]["list_data_apps"] == "Off", f"the admin's Off was forgotten: {res['switches']}"
+
+
+def _create_probe_script(tail: str, *, probes: list[str]) -> str:
+    """The create page, up to and including its first "Check": `probes` are the
+    successive answers of the scripted probe (JS array literals)."""
+    return (
+        _HARNESS
+        + _load(SHELL, APPS_PANEL, MCP)
+        + r"""
+installFetch({
+  'GET /api/admin/groups': { status: 200, body: [] },
+  'POST /api/admin/mcp-sources/preview-introspect': [
+"""
+        + ",\n".join("    { status: 200, body: { tools: " + p + " } }" for p in probes)
+        + r"""
+  ],
+});
+window.AgnesMcpBuilder.open({ mount, dataAppsEnabled: true });
+(async () => {
+  await flush();
+  fire('input', { 'data-mcp-field': 'name', value: 'keboola' });
+  fire('input', { 'data-mcp-field': 'url', value: 'https://mcp.example.com/sse' });
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 8; i++) await flush();
+"""
+        + tail
+        + r"""
+})();
+"""
+    )
+
+
+_TWO_PROBED = (
+    "[{ name: 'get_secrets', description: 'reads', read_only: true },"
+    " { name: 'do_thing', description: 'unmarked' }]"
+)
+
+
+def test_a_recheck_on_the_create_page_keeps_the_admins_switches():
+    """Same class, before Register: a read-only tool switched Off came back On, an
+    unmarked tool switched On came back Off — and Register then granted what the
+    admin had just refused."""
+    res = _node(
+        _create_probe_script(
+            r"""
+  fire('click', { 'data-mcp-tool': 'get_secrets' });        // On -> Off
+  fire('click', { 'data-mcp-tool': 'do_thing' });           // Off -> On
+  for (let i = 0; i < 4; i++) await flush();
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 8; i++) await flush();
+"""
+            + _SWITCHES_JS
+            + r"""
+  process.stdout.write(JSON.stringify({ switches }));
+""",
+            probes=[_TWO_PROBED, _TWO_PROBED],
+        )
+    )
+    assert res["switches"] == {"get_secrets": "Off", "do_thing": "✓ On"}, res["switches"]
+
+
+def test_a_recheck_against_another_connection_starts_from_the_safe_defaults():
+    """The switches were decided about ONE server's tools. Pointing the page at
+    another and checking again must not carry an On over to a tool of the same
+    name that this server never marked read-only."""
+    res = _node(
+        _create_probe_script(
+            r"""
+  fire('click', { 'data-mcp-tool': 'do_thing' });           // On, on the first server
+  for (let i = 0; i < 4; i++) await flush();
+  fire('input', { 'data-mcp-field': 'url', value: 'https://other.example.com/sse' });
+  fire('click', { 'data-mcp-check': '1' });
+  for (let i = 0; i < 8; i++) await flush();
+"""
+            + _SWITCHES_JS
+            + r"""
+  process.stdout.write(JSON.stringify({ switches }));
+""",
+            probes=[_TWO_PROBED, _TWO_PROBED],
+        )
+    )
+    assert res["switches"] == {"get_secrets": "✓ On", "do_thing": "Off"}, res["switches"]
+
+
+# ── /admin/linked-apps: a lister that is switched off ────────────────────────
+
+
+def _publish_page_script(sources: str, details: str) -> str:
+    return (
+        _HARNESS
+        + _load(SHELL, APPS_PANEL, PAGE)
+        + r"""
+installFetch({
+  'GET /api/admin/mcp-sources': { status: 200, body: """
+        + sources
+        + r""" },
+"""
+        + details
+        + r"""
+});
+window.AgnesLinkedApps.open({ mount });
+(async () => {
+  for (let i = 0; i < 14; i++) await flush();
+  process.stdout.write(JSON.stringify({ html: mount.innerHTML }));
+})();
+"""
+    )
+
+
+def test_a_server_whose_only_lister_is_switched_off_says_so():
+    """It used to read "cannot list apps", which sends the admin looking for a
+    tool the server does not have — when the tool is right there, switched off."""
+    res = _node(
+        _publish_page_script(
+            "[{ id: 's1', name: 'crm' }]",
+            """  'GET /api/admin/mcp-sources/s1': { status: 200, body: { id: 's1', name: 'crm', url: 'https://mcp.example.com/mcp',
+    tools: [{ tool_id: 's1.get_data_apps', original_name: 'get_data_apps', mutating: false, enabled: false }] } },""",
+        )
+    )
+    html = res["html"]
+    assert "switched off" in html, "the row does not say why it cannot be chosen"
+    assert "cannot list apps" not in html
+    assert "data-la-src" not in html, "a server with no usable lister is still clickable"
+
+
+def test_a_server_with_no_lister_at_all_still_says_it_cannot_list_apps():
+    res = _node(
+        _publish_page_script(
+            "[{ id: 's1', name: 'crm' }]",
+            """  'GET /api/admin/mcp-sources/s1': { status: 200, body: { id: 's1', name: 'crm', url: 'https://mcp.example.com/mcp',
+    tools: [{ tool_id: 's1.get_buckets', original_name: 'get_buckets', mutating: false, enabled: true }] } },""",
+        )
+    )
+    assert "cannot list apps" in res["html"]
+    assert "switched off" not in res["html"]

@@ -102,7 +102,10 @@ def test_an_already_registered_tool_is_updated_in_place(seeded_app, tool_id):
     assert body["mode"] == "materialize"
     assert body["exposed_name"] == "keboola_get_data_apps"
     assert body["schedule"] == "daily 03:00"
-    assert body["enabled"] is True
+    # Whether a row is callable is not what a re-register decides: a disabled row
+    # would come back with every group it was ever granted to, and this page does
+    # not even show that a row is disabled.
+    assert "enabled" not in body
     for key in ("tool_id", "source_id", "original_name"):
         assert key not in body, f"{key} is the row's identity and is not what a re-register changes"
 
@@ -139,9 +142,169 @@ def test_a_row_whose_name_merely_contains_the_name_is_not_the_same_tool(seeded_a
     assert req["method"] == "POST", "a different tool was overwritten because its name contains this one"
 
 
-def test_the_save_loop_sends_what_toolRequestFor_decides(seeded_app):
-    """The function is only worth anything if the loop asks it. The loop used to
-    build the id inline, which is what made the two answers drift."""
+def _save_tools(seeded_app, *, rows: list[dict], proposals: list[dict], registered: list[dict], ok: bool = True):
+    """Run the page's REAL save handler under node against fake rows and a scripted
+    `fetch`, and return what it sent and what it told the admin.
+
+    `rows` are what the admin left in the table: name, mode, exposed name, schedule.
+    """
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
     page = _page(seeded_app)
-    assert "toolRequestFor(sel, registered)" in page, "the save loop does not use toolRequestFor"
-    assert "sel.tool_id = `" not in page, "the save loop still builds the tool id itself"
+    fns = "\n".join(_extract_function(page, sig) for sig in ("function toolRequestFor(", "async function saveTools("))
+    script = f"""
+const TOOLS_API = '/api/admin/mcp-tools';
+const SOURCE_ID = 's7';
+const proposals = {json.dumps(proposals)};
+const registered = {json.dumps(registered)};
+const toasts = [];
+const toast = (msg, kind) => toasts.push([kind, msg]);
+let reloaded = 0;
+const loadRegistered = async () => {{ reloaded++; }};
+const calls = [];
+global.fetch = async (url, opts) => {{
+  calls.push({{ url, method: (opts || {{}}).method, body: JSON.parse((opts || {{}}).body || 'null') }});
+  return {{ ok: {str(ok).lower()}, status: {200 if ok else 409}, json: async () => ({{ detail: 'boom' }}) }};
+}};
+const rows = {json.dumps(rows)}.map((r) => ({{
+  dataset: {{ toolName: r.name }},
+  querySelector: (sel) => {{
+    if (sel.startsWith('input[type="radio"]')) return {{ value: r.mode }};
+    if (sel === '[data-field="exposed_name"]') return {{ value: r.exposed }};
+    if (sel === '[data-field="schedule"]') return {{ value: r.schedule || '' }};
+    return null;
+  }},
+}}));
+const btn = {{ disabled: false }};
+global.document = {{
+  getElementById: () => btn,
+  querySelectorAll: () => rows,
+}};
+{fns}
+(async () => {{
+  await saveTools();
+  console.log(JSON.stringify({{ calls, toasts, reloaded, btnEnabledAgain: btn.disabled === false }}));
+}})();
+"""
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def _row(name, mode="passthrough", exposed=None, schedule=""):
+    return {"name": name, "mode": mode, "exposed": exposed or f"keboola_{name}", "schedule": schedule}
+
+
+def test_the_save_handler_updates_an_existing_row_and_creates_a_new_one(seeded_app):
+    """The call site, not just the function: the request that goes out is the one
+    `toolRequestFor` decided. Two rows that a mutation of the loop would confuse."""
+    res = _save_tools(
+        seeded_app,
+        rows=[_row("get_data_apps", "materialize", schedule="daily 03:00"), _row("create_widget")],
+        proposals=[
+            {"name": "get_data_apps", "read_only": True, "description": "lists apps"},
+            {"name": "create_widget", "read_only": None, "description": "makes a widget"},
+        ],
+        registered=[{"tool_id": "s7.keboola_get_data_apps", "original_name": "get_data_apps"}],
+    )
+    by_url = {c["url"]: c for c in res["calls"]}
+    updated = by_url["/api/admin/mcp-tools/s7.keboola_get_data_apps"]
+    assert updated["method"] == "PUT" and updated["body"]["mode"] == "materialize"
+    created = by_url["/api/admin/mcp-tools"]
+    assert created["method"] == "POST" and created["body"]["tool_id"] == "s7__create_widget"
+    assert res["toasts"] == [["success", "Saved 2 tool(s)."]], res["toasts"]
+    assert res["reloaded"] == 1 and res["btnEnabledAgain"]
+
+
+@pytest.mark.parametrize(
+    "proposal, mutating",
+    [
+        ({"read_only": True}, False),  # the upstream declared a read
+        ({"read_only": False}, True),  # ...declared a write
+        ({"read_only": None}, True),  # ...said nothing: not the same as safe
+        ({}, True),  # no hint at all
+        ({"read_only": True, "suggested_mode": "skip", "reason": "mutating-named or write-described tool"}, True),
+    ],
+    ids=["declared-read", "declared-write", "unmarked", "no-hint", "write-named"],
+)
+def test_a_new_tool_is_registered_as_mutating_unless_the_upstream_declared_a_read(seeded_app, proposal, mutating):
+    """The page never sent `mutating`, so the API defaulted it to False: a write
+    tool registered here was a plain read for every grant. The builder and the CLI
+    have always applied "the server saying nothing is not the server saying it is
+    safe"; this is the same rule."""
+    res = _save_tools(
+        seeded_app,
+        rows=[_row("save_comment")],
+        proposals=[{"name": "save_comment", **proposal}],
+        registered=[],
+    )
+    (call,) = res["calls"]
+    assert call["method"] == "POST" and call["body"]["mutating"] is mutating, call["body"]
+
+
+def test_a_re_register_only_ever_tightens_mutating(seeded_app):
+    """A PUT carries `mutating: true` when the upstream now says write or nothing,
+    and leaves the stored flag alone otherwise — a re-register must not quietly
+    loosen what grants depend on."""
+    unmarked = _save_tools(
+        seeded_app,
+        rows=[_row("search")],
+        proposals=[{"name": "search", "read_only": None}],
+        registered=[{"tool_id": "s7.x", "original_name": "search"}],
+    )
+    assert unmarked["calls"][0]["body"]["mutating"] is True
+    declared_read = _save_tools(
+        seeded_app,
+        rows=[_row("search")],
+        proposals=[{"name": "search", "read_only": True}],
+        registered=[{"tool_id": "s7.x", "original_name": "search"}],
+    )
+    assert "mutating" not in declared_read["calls"][0]["body"]
+
+
+def test_the_id_of_an_existing_row_is_url_encoded(seeded_app):
+    """`agnes admin mcp tool add --tool-id` takes any string."""
+    res = _save_tools(
+        seeded_app,
+        rows=[_row("get_data_apps")],
+        proposals=[{"name": "get_data_apps", "read_only": True}],
+        registered=[{"tool_id": "s7.we ird/id#1", "original_name": "get_data_apps"}],
+    )
+    assert res["calls"][0]["url"] == "/api/admin/mcp-tools/s7.we%20ird%2Fid%231"
+
+
+def test_a_failed_row_is_named_and_the_rest_still_go(seeded_app):
+    res = _save_tools(
+        seeded_app,
+        rows=[_row("a_tool"), _row("b_tool")],
+        proposals=[{"name": "a_tool"}, {"name": "b_tool"}],
+        registered=[],
+        ok=False,
+    )
+    assert len(res["calls"]) == 2, "one failure stopped the others"
+    kind, msg = res["toasts"][0]
+    assert kind == "error" and "a_tool" in msg and "b_tool" in msg
+
+
+def test_the_form_offers_the_exposed_name_the_row_already_has(seeded_app):
+    """The input was seeded with the page's suggestion for every tool, so a
+    re-register PUT renamed the tool and agents calling it by name lost it."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    page = _page(seeded_app)
+    fn = _extract_function(page, "function exposedNameFor(")
+    sug = _extract_function(page, "function suggestExposedName(")
+    script = f"""
+{sug}
+{fn}
+const registered = [{{ tool_id: 's7.x', original_name: 'get_data_apps', exposed_name: 'crm_apps' }}];
+console.log(JSON.stringify([
+  exposedNameFor({{ name: 'get_data_apps' }}, registered, 'Keboola CRM'),
+  exposedNameFor({{ name: 'create_widget' }}, registered, 'Keboola CRM'),
+]));
+"""
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == ["crm_apps", "keboola_crm_create_widget"]

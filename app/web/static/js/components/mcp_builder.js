@@ -385,6 +385,9 @@
     if (checking) return;
     checking = true; checkErr = null;
     render();
+    // The connection this probe goes over — what the switches below are decided
+    // against. It carries no secret, so it is safe to keep with the draft.
+    var probedOver = JSON.stringify(connectionPayload());
     postJson(SOURCES_API + '/preview-introspect', connectionPayload())
       .then(function (body) {
         var tools = (body && body.tools) || [];
@@ -426,18 +429,37 @@
         var before = draft.enabled || {};
         draft.enabled = {};
         draft.tools.forEach(function (t) { draft.enabled[t.name] = t.read_only === true; });
-        /* On an edit page a tool the source already has a row for keeps the switch
-           it had — the admin's, or the registry's — because a re-probe says what
-           the server offers, not what anyone decided. Rebuilding it from the probe
-           turned every registered tool Off on a server that sends no read-only
-           hints, and Save then disabled them. Only a tool that is new to the
-           source gets the default above. */
-        if (editing) {
-          draft.tools.forEach(function (t) {
-            var row = editing.tools.filter(function (r) { return r.name === t.name; })[0];
-            if (row) draft.enabled[t.name] = before[t.name] !== undefined ? before[t.name] : row.enabled;
-          });
-        }
+        /* A re-probe says what the server offers, not what anyone decided, so a
+           tool keeps the switch it had. Rebuilding it from the probe turned every
+           registered tool Off on a server that sends no read-only hints and Save
+           then disabled them, and on any page it reverted the admin's own Off to
+           On before Register granted it. Two things decide whether a switch is
+           still theirs to keep:
+
+             * the tool is one the source already has a row for (an edit page) — the
+               switch is about that row, whichever connection is being probed;
+             * the connection is the one the switch was decided against. Another
+               server's tool of the same name was never marked read-only by THIS
+               one, so it starts from the default above instead.
+
+           Only a tool that is new gets the default. */
+        var same = draft.probedKey === probedOver;
+        var rowFor = function (name) {
+          return editing && editing.tools.filter(function (r) { return r.name === name; })[0];
+        };
+        var shown = {};
+        draft.tools.forEach(function (t) {
+          shown[t.name] = true;
+          var row = rowFor(t.name);
+          if (before[t.name] !== undefined && (same || row)) draft.enabled[t.name] = before[t.name];
+        });
+        // The choice about a tool this probe did not list is not forgotten: it is
+        // still there if a later probe lists the tool again. Nothing reads it while
+        // the tool is not in `draft.tools`.
+        Object.keys(before).forEach(function (name) {
+          if (!shown[name] && (same || rowFor(name))) draft.enabled[name] = before[name];
+        });
+        draft.probedKey = probedOver;
         draft.introspected = true;
         // Nothing to call it yet? The host is the honest first guess, and the
         // admin is standing right here to correct it.

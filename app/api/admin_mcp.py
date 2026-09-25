@@ -231,12 +231,15 @@ def _lister_refusal(tool: dict[str, Any] | None) -> str | None:
     (#2154), but that is not a guard: ``lister: true`` is what makes a run
     project rows into ``data_apps``, so a hand-rolled request could otherwise
     still invoke a mutating tool and catalogue whatever it wrote. The rules
-    are the two the client DISQUALIFIES on, not the ones it merely ranks by:
+    are the three the client DISQUALIFIES on, not the ones it merely ranks by:
 
       * a write-shaped verb in front of the name;
       * required arguments — the lister is invoked with no arguments, so a
         schema demanding one cannot answer that call. The one hard fact
-        available here; the rest is a name.
+        available here; the rest is a name;
+      * a disabled row — the materialize step skips it, so the run would answer
+        200 "no materialize tools to run" and the panel would report a source
+        with no apps, which is not what is wrong.
 
     Both live in ``src/mcp_tool_shape.py`` rather than here, because the repair
     script for the rows the old heuristic already wrote (#2251) has to
@@ -254,6 +257,8 @@ def _lister_refusal(tool: dict[str, Any] | None) -> str | None:
     if not tool:
         return None  # unknown id — the extractor answers for it, as before
     name = tool_name(tool)
+    if tool.get("enabled") is False:
+        return f"'{name}' is disabled, so it cannot be the app lister. Turn it on first."
     if is_write_shaped(name):
         return f"'{name}' is named as a tool that changes data, so it cannot be the app lister."
     required = required_arguments(tool.get("input_schema"))

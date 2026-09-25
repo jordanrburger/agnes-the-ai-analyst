@@ -743,9 +743,10 @@ def source_register_suggested(
     builder does: only a tool the server declares read-only is registered
     non-mutating; a declared write AND an unannotated tool are registered
     mutating (a mutating tool is callable only through a grant with
-    ``allow_mutating``). A tool id that is already registered is left alone
-    and reported, so the command can be re-run after registering some tools
-    by hand.
+    ``allow_mutating``). A tool that is already registered — under this
+    command's id or under any other, matched by the upstream tool's name — is
+    left alone and reported, so the command can be re-run after registering
+    some tools by hand.
 
     Each tool is POSTed individually; the first 4xx aborts the batch (with
     the count of successes so far printed) so a misconfigured proposal
@@ -771,9 +772,12 @@ def source_register_suggested(
         return
 
     existing_resp = api_get("/api/admin/mcp-tools", params={"source_id": src_id})
-    existing_ids = (
-        {t.get("tool_id") for t in (existing_resp.json() or [])} if existing_resp.status_code == 200 else set()
-    )
+    existing_rows = (existing_resp.json() or []) if existing_resp.status_code == 200 else []
+    existing_ids = {t.get("tool_id") for t in existing_rows}
+    # By NAME as well as by id: the web builder and the source page register under
+    # `<source>__<name>`, which this command's own `<source>.<exposed name>` never
+    # equals, so comparing ids alone registered the same upstream tool twice.
+    existing_names = {t.get("original_name") for t in existing_rows if t.get("original_name")}
 
     candidates: list[dict] = []
     for prop in proposals:
@@ -822,8 +826,11 @@ def source_register_suggested(
         typer.echo(f"All proposals on {name_or_id} were classified as skip; nothing to register.")
         return
 
-    already = [c for c in candidates if c["tool_id"] in existing_ids]
-    candidates = [c for c in candidates if c["tool_id"] not in existing_ids]
+    def _have(c: dict) -> bool:
+        return c["tool_id"] in existing_ids or c["original_name"] in existing_names
+
+    already = [c for c in candidates if _have(c)]
+    candidates = [c for c in candidates if not _have(c)]
     for c in already:
         typer.echo(f"  = already registered {c['original_name']} ({c['tool_id']}); left unchanged")
     if not candidates:

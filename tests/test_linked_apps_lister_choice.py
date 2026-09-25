@@ -191,6 +191,7 @@ def _seed_lister_source(tools: list[dict], source_id: str = "src_lister") -> Non
             schedule="daily 03:00",
             input_schema=t.get("input_schema"),
             mutating=t.get("mutating", True),
+            enabled=t.get("enabled", True),
         )
     conn.close()
 
@@ -226,6 +227,24 @@ def test_lister_is_refused_for_a_tool_that_cannot_be_one(seeded_app, never_diall
     )
     assert r.status_code == 400, r.text
     assert r.json()["detail"]["error"] == "not_a_lister_tool"
+    assert never_dialled == [], "the endpoint dialled the upstream before refusing"
+
+
+def test_lister_is_refused_for_a_disabled_row(seeded_app, never_dialled):
+    """The materialize step skips a disabled row, so without this the run answers
+    200 "no materialize tools to run" and the panel reports a source with no apps.
+    The client stopped offering such a tool; a hand-rolled request must get the
+    same answer, and a real reason, before anything is dialled."""
+    _seed_lister_source([{"tool_id": "d1", "name": "get_data_apps", "mutating": False, "enabled": False}])
+    r = seeded_app["client"].post(
+        "/api/admin/mcp-sources/src_lister/materialize",
+        json={"tool_id": "d1", "lister": True},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 400, r.text
+    detail = r.json()["detail"]
+    assert detail["error"] == "not_a_lister_tool"
+    assert "disabled" in detail["message"]
     assert never_dialled == [], "the endpoint dialled the upstream before refusing"
 
 

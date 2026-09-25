@@ -1204,6 +1204,15 @@ function suggestExposedName(originalName, sourceName) {
   return `${slug}_${originalName}`;
 }
 
+// What the "Exposed name" input starts as. A tool the source already has a row
+// for starts as that row's own name: seeding it with the suggestion for every
+// tool made a re-register PUT rename the tool, and an agent that calls it by
+// name lost it.
+function exposedNameFor(p, registeredRows, sourceName) {
+  const row = (registeredRows || []).find(t => t.original_name === p.name);
+  return row ? row.exposed_name : suggestExposedName(p.name, sourceName);
+}
+
 function renderProposals() {
   const body = document.getElementById("discover-body");
   const actions = document.getElementById("discover-actions");
@@ -1229,7 +1238,7 @@ function renderProposals() {
   for (const p of proposals) {
     const alreadyRegistered = registeredOriginals.has(p.name);
     const defaultMode = alreadyRegistered ? "skip" : (p.suggested_mode || "passthrough");
-    const exposedDefault = suggestExposedName(p.name, source && source.name);
+    const exposedDefault = exposedNameFor(p, registered, source && source.name);
     html += `
       <tr data-tool-name="${esc(p.name)}">
         <td>
@@ -1299,11 +1308,16 @@ function toolRequestFor(sel, registeredRows) {
       url: `${TOOLS_API}/${encodeURIComponent(existing.tool_id)}`,
       // What the admin chose. `schedule` is always sent because null is how a row
       // leaves materialize mode; a description or schema the upstream did not send
-      // is left out, not sent as null, so the stored one is not wiped.
+      // is left out, not sent as null, so the stored one is not wiped. `enabled` is
+      // never sent: whether a row is callable is not what a re-register decides,
+      // and re-enabling one brings back every group it was ever granted to.
+      // `mutating` is only ever tightened: a re-register must not loosen what
+      // grants depend on.
       body: Object.assign(
-        { exposed_name: sel.exposed_name, mode: sel.mode, schedule: sel.schedule, enabled: true },
+        { exposed_name: sel.exposed_name, mode: sel.mode, schedule: sel.schedule },
         sel.description != null ? { description: sel.description } : {},
         sel.input_schema != null ? { input_schema: sel.input_schema } : {},
+        sel.mutating ? { mutating: true } : {},
       ),
     };
   }
@@ -1314,7 +1328,7 @@ function toolRequestFor(sel, registeredRows) {
   };
 }
 
-document.getElementById("save-tools-btn").addEventListener("click", async () => {
+async function saveTools() {
   const btn = document.getElementById("save-tools-btn");
   const rows = document.querySelectorAll("#discover-body tr[data-tool-name]");
   // Collect selections + run client-side validation. Materialize without
@@ -1333,6 +1347,10 @@ document.getElementById("save-tools-btn").addEventListener("click", async () => 
       return;
     }
     const proposal = proposals.find(p => p.name === name) || {};
+    // Only the upstream's own read-only hint makes a tool a read, and a write-named
+    // tool is a write whatever it claims — the builder and the CLI apply the same
+    // rule. Sending nothing left it to the API's default, which is False.
+    const writeNamed = proposal.suggested_mode === "skip" && String(proposal.reason || "").includes("mutating");
     selections.push({
       __row_name: name,
       source_id: SOURCE_ID,
@@ -1343,6 +1361,7 @@ document.getElementById("save-tools-btn").addEventListener("click", async () => 
       input_schema: proposal.input_schema || null,
       schedule: (mode === "materialize" && schedule) ? schedule : null,
       enabled: true,
+      mutating: writeNamed || proposal.read_only !== true,
     });
   });
   if (validationErrors.length) {
@@ -1393,7 +1412,8 @@ document.getElementById("save-tools-btn").addEventListener("click", async () => 
     toast(`${head} ${summary}`, "error");
   }
   await loadRegistered();
-});
+}
+document.getElementById("save-tools-btn").addEventListener("click", saveTools);
 
 // ── Registered tools (already-curated for this source) ────────────────
 async function loadRegistered() {

@@ -107,6 +107,16 @@ def test_already_registered_tools_are_left_alone():
     assert "already registered get_issue" in result.output
 
 
+def test_a_tool_registered_under_another_id_is_left_alone():
+    """The web builder and the source page register `<source>__<name>`; the CLI's
+    own id is `<source>.<exposed name>`. Comparing ids only never saw the first
+    kind, and registered the same upstream tool a second time."""
+    result, posted = _run([], existing=[{"tool_id": "src_1__get_issue", "original_name": "get_issue"}])
+    assert result.exit_code == 0, result.output
+    assert "get_issue" not in posted and "save_comment" in posted, list(posted)
+    assert "already registered get_issue" in result.output
+
+
 def test_introspect_mutating_column_reads_read_only():
     rows = [
         {"name": "get_issue", "description": "read", "input_schema": {}, "read_only": True},
