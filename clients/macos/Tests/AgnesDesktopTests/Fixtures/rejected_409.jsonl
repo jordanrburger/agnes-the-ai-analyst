@@ -1,4 +1,4 @@
-{"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.89.1","capabilities":["send","cancel","upload","history","delete","exit"],"limits":{"stdin_line_bytes":1048576,"history_messages":200,"message_content_bytes":262144,"event_payload_bytes":4194304}}
+{"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.101.0","capabilities":["send","cancel","upload","history","delete","exit","approve","answer","artifacts"],"limits":{"stdin_line_bytes":1048576,"op_id_bytes":128,"history_messages":200,"message_content_bytes":262144,"event_payload_bytes":4194304}}
 {"type":"SESSION","op_id":null,"session_id":"s1","agent_id":"a1","agent_slug":"bot","state":"active","resumed":false,"messages":[],"history_truncated":false}
 {"type":"TURN_END","op_id":"t1","outcome":"http_error","request_state":"rejected","remote_state":"not_started","stream_complete":true,"dropped_records":0,"error":{"status":409,"body":{"detail":{"code":"turn_in_flight"}}}}
 {"type":"CLI_ERROR","op_id":"c1","op":"cancel","code":"stale_target","message":"target_op_id does not refer to a cancellable turn"}
