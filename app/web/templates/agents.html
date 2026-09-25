@@ -189,7 +189,9 @@
   .aa-muted { color: var(--ds-text-muted); }
   .aa-mono { font-family: var(--ds-font-mono); font-size: 12px; }
   .aa-loading { padding: 12px 0; }
-  .aa-err-text { color: var(--ds-accent-danger-ink); }
+  /* Body ink: the run's red "failed" chip already carries the colour — red on
+     the sentence too made one failure read as two (the Schedules tab rule). */
+  .aa-err-text { color: var(--ds-text-primary); }
   .aa-tone--ok { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); }
   .aa-tone--bad { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); }
   .aa-tone--warn { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); }

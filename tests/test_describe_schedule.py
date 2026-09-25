@@ -32,6 +32,7 @@ from src.scheduler import describe_schedule, is_valid_schedule
         ("cron 0 9 1 * *", "Monthly on the 1st at 09:00 UTC"),
         ("cron 0 9 22 * *", "Monthly on the 22nd at 09:00 UTC"),
         ("cron 0 9 13 * *", "Monthly on the 13th at 09:00 UTC"),
+        ("cron 0 9 1 */3 *", "Every 3 months on the 1st at 09:00 UTC"),
     ],
 )
 def test_common_shapes_are_said_plainly(expr, said):
@@ -40,7 +41,7 @@ def test_common_shapes_are_said_plainly(expr, said):
 
 
 @pytest.mark.parametrize(
-    "expr", ["cron 0 9 1 */3 *", "cron */5 * * * *", "cron 0 9-17 * * 1-5", "every 0m", "manual", "on_change"]
+    "expr", ["cron 0 9 * */3 1", "cron */5 * * * *", "cron 0 9-17 * * 1-5", "every 0m", "manual", "on_change"]
 )
 def test_anything_else_comes_back_verbatim(expr):
     assert describe_schedule(expr) == expr

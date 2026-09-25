@@ -527,7 +527,9 @@
     }
     if (S.runs.rows === null) return '…';
     if (!S.runs.rows.length) return 'None yet';
-    var att = S.runs.rows.filter(function (r) { return r.needs_attention; }).length;
+    // The same rule as the rows' "needs you" mark and Dismiss (`asks_owner`),
+    // so the collapsed count can never promise rows the list does not mark.
+    var att = S.runs.rows.filter(function (r) { return r.asks_owner; }).length;
     return att ? att + ' need' + (att === 1 ? 's' : '') + ' you' : S.runs.rows.length + (S.runs.hasMore ? '+' : '') + ' recent';
   }
 

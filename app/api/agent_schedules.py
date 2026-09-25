@@ -217,7 +217,7 @@ def _outcomes_for(owner_user_id: str, agent_id: str) -> Dict[str, Dict[str, Any]
     from app.services.agent_activity import owner_schedules
 
     try:
-        rows = owner_schedules(owner_user_id).rows
+        rows = owner_schedules(owner_user_id, only_agent_id=agent_id).rows
     except Exception:
         logger.exception("agent_schedules: reading outcomes for agent %s failed", agent_id)
         return {}

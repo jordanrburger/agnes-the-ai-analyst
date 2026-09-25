@@ -496,6 +496,17 @@ class TestARunSomeoneStartedIsNotNews:
         repo.close_run("run_swept", "failed", error_code="boom")
         assert repo.count_attention_for_owner("u_owner") == 1
 
+    def test_a_watched_failure_is_never_labelled_cleared(self, repo, pg_engine):
+        """A Run now that failed never asked, so a later success must not
+        stamp it — it would read "Cleared by a later run" about a run nobody
+        was ever told about."""
+        sid = _live_schedule(pg_engine)
+        _open(repo, "run_now", trigger_ref=sid, triggered_by_user_id="u_owner", started=_T0)
+        repo.close_run("run_now", "failed", error_code="boom")
+        _open(repo, "run_ok", trigger_ref=sid, started=_T0 + timedelta(hours=1))
+        repo.close_run("run_ok", "succeeded")
+        assert repo.get("run_now")["acknowledged_at"] is None
+
     def test_a_run_now_success_still_clears_earlier_sweep_failures(self, repo, pg_engine):
         """Pressing Run now after fixing the cause and seeing it succeed is
         the problem answered — D1 applies whoever started the run."""

@@ -115,7 +115,10 @@ def _supersede_attention(conn: Any, trigger_kind: str, trigger_ref: str | None, 
         sa.text(
             "UPDATE agent_runs SET acknowledged_at = :now, acknowledged_by = :by "
             "WHERE trigger_kind = :kind AND trigger_ref = :ref AND started_at < :started "
-            f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL"
+            f"AND status IN ({_ATTENTION_STATUSES_SQL}) AND acknowledged_at IS NULL "
+            # A Run now someone watched never asked (D5), so it was never
+            # "cleared" either — stamping it would label it as if it had.
+            "AND triggered_by_user_id IS NULL"
         ),
         {"now": now, "by": SUPERSEDED_BY, "kind": trigger_kind, "ref": trigger_ref, "started": started_at},
     )

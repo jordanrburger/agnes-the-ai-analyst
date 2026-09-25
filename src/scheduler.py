@@ -802,6 +802,9 @@ def describe_schedule(schedule: str | None) -> str:
         return raw
     at = _hhmm(int(hour), int(minute))
     if month != "*":
+        step = re.fullmatch(r"\*/(\d+)", month)
+        if step and dom.isdigit() and dow == "*" and int(step.group(1)) > 1:
+            return f"Every {int(step.group(1))} months on the {_ordinal(int(dom))} at {at} UTC"
         return raw
     if dom == "*":
         if dow == "*":

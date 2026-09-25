@@ -118,6 +118,7 @@ def owner_schedules(
     *,
     now: datetime | None = None,
     connections: list[dict[str, Any]] | None = None,
+    only_agent_id: str | None = None,
 ) -> OwnerSchedules:
     """Assemble the activity view's rows for one owner.
 
@@ -129,6 +130,11 @@ def owner_schedules(
     """
     now = now or datetime.now(UTC)
     rows = agent_schedules_repo().list_for_owner(owner_user_id)
+    # One agent's rows only (the builder's schedule list): the per-row reads
+    # below then cost that agent's schedules, not the owner's whole stack.
+    # The owner-level counts are single grouped queries either way.
+    if only_agent_id is not None:
+        rows = [r for r in rows if r["agent_id"] == only_agent_id]
     issues_by_agent, lapsed = _connection_issues(rows, connections or [])
     # What each Reconnect unblocks — the one number the card adds that the
     # rows cannot: how many schedules that are GOING TO RUN reach this
