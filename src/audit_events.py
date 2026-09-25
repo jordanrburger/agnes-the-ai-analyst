@@ -1007,6 +1007,11 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.upload": AuditEvent(
         "chat.upload", "mutation", "A file was uploaded to chat and registered as a workspace table."
     ),
+    "chat.upload.attach": AuditEvent(
+        "chat.upload.attach",
+        "mutation",
+        "An existing chat upload was made visible in another one of the caller's own chats.",
+    ),
     "workspace_prompt_template.reset": AuditEvent(
         "workspace_prompt_template.reset",
         "mutation",

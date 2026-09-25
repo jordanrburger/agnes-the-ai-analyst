@@ -19,7 +19,7 @@ def _chat_upload(seeded_app, filename: str, content: bytes, ctype: str, kind: st
     return seeded_app["client"].post(
         "/api/chat/uploads",
         files={"file": (filename, io.BytesIO(content), ctype)},
-        data={"kind": kind},
+        data={"kind": kind, "chat_id": "chat-test"},
         headers=_auth(seeded_app["admin_token"]),
     )
 

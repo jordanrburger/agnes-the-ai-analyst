@@ -80,7 +80,7 @@ def test_upload_csv_data_file(client: TestClient, data_dir: Path) -> None:
     csv_content = b"id,name\n1,Alice\n2,Bob\n"
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("test_data.csv", io.BytesIO(csv_content), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -105,7 +105,7 @@ def test_upload_image(client: TestClient, data_dir: Path) -> None:
     png_content = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10  # minimal fake PNG
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "image"},
+        data={"kind": "image", "chat_id": "chat-test"},
         files={"file": ("chart.png", io.BytesIO(png_content), "image/png")},
     )
     assert resp.status_code == 200, resp.text
@@ -119,7 +119,7 @@ def test_upload_document_pdf(client: TestClient, data_dir: Path) -> None:
     pdf_content = b"%PDF-1.4\n"
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("report.pdf", io.BytesIO(pdf_content), "application/pdf")},
     )
     assert resp.status_code == 200, resp.text
@@ -141,7 +141,7 @@ def test_upload_document_pptx(client: TestClient, data_dir: Path) -> None:
     pptx_content = b"PK\x03\x04" + b"\x00" * 16  # minimal fake OOXML zip header
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={
             "file": (
                 "deck.pptx",
@@ -166,7 +166,7 @@ def test_upload_document_rtf(client: TestClient, data_dir: Path, content_type: s
     """
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("notes.rtf", io.BytesIO(b"{\\rtf1 hello}"), content_type)},
     )
     assert resp.status_code == 200, resp.text
@@ -185,7 +185,7 @@ def test_register_as_table_csv(client: TestClient, data_dir: Path) -> None:
     csv_content = b"id,value\n1,100\n2,200\n"
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data", "register_as_table": "true", "table_name": "my_upload"},
+        data={"kind": "data", "register_as_table": "true", "table_name": "my_upload", "chat_id": "chat-test"},
         files={"file": ("sales.csv", io.BytesIO(csv_content), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -206,7 +206,7 @@ def test_register_as_table_auto_name(client: TestClient, data_dir: Path) -> None
     csv_content = b"x\n1\n2\n"
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data", "register_as_table": "true"},
+        data={"kind": "data", "register_as_table": "true", "chat_id": "chat-test"},
         files={"file": ("my_data.csv", io.BytesIO(csv_content), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -222,7 +222,7 @@ def test_registered_table_is_queryable_after_rebuild(client: TestClient, data_di
     csv_content = b"city,pop\nPrague,1300000\nBrno,380000\n"
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data", "register_as_table": "true", "table_name": "cities"},
+        data={"kind": "data", "register_as_table": "true", "table_name": "cities", "chat_id": "chat-test"},
         files={"file": ("cities.csv", io.BytesIO(csv_content), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -264,7 +264,7 @@ def test_register_as_table_replaces_preexisting_view(client: TestClient, data_di
 
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data", "register_as_table": "true", "table_name": "cities"},
+        data={"kind": "data", "register_as_table": "true", "table_name": "cities", "chat_id": "chat-test"},
         files={"file": ("cities.csv", io.BytesIO(b"city,pop\nPrague,1300000\n"), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -294,7 +294,7 @@ def test_co_session_principal_rejected(data_dir: Path) -> None:
 
     resp = c.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("x.csv", io.BytesIO(b"a\n1\n"), "text/csv")},
     )
     assert resp.status_code == 403, resp.text
@@ -304,7 +304,7 @@ def test_register_as_table_requires_data_kind(client: TestClient) -> None:
     """register_as_table=true on a non-data kind is rejected with 400."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "image", "register_as_table": "true"},
+        data={"kind": "image", "register_as_table": "true", "chat_id": "chat-test"},
         files={"file": ("photo.png", io.BytesIO(b"fake"), "image/png")},
     )
     assert resp.status_code == 400
@@ -325,7 +325,7 @@ def test_oversize_rejected(client: TestClient) -> None:
     oversized = b"x" * (MAX_CHAT_UPLOAD_BYTES + 1)
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("big.csv", io.BytesIO(oversized), "text/csv")},
     )
     assert resp.status_code == 413
@@ -335,7 +335,7 @@ def test_path_traversal_rejected(client: TestClient) -> None:
     """Filenames with directory separators or traversal sequences are rejected."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={
             "file": (
                 "../../../etc/passwd",
@@ -352,7 +352,7 @@ def test_dotdot_in_name_rejected(client: TestClient) -> None:
     """Double-dot in filename is rejected."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("some..file.txt", io.BytesIO(b"x"), "text/plain")},
     )
     assert resp.status_code == 400
@@ -362,7 +362,7 @@ def test_invalid_kind_rejected(client: TestClient) -> None:
     """Unknown kind value is rejected with 422."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "skill"},
+        data={"kind": "skill", "chat_id": "chat-test"},
         files={"file": ("foo.csv", io.BytesIO(b"a"), "text/csv")},
     )
     assert resp.status_code == 422
@@ -372,7 +372,7 @@ def test_unauthenticated_rejected(unauthed_client: TestClient) -> None:
     """Request without a bearer token is rejected."""
     resp = unauthed_client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("foo.csv", io.BytesIO(b"x"), "text/csv")},
     )
     assert resp.status_code in (401, 403)
@@ -382,7 +382,7 @@ def test_unsupported_content_type_rejected(client: TestClient) -> None:
     """Content types not on the allow-list return 415."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
     )
     assert resp.status_code == 415
@@ -413,7 +413,7 @@ def test_upload_rtf_whose_type_the_machine_does_not_know(client: TestClient, dat
     """
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("notes.rtf", io.BytesIO(b"{\\rtf1 hello}"), content_type)},
     )
     assert resp.status_code == 200, resp.text
@@ -437,14 +437,14 @@ def test_typeless_upload_is_checked_by_extension_for_every_kind(client: TestClie
     for kind, name in accepted.items():
         resp = client.post(
             "/api/chat/uploads",
-            data={"kind": kind},
+            data={"kind": kind, "chat_id": "chat-test"},
             files={"file": (name, io.BytesIO(b"x"), "application/octet-stream")},
         )
         assert resp.status_code == 200, f"{kind}/{name}: {resp.text}"
     # …and a document kind still refuses a spreadsheet, on the same reading.
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("rows.csv", io.BytesIO(b"a\n1\n"), "application/octet-stream")},
     )
     assert resp.status_code == 415, resp.text
@@ -454,14 +454,14 @@ def test_typeless_upload_is_checked_by_extension_for_every_kind(client: TestClie
     # extension unread (Devin Review on #2604).
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
     )
     assert resp.status_code == 415, resp.text
     # The upload that allowlist entry exists for is untouched.
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("rows.parquet", io.BytesIO(b"PAR1"), "application/octet-stream")},
     )
     assert resp.status_code == 200, resp.text
@@ -477,7 +477,7 @@ def test_typeless_rejection_blames_the_extension_not_the_missing_type(client: Te
     """
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
     )
     assert resp.status_code == 415
@@ -496,7 +496,7 @@ def test_missing_content_type_is_no_longer_a_way_past_the_check(client: TestClie
     all was accepted for any kind. The extension now answers instead."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "")},
     )
     assert resp.status_code == 415, resp.text
@@ -514,7 +514,7 @@ def test_content_type_rejection_names_reason_and_accepted_list(client: TestClien
     """
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/x-msdownload")},
     )
     assert resp.status_code == 415
@@ -539,7 +539,7 @@ def test_response_includes_hint(client: TestClient) -> None:
     """Response always includes a hint pointing to next steps."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("sample.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
     )
     assert resp.status_code == 200
@@ -566,7 +566,7 @@ def test_delivery_warning_absent_for_small_engine_upload(client: TestClient) -> 
     client.app.state.chat_config = ChatConfig(provider="kai-agent")
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -586,7 +586,7 @@ def test_delivery_warning_present_for_big_engine_upload(client: TestClient) -> N
     big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -606,7 +606,7 @@ def test_delivery_warning_absent_on_docker_provider(client: TestClient) -> None:
     big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -617,7 +617,7 @@ def test_empty_filename_rejected(client: TestClient) -> None:
     """Empty or missing filename is rejected (400 from our guard or 422 from FastAPI validation)."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("", io.BytesIO(b"x"), "text/csv")},
     )
     assert resp.status_code in (400, 422), f"expected 4xx, got {resp.status_code}: {resp.text}"

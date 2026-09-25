@@ -288,6 +288,12 @@ def test_delete_returns_204(spec):
 
 _CREATOR_POST_ALLOWLIST = frozenset(
     {
+        # Chat upload (TEAG-212): POST predates the sibling GET added for the
+        # cross-chat attach picker, and has shipped as 200 (the response
+        # names the on-disk path/table registration outcome, not a distinct
+        # resource id a client would GET back) since before this rule
+        # existed. GET on the same path lists the caller's own uploads.
+        "/api/chat/uploads",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
         "/api/sync/settings",
