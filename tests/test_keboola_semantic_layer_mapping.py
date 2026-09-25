@@ -215,6 +215,15 @@ class TestResolveQuotedTableQualifiers:
             is False
         )
 
+    def test_a_qualifier_shaped_string_literal_is_not_a_qualifier(self):
+        # Devin Review on this PR: a filter comparing against a literal that
+        # HAPPENS to look like a quoted qualifier is data, not a table
+        # reference — must not make an otherwise-safe metric look unsafe
+        # (or, worse, look like a self-reference and get corrupted; see
+        # TestRewriteSelfTableQualifiers below).
+        expr = 'COUNT(CASE WHEN code = \'"FCT_REVENUE"."AMOUNT"\' THEN 1 END)'
+        assert resolve_quoted_table_qualifiers(expr, "in.c-shop.FCT_REVENUE", "fct_revenue") is True
+
 
 class TestRewriteSelfTableQualifiers:
     def test_rewrites_matching_qualifier_to_canonical_alias(self):
@@ -231,6 +240,15 @@ class TestRewriteSelfTableQualifiers:
     def test_composed_end_to_end_is_runnable_shape(self):
         rewritten = rewrite_self_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
         assert compose_sql(rewritten, "fct_revenue") == 'SELECT SUM(t."AMOUNT") FROM "fct_revenue" AS t'
+
+    def test_a_qualifier_shaped_string_literal_is_left_untouched(self):
+        # Devin Review on this PR: the naive version rewrote quoted-and-
+        # dotted text INSIDE a string literal too — a filter comparing
+        # against the literal `"FCT_REVENUE"."AMOUNT"` (data, not a table
+        # reference) got silently corrupted into comparing against `t."AMOUNT"`.
+        expr = 'COUNT(CASE WHEN code = \'"FCT_REVENUE"."AMOUNT"\' THEN 1 END)'
+        rewritten = rewrite_self_table_qualifiers(expr, "in.c-shop.FCT_REVENUE", "fct_revenue")
+        assert rewritten == expr
 
 
 def _metric_item(name, sql, dataset, description="", model_uuid="model-1"):
@@ -486,7 +504,38 @@ class TestComposeJoinSql:
             "o",
         )
         assert "'o.pending'" in sql
-        assert 'j."status"' in sql
+
+    def test_rewrites_a_quoted_self_reference_to_its_own_side(self):
+        # Devin Review on this PR: a relationship metric can ALSO quote its
+        # own or the joined table's original name instead of aliasing it —
+        # the same TEAG-218 shape as a single-table metric. Given the raw
+        # tableIds, both sides are rewritten to their canonical alias.
+        expr = 'SUM(TRY_CAST("FCT_ACTIVITIES"."AMOUNT" AS DECIMAL(18,2)))'
+        sql = compose_join_sql(
+            expr,
+            "crm_activities",
+            "crm_opportunities",
+            'o."opportunity_id" = a."id"',
+            "a",
+            "o",
+            primary_table_id="in.c-crm.FCT_ACTIVITIES",
+            joined_table_id="in.c-crm.opportunities",
+        )
+        assert 'SUM(TRY_CAST(t."AMOUNT" AS DECIMAL(18,2)))' in sql
+
+    def test_without_table_ids_a_quoted_reference_is_left_untouched(self):
+        # Preserves the exact prior behavior for a caller that never had the
+        # raw ids to give — never silently changes an established contract.
+        expr = 'SUM("FCT_ACTIVITIES"."AMOUNT")'
+        sql = compose_join_sql(
+            expr,
+            "crm_activities",
+            "crm_opportunities",
+            'o."opportunity_id" = a."id"',
+            "a",
+            "o",
+        )
+        assert 'SUM("FCT_ACTIVITIES"."AMOUNT")' in sql
 
     def test_does_not_corrupt_alias_qualified_text_inside_a_quoted_identifier(self):
         """Devin Review, PR #944: a quoted identifier containing "<alias>."

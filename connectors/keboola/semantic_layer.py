@@ -238,8 +238,16 @@ def extract_quoted_table_qualifiers(expression: str) -> set[str]:
     in `expression` (the `FCT_REVENUE` in `"FCT_REVENUE"."AMOUNT"`), with
     doubled-quote escapes unescaped. Empty set when no such qualifier exists
     — the ordinary, unqualified bare-expression case.
+
+    Single-quoted SQL string literals are blanked first (Devin Review on
+    this PR): a literal that happens to CONTAIN the same quoted-and-dotted
+    text as data — e.g. `code = '"FCT_REVENUE"."AMOUNT"'` — is not a table
+    qualifier, and counting it as one is what let `rewrite_self_table_
+    qualifiers` corrupt a filter's literal value instead of a real column
+    reference.
     """
-    return {m.group(1).replace('""', '"') for m in _QUOTED_TABLE_QUALIFIER_RE.finditer(expression)}
+    unquoted = _SQL_STRING_LITERAL_RE.sub("''", expression)
+    return {m.group(1).replace('""', '"') for m in _QUOTED_TABLE_QUALIFIER_RE.finditer(unquoted)}
 
 
 def _self_table_names(table_id: str, table_name: str) -> set[str]:
@@ -276,6 +284,36 @@ def resolve_quoted_table_qualifiers(expression: str, table_id: str, table_name: 
     return all(name.lower() in self_names for name in quoted)
 
 
+_STRING_LITERAL_SPLIT_RE = re.compile(f"({_SQL_STRING_LITERAL_RE.pattern})")
+
+
+def _rewrite_quoted_qualifiers(expression: str, alias_by_name: dict[str, str]) -> str:
+    """Rewrite every quoted-identifier table qualifier in `expression` whose
+    name (case-insensitively) is a key of `alias_by_name` to that alias's
+    value, e.g. `"FCT_REVENUE".` -> `t.`. A qualifier not in `alias_by_name`
+    is left untouched.
+
+    Single-quoted SQL string literals are split off and passed through
+    VERBATIM, never handed to the qualifier regex (Devin Review on this PR):
+    the naive version rewrote quoted-looking text INSIDE a literal too
+    (`code = '"FCT_REVENUE"."AMOUNT"'`), silently changing a metric's filter
+    value instead of leaving it alone. Mirrors `_sub_outside_quotes`'s
+    split-and-rebuild technique, but only splits on string literals (not
+    identifiers too) since identifiers are exactly what this rewrite acts on.
+    """
+    lowered = {name.lower(): alias for name, alias in alias_by_name.items()}
+
+    def _repl(match: re.Match) -> str:
+        name = match.group(1).replace('""', '"')
+        alias = lowered.get(name.lower())
+        return f"{alias}." if alias is not None else match.group(0)
+
+    parts = _STRING_LITERAL_SPLIT_RE.split(expression)
+    for i in range(0, len(parts), 2):
+        parts[i] = _QUOTED_TABLE_QUALIFIER_RE.sub(_repl, parts[i])
+    return "".join(parts)
+
+
 def rewrite_self_table_qualifiers(expression: str, table_id: str, table_name: str) -> str:
     """Rewrite every quoted-identifier table qualifier in `expression` that
     self-references this metric's own table to the canonical `t.` alias.
@@ -286,12 +324,7 @@ def rewrite_self_table_qualifiers(expression: str, table_id: str, table_name: st
     contract of trusting its caller's prior checks).
     """
     self_names = _self_table_names(table_id, table_name)
-
-    def _repl(match: re.Match) -> str:
-        name = match.group(1).replace('""', '"')
-        return "t." if name.lower() in self_names else match.group(0)
-
-    return _QUOTED_TABLE_QUALIFIER_RE.sub(_repl, expression)
+    return _rewrite_quoted_qualifiers(expression, {name: "t" for name in self_names})
 
 
 def try_join_composition(
@@ -339,7 +372,16 @@ def try_join_composition(
         return None, "foreign_alias_reference"
     to_alias, from_alias = alias_sides
 
-    sql = compose_join_sql(expression, table_name, joined_table_name, relationship["on"], to_alias, from_alias)
+    sql = compose_join_sql(
+        expression,
+        table_name,
+        joined_table_name,
+        relationship["on"],
+        to_alias,
+        from_alias,
+        primary_table_id=dataset_table_id,
+        joined_table_id=relationship["from"],
+    )
     return {"table_name": table_name, "tables": [table_name, joined_table_name], "sql": sql}, None
 
 
@@ -1678,6 +1720,9 @@ def compose_join_sql(
     on: str,
     to_alias: str,
     from_alias: str,
+    *,
+    primary_table_id: str | None = None,
+    joined_table_id: str | None = None,
 ) -> str:
     """Compose a two-table LEFT JOIN metric_definitions.sql.
 
@@ -1687,6 +1732,16 @@ def compose_join_sql(
     (rewritten to the canonical `j`). Every foreign-alias-qualified column
     in `expression` (there may be multiple distinct alias spellings for the
     same joined table — see extract_foreign_aliases) is rewritten to `j.`.
+
+    `primary_table_id`/`joined_table_id` (the raw Keboola tableIds, when the
+    caller has them — `try_join_composition` always does) additionally
+    rewrite a QUOTED, fully-spelled table-name qualifier on either side to
+    its canonical alias (TEAG-218 / GitHub #2837, comment on this PR: a
+    relationship metric's fragment can quote its own or the joined table's
+    original name instead of aliasing it, the same shape `compose_sql`
+    handles for a single-table metric via `rewrite_self_table_qualifiers`).
+    Omitted (`None`), this rewrite is skipped entirely — preserves the exact
+    prior behavior for a caller that never had these ids to give.
 
     Callers MUST have already checked references_foreign_alias(expression)
     and has_embedded_sql_comment(expression) — this function does not
@@ -1698,6 +1753,14 @@ def compose_join_sql(
         # alias-qualified-looking substring inside a string literal or a
         # quoted identifier (e.g. `'o.pending'`) is never corrupted.
         rewritten_expression = _sub_outside_quotes(rf"\b{re.escape(alias)}\s*\.", "j.", rewritten_expression)
+
+    quoted_alias_by_name: dict[str, str] = {}
+    if primary_table_id is not None:
+        quoted_alias_by_name.update(dict.fromkeys(_self_table_names(primary_table_id, primary_table), "t"))
+    if joined_table_id is not None:
+        quoted_alias_by_name.update(dict.fromkeys(_self_table_names(joined_table_id, joined_table), "j"))
+    if quoted_alias_by_name:
+        rewritten_expression = _rewrite_quoted_qualifiers(rewritten_expression, quoted_alias_by_name)
 
     on_alias1, on_col1, on_alias2, on_col2 = parse_on_clause(on)  # type: ignore[misc]
     remapped_alias1 = "t" if on_alias1 == to_alias else "j"
