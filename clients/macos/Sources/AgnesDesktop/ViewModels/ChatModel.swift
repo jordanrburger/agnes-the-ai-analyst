@@ -93,6 +93,11 @@ public final class ChatModel: ObservableObject {
   /// counter is bumped once per transition instead (`launch()`), and a
   /// listing crossed by it is re-issued exactly once rather than lost.
   public private(set) var directoryEpoch = 0
+  /// External review S2: bumped only by `invalidateWorkspace()`. Async
+  /// teardown work (retention capture, abandonment notes, a queued
+  /// transition) stamps it before suspending and writes nothing if it moved,
+  /// so the previous workspace's child can never write into the new one.
+  public private(set) var workspaceEpoch = 0
   public private(set) var appliedRecordCount = 0
   public private(set) var lastLaunch: ChatLaunch?
 
@@ -367,7 +372,26 @@ public final class ChatModel: ObservableObject {
   /// — otherwise `mergedByID` would repopulate the just-emptied rail with
   /// workspace A's rows.
   public func invalidateWorkspace() {
-    let previousKey = conversationKey
+    // External review S2: everything below is synchronous. The old child's
+    // records already queued behind this call (a late SESSION, an answer,
+    // CLI_EXIT) carry the old `connectionGeneration` and are dropped by
+    // `apply`'s check; a queued transition is cancelled; and the old
+    // controller is detached from the model HERE, then shut down on its own
+    // — the previous `disconnect(cancelRunningTurn:key:)` ran later, could
+    // reach whatever controller the NEW workspace had connected by then, and
+    // wrote the old child's stderr/abandonment notes into the new
+    // workspace's (just emptied) `states`.
+    connectionGeneration += 1
+    workspaceEpoch += 1
+    pendingTransition = nil
+    let doomed = controller
+    controller = nil
+    isConnected = false
+    sessionInfo = nil
+    connectionError = nil
+    deletedElsewhereNotice = nil
+    transportFailureSummary = nil
+    resetLiveFields()
     conversations = []
     agents = []
     agentCards = []
@@ -376,23 +400,13 @@ public final class ChatModel: ObservableObject {
     lastRefreshSucceeded = false
     directoryEpoch += 1
     selectedConversationID = nil
-    // Fix round 3, R2-D1: always fire the teardown rather than gating on
-    // `controller != nil` — `transition(_:)` runs `detach()` then
-    // `launch(_:)` with a real suspension point between them
-    // (`ChatModel.swift` around `transition(_:)`/`launch(_:)`), and in that
-    // window `controller` is momentarily nil while a child for the
-    // PREVIOUS workspace is still about to be connected. A snapshot check
-    // taken exactly then would miss it, leaving that child connected under
-    // the NEW workspace and reopening N1's "deleted on the web" mislabel
-    // through another door once the next sweep's reconcile runs.
-    // `disconnect(cancelRunningTurn:key:)` already awaits any in-flight
-    // `transitionTask` before its own controller check (see that method),
-    // so it always resolves against whatever the transition ultimately
-    // produces; it is also a cheap no-op when there is nothing at all to
-    // tear down (`guard let controller else { return .graceful }`), so
-    // firing it unconditionally is simpler than a widened boolean gate and
-    // cannot miss a future third state the same way a snapshot could.
-    Task { _ = await self.disconnect(cancelRunningTurn: false, key: previousKey) }
+    // An in-flight `transition` needs no handle here: its `detach()` and
+    // `launch(_:)` both re-check `workspaceEpoch`/`connectionGeneration`
+    // after every suspension, and a controller `launch` had already
+    // assigned is exactly `doomed`.
+    if let doomed {
+      Task { _ = await doomed.shutdown(.graceful(cancelRunningTurn: nil)) }
+    }
   }
 
   /// Spec 3.9: a rename on the web updates the open conversation's title in
@@ -658,7 +672,11 @@ public final class ChatModel: ObservableObject {
       }
       while let next = pendingTransition {
         pendingTransition = nil
+        let epoch = workspaceEpoch
         await detach()
+        // A workspace change during `detach()` cancels this request: it
+        // named the previous workspace's conversation (review S2).
+        guard epoch == workspaceEpoch else { continue }
         await launch(next)
       }
     }
@@ -668,6 +686,7 @@ public final class ChatModel: ObservableObject {
 
   private func detach() async {
     guard let controller else { return }
+    let epoch = workspaceEpoch
     // Detaching keeps the session and does not cancel the run: a REPL
     // disconnect does the same today.
     if turn.isActive {
@@ -677,6 +696,9 @@ public final class ChatModel: ObservableObject {
       }
     }
     _ = await controller.shutdown(.graceful(cancelRunningTurn: nil))
+    // `invalidateWorkspace()` already reset the model and dropped this
+    // controller; its evidence belongs to the previous workspace.
+    guard epoch == workspaceEpoch else { return }
     // The controller (and the evidence it alone can read) is about to be
     // dropped — capture it into the retained state before that happens, not
     // after, or it is gone for good.
@@ -708,12 +730,8 @@ public final class ChatModel: ObservableObject {
     // later misapply a stale buffer to whatever conversation is live by
     // then. `flushDeltas` itself cancels `flushTask` and empties the buffer
     // when there is something to flush; the explicit reset below is a
-    // backstop for the case there was nothing pending.
+    // backstop for the case there was nothing pending (`resetLiveFields`).
     flushDeltas(key: key)
-    flushTask?.cancel()
-    flushTask = nil
-    deltaBuffer.removeAll()
-    deltaBufferKey = nil
     if pending.history != nil {
       appendActivity(
         "History request abandoned: the connection closed before a result arrived.",
@@ -730,6 +748,17 @@ public final class ChatModel: ObservableObject {
           + "(target \(cancel.target)).",
         raw: nil, key: key)
     }
+    resetLiveFields()
+  }
+
+  /// The write-free half of `clearLiveState(key:)`: resets every live
+  /// connection field without touching any transcript — what a workspace
+  /// change needs, since there is no conversation left to note anything in.
+  private func resetLiveFields() {
+    flushTask?.cancel()
+    flushTask = nil
+    deltaBuffer.removeAll()
+    deltaBufferKey = nil
     turn = .idle
     pending = PendingCommands()
     openAgentItemID = nil
@@ -865,6 +894,9 @@ public final class ChatModel: ObservableObject {
       // race a still-live previous child. `shutdown` is idempotent, so this
       // is a no-op beyond waiting when the controller's own reap already won.
       _ = await controller.shutdown(.forced)
+      // A workspace change during startup (review S2) already dropped this
+      // controller and every state; nothing here may be written back.
+      guard generation == connectionGeneration else { return }
       // Capture whatever the child said on stderr before startup failed —
       // often the only clue why (e.g. a bad CLI flag, a missing agent) — and
       // only then decide whether the placeholder state is worth keeping.
@@ -1154,7 +1186,17 @@ public final class ChatModel: ObservableObject {
       controller = nil
       isConnected = false
       if let priorController {
-        Task { await self.captureRetention(from: priorController, key: key) }
+        let epoch = workspaceEpoch
+        Task {
+          let tail = await priorController.stderrTail()
+          let bytes = await priorController.retainedBytes()
+          // Review S2: the workspace may have changed while reading.
+          guard epoch == self.workspaceEpoch else { return }
+          self.mutate(key) {
+            $0.stderrTail = tail
+            $0.retainedBytes = bytes
+          }
+        }
       }
     }
   }

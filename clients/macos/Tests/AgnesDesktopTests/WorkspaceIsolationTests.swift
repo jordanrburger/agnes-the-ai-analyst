@@ -77,4 +77,84 @@ final class WorkspaceIsolationTests: XCTestCase {
     XCTAssertNil(app.searchError)
     XCTAssertFalse(app.isSearching)
   }
+
+  // MARK: - S2: late records from the previous workspace's chat child
+
+  private static let hello = """
+    {"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.102.0",\
+    "capabilities":["send","cancel","upload","history","delete","exit"],\
+    "limits":{"stdin_line_bytes":1048576,"history_messages":200,\
+    "message_content_bytes":262144,"event_payload_bytes":4194304}}
+    """
+
+  private static func session(_ id: String) -> String {
+    """
+    {"type":"SESSION","op_id":null,"session_id":"\(id)","agent_id":"a1",\
+    "agent_slug":"bot","state":"active","resumed":false,"messages":[],\
+    "history_truncated":false}
+    """
+  }
+
+  private func connect(_ chat: ChatModel, runner: FakeChatSessionRunner, sessionID: String) async {
+    async let opened: Void = chat.openNew(agentSlug: "bot")
+    await runner.waitUntilStarted()
+    runner.emitLine(Self.hello)
+    runner.emitLine(Self.session(sessionID))
+    await opened
+  }
+
+  /// Records the old child had already written when the workspace changed
+  /// — a second SESSION, an answer, and CLI_EXIT naming another session —
+  /// are still queued behind the switch. None may write into the new
+  /// workspace's (emptied) chat state.
+  func testLateSessionMessageAndExitRecordsNeverRepopulateTheNewWorkspace() async {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    runner.stderrText = "old workspace stderr"
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    await connect(chat, runner: runner, sessionID: "wsA-1")
+    XCTAssertTrue(chat.isConnected)
+
+    // Queued, not yet applied: nothing below suspends before the switch.
+    runner.emitLine(Self.session("wsA-9"))
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"t1","sse_id":"s1:4","event":{"type":"TEXT_MESSAGE_END","content":"late answer"}}"#
+    )
+    runner.emitLine(
+      #"{"type":"CLI_EXIT","op_id":null,"reason":"exit","exit_code":0,"session_id":"wsA-7"}"#)
+    chat.invalidateWorkspace()
+
+    XCTAssertFalse(chat.isConnected, "the old child is no longer this workspace's connection")
+    await runner.waitUntilShutdownCalled()
+    for _ in 0..<50 { await Task.yield() }
+    try? await Task.sleep(nanoseconds: 50_000_000)
+
+    XCTAssertNil(chat.selectedConversationID)
+    XCTAssertNil(chat.sessionInfo)
+    XCTAssertTrue(chat.conversations.isEmpty, "\(chat.conversations.map(\.id))")
+    XCTAssertTrue(chat.states.isEmpty, "\(Array(chat.states.keys))")
+    XCTAssertFalse(chat.isConnected)
+  }
+
+  /// A conversation switch already detaching the old child when the
+  /// workspace changes is cancelled: it named the previous workspace's
+  /// conversation, so no child may be launched for it.
+  func testAPendingTransitionIsCancelledByAWorkspaceChange() async {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    await connect(chat, runner: runner, sessionID: "wsA-1")
+    runner.shutdownDelay = 0.2
+
+    async let switched: Void = chat.select(conversationID: "wsA-2")
+    await runner.waitUntilShutdownCalled()
+    chat.invalidateWorkspace()
+    await switched
+
+    XCTAssertEqual(runner.startCount, 1, "no child may be launched for the old workspace")
+    XCTAssertNil(chat.selectedConversationID)
+    XCTAssertTrue(chat.states.isEmpty, "\(Array(chat.states.keys))")
+  }
 }

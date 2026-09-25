@@ -53,3 +53,7 @@
 - **Signing out or switching workspace clears the rail search.** The typed
   term, its results and a pending jump into Library no longer carry over to
   the next account, and a search still running at the switch is discarded.
+- **A workspace change can no longer leak the previous chat into the next
+  one.** Output the old chat process had already written — its session, a
+  late answer, its exit — is discarded instead of reappearing in the rail,
+  and a conversation switch still in progress at the switch is cancelled.
