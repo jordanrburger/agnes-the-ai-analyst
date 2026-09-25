@@ -294,7 +294,9 @@ progress, say — no mask can stabilise it, and the honest answer is `skip`
 with the reason written out.
 
 67 of the 98 manifest entries carry the full gate today (one of them
-templated: `/admin/data-packages/{package_id}`); `/documentation/api`
+templated: `/admin/data-packages/{package_id}`, which, like every page not
+yet flipped, runs the pixel selftest and the axe audit; the structure gate and
+the `/_legacy` comparison start when its `spa-routes.json` entry flips); `/documentation/api`
 carries the axe audit alone (`skipParity`), and the remaining 30 render
 nothing to compare. Those 31 fall into seven kinds, and each entry says which
 it is. The counts drift as pages are added and skips are repaired, so recount
