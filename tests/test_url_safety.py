@@ -134,7 +134,7 @@ class TestExternalHttp:
         assert classify("https://example.com:notaport/x", EXTERNAL_HTTP).reason is UrlReason.UNPARSEABLE
 
     def test_internal_space_in_scheme_is_refused_not_laundered(self):
-        """#2775 review (Devin): noise-stripping the probe for scheme
+        """#2775 review: noise-stripping the probe for scheme
         detection must not manufacture a valid scheme+host out of a value
         that no browser would actually resolve that way. "https ://x" has
         no real scheme (the space breaks it) -- refusing it here matches
@@ -193,7 +193,7 @@ class TestSourceCitation:
         assert classify("https://contoso.sharepoint.com/deal.docx", SOURCE_CITATION).ok
 
     def test_does_not_validate_port(self):
-        """#2775 review (Devin): the pre-migration `_validate_source_url`
+        """#2775 review: the pre-migration `_validate_source_url`
         never read `.port` (only EXTERNAL_HTTP's `external_url.py` did) --
         SOURCE_CITATION must not newly start rejecting a malformed port an
         ingest producer sent, or citation links silently disappear from
@@ -223,7 +223,7 @@ class TestSameOrigin:
         "value", ["/\t/evil.example", "/\t\t/evil.example", "/\r/evil.example", "/\n/evil.example"]
     )
     def test_refuses_a_tab_disguised_double_slash(self, value):
-        """#2775 review (Devin): a browser discards TAB/CR/LF ANYWHERE in a
+        """#2775 review: a browser discards TAB/CR/LF ANYWHERE in a
         URL before further parsing (WHATWG), so "/\\t/evil.example" resolves
         to "//evil.example" -- leaving the origin -- even though it does not
         literally start with "//". The literal-only check let this through;
