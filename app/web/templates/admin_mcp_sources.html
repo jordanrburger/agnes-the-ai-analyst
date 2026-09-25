@@ -23,7 +23,7 @@
 <link rel="stylesheet" href="{{ static_url('css/catalog_card.css') }}">
 <style>
   .mcp-toolbar {
-    display: flex; justify-content: space-between; align-items: center;
+    display: flex; justify-content: flex-end; align-items: center;
     gap: 16px; margin-bottom: 20px; flex-wrap: wrap;
   }
   .mcp-search {
@@ -32,6 +32,22 @@
     font-size: 13px;
     background: var(--ds-surface) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='m21 21-4.35-4.35'/></svg>") no-repeat 10px center;
   }
+  /* Deliberately smaller/quieter than the catalog search below — filtering a
+     handful of already-registered rows is a different, lower-stakes job than
+     browsing the catalog, and the two boxes looking identical made it a
+     guess which one a given keystroke went into (UX audit). Only shown once
+     there is at least one connected source to filter. */
+  .mcp-search--mini {
+    min-width: 220px; padding: 6px 10px 6px 28px; font-size: 12px;
+    background-size: 11px 11px;
+  }
+  .mcp-connected-collapsed {
+    display: none; align-items: center; gap: 6px; flex-wrap: wrap;
+    border: 1px solid var(--ds-border); border-radius: 8px;
+    background: var(--ds-surface-dim); color: var(--ds-text-secondary);
+    padding: 12px 14px; font-size: 13px; margin-bottom: 14px;
+  }
+  .mcp-connected-collapsed a { color: var(--ds-primary); }
 
   .mcp-section-head {
     display: flex; align-items: baseline; justify-content: space-between;
@@ -130,18 +146,34 @@
   .mcp-empty .big { font-size: 15px; color: var(--ds-text-primary); margin-bottom: 6px; font-weight: 500; }
 
   /* ── Catalog ──────────────────────────────────────────────────────── */
-  .mcp-catalog-toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
-  .mcp-cat-chips { display: flex; gap: 6px; flex-wrap: wrap; }
-  .mcp-cat-chip {
-    border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary);
-    border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600;
-    cursor: pointer; white-space: nowrap;
+  /* A horizontal pill row of categories doesn't scale: with 11 categories it
+     already wraps to two ragged lines on a wide desktop, has no counts (a
+     click is a guess, not a preview), and sorts alphabetically instead of by
+     what's actually useful. A left-hand rail scales to any number of
+     categories without wrapping, shows a count per category, and reuses the
+     same visual language as a faceted-search sidebar users already know
+     (UX audit — replaces the old `.mcp-cat-chips` pill row). */
+  .mcp-result-line { font-size: 12px; color: var(--ds-text-muted); margin: 10px 0 14px; }
+
+  .mcp-catalog-layout { display: flex; gap: 22px; align-items: flex-start; }
+  .mcp-cat-rail {
+    width: 208px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2px;
+    position: sticky; top: 12px;
   }
-  .mcp-cat-chip:hover { background: var(--ds-surface-dim); }
-  .mcp-cat-chip.is-active { background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-text-inverse); }
+  .mcp-cat-btn {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    border: none; background: transparent; text-align: left; width: 100%;
+    padding: 8px 10px; border-radius: 7px; font-size: 13px;
+    color: var(--ds-text-secondary); cursor: pointer;
+  }
+  .mcp-cat-btn:hover { background: var(--ds-surface-dim); }
+  .mcp-cat-btn.is-active { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); font-weight: 700; }
+  .mcp-cat-btn .n { font-size: 11px; color: var(--ds-text-muted); font-weight: 600; }
+  .mcp-cat-btn.is-active .n { color: inherit; }
+  .mcp-catalog-main { flex: 1; min-width: 0; }
 
   .mcp-catalog-grid {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
     gap: 14px;
   }
   .mcp-auth-tag {
@@ -227,7 +259,6 @@
   {% include "_page_hero.html" %}
 
   <div class="mcp-toolbar">
-    <input id="mcp-search" type="search" class="mcp-search" placeholder="Filter connected sources by name, transport, or URL…" aria-label="Filter connected sources" autocomplete="off">
     {{ ds.button('+ Add custom MCP', variant='secondary', href='/admin/mcp-sources/new') }}
   </div>
 
@@ -236,11 +267,22 @@
       <h2>Connected sources</h2>
       <p class="mcp-section-sub">Servers already registered on this instance.</p>
     </div>
+    <input id="mcp-search" type="search" class="mcp-search mcp-search--mini" placeholder="Filter by name, transport, URL…" aria-label="Filter connected sources" autocomplete="off" style="display:none;">
   </div>
 
   <div id="mcp-dup-banner-slot"></div>
 
-  <div class="data-table-wrap">
+  <!-- Zero connected sources used to still render a full table shell (header
+       row + a ~250px centered empty message) ahead of the catalog — the one
+       thing a first-time admin can actually act on. That pushed the catalog
+       cards below the fold and was the direct cause of a "why can't I see
+       the cards?" report (UX audit). Collapses to one line instead. -->
+  <div id="mcp-connected-collapsed" class="mcp-connected-collapsed">
+    <span>No MCP sources connected yet.</span>
+    <span>Pick one from the catalog below, or <a href="/admin/mcp-sources/new">add a custom MCP</a>.</span>
+  </div>
+
+  <div class="data-table-wrap" id="mcp-connected-table-wrap" style="display:none;">
     <table class="data-table data-table--pinned-actions" id="mcp-sources-table">
       <thead>
         <tr>
@@ -252,12 +294,8 @@
       </thead>
       <tbody id="mcp-tbody"></tbody>
     </table>
-    <div id="mcp-loading" class="mcp-loading">Loading MCP sources…</div>
-    <div id="mcp-empty" class="mcp-empty" style="display:none;">
-      <div class="big">No MCP sources registered</div>
-      <div>Connect one from the catalog below, or <a href="/admin/mcp-sources/new">add a custom MCP</a>.</div>
-    </div>
   </div>
+  <div id="mcp-loading" class="mcp-loading">Loading MCP sources…</div>
 
   <div class="mcp-section-head">
     <div>
@@ -266,14 +304,18 @@
     </div>
   </div>
 
-  <div class="mcp-catalog-toolbar">
-    <input id="mcp-catalog-search" type="search" class="mcp-search" placeholder="Search the catalog…" aria-label="Search the catalog" autocomplete="off">
-  </div>
-  <div id="mcp-cat-chips" class="mcp-cat-chips" role="group" aria-label="Filter by category"></div>
-  <div id="mcp-catalog-grid" class="mcp-catalog-grid" style="margin-top: 14px;"></div>
-  <div id="mcp-catalog-loading" class="mcp-loading">Loading catalog…</div>
-  <div id="mcp-catalog-empty" class="mcp-empty" style="display:none;">
-    <div class="big">No catalog entries match "<span id="mcp-catalog-empty-term"></span>"</div>
+  <input id="mcp-catalog-search" type="search" class="mcp-search" style="width:100%; max-width:480px;" placeholder="Search the catalog…" aria-label="Search the catalog" autocomplete="off">
+  <p id="mcp-result-line" class="mcp-result-line"></p>
+
+  <div class="mcp-catalog-layout">
+    <nav id="mcp-cat-rail" class="mcp-cat-rail" aria-label="Filter by category"></nav>
+    <div class="mcp-catalog-main">
+      <div id="mcp-catalog-grid" class="mcp-catalog-grid"></div>
+      <div id="mcp-catalog-loading" class="mcp-loading">Loading catalog…</div>
+      <div id="mcp-catalog-empty" class="mcp-empty" style="display:none;">
+        <div class="big">No catalog entries match "<span id="mcp-catalog-empty-term"></span>"</div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -456,8 +498,23 @@ function renderDupBanner() {
 function renderSources() {
   const tbody = document.getElementById("mcp-tbody");
   const loading = document.getElementById("mcp-loading");
-  const empty = document.getElementById("mcp-empty");
+  const searchInput = document.getElementById("mcp-search");
+  const collapsed = document.getElementById("mcp-connected-collapsed");
+  const tableWrap = document.getElementById("mcp-connected-table-wrap");
   loading.style.display = "none";
+
+  renderDupBanner();
+
+  if (allSources.length === 0) {
+    searchInput.style.display = "none";
+    tableWrap.style.display = "none";
+    collapsed.style.display = "flex";
+    tbody.innerHTML = "";
+    return;
+  }
+  collapsed.style.display = "none";
+  searchInput.style.display = "";
+  tableWrap.style.display = "";
 
   const ft = filterText.trim().toLowerCase();
   const filtered = ft
@@ -466,15 +523,6 @@ function renderSources() {
                           || (s.url || "").toLowerCase().includes(ft)
                           || (s.command || "").toLowerCase().includes(ft))
     : allSources;
-
-  renderDupBanner();
-
-  if (allSources.length === 0) {
-    empty.style.display = "block";
-    tbody.innerHTML = "";
-    return;
-  }
-  empty.style.display = "none";
 
   if (filtered.length === 0) {
     tbody.innerHTML = `<tr><td colspan="4" class="mcp-loading">No matches for "${esc(filterText)}"</td></tr>`;
@@ -610,14 +658,27 @@ let catalogCategory = "All";
 
 const AUTH_LABEL = { none: "No auth needed", bearer: "API token", oauth: "OAuth" };
 
-function renderCategoryChips() {
-  const cats = ["All", ...Array.from(new Set(allCatalog.map(e => e.category))).sort()];
-  const host = document.getElementById("mcp-cat-chips");
-  host.innerHTML = cats.map(c =>
-    `<button type="button" class="mcp-cat-chip ${c === catalogCategory ? "is-active" : ""}" data-cat="${esc(c)}">${esc(c)}</button>`
-  ).join("");
+function renderCategoryRail() {
+  // Counted and ranked by popularity, not alphabetically — a count tells an
+  // admin what a category is worth clicking before they click it, and the
+  // most useful categories surface first instead of "CRM & Sales" winning by
+  // spelling (UX audit — replaces the old pill-row chips).
+  const counts = {};
+  allCatalog.forEach(e => { counts[e.category] = (counts[e.category] || 0) + 1; });
+  const catNames = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  const cats = [{ name: "All", count: allCatalog.length }, ...catNames.map(name => ({ name, count: counts[name] }))];
+
+  const host = document.getElementById("mcp-cat-rail");
+  host.innerHTML = cats.map(c => `
+    <button type="button" class="mcp-cat-btn ${c.name === catalogCategory ? "is-active" : ""}" data-cat="${esc(c.name)}">
+      <span>${esc(c.name)}</span><span class="n">${c.count}</span>
+    </button>`).join("");
   host.querySelectorAll("[data-cat]").forEach(btn => {
-    btn.addEventListener("click", () => { catalogCategory = btn.dataset.cat; renderCatalog(); });
+    btn.addEventListener("click", () => {
+      catalogCategory = btn.dataset.cat;
+      renderCategoryRail();
+      renderCatalog();
+    });
   });
 }
 
@@ -625,6 +686,7 @@ function renderCatalog() {
   document.getElementById("mcp-catalog-loading").style.display = "none";
   const grid = document.getElementById("mcp-catalog-grid");
   const empty = document.getElementById("mcp-catalog-empty");
+  const resultLine = document.getElementById("mcp-result-line");
   const term = catalogSearch.trim().toLowerCase();
 
   const filtered = allCatalog.filter(e => {
@@ -634,6 +696,12 @@ function renderCatalog() {
         || (e.description || "").toLowerCase().includes(term)
         || (e.category || "").toLowerCase().includes(term);
   });
+
+  // Makes an active filter visible — without it, a narrowed view and "this
+  // is everything" render identically (UX audit).
+  resultLine.textContent = allCatalog.length
+    ? `Showing ${filtered.length} of ${allCatalog.length}${catalogCategory === "All" ? "" : ` in ${catalogCategory}`}`
+    : "";
 
   if (!filtered.length) {
     grid.innerHTML = "";
@@ -691,7 +759,10 @@ async function loadCatalog() {
     if (!r.ok) throw new Error("HTTP " + r.status);
     const data = await r.json();
     allCatalog = Array.isArray(data.entries) ? data.entries : [];
-    renderCategoryChips();
+    document.getElementById("mcp-catalog-search").placeholder = allCatalog.length
+      ? `Search ${allCatalog.length} MCP servers…`
+      : "Search the catalog…";
+    renderCategoryRail();
     renderCatalog();
   } catch (e) {
     document.getElementById("mcp-catalog-loading").textContent = "Failed to load catalog: " + e.message;

@@ -5,3 +5,4 @@
 ### Fixed
 - The MCP sources list page's TOOLS column always showed 0 for every source; it now reports the real count of enabled tools.
 - The MCP sources list's STATUS column is now a proper connected/needs-auth/needs-setup/error/disabled state instead of a bare enabled/disabled flag, and the destructive Delete action is now visually secondary to Detail instead of an equal-weight button.
+- The catalog's category filter is now a left-hand list with a live count per category instead of a row of pills — the pill row already wrapped to two lines with the initial ~75-entry catalog and had no way to show how many servers a category held. The connected-sources table also no longer renders a full empty table shell (header + centered message) when nothing is connected yet; it collapses to a single-line banner so the catalog itself is visible without scrolling.
