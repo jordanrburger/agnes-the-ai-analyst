@@ -62,4 +62,16 @@ describe('the server’s route list decides what the bundle renders', () => {
     expect(await screen.findByRole('heading', { name: 'Knowledge digests' })).toBeInTheDocument()
     expect(go).not.toHaveBeenCalled()
   })
+
+  it('matches a parameterized route by template, not by exact string, so it never bounces to the server', () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    mountAt('/admin/data-packages/pkg_1', [
+      { path: '/admin/data-packages/{package_id}', spa: true },
+    ])
+
+    // No file route exists yet for this path (it lands in Slice C), so the
+    // router's own not-found still fires — but ServerGate's job is done the
+    // moment it stops handing a listed SPA path back to the server.
+    expect(go).not.toHaveBeenCalled()
+  })
 })
