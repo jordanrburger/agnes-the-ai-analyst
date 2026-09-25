@@ -1,0 +1,77 @@
+{# The Facts section of a collection's detail page, rendered on its own.
+
+   Lives apart from `library_detail.html` because the page NO LONGER renders
+   it inline: `collection_graph_summary` is the single most expensive call
+   the detail route made (production measurement, 2026-09-08: 4.9s of a 6.2s
+   render on a 292k-file / 805k-fact collection, caught in `pg_stat_activity`
+   mid-render), and it sat between the reader and a page whose other content
+   was already in hand. `GET /library/{slug}/facts` renders this fragment
+   after paint instead — the same lazy shape `/library/{slug}/peek` already
+   uses for a folder's file rows.
+
+   Rendered by `library_graph_section` in app/web/router.py, which returns an
+   EMPTY body when the flag is off, the backend is DuckDB, or the caller can
+   read no facts here — so an absent section stays absent rather than
+   becoming an empty shell. Caller-scoped by construction: the route passes
+   the actual visitor (never the collection owner) into
+   `graph_repo().collection_graph_summary`. #}
+{% import "macros/_detail.html" as detail with context %}
+{% import "macros/_icon.html" as ico %}
+{{ detail.section_open('Facts', icon='sitemap', id='facts-section') }}
+  {% if facts_summary.type_counts %}
+  <p class="facts-type-counts">
+    {% for t, n in facts_summary.type_counts.items() %}
+    <span class="facts-type-chip">{{ n }} {{ t }}{{ 's' if n != 1 else '' }}</span>
+    {% endfor %}
+  </p>
+  {% endif %}
+  <div class="facts-list">
+    {% for f in facts_summary.facts %}
+    <div class="fact-row">
+      <div class="fact-row__head">
+        <span class="fact-row__type">{{ f.type }}</span>
+        <span class="fact-row__name">{{ f.display_name }}</span>
+        <span class="fact-row__meta">
+          {{ f.claim_count }} claim{{ 's' if f.claim_count != 1 else '' }} ·
+          {{ f.quote_count }} quote{{ 's' if f.quote_count != 1 else '' }}
+          {%- if f.revealed %} · corrected by an admin{% endif %}
+        </span>
+      </div>
+      {# Conflicts render WHERE THE FACT LIVES — never a detached queue. #}
+      {% for c in f.conflicts %}
+      <div class="fact-conflict">
+        <span class="fact-conflict__key">{{ ico.icon('warning', 14) }} "{{ c.key }}" disagrees across documents</span>
+        <ul class="fact-conflict__values">
+          {% for e in c.entries %}
+          <li><strong>{{ e.value }}</strong> — {{ e.document_name }}{% if e.document_date %} ({{ e.document_date }}){% endif %}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  {# `((total - 1) // page_size) + 1` is the exact page count — `total` is
+     always a full COUNT (never limit-probed, see `collection_graph_summary`),
+     so this is more reliable than `limit_applied` (a same-page LIMIT+1 probe)
+     ever was, and it is what let the route CLAMP `facts_page` instead of
+     rendering an empty list under a page number nothing links back from. #}
+  {% set _facts_total_pages = ((facts_summary.total - 1) // facts_summary.page_size) + 1 %}
+  {{ detail.pager(facts_summary.page, _facts_total_pages, facts_summary.total, 'facts_page', pager_qs,
+                  anchor_id='facts-section', item_noun='fact') }}
+  {# Self-describing payload: every item carries a `kind` discriminator, so
+     a new review-item shape (spec §7.3's `single_valued_conflict`) is a
+     branch here, not a whole new section. #}
+  {% if facts_summary.review_items %}
+  <div class="facts-review">
+    <h3 class="facts-review__title">Review items</h3>
+    {% for item in facts_summary.review_items %}
+    {% if item.kind == 'single_valued_conflict' %}
+    <div class="fact-review-row">{{ ico.icon('warning', 14) }} {{ item.src.display_name }} has {{ item.dsts|length }} conflicting "{{ item.type }}" values: {{ item.dsts | map(attribute='display_name') | join(', ') }}</div>
+    {% else %}
+    <div class="fact-review-row">{{ item.a.display_name }} &harr; {{ item.b.display_name }}</div>
+    {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+{{ detail.section_close() }}

@@ -41,7 +41,9 @@ container provider, jump to
    `customer-instance` Terraform module's engine overlay runs it as the
    `kai-agent` compose service next to Agnes. For local development there
    is a scripted stand-in engine — see
-   [`docs/kai-agent-local-dev.md`](kai-agent-local-dev.md).
+   [`docs/kai-agent-local-dev.md`](kai-agent-local-dev.md) — and a recipe
+   for the real engine from source,
+   [`docs/kai-agent-real-engine-local.md`](kai-agent-real-engine-local.md).
 2. **Edit `${DATA_DIR}/state/instance.yaml`:**
 
    ```yaml
@@ -1081,8 +1083,8 @@ SANDBOX_KEBOOLA_TEMPLATE=kai             # a label; never selects an image
 ```
 
 and the Agnes `.env` gets `KAI_SANDBOX_GATEWAY_KEY` (the same value) and
-`KAI_SANDBOX_IMAGE`; run compose with `--profile apps`. `E2B_API_KEY` stays
-required by the engine's own env validation even when no chat uses it.
+`KAI_SANDBOX_IMAGE`; run compose with `--profile apps`. `E2B_API_KEY` is
+optional on the `keboola` backend: without it hosted E2B is simply disabled.
 
 **What the gateway does.** Five control-plane routes (`POST /sandboxes`,
 `connect`, `timeout`, `GET`, `DELETE`, all under `X-API-KEY`) plus a streaming

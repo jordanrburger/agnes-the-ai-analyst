@@ -55,13 +55,13 @@ from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
-from src.models.fact_collection_stats import (
+from src.models.graph_collection_stats import (
     EdgeCollectionMembership,
-    FactCollectionMembership,
-    FactCollectionStats,
-    FactCollectionTypeCounts,
+    NodeCollectionMembership,
+    GraphCollectionStats,
+    NodeCollectionTypeCounts,
 )
-from src.models.facts import Claim, Correction, Edge, Fact, FactAlias, FactAliasSource, IngestRun
+from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
@@ -213,12 +213,12 @@ __all__ = [
     "ExportWatermark",
     "ExtractionCondition",
     "ExtractionRun",
-    "Fact",
-    "FactAlias",
-    "FactAliasSource",
-    "FactCollectionMembership",
-    "FactCollectionStats",
-    "FactCollectionTypeCounts",
+    "Node",
+    "NodeAlias",
+    "NodeAliasSource",
+    "NodeCollectionMembership",
+    "GraphCollectionStats",
+    "NodeCollectionTypeCounts",
     "FactsLlmCache",
     "FileCorpus",
     "GlossaryTerm",

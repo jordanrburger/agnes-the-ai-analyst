@@ -532,7 +532,7 @@ async def search_collections(
         # every other request this process is serving. `asyncio.to_thread`
         # is this codebase's established offload idiom for exactly this
         # (e.g. `app/api/mcp/foundation_tools.py`'s
-        # `facts_repo().count_visible_facts_by_type` call).
+        # `graph_repo().count_visible_nodes_by_type` call).
         meta = await asyncio.to_thread(search_with_meta, allowed, q, k=k, path_prefix=path_prefix)
     except SearchQueryTooBroad as exc:
         raise HTTPException(
@@ -1090,7 +1090,7 @@ def _sweep_facts_orphans_after_delete(*, trigger: str) -> None:
     Skips entirely — no DB round trip at all — when the ``facts`` feature
     flag is off (the default), which is the vast majority of instances and
     of every existing collections test. When it IS on but the backend is
-    still DuckDB, ``facts_repo()`` raises ``RequiresPostgresBackend``; that
+    still DuckDB, ``graph_repo()`` raises ``RequiresPostgresBackend``; that
     is swallowed here (not surfaced as a 501) because a DuckDB-backed
     instance can never have facts claims to begin with — this is routine
     file-delete housekeeping, not a caller-facing facts API call.
@@ -1104,14 +1104,14 @@ def _sweep_facts_orphans_after_delete(*, trigger: str) -> None:
     immediate-delete behavior an admin deleting a file expects is both safe
     and correct here.
     """
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    if not feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
+    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
         return
     try:
-        from src.repositories import RequiresPostgresBackend, facts_repo
+        from src.repositories import RequiresPostgresBackend, graph_repo
 
-        result = facts_repo().sweep_orphans(grace_seconds=0)
+        result = graph_repo().sweep_orphans(grace_seconds=0)
     except RequiresPostgresBackend:
         return
     except Exception:
@@ -1134,7 +1134,7 @@ def _purge_facts_claims_for_replaced_file(file_id: str) -> int:
     against are gone — the old blob is refcount-deleted right below — so the
     claim is not merely stale, it is unverifiable. Nothing in the read path
     filters it: ``claims.file_sha256`` is written on every claim and compared
-    by no query, and ``facts_pg.claims()`` joins ``corpus_files`` for the
+    by no query, and ``graph_pg.claims()`` joins ``corpus_files`` for the
     document's CURRENT name/path, so an old quote would be served under the
     new document's identity while its subject stays alive in ``search`` /
     ``neighbors``. Deferring to the producer's next replace-mode ingest also
@@ -1149,14 +1149,14 @@ def _purge_facts_claims_for_replaced_file(file_id: str) -> int:
     a no-op with zero DB round trips when the ``facts`` flag is off, and a
     DuckDB-backed instance can never have claims to begin with.
     """
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    if not feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
+    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
         return 0
     try:
-        from src.repositories import RequiresPostgresBackend, facts_repo
+        from src.repositories import RequiresPostgresBackend, graph_repo
 
-        return facts_repo().delete_claims_for_file(file_id)
+        return graph_repo().delete_claims_for_file(file_id)
     except RequiresPostgresBackend:
         return 0
     except Exception:
@@ -1306,8 +1306,8 @@ def _record_corpus_file_event(
 
     PG-only (``src/repositories/corpus_file_events_pg.py``) — a DuckDB-backed
     instance raises ``RequiresPostgresBackend`` on EVERY call here, which
-    this catches and swallows exactly like ``facts_ingest_runs``'s own
-    best-effort report write (``app/api/facts.py::facts_ingest``): this row
+    this catches and swallows exactly like ``graph_ingest_runs``'s own
+    best-effort report write (``app/api/graph.py::facts_ingest``): this row
     must never look like the upload/delete it describes failing.
     """
     try:
@@ -2128,9 +2128,9 @@ def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id:
             e,
         )
     try:
-        from src.repositories import RequiresPostgresBackend, facts_repo
+        from src.repositories import RequiresPostgresBackend, graph_repo
 
-        facts_repo().reassign_file_corpus(file_id, source_corpus_id, expected_corpus_id=attempted_corpus_id)
+        graph_repo().reassign_file_corpus(file_id, source_corpus_id, expected_corpus_id=attempted_corpus_id)
     except RequiresPostgresBackend:
         pass
     except Exception as e:  # pragma: no cover - defensive
@@ -2232,9 +2232,9 @@ async def move_file(
     # Claims stay best-effort by design: the fact graph is Postgres-only and
     # optional, so an instance without it must still be able to move a file.
     try:
-        from src.repositories import RequiresPostgresBackend, facts_repo
+        from src.repositories import RequiresPostgresBackend, graph_repo
 
-        moved_claims = facts_repo().reassign_file_corpus(file_id, target_id)
+        moved_claims = graph_repo().reassign_file_corpus(file_id, target_id)
         if moved_claims:
             logger.info(
                 "corpus_file move repointed %s claim(s) file_id=%s to=%s",

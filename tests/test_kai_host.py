@@ -1097,16 +1097,16 @@ def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_
 
 def test_workspace_agent_persona_gets_fact_tool_guidance_when_the_switch_is_on(seeded_app, kai_env, monkeypatch):
     """The default (no-persona) Workspace Prompt template carries a
-    `facts.enabled`-gated "Facts — entity and relationship questions"
+    `graph.enabled`-gated "Facts — entity and relationship questions"
     section (`config/claude_md_template.txt`), but a persona REPLACES
     `CLAUDE.md` wholesale — so without `agent_profile.FACTS_ACCESS_RAILS`
     that guidance never reached a persona'd agent, and a who/what/
-    relationship question that `fact_search` would have answered directly
+    relationship question that `graph_search` would have answered directly
     instead fell back to `agnes catalog` + SQL and reported no data, while
     the empty default agent (unaltered rails) answered it correctly."""
     import tarfile as _tarfile
 
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     credential = _mint_agent_session(
         seeded_app,
         {
@@ -1122,22 +1122,22 @@ def test_workspace_agent_persona_gets_fact_tool_guidance_when_the_switch_is_on(s
         claude_md = tar.extractfile("CLAUDE.md").read().decode("utf-8")
 
     # Appended exactly ONCE. Asserted on the rails BLOCK rather than by
-    # counting `fact_search` occurrences inside it: a persona replaces the
+    # counting `graph_search` occurrences inside it: a persona replaces the
     # template, so a second copy of the guidance can only come from the
     # block being appended twice — which this catches directly, while
     # leaving the section free to mention a tool more than once in its own
-    # prose (it now names `fact_search` again as the route to a client's
+    # prose (it now names `graph_search` again as the route to a client's
     # document folder).
     from app.chat import agent_profile
 
     assert claude_md.count(agent_profile.FACTS_ACCESS_RAILS) == 1
-    assert "fact_search" in claude_md
-    assert "fact_neighbors" in claude_md
-    assert "fact_claims" in claude_md
+    assert "graph_search" in claude_md
+    assert "graph_neighbors" in claude_md
+    assert "graph_claims" in claude_md
     # Additive, not a replacement — the catalog guidance is still there too,
     # and it comes first (steer to the more specific tool second).
     assert "Data access (Agnes platform)" in claude_md
-    assert claude_md.index("Data access (Agnes platform)") < claude_md.index("fact_search")
+    assert claude_md.index("Data access (Agnes platform)") < claude_md.index("graph_search")
 
 
 def test_workspace_agent_persona_gets_no_fact_tool_guidance_when_the_switch_is_off(seeded_app, kai_env, monkeypatch):
@@ -1145,7 +1145,7 @@ def test_workspace_agent_persona_gets_no_fact_tool_guidance_when_the_switch_is_o
     tools that would all 404."""
     import tarfile as _tarfile
 
-    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     credential = _mint_agent_session(
         seeded_app,
         {
@@ -1160,7 +1160,7 @@ def test_workspace_agent_persona_gets_no_fact_tool_guidance_when_the_switch_is_o
     with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
         claude_md = tar.extractfile("CLAUDE.md").read().decode("utf-8")
 
-    assert "fact_search" not in claude_md
+    assert "graph_search" not in claude_md
     assert "Data access (Agnes platform)" in claude_md
 
 

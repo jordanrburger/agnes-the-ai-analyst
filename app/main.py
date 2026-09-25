@@ -717,7 +717,8 @@ from app.api.admin_datasource_secrets import router as admin_datasource_secrets_
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.admin_extraction import router as admin_extraction_router
-from app.api.admin_facts import router as admin_facts_router
+from app.api.admin_graph import legacy_router as admin_graph_legacy_router
+from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
@@ -756,7 +757,8 @@ from app.api.entity_builder import router as entity_builder_router  # /skills bu
 from app.api.package_builder import router as package_builder_router  # data-package builder turns
 from app.api.mcp_builder import router as mcp_builder_router  # MCP-source builder turns
 from app.api.semantic_model_builder import router as semantic_model_builder_router  # semantic-model builder turns
-from app.api.facts import router as facts_router  # fact graph over Collections read surface
+from app.api.graph import legacy_router as graph_legacy_router
+from app.api.graph import router as graph_router  # fact graph over Collections read surface
 from app.api.ontology import router as ontology_router  # ontology builder (fact-graph §13.2)
 from app.api.sharing import router as sharing_router  # owner-initiated Library sharing
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
@@ -3369,7 +3371,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(admin_extraction_router)
-    app.include_router(admin_facts_router)
+    app.include_router(admin_graph_router)
+    app.include_router(admin_graph_legacy_router)  # retired /api/admin/facts/* — one release
     app.include_router(source_discovery_admin_router)
     app.include_router(mcp_passthrough_router)
     app.include_router(mcp_user_secrets_router)
@@ -3392,7 +3395,8 @@ def create_app() -> FastAPI:
     app.include_router(package_builder_router)
     app.include_router(mcp_builder_router)
     app.include_router(semantic_model_builder_router)
-    app.include_router(facts_router)
+    app.include_router(graph_router)
+    app.include_router(graph_legacy_router)  # retired /api/facts/* — one release
     app.include_router(ontology_router)
     app.include_router(sharing_router)
     app.include_router(share_requests_admin_router)

@@ -323,14 +323,14 @@ def pg_repos_facts(pg_engine, monkeypatch, tmp_path):
     purge + orphan sweep hooks in ``_purge_children_and_content`` actually
     run."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     return _setup_pg(pg_engine, monkeypatch)
 
 
 def _seed_claim_on(repo, *, file_id: str, natural_key: str, sha: str, quote: str) -> str:
     """One fact + alias + a single claim anchored to ``file_id``. Returns the
     fact id."""
-    fact_id = repo.create_fact(type="engagement")
+    fact_id = repo.create_node(type="engagement")
     repo.add_alias(fact_id=fact_id, type="engagement", natural_key=natural_key)
     repo.add_claim(
         fact_id=fact_id,
@@ -349,9 +349,9 @@ def _claim_count(engine, file_id: str) -> int:
         ).scalar_one()
 
 
-def _fact_exists(engine, fact_id: str) -> bool:
+def _node_exists(engine, fact_id: str) -> bool:
     with engine.begin() as conn:
-        return conn.execute(sa.text("SELECT 1 FROM facts WHERE id = :i"), {"i": fact_id}).first() is not None
+        return conn.execute(sa.text("SELECT 1 FROM nodes WHERE id = :i"), {"i": fact_id}).first() is not None
 
 
 def test_content_changed_replace_purges_that_documents_claims(pg_repos_facts, pg_engine):
@@ -359,7 +359,7 @@ def test_content_changed_replace_purges_that_documents_claims(pg_repos_facts, pg
     verbatim span of the OLD bytes — bytes that no longer exist once the sha
     moves (the old blob is refcount-deleted). Nothing in the read path
     filters that: `claims.file_sha256` is compared by no query, and
-    `facts_pg.claims()` joins `corpus_files` for the document's CURRENT
+    `graph_pg.claims()` joins `corpus_files` for the document's CURRENT
     name/path, so a stale quote would be served under the new document's
     identity and keep its subject alive in search/neighbors. So the claims
     are dropped at replace time, and the subject left with no evidence is
@@ -369,10 +369,10 @@ def test_content_changed_replace_purges_that_documents_claims(pg_repos_facts, pg
     Before #1655's in-place upsert this happened for free: the row was
     deleted and the claims cascaded."""
     from app.api.collections import _upsert_corpus_file
-    from src.repositories.facts_pg import FactsPgRepository
+    from src.repositories.graph_pg import GraphPgRepository
 
     sources_repo = pg_repos_facts.corpus_file_sources_repo()
-    repo = FactsPgRepository(pg_engine)
+    repo = GraphPgRepository(pg_engine)
 
     def _upsert(sha: str) -> tuple[str, int]:
         fid, _, claims_purged = _upsert_corpus_file(
@@ -422,9 +422,9 @@ def test_content_changed_replace_purges_that_documents_claims(pg_repos_facts, pg
     assert second_purged == 1, "the upload response's purge signal must count the claim just dropped"
 
     assert _claim_count(pg_engine, file_id) == 0, "claims quoting replaced bytes must not survive the replace"
-    assert not _fact_exists(pg_engine, doomed), "a subject left with zero claims must be swept"
+    assert not _node_exists(pg_engine, doomed), "a subject left with zero claims must be swept"
     assert _claim_count(pg_engine, other_file) == 1
-    assert _fact_exists(pg_engine, survivor)
+    assert _node_exists(pg_engine, survivor)
 
 
 def test_unchanged_content_resync_keeps_claims(pg_repos_facts, pg_engine):
@@ -433,10 +433,10 @@ def test_unchanged_content_resync_keeps_claims(pg_repos_facts, pg_engine):
     destruction §6 preserved the row id to prevent. Guards the purge above
     from being hoisted out of the content-changed branch."""
     from app.api.collections import _upsert_corpus_file
-    from src.repositories.facts_pg import FactsPgRepository
+    from src.repositories.graph_pg import GraphPgRepository
 
     sources_repo = pg_repos_facts.corpus_file_sources_repo()
-    repo = FactsPgRepository(pg_engine)
+    repo = GraphPgRepository(pg_engine)
 
     def _upsert(filename: str, path: str) -> tuple[str, int]:
         fid, _, claims_purged = _upsert_corpus_file(
@@ -461,7 +461,7 @@ def test_unchanged_content_resync_keeps_claims(pg_repos_facts, pg_engine):
     assert renamed_id == file_id
     assert renamed_purged == 0, "a rename purges nothing — the purge signal must not false-positive"
     assert _claim_count(pg_engine, file_id) == 1, "a rename must not destroy claims"
-    assert _fact_exists(pg_engine, fact_id)
+    assert _node_exists(pg_engine, fact_id)
 
 
 def test_manual_path_reupload_of_crawler_anchored_file_preserves_id(pg_repos):
@@ -782,7 +782,7 @@ def test_upload_response_signals_a_content_change_purge(pg_engine, monkeypatch, 
     was purged."""
     import io
 
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     client, auth, corpus_id = _e2e_client(pg_engine, monkeypatch, tmp_path)
 
     first = client.post(
@@ -795,10 +795,10 @@ def test_upload_response_signals_a_content_change_purge(pg_engine, monkeypatch, 
     file_id = first.json()[0]["file_id"]
     assert first.json()[0]["claims_purged"] == 0, "a brand-new file has nothing to purge"
 
-    from src.repositories.facts_pg import FactsPgRepository
+    from src.repositories.graph_pg import GraphPgRepository
 
-    repo = FactsPgRepository(pg_engine)
-    fact_id = repo.create_fact(type="engagement")
+    repo = GraphPgRepository(pg_engine)
+    fact_id = repo.create_node(type="engagement")
     repo.add_alias(fact_id=fact_id, type="engagement", natural_key="engagement:purge-e2e")
     repo.add_claim(
         fact_id=fact_id,
