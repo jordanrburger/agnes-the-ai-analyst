@@ -55,10 +55,23 @@ def _insert_message(engine, session_id: str, content: str) -> None:
         )
 
 
+def _write_upload(monkeypatch, tmp_path: Path, user_email: str, filename: str, content: bytes = b"x") -> None:
+    """A physical file backing a message reference — backfill now drops any
+    reference to a file that is no longer on disk (Devin Review on this PR),
+    so a test asserting a reconstructed row must have one."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from app.chat.workdir import user_uploads_dir
+
+    uploads_dir = user_uploads_dir(user_email)
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    (uploads_dir / filename).write_bytes(content)
+
+
 class TestBackfill:
-    def test_reconstructs_visibility_from_message_history(self, engine):
+    def test_reconstructs_visibility_from_message_history(self, engine, tmp_path, monkeypatch):
         from scripts.backfill_chat_upload_visibility import backfill
 
+        _write_upload(monkeypatch, tmp_path, "a@x.com", "report.csv")
         _insert_session(engine, "chat-1", "a@x.com")
         _insert_session(engine, "chat-2", "a@x.com")
         _insert_message(engine, "chat-1", "please read this\n\n[Attached file: uploads/report.csv — read it.]")
@@ -75,9 +88,10 @@ class TestBackfill:
         # Never leaked to a chat that never referenced it.
         assert repo.visible_filenames("a@x.com", "chat-3") == set()
 
-    def test_handles_attached_image_lines_too(self, engine):
+    def test_handles_attached_image_lines_too(self, engine, tmp_path, monkeypatch):
         from scripts.backfill_chat_upload_visibility import backfill
 
+        _write_upload(monkeypatch, tmp_path, "a@x.com", "shot.png")
         _insert_session(engine, "chat-1", "a@x.com")
         _insert_message(engine, "chat-1", "[Attached image: uploads/shot.png — open it.]")
 
@@ -88,9 +102,10 @@ class TestBackfill:
         repo = ChatUploadsPgRepository(engine)
         assert repo.visible_filenames("a@x.com", "chat-1") == {"shot.png"}
 
-    def test_dry_run_writes_nothing(self, engine):
+    def test_dry_run_writes_nothing(self, engine, tmp_path, monkeypatch):
         from scripts.backfill_chat_upload_visibility import backfill
 
+        _write_upload(monkeypatch, tmp_path, "a@x.com", "report.csv")
         _insert_session(engine, "chat-1", "a@x.com")
         _insert_message(engine, "chat-1", "[Attached file: uploads/report.csv — read it.]")
 
@@ -102,9 +117,10 @@ class TestBackfill:
         repo = ChatUploadsPgRepository(engine)
         assert repo.get_by_filename("a@x.com", "report.csv") is None
 
-    def test_is_idempotent(self, engine):
+    def test_is_idempotent(self, engine, tmp_path, monkeypatch):
         from scripts.backfill_chat_upload_visibility import backfill
 
+        _write_upload(monkeypatch, tmp_path, "a@x.com", "report.csv")
         _insert_session(engine, "chat-1", "a@x.com")
         _insert_message(engine, "chat-1", "[Attached file: uploads/report.csv — read it.]")
 
@@ -179,3 +195,21 @@ class TestBackfill:
         row = repo.get_by_filename("a@x.com", "draft.csv")
         assert row is not None
         assert row["visible_chat_ids"] == []
+
+    def test_a_reference_to_a_deleted_file_is_not_backfilled(self, engine, tmp_path, monkeypatch):
+        """A message can outlive the file it names — workspace cleanup, a
+        manual delete. Backfilling a row for it offers the picker a file
+        neither delivery channel can send (Devin Review on this PR)."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from scripts.backfill_chat_upload_visibility import backfill
+        from src.repositories.chat_uploads_pg import ChatUploadsPgRepository
+
+        _insert_session(engine, "chat-1", "a@x.com")
+        _insert_message(engine, "chat-1", "[Attached file: uploads/old.csv — read it.]")
+        # Deliberately no file written to disk — "old.csv" was removed.
+
+        written = backfill(engine)
+        assert written == 0
+
+        repo = ChatUploadsPgRepository(engine)
+        assert repo.get_by_filename("a@x.com", "old.csv") is None

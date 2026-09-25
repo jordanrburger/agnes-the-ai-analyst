@@ -114,12 +114,37 @@ def _unreferenced_uploads(engine: Engine, refs: dict[tuple[str, str], set[str]])
     return found
 
 
+def _drop_missing_files(
+    refs: dict[tuple[str, str], set[str]],
+) -> dict[tuple[str, str], set[str]]:
+    """A message can outlive the file it once named: `uploads/<name>` on
+    disk is a flat, mutable directory (workspace cleanup, an operator's
+    manual delete), so a reference found in history is not proof the bytes
+    still exist. A row for a file that is gone offers the picker something
+    neither delivery channel can actually send (Devin Review on this PR)."""
+    from app.chat.workdir import user_uploads_dir
+
+    kept = {}
+    dropped = 0
+    for (owner_email, filename), chat_ids in refs.items():
+        if (user_uploads_dir(owner_email) / filename).is_file():
+            kept[(owner_email, filename)] = chat_ids
+        else:
+            dropped += 1
+    if dropped:
+        log.info(
+            "chat_upload_visibility backfill: %d reference(s) to a file no longer on disk — skipped, not backfilled",
+            dropped,
+        )
+    return kept
+
+
 def backfill(engine: Engine, *, dry_run: bool = False) -> int:
     """Write reconstructed visibility for every legacy upload. Returns the
     count of ``(owner_email, filename)`` rows written (or that would be)."""
     from src.repositories.chat_uploads_pg import ChatUploadsPgRepository
 
-    refs = _references(engine)
+    refs = _drop_missing_files(_references(engine))
     log.info("chat_upload_visibility backfill: %d (owner, filename) pair(s) found in message history", len(refs))
     unreferenced = _unreferenced_uploads(engine, refs)
     if unreferenced:
