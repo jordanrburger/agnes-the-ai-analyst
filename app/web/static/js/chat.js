@@ -4158,8 +4158,26 @@ async function newChat(agentSlug) {
  *  send is exactly what "+ New chat" already does before its own landing
  *  paints — this just does it a little earlier, from the first attachment
  *  rather than the first click. */
+let _pendingUploadChatId = null;
 async function _ensureUploadChatId() {
-  if (!currentChatId) await newChat();
+  if (currentChatId) return currentChatId;
+  // Several files dropped/pasted at once each call this independently, with
+  // no `await` between them before the first `newChat()` sets `currentChatId`
+  // — without sharing ONE in-flight call, each file's upload raced its own
+  // `newChat()`, and only the LAST one to finish stayed `currentChatId`,
+  // stranding the earlier files under a chat now abandoned (#2869, round 2).
+  if (!_pendingUploadChatId) {
+    // Same agent `ensureWsReady`'s own no-session branch would pick on
+    // send — a picked-but-unbound agent (the switcher's `choose`, above)
+    // ignored here created the chat under the DEFAULT agent instead, and
+    // the first send then created a SECOND, differently-agent-bound chat
+    // and switched to it, stranding this upload's chat_id in the abandoned
+    // first one (#2869, round 2).
+    _pendingUploadChatId = newChat(_pendingAgentSlug || undefined).finally(() => {
+      _pendingUploadChatId = null;
+    });
+  }
+  await _pendingUploadChatId;
   return currentChatId;
 }
 

@@ -69,7 +69,21 @@ _SCAN_SQL = sa.text(
 
 
 def _references(engine: Engine) -> dict[tuple[str, str], set[str]]:
-    """``(owner_email, filename) -> {chat_id, ...}`` from message history."""
+    """``(owner_email, filename) -> {chat_id, ...}`` from message history.
+
+    Known scope limitation (#2869, round 2): a filename that was re-uploaded
+    (superseding an earlier file of the same name — ``record_upload``'s own
+    behavior) groups ALL of its historical references into one set, whether
+    they were sent before or after the reused name's latest upload. The
+    backfilled visibility can therefore be broader than the CURRENT file's
+    true history — every chat that ever saw ANY upload under that name, not
+    just the one now on disk. This mirrors ``chat_uploads``'s own
+    ``(owner_email, filename)`` uniqueness (one row per name, not per upload
+    event), which this one-time reconstruction cannot do better than without
+    also correlating each reference's message TIMESTAMP against
+    ``chat_uploads.created_at`` — out of scope for a script whose only job is
+    to give a legacy file SOME row rather than none.
+    """
     refs: dict[tuple[str, str], set[str]] = {}
     with engine.connect() as conn:
         rows = conn.execute(_SCAN_SQL).all()
