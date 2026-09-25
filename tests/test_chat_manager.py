@@ -337,6 +337,49 @@ def test_spawn_sets_agnes_server_not_agnes_api(manager: ChatManager, tmp_path, m
     assert "AGNES_TOKEN" not in env
 
 
+def test_spawn_runner_env_forwards_configured_brand(manager: ChatManager, tmp_path, monkeypatch):
+    """The native runner executes standalone INSIDE the sandbox, with no
+    access to the host's instance.yaml — so a white-labeled instance's
+    configured brand must be resolved host-side and forwarded via
+    AGNES_INSTANCE_BRAND_SHORT (#2834 / TEAG-215), the same way
+    AGNES_QUESTION_TIMEOUT_SECONDS already is."""
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme IQ")
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+    captured = {}
+
+    async def fake_spawn(**kw):
+        captured.update(kw)
+        return FakeHandle()
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        await manager._spawn_runner(sess, tmp_path)
+
+    asyncio.run(_run())
+
+    env = captured["env"]
+    assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
+
+
+def test_provider_resume_env_forwards_configured_brand(manager: ChatManager, monkeypatch):
+    """Same forwarding for the resume env dict — a rebuilt handle must not
+    lose the configured brand either."""
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme IQ")
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        assert sess is not None
+        return manager._provider_resume_env(sess)
+
+    env = asyncio.run(_run())
+    assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
+
+
 def test_attach_pumps_tokens_to_ws(manager: ChatManager):
     async def _run():
         handle = FakeHandle()
@@ -1469,6 +1512,60 @@ def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_kill_racing_human_timeout_notice_persists_only_once(manager: ChatManager):
+    """A `kill()` racing between the `human_input_timeout` `error` frame
+    (which persists the interrupted notice the instant it lands) and the
+    eventual `done` frame must NOT persist a second row for the same turn:
+    `turn_in_flight` is still `True` at that point (only `done`/
+    `assistant_message` clear it), so `_partial_save` used to re-persist the
+    same notice via `live.pending_questions`/`pending_approvals` bookkeeping
+    or the turn buffer, leaving two interrupted-answer rows for one turn."""
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "hello")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit(
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": turn_stopped_no_answer_message(),
+                "resumable": True,
+            }
+        )
+        # No `done` frame yet — kill() races in right after the notice was
+        # persisted, before the turn is otherwise closed.
+        await _wait_until(lambda: live.turn_interrupted_notice_persisted)
+
+        await manager.kill(s.id, reason="idle_ttl")
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+        msgs = manager._repo.list_messages(s.id)
+        assistant_rows = [m for m in msgs if m.role == "assistant"]
+        interrupted_rows = [
+            m
+            for m in assistant_rows
+            if any(
+                isinstance(tc, dict) and tc.get("interrupted") is True and tc.get("reason") == "human_input_timeout"
+                for tc in (m.tool_calls or [])
+            )
+        ]
+        assert len(interrupted_rows) == 1, (
+            f"expected exactly one interrupted-notice row, got {len(interrupted_rows)}: {assistant_rows}"
+        )
+
+    asyncio.run(_run())
+
+
 def test_kill_midturn_with_pending_question_persists_timeout_notice(manager: ChatManager):
     """kill() firing while a question card is still open (e.g. an idle-TTL
     reap or an explicit session delete racing QuestionGate's own timeout)
@@ -2466,6 +2563,7 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
                 "AGNES_USER_EMAIL": s.user_email,
                 "AGNES_APPROVAL_TIMEOUT_SECONDS": str(manager._config.approval_timeout_seconds),
                 "AGNES_QUESTION_TIMEOUT_SECONDS": str(manager._config.question_timeout_seconds),
+                "AGNES_INSTANCE_BRAND_SHORT": "Agnes",
                 "AGNES_APPROVALS": "on",
                 "AGNES_CO_SESSION": "",
             },

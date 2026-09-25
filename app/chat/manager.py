@@ -651,6 +651,20 @@ class LiveSession:
     #: (``_flush_pending_tool_audits``) so the attempt is never lost.
     pending_tool_audits: dict[str, tuple[float, float | None, dict]] = field(default_factory=dict)
     turn_in_flight: bool = False
+    #: Set the instant the ``error``-frame handler persists a
+    #: ``human_input_timeout`` interrupted-notice row for the turn currently
+    #: in flight (#2834 / TEAG-215) — BEFORE ``done``/``assistant_message``
+    #: clear ``turn_in_flight``. A ``kill()`` racing that window (an explicit
+    #: session delete, ``all_participants_left``, ``server_shutdown``, ...)
+    #: still finds ``turn_in_flight`` true and would otherwise persist a
+    #: SECOND interrupted-notice row for the same turn via ``_partial_save``;
+    #: this flag is what lets ``_partial_save`` recognize the notice is
+    #: already on disk and skip the duplicate write. Reset wherever a new
+    #: turn starts (``turn_in_flight`` set back to ``True``) and wherever a
+    #: turn completes normally (``assistant_message``/``done`` clearing
+    #: ``turn_in_flight`` to ``False``), so a later, unrelated turn on the
+    #: same session starts clean.
+    turn_interrupted_notice_persisted: bool = False
     #: Observability (spec 3.2). The id minted for the turn currently in
     #: flight — stamped onto every frame the turn broadcasts, written to
     #: ``usage_turns.turn_uuid``, and published under ``chat:turn:{id}`` so
@@ -3918,6 +3932,7 @@ class ChatManager:
 
     async def _spawn_runner(self, session: ChatSession, session_dir: Path):
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
+        from app.instance_config import get_instance_brand_short
 
         if session.is_co_session:
             # SR-5: NO seed fallback for co-sessions. A mint failure re-raises
@@ -3965,6 +3980,15 @@ class ChatManager:
             # the turn rather than denying one tool call, so it waits far
             # longer than an approval does.
             "AGNES_QUESTION_TIMEOUT_SECONDS": str(self._config.question_timeout_seconds),
+            # The native runner executes as a standalone script INSIDE the
+            # sandbox — a separate process/filesystem with no access to the
+            # host's instance.yaml. Copy the configured brand from the HOST
+            # (where it resolves correctly) so runner.py's own
+            # get_instance_brand_short() call — which checks this env var
+            # FIRST, before falling back to YAML/default — picks it up
+            # instead of silently resolving "Agnes" for a white-labeled
+            # instance's Docker-backed chats.
+            "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
             # Which agent engine drives the session (app/chat/harness.py
             # seam; boot-validated against APPROVED_HARNESSES).
             "AGNES_HARNESS": getattr(self._config, "harness", "claude-code"),
@@ -4145,11 +4169,17 @@ class ChatManager:
         resolving uploads from ``user_email`` alone would hand a co-session
         its OWNER's files.
         """
+        from app.instance_config import get_instance_brand_short
+
         return {
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
             "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._config.approval_timeout_seconds),
             "AGNES_QUESTION_TIMEOUT_SECONDS": str(self._config.question_timeout_seconds),
+            # See ``_spawn_runner``'s env dict — same reason: the native
+            # runner has no host-side access to instance.yaml, so the brand
+            # is resolved here and forwarded.
+            "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
             "AGNES_APPROVALS": "on" if self._config.approvals_enabled else "off",
             "AGNES_CO_SESSION": "1" if session.is_co_session else "",
         }
@@ -4416,6 +4446,7 @@ class ChatManager:
                     self._persist_interrupted_message(
                         live, reason="human_input_timeout", content=live.turn_error_message
                     )
+                    live.turn_interrupted_notice_persisted = True
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.
@@ -4506,6 +4537,7 @@ class ChatManager:
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
+                live.turn_interrupted_notice_persisted = False
                 # Auto-title backstop: the primary trigger is the first
                 # user message (``_deliver_local_user_message``); the first
                 # assistant_message re-arms it for a session whose title
@@ -4526,6 +4558,7 @@ class ChatManager:
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
+                live.turn_interrupted_notice_persisted = False
                 # #2268: copy this turn's deliverables OUT of the sandbox
                 # while it is still there. Best-effort and off this task —
                 # see _schedule_artifact_harvest.
@@ -5481,6 +5514,7 @@ class ChatManager:
         live.turn_buffer.clear()
         live.unpaired_approvals.clear()
         live.turn_in_flight = True
+        live.turn_interrupted_notice_persisted = False
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
         # The single funnel every delivery path shares (direct send, the
@@ -7139,14 +7173,23 @@ class ChatManager:
         """
         if not live.turn_in_flight and not live.turn_buffer:
             return
-        pending_human_timeout = bool(live.pending_questions) or bool(live.pending_approvals)
-        if pending_human_timeout:
-            self._persist_interrupted_message(
-                live, reason="human_input_timeout", content=runner.turn_stopped_no_answer_message()
-            )
+        if live.turn_interrupted_notice_persisted:
+            # The ``error``-frame handler already wrote this turn's
+            # interrupted-notice row the instant the ``human_input_timeout``
+            # frame landed (#2834 / TEAG-215) — this ``kill()`` just raced
+            # that write rather than preceding it. Nothing new to persist;
+            # still run the rest of this method's teardown (span close,
+            # buffer clear, status publish) below.
+            pass
         else:
-            partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
-            self._persist_interrupted_message(live, reason=reason, content=partial)
+            pending_human_timeout = bool(live.pending_questions) or bool(live.pending_approvals)
+            if pending_human_timeout:
+                self._persist_interrupted_message(
+                    live, reason="human_input_timeout", content=runner.turn_stopped_no_answer_message()
+                )
+            else:
+                partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
+                self._persist_interrupted_message(live, reason=reason, content=partial)
         self._flush_pending_tool_audits(live)
         # This path clears `turn_in_flight` outside the pump, so it owes the
         # turn span its end too — an unended span is never exported at all.
@@ -7160,6 +7203,7 @@ class ChatManager:
         live.turn_buffer.clear()
         live.unpaired_approvals.clear()
         live.turn_in_flight = False
+        live.turn_interrupted_notice_persisted = False
         # A turn that died without a ``done`` never reaches the pump's status
         # publish, and the rail would keep a torn-down session pulsing
         # forever. The state is forced rather than derived: the pending cards
