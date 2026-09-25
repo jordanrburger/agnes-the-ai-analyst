@@ -94,6 +94,67 @@ def test_changelog_since_and_limit_forwarded_as_params():
     assert mock_get.call_args.kwargs["params"] == {"limit": 3, "since": "1.2.0"}
 
 
+def test_changelog_human_output_strips_markdown():
+    payload = {
+        "running_version": "1.3.0",
+        "versions": [
+            {
+                "version": "1.3.0",
+                "date": None,
+                "is_build": False,
+                "sections": [
+                    {
+                        "name": "Added",
+                        "entries": [
+                            {
+                                "headline": "See the *new* docs.",
+                                "detail": (
+                                    "Read [the guide](https://example.com/guide) for **details** "
+                                    "and set `AGNES_CONFIG_DIR` first."
+                                ),
+                                "breaking": False,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    with patch("cli.commands.changelog.api_get", return_value=_fake_resp(payload)):
+        result = runner.invoke(changelog_app, [])
+    assert result.exit_code == 0, result.output
+    assert "See the new docs." in result.stdout
+    assert "*" not in result.stdout
+    assert "the guide (https://example.com/guide)" in result.stdout
+    assert "**details**" not in result.stdout
+    assert "details" in result.stdout
+    # Backticked code stays untouched.
+    assert "`AGNES_CONFIG_DIR`" in result.stdout
+
+
+def test_changelog_json_output_never_strips_markdown():
+    payload = {
+        "running_version": "1.3.0",
+        "versions": [
+            {
+                "version": "1.3.0",
+                "date": None,
+                "is_build": False,
+                "sections": [
+                    {
+                        "name": "Added",
+                        "entries": [{"headline": "**Bold** headline.", "detail": "", "breaking": False}],
+                    }
+                ],
+            }
+        ],
+    }
+    with patch("cli.commands.changelog.api_get", return_value=_fake_resp(payload)):
+        result = runner.invoke(changelog_app, ["--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == payload
+
+
 def test_changelog_empty_versions_prints_message():
     with patch("cli.commands.changelog.api_get", return_value=_fake_resp({"versions": []})):
         result = runner.invoke(changelog_app, ["--since", "9.9.9"])

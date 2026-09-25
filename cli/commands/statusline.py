@@ -307,11 +307,18 @@ def statusline() -> None:
 def _changelog_hint_safe() -> None:
     """Best-effort "what's new" pointer after a self-upgrade — never raises."""
     try:
-        from cli.upgrade_status import format_changelog_hint, mark_changelog_hint_shown, pending_changelog_hint
+        from cli.upgrade_status import (
+            format_changelog_hint_compact,
+            mark_changelog_hint_shown,
+            pending_changelog_hint,
+        )
 
         hint = pending_changelog_hint()
     except Exception:
         return  # never poison the status bar
     if hint:
-        typer.echo(format_changelog_hint(*hint))
+        # Width-capped form -- this is a single status-bar line, unlike
+        # `agnes update`'s convergence summary (`format_changelog_hint`,
+        # unbounded).
+        typer.echo(format_changelog_hint_compact(*hint))
         mark_changelog_hint_shown(*hint)

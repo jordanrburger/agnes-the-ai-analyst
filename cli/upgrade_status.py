@@ -271,11 +271,50 @@ def mark_changelog_hint_shown(from_version: str, to_version: str) -> None:
 
 
 def format_changelog_hint(from_version: str, to_version: str) -> str:
-    """One-line, terminal-safe "what's new" pointer after a self-upgrade."""
+    """One-line, terminal-safe "what's new" pointer after a self-upgrade —
+    the long form, for `agnes update`'s convergence summary, which has no
+    fixed width budget. `agnes statusline` uses the width-capped
+    `format_changelog_hint_compact` instead."""
     return (
         f"Agnes CLI updated {from_version} -> {to_version} — "
         f"run `agnes changelog --since {from_version}` to see what's new."
     )
+
+
+#: `agnes statusline`'s single-line status-bar budget (matches
+#: `cli/commands/statusline.py::_MAX_SUMMARY_LEN`, which this module must not
+#: import — that would be the tail wagging the dog for one shared constant).
+_STATUSLINE_MAX_LEN = 80
+
+
+def _base_version(version: str) -> str:
+    """Strip the PEP 440 local build segment (`1.3.0+2026.09.123` ->
+    `1.3.0`) — statusline space is precious and the build stamp adds nothing
+    an analyst needs here."""
+    return version.split("+", 1)[0]
+
+
+def format_changelog_hint_compact(from_version: str, to_version: str, *, max_len: int = _STATUSLINE_MAX_LEN) -> str:
+    """Width-capped "what's new" pointer for `agnes statusline`'s single-line
+    status-bar budget.
+
+    Uses base versions (the build stamp stripped) and picks the LONGEST
+    prefix that still fits `max_len` ahead of the `agnes changelog` command
+    — which is never truncated: a status line that names a version but not
+    the command to see what changed is useless, so if no prefix fits at all
+    the bare command still runs on its own.
+    """
+    from_base, to_base = _base_version(from_version), _base_version(to_version)
+    command = f"run `agnes changelog --since {from_base}`"
+    for prefix in (
+        f"Agnes CLI updated {from_base} -> {to_base}: ",
+        f"Agnes CLI {from_base} -> {to_base}: ",
+        f"CLI {from_base} -> {to_base}: ",
+    ):
+        candidate = prefix + command
+        if len(candidate) <= max_len:
+            return candidate
+    return command
 
 
 def consecutive_failures() -> int:

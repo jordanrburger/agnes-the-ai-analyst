@@ -19,6 +19,7 @@ sessions`, `agnes artifact list`); machine (`--json`) output never carries it.
 from __future__ import annotations
 
 import json as json_lib
+import re
 
 import typer
 
@@ -80,7 +81,8 @@ def changelog(
         for section in v.get("sections", []):
             for entry in section.get("entries", []):
                 marker = "BREAKING: " if entry.get("breaking") else ""
-                typer.echo(f"  - {marker}{entry.get('headline', '')}")
+                headline = _strip_markdown(entry.get("headline", ""))
+                typer.echo(f"  - {marker}{headline}")
                 detail = _compact_detail(entry.get("detail", ""))
                 if detail:
                     typer.echo(f"      {detail}")
@@ -92,12 +94,38 @@ def changelog(
 #: the (already-short, 5-versions-by-default) listing off screen.
 _MAX_DETAIL_LEN = 200
 
+# `[text](url)` -> `text (url)` — a terminal can't follow a Markdown link,
+# so both halves stay visible as plain text.
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+# `**bold**` / `__bold__` — double-marker emphasis. Matched (and dropped)
+# BEFORE the single-marker pattern below, so `**bold**` doesn't leave a
+# stray single `*` on each side once the outer pair is stripped.
+_MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
+# `*italic*` — single-asterisk emphasis. Deliberately NOT matching single
+# `_italic_`: changelog prose is full of `SNAKE_CASE_IDENTIFIERS` and
+# `env_var_names`, and guessing which underscore pairs are Markdown emphasis
+# vs. part of an identifier is not worth the risk of mangling one.
+_MD_ITALIC_RE = re.compile(r"\*(.+?)\*")
+
+
+def _strip_markdown(text: str) -> str:
+    """Render a changelog entry's authored Markdown as plain terminal text.
+
+    Backticked code is left untouched — the backticks themselves read fine
+    as literal characters in a terminal, and CHANGELOG entries lean on them
+    for identifiers/flags/paths that should stay visually set off."""
+    text = _MD_LINK_RE.sub(lambda m: f"{m.group(1)} ({m.group(2)})", text)
+    text = _MD_BOLD_RE.sub(lambda m: m.group(1) or m.group(2), text)
+    text = _MD_ITALIC_RE.sub(lambda m: m.group(1), text)
+    return text
+
 
 def _compact_detail(detail: str) -> str:
     """Plain-text, single-line, length-capped rendering of an entry's
-    detail — the terminal has no Markdown renderer, so this collapses
-    whitespace/newlines rather than showing raw multi-line source."""
-    flat = " ".join(detail.split())
+    detail — the terminal has no Markdown renderer, so this strips
+    Markdown emphasis/links and collapses whitespace/newlines rather than
+    showing raw multi-line source."""
+    flat = " ".join(_strip_markdown(detail).split())
     if len(flat) > _MAX_DETAIL_LEN:
         flat = flat[: _MAX_DETAIL_LEN - 1].rstrip() + "…"
     return flat

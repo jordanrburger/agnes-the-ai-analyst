@@ -326,6 +326,16 @@ def _write_status(config_dir: str, *, success: bool, reason: str | None = None) 
     entry.pop("last_failure_reason", None)
     if not success and reason:
         entry["last_failure_reason"] = reason[:200]
+    if success:
+        # `warned_at_failures` (cli.upgrade_status.mark_warned) rides on the
+        # PRIOR failure streak. A merged write leaves it in place unless
+        # cleared here, so a later, entirely NEW streak that climbs back to
+        # the same count as the old one silently skips its warning (`should_
+        # warn`'s "already warned at this count" check sees the stale value
+        # and matches) -- the analyst never finds out self-upgrade is failing
+        # again. `cli.upgrade_status.record_outcome` doesn't carry this key
+        # forward on success either; this mirrors that.
+        entry.pop("warned_at_failures", None)
     try:
         with open(p, "w", encoding="utf-8") as fh:
             json.dump(entry, fh)

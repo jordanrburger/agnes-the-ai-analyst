@@ -278,3 +278,40 @@ def test_format_changelog_hint_names_both_versions_and_the_command():
     assert "1.3.0" in line
     assert "agnes changelog --since 1.2.0" in line
     assert "\n" not in line
+
+
+# --- format_changelog_hint_compact (statusline's width-capped form) --------
+
+
+def test_format_changelog_hint_compact_fits_default_budget():
+    line = us.format_changelog_hint_compact("1.2.0", "1.3.0")
+    assert len(line) <= 80
+    assert "1.2.0 -> 1.3.0" in line
+    assert "run `agnes changelog --since 1.2.0`" in line
+
+
+def test_format_changelog_hint_compact_strips_build_stamp():
+    line = us.format_changelog_hint_compact("1.2.0+2026.09.100", "1.3.0+2026.09.123")
+    assert "+2026.09" not in line
+    assert "1.2.0 -> 1.3.0" in line
+    assert "--since 1.2.0`" in line
+
+
+def test_format_changelog_hint_compact_drops_prefix_before_truncating_command():
+    """A budget too small for any prefix still returns the intact command --
+    never a truncated one."""
+    line = us.format_changelog_hint_compact("1.2.0", "1.3.0", max_len=10)
+    assert line == "run `agnes changelog --since 1.2.0`"
+
+
+def test_format_changelog_hint_compact_picks_longest_prefix_that_fits():
+    # "Agnes CLI updated 1.2.0 -> 1.3.0: run `agnes changelog --since 1.2.0`"
+    # is 71 chars -- fits the default 80 budget, so the full prefix wins.
+    line = us.format_changelog_hint_compact("1.2.0", "1.3.0", max_len=80)
+    assert line.startswith("Agnes CLI updated 1.2.0 -> 1.3.0: ")
+
+
+def test_format_changelog_hint_compact_shrinks_prefix_for_long_versions():
+    line = us.format_changelog_hint_compact("12.345.6789-rc1", "12.345.6790-rc1", max_len=80)
+    assert len(line) <= 80
+    assert line == "run `agnes changelog --since 12.345.6789-rc1`"
