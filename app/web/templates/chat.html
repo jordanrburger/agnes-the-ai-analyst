@@ -817,6 +817,10 @@
           Optionally register the file as a queryable table (workspace-local, no admin required).
           Max 20 MB.
         </p>
+        <p class="cloud-chat-upload-scope-note">
+          This file is only available in this conversation. To reuse a file you already
+          uploaded elsewhere, pick it from your previous uploads instead of uploading it again.
+        </p>
         <div id="chat-data-drop" class="cloud-chat-drop-zone" role="button" tabindex="0"
              aria-label="Drop a CSV, Parquet, or Excel file here, or click to browse">
           <span class="cloud-chat-drop-zone-icon" aria-hidden="true">&#x1F4C2;</span>
@@ -932,6 +936,9 @@
         <p class="cloud-chat-upload-desc">
           PDF, images (PNG/JPEG/WebP/SVG/GIF), or plain text files land in your workspace
           so {{ instance_brand_short or 'Agnes' }} can read them in the next session. Max 20 MB.
+        </p>
+        <p class="cloud-chat-upload-scope-note">
+          This file is only available in this conversation.
         </p>
         <div id="chat-media-drop" class="cloud-chat-drop-zone" role="button" tabindex="0"
              aria-label="Drop an image or document here, or click to browse">

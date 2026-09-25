@@ -3620,6 +3620,15 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   line-height: 1.5;
 }
 
+/* TEAG-212: an upload is scoped to the conversation it lands in, not shared
+   across every chat the way the workspace directory once implied. */
+.cloud-chat-upload-scope-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--ds-text-tertiary, var(--ds-text-secondary));
+  line-height: 1.4;
+}
+
 /* Drop zone — shared across data / image+doc / store dialogs. */
 .cloud-chat-drop-zone {
   border: 1.5px dashed var(--ds-border);

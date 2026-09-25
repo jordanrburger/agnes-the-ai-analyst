@@ -2846,6 +2846,7 @@ async function deleteSession(chatId) {
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    ChatAttachments.setChatId(currentChatId);
     // No conversation is open any more — the status module must stop treating
     // the deleted one as "on screen" (see openSession for the other half).
     window.agnesSessionStatus?.setCurrent(null);
@@ -4489,6 +4490,7 @@ function scrollToLatestMessage() {
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
   currentChatId = null;
+  ChatAttachments.setChatId(currentChatId);
   window.agnesSessionStatus?.setCurrent(null);
   _syncSessionUrl(null);
   markActiveSidebar(null);
@@ -4633,6 +4635,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
+  ChatAttachments.setChatId(currentChatId);
   if (_switchingSession) _clearPendingAgent();   // a reconnect keeps the pick — see `_clearPendingAgent`
   // The earliest point this page knows WHICH conversation a message would go
   // to — and for a brand-new chat the only one, since the composer was focused
@@ -9930,6 +9933,7 @@ async function startNewChatFromGesture() {
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
     currentChatId = null;
+    ChatAttachments.setChatId(currentChatId);
     window.agnesSessionStatus?.setCurrent(null);
     // "New chat" is an explicit ask for the default agent, so a pick from the
     // previous landing must not survive the failed create either.
@@ -10593,6 +10597,11 @@ const ChatAttachments = (() => {
   let _items = [];
   /** True while this conversation is co-driven — see setCoDrive(). */
   let _coDrive = false;
+  /** The chat this upload belongs to (TEAG-212) — see setChatId(). Uploads
+   *  land in one flat per-user workspace directory, but delivery is scoped
+   *  per chat server-side; without this every paste/drop would be sent with
+   *  no owning chat at all. */
+  let _chatId = null;
   /** Monotonic id + name disambiguator; never reset, so two screenshots
    *  pasted inside the same second cannot collide on a filename. */
   let _seq = 0;
@@ -10781,6 +10790,7 @@ const ChatAttachments = (() => {
       // where the sanitized name (not the OS's) is bound to the upload.
       fd.append("file", item.file, item.uploadName);
       fd.append("kind", item.kind);
+      fd.append("chat_id", _chatId || "");
       const res = await fetch("/api/chat/uploads", {
         method: "POST",
         body: fd,
@@ -11137,6 +11147,12 @@ const ChatAttachments = (() => {
     _coDrive = !!on;
   }
 
+  /** Told which chat this composer belongs to (TEAG-212), so a
+   *  paste/drop upload records the chat that should be allowed to see it. */
+  function setChatId(id) {
+    _chatId = id || null;
+  }
+
   /** The filename a §6 DIALOG upload should bind, sanitized the same way a
    *  pasted one is.
    *
@@ -11162,6 +11178,7 @@ const ChatAttachments = (() => {
     restore,
     settle,
     setCoDrive,
+    setChatId,
     composeText,
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
@@ -11521,6 +11538,7 @@ if (_recoveredDraftAttachments.length) {
         // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _dataFile, ChatAttachments.uploadName(_dataFile));
         fd.append("kind", "data");
+        fd.append("chat_id", (typeof currentChatId !== "undefined" ? currentChatId : "") || "");
         if (dataRegisterCb && dataRegisterCb.checked) {
           fd.append("register_as_table", "true");
           const tname = (dataTableNameIn && dataTableNameIn.value.trim()) || "";
@@ -11827,6 +11845,7 @@ if (_recoveredDraftAttachments.length) {
         // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _mediaFile, ChatAttachments.uploadName(_mediaFile));
         fd.append("kind", kind);
+        fd.append("chat_id", (typeof currentChatId !== "undefined" ? currentChatId : "") || "");
 
         const res = await fetch("/api/chat/uploads", {
           method: "POST", body: fd, credentials: "same-origin",
