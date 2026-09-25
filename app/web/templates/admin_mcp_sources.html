@@ -27,6 +27,12 @@
      sub-nav, and it would have made this page's filtering behave differently
      from every other page that filters a list (design review). -->
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
+{# Vendor-logo / initials-monogram swatch, and the connected/needs-auth/…
+   status pill — both shared with the source Detail page (js/mcp_icon.js
+   and js/mcp_status.js, loaded below, are their JS twins — same lockstep
+   pattern kind_glyph.js and catalog_card.css use). #}
+<link rel="stylesheet" href="{{ static_url('css/mcp_icon.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/mcp_status.css') }}">
 <style>
   .mcp-search {
     padding: 8px 12px 8px 32px; min-width: 280px;
@@ -84,49 +90,6 @@
   .mcp-section-head:first-of-type { margin-top: 0; }
   .mcp-section-sub { font-size: 12.5px; color: var(--ds-text-muted); margin: 2px 0 0; }
 
-  /* ── Icon / monogram — shared by the connected table and the catalog ── */
-  .mcp-icon-slot { flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; overflow: hidden; }
-  .mcp-icon-slot--row { width: 28px; height: 28px; }
-  .mcp-icon-slot--card { width: 36px; height: 36px; border-radius: 9px; }
-  .mcp-icon-slot--lg { width: 40px; height: 40px; border-radius: 10px; }
-  /* Real vendor marks ship as un-inlined <img> files, so they cannot inherit
-     the page's `color` the way an inline `--ds-kind-*` glyph can. A fixed
-     light swatch (not a `--ds-*` token, which would go dark in dark mode and
-     make a black brand mark disappear) is the standard "third-party logo
-     badge" treatment — npm, the GitHub Marketplace and the Slack App
-     Directory all do the same thing.
-
-     The SVGs themselves (static/icons/mcp/*.svg) are Simple Icons' CC0
-     marks with each brand's own hex baked into `fill` (not `currentColor` —
-     an <img>-loaded SVG can't pick that up anyway), so they render in their
-     real brand color rather than flat black. A brand with no file here
-     falls back to the initials monogram below, either because Simple Icons
-     doesn't carry it or — Heroku, Slack, Tableau, Power BI, AWS — because
-     the rightsholder had it removed from Simple Icons' current release;
-     that's a legal call, not a gap to "fix" by pulling the mark from
-     somewhere else. */
-  .mcp-icon-slot.mcp-icon-swatch { background: white; border: 1px solid var(--ds-border); }
-  .mcp-icon-slot--row.mcp-icon-swatch img { width: 16px; height: 16px; }
-  .mcp-icon-slot--card.mcp-icon-swatch img,
-  .mcp-icon-slot--lg.mcp-icon-swatch img { width: 20px; height: 20px; }
-  .mcp-icon-slot.mcp-mono {
-    background: var(--ds-surface-dim); color: var(--ds-text-secondary);
-    font-weight: 700; font-size: 11px; letter-spacing: 0.02em;
-  }
-  .mcp-icon-slot--card.mcp-mono, .mcp-icon-slot--lg.mcp-mono { font-size: 13px; }
-  /* A varied, deterministic tint (assigned in JS via monoHueClass) for entries
-     with no vendor mark file yet, instead of every one of them reading as the
-     same flat gray "missing" placeholder. Reuses the categorical --ds-kind-*
-     tokens rather than introducing new colors (design-system contract: no raw
-     hex outside design-tokens.css). */
-  .mcp-icon-slot.mcp-mono--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data); }
-  .mcp-icon-slot.mcp-mono--plugin  { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin); }
-  .mcp-icon-slot.mcp-mono--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory); }
-  .mcp-icon-slot.mcp-mono--library { background: var(--ds-kind-library-soft); color: var(--ds-kind-library); }
-  .mcp-icon-slot.mcp-mono--recipe  { background: var(--ds-kind-recipe-soft);  color: var(--ds-kind-recipe); }
-  .mcp-icon-slot.mcp-mono--skill   { background: var(--ds-kind-skill-soft);   color: var(--ds-kind-skill); }
-  .mcp-icon-slot.mcp-mono--agent   { background: var(--ds-kind-agent-soft);   color: var(--ds-kind-agent); }
-
   /* ── Connected sources table ─────────────────────────────────────── */
   .mcp-source-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .mcp-source-text { min-width: 0; }
@@ -153,16 +116,6 @@
   .mcp-dup-banner svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 1px; }
   .mcp-dup-banner b { font-weight: 700; }
   .mcp-dup-banner .sub { font-size: 12px; opacity: 0.9; margin-top: 2px; }
-
-  .status-pill {
-    display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 600; white-space: nowrap;
-  }
-  .status-connected  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  .status-needs-auth { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
-  .status-needs-setup{ background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
-  .status-error       { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
-  .status-disabled   { background: var(--ds-surface-dim);      color: var(--ds-text-secondary); }
 
   .secret-pill {
     display: inline-block; padding: 2px 8px; border-radius: 999px;
@@ -439,6 +392,8 @@
 
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
+<script src="{{ static_url('js/mcp_icon.js') }}"></script>
+<script src="{{ static_url('js/mcp_status.js') }}"></script>
 <script>
 const SOURCES_API = "/api/admin/mcp-sources";
 const CATALOG_API = "/api/admin/mcp-catalog";
@@ -520,51 +475,12 @@ function postJson(url, body, method) {
   });
 }
 
-/* ── Icon / monogram hydration — shared by both sections ─────────────── */
-function initials(name) {
-  const words = String(name || "?").trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return "?";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return (words[0][0] + words[1][0]).toUpperCase();
-}
-// Not every catalog entry has a real vendor mark yet (a brand with no SVG in
-// static/icons/mcp/, or one deliberately left out — see the catalog-icons
-// changelog note). Those fall back to an initials monogram, and a flat gray
-// monogram on ~20 cards out of 74 read as "broken" next to the real logos
-// (UX review). Reusing the existing --ds-kind-* categorical tokens (already
-// dark-mode-safe, no new raw hex) gives each one a stable, distinct tint
-// instead — same idea as a Slack/Google Calendar colored-initial avatar.
-const MONO_HUES = ["data", "plugin", "memory", "library", "recipe", "skill", "agent"];
-function monoHueClass(seed) {
-  let h = 0;
-  for (const ch of String(seed)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return `mcp-mono--${MONO_HUES[h % MONO_HUES.length]}`;
-}
-function hydrateIconSlots(root) {
-  (root || document).querySelectorAll(".mcp-icon-slot[data-hydrate]").forEach(slot => {
-    slot.removeAttribute("data-hydrate");
-    const slug = slot.dataset.slug;
-    const name = slot.dataset.name || "";
-    if (slug) {
-      const img = document.createElement("img");
-      img.alt = "";
-      img.src = `/static/icons/mcp/${encodeURIComponent(slug)}.svg`;
-      img.onerror = () => {
-        slot.classList.remove("mcp-icon-swatch");
-        slot.classList.add("mcp-mono", monoHueClass(slug || name));
-        slot.textContent = initials(name);
-      };
-      slot.classList.add("mcp-icon-swatch");
-      slot.appendChild(img);
-    } else {
-      slot.classList.add("mcp-mono", monoHueClass(name));
-      slot.textContent = initials(name);
-    }
-  });
-}
-function iconSlotHtml(sizeClass, slug, name) {
-  return `<span class="mcp-icon-slot ${sizeClass}" data-hydrate data-slug="${esc(slug || "")}" data-name="${esc(name)}"></span>`;
-}
+/* ── Icon / monogram hydration — shared by both sections ─────────────────
+   Delegates to js/mcp_icon.js (loaded above), which the source Detail page
+   now also uses — one hydration path so the same source renders the same
+   swatch on every MCP surface, not three copies that can drift. */
+function hydrateIconSlots(root) { window.McpIcon.hydrate(root); }
+function iconSlotHtml(sizeClass, slug, name) { return window.McpIcon.slotHtml(sizeClass, slug, name); }
 
 /* ── Tabs ──────────────────────────────────────────────────────────────
    The default tab is decided once, the first time renderSources() knows
@@ -593,17 +509,9 @@ let allSources = [];
 let filterText = "";
 let pendingDeleteId = null;
 
-function sourceStatus(s) {
-  if (!s.enabled) return { label: "Disabled", cls: "status-disabled" };
-  if (s.url_policy_verdict && s.url_policy_verdict.verdict === "would_refuse") {
-    return { label: "Error", cls: "status-error" };
-  }
-  if ((s.tool_count || 0) > 0) return { label: "Connected", cls: "status-connected" };
-  const auth = (s.auth_method || "").toLowerCase();
-  if (auth === "bearer" && !s.has_vault_secret) return { label: "Needs auth", cls: "status-needs-auth" };
-  if (auth === "oauth") return { label: "Needs auth", cls: "status-needs-auth" };
-  return { label: "Needs setup", cls: "status-needs-setup" };
-}
+// Delegates to js/mcp_status.js, which the source Detail page's status
+// strip now also uses — one status read so the two pages can't disagree.
+function sourceStatus(s) { return window.McpStatus.sourceStatus(s); }
 
 function renderDupBanner() {
   const slot = document.getElementById("mcp-dup-banner-slot");

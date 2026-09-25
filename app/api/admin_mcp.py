@@ -996,6 +996,8 @@ async def get_mcp_source(
     (``vault_secret_updated_at``), and per-user secret coverage
     (``per_user_secrets`` — who has connected their own credential, and
     when; never the secret value)."""
+    from src import mcp_catalog
+
     repo = mcp_sources_repo()
     src = repo.get(source_id)
     if not src:
@@ -1003,11 +1005,24 @@ async def get_mcp_source(
     tools_repo = tool_registry_repo()
     tools = tools_repo.list_for_source(source_id)
     secrets = shared_secrets_repo()
+    # Same duplicate check `list_mcp_sources` runs across every row, applied
+    # here to just this one against its siblings — the detail page carries
+    # the same dup badge the list row does rather than a reader having to
+    # cross-reference the two pages to notice a source shares an endpoint.
+    this_normalized = mcp_catalog.normalize_endpoint(src.get("url"))
+    possible_duplicate = False
+    if this_normalized:
+        possible_duplicate = any(
+            r["id"] != source_id and mcp_catalog.normalize_endpoint(r.get("url")) == this_normalized
+            for r in repo.list_all()
+        )
     out = _serialize_source(
         src,
         has_vault_secret=secrets.has(source_id),
         vault_secret_updated_at=secrets.get_updated_at(source_id),
         tool_count=sum(1 for t in tools if t.get("enabled", True)),
+        possible_duplicate=possible_duplicate,
+        catalog_match=mcp_catalog.match_catalog_entry(src.get("url")),
     )
     out["tools"] = [_serialize_tool(t) for t in tools]
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
