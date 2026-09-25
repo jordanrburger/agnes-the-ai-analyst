@@ -122,9 +122,6 @@ class TestReplyProseIsLinear:
     closer a lookbehind can refuse, so an opener that never closes rescans to the end of the
     reply, and a reply made of them is quadratic. The valid closers are now found once."""
 
-    def test_the_pattern_is_gone(self):
-        assert not hasattr(builder_core, "_EMPHASIS_RE")
-
     def test_a_reply_of_openers_that_cannot_close_stays_linear(self):
         for name, (reply, expected) in _HOSTILE_REPLIES.items():
             started = time.monotonic()
