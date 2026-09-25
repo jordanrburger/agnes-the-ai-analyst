@@ -308,6 +308,9 @@ public final class RefreshCoordinator: ObservableObject {
 
     await account.refresh(executable: executable)
     await chat.refreshConversations()
+    // External review C3: the composer's agent selector and the empty
+    // state's default agent read this roster; a workspace change empties it.
+    await chat.refreshAgentCards()
     // Fix round 1, Critical 1: reconcile against a FRESH, unmerged `--all`
     // fetch, never against `chat.conversations` (which `refreshConversations`
     // just merged, deliberately retaining anything the listing didn't

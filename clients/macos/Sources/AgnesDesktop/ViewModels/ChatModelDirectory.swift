@@ -137,13 +137,23 @@ extension ChatModel {
 
   /// The composer's agent selector (Task 7, spec 3.2/3.7): `AgentCard`
   /// carries `ownership`, unlike the picker's plain `AgentRow` list.
+  ///
+  /// External review C3: stamped with `workspaceEpoch` — a roster fetched
+  /// for the previous workspace is dropped, never shown in the next one.
+  /// `RefreshCoordinator` reloads it on every full sweep, since
+  /// `invalidateWorkspace()` empties it and the composer's own `.task` only
+  /// runs when the composer first appears.
   public func refreshAgentCards() async {
     guard !isTerminating else { return }
     guard case .success(let executable) = executableLocator() else { return }
+    let epoch = workspaceEpoch
     do {
-      agentCards = try await cli.agentCards(executable: executable)
+      let cards = try await cli.agentCards(executable: executable)
+      guard epoch == workspaceEpoch else { return }
+      agentCards = cards
       agentCardsError = nil
     } catch {
+      guard epoch == workspaceEpoch else { return }
       agentCardsError = error.localizedDescription
     }
   }

@@ -64,6 +64,9 @@
 - **Typing a first message after "New chat" works.** Send was disabled on
   the new-chat screen because no conversation was open yet; it now opens
   your default agent and sends the message, as a suggestion does.
+- **The chat's agent selector refills after a workspace change.** It stayed
+  empty (and suggestions had no default agent) until the chat screen was
+  reopened; every refresh now reloads it.
 - **"Load more" no longer gets stuck.** A refresh landing while Library or
   Chats was loading the next page left "Load more" disabled for the rest of
   the session.

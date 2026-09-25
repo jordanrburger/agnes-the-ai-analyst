@@ -157,4 +157,49 @@ final class WorkspaceIsolationTests: XCTestCase {
     XCTAssertNil(chat.selectedConversationID)
     XCTAssertTrue(chat.states.isEmpty, "\(Array(chat.states.keys))")
   }
+
+  // MARK: - C3: the composer's agent roster
+
+  private func cards(_ slug: String) throws -> [AgentCard] {
+    try AgnesCLIOutputParser.parseAgentCards(
+      """
+      {"data": [{"id": "\(slug)-id", "slug": "\(slug)", "name": "\(slug)", "status": "ready",
+        "counts": {"knowledge": 0, "tools": 0, "surfaces": 0},
+        "ownership": {"kind": "default"},
+        "management": {"edit": {"available": false}, "delete": {"available": false}}}]}
+      """)
+  }
+
+  func testAWorkspaceChangeReloadsTheAgentRosterThroughTheCoordinator() async throws {
+    let cli = ChatTestCLI()
+    cli.agentCardsResult = .success(try cards("a-default"))
+    let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
+    let account = AccountModel(cli: cli)
+    let coordinator = RefreshCoordinator(
+      account: account, library: LibraryBrowseModel(cli: cli), agents: AgentsBrowseModel(cli: cli),
+      chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli), chat: chat)
+    coordinator.attach()
+    await chat.refreshAgentCards()
+    XCTAssertEqual(chat.defaultAgentSlug, "a-default")
+
+    cli.agentCardsResult = .success(try cards("b-default"))
+    account.onWorkspaceChangedForTesting(workspaceB)
+    XCTAssertTrue(chat.agentCards.isEmpty)
+    await coordinator.refreshAll(reason: .workspaceChanged, executable: executable)
+
+    XCTAssertEqual(chat.defaultAgentSlug, "b-default", "the roster must be reloaded, not left empty")
+  }
+
+  func testAnAgentRosterFetchStartedBeforeAWorkspaceChangeNeverLands() async throws {
+    let cli = ChatTestCLI()
+    cli.agentCardsResult = .success(try cards("a-default"))
+    let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
+    cli.blockNextAgentCards()
+    async let fetched: Void = chat.refreshAgentCards()
+    await cli.waitUntilAgentCardsIsBlocked()
+    chat.invalidateWorkspace()
+    cli.resumeAgentCards()
+    await fetched
+    XCTAssertTrue(chat.agentCards.isEmpty, "workspace A's roster must not land in B")
+  }
 }
