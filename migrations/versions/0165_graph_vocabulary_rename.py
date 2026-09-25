@@ -21,7 +21,13 @@ views. It is not the only thing that comes out then, and the pieces do NOT
 all expire together — see the retirement checklist in
 docs/superpowers/specs/2026-09-22-fact-graph-vocabulary-alignment.md §6b,
 which groups them by what actually gates each one (a deploy, stored data,
-or never).
+or never) and states the per-replica precondition to CHECK before
+dropping these views. Do not treat "a release has passed" as that check:
+`:stable` floats and `rollback-on-smoke-fail` can move it backwards, so an
+instance may be serving an older image than the one that renamed these
+tables. `alembic current` is necessary but not sufficient — the schema
+moving says nothing about which code is reading it, which is why these
+views exist at all.
 
 WHAT IS DELIBERATELY *NOT* RENAMED, and why:
 

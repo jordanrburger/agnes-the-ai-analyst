@@ -368,6 +368,37 @@ instance is still running the previous image.
 | Config fallback | `LEGACY_CONFIG_KEYS`, `LEGACY_ENV_VARS`, `get_value_with_legacy`, `feature_enabled_with_legacy`, `_warn_legacy_once` in `app/instance_config.py`; the legacy branch in `app/switches.py`; `_renamed_knob_default` in `app/api/admin.py` |
 | The parity-sweep exemptions for the alias routes | both `_PG_ONLY_ROUTE_EXEMPTIONS` blocks |
 
+**Before deploying Group A, verify the gate rather than assuming it.** "One
+release later" is a policy, not a check, and two things routinely break it on
+this fleet:
+
+- **`:stable` floats, and it can move BACKWARDS.** `rollback-on-smoke-fail`
+  re-points `:stable` and `:rapid` at the previous known-good build when a
+  post-merge smoke test fails (`docs/RELEASING.md` → *Auto-rollback*), and
+  `:daily` is promoted on its own schedule. An instance can therefore be
+  running an image OLDER than the rename weeks after it shipped, without
+  anyone doing anything unusual.
+- **A role-split instance upgrades replica by replica**, so "the deploy ran"
+  and "every replica is on the new image" are different statements — the
+  second is the one that matters here.
+
+So the precondition is per-instance and per-replica, not calendar-based:
+
+```bash
+# every serving replica's actual image digest — not the tag it was asked for
+docker compose ps --format '{{.Service}}\t{{.Image}}'
+docker inspect --format '{{.Config.Image}} {{.Image}}' $(docker compose ps -q)
+```
+
+Each must resolve to a build at or after the one carrying this migration.
+`alembic current` reporting the rename revision is **necessary but not
+sufficient** — the schema moving says nothing about which code is reading it,
+which is the entire reason the views exist.
+
+If any of that cannot be established for an instance, the views stay. They
+cost a little clutter and nothing else; dropping them early costs an outage
+on the read path.
+
 **Group B — outlives Group A, gated on stored data, not on deploys.** These
 read names recorded in the past, which no deploy erases.
 
