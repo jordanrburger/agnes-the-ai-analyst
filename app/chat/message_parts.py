@@ -222,6 +222,42 @@ def extend_tool_history(message: Any, tool_calls: list[Any], tool_results: list[
     tool_results.extend(parts_to_tool_results(getattr(message, "parts", None)) or [])
 
 
+def tool_history_at_or_before(cursor_id: str, recent_messages: list[Any]) -> tuple[list[Any], list[Any]]:
+    """Every message's tool activity, folded in, up to and including the one
+    named ``cursor_id`` — everything a delta fetch's ``after_id`` cursor has
+    already seen, for seeding a fresh accumulator on the messages after it.
+
+    ``recent_messages`` is a ``list_recent_messages`` result: ordered by
+    ``created_at`` alone, so two rows sharing one timestamp can come back in
+    either order. `` list_messages``'s own ``after_id`` cutoff (the query
+    that decides what actually counts as "after") breaks that same tie by
+    ``id`` — so this filters by the identical ``(created_at, id)`` test
+    rather than by a message's POSITION in ``recent_messages``, which would
+    put same-timestamp rows on the wrong side of the boundary depending on
+    which the database happened to return first (TEAG-216, Devin Review
+    round 3). Two rows can never disagree about which side of the cursor
+    they are on this way, however a tie happened to print.
+
+    ``([], [])`` when ``cursor_id`` names a message older than
+    ``recent_messages`` covers (a chat with more history than that call's
+    bound) — the residual gap a very long chat's delta fetch is left with,
+    same as the cursor-paged transcript export already has.
+    """
+    cursor = next((m for m in recent_messages if m.id == cursor_id), None)
+    if cursor is None:
+        return [], []
+    at_or_before = [
+        m
+        for m in recent_messages
+        if m.created_at < cursor.created_at or (m.created_at == cursor.created_at and m.id <= cursor.id)
+    ]
+    tool_calls: list[Any] = []
+    tool_results: list[Any] = []
+    for m in reversed(at_or_before):
+        extend_tool_history(m, tool_calls, tool_results)
+    return tool_calls, tool_results
+
+
 def parts_to_content(parts: list[dict] | None) -> str:
     """Join a turn's text parts the way both producers build ``content``.
 
