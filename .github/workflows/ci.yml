@@ -274,8 +274,35 @@ jobs:
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
 
+  web:
+    name: Web (lint, format, typecheck, unit tests, build)
+    needs: decide
+    if: needs.decide.outputs.scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@11.9.0 --activate
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Regenerate API types and run the full check
+        run: pnpm gen:api && pnpm check
+      - name: Generated files are committed and current
+        run: |
+          if ! git diff --exit-code -- src/api/schema.d.ts src/routeTree.gen.ts; then
+            echo "::error::A generated file is stale. src/api/schema.d.ts comes from tests/snapshots/openapi.json, so an API change refreshing that snapshot must regenerate it too — 'make update-openapi-snapshot' does both. src/routeTree.gen.ts comes from web/src/routes/. Run 'pnpm --dir web gen:api' and commit the result."
+            exit 1
+          fi
+
   test:
-    needs: [decide, docs-tests, test-shard, test-pg, lock-check]
+    needs: [decide, docs-tests, test-shard, test-pg, lock-check, web]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -309,7 +336,11 @@ jobs:
             echo "::error::test-pg result was '${{ needs.test-pg.result }}' — Postgres contract tests failed"
             exit 1
           fi
-          echo "All 8 test shards, all Postgres contract shards and the uv.lock check passed."
+          if [ "${{ needs.web.result }}" != "success" ]; then
+            echo "::error::web result was '${{ needs.web.result }}' — the web check failed; run 'pnpm --dir web check' locally"
+            exit 1
+          fi
+          echo "All 8 test shards, all Postgres contract shards, the uv.lock check and the web check passed."
 
   lint:
     # Advisory only (continue-on-error) — ruff + mypy surface issues but
