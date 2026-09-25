@@ -1,11 +1,11 @@
 name: Branch sweep
 
-# Weekly housekeeping: delete branches nobody is working on any more — the
-# branch of a PR merged or closed more than 7 days ago, and a branch with no
-# PR whose last commit is older than 30 days. A branch with an open PR is
-# never touched. Rules and restore instructions: scripts/ci/branch_sweep.py.
-# Scheduled runs delete for real; workflow_dispatch defaults to a dry-run.
-# The run summary lists every deleted branch with its head SHA.
+# Weekly housekeeping: delete the branch of a PR merged or closed more than
+# 7 days ago, provided the branch still points at the PR's head — so the PR
+# page's "Restore branch" button always brings it back. Branches without a PR,
+# with an open PR, or with commits added after their PR closed are never
+# touched. Rules: scripts/ci/branch_sweep.py. Scheduled runs delete for real;
+# workflow_dispatch defaults to a dry-run. The run summary lists every branch.
 
 on:
   schedule:

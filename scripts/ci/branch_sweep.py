@@ -5,18 +5,16 @@ through the UI or the queue. Everything else stays forever: the branch of a
 PR closed without merging, a branch pushed for CI and never opened as a PR,
 a rebase backup. On this repository that was ~290 of ~350 branches.
 
-A branch is deleted when nobody can still be relying on it:
+A branch is deleted only when its newest PR is merged or closed, the branch
+still points at that PR's head commit, and the PR closed more than
+``CLOSED_GRACE_DAYS`` ago. GitHub keeps that commit under the PR's own ref
+forever, so the "Restore branch" button on the PR page always brings it back.
 
-* its newest PR is merged or closed, the branch still points at that PR's
-  head commit, and the PR closed more than ``CLOSED_GRACE_DAYS`` ago; or
-* it never had a PR (or received commits after its PR closed) and its head
-  commit is older than ``NO_PR_MAX_AGE_DAYS``.
-
-A branch with an open PR, and the default branch, are never touched. A branch
-a ruleset protects from deletion is reported and skipped. Every deletion is
-listed with its head SHA, so it can be restored with
-``git push origin <sha>:refs/heads/<name>``; a branch whose PR was closed can
-also be restored from the PR page.
+Everything else is kept: the default branch, a branch with an open PR, a
+branch that never had a PR, and a branch that received commits after its PR
+closed. Deleting those last two would leave commits nothing points to, which
+GitHub may eventually garbage-collect. A branch a ruleset protects from
+deletion is reported and skipped.
 
 Dry-run by default; ``--apply`` deletes.
 """
@@ -34,7 +32,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 CLOSED_GRACE_DAYS = 7
-NO_PR_MAX_AGE_DAYS = 30
 
 _API = "https://api.github.com"
 
@@ -96,11 +93,9 @@ def classify(branch: Branch, *, default_branch: str, now: datetime) -> Decision:
             return Decision(True, f"PR #{latest.number} {verb} {age.days} days ago")
         return Decision(False, f"PR #{latest.number} {verb} {age.days} days ago (grace)")
 
-    age = now - branch.committed_at
-    what = "commits after its PR closed" if latest is not None else "no PR"
-    if age > timedelta(days=NO_PR_MAX_AGE_DAYS):
-        return Decision(True, f"{what}, last commit {age.days} days ago")
-    return Decision(False, f"{what}, last commit {age.days} days ago (recent)")
+    if latest is None:
+        return Decision(False, "no PR (commits would be unrecoverable)")
+    return Decision(False, f"commits after PR #{latest.number} closed (would be unrecoverable)")
 
 
 def _parse_ts(value: str | None) -> datetime | None:
@@ -187,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     lines = [
         f"## Branch sweep: {mode} {len(doomed)} of {len(branches)} branches",
         "",
-        "Restore one with `git push origin <sha>:refs/heads/<branch>`.",
+        'Restore one with the "Restore branch" button on its PR page.',
         "",
         "| Branch | Head SHA | Reason | Result |",
         "|---|---|---|---|",

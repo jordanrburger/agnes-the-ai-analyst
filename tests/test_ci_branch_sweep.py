@@ -8,7 +8,6 @@ import pytest
 
 from scripts.ci.branch_sweep import (
     CLOSED_GRACE_DAYS,
-    NO_PR_MAX_AGE_DAYS,
     Branch,
     PullRequest,
     classify,
@@ -64,18 +63,13 @@ def test_newest_pr_decides_not_an_older_one():
     assert not _decide(branch).delete
 
 
-def test_commits_pushed_after_pr_closed_fall_back_to_commit_age():
-    fresh = _branch(committed_days=2, prs=[_pr(5, "CLOSED", 60, head="b" * 40)])
-    stale = _branch(committed_days=NO_PR_MAX_AGE_DAYS + 1, prs=[_pr(5, "CLOSED", 60, head="b" * 40)])
-    assert not _decide(fresh).delete
-    assert _decide(stale).delete
+def test_commits_pushed_after_pr_closed_keep_branch_however_old():
+    # Those commits live only on the branch; deleting it could lose them.
+    branch = _branch(committed_days=400, prs=[_pr(5, "CLOSED", 300, head="b" * 40)])
+    assert not _decide(branch).delete
 
 
-def test_branch_without_pr_is_kept_while_recent():
-    assert not _decide(_branch(committed_days=NO_PR_MAX_AGE_DAYS - 1)).delete
-
-
-def test_branch_without_pr_is_deleted_once_old():
-    decision = _decide(_branch(committed_days=NO_PR_MAX_AGE_DAYS + 1))
-    assert decision.delete
+def test_branch_without_pr_is_kept_however_old():
+    decision = _decide(_branch(committed_days=400))
+    assert not decision.delete
     assert "no PR" in decision.reason
