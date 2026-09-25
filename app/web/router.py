@@ -3046,13 +3046,19 @@ async def agents_activity_page(
     if not get_agent_profiles_enabled():
         return RedirectResponse("/", status_code=302)
 
-    from app.services.agent_activity import owner_schedules
+    from app.services.agent_activity import owner_agents, owner_schedules
 
+    owner_agent_rows: list[dict] = []
     try:
         activity = owner_schedules(user["id"], connections=_connection_statuses_or_none(user))
         rows, runs_available, failed = activity.rows, activity.runs_available, False
         lapsed_connections = activity.lapsed_connections
         attention_total = activity.attention_total
+        if not rows:
+            # The empty state's door: which agent to put the first schedule
+            # on. Only fetched when there is nothing to list — a page with
+            # rows links to each row's agent already.
+            owner_agent_rows = owner_agents(user["id"])
     except Exception:
         # The page still renders — as the `failed` state, never as an empty
         # one. Collapsing a failed read into "you have nothing scheduled" is
@@ -3074,6 +3080,7 @@ async def agents_activity_page(
         # Connections that used to work and no longer do — a warning BEFORE
         # the next run fails on them, with Reconnect one click away.
         lapsed_connections=lapsed_connections,
+        owner_agents=owner_agent_rows,
         load_failed=failed,
         active_tab="schedules",
     )

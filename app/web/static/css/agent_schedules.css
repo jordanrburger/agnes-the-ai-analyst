@@ -473,3 +473,27 @@
 /* A page notice is the first thing under the strip and carries its own
    bottom margin (`.idx-band-inner > .pnote`); the toolbar does not add to it. */
 .pnote + .act-fbar { margin-top: 0; }
+
+/* ── Empty state: which agent to put the first schedule on ──────────────
+   One chip per agent, each a deep link into that agent's builder at its
+   Schedules section. The mark is the same component the rows use, so the
+   agent looks here as it will in the table once it has a row. */
+.act-empty-agents { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.act-empty-agents__label { font-size: 13px; color: var(--ds-text-secondary); margin-right: 2px; }
+.act-empty-agent {
+    display: inline-flex; align-items: center; gap: 7px;
+    height: 30px; padding: 0 12px 0 5px;
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+    font-size: 13px; font-weight: 600;
+    text-decoration: none;
+    max-width: 260px;
+}
+.act-empty-agent:hover,
+.act-empty-agent:focus-visible { background: var(--ds-surface-dim); border-color: var(--ds-text-muted); text-decoration: none; }
+.act-empty-agent__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-empty-agent__draft { font-size: 11px; font-weight: 500; color: var(--ds-text-muted); }
+.act-empty-agents__more { font-size: 13px; color: var(--ds-text-secondary); text-decoration: none; }
+.act-empty-agents__more:hover { color: var(--ds-text-primary); text-decoration: underline; }

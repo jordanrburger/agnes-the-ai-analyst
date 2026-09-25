@@ -38,3 +38,11 @@
 - The two tabs share one header, so the tab strip and any page notice sit at
   the same height whether you are on Agents or Schedules — switching no longer
   moves the page.
+- Before the first schedule exists, the tab explains what a schedule is and
+  opens the door to making one: with no agent yet, Create an agent; with one
+  agent, a button straight into that agent's Schedules section; with several,
+  one chip per agent leading to the same place, drafts marked as such.
+- The shared empty/failed state panel draws its action as a button on every
+  page — it used to depend on a stylesheet only a few pages load, so on the
+  others the action rendered as a bare underlined link.
+

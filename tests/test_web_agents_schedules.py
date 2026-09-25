@@ -151,9 +151,46 @@ class TestTheFourStates:
         empty. Different states, different copy."""
         html = _get(web_client, admin_cookie)
 
-        assert "Nothing scheduled yet" in html
+        assert "No schedules yet" in html
         assert 'data-state-kind="empty"' in html
         assert 'class="act-row' not in html
+
+    def test_empty_with_no_agents_leads_to_building_one(self, web_client, admin_cookie):
+        """A schedule belongs to an agent. With none to put it on, the one door
+        is the builder's New agent — and the copy says why."""
+        html = _get(web_client, admin_cookie)
+
+        assert "start by building one" in html
+        assert 'href="/agents?new=1"' in html
+        assert "Create an agent" in html
+        assert "act-empty-agent" not in html
+
+    def test_empty_with_one_agent_leads_straight_to_its_schedules(self, web_client, admin_cookie):
+        """One agent: no choosing, the button lands on that agent's builder open
+        at its Schedules section — the same deep link a row's agent name uses."""
+        _agent("a1", "Delivery Health", "delivery-health")
+
+        html = _get(web_client, admin_cookie)
+
+        assert "Add a schedule to Delivery Health" in html
+        assert 'href="/agents?open=a1&amp;section=schedules"' in html
+        assert "act-empty-agent" not in html
+
+    def test_empty_with_several_agents_offers_each_as_a_door(self, web_client, admin_cookie):
+        """Several agents: one chip per agent, ready ones first, a draft marked
+        as such — so nobody has to guess which card hides the schedule form."""
+        _agent("a1", "Weekly Digest", "weekly-digest", status="draft")
+        _agent("a2", "Delivery Health", "delivery-health")
+        _agent("a3", "Revenue QA", "revenue-qa")
+
+        html = _get(web_client, admin_cookie)
+
+        assert html.count('class="act-empty-agent"') == 3
+        assert 'href="/agents?open=a2&amp;section=schedules"' in html
+        assert html.index("Delivery Health") < html.index("Revenue QA") < html.index("Weekly Digest")
+        assert "act-empty-agent__draft" in html
+        # The generic "go find it yourself" button is gone: the chips ARE the action.
+        assert "Create an agent" not in html
 
     def test_unavailable_outcomes_are_blocked_never_an_empty_column(self, web_client, admin_cookie):
         """THE state this page exists to get right. `agent_runs` is
@@ -183,7 +220,7 @@ class TestTheFourStates:
         html = _get(web_client, admin_cookie)
 
         assert 'data-state-kind="failed"' in html
-        assert "Nothing scheduled yet" not in html
+        assert "No schedules yet" not in html
 
 
 class TestTheAssembly:

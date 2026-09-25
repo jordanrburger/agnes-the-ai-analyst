@@ -95,10 +95,43 @@
 {% elif not schedules %}
   {# `empty`, not `nothing_found` — no query ran, the collection itself is
      empty. The two are different states with different copy, per
-     docs/superpowers/specs/2026-08-29-empty-blocked-forbidden-vocabulary-design.md. #}
-  {{ state.panel('empty', 'Nothing scheduled yet',
-                 body='A schedule runs one of your agents on a cadence without you — a nightly data-quality sweep, a Monday summary. Open an agent and add one under Schedules.',
-                 cta_label='Go to your agents', cta_href='/agents') }}
+     docs/superpowers/specs/2026-08-29-empty-blocked-forbidden-vocabulary-design.md.
+
+     The state has to do two jobs the table would otherwise do: say what a
+     schedule IS (this is the first time most people meet the word here) and
+     get them to the one place a schedule is made — an agent's builder, at
+     its Schedules section. That door depends on what they already have:
+       no agent      → build one first (a schedule belongs to an agent)
+       one agent     → straight to that agent's schedules
+       several       → each agent, as a chip, so nobody has to guess which
+                       card on the Agents tab hides the form. #}
+  {% set _body = 'A schedule runs one of your agents on its own — every morning, every Monday, every hour — with a prompt you write once. Each run is saved as a conversation, and this is where you see how it went and what needs you.' %}
+  {% if not owner_agents %}
+    {{ state.panel('empty', 'No schedules yet',
+                   body=_body ~ ' A schedule belongs to an agent, so start by building one.',
+                   cta_label='Create an agent', cta_href='/agents?new=1') }}
+  {% elif owner_agents | length == 1 %}
+    {{ state.panel('empty', 'No schedules yet', body=_body,
+                   cta_label='Add a schedule to ' ~ owner_agents[0].name,
+                   cta_href='/agents?open=' ~ owner_agents[0].id ~ '&section=schedules') }}
+  {% else %}
+    {% call state.panel('empty', 'No schedules yet', body=_body) %}
+      <div class="act-empty-agents">
+        <span class="act-empty-agents__label">Add a schedule to</span>
+        {% for a in owner_agents[:8] %}
+        <a class="act-empty-agent" href="/agents?open={{ a.id }}&amp;section=schedules"
+           title="Open {{ a.name }} in the builder, at its schedules">
+          <span class="agent-mark agent-mark--{{ a.kind }}" aria-hidden="true">
+            {%- if a.initials -%}{{ a.initials }}
+            {%- else -%}<svg class="agent-mark-ico" aria-hidden="true"><use href="#sparkles"/></svg>
+            {%- endif -%}
+          </span><span class="act-empty-agent__name">{{ a.name }}</span>{% if a.status == 'draft' %}<span class="act-empty-agent__draft">Draft</span>{% endif %}
+        </a>
+        {% endfor %}
+        {% if owner_agents | length > 8 %}<a class="act-empty-agents__more" href="/agents">All {{ owner_agents | length }} agents →</a>{% endif %}
+      </div>
+    {% endcall %}
+  {% endif %}
 
 {% else %}
 

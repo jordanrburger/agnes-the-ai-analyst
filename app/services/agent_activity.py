@@ -83,6 +83,36 @@ def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: d
     return next_due_at(schedule, anchor, now=now)
 
 
+def owner_agents(owner_user_id: str) -> list[dict[str, Any]]:
+    """The agents this owner could put a schedule on — for the empty state.
+
+    A schedule belongs to an agent, so "nothing scheduled yet" has three
+    honest continuations depending on what the owner already has: no agent
+    (build one first), one agent (add a schedule to it), several (pick which).
+    Ready agents first: a draft's schedule is authorable but will not run
+    until the agent is marked ready, so it is the second-best door.
+
+    Marks are derived the same way the schedule rows derive theirs
+    (`_mark_kind` / `_mark_initials`), so an agent looks the same in the
+    empty state as it will in the table once it has a row there.
+    """
+    rows = agents_repo().list_for_user(owner_user_id)
+    out = []
+    for a in rows:
+        shaped = {"agent_name": a.get("name"), "agent_is_default": a.get("is_default")}
+        out.append(
+            {
+                "id": a["id"],
+                "name": a.get("name") or "",
+                "status": a.get("status") or "ready",
+                "kind": _mark_kind(shaped),
+                "initials": _mark_initials(shaped),
+            }
+        )
+    out.sort(key=lambda a: (a["status"] == "draft", a["name"].casefold()))
+    return out
+
+
 def owner_schedules(
     owner_user_id: str,
     *,
