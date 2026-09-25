@@ -1329,6 +1329,12 @@
         refused.push("only " + MAX_UPLOADS + " files fit on one comment");
         break;
       }
+      // The route refuses an empty body, and here that would be a comment
+      // posted for a file that can never land.
+      if (!file.size) {
+        refused.push('"' + file.name + '" is empty');
+        continue;
+      }
       if (file.size > MAX_UPLOAD_BYTES) {
         // The number is not in the message on purpose: it is a transport
         // detail nobody can act on, and the thing they CAN do is email it.

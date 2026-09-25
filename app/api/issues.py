@@ -1306,7 +1306,7 @@ async def add_comment(
     row = _owned_or_admin(repo, issue_id, user)
     text = _clean(body.body) or ""
     if not text and not body.attachment_count:
-        raise _err(400, "missing_body", "a comment needs text or a file")
+        raise _err(400, "missing_body", "comment body is required")
     author_id, author_email = _reporter(user)
     kind = "reporter" if row["created_by"] == author_id else "admin"
     comment = repo.add_comment(

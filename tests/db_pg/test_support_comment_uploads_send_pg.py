@@ -397,12 +397,10 @@ def _backdate_comment(comment_id: str) -> None:
 class TestACommentThatIsOnlyFiles:
     """No words, so the files are the whole message.
 
-    Two rules change for such a comment, and both follow from there being no
-    words to protect. **It never goes without a file**: the receiver refuses a
-    blank body naming none, permanently, and there would be nothing to read
-    anyway. And **a file failing transiently keeps holding it**, past the
-    bound a comment with words gives up at, because that bound exists so a
-    file cannot cost the reporter their words."""
+    **It never goes without a file.** The receiver refuses a blank body naming
+    none, permanently, and there would be nothing to read anyway. Where a
+    comment with words would go without its files, this one is stamped and
+    leaves the queue instead, so it cannot hold the thread behind it."""
 
     def test_it_goes_with_its_file_and_an_empty_body(self, state_backend, seeded_app_both, configured, monkeypatch):
         _pg_only(state_backend)
@@ -475,14 +473,8 @@ class TestACommentThatIsOnlyFiles:
         assert wire.comments() == []
         assert _comment_row(comment["id"])["external_error"]
 
-    def test_a_transient_failure_holds_it_past_the_bound(self, state_backend, seeded_app_both, configured, monkeypatch):
-        """The mirror of `test_the_hold_is_bounded_...` above: a comment with
-        words goes without the file once the file has failed
-        ``_UPLOAD_HOLD_ATTEMPTS`` times. Without words it keeps waiting, and
-        nothing is stamped, so an outage alone still never costs the file."""
-        _pg_only(state_backend)
-        wire = _Wire(monkeypatch)
-        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    def _failing_file(self, c, tok, wire, monkeypatch, *, attempts: int):
+        """A comment with no words and one file failing transiently, ``attempts`` deep."""
         row = _filed(c, tok)
         comment = _comment(c, tok, row["id"], expect=1, body="")
         monkeypatch.setattr(wire.sender, "post_comment_attachment", lambda u: wire.sender.SendResult())
@@ -494,13 +486,21 @@ class TestACommentThatIsOnlyFiles:
                 sa.text(
                     "UPDATE issue_comment_uploads SET attempts = :n, next_attempt_at = current_timestamp WHERE id = :id"
                 ),
-                {"n": wire.sender._UPLOAD_HOLD_ATTEMPTS + 3, "id": up["id"]},
+                {"n": attempts, "id": up["id"]},
             )
+        return row, comment
+
+    def test_inside_the_bound_a_transient_failure_holds_it(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        _row, comment = self._failing_file(c, tok, wire, monkeypatch, attempts=1)
 
         assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
         assert wire.comments() == []
-        assert _comment_row(comment["id"])["external_error"] is None
-        assert _uploads(comment["id"])[0]["external_error"] is None
+        assert _comment_row(comment["id"])["external_error"] is None, "a blip does not cost it"
 
         # The tracker recovers; the file crosses and the comment follows it.
         monkeypatch.setattr(
@@ -509,6 +509,89 @@ class TestACommentThatIsOnlyFiles:
         _make_uploads_due()
         assert wire.sender.deliver_comment(_comment_row(comment["id"])) is True
         assert wire.comment_ids[-1] == ["31000"]
+
+    def test_past_the_bound_it_is_stamped_and_the_thread_moves_on(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """Where a comment with words would go without the file, this one has
+        nothing to go with. Holding it for ever would hold every later reply
+        on the thread behind it."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, comment = self._failing_file(c, tok, wire, monkeypatch, attempts=wire.sender._UPLOAD_HOLD_ATTEMPTS)
+
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
+        assert wire.comments() == []
+        assert _comment_row(comment["id"])["external_error"] == wire.sender._WORDLESS_COMMENT_ERROR
+        assert _uploads(comment["id"])[0]["external_error"] == wire.sender._WORDLESS_COMMENT_FILE_ERROR
+
+        later = _comment(c, tok, row["id"], expect=0, body="any news?")
+        assert wire.comments() == [later["id"]]
+
+    def test_a_count_that_fails_defers_it_rather_than_stamping_it(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """A comment with words sends on a failed count and costs at most a
+        picture. This one would be stamped as having nothing to send, over a
+        blip."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1, body="")
+        repo = _repo()
+
+        def _boom(_comment_id):
+            raise RuntimeError("connection reset")
+
+        monkeypatch.setattr(type(repo), "count_uploads", lambda self, cid: _boom(cid))
+
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
+        assert _comment_row(comment["id"])["external_error"] is None
+
+    def test_the_stamp_is_guarded_on_the_ticket(self, state_backend, seeded_app_both, configured, monkeypatch):
+        """An unlink while the delivery held its claim has already released the
+        stamps; an unguarded write would strand the comment for the next
+        filing. A guard that refuses leaves the files unstamped too."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1, body="")
+        _backdate_comment(comment["id"])
+        repo = _repo()
+        seen: list[dict] = []
+        monkeypatch.setattr(
+            type(repo),
+            "mark_comment_external_error",
+            lambda self, cid, *, error, issue_key=None: seen.append({"error": error, "issue_key": issue_key}) or False,
+        )
+        stamped: list[str] = []
+        monkeypatch.setattr(wire.sender, "_stamp_refused_comment_files", lambda *a, **kw: stamped.append(a[1]))
+
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
+        assert seen == [{"error": wire.sender._WORDLESS_COMMENT_ERROR, "issue_key": "SUP-7"}]
+        assert stamped == [], "the ticket moved, so nothing is stamped against it"
+
+    def test_a_file_uploaded_after_it_was_stamped_says_why(
+        self, state_backend, seeded_app_both, configured, monkeypatch
+    ):
+        """A Retry after the window. The file cannot reach the thread, and its
+        stamp says so for the right reason rather than blaming the tracker."""
+        _pg_only(state_backend)
+        wire = _Wire(monkeypatch)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _filed(c, tok)
+        comment = _comment(c, tok, row["id"], expect=1, body="")
+        _backdate_comment(comment["id"])
+        assert wire.sender.deliver_comment(_comment_row(comment["id"])) is False
+        wire.order.clear()
+
+        _upload(c, tok, row["id"], comment["id"])
+
+        assert wire.files() == []
+        assert _uploads(comment["id"])[0]["external_error"] == wire.sender._WORDLESS_COMMENT_FILE_ERROR
 
 
 # ---------------------------------------------------------------------------

@@ -881,8 +881,15 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
     try:
         landed = int(repo.count_uploads(str(comment["id"])))
     except Exception:
-        logger.exception("could not count uploads for comment %s; sending rather than deferring", comment.get("id"))
-        return False
+        # Sending costs a comment with words at most a picture. One with none
+        # would be stamped as having nothing to send, over a blip, so it waits.
+        words = _has_words(comment)
+        logger.exception(
+            "could not count uploads for comment %s; %s",
+            comment.get("id"),
+            "sending rather than deferring" if words else "deferring: it has no text to send without them",
+        )
+        return not words
     return landed < expected
 
 
@@ -903,9 +910,11 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
 #: picture; what costs one is a tracker that takes the words and keeps
 #: refusing the file.
 #:
-#: **A comment with no words is not bounded by it.** The bound exists so a
-#: file cannot cost the reporter their words, and such a comment has none: its
-#: files are the whole message, so it holds for as long as one may yet cross.
+#: **A comment with no words is bounded by it too**, although there are no
+#: words to protect: an unbounded hold would keep it the thread's oldest
+#: unsent comment for ever, and every later reply behind it. Past the bound
+#: it is stamped rather than sent (:func:`_refuse_wordless_comment`), and that
+#: is the one case where an outage alone can cost a file.
 _UPLOAD_HOLD_ATTEMPTS = 5
 
 
@@ -1037,7 +1046,6 @@ def _send_comment_files(
     sent: list[str] = []
     attempted_any = False
     holding = False
-    words = _has_words(comment)
     for upload in repo.list_comment_uploads(str(comment["id"])):
         if upload.get("external_attachment_id"):
             sent.append(str(upload["external_attachment_id"]))
@@ -1045,7 +1053,7 @@ def _send_comment_files(
         if upload.get("external_error"):
             continue  # refused for good; the comment goes without it
         attempts = int(upload.get("attempts") or 0)
-        exhausted = words and attempts >= _UPLOAD_HOLD_ATTEMPTS
+        exhausted = attempts >= _UPLOAD_HOLD_ATTEMPTS
         if not upload.get("due") and not exhausted:
             holding = True  # backing off, and still entitled to hold
             continue
@@ -1066,8 +1074,8 @@ def _send_comment_files(
             )
         elif not result.attempted:
             return None  # nothing left this instance; not the file's fault
-        elif not words or attempts < _UPLOAD_HOLD_ATTEMPTS:
-            return None  # the count after this failure, not before it
+        elif attempts < _UPLOAD_HOLD_ATTEMPTS:
+            return None
     if holding:
         return None
     # The comment's own send is one more call against the same budget.
@@ -1230,7 +1238,7 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
         return False
     if not named and not _has_words(comment):
-        return _refuse_wordless_comment(repo, str(comment["id"]))
+        return _refuse_wordless_comment(repo, str(comment["id"]), issue_key=issue_key)
 
     result = post_comment(comment, attachment_ids=named)
     if not result.ok and not result.permanent_error and result.attempted:
@@ -1294,26 +1302,34 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     return False
 
 
-def _refuse_wordless_comment(repo: Any, comment_id: str) -> bool:
-    """Take a comment with no words and no file left out of the queue.
-
-    Its files were refused, withdrawn, or never arrived inside the window, so
-    there is nothing to send: the receiver refuses a blank body naming no
-    file, permanently, and would be right to. Stamped here rather than sent to
-    be refused, and rather than left queued, where it would hold every later
-    reply on the thread behind it (``oldest_pending_comment_id``). The same
-    clearable stamp a refusal leaves, so unlinking the report releases it.
-    """
-    logger.warning("comment %s has no text and no file that reached the tracker; not sending it", comment_id)
-    repo.mark_comment_external_error(comment_id, error=_WORDLESS_COMMENT_ERROR)
-    _stamp_refused_comment_files(
-        repo, comment_id, error="not in the thread: its comment had no text and was never sent"
-    )
-    return False
-
-
 #: What a comment with no words and no file that crossed is stamped with.
 _WORDLESS_COMMENT_ERROR = "not sent: it has no text, and none of its files reached the tracker"
+
+#: And each of its files, including one uploaded onto it afterwards.
+_WORDLESS_COMMENT_FILE_ERROR = "not in the thread: its comment had no text and was never sent"
+
+
+def _refuse_wordless_comment(repo: Any, comment_id: str, *, issue_key: str) -> bool:
+    """Take a comment with no words and no file left out of the queue.
+
+    Its files were refused, withdrawn, never arrived inside the window, or
+    ran out their hold, so there is nothing to send: the receiver refuses a
+    blank body naming no file, permanently, and would be right to. Stamped
+    here rather than sent to be refused, and rather than left queued, where it
+    would hold every later reply on the thread behind it
+    (``oldest_pending_comment_id``).
+
+    The same clearable stamp a refusal leaves, and **guarded on the ticket the
+    same way**: an unlink while this held the claim has already released the
+    stamps, and an unguarded write would strand the comment for the next
+    filing.
+    """
+    if not repo.mark_comment_external_error(comment_id, error=_WORDLESS_COMMENT_ERROR, issue_key=issue_key):
+        return False
+    logger.warning("comment %s has no text and no file that reached the tracker; not sending it", comment_id)
+    _stamp_refused_comment_files(repo, comment_id, error=_WORDLESS_COMMENT_FILE_ERROR)
+    return False
+
 
 #: What a file on a comment the tracker refused for good is stamped with.
 _REFUSED_COMMENT_FILE_ERROR = "not in the thread: the tracker refused the comment it belongs to"
@@ -1362,7 +1378,10 @@ def deliver_comment_after_upload(comment_id: str) -> bool:
         if comment.get("external_error"):
             # Refused for good: the same dead end as a sent comment, one
             # branch over, and nothing would ever send this file either.
-            _stamp_refused_comment_files(repo, comment_id)
+            wordless = comment["external_error"] == _WORDLESS_COMMENT_ERROR
+            _stamp_refused_comment_files(
+                repo, comment_id, error=_WORDLESS_COMMENT_FILE_ERROR if wordless else _REFUSED_COMMENT_FILE_ERROR
+            )
             return False
         return _deliver_comment(comment)
 

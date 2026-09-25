@@ -729,3 +729,24 @@ def test_neither_words_nor_a_file_posts_nothing():
 def test_words_without_a_file_post_as_before():
     out = _run_submit("more detail", drafts=0)
     assert [s["payload"] for s in out["sent"]] == [{"body": "more detail", "attachment_count": 0}]
+
+
+def test_an_empty_file_is_refused_when_picked():
+    """The route answers ``400 empty_upload``, so a comment posted for it
+    would wait for a file that can never land, and with no words it would be
+    an empty card."""
+    script = (
+        DOM_SHIM
+        + "var pendingUploads = [];\n"
+        + "var TOASTS = [];\n"
+        + "function toast(kind, msg) { TOASTS.push(msg); }\n"
+        + "function renderChips() {}\n"
+        + "var MAX_UPLOADS = 5;\nvar MAX_UPLOAD_BYTES = 3500000;\n"
+        + _function_source("draftUploads")
+        + _function_source("addPendingFiles")
+        + "\naddPendingFiles([{ name: 'empty.txt', size: 0 }, { name: 'shot.png', size: 10 }]);\n"
+        + "process.stdout.write(JSON.stringify({ picked: pendingUploads.map(function (e) { return e.file.name; }), toasts: TOASTS }));\n"
+    )
+    out = json.loads(_node_run(script))
+    assert out["picked"] == ["shot.png"]
+    assert out["toasts"] == ['"empty.txt" is empty']
