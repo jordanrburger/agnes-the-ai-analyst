@@ -1,0 +1,168 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
+import { DeckPreviewIsland } from './DeckPreviewIsland'
+import { OPEN } from './events'
+
+const KEY = 'a'.repeat(64)
+const slide = (n: number) => ({ index: n, width: 1600, height: 900, image_url: `/img/${n}` })
+const ready = {
+  status: 'ready',
+  path: 'outputs/q3.pptx',
+  name: 'q3.pptx',
+  key: KEY,
+  slides: [slide(1), slide(2), slide(3)],
+  slide_total: 3,
+  truncated: false,
+}
+const rendering = {
+  status: 'rendering',
+  path: 'outputs/q3.pptx',
+  name: 'q3.pptx',
+  key: KEY,
+  slides: [],
+  slide_total: 0,
+  truncated: false,
+  retry_after_ms: 10,
+}
+
+// Same idiom as the pilot's KnowledgeDigestsPage.test.tsx: a queue of bodies,
+// and every request's path + query recorded.
+let responses: unknown[]
+const calls: string[] = []
+let shell: HTMLElement
+let mount: HTMLElement
+
+beforeEach(() => {
+  responses = [ready]
+  calls.length = 0
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(new Request(input, init).url)
+    calls.push(url.pathname + url.search)
+    const body = responses.length > 1 ? responses.shift() : responses[0]
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  })
+  shell = document.createElement('div')
+  shell.className = 'cloud-chat-shell'
+  mount = document.createElement('div')
+  mount.dataset.agnesIsland = 'deck-preview'
+  mount.hidden = true
+  shell.appendChild(mount)
+  document.body.appendChild(shell)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  shell.remove()
+})
+
+function renderIsland() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // Node's Request rejects relative URLs, hence the absolute base in tests only.
+  const api = createApiClient('', 'http://localhost')
+  return render(
+    <QueryClientProvider client={client}>
+      <DeckPreviewIsland mount={mount} api={api} />
+    </QueryClientProvider>,
+    { container: mount },
+  )
+}
+function open(
+  detail: Record<string, unknown> = { chatId: 'c1', path: 'outputs/q3.pptx', name: 'q3.pptx' },
+) {
+  act(() => {
+    document.dispatchEvent(new CustomEvent(OPEN, { detail }))
+  })
+}
+
+describe('DeckPreviewIsland', () => {
+  it('stays hidden until opened, then shows slide 1 of 3 and marks the shell', async () => {
+    renderIsland()
+    expect(mount.hidden).toBe(true)
+    open()
+    expect(await screen.findByRole('img', { name: 'Slide 1 of 3' })).toBeInTheDocument()
+    expect(mount.hidden).toBe(false)
+    expect(shell.classList.contains('has-preview-pane')).toBe(true)
+    expect(calls[0]).toBe('/api/chat/sessions/c1/files/deck?path=outputs%2Fq3.pptx')
+  })
+
+  it('polls while rendering, then shows the slides', async () => {
+    responses = [rendering, ready]
+    renderIsland()
+    open()
+    expect(await screen.findByText('Rendering slides…')).toBeInTheDocument()
+    expect(await screen.findByRole('img', { name: 'Slide 1 of 3' })).toBeInTheDocument()
+    expect(calls[1]).toContain(`key=${KEY}`)
+  })
+
+  it('pages with the buttons and the arrow keys', async () => {
+    const user = userEvent.setup()
+    renderIsland()
+    open()
+    await screen.findByRole('img', { name: 'Slide 1 of 3' })
+    await user.click(screen.getByRole('button', { name: 'Next slide' }))
+    expect(screen.getByRole('img', { name: 'Slide 2 of 3' })).toBeInTheDocument()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('img', { name: 'Slide 3 of 3' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next slide' })).toBeDisabled()
+  })
+
+  it('offers the text preview when the render failed', async () => {
+    responses = [
+      { ...ready, status: 'failed', slides: [], reason: 'The deck took too long to render.' },
+    ]
+    const openFilePreview = vi.fn()
+    vi.stubGlobal('openFilePreview', openFilePreview)
+    const user = userEvent.setup()
+    renderIsland()
+    open()
+    expect(await screen.findByText('The deck took too long to render.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show slide text' }))
+    expect(openFilePreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        previewUrl: '/api/chat/sessions/c1/files/preview?path=outputs%2Fq3.pptx',
+        filename: 'q3.pptx',
+      }),
+    )
+  })
+
+  it('closes on another side-panel tenant and on Close, and clears the shell class', async () => {
+    const user = userEvent.setup()
+    renderIsland()
+    open()
+    await screen.findByRole('img', { name: 'Slide 1 of 3' })
+    act(() => {
+      document.dispatchEvent(new CustomEvent('chat:side-panel-open', { detail: 'files' }))
+    })
+    await waitFor(() => expect(mount.hidden).toBe(true))
+    expect(shell.classList.contains('has-preview-pane')).toBe(false)
+    open()
+    await user.click(await screen.findByRole('button', { name: 'Close deck preview' }))
+    expect(mount.hidden).toBe(true)
+  })
+
+  it('ignores an automatic open after the user closed the pane in that chat', async () => {
+    const user = userEvent.setup()
+    renderIsland()
+    open()
+    await user.click(await screen.findByRole('button', { name: 'Close deck preview' }))
+    open({ chatId: 'c1', path: 'outputs/q4.pptx', name: 'q4.pptx', auto: true })
+    expect(mount.hidden).toBe(true)
+    open({ chatId: 'c1', path: 'outputs/q4.pptx', name: 'q4.pptx' })
+    await waitFor(() => expect(mount.hidden).toBe(false))
+  })
+
+  it('closes when a different chat opens', async () => {
+    renderIsland()
+    open()
+    await screen.findByRole('img', { name: 'Slide 1 of 3' })
+    act(() => {
+      document.dispatchEvent(new CustomEvent('agnes:session-open', { detail: { chatId: 'c2' } }))
+    })
+    await waitFor(() => expect(mount.hidden).toBe(true))
+  })
+})
