@@ -32,6 +32,12 @@
 {# The visibility badge IS this file's sharing control, so the page ships the
    dialog behind it — only for a caller who may re-share the file. #}
 {% if can_share %}{{ detail.share_assets() }}{% endif %}
+{# The graph card (TEAG-237) arrives after paint, through the same loader and
+   styles as the collection page's Facts section. #}
+{% if facts_lazy_url %}
+{% include "macros/_graph_styles.html" %}
+<script src="{{ static_url('js/library_graph_section.js') }}" defer></script>
+{% endif %}
 {# No page-local CSS. The visibility chip this page used to own (`.lfd-vis`)
    is `detail.visibility_chip(…)` in the shared scaffold — sharing is a
    concept every resource has, so it is drawn by one component rather than
@@ -182,6 +188,23 @@
   </p>
 {{ detail.section_close() }}
 
+{% if facts_lazy_url %}
+{# What the knowledge graph learned from this file (TEAG-237). Fetched from
+   `GET /library/{slug}/f/{file_id}/facts`; an empty answer removes this
+   placeholder, so a file the graph never looks at shows no card at all. #}
+<div id="facts-lazy" data-facts-url="{{ facts_lazy_url }}">
+  {{ detail.section_open('What the knowledge graph learned', icon='sitemap', id='facts-section') }}
+  <p class="facts-loading" role="status">Loading…</p>
+  {{ detail.section_close() }}
+</div>
+<noscript>
+  <p class="facts-loading">
+    What the knowledge graph learned from this file needs JavaScript —
+    <a href="{{ facts_lazy_url }}">open it as its own page</a>.
+  </p>
+</noscript>
+{% endif %}
+
 {% else %}
 
 {{ detail.section_open('Details', icon='info') }}
@@ -215,6 +238,23 @@
     </div>
   </div>
 {{ detail.section_close() }}
+
+{% if facts_lazy_url %}
+{# What the knowledge graph learned from this file (TEAG-237). Fetched from
+   `GET /library/{slug}/f/{file_id}/facts`; an empty answer removes this
+   placeholder, so a file the graph never looks at shows no card at all. #}
+<div id="facts-lazy" data-facts-url="{{ facts_lazy_url }}">
+  {{ detail.section_open('What the knowledge graph learned', icon='sitemap', id='facts-section') }}
+  <p class="facts-loading" role="status">Loading…</p>
+  {{ detail.section_close() }}
+</div>
+<noscript>
+  <p class="facts-loading">
+    What the knowledge graph learned from this file needs JavaScript —
+    <a href="{{ facts_lazy_url }}">open it as its own page</a>.
+  </p>
+</noscript>
+{% endif %}
 
 {{ detail.section_open('Sharing', icon='key') }}
   {# The badge is the control on this path too — the legacy page has no rail,

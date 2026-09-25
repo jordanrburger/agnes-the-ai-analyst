@@ -57,6 +57,7 @@ __all__ = [
     "facts_pass_lock",
     "file_state_path",
     "get",
+    "get_doc_entry",
     "list_kinds",
     "merge_docs",
     "put",
@@ -178,6 +179,20 @@ def get(kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
         connection_id,
     )
     return imported
+
+
+def get_doc_entry(kind: str, connection_id: str, doc_key: str) -> Optional[Dict[str, Any]]:
+    """ONE document's entry from this connection's ``kind`` ledger ``docs``
+    map, or ``None``. The per-file read the Library file page uses to say
+    whether a document was extracted (TEAG-237): on Postgres the entry is
+    picked out server-side, never the whole ledger. Read-only, so unlike
+    :func:`get` it performs no legacy-file import."""
+    from src.repositories import use_pg
+
+    if not use_pg():
+        entry = ((_read_file(kind, connection_id) or {}).get("docs") or {}).get(doc_key)
+        return dict(entry) if isinstance(entry, dict) else None
+    return _pg_repo().doc_entry(connection_id, kind, doc_key)
 
 
 def put(kind: str, connection_id: str, payload: Dict[str, Any]) -> None:

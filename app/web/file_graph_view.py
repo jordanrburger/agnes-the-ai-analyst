@@ -1,0 +1,195 @@
+"""View model for the "What the knowledge graph learned from this file"
+card on the Library file detail page (TEAG-237).
+
+The repository (:meth:`src.repositories.graph_pg.GraphPgRepository.
+file_graph_summary`) returns graph-shaped data: slug ids such as
+``client:northwind``, snake_case attribute keys and edge types. This module
+turns that into what a reader sees — names, labels and one sentence about
+the file's extraction state — and holds no access logic of its own: every
+row it is given was already filtered for the caller.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+#: Attribute keys an ontology commonly uses for an entity's own name. When
+#: THIS file states one, it beats the de-slugged id as the row's title.
+_NAME_KEYS = ("name", "full_name", "title", "display_name")
+
+#: The SharePoint facts ledger's per-document statuses
+#: (``connectors/sharepoint/facts_extraction.py``), said in plain words.
+_LEDGER_STATE: dict[str, tuple[str, str]] = {
+    "done": ("empty", "Extracted — nothing in this file matched what the knowledge graph looks for."),
+    "batch-submitted": ("pending", "Extraction is in progress. Check back shortly."),
+    "skipped-no-text": ("skipped", "Skipped — there is no readable text in this file."),
+    "skipped-garbled-text": ("skipped", "Skipped — the text in this file couldn't be read reliably."),
+    "skipped-too-large-tabular": ("skipped", "Skipped — this spreadsheet is too large to extract from."),
+    "failed": ("failed", "Extraction failed for this file."),
+}
+
+
+def humanize_key(key: str) -> str:
+    """``deal_size`` / ``client-of`` → ``Deal size`` / ``Client of``."""
+    words = str(key or "").replace("_", " ").replace("-", " ").split()
+    if not words:
+        return ""
+    text = " ".join(words)
+    return text[0].upper() + text[1:]
+
+
+_IRREGULAR_PLURALS = {"person": "people", "child": "children", "criterion": "criteria", "analysis": "analyses"}
+
+
+def plural_label(type_name: str, n: int) -> str:
+    """A type's label for a count of ``n`` — ``1 client``, ``2 people``,
+    ``3 companies``. Ontology types are English nouns, so a small rule plus
+    a few irregulars covers what an ontology names."""
+    label = humanize_key(type_name).lower()
+    if n == 1 or not label:
+        return label
+    head, _, last = label.rpartition(" ")
+    if last in _IRREGULAR_PLURALS:
+        last = _IRREGULAR_PLURALS[last]
+    elif last.endswith("y") and len(last) > 1 and last[-2] not in "aeiou":
+        last = last[:-1] + "ies"
+    elif last.endswith(("s", "x", "ch", "sh")):
+        last = last + "es"
+    else:
+        last = last + "s"
+    return f"{head} {last}" if head else last
+
+
+def humanize_slug(node_id: Any, node_type: str | None) -> str:
+    """``client:northwind-trading`` → ``Northwind Trading``. Title case, since
+    what a slug names is almost always a proper noun (a client, a person, an
+    engagement). An opaque id with no ``<type>:`` prefix (a node whose alias
+    the caller may not read) is returned unchanged rather than dressed up as
+    a name."""
+    value = str(node_id or "")
+    prefix = f"{node_type}:" if node_type else None
+    if prefix and value.startswith(prefix):
+        words = value[len(prefix) :].replace("_", " ").replace("-", " ").split()
+        return " ".join(w[:1].upper() + w[1:] for w in words) or value
+    return value
+
+
+def format_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, list):
+        return ", ".join(format_value(v) for v in value)
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    if value is None:
+        return "—"
+    return str(value)
+
+
+def _node_title(node: dict[str, Any]) -> str:
+    for attr in node.get("attrs") or []:
+        if attr.get("key") in _NAME_KEYS and isinstance(attr.get("value"), str) and attr["value"].strip():
+            return attr["value"].strip()
+    return humanize_slug(node.get("display_name") or node.get("id"), node.get("type"))
+
+
+def _ref_title(ref: dict[str, Any], titles: dict[str, str]) -> str:
+    return titles.get(str(ref.get("id"))) or humanize_slug(ref.get("display_name") or ref.get("id"), ref.get("type"))
+
+
+def build_view(summary: dict[str, Any], *, status: dict[str, Any]) -> dict[str, Any]:
+    """The template's whole input: ``status`` (from :func:`extraction_status`)
+    plus the rows, grouped by type, with names and labels resolved."""
+    titles: dict[str, str] = {}
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for node in summary.get("nodes") or []:
+        title = _node_title(node)
+        titles[node["id"]] = title
+        attrs = [
+            {
+                "label": humanize_key(a["key"]),
+                "value": format_value(a["value"]),
+                "differs_elsewhere": bool(a.get("differs_elsewhere")),
+            }
+            for a in node.get("attrs") or []
+            if a.get("key") not in _NAME_KEYS
+        ]
+        groups.setdefault(node.get("type") or "other", []).append(
+            {
+                "id": node["id"],
+                "title": title,
+                "attrs": attrs,
+                "quotes": node.get("quotes") or [],
+                "revealed": bool(node.get("revealed")),
+            }
+        )
+    edges = [
+        {
+            "id": e["id"],
+            "src": _ref_title(e["src"], titles),
+            "label": humanize_key(e["type"]).lower(),
+            "dst": _ref_title(e["dst"], titles),
+            "quotes": e.get("quotes") or [],
+            "revealed": bool(e.get("revealed")),
+        }
+        for e in summary.get("edges") or []
+    ]
+    type_counts = summary.get("type_counts") or {}
+    return {
+        "status": status,
+        "total_nodes": int(summary.get("total_nodes") or 0),
+        "total_edges": int(summary.get("total_edges") or 0),
+        "type_counts": [{"type": t, "label": plural_label(t, n), "n": n} for t, n in type_counts.items()],
+        "groups": [
+            {"type": t, "label": humanize_key(plural_label(t, len(rows))), "rows": rows} for t, rows in groups.items()
+        ],
+        "edges": edges,
+        "limit_applied": bool(summary.get("limit_applied")),
+        "shown_nodes": sum(len(rows) for rows in groups.values()),
+        "shown_edges": len(edges),
+    }
+
+
+def extraction_status(*, collection_id: str, file_id: str, has_facts: bool, is_admin: bool) -> dict[str, Any] | None:
+    """What happened when the graph looked at this file, or ``None`` when
+    it never will: a file in an ordinary (uploaded) collection with no
+    facts has nothing to report, so the card is not drawn at all rather
+    than promising an extraction nobody is going to run.
+
+    Reads only this file's entry from each feeding connection's ledger
+    (:func:`connectors.sharepoint.state_store.get_doc_entry`). Fails soft:
+    a ledger that cannot be read degrades to what the claims alone say.
+    """
+    entry: dict[str, Any] | None = None
+    managed = False
+    try:
+        from connectors.sharepoint.state_store import get_doc_entry
+        from src.collection_sources import connections_for_collection
+
+        for connection in connections_for_collection(collection_id):
+            managed = True
+            if connection.get("source_type") != "sharepoint" or not connection.get("id"):
+                continue
+            entry = get_doc_entry("facts", connection["id"], file_id)
+            if entry:
+                break
+    except Exception as exc:
+        logger.warning("file graph card: extraction status unreadable for %s: %s", file_id, exc)
+
+    at = (entry or {}).get("at")
+    at_date = at[:10] if isinstance(at, str) and len(at) >= 10 else None
+    if has_facts:
+        return {"state": "extracted", "message": None, "at": at_date}
+    if entry:
+        state, message = _LEDGER_STATE.get(
+            str(entry.get("status")), ("unknown", "The knowledge graph hasn't recorded anything from this file.")
+        )
+        detail = entry.get("reason") if is_admin and state == "failed" else None
+        return {"state": state, "message": message, "at": at_date, "detail": detail}
+    if managed:
+        return {"state": "not_yet", "message": "Not extracted yet.", "at": None}
+    return None

@@ -1,0 +1,109 @@
+{# "What the knowledge graph learned from this file" — the file detail page's
+   graph card (TEAG-237), rendered on its own and fetched after paint by
+   `library_graph_section.js`, exactly like the collection page's Facts
+   section.
+
+   Rendered by `library_file_graph_section` in app/web/router.py from the
+   view model in app/web/file_graph_view.py. Everything here is what THIS
+   file states: an attribute another document gives is never shown as if
+   this file said it; the one cross-document signal is the "differs
+   elsewhere" marker, raised only by a document the reader can open.
+
+   The route returns an EMPTY body (no card at all) when the graph is off,
+   the backend is DuckDB, the read fails, or the file is one the graph never
+   looks at — so every state rendered below is a real answer. #}
+{% import "macros/_detail.html" as detail with context %}
+{% import "macros/_icon.html" as ico %}
+{% set g = graph %}
+{{ detail.section_open('What the knowledge graph learned', icon='sitemap', id='facts-section') }}
+
+  {% if g.status.state == 'extracted' %}
+  <p class="facts-file-lede">
+    {{ g.total_nodes }} thing{{ 's' if g.total_nodes != 1 else '' }}
+    {%- if g.total_edges %} and {{ g.total_edges }} relationship{{ 's' if g.total_edges != 1 else '' }}{% endif %}
+    from this file{% if g.status.at %}, extracted {{ g.status.at }}{% endif %}.
+  </p>
+  {% if g.type_counts %}
+  <p class="facts-type-counts">
+    {% for t in g.type_counts %}
+    <span class="facts-type-chip">{{ t.n }} {{ t.label }}</span>
+    {% endfor %}
+  </p>
+  {% endif %}
+
+  {% for group in g.groups %}
+  <h3 class="facts-file-group">{{ group.label }}</h3>
+  <div class="facts-list">
+    {% for n in group.rows %}
+    <div class="fact-row">
+      <div class="fact-row__head">
+        <span class="fact-row__name">{{ n.title }}</span>
+        {% if n.revealed %}<span class="fact-row__meta">corrected by an admin</span>{% endif %}
+      </div>
+      {% if n.attrs %}
+      <dl class="fact-attrs">
+        {% for a in n.attrs %}
+        <div class="fact-attrs__row">
+          <dt>{{ a.label }}</dt>
+          <dd>
+            {{ a.value }}
+            {% if a.differs_elsewhere %}
+            <span class="fact-differs" title="Another document you can open gives a different value for this.">{{ ico.icon('warning', 12) }} differs elsewhere</span>
+            {% endif %}
+          </dd>
+        </div>
+        {% endfor %}
+      </dl>
+      {% endif %}
+      {% if n.quotes %}
+      <details class="fact-quotes">
+        <summary>{{ 'Show quote' if n.quotes|length == 1 else 'Show ' ~ n.quotes|length ~ ' quotes' }}</summary>
+        {% for q in n.quotes %}
+        <blockquote class="fact-quote">{{ q.quote }}</blockquote>
+        {% endfor %}
+      </details>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+
+  {% if g.edges %}
+  <h3 class="facts-file-group">Relationships</h3>
+  <div class="facts-list">
+    {% for e in g.edges %}
+    <div class="fact-row">
+      <div class="fact-row__head">
+        <span class="fact-row__name">{{ e.src }}</span>
+        <span class="fact-edge__label">{{ e.label }}</span>
+        <span class="fact-row__name">{{ e.dst }}</span>
+      </div>
+      {% if e.quotes %}
+      <details class="fact-quotes">
+        <summary>{{ 'Show quote' if e.quotes|length == 1 else 'Show ' ~ e.quotes|length ~ ' quotes' }}</summary>
+        {% for q in e.quotes %}
+        <blockquote class="fact-quote">{{ q.quote }}</blockquote>
+        {% endfor %}
+      </details>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if g.limit_applied %}
+  <p class="facts-loading">
+    Showing {{ g.shown_nodes }} of {{ g.total_nodes }} things{% if g.total_edges %} and {{ g.shown_edges }} of {{ g.total_edges }} relationships{% endif %}.
+  </p>
+  {% endif %}
+
+  {% else %}
+  <p class="detail-prose facts-file-state facts-file-state--{{ g.status.state }}">
+    {{ g.status.message }}{% if g.status.at %} ({{ g.status.at }}){% endif %}
+  </p>
+  {% if g.status.detail %}
+  <p class="facts-loading">Reason recorded: {{ g.status.detail }}</p>
+  {% endif %}
+  {% endif %}
+
+{{ detail.section_close() }}

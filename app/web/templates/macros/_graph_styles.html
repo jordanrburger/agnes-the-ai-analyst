@@ -47,4 +47,32 @@
   .facts-review { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--ds-border); }
   .facts-review__title { font-size: 0.82rem; font-weight: var(--font-semibold); color: var(--ds-text-secondary); margin: 0 0 var(--space-2); }
   .fact-review-row { font-size: 0.85rem; color: var(--ds-text-primary); padding: 4px 0; }
+
+  /* The file page's graph card (TEAG-237): the same rows, plus what one
+     file states about each — its attribute values and its quotes. */
+  .facts-file-lede { margin: 0 0 var(--space-2); color: var(--ds-text-primary); }
+  /* Qualified by the section so it outranks the detail card's own `h3`. */
+  .detail-section h3.facts-file-group {
+    font-size: 0.78rem; font-weight: var(--font-semibold); text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--ds-text-secondary); margin: var(--space-5) 0 var(--space-2);
+  }
+  .fact-attrs { margin: var(--space-2) 0 0; display: grid; gap: 2px; }
+  .fact-attrs__row { display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: 0.85rem; }
+  .fact-attrs__row dt { color: var(--ds-text-muted); min-width: 8rem; }
+  .fact-attrs__row dd { margin: 0; color: var(--ds-text-primary); }
+  .fact-differs {
+    display: inline-flex; align-items: center; gap: 3px; margin-left: var(--space-1);
+    font-size: 0.72rem; color: var(--ds-warn-ink); background: var(--ds-warn-bg);
+    border-radius: var(--radius-full); padding: 0 8px; cursor: help;
+  }
+  .fact-edge__label { font-size: 0.82rem; color: var(--ds-text-muted); }
+  .fact-quotes { margin-top: var(--space-2); font-size: 0.82rem; }
+  .fact-quotes summary { cursor: pointer; color: var(--ds-text-secondary); }
+  .fact-quote {
+    margin: var(--space-2) 0 0; padding: var(--space-1) var(--space-3);
+    border-left: 3px solid color-mix(in srgb, var(--kind) 40%, var(--ds-border));
+    color: var(--ds-text-primary); white-space: pre-wrap;
+  }
+  .facts-file-state { margin: 0; }
+  .facts-file-state--failed { color: var(--ds-warn-ink); }
 </style>

@@ -97,6 +97,28 @@ class SharepointStatePgRepository:
             )
         return _decode(row["payload"]) if row is not None else None
 
+    def doc_entry(self, connection_id: str, kind: str, doc_key: str) -> Optional[Dict[str, Any]]:
+        """ONE document's entry from the ``docs`` map of this row's payload,
+        or ``None`` when the row or the key is absent. Extracted server-side
+        (``payload -> 'docs' -> :key``) so a page showing one file's
+        extraction status never pulls a ledger that can hold hundreds of
+        thousands of documents into Python (TEAG-237)."""
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT payload -> 'docs' -> :key AS entry FROM sharepoint_connection_state "
+                        "WHERE connection_id = :cid AND kind = :kind"
+                    ),
+                    {"cid": connection_id, "kind": kind, "key": doc_key},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None or row["entry"] is None:
+            return None
+        return _decode(row["entry"]) or None
+
     def backlog_counts(self, connection_id: str, kind: str) -> Dict[str, int]:
         """``{"failed_items_count", "empty_items_count"}`` — the SIZE of the
         ``failed_items``/``empty_items`` backlogs (``connectors.sharepoint.
