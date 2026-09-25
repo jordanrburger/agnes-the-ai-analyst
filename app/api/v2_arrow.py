@@ -30,7 +30,7 @@ def arrow_table_to_ipc_bytes(source: pa.Table | pa.RecordBatchReader) -> bytes:
 def arrow_to_ipc_bytes_capped(
     source: pa.Table | pa.RecordBatchReader,
     max_bytes: int,
-) -> tuple[bytes, bool]:
+) -> tuple[bytes, bool, int]:
     """Serialize to Arrow IPC stream bytes, truncating near `max_bytes`.
 
     Streams batch-by-batch, so a RecordBatchReader (what duckdb>=1.5
@@ -40,7 +40,7 @@ def arrow_to_ipc_bytes_capped(
     the old Table-only truncation used), so the result can exceed the cap
     only by per-batch IPC framing overhead.
 
-    Returns ``(ipc_bytes, truncated)`` (Devin review, PR #2618, round 6):
+    Returns ``(ipc_bytes, truncated, rows_written)`` (Devin review, PR #2618, round 6):
     previously this returned only the bytes, with no signal that the
     result was cut short at all — a caller (like `agnes pull`'s
     auto-snapshot, which can permit a fetch several times larger than this
@@ -49,25 +49,40 @@ def arrow_to_ipc_bytes_capped(
     whole. `truncated` is `True` the moment ANY batch is fully or partially
     dropped, `False` when every batch was written in full (even if the
     final byte count lands exactly at `max_bytes` with nothing left over).
+    `rows_written` is the row count of the stream, so a caller never has to
+    decode the bytes again just to count them.
+
+    Reading stops at the cap, so a streaming source (the BigQuery download
+    behind `/api/v2/scan`) is never pulled past it. `close()` does not stop
+    that download by itself — pyarrow keeps the Python iterator until the
+    reader is released — so a caller must not hold the reader afterwards.
     """
-    batches = source if isinstance(source, pa.RecordBatchReader) else source.to_batches()
+    is_reader = isinstance(source, pa.RecordBatchReader)
+    batches = source if is_reader else source.to_batches()
     sink = io.BytesIO()
     truncated = False
-    with pa.ipc.new_stream(sink, source.schema) as writer:
-        for batch in batches:
-            budget = max_bytes - sink.tell()
-            if budget <= 0:
-                truncated = True
-                break
-            if batch.num_rows and batch.nbytes > budget:
-                truncated = True
-                avg = max(1, batch.nbytes // batch.num_rows)
-                keep = budget // avg
-                if keep > 0:
-                    writer.write_batch(batch.slice(0, keep))
-                break
-            writer.write_batch(batch)
-    return sink.getvalue(), truncated
+    rows = 0
+    try:
+        with pa.ipc.new_stream(sink, source.schema) as writer:
+            for batch in batches:
+                budget = max_bytes - sink.tell()
+                if budget <= 0:
+                    truncated = True
+                    break
+                if batch.num_rows and batch.nbytes > budget:
+                    truncated = True
+                    avg = max(1, batch.nbytes // batch.num_rows)
+                    keep = budget // avg
+                    if keep > 0:
+                        writer.write_batch(batch.slice(0, keep))
+                        rows += keep
+                    break
+                writer.write_batch(batch)
+                rows += batch.num_rows
+    finally:
+        if is_reader:
+            source.close()
+    return sink.getvalue(), truncated, rows
 
 
 def parse_ipc_bytes(data: bytes) -> pa.Table:
