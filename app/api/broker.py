@@ -42,6 +42,7 @@ import json
 import logging
 import os
 import random
+import re
 import time
 import uuid
 import re
@@ -1226,6 +1227,59 @@ def _completion_context(
     )
 
 
+#: Upper bound on the provider's own error name. A classification is a short
+#: token (`invalid_request_error`, `overloaded_error`); anything longer is not
+#: one, and the ledger column is not a place to discover that at read time.
+_MAX_ERROR_TYPE_LEN = 64
+
+#: The shape of a classification: one lowercase snake_case token, the way the
+#: Messages API names its error types. Anything else — a sentence, a quoted
+#: prompt fragment, a model name with dots and dashes — is NOT a class, and
+#: is refused rather than trimmed to length: this row lands whether or not
+#: content export is on, so nothing that could be the request's own text may
+#: reach it, not even the first 64 characters of it.
+_ERROR_TYPE_TOKEN = re.compile(r"^[a-z][a-z0-9_]{0,%d}$" % (_MAX_ERROR_TYPE_LEN - 1))
+
+
+def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
+    """The provider's own name for why it refused, or ``None``.
+
+    A 4xx/5xx from the Messages API answers
+    ``{"error": {"type": "invalid_request_error", "message": ...}}``. Only
+    ``type`` is read, and only when it has the SHAPE of a classification
+    (``_ERROR_TYPE_TOKEN``). ``message`` quotes the request back — a prompt
+    length, a model name, sometimes the content itself — and this row is
+    written for every instance regardless of whether content export is on,
+    so it has no business here; nor does a ``type`` that carries prose, which
+    an upstream we do not control could just as well send.
+
+    Returns ``None`` for anything that is not that envelope (an HTML page from
+    a proxy, an empty body, a truncated stream mirror) or not that shape. The
+    caller falls back to the status code, which is what every error row
+    carried before.
+    """
+    if not body:
+        return None
+    try:
+        parsed = json.loads(body)
+    except (ValueError, TypeError, RecursionError):
+        # RecursionError: the decoder recurses per nesting level, and a body
+        # of thousands of nested arrays is as unreadable as HTML — the
+        # provider's status must still be forwarded and recorded, not turned
+        # into a broker 500 with no row.
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    error = parsed.get("error")
+    if not isinstance(error, dict):
+        return None
+    name = error.get("type")
+    if not isinstance(name, str):
+        return None
+    name = name.strip()
+    return name if _ERROR_TYPE_TOKEN.fullmatch(name) else None
+
+
 def _record_completion(
     *,
     context: LlmCallContext,
@@ -1238,6 +1292,7 @@ def _record_completion(
     summary: "_otel.CompletionSummary",
     error: Optional[BaseException] = None,
     response_truncated: bool = False,
+    upstream_error_type: Optional[str] = None,
 ) -> Optional[LlmCallRecord]:
     """Build, price and buffer the ``llm_calls`` row for one completion.
 
@@ -1288,7 +1343,16 @@ def _record_completion(
             error_type=(
                 type(error).__name__
                 if error is not None
-                else (str(status_code) if failed else ("stream_incomplete" if incomplete else None))
+                # The provider already said why, in the body it just sent
+                # (`upstream_error_type`, read once at the call site and
+                # shared with the span). Repeating the status code here
+                # made every refusal look alike: 154 rows on one instance
+                # all reading `400`, with the reason discarded.
+                else (
+                    (upstream_error_type or str(status_code))
+                    if failed
+                    else ("stream_incomplete" if incomplete else None)
+                )
             ),
             http_status=status_code,
             prompt_chars=summary.prompt_chars,
@@ -2211,6 +2275,10 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         )
                 summary = None
                 record = None
+                # No refusal to classify here: this branch is entered only
+                # for a 2xx `text/event-stream` (see the guard above), so a
+                # failing status always takes the buffered path below, and
+                # that is where the provider's `error.type` is read.
                 if completion_context is not None:
                     summary = _otel.describe_completion(
                         request_body=raw_body,
@@ -2320,6 +2388,11 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             )
     summary = None
     record = None
+    # One classification for the ledger row AND the span, so a joined
+    # observability view never sees `overloaded_error` on one side and `529`
+    # on the other. Every failing status lands here (the streaming branch
+    # above is 2xx-only), so this is the one place a refusal is read.
+    refusal = _upstream_error_type(resp.content) if resp.status_code >= 400 else None
     if completion_context is not None:
         summary = _otel.describe_completion(
             request_body=raw_body,
@@ -2335,6 +2408,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             status_code=resp.status_code,
             latency_ms=int((time.monotonic() - forward_started) * 1000),
             summary=summary,
+            upstream_error_type=refusal,
         )
     if otel_span is not None:
         _otel.end_completion_span(
@@ -2347,6 +2421,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             summary=summary,
             cost_usd=record.cost_usd if record is not None else None,
             workload=completion_context.workload if completion_context is not None else None,
+            upstream_error_type=refusal,
         )
 
     return _to_response(resp, budget_headers)
