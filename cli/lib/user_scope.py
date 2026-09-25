@@ -31,6 +31,18 @@ RAILS_END = "<!-- END agnes-global -->"
 # `cli/lib/hooks.py` — the user-level hook is the same detached update.
 GLOBAL_UPDATE_HOOK_CMD = 'bash -c "( nohup agnes update --quiet </dev/null >/dev/null 2>&1 & ) ; true"'
 
+# The user-level copy of the workspace's synchronous SessionStart context
+# hook (`cli.lib.hooks.SESSION_START_CONTEXT_HOOK_CMD`): tells the model about
+# a failing background update in sessions opened outside the workspace too.
+# NOT the identical literal, on purpose: `--user-scope` makes it step aside in
+# a directory whose project settings already run the workspace copy, so a
+# session in the workspace gets the context once rather than twice.
+GLOBAL_CONTEXT_HOOK_CMD = 'bash -c "agnes statusline --session-start --user-scope 2>/dev/null ; true"'
+
+# Installed together, one entry each (like the workspace installer), so one
+# failing never suppresses the other.
+GLOBAL_SESSION_START_CMDS = (GLOBAL_UPDATE_HOOK_CMD, GLOBAL_CONTEXT_HOOK_CMD)
+
 
 def user_claude_md_path() -> Path:
     """The user-level CLAUDE.md Claude Code actually reads.
@@ -181,12 +193,12 @@ def install_user_session_hook() -> str:
         )
         return "skipped_malformed"
     ours = [e for e in entries if isinstance(e, dict) and _is_ours(e)]
-    canonical = {"hooks": [{"type": "command", "command": GLOBAL_UPDATE_HOOK_CMD}]}
-    if ours == [canonical]:
+    canonical = [{"hooks": [{"type": "command", "command": cmd}]} for cmd in GLOBAL_SESSION_START_CMDS]
+    if ours == canonical:
         return "unchanged"
     for e in ours:
         entries.remove(e)
-    entries.append(canonical)
+    entries.extend(canonical)
     _write_user_settings(cfg)
     return "installed"
 
@@ -208,14 +220,21 @@ def remove_user_session_hook() -> str:
     return "removed"
 
 
-def user_session_hook_state() -> str:
+def user_session_hook_state(command: str = GLOBAL_UPDATE_HOOK_CMD) -> str:
+    """`ok` when one of our user-level SessionStart entries runs exactly
+    ``command``. Per command, so `status` can tell a layer installed by an
+    older CLI (update hook only) from a complete one."""
     cfg = _load_user_settings()
     if cfg is None:
         return "malformed"
     entries = cfg.get("hooks", {}).get("SessionStart") if isinstance(cfg.get("hooks"), dict) else None
     if not isinstance(entries, list):
         return "missing"
-    return "ok" if any(isinstance(e, dict) and _is_ours(e) for e in entries) else "missing"
+    for e in entries:
+        if isinstance(e, dict) and _is_ours(e):
+            if any(isinstance(h, dict) and h.get("command") == command for h in e.get("hooks", [])):
+                return "ok"
+    return "missing"
 
 
 def load_global_rails() -> str:

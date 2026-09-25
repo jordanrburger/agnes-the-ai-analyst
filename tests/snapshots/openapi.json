@@ -5304,6 +5304,17 @@
       },
       "Body_chat_upload_api_chat_uploads_post": {
         "properties": {
+          "chat_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
+          },
           "file": {
             "contentMediaType": "application/octet-stream",
             "title": "File",
@@ -60255,7 +60266,7 @@
     },
     "/api/chat/uploads": {
       "post": {
-        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation; null\n        otherwise (TEAG-95).",
+        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n    chat_id: The conversation this upload is destined for, when the\n        client already has one (TEAG-213). Never required \u2014 uploads\n        still land in the per-user workspace regardless \u2014 it only feeds\n        ``delivery_warning`` below.\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation; null\n        otherwise (TEAG-95).",
         "operationId": "chat_upload_api_chat_uploads_post",
         "parameters": [
           {

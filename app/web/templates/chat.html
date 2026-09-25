@@ -607,7 +607,7 @@
               data-upload-action="media">
             <span class="cloud-chat-plus-menu-item-text">
               <span class="cloud-chat-plus-menu-item-label">Image / Document</span>
-              <span class="cloud-chat-plus-menu-item-hint">PDF, image, text &mdash; or just paste or drag one into the box</span>
+              <span class="cloud-chat-plus-menu-item-hint">{{ upload_hint }} &mdash; or just paste or drag one into the box</span>
             </span>
           </li>
         </ul>
@@ -930,8 +930,7 @@
           <button type="button" class="cloud-chat-upload-close" data-close-upload aria-label="Close">&#x2715;</button>
         </div>
         <p class="cloud-chat-upload-desc">
-          PDF, images (PNG/JPEG/WebP/SVG/GIF), or plain text files land in your workspace
-          so {{ instance_brand_short or 'Agnes' }} can read them in the next session. Max 20 MB.
+          Land in your workspace so {{ instance_brand_short or 'Agnes' }} can read them in this conversation. Max 20 MB.
         </p>
         <div id="chat-media-drop" class="cloud-chat-drop-zone" role="button" tabindex="0"
              aria-label="Drop an image or document here, or click to browse">

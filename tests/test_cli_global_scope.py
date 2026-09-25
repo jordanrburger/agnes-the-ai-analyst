@@ -106,7 +106,11 @@ def test_enable_converges_all_artifacts(env):
     assert mcp_adds and "--scope" in mcp_adds[0] and "user" in mcp_adds[0] and mcp_adds[0][-1] == "mcp"
     assert env["claude_md"].exists()
     cfg = json.loads(env["settings"].read_text(encoding="utf-8"))
-    assert cfg["hooks"]["SessionStart"], "hook installed by default (spec §13.2)"
+    cmds = [h["command"] for entry in cfg["hooks"]["SessionStart"] for h in entry["hooks"]]
+    assert cmds == [
+        gs_module.GLOBAL_UPDATE_HOOK_CMD,
+        gs_module.GLOBAL_CONTEXT_HOOK_CMD,
+    ], "update + context hooks installed by default (spec §13.2)"
     conf = yaml.safe_load((env["cfg_dir"] / "config.yaml").read_text(encoding="utf-8"))
     assert conf["global_scope"] is True and conf["global_hook"] is True
 
@@ -117,6 +121,10 @@ def test_enable_no_hook(env):
     assert not env["settings"].exists() or "hooks" not in json.loads(env["settings"].read_text(encoding="utf-8"))
     conf = yaml.safe_load((env["cfg_dir"] / "config.yaml").read_text(encoding="utf-8"))
     assert conf["global_hook"] is False
+
+    status = CliRunner().invoke(gs_module.global_app, ["status", "--json"])
+    rows = {row["artifact"]: row["state"] for row in json.loads(status.output)["artifacts"]}
+    assert rows["hook"] == "disabled" and rows["context"] == "disabled"
 
 
 def test_enable_twice_idempotent(env):
@@ -206,6 +214,7 @@ def test_status_reports_each_artifact(env):
     rows = {row["artifact"]: row["state"] for row in doc["artifacts"]}
     assert rows["rails"] == "ok"
     assert rows["hook"] == "ok"
+    assert rows["context"] == "ok"
     assert rows["flag"] == "ok"
     assert rows["mcp"] == "ok"
     assert "plugins" in rows

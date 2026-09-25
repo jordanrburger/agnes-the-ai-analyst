@@ -126,16 +126,59 @@ def _fake_user_settings(tmp_path, monkeypatch, initial):
 
 
 def test_install_user_hook_creates_entry_and_is_idempotent(tmp_path, monkeypatch):
-    from cli.lib.user_scope import GLOBAL_UPDATE_HOOK_CMD, install_user_session_hook, user_session_hook_state
+    from cli.lib.user_scope import (
+        GLOBAL_CONTEXT_HOOK_CMD,
+        GLOBAL_UPDATE_HOOK_CMD,
+        install_user_session_hook,
+        user_session_hook_state,
+    )
 
     settings = _fake_user_settings(tmp_path, monkeypatch, {"env": {"FOO": "1"}})
     assert install_user_session_hook() == "installed"
     cfg = json.loads(settings.read_text(encoding="utf-8"))
     assert cfg["env"] == {"FOO": "1"}, "foreign keys preserved"
-    cmds = [h["command"] for entry in cfg["hooks"]["SessionStart"] for h in entry["hooks"]]
-    assert cmds == [GLOBAL_UPDATE_HOOK_CMD]
+    # One entry per command, like the workspace installer: a failing context
+    # hook must never suppress the update.
+    assert [[h["command"] for h in entry["hooks"]] for entry in cfg["hooks"]["SessionStart"]] == [
+        [GLOBAL_UPDATE_HOOK_CMD],
+        [GLOBAL_CONTEXT_HOOK_CMD],
+    ]
     assert install_user_session_hook() == "unchanged"
     assert user_session_hook_state() == "ok"
+    assert user_session_hook_state(GLOBAL_CONTEXT_HOOK_CMD) == "ok"
+
+
+def test_install_upgrades_a_layer_from_an_older_cli(tmp_path, monkeypatch):
+    """A layer an older `agnes global enable` wrote carries only the update
+    hook: status reports the context hook missing, and the next convergence
+    adds it without duplicating the update entry."""
+    from cli.lib.user_scope import (
+        GLOBAL_CONTEXT_HOOK_CMD,
+        GLOBAL_UPDATE_HOOK_CMD,
+        install_user_session_hook,
+        user_session_hook_state,
+    )
+
+    old = {"hooks": [{"type": "command", "command": GLOBAL_UPDATE_HOOK_CMD}]}
+    settings = _fake_user_settings(tmp_path, monkeypatch, {"hooks": {"SessionStart": [old]}})
+    assert user_session_hook_state() == "ok"
+    assert user_session_hook_state(GLOBAL_CONTEXT_HOOK_CMD) == "missing"
+
+    assert install_user_session_hook() == "installed"
+    cfg = json.loads(settings.read_text(encoding="utf-8"))
+    cmds = [h["command"] for entry in cfg["hooks"]["SessionStart"] for h in entry["hooks"]]
+    assert cmds == [GLOBAL_UPDATE_HOOK_CMD, GLOBAL_CONTEXT_HOOK_CMD]
+
+
+def test_user_context_hook_differs_from_the_workspace_literal():
+    """The dedupe rests on the user-level copy being distinguishable: it
+    carries `--user-scope`, the workspace copy does not."""
+    from cli.lib.hooks import SESSION_START_CONTEXT_HOOK_CMD
+    from cli.lib.user_scope import GLOBAL_CONTEXT_HOOK_CMD
+
+    assert GLOBAL_CONTEXT_HOOK_CMD == SESSION_START_CONTEXT_HOOK_CMD.replace(
+        "--session-start", "--session-start --user-scope"
+    )
 
 
 def test_install_preserves_third_party_hooks(tmp_path, monkeypatch):
@@ -145,7 +188,7 @@ def test_install_preserves_third_party_hooks(tmp_path, monkeypatch):
     settings = _fake_user_settings(tmp_path, monkeypatch, {"hooks": {"SessionStart": [third_party]}})
     install_user_session_hook()
     cfg = json.loads(settings.read_text(encoding="utf-8"))
-    assert len(cfg["hooks"]["SessionStart"]) == 2
+    assert len(cfg["hooks"]["SessionStart"]) == 3, "third-party + update + context"
     assert remove_user_session_hook() == "removed"
     cfg = json.loads(settings.read_text(encoding="utf-8"))
     cmds = [h["command"] for entry in cfg["hooks"]["SessionStart"] for h in entry["hooks"]]
