@@ -27,17 +27,21 @@ holds the GIL for a whole match, so a worker thread does not help — follows it
 keeps a core busy for hours, and both callers of :func:`validate` sit on the event loop
 or on a job worker. :func:`validate` therefore hands the parsed answer and the
 schema to ``src/_schema_eval_worker.py`` in a child process that is killed after
-:data:`_EVALUATION_TIMEOUT_S`, and a schema that does not finish is a verdict, not
-a stall. It blocks while the child runs, so an ``async`` caller awaits it through
-``asyncio.to_thread``.
+:data:`_EVALUATION_TIMEOUT_S` and caps its own memory, and a schema that does not
+finish, or outgrows the cap, is a verdict, not a stall. It blocks while the child
+runs, so an ``async`` caller awaits :func:`validate_async`, which keeps those waits
+on a pool of its own.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import functools
 import json
 import logging
 import math
-import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional, Tuple
 
 import jsonschema
@@ -47,23 +51,34 @@ from src._subprocess_runner import SubprocessJobError, run_subprocess_job
 
 logger = logging.getLogger(__name__)
 
-#: Matches a fenced code block anywhere in the text (```json ... ``` or
-#: plain ``` ... ```) — greedy-minimal so the FIRST fenced block wins, which
-#: is what a single-JSON-value answer wrapped once in a fence looks like.
-_FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)```", re.DOTALL | re.IGNORECASE)
+#: A code fence, opening or closing (```json ... ``` or plain ``` ... ```).
+_FENCE = "```"
 
 
 def _strip_fence(text: str) -> str:
     """Best-effort extraction of the JSON payload from ``text``: if a fenced
-    code block is present anywhere, use its contents; otherwise use the
-    whole (stripped) text as-is. Agents commonly wrap JSON answers in a
-    ```json fence even when instructed to emit raw JSON only — this keeps
-    that common case parseable instead of always failing validation on it.
+    code block is present anywhere, use its contents (the FIRST one wins, which
+    is what a single-JSON-value answer wrapped once in a fence looks like);
+    otherwise use the whole (stripped) text as-is. Agents commonly wrap JSON
+    answers in a ```json fence even when instructed to emit raw JSON only — this
+    keeps that common case parseable instead of always failing validation on it.
+
+    An opening fence that is never closed is not a block. Found with two
+    ``str.find`` calls, not a ``(.*?)`` regex: that pattern is quadratic on exactly
+    that input (an unclosed fence followed by tens of thousands of spaces took
+    seconds), the text is the model's and the caller steers it, and ``re`` holds the
+    GIL, so a thread does not save the event loop (security playbook section 5).
     """
-    match = _FENCE_RE.search(text or "")
-    if match:
-        return match.group(1).strip()
-    return (text or "").strip()
+    text = text or ""
+    opening = text.find(_FENCE)
+    if opening != -1:
+        body_start = opening + len(_FENCE)
+        closing = text.find(_FENCE, body_start)
+        if closing != -1:
+            if text[body_start : body_start + 4].casefold() == "json":
+                body_start += 4
+            return text[body_start:closing].strip()
+    return text.strip()
 
 
 #: An answer nested deeper than this is refused. Real structured answers are a
@@ -114,12 +129,19 @@ def _loads(text: str) -> Any:
 
 
 #: How long ONE schema may take to be evaluated against ONE answer, in seconds. A
-#: real schema takes milliseconds; the rest is the child's own start (~0.1 s) and
-#: headroom for a loaded host. A backstop against a schema written to run forever,
-#: not a tuning knob.
-_EVALUATION_TIMEOUT_S = 10
+#: real schema takes milliseconds (the child's own start is ~0.06 s); the rest is
+#: headroom for a loaded host and for a big answer under ``uniqueItems``, which is
+#: quadratic (3,000 objects took 4 s). A backstop against a schema written to run
+#: forever, not a tuning knob.
+_EVALUATION_TIMEOUT_S = 5
 
 _EVALUATOR_MODULE = "src._schema_eval_worker"
+
+#: How many schemas the API process evaluates at once, one child each: two, the CPUs
+#: the app container is given, and the memory a runaway may take is capped per child
+#: (``src/_schema_eval_worker.py``). See :func:`validate_async`.
+_EVALUATION_WORKERS = 2
+_evaluation_pool = ThreadPoolExecutor(max_workers=_EVALUATION_WORKERS, thread_name_prefix="schema-eval")
 
 
 def _evaluation_problem(parsed: Any, schema: Any) -> str | None:
@@ -148,9 +170,14 @@ def _evaluation_problem(parsed: Any, schema: Any) -> str | None:
             )
         logger.warning("response_format schema evaluator failed: %s (stderr tail: %r)", exc, exc.stderr[-300:])
         return "response_format schema could not be evaluated: the evaluator failed"
-    except (OSError, TypeError, ValueError, RecursionError) as exc:
-        # The child could not be started (OSError), or the pair cannot be sent to it
-        # (json.dumps refuses a non-JSON value, or nesting past the recursion limit).
+    except OSError as exc:
+        # Could not start the child (out of processes or memory, a missing interpreter). The
+        # message can carry a server path, so the caller gets a fixed one and the log the rest.
+        logger.warning("response_format schema evaluator could not be started: %s", exc)
+        return "response_format schema could not be evaluated: the evaluator could not be started"
+    except (TypeError, ValueError, RecursionError) as exc:
+        # The pair cannot be sent to the child: json.dumps refuses a non-JSON value, or
+        # nesting past the recursion limit.
         return f"response_format schema could not be evaluated: {str(exc)[:300]}"
 
     verdict = result.get("verdict") if isinstance(result, dict) else None
@@ -199,10 +226,11 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     machine-readable reply — this is the half that does not depend on the
     model having listened.
 
-    The schema is evaluated out of process and under a wall-clock bound (module
-    docstring), so a call returns within :data:`_EVALUATION_TIMEOUT_S` however
-    hostile the schema — and blocks for as long as the child runs, which is why an
-    ``async`` caller runs it in a thread.
+    The schema is evaluated out of process, under a wall-clock bound and a memory cap
+    (module docstring): a hostile schema costs one child at most
+    :data:`_EVALUATION_TIMEOUT_S` seconds (and the runner's kill grace, normally
+    nothing). The call blocks that long, which is why an ``async`` caller uses
+    :func:`validate_async`.
     """
     if not response_format or response_format.get("type") != "json_schema":
         return True, None, None
@@ -231,6 +259,25 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
         return False, None, problem
 
     return True, parsed, None
+
+
+async def validate_async(answer: str, response_format: dict | None) -> tuple[bool, Any, str | None]:
+    """:func:`validate` for a caller on the event loop.
+
+    It runs on a small pool of its own (:data:`_EVALUATION_WORKERS`), never on the loop
+    and never on the loop's default executor: that one is shared with ``/api/health`` and
+    the LLM broker, and a caller who parks every thread of it behind hostile schemas
+    would take those down with it. The pool is also what caps how many children the
+    process runs at once. A request that asks for no schema is passed straight through
+    (the same condition as :func:`validate`) so it never queues behind one that does.
+    The caller's context variables travel with the call, as with ``asyncio.to_thread``.
+    """
+    if not response_format or response_format.get("type") != "json_schema":
+        return True, None, None
+    context = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(
+        _evaluation_pool, functools.partial(context.run, validate, answer, response_format)
+    )
 
 
 #: Keywords that make a schema depend on a lookup which can fail — jsonschema
@@ -273,6 +320,14 @@ _SUBSCHEMA_MAP_KEYWORDS = frozenset(
 #: A schema is repeated in the prompt of every tick and stored in every job
 #: payload, so an oversized one is itself a recurring cost.
 _MAX_SCHEDULED_SCHEMA_CHARS = 20_000
+
+#: Refused for a scheduled schema. Draft 3's ``extends``, ``disallow`` and schema-valued ``type``
+#: hold subschemas that :func:`_schema_problem` does not read, so a regex or a reference could sit
+#: in one unseen. Draft 3 is long obsolete; refusing it is cheaper than reading it.
+_DRAFT3_PROBLEM = (
+    "declares JSON Schema draft 3, which a scheduled schema may not "
+    "(its extends, disallow and type hold schemas this check does not read)"
+)
 
 
 def _schema_problem(schema: Any) -> Optional[str]:
@@ -327,7 +382,9 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
     tick it cannot be proven linear-time, and one pathological pattern against
     a near-match ends only when :func:`validate` cuts the evaluation off — a paid
     turn spent on a timed-out verdict at every tick), and a schema so large that
-    repeating it in every prompt is itself the cost.
+    repeating it in every prompt is itself the cost. A schema that declares draft 3 is
+    refused as well: its ``extends``, ``disallow`` and ``type`` hold subschemas the walk
+    above does not read, so a regex or a reference could sit in one unseen.
     """
     if response_format is None:
         return None
@@ -345,8 +402,11 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
             )
         # The same class jsonschema.validate() picks for this schema, so this
         # accepts exactly what validate() can later enforce.
-        jsonschema.validators.validator_for(schema).check_schema(schema)
+        validator_class = jsonschema.validators.validator_for(schema)
+        validator_class.check_schema(schema)
         problem = _schema_problem(schema)
+        if problem is None and validator_class is jsonschema.Draft3Validator:
+            problem = _DRAFT3_PROBLEM
     except jsonschema.SchemaError as exc:
         return f"response_format.schema is not a valid JSON Schema: {exc.message}"
     except RecursionError:

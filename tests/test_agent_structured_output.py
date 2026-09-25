@@ -778,7 +778,8 @@ def test_validate_gives_up_on_a_reference_fan_out_instead_of_stalling(
 
     assert elapsed < _TEST_BUDGET_S
     assert ok is False and parsed is None
-    assert "could not be evaluated" in err
+    # The bound specifically: an evaluator that crashes at start also "could not evaluate".
+    assert f"did not finish within {_TEST_BOUND_S} seconds" in err
 
 
 @pytest.mark.parametrize(
@@ -909,6 +910,36 @@ def test_validate_reports_an_evaluator_that_fails_as_a_verdict_not_a_crash(monke
     assert "could not be evaluated" in err
 
 
+def _nested_items_schema(depth: int) -> dict:
+    schema: dict = {"type": "string"}
+    for _ in range(depth):
+        schema = {"items": schema}
+    return schema
+
+
+@pytest.mark.parametrize(
+    ("answer", "schema", "expected_ok", "expected_in_err"),
+    [
+        ('"x"', {"const": float("nan")}, False, "does not match schema"),
+        ("5", {"type": "number", "minimum": float("-inf")}, True, None),
+        ('"\\ud800"', {"type": "string", "pattern": "^a$"}, False, "\\ud800"),
+        ("1", True, True, None),
+        ("[]", _nested_items_schema(3000), False, "could not be evaluated"),
+    ],
+    ids=["nan-in-schema", "infinity-in-schema", "lone-surrogate", "boolean-schema", "schema-too-deep-to-send"],
+)
+def test_validate_carries_awkward_json_across_the_process_boundary(answer, schema, expected_ok, expected_in_err):
+    """The pair now travels as JSON to a child and the verdict comes back the same way:
+    a `NaN` in the schema, a lone surrogate, a boolean schema, or one too deep to send
+    must each still end in a verdict, never an exception."""
+    ok, _, err = validate(answer, {"type": "json_schema", "schema": schema})
+    assert ok is expected_ok
+    if expected_in_err is None:
+        assert err is None
+    else:
+        assert expected_in_err in err
+
+
 def test_validate_reports_an_evaluator_that_cannot_start_as_a_verdict(monkeypatch):
     def _cannot_fork(*args, **kwargs):
         raise OSError(11, "Resource temporarily unavailable")
@@ -917,6 +948,8 @@ def test_validate_reports_an_evaluator_that_cannot_start_as_a_verdict(monkeypatc
     ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
     assert ok is False and parsed is None
     assert "could not be evaluated" in err
+    # The OS's own words can carry a server path; they stay in the log, not in the caller's 422.
+    assert "Resource temporarily unavailable" not in err
 
 
 @pytest.mark.parametrize("reply", [{"verdict": "shrug"}, {}, "ok", None, ["ok"]])
@@ -1025,3 +1058,206 @@ def test_background_job_catastrophic_pattern_fails_the_job_inside_the_bound(env,
     assert elapsed < _TEST_BUDGET_S
     assert "schema_validation_failed" in error
     assert "could not be evaluated" in error
+
+
+def test_validate_does_not_go_quadratic_on_a_fence_that_is_never_closed():
+    """An opening fence with no closing one, then tens of thousands of spaces: the old
+    `(.*?)` fence regex took seconds (40,000 spaces: 3.6 s; it quadruples per doubling)
+    in the API process, and `re` holds the GIL, so no thread saves the event loop. The
+    text is the model's, steered by whoever writes the prompt. It stops at the parse, so
+    no child is involved and the bound is generous for a linear scan."""
+    started = time.monotonic()
+    ok, parsed, err = validate("```" + " " * 100_000 + "x", _RESPONSE_FORMAT)
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 2.0
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def _old_fence_regex_oracle(text: str) -> str:
+    """The behaviour `_strip_fence` had before it stopped using a regex."""
+    import re
+
+    match = re.compile(r"```(?:json)?\s*\n?(.*?)```", re.DOTALL | re.IGNORECASE).search(text or "")
+    return match.group(1).strip() if match else (text or "").strip()
+
+
+_FENCE_EDGE_CASES = [
+    "",
+    "```",
+    "``````",
+    "````",
+    "`````",
+    "```json```",
+    "```jso```",
+    "```JSON\n{}\n```",
+    "```Json {} ```",
+    "```\n{}\n```",
+    "a ```x``` b ```y```",
+    "```x",
+    "x```",
+    "```json",
+    "``` ``` ```",
+    "````x```",
+    "```json\n```",
+    "```j\u017fon\n{}```",
+    'text```json\n{"a": 1}\n```tail',
+    "\u2003```\u2003x\u2003```",
+]
+
+
+def test_strip_fence_still_reads_a_fence_exactly_as_the_regex_did():
+    """Two `str.find` calls replaced the regex, so the old behaviour is the oracle: the
+    edge cases above, and 5,000 seeded strings over the characters that matter."""
+    import random
+
+    rng = random.Random(2891)
+    alphabet = ["`", "`", "`", "json", "JSON", "Json", " ", "\n", "a", "{", "}", "\u2003"]
+    fuzz = ["".join(rng.choice(alphabet) for _ in range(rng.randint(0, 12))) for _ in range(5_000)]
+    for case in _FENCE_EDGE_CASES + fuzz:
+        assert structured_output._strip_fence(case) == _old_fence_regex_oracle(case), repr(case)
+
+
+def test_validate_async_keeps_off_the_shared_default_executor():
+    """`/api/health` and the LLM broker share the loop's default executor. Schema
+    evaluations park their threads for as long as a child runs, so they get a pool of
+    their own: a caller who fills it must not be able to starve those."""
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    class _Forbidden(ThreadPoolExecutor):
+        def submit(self, *args, **kwargs):
+            raise AssertionError("schema evaluation must not run on the shared default executor")
+
+    async def _drive():
+        asyncio.get_running_loop().set_default_executor(_Forbidden(max_workers=1))
+        return await structured_output.validate_async('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+
+    ok, parsed, err = asyncio.run(_drive())
+    assert ok and err is None and parsed == {"name": "Ada", "age": 30}
+
+
+@pytest.mark.parametrize("response_format", [None, {}, {"type": "text"}, {"type": "json_object"}])
+def test_validate_async_passes_a_request_without_a_schema_straight_through(monkeypatch, response_format):
+    """A plain `/responses` call goes through here too. It must never queue behind an
+    evaluation, so it never touches the pool at all."""
+    import asyncio
+
+    class _Poisoned:
+        def submit(self, *args, **kwargs):
+            raise AssertionError("no schema was asked for, so nothing may be submitted")
+
+    monkeypatch.setattr(structured_output, "_evaluation_pool", _Poisoned())
+    assert asyncio.run(structured_output.validate_async("anything", response_format)) == (True, None, None)
+
+
+def test_validate_async_carries_the_callers_context_into_the_pool(monkeypatch):
+    """`asyncio.to_thread` copies context variables (the request id in the logs among
+    them); `run_in_executor` does not, so `validate_async` does it itself."""
+    import asyncio
+    import contextvars
+
+    marker = contextvars.ContextVar("marker", default="unset")
+    monkeypatch.setattr(structured_output, "validate", lambda answer, response_format: (True, marker.get(), None))
+
+    async def _drive():
+        marker.set("from-the-request")
+        return await structured_output.validate_async("x", _RESPONSE_FORMAT)
+
+    assert asyncio.run(_drive()) == (True, "from-the-request", None)
+
+
+def test_validate_async_never_runs_more_children_than_the_pool_allows(monkeypatch):
+    """The pool is also what caps how many evaluations (one child, and its memory
+    allowance, each) the API process runs at once. Counted, not timed."""
+    import asyncio
+    import threading
+
+    lock = threading.Lock()
+    running = peak = 0
+
+    def _child(*args, **kwargs):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.2)
+        with lock:
+            running -= 1
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _child)
+
+    async def _drive():
+        return await asyncio.gather(
+            *(structured_output.validate_async('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT) for _ in range(6))
+        )
+
+    results = asyncio.run(_drive())
+    assert all(ok for ok, _, _ in results)
+    # Two by design. The bounds let it be tuned, and keep the pool from quietly becoming
+    # unbounded (or serial: 1 would mean the pool never overlaps a thing).
+    assert 2 <= peak <= 4
+
+
+def test_the_default_bound_is_a_few_seconds_and_is_what_the_runner_is_given(monkeypatch):
+    """Every other test shrinks the bound to 2 s, so none of them would notice the real one
+    growing to an hour, or no longer reaching the runner at all."""
+    seen = {}
+
+    def _runner(module, args, *, timeout_sec, **kwargs):
+        seen["timeout_sec"] = timeout_sec
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(structured_output, "run_subprocess_job", _runner)
+    ok, _, _ = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+
+    assert ok
+    assert seen["timeout_sec"] == structured_output._EVALUATION_TIMEOUT_S
+    assert 1 <= structured_output._EVALUATION_TIMEOUT_S <= 10
+
+
+def test_the_workers_cpu_backstop_outlasts_the_wall_clock_bound():
+    """`RLIMIT_CPU` is for a child whose parent died; it must never fire before the
+    parent's own bound would, or a slow but legitimate evaluation would be killed."""
+    from src import _schema_eval_worker
+
+    assert _schema_eval_worker._CPU_LIMIT_SECONDS >= 2 * structured_output._EVALUATION_TIMEOUT_S
+
+
+_DRAFT_3 = "http://json-schema.org/draft-03/schema#"
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$schema": _DRAFT_3, "extends": {"type": "string", "pattern": "^(a+)+$"}},
+        {"$schema": _DRAFT_3, "disallow": [{"type": "string", "pattern": "^(a+)+$"}]},
+        {"$schema": _DRAFT_3, "type": [{"type": "string", "pattern": "^(a+)+$"}]},
+        {"$schema": _DRAFT_3, "type": "string"},
+    ],
+    ids=["extends", "disallow", "schema-valued-type", "plain-draft-3"],
+)
+def test_response_format_error_refuses_draft_3_where_the_walk_cannot_see_into_it(schema):
+    """A scheduled schema may not carry a regex or a reference, and `_schema_problem` finds
+    them by reading the keywords that hold subschemas. Draft 3 has three more (`extends`,
+    `disallow`, a schema-valued `type`) that it does not read, so a `pattern` could sit in
+    one unseen: the same schema, minus the draft, is refused as a regex."""
+    message = response_format_error({"type": "json_schema", "schema": schema})
+    assert message and "draft 3" in message and "may not" in message
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "http://json-schema.org/draft-04/schema#",
+        "http://json-schema.org/draft-06/schema#",
+        "http://json-schema.org/draft-07/schema#",
+        "https://json-schema.org/draft/2019-09/schema",
+        "https://json-schema.org/draft/2020-12/schema",
+    ],
+)
+def test_response_format_error_still_accepts_the_other_drafts(draft):
+    schema = {"$schema": draft, "type": "object", "properties": {"n": {"type": "integer"}}}
+    assert response_format_error({"type": "json_schema", "schema": schema}) is None

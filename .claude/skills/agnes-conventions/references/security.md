@@ -82,11 +82,17 @@ analyst-supplied SQL or free text is in scope.
 
 When the **pattern itself** is caller-supplied (a `pattern` in a `response_format` JSON
 Schema) you cannot make it disjoint, and a thread does not help: `re` holds the GIL for the
-whole match. Evaluate the untrusted schema in a killable child under a wall-clock bound
-(`app/chat/structured_output.py` -> `src/_schema_eval_worker.py`, through
-`src/_subprocess_runner.py`), and never let jsonschema fetch a `$ref` from a URL. Do not
+whole match. Evaluate the untrusted schema in a killable child under a wall-clock bound and a
+memory cap (`app/chat/structured_output.py` -> `src/_schema_eval_worker.py`, through
+`src/_subprocess_runner.py`: `RLIMIT_AS` as headroom above the child's own address
+space, on a small pool of its own), and never let jsonschema fetch a `$ref` from a URL. Do not
 answer with a hand-rolled "safe regex" check: `^(a+)+$` and its relatives are not the only
 way a schema costs unbounded time (a `$ref` chain over `anyOf` needs no regex at all).
+
+Text the model wrote is untrusted too, because whoever writes the prompt steers it: a
+`(.*?)` after an opening delimiter that may never close is quadratic. `_strip_fence` was
+(40,000 spaces after an unclosed fence: 3.6 s, in the API process); it is two `str.find`
+calls now, like `app/chat/sources.py::_first_block_span`.
 
 ## 6. Filesystem paths from untrusted names — validate + contain (F6, F15)
 

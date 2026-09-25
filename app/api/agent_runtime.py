@@ -41,7 +41,6 @@ rules governing a reservation whose owning request crashed.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import contextlib
 import hashlib
@@ -66,7 +65,7 @@ from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_c
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
-from app.chat.structured_output import schema_directive, validate
+from app.chat.structured_output import schema_directive, validate_async
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer, unattended_denial_outcome
@@ -731,10 +730,10 @@ async def _create_agent_response_impl(
                 # path below as every other terminal response: a retry under the
                 # same Idempotency-Key replays this 422 verbatim instead of
                 # re-running `run_one_shot`.
-                # `validate()` evaluates the caller's schema in a child process and
-                # blocks until it answers (bounded, see `app.chat.structured_output`),
-                # so it goes through a thread: this is the event loop.
-                ok, parsed, validation_error = await asyncio.to_thread(validate, run_result["answer"], response_format)
+                # The caller's schema is evaluated in a child process and the wait for it
+                # is bounded, but it IS a wait: `validate_async` keeps it off this event loop
+                # and off the executor the rest of the API shares (`app.chat.structured_output`).
+                ok, parsed, validation_error = await validate_async(run_result["answer"], response_format)
                 turn_error = run_result.get("error")
                 if isinstance(turn_error, dict) and not run_result["answer"]:
                     # The turn ended on an `error` frame with nothing answered
