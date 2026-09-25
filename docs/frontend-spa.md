@@ -99,7 +99,7 @@ decided on measured numbers rather than estimates.
 
 | Gate | Page | Calendar days / PRs | Review rounds / findings | Tests added | axe (React vs. legacy) | SPA entry gzip |
 |---|---|---|---|---|---|---|
-| **Decision gate #2** | `/admin/data-packages/{package_id}` | 1 day (2026-09-25), 1 PR for Tasks 5–8, stacked on 2 prerequisite PRs (param routes + structural gate, `IndexPage` archetype) | REVIEW_ROUNDS | 76 Vitest `it` + 22 pytest (net) | 5 vs. 5, the same rules on the same elements | `main` 45.09 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 3.31 kB |
+| **Decision gate #2** | `/admin/data-packages/{package_id}` | 1 day (2026-09-25), 1 PR for Tasks 5–8, stacked on 2 prerequisite PRs (param routes + structural gate, `IndexPage` archetype) | REVIEW_ROUNDS | 76 Vitest `it` + 26 pytest (net) | 5 vs. 5, the same rules on the same elements | `main` 45.09 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 3.31 kB |
 
 The number includes building `DetailPage` once. The next single-record page
 composes it instead of building it, so it should cost less.
