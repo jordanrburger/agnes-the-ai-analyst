@@ -41,7 +41,9 @@ container provider, jump to
    `customer-instance` Terraform module's engine overlay runs it as the
    `kai-agent` compose service next to Agnes. For local development there
    is a scripted stand-in engine — see
-   [`docs/kai-agent-local-dev.md`](kai-agent-local-dev.md).
+   [`docs/kai-agent-local-dev.md`](kai-agent-local-dev.md) — and a recipe
+   for the real engine from source,
+   [`docs/kai-agent-real-engine-local.md`](kai-agent-real-engine-local.md).
 2. **Edit `${DATA_DIR}/state/instance.yaml`:**
 
    ```yaml
