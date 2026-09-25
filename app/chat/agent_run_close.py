@@ -253,7 +253,7 @@ def close_agent_run_for_job(
         run_status, attention_reason = unattended_denial_outcome(result, run_status)
 
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
-        close_run_with_outcome_fallback(
+        closed = close_run_with_outcome_fallback(
             repo.close_by_job_id,
             job["id"],
             run_status,
@@ -269,6 +269,16 @@ def close_agent_run_for_job(
             tokens_cache_creation=usage.get("cache_creation"),
             cost_usd=cost,
         )
+        # A run that closed INTO asking its owner is the one moment nobody is
+        # watching: tell them once, the first time this schedule needs them
+        # (`app.services.agent_attention_notify`). Only on the call that
+        # actually closed the row, so a repeated close cannot notify twice.
+        from src.agent_runs import ATTENTION_STATUSES
+
+        if closed and run_status in ATTENTION_STATUSES:
+            from app.services.agent_attention_notify import notify_for_job
+
+            notify_for_job(job["id"])
     except Exception:
         logger.warning("could not close agent_runs row for job %s (non-fatal)", job.get("id"), exc_info=True)
 

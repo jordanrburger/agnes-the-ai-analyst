@@ -70,6 +70,14 @@
   model was busy, a restart), or plain words when only an admin can fix it
   (the instance's daily AI budget). Anything else opens its conversation or
   the agent. Runs gain `fix`.
+- **A notification when a schedule starts needing you.** The first time a
+  schedule's unattended run fails, asks a question or has a tool call
+  refused, its owner gets one notification in the desktop app ("Hourly
+  freshness failed", with the reason and a link to the Schedules tab). A
+  schedule that keeps failing doesn't notify again until its runs are
+  dismissed or a run succeeds, and a run you started yourself never
+  notifies. The web app does not show these yet; email and Slack delivery
+  are separate work.
 
 ### Fixed
 
