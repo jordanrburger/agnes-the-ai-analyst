@@ -215,3 +215,13 @@ def test_generic_basename_joined_with_its_tree_root_still_escalates(repo: Path, 
     scope, _, reason = decide(repo, start, head)
     assert scope == FULL
     assert reason == "docs/README.md is read at runtime by cli/help.py"
+
+
+def test_generic_basename_beside_its_tree_root_escalates_conservatively(repo: Path, base: str) -> None:
+    # Known, accepted false positive: a runtime file naming both "changelog.d"
+    # and "README.md" counts as reading changelog.d/README.md even when it
+    # excludes that file. Escalating runs more tests, never fewer; telling a
+    # joined path from unrelated literals would need path-expression analysis.
+    start = _commit(repo, {"app/news.py": 'DIR = "changelog.d"\nSKIP = {"README.md"}\n'}, "news")
+    head = _commit(repo, {"changelog.d/README.md": "# fragments\n"}, "fragment docs")
+    assert decide(repo, start, head)[0] == FULL
