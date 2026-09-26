@@ -269,7 +269,7 @@ _REAL_LOCAL_BIN = _REAL_HOME / ".local" / "bin"
 # thousands of errors, and the machine is left wedged at 100% full.
 #
 # Thresholds are tuned so the abort floor only catches runs that are already
-# doomed. CI shards the suite eight ways (`--splits 8`) and runs far leaner than
+# doomed. CI shards the suite (12 main jobs, 16 db_pg) and runs far leaner than
 # a single local invocation — a local-sized threshold must never abort a shard.
 # The number has come down twice, each time because the footprint it guarded
 # against shrank: 60 → 30 once every test-created DuckDB moved to 16 KiB blocks

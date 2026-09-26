@@ -90,6 +90,50 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=DEFAULT_LANE_BUDGET_MS,
         help=(f"Recorded-duration ceiling for --lane fast, in milliseconds (default {DEFAULT_LANE_BUDGET_MS:g})."),
     )
+    parser.addoption(
+        "--shard-files",
+        action="store",
+        default=None,
+        metavar="PATH",
+        help="Collect only the test files listed in PATH (one repo-relative path per line); ci.yml's test-shard.",
+    )
+
+
+_SHARD_FILES: pytest.StashKey[frozenset[Path]] = pytest.StashKey()
+
+
+def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
+    """The ``--shard-files`` list as resolved paths, or ``None`` without the option."""
+    listing = config.getoption("--shard-files")
+    if listing is None:
+        return None
+    if _SHARD_FILES not in config.stash:
+        root = config.rootpath
+        paths = frozenset(
+            (root / line.strip()).resolve() for line in Path(listing).read_text().splitlines() if line.strip()
+        )
+        if not paths:
+            raise pytest.UsageError(f"--shard-files {listing} lists no test files")
+        config.stash[_SHARD_FILES] = paths
+    return config.stash[_SHARD_FILES]
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Skip test files outside ``--shard-files``.
+
+    - pytest re-collects the enclosing package for every file given on the
+      command line, so ci.yml passes directories plus this list instead of
+      ~200 file paths.
+    - Only ``test_*.py`` / ``*_test.py`` files are filtered; directories and
+      conftests are always collected.
+    """
+    keep = _shard_files(config)
+    if keep is None or collection_path.suffix != ".py":
+        return None
+    name = collection_path.name
+    if (name.startswith("test_") or name.endswith("_test.py")) and collection_path.resolve() not in keep:
+        return True
+    return None
 
 
 def load_recorded_durations(path: Path = DURATIONS_PATH) -> dict[str, float]:
