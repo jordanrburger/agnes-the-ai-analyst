@@ -379,6 +379,65 @@ def test_a_second_completed_run_supersedes_the_first(pg_app):
     assert repo.active_run()["id"] == "r2"
 
 
+def test_stale_fit_does_not_clobber_the_newest_of_several_active_runs(pg_app):
+    """Devin review, PR #2945: ``complete_run``'s stale-fit guard used to read
+    ONE unordered active row (``.first()``); with more than one active run
+    (an invariant violation this test deliberately forces, e.g. a leftover
+    from before this fix shipped), a plan that returns the OLDER active row
+    first would wrongly conclude an in-between fit is not stale, and its
+    unconditional supersede would then clobber a genuinely NEWER active run.
+    The guard now compares against ``MAX(created_at)`` across every active
+    row, so a fit older than the newest active run is always recognized as
+    stale, regardless of row order. Both active rows are inserted directly
+    (rather than produced by two ordinary ``complete_run`` calls) so their
+    physical insertion order — "older" before "newer" — is exactly what a
+    plain, unordered scan would hand back first, reproducing the row order
+    the finding was about rather than depending on it by luck.
+    """
+    _facet(pg_app, "chat", "t1")
+    repo = session_topics_repo()
+
+    older_active_at = NOW
+    newer_active_at = NOW + timedelta(minutes=10)
+    stale_fit_at = NOW + timedelta(minutes=5)
+
+    from sqlalchemy import text as sql_text
+
+    from src.db_pg import get_engine
+
+    # Force the invariant-violating state this guard must survive: two runs
+    # active at once (normally impossible once this fix is live, but a
+    # pre-fix leftover or an out-of-band write could do it), inserted in
+    # "older" then "newer" physical order.
+    with get_engine().begin() as conn:
+        for run_id, created_at in (("older", older_active_at), ("newer", newer_active_at)):
+            conn.execute(
+                sql_text(
+                    "INSERT INTO session_topic_runs "
+                    "(id, created_at, completed_at, status, algorithm, random_seed, n_init, "
+                    " embedding_model, embedding_version) "
+                    "VALUES (:id, :created_at, :created_at, 'active', 'minibatch-kmeans', 1, 3, 'bge-small', 1)"
+                ),
+                {"id": run_id, "created_at": created_at},
+            )
+
+    repo.start_run(
+        "stale", created_at=stale_fit_at, random_seed=1, n_init=3, embedding_model="bge-small", embedding_version=1
+    )
+    repo.complete_run(
+        "stale", topics=[], assignments=[], k=1, n_conversations=1, mean_distance=0.3, completed_at=stale_fit_at
+    )
+
+    with get_engine().connect() as conn:
+        statuses = dict(
+            conn.execute(
+                sql_text("SELECT id, status FROM session_topic_runs WHERE id IN ('older', 'newer', 'stale')")
+            ).all()
+        )
+    assert statuses["stale"] == "superseded"
+    assert statuses["newer"] == "active"
+
+
 def test_delete_orphaned_assignments_drops_only_rows_whose_embedding_is_gone(pg_app):
     """The retraction sweep, discovered from the assignment side.
 

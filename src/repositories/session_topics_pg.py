@@ -182,10 +182,14 @@ class SessionTopicsPgRepository:
             this_created_at = conn.execute(
                 select(SessionTopicRun.created_at).where(SessionTopicRun.id == run_id)
             ).scalar_one()
-            current_active = conn.execute(
-                select(SessionTopicRun.created_at).where(SessionTopicRun.status == "active")
-            ).first()
-            if current_active is not None and current_active[0] > this_created_at:
+            # MAX, not an arbitrary row: if more than one run is ever active
+            # at once, comparing against a single, unordered "first" active
+            # row could pick an OLDER one and let this fit's unconditional
+            # supersede below clobber a genuinely newer active run.
+            current_active_created_at = conn.execute(
+                select(func.max(SessionTopicRun.created_at)).where(SessionTopicRun.status == "active")
+            ).scalar_one()
+            if current_active_created_at is not None and current_active_created_at > this_created_at:
                 # A run that started later is already active; this fit
                 # was working from older vectors, so leave it alone.
                 conn.execute(
