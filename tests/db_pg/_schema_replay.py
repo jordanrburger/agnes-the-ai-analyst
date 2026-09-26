@@ -4,13 +4,15 @@
   and keeps a ``pg_dump -n public`` of the result; later ones replay that dump.
 - Only calls made from test code (a ``tests.*`` module) are replayed. The app's own startup
   upgrade (``src/db_pg.py``), upgrades to a named revision and upgrades onto a non-empty
-  schema always run alembic.
+  schema always run alembic, as does every test in a ``test_alembic_*.py`` file or marked
+  ``real_alembic`` (see ``runs_real_alembic``).
 - If the dump cannot be taken, every later call runs alembic too.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -40,15 +42,24 @@ def _public_is_empty(engine: sa.Engine) -> bool:
     return count == 0
 
 
-def _take_dump(url: str) -> str:
-    """``public`` as replayable SQL: psql meta-commands and ``CREATE SCHEMA public`` dropped."""
-    target = sa.engine.make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
-    out = subprocess.run(
-        [_pg_dump_bin(), "--no-owner", "--no-privileges", "-n", "public", "--inserts", target],
+def run_pg_dump(url: str, *args: str) -> str:
+    """``pg_dump`` of ``url`` with ``args``; the password goes through ``PGPASSWORD``, not argv."""
+    target = sa.engine.make_url(url).set(drivername="postgresql")
+    env = dict(os.environ)
+    if target.password:
+        env["PGPASSWORD"] = str(target.password)
+    return subprocess.run(
+        [_pg_dump_bin(), *args, target.set(password=None).render_as_string(hide_password=False)],
         check=True,
         capture_output=True,
         text=True,
+        env=env,
     ).stdout
+
+
+def _take_dump(url: str) -> str:
+    """``public`` as replayable SQL: psql meta-commands and ``CREATE SCHEMA public`` dropped."""
+    out = run_pg_dump(url, "--no-owner", "--no-privileges", "-n", "public", "--inserts")
     return "\n".join(
         line for line in out.splitlines() if not line.startswith("\\") and line.strip() != "CREATE SCHEMA public;"
     )
@@ -91,6 +102,11 @@ def _upgrade(config, revision, *args, **kwargs):
     ):
         return _real_upgrade(config, revision, *args, **kwargs)
     return migrate_to_head(config)
+
+
+def runs_real_alembic(node) -> bool:
+    """Whether ``node`` tests the migrations themselves, so no upgrade in it may be replayed."""
+    return node.path.name.startswith("test_alembic_") or node.get_closest_marker("real_alembic") is not None
 
 
 def install() -> None:

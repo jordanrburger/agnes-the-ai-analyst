@@ -45,8 +45,8 @@ _schema_replay.install()
 
 @pytest.fixture(autouse=True)
 def _real_alembic_when_marked(request, monkeypatch):
-    """Tests marked ``real_alembic`` run every harness upgrade through alembic, not the dump."""
-    if request.node.get_closest_marker("real_alembic"):
+    """Migration tests run every harness upgrade through alembic, not the dump."""
+    if _schema_replay.runs_real_alembic(request.node):
         monkeypatch.setitem(_schema_replay._state, "disabled", True)
 
 

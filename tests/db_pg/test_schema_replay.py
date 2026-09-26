@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import builtins
 import re
-import subprocess
 import types
 from pathlib import Path
 
@@ -25,13 +24,7 @@ def _config(engine) -> Config:
 
 
 def _schema_only(engine) -> str:
-    target = sa.engine.make_url(str(engine.url)).set(drivername="postgresql").render_as_string(hide_password=False)
-    out = subprocess.run(
-        [_schema_replay._pg_dump_bin(), "--no-owner", "--no-privileges", "-s", "-n", "public", target],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    out = _schema_replay.run_pg_dump(str(engine.url), "--no-owner", "--no-privileges", "-s", "-n", "public")
     return "\n".join(line for line in out.splitlines() if not line.startswith("\\"))
 
 
@@ -87,6 +80,16 @@ def test_a_replayed_schema_matches_a_migrated_one(pg_engine, monkeypatch):
 @pytest.mark.real_alembic
 def test_a_real_alembic_test_is_never_replayed():
     assert _schema_replay._state["disabled"] is True
+
+
+def test_migration_test_files_are_never_replayed():
+    unmarked = types.SimpleNamespace(get_closest_marker=lambda name: None)
+    assert _schema_replay.runs_real_alembic(
+        types.SimpleNamespace(path=Path("test_alembic_0062_x.py"), **vars(unmarked))
+    )
+    assert not _schema_replay.runs_real_alembic(
+        types.SimpleNamespace(path=Path("test_jobs_contract.py"), **vars(unmarked))
+    )
 
 
 def test_only_test_code_is_replayed(pg_engine, monkeypatch):

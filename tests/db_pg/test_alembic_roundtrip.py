@@ -20,8 +20,6 @@ import sqlalchemy as sa
 
 from tests.db_pg.snapshot import snapshot_schema
 
-pytestmark = pytest.mark.real_alembic
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
