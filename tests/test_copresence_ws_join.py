@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
@@ -22,7 +21,7 @@ from app.chat.manager import ChatManager, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 class FakeSink:
@@ -38,8 +37,7 @@ class FakeSink:
 
 
 def _make_repo(tmp_path: Path) -> ChatRepository:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return ChatRepository(conn)
 
 

@@ -14,14 +14,13 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 # ---------------------------------------------------------------------------
 # (a) Repo-level roundtrip
@@ -30,8 +29,7 @@ from src.db import _ensure_schema
 
 @pytest.fixture
 def repo() -> ChatRepository:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return ChatRepository(conn)
 
 

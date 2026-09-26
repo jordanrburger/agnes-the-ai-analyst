@@ -18,7 +18,7 @@ This file covers:
 
 from __future__ import annotations
 
-import duckdb
+from tests._system_db import migrated_system_db
 
 
 def _auth(token: str) -> dict:
@@ -102,11 +102,10 @@ def test_resolve_sync_state_key_falls_back_to_name_when_unmatched(seeded_app):
 
 
 def test_backfill_migrates_name_keyed_rows_to_registry_id(tmp_path):
-    from src.db import _ensure_schema, _v123_to_v124
+    from src.db import _v123_to_v124
 
     db_path = tmp_path / "backfill.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
 
     conn.execute("INSERT INTO table_registry (id, name) VALUES ('web_sessions', 'Web Sessions')")
     conn.execute("INSERT INTO sync_state (table_id, rows, hash, status) VALUES ('Web Sessions', 10, 'h1', 'ok')")
@@ -135,11 +134,10 @@ def test_backfill_migrates_name_keyed_rows_to_registry_id(tmp_path):
 
 
 def test_backfill_is_idempotent(tmp_path):
-    from src.db import _ensure_schema, _v123_to_v124
+    from src.db import _v123_to_v124
 
     db_path = tmp_path / "backfill_idempotent.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
 
     conn.execute("INSERT INTO table_registry (id, name) VALUES ('orders', 'orders')")
     conn.execute("INSERT INTO sync_state (table_id, rows, hash, status) VALUES ('orders', 3, 'h', 'ok')")
@@ -156,11 +154,10 @@ def test_backfill_skips_collision_with_existing_row(tmp_path):
     """Pathological pre-existing state: a row already exists under the
     target id. The name-keyed row is left alone rather than raising on the
     sync_state.table_id primary-key collision."""
-    from src.db import _ensure_schema, _v123_to_v124
+    from src.db import _v123_to_v124
 
     db_path = tmp_path / "backfill_collision.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
 
     conn.execute("INSERT INTO table_registry (id, name) VALUES ('orders', 'Orders')")
     conn.execute("INSERT INTO sync_state (table_id, rows, hash, status) VALUES ('Orders', 1, 'h1', 'ok')")

@@ -26,6 +26,8 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
+from tests._system_db import migrated_system_db
+
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
@@ -132,14 +134,11 @@ def _seed_admin_token() -> str:
 
 class TestSchema:
     def test_column_exists_on_fresh_install(self, fresh_db):
-        import duckdb
-        from src.db import _ensure_schema
         import os
 
         db_path = os.path.join(fresh_db, "state", "system.duckdb")
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
-        conn = duckdb.connect(db_path)
-        _ensure_schema(conn)
+        conn = migrated_system_db(db_path)
         cols = {
             r[0]
             for r in conn.execute(
@@ -150,14 +149,11 @@ class TestSchema:
         conn.close()
 
     def test_column_defaults_false(self, fresh_db):
-        import duckdb
         import os
-        from src.db import _ensure_schema
 
         db_path = os.path.join(fresh_db, "state", "system.duckdb")
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
-        conn = duckdb.connect(db_path)
-        _ensure_schema(conn)
+        conn = migrated_system_db(db_path)
         conn.execute(
             "INSERT INTO users (id, email, name, created_at, updated_at) VALUES ('x', 'x@test', 'X', current_timestamp, current_timestamp)"
         )

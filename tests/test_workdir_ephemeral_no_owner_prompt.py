@@ -8,16 +8,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
-
 from app.chat.persistence import ChatRepository
 from app.chat.workdir import WorkdirManager
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 def _make_repo(tmp_path: Path) -> ChatRepository:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return ChatRepository(conn)
 
 

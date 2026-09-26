@@ -3,6 +3,8 @@ import asyncio
 
 import pytest
 
+from tests._system_db import migrated_system_db
+
 
 @pytest.fixture(autouse=True)
 def _clear_share_answers():
@@ -78,9 +80,7 @@ def test_send_ephemeral_posts_to_response_url(monkeypatch):
 
 
 def test_is_channel_allowlisted_default_deny_and_grant(tmp_path, monkeypatch):
-    import duckdb
     from services.slack_bot.binding import is_channel_allowlisted
-    from src.db import _ensure_schema
     from src.repositories.resource_grants import ResourceGrantsRepository
 
     # is_channel_allowlisted resolves the grant through the repo factory
@@ -88,8 +88,7 @@ def test_is_channel_allowlisted_default_deny_and_grant(tmp_path, monkeypatch):
     # in — so the seed must land where the factory's DuckDB provider
     # (get_system_db()) reads from, exactly like the real schema (the
     # "Everyone" system group is seeded by _ensure_schema).
-    conn = duckdb.connect(str(tmp_path / "system.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "system.duckdb"))
     monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
 
     everyone_id = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()[0]
