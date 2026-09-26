@@ -141,3 +141,123 @@ def test_every_reader_route_is_gated_by_the_host_scope(shared_app):
     assert not missing, (
         "reader routes missing Depends(_require_host_scope) — they would answer on the main origin: " + str(missing)
     )
+
+
+# -- the status bar (design spec §2, route/injection matrix) ---------------
+
+SHARE = "sharE1"
+
+
+class _FakeUsers:
+    """Just enough of ``users_repo()`` for the owner name/email lookup."""
+
+    def __init__(self, row: dict | None) -> None:
+        self.row = row
+
+    def get_by_id(self, user_id: str) -> dict | None:
+        return self.row
+
+
+def test_status_bar_tag_on_the_route_matrix(reader_client, reader_state, monkeypatch):
+    """Spec §2's route matrix: the status-bar script rides every route the
+    presenter does, and stays off the byte-exact ones and the embed."""
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: _FakeUsers({"id": "owner-1", "name": "Ada Lovelace", "email": "ada@example.com"}),
+    )
+    for path in (f"/p/{SHARE}", f"/p/{SHARE}/v/1", f"/p/{SHARE}/review/frame"):
+        body = reader_client.get(path).content
+        assert b'src="/_static/status-bar.js"' in body, path
+
+    for path in (f"/p/{SHARE}/raw", f"/p/{SHARE}/v/1?raw=1"):
+        body = reader_client.get(path).content
+        assert b"status-bar.js" not in body, path
+
+    embed = reader_client.get(f"/p/{SHARE}/v/1/embed").content
+    assert b"status-bar.js" not in embed
+
+    # The route matrix (design spec §2/§8.4): the review frame is still no
+    # data route -- `_status_tail` rides it, `_data_tail` never does.
+    review_body = reader_client.get(f"/p/{SHARE}/review/frame").content
+    assert b"agnes-artifact.js" not in review_body
+    assert b"data-token" not in review_body
+
+
+def test_status_bar_draft_attrs_name_owner(reader_client, reader_state, monkeypatch):
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: _FakeUsers({"id": "owner-1", "name": "Ada Lovelace", "email": "ada@example.com"}),
+    )
+    reader_state["artifact"]["status"] = "draft"
+    body = reader_client.get(f"/p/{SHARE}").text
+    assert 'data-status="draft"' in body
+    assert 'data-owner-name="Ada Lovelace"' in body
+
+
+def test_status_bar_anonymous_gets_no_owner_email_no_finalize(reader_client, reader_state, monkeypatch):
+    """No draft "Mark as final" action and no author email beyond what the
+    owner already exposes, for an anonymous public-link reader (Review Focus
+    item 5)."""
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: _FakeUsers({"id": "owner-1", "name": "Ada Lovelace", "email": "ada@example.com"}),
+    )
+    body = reader_client.get(f"/p/{SHARE}").text
+    assert "data-owner-email" not in body
+    assert 'data-may-finalize="0"' in body
+
+
+def test_status_bar_anonymous_with_a_nameless_owner_never_sees_the_email(reader_client, reader_state, monkeypatch):
+    """A user row with no ``name`` used to fall back to ``email`` for
+    ``owner_name`` unconditionally, leaking it to an anonymous reader through
+    ``data-owner-name`` even though ``data-owner-email`` was correctly
+    withheld. The fallback is now signed-in-only, like the attribute itself."""
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: _FakeUsers({"id": "owner-1", "name": None, "email": "ada@example.com"}),
+    )
+    body = reader_client.get(f"/p/{SHARE}").text
+    assert "data-owner-email" not in body
+    assert "ada@example.com" not in body
+    assert 'data-owner-name="the owner"' in body
+
+
+def test_status_bar_final_without_expiry_tag_present_but_inert(reader_client, reader_state, monkeypatch):
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers(None))
+    reader_state["artifact"]["status"] = "final"
+    body = reader_client.get(f"/p/{SHARE}").text
+    assert 'src="/_static/status-bar.js"' in body
+    assert 'data-status="final"' in body
+    assert "data-expires-at" not in body
+
+
+def test_status_bar_held_attrs_only_for_signed_in_viewer_mode(reader_client, reader_state, monkeypatch):
+    """The held bar never appears for an anonymous reader: there is no
+    viewer-mode data for one to hold in the first place (Review Focus item 5)."""
+    from app.artifacts import reader_auth
+    from src.artifacts.secrets import mint_viewer_cookie
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers(None))
+    reader_state["artifact"]["data_mode"] = "viewer"
+    hold = {
+        "state": "pending",
+        "error": "code_review_pending",
+        "message": "Live data appears after the automatic security check of this version.",
+    }
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: hold)
+
+    anon_body = reader_client.get(f"/p/{SHARE}").text
+    assert "data-hold-state" not in anon_body
+
+    monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "reader-1"})
+    reader_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie("reader-1", HOST), domain=HOST)
+    signed_body = reader_client.get(f"/p/{SHARE}").text
+    assert 'data-hold-state="pending"' in signed_body
+    assert "data-hold-message=" in signed_body
+
+
+def test_status_bar_static_files_registered():
+    from app.api.artifacts_reader import _STATIC_FILES
+
+    assert _STATIC_FILES["status-bar.js"][0] == "artifacts/status-bar.js"
+    assert _STATIC_FILES["status-bar.css"][0] == "artifacts/status-bar.css"

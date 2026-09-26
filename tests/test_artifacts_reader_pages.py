@@ -250,6 +250,153 @@ def test_menu_has_present_item():
     assert "data-agnes-chrome" in js
 
 
+def test_status_bar_tag_draft_attrs_name_owner():
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name="Ada Lovelace",
+        owner_email="ada@example.com",
+        may_finalize=True,
+        detail_url="https://agnes.example.com/artifacts/pub_1",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert tag.startswith('<script src="/_static/status-bar.js"')
+    assert 'data-status="draft"' in tag
+    assert 'data-owner-name="Ada Lovelace"' in tag
+    assert 'data-owner-email="ada@example.com"' in tag
+    assert 'data-may-finalize="1"' in tag
+    assert 'data-detail-url="https://agnes.example.com/artifacts/pub_1"' in tag
+    assert "data-expires-at" not in tag
+    assert "data-hold-state" not in tag
+
+
+def test_status_bar_tag_final_without_expiry_tag_present_but_inert():
+    tag = pages.status_bar_script_tag(
+        status="final",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="https://agnes.example.com/artifacts/pub_1",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert 'data-status="final"' in tag
+    assert "data-expires-at" not in tag
+
+
+def test_status_bar_tag_held_attrs():
+    tag = pages.status_bar_script_tag(
+        status="final",
+        owner_name="Ada Lovelace",
+        owner_email="ada@example.com",
+        may_finalize=False,
+        detail_url="https://agnes.example.com/artifacts/pub_1",
+        expires_at="2027-01-01T00:00:00+00:00",
+        hold_state="pending",
+        hold_message="Live data appears after the automatic security check of this version.",
+        support_url="https://agnes.example.com/",
+    )
+    assert 'data-expires-at="2027-01-01T00:00:00+00:00"' in tag
+    assert 'data-hold-state="pending"' in tag
+    assert 'data-hold-message="Live data appears after the automatic security check of this version."' in tag
+    assert 'data-support-url="https://agnes.example.com/"' in tag
+
+
+def test_status_bar_tag_anonymous_gets_no_owner_email_no_finalize():
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name="the owner",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert "data-owner-email" not in tag
+    assert 'data-may-finalize="0"' in tag
+    assert "data-detail-url" not in tag
+
+
+def test_status_bar_tag_escapes_attributes():
+    nasty = '"><script>alert(1)</script>'
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name=nasty,
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at=None,
+        hold_state=None,
+        hold_message=nasty,
+        support_url=None,
+    )
+    assert "<script>alert(1)" not in tag
+    assert "&lt;script&gt;" in tag
+
+
+def test_status_bar_css_byte_identical():
+    """Mirrors the ``menu.css`` / ``present.css`` pins above.
+
+    If this fails: copy ``status-bar.css`` into the ``CSS`` template literal
+    in ``status-bar.js`` verbatim, or change both.
+    """
+    css = (STATIC / "status-bar.css").read_text()
+    js = (STATIC / "status-bar.js").read_text()
+    embedded = js.split("var CSS = `", 1)[1].split("`", 1)[0]
+    assert embedded.strip() == css.strip(), "status-bar.css and status-bar.js's CSS constant have drifted"
+
+
+def test_status_bar_static_file_registered():
+    from app.api.artifacts_reader import _STATIC_FILES
+
+    assert _STATIC_FILES["status-bar.js"] == ("artifacts/status-bar.js", "application/javascript; charset=utf-8")
+    assert _STATIC_FILES["status-bar.css"] == ("artifacts/status-bar.css", "text/css; charset=utf-8")
+
+
+def test_status_bar_root_carries_agnes_chrome_and_the_window_global():
+    js = _code(STATIC / "status-bar.js")
+    assert "data-agnes-chrome" in js
+    assert "window.AgnesStatusBar" in js
+    assert "collapse:" in js
+    assert "refresh:" in js
+
+
+def test_status_bar_restores_the_original_body_padding_rather_than_clearing_it():
+    """A fixed stack never appears without SOME height, so the naive form
+    (``body.style.paddingTop = height + "px"`` / ``""`` when empty) always
+    overrides whatever padding the author's own document declared. The fix
+    keeps the author's original inline value (or removes the property if
+    there was none) once no bar is showing, and adds the bar's height on top
+    of the author's own COMPUTED padding rather than replacing it."""
+    js = _code(STATIC / "status-bar.js")
+    assert "originalPaddingTopInline" in js
+    assert "basePaddingTop" in js
+    assert "removeProperty" in js
+    assert 'bodyEl.style.paddingTop = ""' not in js
+
+
+def test_status_bar_expiry_date_reads_in_utc_off_by_the_exclusive_instant():
+    """``expires_at`` is the EXCLUSIVE boundary (a date-only expiry of the
+    26th is stored as the 27th 00:00:00Z); showing that instant directly, or
+    in local time, both misdate the "Valid until"/"Expired on" day for a
+    reader east of UTC."""
+    js = _code(STATIC / "status-bar.js")
+    assert 'timeZone: "UTC"' in js
+    assert "deadline.getTime() - 1" in js
+
+
+def test_status_bar_mailto_is_percent_encoded_but_keeps_the_at_sign():
+    js = _code(STATIC / "status-bar.js")
+    assert "encodeURIComponent(address)" in js
+    assert '.replace(/%40/g, "@")' in js
+
+
 def test_review_helper_posts_only_to_its_data_origin():
     """A ``postMessage`` target of ``"*"`` in the frame would let any page
     that managed to embed it receive the reader's selections."""
@@ -318,7 +465,7 @@ def test_reader_menu_js_builds_its_dom_without_parsing_markup():
     assert "/api/" not in js  # the menu calls nothing
 
 
-def test_the_six_artifact_assets_exist_and_are_the_static_allowlist():
+def test_the_artifact_assets_exist_and_are_the_static_allowlist():
     from app.api.artifacts_reader import _STATIC_FILES
 
     ours = {name for name, (rel, _ct) in _STATIC_FILES.items() if rel.startswith("artifacts/")}
@@ -336,6 +483,8 @@ def test_the_six_artifact_assets_exist_and_are_the_static_allowlist():
         "present.js",
         "slide-model.js",
         "present.css",
+        "status-bar.js",
+        "status-bar.css",
     }
     for relative, _ct in _STATIC_FILES.values():
         assert (Path("app/web/static") / relative).is_file(), relative

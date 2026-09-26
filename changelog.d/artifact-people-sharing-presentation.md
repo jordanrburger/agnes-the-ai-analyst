@@ -25,3 +25,10 @@
   — when SMTP is configured, and messages their linked Telegram or Slack.
   Removing or lowering access sends nothing; a delivery failure never fails
   the share.
+- **Status bars on the reader host.** Every artifact page now shows a
+  small bar for what it needs to say: "Draft" (with "Mark as final" for
+  Editors), "Valid until"/"Expired" for a final artifact with an expiry
+  date, and "Data held" (with "Contact the author" and, when configured,
+  "Agnes support") when a viewer-mode version's live data is on hold. The
+  expiry bar switches from "Valid until" to "Expired" on its own, without a
+  reload, and the held bar follows the artifact's live-data manifest.

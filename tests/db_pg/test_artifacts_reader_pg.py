@@ -168,7 +168,12 @@ def test_meta_and_versions_report_the_real_rows(client, published):
 
 
 def test_meta_exposes_expires_at(client, published):
-    """Task 10: the status bar's expiry, when the artifact is final."""
+    """Task 10: the status bar's expiry, when the artifact is final.
+
+    Task 11: T-separated (``.isoformat()``), never space-separated (``str()``
+    on a ``datetime``) -- the status bar's JS ``Date`` parses the former in
+    every engine, including Safari, and mis-parses the latter.
+    """
     from datetime import UTC, datetime
 
     svc, artifact_id = published["service"], published["artifact"]["id"]
@@ -176,6 +181,8 @@ def test_meta_exposes_expires_at(client, published):
     share = published["artifact"]["share_id"]
     meta = client.get(f"/p/{share}/meta").json()
     assert meta["status"] == "final"
+    assert "T" in meta["expires_at"], meta["expires_at"]
+    assert " " not in meta["expires_at"], meta["expires_at"]
     assert datetime.fromisoformat(meta["expires_at"]).astimezone(UTC).isoformat() == "2027-01-01T00:00:00+00:00"
 
 
