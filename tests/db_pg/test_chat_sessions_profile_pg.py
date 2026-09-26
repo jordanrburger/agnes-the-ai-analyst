@@ -21,6 +21,7 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,7 +30,6 @@ AGENT = "agent-builder"
 
 @pytest.fixture
 def repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     from src.repositories.chat_sessions_pg import ChatSessionPgRepository
@@ -37,7 +37,7 @@ def repo(pg_engine):
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
     return ChatSessionPgRepository(pg_engine)
 
 

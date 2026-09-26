@@ -113,6 +113,20 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "mermaid.min.js": ("vendor/mermaid.min.js", "application/javascript; charset=utf-8"),
     "highlight.min.js": ("vendor/highlight.min.js", "application/javascript; charset=utf-8"),
     "highlight.min.css": ("vendor/highlight.min.css", "text/css; charset=utf-8"),
+    "chart.umd.min.js": ("vendor/chart.umd.min.js", "application/javascript; charset=utf-8"),
+    "echarts.min.js": ("vendor/echarts.min.js", "application/javascript; charset=utf-8"),
+    "d3.min.js": ("vendor/d3.min.js", "application/javascript; charset=utf-8"),
+    "topojson-client.min.js": ("vendor/topojson-client.min.js", "application/javascript; charset=utf-8"),
+    "world-countries-110m.js": ("vendor/world-countries-110m.js", "application/javascript; charset=utf-8"),
+    "tabulator.min.js": ("vendor/tabulator.min.js", "application/javascript; charset=utf-8"),
+    "tabulator.min.css": ("vendor/tabulator.min.css", "text/css; charset=utf-8"),
+    "three.iife.min.js": ("vendor/three.iife.min.js", "application/javascript; charset=utf-8"),
+    "katex.min.js": ("vendor/katex.min.js", "application/javascript; charset=utf-8"),
+    "katex-auto-render.min.js": ("vendor/katex-auto-render.min.js", "application/javascript; charset=utf-8"),
+    "katex.min.css": ("vendor/katex.min.css", "text/css; charset=utf-8"),
+    "cytoscape.min.js": ("vendor/cytoscape.min.js", "application/javascript; charset=utf-8"),
+    "anime.umd.min.js": ("vendor/anime.umd.min.js", "application/javascript; charset=utf-8"),
+    "rough.min.js": ("vendor/rough.min.js", "application/javascript; charset=utf-8"),
     "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
@@ -2874,7 +2888,7 @@ def design_system(ref: str, v: int | None = None) -> Response:
         bundle,
         base,
         dark,
-        chartjs_url="",
+        chartjs_url="/_static/chart.umd.min.js",
         mermaid_url="/_static/mermaid.min.js",
         render_markdown=_render_markdown_body,
     )
@@ -2961,7 +2975,9 @@ def design_system_starter(ref: str, v: int | None = None) -> Response:
 
     _meta, _version, bundle = _design_bundle(ref, v)
     base, dark = _token_sets(bundle)
-    body = starter_html(bundle, base, dark, chartjs_url="", mermaid_url="/_static/mermaid.min.js")
+    body = starter_html(
+        bundle, base, dark, chartjs_url="/_static/chart.umd.min.js", mermaid_url="/_static/mermaid.min.js"
+    )
     response = PlainTextResponse(body, media_type="text/plain; charset=utf-8")
     apply_chrome_headers(response)
     return response

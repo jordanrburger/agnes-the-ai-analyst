@@ -364,6 +364,7 @@ class ArtifactsPgRepository:
         offset: int = 0,
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
+        owner: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -412,8 +413,11 @@ class ArtifactsPgRepository:
         substring (``%``/``_`` escaped). ``tag`` must already be normalized;
         ``keyword`` (normalized too) keeps rows whose head version carries
         exactly that keyword. ``watching`` keeps only rows the caller watches
-        (``artifact_watches``), and every row carries ``i_watch``. Returns
-        ``(rows, total)``.
+        (``artifact_watches``), and every row carries ``i_watch``. ``owner``
+        is an exact ``owner_user_id`` filter, applied on top of the
+        visibility predicate above -- it never widens what the caller may
+        see, only narrows it, exactly like ``view``/``status``/``tag``.
+        Returns ``(rows, total)``.
         """
         if view not in ("mine", "shared", "all", "instance"):
             raise ValueError(f"unknown view: {view!r}")
@@ -458,6 +462,9 @@ class ArtifactsPgRepository:
             where += " AND p.status <> 'trashed'"
         if has_live_data is not None:
             where += " AND p.data_mode <> 'none'" if has_live_data else " AND p.data_mode = 'none'"
+        if owner:
+            where += " AND p.owner_user_id = :owner"
+            params["owner"] = owner
         # A restricted principal never sees the person's private tags, so
         # they take no part in its filtering, search, total or projection —
         # any of those would let it probe a label it cannot read.

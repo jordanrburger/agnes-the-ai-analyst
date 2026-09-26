@@ -26,20 +26,19 @@ import os
 from pathlib import Path
 from unittest import mock
 
-import duckdb
 import pytest
 from filelock import FileLock
 
 from app.chat.memory_rules import materialize_memory_rules, render_memory_rule_files
 from app.chat.persistence import ChatRepository
 from app.chat.workdir import WorkdirManager
-from src.db import _ensure_schema
 from src.memory_rules import (
     WRITER_PULL,
     WRITER_SANDBOX,
     render_rule_files,
     write_rule_files,
 )
+from tests._system_db import migrated_system_db
 
 REQUIRED = {"id": "ki_req1", "title": "Revenue rule", "content": "Exclude test accounts."}
 APPROVED = {"id": "ki_ok1", "title": "Naming", "content": "Prefix staging tables with stg_."}
@@ -727,8 +726,7 @@ def test_an_agent_scoped_to_no_memory_gets_none_of_it(seeded_app):
 @pytest.fixture
 def workdir(tmp_path):
     """A WorkdirManager plus a recording corporate-memory hook."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     bundled = tmp_path / "bundled"
     (bundled / ".claude").mkdir(parents=True)
     (bundled / "CLAUDE.md").write_text("bundled", encoding="utf-8")

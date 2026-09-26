@@ -9,10 +9,10 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
 from cli.update_check import UpdateInfo
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

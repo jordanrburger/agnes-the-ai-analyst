@@ -1980,6 +1980,13 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin approved a version's viewer-mode live data despite the security review ('approve anyway'), "
         "or revoked an approval; the reason is stored on the version.",
     ),
+    "artifact.code_review.model_probe": AuditEvent(
+        "artifact.code_review.model_probe",
+        "mutation",
+        "An admin's test call to the model the artifact security check would use (the 'Test model' button, "
+        "or the check a save of a new model runs first); records the model, provider, outcome and reason, "
+        "and a failed check on save means the model was not saved.",
+    ),
     "artifact.unlock": AuditEvent(
         "artifact.unlock",
         "auth",

@@ -1544,6 +1544,20 @@ _EXEMPT: dict[str, str] = {
         "standing exemption in CONTRIBUTING.md: it discloses whether "
         "outbound delivery to an admin-chosen external collector is healthy"
     ),
+    "/api/admin/artifacts/code-review/models": (
+        "the option list of the security check's model picker on "
+        "/admin/server-config — instance configuration UI support, like the "
+        "grandfathered GET/POST /api/admin/server-config it feeds; the value "
+        "itself is set through that endpoint (and so through `agnes admin "
+        "config apply`), which runs the same model probe as a guard"
+    ),
+    "/api/admin/artifacts/code-review/test": (
+        "the 'Test model' button next to that picker: one admin-only test "
+        "call to a model before choosing it. Instance configuration, not an "
+        "analyst task, and deliberately no MCP tool (an agent spending model "
+        "calls to poke the provider is no affordance); the save path already "
+        "runs the same probe for every CLI/API caller"
+    ),
     "/api/admin/server-config/overlay": (
         "raw editable-section-only instance.yaml overlay — the export "
         "projection behind `agnes admin config export`/`apply` (Track D3), "

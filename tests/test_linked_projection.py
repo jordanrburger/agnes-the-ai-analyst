@@ -11,15 +11,14 @@ import pytest
 
 from src.data_apps import keboola_adapter as adapter
 from src.data_apps.linked_projection import project
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.data_apps import DataAppsRepository
 
-    conn = duckdb.connect(str(tmp_path / "sys.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "sys.duckdb"))
     yield DataAppsRepository(conn)
     conn.close()
 

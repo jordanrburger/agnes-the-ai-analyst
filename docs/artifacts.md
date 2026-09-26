@@ -733,6 +733,19 @@ only show under the trash filter on the page), *has live data*, one of the
 caller's tags, and one keyword of the head version (`keyword`, exact). Sort by updated, created, opens or title;
 pages of 50 (200 when grouped).
 
+`owner` (`GET /api/artifacts?owner=<user_id>`, `agnes artifact list --owner
+<user_id>`, MCP `artifact_list(owner=…)`) is a separate, EXACT
+`owner_user_id` filter — not to be confused with `q`, which only ORs an
+owner name/email substring in with title, summary, keywords and tags and so
+cannot answer "everything owned by X". On the page, clicking an owner's name
+in the Owner column (including "You") sets this filter, clears any active
+`q` (an owner substring match would otherwise pull other owners' rows back
+in) and resets to page one, keeping every other active filter; a removable
+"Owner: <name>" chip appears next to the filter bar while it is active. An
+id that does not exist, or one whose artifacts are not visible to the
+caller, returns the same empty page as any other filter matching nothing —
+never a `404` or other existence signal.
+
 Each row carries the head version's summary as one muted line under the
 title (cut with an ellipsis, the full text on hover), its owner, reach
 (link visibility plus the sharing badge,
@@ -1863,9 +1876,12 @@ Why each piece earns its place:
   WebSocket, `sendBeacon`).
 - **`worker-src 'none'`** stops a service worker from installing itself as a
   persistent interceptor for the whole host.
-- **`script-src 'self' 'unsafe-inline'`** exists for the two vendored
-  libraries under `/_static/` and the author's own inline scripts — no
-  `https:`, so an artifact cannot pull a script off the network.
+- **`script-src 'self' 'unsafe-inline'`** exists for the vendored
+  visualization libraries under `/_static/` (mermaid, highlight.js,
+  Chart.js, Apache ECharts, D3, Tabulator, Three.js, KaTeX, Cytoscape.js,
+  anime.js, Rough.js — see `app/web/static/vendor/LICENSES.md`) and the
+  author's own inline scripts — no `https:`, so an artifact cannot pull a
+  script off the network.
 - **`Cache-Control: private, no-store`** rather than a revalidation policy:
   a reader's access is re-checked per request (grants can be revoked, a
   password epoch can move), so a shared cache holding one byte of a

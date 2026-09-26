@@ -1106,6 +1106,63 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
 
 
+def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
+    """Refuse a new ``artifacts.code_review.model`` the provider cannot serve.
+
+    A model the configured provider does not offer breaks every security
+    check silently (each review errors and per-reader live data stays held),
+    so a CHANGED, non-empty model must first answer one tiny call through
+    the review's own client path (``src.artifacts.code_review.probe_model``,
+    the same probe the panel's "Test model" button runs). Empty always saves
+    (it means "the model in the AI settings"); the stored value is not
+    re-probed, so re-saving the section never fails on a transient outage.
+    Runs after ``_validate_artifacts_section`` and before the overlay lock —
+    the probe is a network call.
+    """
+    patch = sections.get("artifacts")
+    code_review_patch = patch.get("code_review") if isinstance(patch, dict) else None
+    model = code_review_patch.get("model") if isinstance(code_review_patch, dict) else None
+    if not isinstance(model, str) or not model.strip():
+        return
+    from src.artifacts import code_review
+
+    if model.strip() == (code_review.review_config().get("model") or ""):
+        return
+    if sections.get("ai"):
+        # The probe runs against the STORED AI settings; tested alongside an
+        # unsaved `ai` change it would vouch for a provider the next review
+        # does not use (or refuse a model only the new one serves).
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "artifacts.code_review.model was not saved: the AI settings change in the same save. "
+                "Save the AI settings first, then pick and test the model."
+            ),
+        )
+    result = code_review.probe_model(model.strip())
+    log_safe(
+        user_id=user.get("id"),
+        action="artifact.code_review.model_probe",
+        resource="artifacts.code_review.model",
+        params={
+            "trigger": "save",
+            "model": result.get("model"),
+            "provider": result.get("provider"),
+            "ok": bool(result.get("ok")),
+            "reason": result.get("reason"),
+            "latency_ms": result.get("latency_ms"),
+        },
+    )
+    if not result.get("ok"):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.code_review.model was not saved: the model '{model.strip()}' failed a test call. "
+                f"{result.get('detail') or ''}".strip()
+            ),
+        )
+
+
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse what ``support_config`` would ignore or refuse at read time.
 
@@ -2397,10 +2454,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": (
-                        "Model id the security check uses, e.g. claude-opus-5-5. Empty = the "
-                        "model in the AI settings (`ai:`). Read on every check, so a save "
-                        "applies to the next check without a restart. Must be a model the "
-                        "configured AI provider serves."
+                        "Which AI model reviews a version's code before live data reaches "
+                        "it. Pick one your AI provider offers, or keep Default to use the "
+                        "model in the AI settings. Use Test model to check it answers; a "
+                        "model that fails the test is not saved. Applies to the next check, "
+                        "no restart."
                     ),
                 },
             },
@@ -5398,6 +5456,10 @@ async def update_server_config(
     # never typed.
     _validate_support_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
+    # A network call with a 30 s budget: off the event loop.
+    from starlette.concurrency import run_in_threadpool
+
+    await run_in_threadpool(_probe_artifacts_code_review_model, scrubbed_sections, user)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their

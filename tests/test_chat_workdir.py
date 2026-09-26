@@ -10,18 +10,16 @@ tests/test_chat_persistence.py) are:
 import json
 from pathlib import Path
 
-import duckdb
 import pytest
 
 from app.chat.persistence import ChatRepository
 from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def workdir_mgr(tmp_path: Path) -> WorkdirManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -157,8 +155,7 @@ def test_purge_user_removes_root(workdir_mgr: WorkdirManager):
 
 
 def _mgr_with_render(tmp_path: Path, render) -> WorkdirManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -220,8 +217,7 @@ def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path)
         zf.writestr(".claude/settings.json", "{}")
     zip_bytes = buf.getvalue()
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -551,8 +547,7 @@ def _fake_export(names: "list[str]", *, boom: bool = False):
 
 
 def _mgr(tmp_path: Path, export) -> WorkdirManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     bundled = tmp_path / "bundled"
     (bundled / ".claude").mkdir(parents=True)
     (bundled / "CLAUDE.md").write_text("default")

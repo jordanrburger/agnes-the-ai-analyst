@@ -1,6 +1,6 @@
 ---
 name: artifact-publisher
-description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, comments and design systems. Use when the user wants to share a document, report, diagram or dashboard as a public or instance-wide URL, or asks to comment on, version, review, or apply a design system to an artifact.
+description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, comments and design systems. Use when the user wants to share a document, report, diagram or dashboard as a public or instance-wide URL, or asks to comment on, version, review, or apply a design system to an artifact — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula.
 ---
 
 # Agnes Artifacts
@@ -695,13 +695,39 @@ HTML unlock form instead.
 ## Content authoring guidance for agents
 
 - **Artifacts must be self-contained single HTML documents.** Inline all
-  CSS and JavaScript in `<style>`/`<script>` tags, embed images as data
-  URIs rather than linking to external image hosts.
-- **External CDN libraries are allowed** for well-known libraries served
-  over HTTPS (`mermaid`, `chart.js`, `highlight.js`). Don't rely on
-  arbitrary third-party scripts.
+  CSS and JavaScript in `<style>`/`<script>` tags, embed images (and any
+  non-system font) as `data:` URIs rather than linking to external hosts.
+- **No external CDN — the reader host's CSP forbids it.** `script-src 'self'
+  'unsafe-inline'` has no `https:`, so a `<script src="https://...">` never
+  loads, and `connect-src` admits only the reader host (the live-data routes),
+  so a `fetch()`/`XMLHttpRequest` to any other host is blocked
+  just as completely. The only scripts an artifact can load are Agnes's own,
+  from `/_static/<name>`.
+- **Visualizations** — pick the tool by what you're showing: Chart.js
+  (`/_static/chart.umd.min.js`) for a standard bar/line/pie chart; Apache
+  ECharts (`/_static/echarts.min.js`) for a richer interactive dashboard or a
+  choropleth map; D3 (`/_static/d3.min.js`) for a bespoke visualization
+  neither chart library covers; Tabulator (`/_static/tabulator.min.js` +
+  `.css`) for a sortable/filterable data table; Three.js
+  (`/_static/three.iife.min.js`) for a genuinely 3D visual; KaTeX
+  (`/_static/katex.min.js` + `katex-auto-render.min.js` + `.css`) for a math
+  formula; Cytoscape.js (`/_static/cytoscape.min.js`) for a network/graph
+  diagram; Mermaid for a diagram from text (below); hand-written inline SVG
+  for a simple illustration; a plain HTML `<table>` styled with `--ds-*`
+  tokens when nothing fancier is needed. Read
+  `references/visualizations.md` before using any of these — it has the
+  exact tag(s) and a short working recipe for each, plus the shared rules
+  (colors from `--ds-chart-N`/`window.DS_PALETTE`, respect
+  `prefers-color-scheme`/`prefers-reduced-motion`, an accessible name and a
+  data table alongside any canvas/WebGL chart, and: after publishing, open
+  the page and confirm it actually rendered with no CSP error in the
+  console).
 - **Mermaid diagrams**: publish Markdown with ```mermaid``` fenced code
   blocks and let Agnes's own template render them.
+- **Fonts:** an applied design system's Google Fonts `<link
+  rel="stylesheet">` does NOT load in a published artifact — `style-src
+  'self'` refuses the external stylesheet. Rely on the font stack's own
+  fallback fonts, or embed a specific font as a `data:` URI `@font-face`.
 - **Size limit**: keep the total built HTML under `artifacts.limits.
   max_html_bytes` (default 30 MB).
 - **Responsive and dark-mode aware**: use relative units and avoid

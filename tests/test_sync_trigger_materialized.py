@@ -14,16 +14,15 @@ import duckdb
 import pytest
 
 from connectors.bigquery.access import BqAccess, BqProjects
-from src.db import _ensure_schema
 from src.repositories.sync_state import SyncStateRepository
 from src.repositories.table_registry import TableRegistryRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def system_db(tmp_path, monkeypatch):
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
 
     # _run_materialized_pass reads through the module-level factories
@@ -303,13 +302,9 @@ def test_run_sync_keboola_timeout_does_not_skip_materialized(tmp_path, monkeypat
     the next trigger."""
     import subprocess as _sp
 
-    import duckdb
-
-    from src.db import _ensure_schema
 
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
 
     repo = TableRegistryRepository(conn)
     # One Keboola row (drives the extractor subprocess) + one materialized
@@ -389,13 +384,10 @@ def test_run_sync_runs_materialized_pass_on_bq_only_deployment(
     that case → materialized pass + orchestrator rebuild were dead code.
     Post-fix: run_extractor_subprocess flag skips just the Keboola
     subprocess, and the materialized pass still fires."""
-    import duckdb
 
-    from src.db import _ensure_schema
 
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
 
     repo = TableRegistryRepository(conn)
     # Materialized BQ row — would be invisible to list_local('bigquery').
@@ -457,13 +449,10 @@ def test_run_sync_result_sink_captures_materialized_summary(tmp_path, monkeypatc
     materialized pass's skip/error detail (previously visible only in
     server logs) so `app.worker.kinds._run_data_refresh` can thread it
     into `GET /api/jobs/{id}`'s stored result."""
-    import duckdb
 
-    from src.db import _ensure_schema
 
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
     repo = TableRegistryRepository(conn)
     repo.register(
         id="m1",

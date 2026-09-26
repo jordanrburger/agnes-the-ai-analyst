@@ -4,9 +4,8 @@ completion (issue #2535, polling re-scope of #412)."""
 import json
 from unittest.mock import MagicMock, patch
 
-from typer.testing import CliRunner
-
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

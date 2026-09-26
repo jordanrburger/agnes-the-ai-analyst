@@ -7,13 +7,12 @@ tests/test_chat_db_migration.py) are:
   - ``_ensure_schema(conn)``         to migrate it to the current version
 """
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
 
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
+from tests._system_db import migrated_system_db
 
 
 # ---------------------------------------------------------------------------
@@ -23,8 +22,7 @@ from app.chat.types import Surface
 
 @pytest.fixture
 def repo() -> ChatRepository:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return ChatRepository(conn)
 
 
@@ -283,13 +281,10 @@ def test_daily_anthropic_tokens(repo: ChatRepository):
 
 
 def test_v69_flags_default_false_and_sender_email_roundtrip(tmp_path):
-    import duckdb
-    from src.db import _ensure_schema
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     s = repo.create_session(user_email="o@x.com", surface=Surface.WEB)
     assert s.is_co_session is False and s.ephemeral is False
@@ -299,13 +294,10 @@ def test_v69_flags_default_false_and_sender_email_roundtrip(tmp_path):
 
 
 def test_participant_crud_and_list_for_participant(tmp_path):
-    import duckdb
-    from src.db import _ensure_schema
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     s = repo.create_session(user_email="o@x.com", surface=Surface.WEB)
     repo.add_session_participant(session_id=s.id, user_email="o@x.com", user_id="u-o", role="owner")
@@ -321,13 +313,10 @@ def test_participant_crud_and_list_for_participant(tmp_path):
 
 
 def test_fork_session_as_co_session(tmp_path):
-    import duckdb
-    from src.db import _ensure_schema
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     s0 = repo.create_session(user_email="o@x.com", surface=Surface.WEB)
     s1 = repo.fork_session_as_co_session(
@@ -349,13 +338,10 @@ def test_fork_session_as_co_session(tmp_path):
 
 
 def test_hard_delete_removes_participants_first(tmp_path):
-    import duckdb
-    from src.db import _ensure_schema
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     s = repo.create_session(user_email="gone@x.com", surface=Surface.WEB)
     repo.add_session_participant(session_id=s.id, user_email="gone@x.com", user_id="u-g", role="owner")
@@ -380,14 +366,10 @@ def test_both_forks_honour_an_explicit_session_id(tmp_path):
     """
     import uuid
 
-    import duckdb
-
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
-    from src.db import _ensure_schema
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     s0 = repo.create_session(user_email="o@x.com", surface=Surface.WEB)
 
@@ -431,14 +413,11 @@ def test_duckdb_accepts_the_builder_marker_and_drops_it(tmp_path):
     and reopening a draft starts a fresh one — which is degraded, not broken,
     and never a 500 in the middle of someone's turn.
     """
-    import duckdb
 
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
-    from src.db import _ensure_schema
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
 
     created = repo.create_session(
@@ -460,14 +439,11 @@ def test_duckdb_releases_no_subject_because_it_marks_none(tmp_path):
     """The A3 degradation for the release path: the frozen backend stores no
     marker, so it hides nothing and has nothing to hand back. It must answer
     0 rather than raise — `delete_agent` calls this on every delete."""
-    import duckdb
 
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
-    from src.db import _ensure_schema
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     repo.create_session(
         user_email="o@x.com",

@@ -25,6 +25,17 @@ import pytest
 import yaml
 
 
+@pytest.fixture(autouse=True)
+def _model_probe_passes(monkeypatch):
+    """A new model is probed before it is saved (a real model call); these
+    tests are about which keys are writable, so every probe passes here —
+    tests/test_artifacts_code_review_model_picker.py covers the probe."""
+    monkeypatch.setattr(
+        "src.artifacts.code_review.probe_model",
+        lambda model: {"ok": True, "provider": "anthropic", "model": model, "latency_ms": 1, "detail": "ok"},
+    )
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 

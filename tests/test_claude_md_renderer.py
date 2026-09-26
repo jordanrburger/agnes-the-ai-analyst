@@ -12,16 +12,15 @@ from src.claude_md import (
     compute_default_claude_md,
     render_claude_md,
 )
-from src.db import _ensure_schema
 from src.repositories.claude_md_template import ClaudeMdTemplateRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def conn(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     db_path = tmp_path / "system.duckdb"
-    c = duckdb.connect(str(db_path))
-    _ensure_schema(c)
+    c = migrated_system_db(str(db_path))
     # RBAC reads that go through the repository factory (e.g.
     # get_accessible_tables → data_packages_repo()) resolve their connection
     # via src.repositories.get_system_db, NOT the conn passed in here. Redirect

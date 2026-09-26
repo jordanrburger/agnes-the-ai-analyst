@@ -8,9 +8,8 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
-from typer.testing import CliRunner
-
 from cli.commands.search import search_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

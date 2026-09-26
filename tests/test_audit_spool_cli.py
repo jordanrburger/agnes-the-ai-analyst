@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.config import set_workspace_root
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

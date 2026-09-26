@@ -4,10 +4,9 @@ mark-private anchors the private list to the `workspace_root` config key (the
 same anchor `agnes push` uses), falling back to cwd only when it's unset.
 """
 
-from typer.testing import CliRunner
-
 from cli.commands.mark_private import mark_private_app
 from cli.lib.private_list import is_private
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
