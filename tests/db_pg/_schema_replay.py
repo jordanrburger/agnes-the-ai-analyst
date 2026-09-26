@@ -1,12 +1,11 @@
-"""``alembic upgrade head`` for the db_pg test harness, replayed from one real migration per process.
+"""``migrate_to_head``: a db_pg test's schema at alembic head, from one real migration per process.
 
-- The first harness upgrade to ``head`` on an empty ``public`` schema runs the real migrations
-  and keeps a ``pg_dump -n public`` of the result; later ones replay that dump.
-- Only calls made from test code (a ``tests.*`` module) are replayed. The app's own startup
-  upgrade (``src/db_pg.py``), upgrades to a named revision and upgrades onto a non-empty
-  schema always run alembic, as does every test in a ``test_alembic_*.py`` file or marked
-  ``real_alembic`` (see ``runs_real_alembic``).
-- If the dump cannot be taken, every later call runs alembic too.
+- Setup calls ``migrate_to_head(cfg)`` where it would call ``command.upgrade(cfg, "head")``.
+- The first call in a process on an empty ``public`` runs the real migrations and keeps a
+  ``pg_dump -n public`` of the result; later calls replay that dump.
+- A non-empty ``public``, or a dump that cannot be taken, runs alembic.
+- Tests of the migrations themselves call alembic directly (``test_schema_replay.py`` enforces it
+  for every other file).
 """
 
 from __future__ import annotations
@@ -14,15 +13,13 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
-import sys
 from pathlib import Path
 
-import alembic.command
 import sqlalchemy as sa
+from alembic import command
 
 logger = logging.getLogger(__name__)
 
-_real_upgrade = alembic.command.upgrade
 _state: dict[str, str | bool | None] = {"dump": None, "disabled": False}
 
 
@@ -71,10 +68,10 @@ def migrate_to_head(config) -> None:
     engine = sa.create_engine(str(url), poolclass=sa.pool.NullPool)
     try:
         if _state["disabled"] or not _public_is_empty(engine):
-            _real_upgrade(config, "head")
+            command.upgrade(config, "head")
             return
         if _state["dump"] is None:
-            _real_upgrade(config, "head")
+            command.upgrade(config, "head")
             try:
                 _state["dump"] = _take_dump(str(url))
             except (OSError, subprocess.CalledProcessError) as exc:
@@ -89,26 +86,3 @@ def migrate_to_head(config) -> None:
             raw.close()
     finally:
         engine.dispose()
-
-
-def _upgrade(config, revision, *args, **kwargs):
-    caller = sys._getframe(1).f_globals.get("__name__", "")
-    if (
-        revision != "head"
-        or args
-        or kwargs
-        or not caller.startswith("tests.")
-        or not config.attributes.get("sqlalchemy.url")
-    ):
-        return _real_upgrade(config, revision, *args, **kwargs)
-    return migrate_to_head(config)
-
-
-def runs_real_alembic(node) -> bool:
-    """Whether ``node`` tests the migrations themselves, so no upgrade in it may be replayed."""
-    return node.path.name.startswith("test_alembic_") or node.get_closest_marker("real_alembic") is not None
-
-
-def install() -> None:
-    """Route ``alembic.command.upgrade`` through the harness replay for the rest of the process."""
-    alembic.command.upgrade = _upgrade
