@@ -520,3 +520,61 @@ def test_keeping_uncovered_stored_person_while_adding_covered_one(env):
     r2 = env["c"].put(_url(env), json={"users": people}, headers=env["tok"])
     assert r2.status_code == 409, r2.text
     assert r2.json()["detail"]["uncovered_people"] == [{"user_id": "bob1", "name": "Bob"}]
+
+
+def test_removing_group_without_levels_drops_its_level(env):
+    """``group_ids`` without ``levels`` is the desired end state for groups:
+    a group left out loses its Commenter/Editor level too, not just its read
+    grant — otherwise it kept Editor access (PR #2961 review)."""
+    from src.artifacts.service import service
+
+    c, tok, g = env["c"], env["tok"], env["group"]
+    first = c.put(_url(env), json={"group_ids": [g], "levels": {g: "manage"}}, headers=tok)
+    assert first.status_code == 200, first.text
+
+    r = c.put(_url(env), json={"group_ids": []}, headers=tok)
+    assert r.status_code == 200, r.text
+    assert r.json()["group_ids"] == []
+    assert r.json()["levels"] == {}
+    assert list(service().share_group_ids(env["pub"]["id"])) == []
+
+
+def test_group_ids_without_levels_keeps_level_of_kept_group(env):
+    c, tok, g, gb = env["c"], env["tok"], env["group"], env["group_b"]
+    c.put(_url(env), json={"group_ids": [g, gb], "levels": {g: "manage", gb: "contribute"}}, headers=tok)
+    r = c.put(_url(env), json={"group_ids": [g]}, headers=tok)
+    assert r.status_code == 200, r.text
+    assert r.json()["levels"] == {g: "manage"}
+
+
+def test_removing_group_allowed_despite_uncovered_stored_person(env):
+    """A request that only narrows is never refused by the audience guard,
+    even when an untouched stored direct grantee is uncovered."""
+    from app.services.library_sharing import set_shares
+    from src.repositories import artifacts_repo
+
+    _shared_mode(env, [env["group"]])
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:  # written behind the guard's back
+        set_shares(
+            resource_type="artifact",
+            resource_id=env["pub"]["id"],
+            group_ids=[env["group"]],
+            actor_id="analyst1",
+            conn=conn,
+        )
+        repo.replace_user_grants(conn, env["pub"]["id"], {"bob1": "read"}, actor_id="analyst1")
+
+    r = env["c"].put(_url(env), json={"group_ids": []}, headers=env["tok"])
+    assert r.status_code == 200, r.text
+    assert r.json()["group_ids"] == []
+    assert _user_levels(env["pub"]["id"]) == {"bob1": "read"}
+
+
+def test_adding_uncovered_group_refused(env):
+    _shared_mode(env, [env["group"]])
+    gen = _generation(env["pub"]["id"])
+    r = env["c"].put(_url(env), json={"group_ids": [env["group_b"]]}, headers=env["tok"])
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "audience_exceeded"
+    assert _generation(env["pub"]["id"]) == gen

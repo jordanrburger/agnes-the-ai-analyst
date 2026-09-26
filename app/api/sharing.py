@@ -484,37 +484,55 @@ def _guard_artifact_audience(
 
     ``group_ids`` / ``user_grants`` (``{user_id: level}``) follow the
     audience module's convention: ``None`` is the stored state (that side is
-    untouched by this request), a value is the prospective end state. So
-    adding an uncovered person is refused, and removing one never is. The
+    untouched by this request), a value is the prospective end state. The
     refusal names the uncovered people (``uncovered_people``) so the dialog
     can say who.
 
-    A PEOPLE-ONLY request (``group_ids is None`` — the caller's own
-    ``groups_touched`` check already means groups AND levels are both
-    untouched) validates only the people it ADDS or RAISES: each must be
-    covered. Everything it leaves as stored — an untouched group, a person
-    kept at their level — is pre-existing state this request does not widen,
-    so the account's audience having narrowed after that state was written
-    never blocks it. A pure removal therefore always passes. A request that
-    touches groups validates the full prospective audience.
+    The rule (PR #2961 review) — only what a request WIDENS is judged:
+
+    * A request that only NARROWS — removes groups or people, lowers a
+      level, adds nothing and raises no person — is never refused. The
+      account's audience may have narrowed after the stored sharing was
+      written; that must never trap an owner who is trying to take access
+      away.
+    * A request that ADDS a group (one not among the stored grant groups,
+      either layer) validates the full prospective audience, as a new
+      group widens who the account's data reaches.
+    * Otherwise, a request that adds or raises people validates only those
+      people: each must be covered. A stored group or person the request
+      leaves in place is pre-existing state it does not widen.
+
+    A group's level (Commenter/Editor) does not change who reaches the
+    artifact, so raising it on an already-shared group is not a widening.
     """
     from app.artifacts.access import at_least, audience_ok
+    from src.artifacts.audience import everyone_group_id
+    from src.artifacts.service import service
+    from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import artifacts_repo
 
     artifact = artifacts_repo().get(resource_id)
     if artifact is None:
         return  # 404 already raised by `_require_owned` before this runs
-    user_ids = list(user_grants) if user_grants is not None else None
-    if group_ids is None and user_grants is not None:
-        stored = {g["user_id"]: g["level"] for g in artifacts_repo().user_grants_for(resource_id)}
-        widened = [uid for uid, level in user_grants.items() if uid not in stored or not at_least(stored[uid], level)]
-        uncovered = _uncovered_people(artifact, widened) if widened else []
-        if uncovered:
-            _raise_audience_exceeded(uncovered)
-        return
+
+    def _norm(group_id: str) -> str:
+        return everyone_group_id() if group_id == EVERYONE_TARGET_ID else str(group_id)
+
     requested = [g for g in group_ids if g] if group_ids is not None else None
-    if not audience_ok(artifact, requested, user_ids):
-        _raise_audience_exceeded(_uncovered_people(artifact, user_ids))
+    if requested is not None:
+        stored_groups = {_norm(g) for g in service().share_group_ids(resource_id)}
+        if any(_norm(g) not in stored_groups for g in requested):
+            user_ids = list(user_grants) if user_grants is not None else None
+            if not audience_ok(artifact, requested, user_ids):
+                _raise_audience_exceeded(_uncovered_people(artifact, user_ids))
+            return
+    if user_grants is None:
+        return
+    stored = {g["user_id"]: g["level"] for g in artifacts_repo().user_grants_for(resource_id)}
+    widened = [uid for uid, level in user_grants.items() if uid not in stored or not at_least(stored[uid], level)]
+    uncovered = _uncovered_people(artifact, widened) if widened else []
+    if uncovered:
+        _raise_audience_exceeded(uncovered)
 
 
 def _raise_audience_exceeded(uncovered_people: list[dict[str, Any]]) -> None:
@@ -647,6 +665,17 @@ def _validate_and_write_artifact_shares(
             else sorted(current_share_group_ids("artifact", resource_id) & shareable)
         )
         group_ids = list(dict.fromkeys([*base, *read_groups]))
+        if artifact_levels is None and payload.group_ids is not None:
+            # `group_ids` alone is the desired end state for groups: a group
+            # left out loses its Commenter/Editor level as well, or a
+            # "removed" group kept Editor access through `artifact_grants`
+            # (PR #2961 review). Kept groups keep their level; a level on a
+            # group outside the caller's shareable set is left untouched by
+            # `_apply_artifact_levels`, as before.
+            kept = set(group_ids)
+            artifact_levels = {
+                g: level for g, level in _artifact_levels(resource_id).items() if g in kept and g in shareable
+            }
         # Validate EVERYTHING before the first write (ninth review). A
         # `contribute`/`manage` level alone gives read access
         # (`effective_level`), so the groups it names are part of both the

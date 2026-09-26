@@ -285,9 +285,16 @@ revoke groups by accident, and the two also compose: a request can change
 both in one call. An email that is not an active human user answers `422
 unknown_user`; service accounts are refused. Adding a person the live-data
 audience does not cover is refused the same way an ungranted group is
-(`409 audience_exceeded`, naming the person); removing a person is always
-allowed even if it leaves someone else uncovered — that state already
-exists and this call only shrinks access. Groups, group levels, direct
+(`409 audience_exceeded`, naming the person). The audience rule judges only
+what a request widens: a request that only narrows — removes groups or
+people, lowers a role, adds nothing — is never refused, even when stored
+sharing it leaves in place is already uncovered (the account's audience
+narrowed after it was written); a request that adds a group is checked
+against the full resulting audience; one that only adds or raises people
+is checked for those people alone. A group's role does not change who
+reaches the artifact, so raising it is not a widening. `group_ids` without
+`levels` is the desired end state for groups too: a group it leaves out
+also loses its Commenter/Editor role, and a kept group keeps its role. Groups, group levels, direct
 grants and the data-token invalidation commit together in one transaction.
 
 Adding someone directly, or raising their existing role, emails them (when

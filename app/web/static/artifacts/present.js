@@ -482,7 +482,10 @@ html.agnes-presenting.agnes-present-scroll body {
        its corner in place, so the same shift centers every kept element
        together rather than each individually. */
     var tx = (availableWidth - width * scale) / 2 - minLeft;
-    var ty = (availableHeight - height * scale) / 2 - minTop;
+    /* A slide that still overflows at the scale floor is anchored to the
+       top instead: centering it would give a negative offset and push its
+       top out of reach, while `show()` turns scrolling on for it. */
+    var ty = height * scale > availableHeight ? -minTop : (availableHeight - height * scale) / 2 - minTop;
     elsArray.forEach(function (el) {
       fittedTracked.push({ el: el, style: el.getAttribute("style"), cssText: el.style.cssText });
       el.setAttribute("data-agnes-slide-scale", "");

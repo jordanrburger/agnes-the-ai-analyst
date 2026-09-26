@@ -998,3 +998,24 @@ def test_status_badge_text_delegates_to_the_rule_with_the_latest_expiry():
     body = js.split("function badgeText() {", 1)[1].split("\n  }", 1)[0]
     assert "badgeLabel(status, lastExpiryResult)" in body
     assert "lastExpiryResult = result;" in js
+
+
+def test_present_fit_anchors_an_overflowing_slide_to_the_top():
+    """A slide that still overflows at the scale floor is anchored to the top
+    (and scrolls), never centered — a centered overflow has a negative
+    vertical offset, which puts its top out of reach (PR #2961 review,
+    round 3). Horizontal centering is kept."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "height * scale > availableHeight" in fit
+    assert "? -minTop" in fit
+    assert "var tx = (availableWidth - width * scale) / 2 - minLeft;" in fit
+
+
+def test_status_expiry_render_recomputes_the_body_padding():
+    """The expiry timer can show, restyle or hide the warning bar long after
+    load; ``renderExpiry`` re-measures the stack itself so the bar never
+    overlaps the document until a window resize (PR #2961 review, round 3)."""
+    js = _code(STATIC / "status-bar.js")
+    body = js.split("function renderExpiry() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "resize();" in body

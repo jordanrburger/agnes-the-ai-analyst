@@ -475,6 +475,10 @@ html.agnes-presenting .pubstatus-badge {
     lastExpiryPhase = result.phase;
     lastExpiryResult = result;
     updateBadge();
+    /* The timer shows, restyles or hides the bar long after load: re-measure
+       the stack here too (not only through `updateBadge`), so the body
+       padding never lags behind the bar until a window resize. */
+    resize();
     if (expiryTimer) { window.clearTimeout(expiryTimer); expiryTimer = null; }
     if (result.phase === "expired") { return; }
     var deadline = new Date(expiresAtRaw).getTime();
