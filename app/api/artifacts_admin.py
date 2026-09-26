@@ -21,6 +21,8 @@ from app.api.artifacts_models import (
     ArtifactCodeReview,
     ArtifactOut,
     ArtifactUsageResponse,
+    CodeReviewModelsResponse,
+    CodeReviewModelTestResponse,
     SummariesSettingsResponse,
 )
 from app.artifacts.access import human_id
@@ -133,6 +135,54 @@ def decide_code_review(
         },
     )
     return out
+
+
+# ---------------------------------------------------------------------------
+# choosing the security check's model (`artifacts.code_review.model`)
+# ---------------------------------------------------------------------------
+#
+# The picker on /admin/server-config. The value itself is saved through
+# `POST /api/admin/server-config`, whose guard runs the same probe and refuses
+# a model that fails it. Instance config only — no artifacts repo, so both
+# routes answer on either app-state backend.
+
+
+class CodeReviewModelTestBody(BaseModel):
+    model: str = Field(default="", max_length=200)
+
+
+@router.get("/code-review/models", response_model=CodeReviewModelsResponse)
+def code_review_models(user: Any = Depends(require_admin)) -> dict:
+    """``{provider, default_model, current_model, models: [{id, label}],
+    source}`` — live from the provider where it can list its models,
+    otherwise (Vertex, or a failed listing) ``source: "curated"``."""
+    from src.artifacts import code_review
+
+    return code_review.available_models()
+
+
+@router.post("/code-review/test", response_model=CodeReviewModelTestResponse)
+def test_code_review_model(body: CodeReviewModelTestBody, user: Any = Depends(require_admin)) -> dict:
+    """One tiny real call with ``model`` (empty = the AI settings' model)
+    through the review's own client path. Always ``200``; ``ok`` and a
+    plain-language ``detail`` say how it went."""
+    from src.artifacts import code_review
+
+    result = code_review.probe_model(body.model)
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.code_review.model_probe",
+        resource="artifacts.code_review.model",
+        params={
+            "trigger": "test",
+            "model": result.get("model"),
+            "provider": result.get("provider"),
+            "ok": bool(result.get("ok")),
+            "reason": result.get("reason"),
+            "latency_ms": result.get("latency_ms"),
+        },
+    )
+    return result
 
 
 # ---------------------------------------------------------------------------
