@@ -1,0 +1,361 @@
+--------------------------- MODULE ArtifactSharing ---------------------------
+(***************************************************************************)
+(* Who an artifact's live data reaches, and who may change that, under     *)
+(* concurrency: sharing PUTs by two owners, an admin ownership transfer,   *)
+(* reach-changing settings writes, a reader holding a data token, the      *)
+(* post-commit "you were given access" notification, and an admin          *)
+(* narrowing the backing account's artifact audience.                      *)
+(*                                                                         *)
+(* One artifact. Direct grantees Users = {R, C, M, B}; groups G1, G2;      *)
+(* `pub` stands for every "reaches everyone" setting (visibility=public,   *)
+(* or instance + instance_audience=everyone). The backing service account  *)
+(* covers `aud` (targets: users, groups, "EVERYONE"). Owner A at start.    *)
+(*                                                                         *)
+(* Code this models:                                                        *)
+(*   app/api/sharing.py put_share_state (artifact branch)  pA, pB, pD(adm) *)
+(*     _require_owned (pre-lock, early answer)       -> PutAuth(p)          *)
+(*       the Share dialog sends the FULL `users` list it loaded: the        *)
+(*       payload is fixed here, from the state the client saw               *)
+(*     _locked_validate_and_write_shares /                                   *)
+(*       _artifact_reach_lock (pg_advisory_xact_lock) -> Acquire(p)         *)
+(*     _validate_and_write_artifact_shares: repo.get re-read, owner         *)
+(*       re-check, _resolve_share_users (drops the CURRENT owner),          *)
+(*       current_share_group_ids read-modify-write for a levels-only PUT,   *)
+(*       _guard_artifact_audience (widening-only rule)  -> PutCheck(p)      *)
+(*     one engine.begin(): set_shares + _apply_artifact_levels +            *)
+(*       replace_user_grants + bump_share_generation; then the lock's own   *)
+(*       transaction ends                              -> Commit(p)         *)
+(*     _after_share_commit -> BackgroundTasks ->                             *)
+(*       src/artifacts/share_notify.py _notify_one:                         *)
+(*       artifacts_repo().user_level re-check          -> Recheck(p)        *)
+(*       _send_email / _send_chat                      -> Send(p)           *)
+(*   app/api/artifacts_admin.py transfer_ownership           proc x        *)
+(*     require_admin                                  -> XStart             *)
+(*     repo.reach_lock                                -> Acquire(x)         *)
+(*     repo.get re-read + audience_covers for the new owner -> XCheck       *)
+(*     update_settings_in(owner) + remove_user_grant(new owner) +           *)
+(*       bump_share_generation, one transaction        -> Commit(x)         *)
+(*   src/artifacts/service.py                                               *)
+(*     set_visibility("public")  (route: _require_owner)     proc sA       *)
+(*       (update_settings(instance_audience=...) takes the same path with   *)
+(*       _require_manage; `pub` covers both)                                *)
+(*     set_data_settings(data_mode="shared") (route: _require_manage;       *)
+(*       M holds a direct Editor/"manage" grant)             proc sM       *)
+(*       require_artifact_level dep (pre-lock)         -> SAuth(p)          *)
+(*       repo.reach_lock                               -> Acquire(p)        *)
+(*       _require re-read, _reauthorize against it (ReauthUnderLock),       *)
+(*       _require_reach_covered / _require_audience_covers -> SCheck(p)     *)
+(*       _write_settings(bump=changed) /                                    *)
+(*       repo.set_data_settings (always bumps)          -> Commit(p)        *)
+(*   app/artifacts/reader_auth.py                              proc rd     *)
+(*     mint_data_token (gen = share_generation of the row the reader       *)
+(*       context was built from)                        -> Mint             *)
+(*     verify_data_token: gen equality, reader_level, require_audience     *)
+(*                                                      -> Verify           *)
+(*     the data route then serves under the row verify read -> Serve       *)
+(*   users_repo artifact_audience edit (admin, no artifact lock) proc nar  *)
+(*   app/api/access.py create_grant, resource_type=artifact  proc ag       *)
+(*     (generic admin grant: no reach lock, no audience check, no bump)    *)
+(*                                                                         *)
+(* Each Python step between DB round trips is one TLA+ step. A lock step   *)
+(* and the transaction it guards commit before the lock's own transaction *)
+(* ends, so Commit also releases the lock.                                  *)
+(*                                                                         *)
+(* Pre-fix counterexample (NoUnauthorisedWrite, cfg __no_reauth; repro:     *)
+(* tests/db_pg/test_artifacts_reach_races_pg.py):                          *)
+(*   1. A opens PUT /visibility; require_artifact_level: A is owner         *)
+(*   2. admin transfers the artifact to B (lock, check, commit)            *)
+(*   3. A's set_visibility takes the lock, re-reads the row, re-checks     *)
+(*      only the audience -- never who is asking -- and makes B's artifact *)
+(*      public. Same with M's data-settings write after the owner's PUT    *)
+(*      revoked M's Editor grant.                                          *)
+(* Fixed: the three reach writes re-derive the caller's level from the row *)
+(* re-read under the lock (ArtifactsService._reauthorize), as the sharing  *)
+(* PUT already did.                                                         *)
+(*                                                                         *)
+(* Accepted limits, each pinned by an EXPECT cfg: the notification's       *)
+(* re-check-then-send window (__notify_toctou), one in-flight data request *)
+(* after a revoke (__in_flight), last-writer-wins on the desired-state PUT *)
+(* (__client_view), narrowing an account's audience (__narrow_audience),   *)
+(* the generic admin grant API (__admin_grant). Not modelled: losing Admin *)
+(* membership mid-request (both the PUT and the transfer decide it before  *)
+(* the lock) and group-membership changes (identity layer; every data call *)
+(* re-derives the reader's level).                                          *)
+(***************************************************************************)
+EXTENDS Naturals, FiniteSets
+
+CONSTANTS
+  Procs,            \* subset of {"pA","pB","x","sA","sM","rd","nar","ag"}
+  OpsA, OpsB, OpsD, \* sharing ops pA (owner A), pB (B), pD (an admin) may carry
+  InitAud,          \* what the backing account covers at start
+  InitMode,         \* data_mode at start: "none" | "shared"
+  ReauthUnderLock,  \* settings writes re-authorise under the lock (the fix)
+  UsersAsIntent     \* NoLostUpdate compares against the users each PUT
+                    \* meant to add/remove, not the list it actually sent
+
+Users  == {"R", "C", "M", "B"}
+Levels == {"none", "read", "manage"}
+Rank(l) == CASE l = "none" -> 0 [] l = "read" -> 1 [] l = "manage" -> 2
+UserOps  == {"addR", "addC", "rmR", "rmM"}
+GroupOps == {"addG2", "setG1"}
+Target(o) == CASE o = "addR" -> "R" [] o = "addC" -> "C" [] o = "rmR" -> "R" [] o = "rmM" -> "M"
+Lvl(o)    == IF o \in {"addR", "addC"} THEN "read" ELSE "none"
+Actor(p)  == CASE p = "pA" -> "A" [] p = "pB" -> "B" [] p = "pD" -> "admin"
+Ops(p)    == CASE p = "pA" -> OpsA [] p = "pB" -> OpsB [] p = "pD" -> OpsD
+PutProcs  == {"pA", "pB", "pD"}
+Owns(p, s) == Actor(p) = "admin" \/ s.owner = Actor(p)
+
+VARIABLES
+  st,        \* committed artifact state [owner, ug, groups, pub, mode]
+  aud,       \* the backing account's artifact_audience
+  gen,       \* artifacts.share_generation
+  commits,   \* ghost: committed reach changes so far
+  shadow,    \* ghost: the same commits applied serially, in commit order
+  lock,      \* holder of the artifact-reach advisory lock
+  pc, op,    \* per process
+  sent,      \* users map a PUT sent (fixed at Auth)
+  plan,      \* state computed under the lock, written at Commit
+  tok, tokC, \* reader's token generation / commits when minted
+  snap,      \* the row verify read (what the data route serves under)
+  badWrite, badNotify, staleServe
+
+vars == <<st, aud, gen, commits, shadow, lock, pc, op, sent, plan, tok, tokC,
+          snap, badWrite, badNotify, staleServe>>
+
+Reach(s) == {s.owner} \cup {u \in Users : s.ug[u] # "none"} \cup s.groups
+            \cup (IF s.pub THEN {"EVERYONE"} ELSE {})
+Cov(a, t) == t \in a \/ "EVERYONE" \in a
+Covers(a, s) == s.mode # "shared" \/ \A t \in Reach(s) : Cov(a, t)
+CanRead(s) == s.ug["R"] # "none" \/ s.pub
+
+S0 == [owner |-> "A",
+       ug |-> [u \in Users |-> IF u = "M" THEN "manage" ELSE "none"],
+       groups |-> {"G1"}, pub |-> FALSE, mode |-> InitMode]
+
+Init ==
+  /\ st = S0 /\ shadow = S0
+  /\ aud = InitAud /\ gen = 0 /\ commits = 0 /\ lock = "none"
+  /\ pc = [p \in Procs |-> "start"]
+  /\ op = [p \in Procs |-> "none"]
+  /\ sent = [p \in Procs |-> S0.ug]
+  /\ plan = [p \in Procs |-> S0]
+  /\ tok = 0 /\ tokC = 0 /\ snap = S0
+  /\ badWrite = FALSE /\ badNotify = FALSE /\ staleServe = FALSE
+
+Go(p, from, to) == pc[p] = from /\ pc' = [pc EXCEPT ![p] = to]
+
+(* ---- serial semantics of each op, for the NoLostUpdate shadow ---------- *)
+\* What the server computes from state s (under the lock): a users PUT
+\* writes the list it SENT, minus the current owner.
+Apply(p, o, s) ==
+  CASE o \in UserOps ->
+         [s EXCEPT !.ug = [u \in Users |-> IF u = s.owner THEN "none" ELSE sent[p][u]]]
+    [] o = "addG2" -> [s EXCEPT !.groups = @ \cup {"G2"}]
+    [] o = "setG1" -> [s EXCEPT !.groups = {"G1"}]
+    [] o = "xfer"  -> [s EXCEPT !.owner = "B", !.ug["B"] = "none"]
+    [] o = "public" -> [s EXCEPT !.pub = TRUE]
+    [] o = "shared" -> [s EXCEPT !.mode = "shared"]
+    [] o = "adminG2" -> [s EXCEPT !.groups = @ \cup {"G2"}]
+
+\* The shadow's serial semantics: the same, except that with UsersAsIntent a
+\* users PUT means only the one change its author made in the dialog.
+Serial(p, o, s) ==
+  IF UsersAsIntent /\ o \in UserOps
+    THEN [s EXCEPT !.ug[Target(o)] = IF Target(o) = s.owner THEN "none" ELSE Lvl(o)]
+    ELSE Apply(p, o, s)
+
+(* ---- sharing PUT (pA, pB) ---------------------------------------------- *)
+PutAuth(p) ==
+  /\ p \in PutProcs /\ pc[p] = "start"
+  /\ \E o \in Ops(p) :
+       /\ op' = [op EXCEPT ![p] = o]
+       /\ sent' = [sent EXCEPT ![p] = IF o \in UserOps
+                                      THEN [st.ug EXCEPT ![Target(o)] = Lvl(o)]
+                                      ELSE st.ug]
+  /\ pc' = [pc EXCEPT ![p] = IF Owns(p, st) THEN "lock" ELSE "done"]
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, plan, tok, tokC, snap,
+                 badWrite, badNotify, staleServe>>
+
+Acquire(p) ==
+  /\ Go(p, "lock", "check") /\ lock = "none" /\ lock' = p
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, op, sent, plan, tok, tokC,
+                 snap, badWrite, badNotify, staleServe>>
+
+Refuse(p) ==
+  /\ pc' = [pc EXCEPT ![p] = "done"] /\ lock' = "none"
+  /\ UNCHANGED plan
+
+PutCheck(p) ==
+  /\ p \in PutProcs /\ pc[p] = "check"
+  /\ LET o == op[p]
+         new == Apply(p, o, st)
+         widened == {u \in Users : Rank(new.ug[u]) > Rank(st.ug[u])}
+         okAud == IF o \in UserOps
+                    THEN st.mode # "shared" \/ \A u \in widened : Cov(aud, u)
+                    ELSE IF new.groups \subseteq st.groups THEN TRUE
+                         ELSE Covers(aud, new)
+     IN IF Owns(p, st) /\ okAud
+          THEN /\ plan' = [plan EXCEPT ![p] = new]
+               /\ pc' = [pc EXCEPT ![p] = "commit"] /\ UNCHANGED lock
+          ELSE Refuse(p)
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, op, sent, tok, tokC, snap,
+                 badWrite, badNotify, staleServe>>
+
+\* Write the touched fields onto the CURRENT row (what the SQL does), bump
+\* the generation in the same transaction, release the lock.
+Authorised(p, s) ==
+  CASE p \in PutProcs -> Owns(p, s)
+    [] p = "x"  -> TRUE                       \* admin
+    [] p = "sA" -> s.owner = "A"
+    [] p = "sM" -> s.ug["M"] = "manage"
+
+Written(p, s) ==
+  LET n == plan[p] IN
+  CASE op[p] \in UserOps -> [s EXCEPT !.ug = n.ug]
+    [] op[p] \in GroupOps -> [s EXCEPT !.groups = n.groups]
+    [] op[p] = "xfer"   -> [s EXCEPT !.owner = n.owner, !.ug["B"] = "none"]
+    [] op[p] = "public" -> [s EXCEPT !.pub = TRUE]
+    [] op[p] = "shared" -> [s EXCEPT !.mode = "shared"]
+
+Bumps(p) == op[p] # "public" \/ ~st.pub   \* set_visibility bumps only on change
+
+Commit(p) ==
+  /\ pc[p] = "commit"
+  /\ st' = Written(p, st)
+  /\ shadow' = Serial(p, op[p], shadow)
+  /\ gen' = IF Bumps(p) THEN gen + 1 ELSE gen
+  /\ commits' = IF Bumps(p) THEN commits + 1 ELSE commits
+  /\ badWrite' = (badWrite \/ ~Authorised(p, st))
+  /\ lock' = "none"
+  /\ pc' = [pc EXCEPT ![p] = IF op[p] \in {"addR", "addC"} /\ st.ug[Target(op[p])] = "none"
+                                   /\ Target(op[p]) # st.owner
+                              THEN "recheck" ELSE "done"]
+  /\ UNCHANGED <<aud, op, sent, plan, tok, tokC, snap, badNotify, staleServe>>
+
+\* share_notify._notify_one: re-read the grant, then send (two round trips)
+Recheck(p) ==
+  /\ pc[p] = "recheck"
+  /\ pc' = [pc EXCEPT ![p] = IF st.ug[Target(op[p])] = Lvl(op[p]) THEN "send" ELSE "done"]
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
+                 snap, badWrite, badNotify, staleServe>>
+
+Send(p) ==
+  /\ Go(p, "send", "done")
+  /\ badNotify' = (badNotify \/ st.ug[Target(op[p])] = "none")
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
+                 snap, badWrite, staleServe>>
+
+(* ---- admin transfer A -> B (x) ---------------------------------------- *)
+XStart ==
+  /\ "x" \in Procs /\ Go("x", "start", "lock") /\ op' = [op EXCEPT !["x"] = "xfer"]
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, sent, plan, tok, tokC,
+                 snap, badWrite, badNotify, staleServe>>
+
+XCheck ==
+  /\ "x" \in Procs /\ pc["x"] = "check"
+  /\ LET new == Apply("x", "xfer", st) IN
+       IF Covers(aud, new)
+         THEN /\ plan' = [plan EXCEPT !["x"] = new]
+              /\ pc' = [pc EXCEPT !["x"] = "commit"] /\ UNCHANGED lock
+         ELSE Refuse("x")
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, op, sent, tok, tokC, snap,
+                 badWrite, badNotify, staleServe>>
+
+(* ---- reach-changing settings writes (sA: visibility, sM: data mode) ---- *)
+SOp(p) == IF p = "sA" THEN "public" ELSE "shared"
+
+SAuth(p) ==
+  /\ p \in {"sA", "sM"} /\ pc[p] = "start"
+  /\ op' = [op EXCEPT ![p] = SOp(p)]
+  /\ pc' = [pc EXCEPT ![p] = IF Authorised(p, st) THEN "lock" ELSE "done"]
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, sent, plan, tok, tokC,
+                 snap, badWrite, badNotify, staleServe>>
+
+SCheck(p) ==
+  /\ p \in {"sA", "sM"} /\ pc[p] = "check"
+  /\ LET new == Apply(p, op[p], st) IN
+       IF (~ReauthUnderLock \/ Authorised(p, st)) /\ Covers(aud, new)
+         THEN /\ plan' = [plan EXCEPT ![p] = new]
+              /\ pc' = [pc EXCEPT ![p] = "commit"] /\ UNCHANGED lock
+         ELSE Refuse(p)
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, op, sent, tok, tokC, snap,
+                 badWrite, badNotify, staleServe>>
+
+(* ---- reader R with a data token (rd) ---------------------------------- *)
+Mint ==
+  /\ "rd" \in Procs /\ Go("rd", "start", "use")
+  /\ CanRead(st) /\ st.mode # "none"
+  /\ tok' = gen /\ tokC' = commits
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, snap,
+                 badWrite, badNotify, staleServe>>
+
+\* a reader who cannot open it (or no live data) never gets a token
+NoToken ==
+  /\ "rd" \in Procs /\ Go("rd", "start", "done")
+  /\ ~(CanRead(st) /\ st.mode # "none")
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
+                 snap, badWrite, badNotify, staleServe>>
+
+Verify ==
+  /\ "rd" \in Procs /\ pc["rd"] = "use"
+  /\ pc' = [pc EXCEPT !["rd"] = IF tok = gen /\ CanRead(st) /\ Covers(aud, st)
+                                THEN "serve" ELSE "done"]
+  /\ snap' = st
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
+                 badWrite, badNotify, staleServe>>
+
+Serve ==
+  /\ "rd" \in Procs /\ Go("rd", "serve", "done")
+  /\ staleServe' = (staleServe \/ snap # st)
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
+                 snap, badWrite, badNotify>>
+
+(* ---- admin actions outside the artifact lock -------------------------- *)
+NarrowAud ==
+  /\ "nar" \in Procs /\ Go("nar", "start", "done")
+  /\ aud' = aud \ {"R", "G1"}
+  /\ UNCHANGED <<st, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
+                 snap, badWrite, badNotify, staleServe>>
+
+AdminGrant ==
+  /\ "ag" \in Procs /\ Go("ag", "start", "done")
+  /\ st' = [st EXCEPT !.groups = @ \cup {"G2"}]
+  /\ shadow' = Serial("ag", "adminG2", shadow)
+  /\ commits' = commits + 1        \* a reach change with no generation bump
+  /\ UNCHANGED <<aud, gen, lock, op, sent, plan, tok, tokC, snap, badWrite,
+                 badNotify, staleServe>>
+
+Next ==
+  \/ \E p \in Procs :
+       \/ PutAuth(p) \/ PutCheck(p) \/ SAuth(p) \/ SCheck(p)
+       \/ (p \in PutProcs \cup {"x", "sA", "sM"} /\ Acquire(p))
+       \/ Commit(p) \/ Recheck(p) \/ Send(p)
+  \/ XStart \/ XCheck \/ Mint \/ NoToken \/ Verify \/ Serve \/ NarrowAud \/ AdminGrant
+  \/ (\A p \in Procs : pc[p] = "done") /\ UNCHANGED vars
+
+Spec == Init /\ [][Next]_vars
+
+(* ---- invariants ------------------------------------------------------- *)
+TypeOK ==
+  /\ st.owner \in {"A", "B"} /\ st.ug \in [Users -> Levels]
+  /\ lock \in Procs \cup {"none"}
+
+\* (1) every committed write was made by someone who held the authority
+\*     for it at the moment of the write
+NoUnauthorisedWrite == ~badWrite
+
+\* (2) a token minted before any committed reach change is rejected
+TokenFresh == ("rd" \in Procs /\ pc["rd"] = "use" /\ tok = gen) => tokC = commits
+
+\* (3) nobody is told about a grant they no longer hold when told
+NotifyHolds == ~badNotify
+
+\* (4) the live-data audience rule holds in every committed state
+AudienceHolds == Covers(aud, st)
+
+\* (5) concurrent writes serialise: the row equals the commits applied in order
+NoLostUpdate == st = shadow
+
+\* the data route serves under the row it just validated
+ServeFresh == ~staleServe
+=============================================================================

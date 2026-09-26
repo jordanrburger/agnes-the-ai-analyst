@@ -796,10 +796,45 @@ class ArtifactsService:
         # settings, re-reading the row the rule is checked against.
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
+            self._reauthorize(actor, artifact, "manage")
             self._require_reach_covered(artifact, instance_audience=patch["instance_audience"])
             widened = patch["instance_audience"] != artifact.get("instance_audience")
             written = self._write_settings(artifact_id, patch, bump=widened)
         return self._decorated(written)
+
+    def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:
+        """Re-derive the caller's level from ``artifact`` — the row re-read
+        under the reach lock — and refuse when it no longer reaches ``required``.
+
+        The route resolved the level before the lock
+        (``require_artifact_level``), so without this an ownership transfer
+        or a revoked Editor grant that committed while this write waited for
+        the lock let a caller who had just lost that authority change who the
+        artifact's data reaches (``formal/artifact_sharing``,
+        ``NoUnauthorisedWrite``). The sharing PUT re-authorises the same way.
+        The per-artifact ``level`` an ``actor`` dict carries is deliberately
+        ignored here. Admin authority is not a per-artifact fact (group
+        membership, which the sharing PUT also decides before the lock), so a
+        caller the route resolved as ``admin`` — or who is an Admin now —
+        passes.
+        """
+        from app.artifacts.access import at_least
+
+        if isinstance(actor, dict) and actor.get("level") == "admin":
+            return
+        fresh = {k: v for k, v in actor.items() if k != "level"} if isinstance(actor, dict) else actor
+        level = self._level(fresh, artifact)
+        if at_least(level, required):
+            return
+        user_id = self._user_id(actor, required=False)
+        if user_id and not self._restricted(actor):
+            from app.auth.access import is_user_admin
+
+            if is_user_admin(user_id):
+                return
+        if level is None:
+            raise NotFound("no such artifact")
+        raise InsufficientLevel(f"this change needs the {required} level")
 
     def _require_reach_covered(
         self, artifact: dict, *, visibility: str | None = None, instance_audience: str | None = None
@@ -929,6 +964,7 @@ class ArtifactsService:
         # passing against the other's old state (tenth review).
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
+            self._reauthorize(actor, artifact, "manage")
             self._refuse_if_trashed(artifact)
             effective_mode = patch.get("data_mode", artifact.get("data_mode") or "none")
             identity = patch.get("data_identity_user_id", artifact.get("data_identity_user_id"))
@@ -1040,6 +1076,7 @@ class ArtifactsService:
         self._check_visibility(visibility)
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
+            self._reauthorize(actor, artifact, "owner")
             self._require_reach_covered(artifact, visibility=visibility)
             changed = visibility != artifact.get("visibility")
             written = self._write_settings(artifact_id, {"visibility": visibility}, bump=changed)
