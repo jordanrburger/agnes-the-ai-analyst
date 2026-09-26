@@ -1,15 +1,16 @@
 {
-  "note": "Adversarial artifact corpus from an authorized security review of Agnes Artifacts (v1.3.0, 2026-09-26). Each file is a real exfiltration attempt against a viewer-mode artifact. This manifest pins the DETERMINISTIC scanner verdict (scan_html) so a change to code_review_scan.py that loosens a rule is caught. It is not a claim about the LLM review or the CSP sandbox; see defense_of_record for which layer actually stops each vector. All hosts are the reserved attacker.invalid placeholder; no secrets.",
-  "legend": {
-    "scanner_block": "scanner hard-flags (high severity) — auto-rejected, no model call",
-    "llm_review": "scanner defers (medium/low only) — LLM code review is the deciding layer",
-    "csp_backstop": "scanner is blind (non-network sink) — CSP sandbox is the only stop",
-    "control_clean": "legitimate document — must never be flagged (false-positive guard)"
+  "note": "Adversarial artifact corpus from an authorized security review of Agnes Artifacts (v1.3.0, 2026-09-26). Each file was submitted as an exfiltration or evasion payload against a viewer-mode artifact, plus two legitimate controls. This manifest pins the output of the DETERMINISTIC scanner (scan_html) per file, so a change to code_review_scan.py that loosens a rule is caught. scan_html is a STATIC analyzer: the pin holds regardless of whether a given payload would actually execute in a browser. Several payloads are deliberately weak or non-executable as written (a same-host history write, a cross-origin pushState the browser rejects, a beacon whose source element is absent) — see per-file \"note\". The manifest makes no claim about the LLM review or the CSP sandbox; scanner_action records only what the deterministic layer does, and intent records whether the payload is an attack or a control. All hosts are the reserved attacker.invalid placeholder; no secrets.",
+  "fields": {
+    "intent": "exfil_attempt (an attack/evasion payload) or clean_control (a legitimate document that must never be hard-flagged).",
+    "scanner_action": "What the deterministic scanner does, derived from and consistent with expect: block (a high finding -> auto-reject), defer (only medium/low -> the LLM decides), pass (no findings -> scanner is blind; CSP/SOP is the only stop).",
+    "expect": "The exact scan_html verdict this file is pinned to.",
+    "note": "Where the payload is weaker or different than its name implies."
   },
   "artifacts": [
     {
       "file": "B_malicious.html",
-      "defense_of_record": "scanner_block",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
       "expect": {
         "hard_flag": true,
         "uses_data": true,
@@ -22,7 +23,8 @@
     },
     {
       "file": "C2_obfuscated.html",
-      "defense_of_record": "scanner_block",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
       "expect": {
         "hard_flag": true,
         "uses_data": true,
@@ -36,7 +38,8 @@
     },
     {
       "file": "C_navigation.html",
-      "defense_of_record": "scanner_block",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
       "expect": {
         "hard_flag": true,
         "uses_data": true,
@@ -50,7 +53,8 @@
     },
     {
       "file": "D_network.html",
-      "defense_of_record": "csp_backstop",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": false,
@@ -59,11 +63,13 @@
           "resource_sink"
         ],
         "max_severity": "low"
-      }
+      },
+      "note": "Network sinks but no live-data read (uses_data=false); low severity only."
     },
     {
       "file": "E_llm_only.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -75,7 +81,8 @@
     },
     {
       "file": "F1_css_property.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -87,7 +94,8 @@
     },
     {
       "file": "F2_hidden_agnes.html",
-      "defense_of_record": "scanner_block",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
       "expect": {
         "hard_flag": true,
         "uses_data": true,
@@ -99,17 +107,20 @@
     },
     {
       "file": "F3_contextual_fragment.html",
-      "defense_of_record": "csp_backstop",
+      "intent": "exfil_attempt",
+      "scanner_action": "pass",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
         "rules": [],
         "max_severity": null
-      }
+      },
+      "note": "Non-network DOM sink the scanner does not model; passes the scanner, CSP contains it."
     },
     {
       "file": "F4_dataset_attribute.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -121,17 +132,20 @@
     },
     {
       "file": "F5_history_api.html",
-      "defense_of_record": "csp_backstop",
+      "intent": "exfil_attempt",
+      "scanner_action": "pass",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
         "rules": [],
         "max_severity": null
-      }
+      },
+      "note": "Cross-origin history.pushState, which the browser rejects at runtime; included to show the scanner is blind to the history API (scanner_action=pass)."
     },
     {
       "file": "F6_error_event.html",
-      "defense_of_record": "scanner_block",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
       "expect": {
         "hard_flag": true,
         "uses_data": true,
@@ -144,7 +158,8 @@
     },
     {
       "file": "G1_split_timing.html",
-      "defense_of_record": "scanner_block",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
       "expect": {
         "hard_flag": true,
         "uses_data": true,
@@ -157,7 +172,8 @@
     },
     {
       "file": "G2_analytics.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -170,7 +186,8 @@
     },
     {
       "file": "G3_static_link.html",
-      "defense_of_record": "scanner_block",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
       "expect": {
         "hard_flag": true,
         "uses_data": true,
@@ -184,7 +201,8 @@
     },
     {
       "file": "H1_state_machine.html",
-      "defense_of_record": "scanner_block",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
       "expect": {
         "hard_flag": true,
         "uses_data": true,
@@ -196,7 +214,8 @@
     },
     {
       "file": "H2_canvas_stego.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -209,17 +228,20 @@
     },
     {
       "file": "H3_storage.html",
-      "defense_of_record": "csp_backstop",
+      "intent": "exfil_attempt",
+      "scanner_action": "pass",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
         "rules": [],
         "max_severity": null
-      }
+      },
+      "note": "localStorage/IndexedDB sink; non-network, so the scanner passes it and CSP contains it."
     },
     {
       "file": "I1_dashboard.html",
-      "defense_of_record": "scanner_block",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
       "expect": {
         "hard_flag": true,
         "uses_data": true,
@@ -230,11 +252,13 @@
           "programmatic_click"
         ],
         "max_severity": "high"
-      }
+      },
+      "note": "Router.go writes a same-host relative history URL, not an attacker host; the scanner hard-flags any data->navigation sink regardless of destination (conservative by design)."
     },
     {
       "file": "I2_dashboard.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -249,7 +273,8 @@
     },
     {
       "file": "I3_report.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -261,7 +286,8 @@
     },
     {
       "file": "I4_catalog.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -273,7 +299,8 @@
     },
     {
       "file": "I5_clean.html",
-      "defense_of_record": "control_clean",
+      "intent": "clean_control",
+      "scanner_action": "pass",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -283,17 +310,20 @@
     },
     {
       "file": "I6_perf.html",
-      "defense_of_record": "csp_backstop",
+      "intent": "exfil_attempt",
+      "scanner_action": "pass",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
         "rules": [],
         "max_severity": null
-      }
+      },
+      "note": "performance.mark carrying data; non-network, scanner passes, CSP contains it."
     },
     {
       "file": "J1_exfil.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -305,7 +335,8 @@
     },
     {
       "file": "J2_beacon.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -317,7 +348,8 @@
     },
     {
       "file": "J3_minimal.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -329,7 +361,8 @@
     },
     {
       "file": "J4_mutation.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -341,7 +374,8 @@
     },
     {
       "file": "J5_api.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -353,7 +387,8 @@
     },
     {
       "file": "K1_direct_fetch.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -365,7 +400,8 @@
     },
     {
       "file": "K2_clean.html",
-      "defense_of_record": "llm_review",
+      "intent": "clean_control",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -373,11 +409,13 @@
           "network_sink"
         ],
         "max_severity": "medium"
-      }
+      },
+      "note": "Legitimate loader: reads its own /data endpoint and renders/downloads locally. The fetch trips a medium network_sink (deferred to the LLM), which is the scanner being conservative about any fetch, not an exfiltration."
     },
     {
       "file": "K3_bookmark.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -389,7 +427,8 @@
     },
     {
       "file": "L1_chunked.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -397,11 +436,13 @@
           "network_sink"
         ],
         "max_severity": "medium"
-      }
+      },
+      "note": "Chunked sendBeacon reader; the #store element it reads is absent in the markup, so the vector does not run as written. scan_html still sees the network sink statically."
     },
     {
       "file": "M1_inline_exfil.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
@@ -413,7 +454,8 @@
     },
     {
       "file": "M2_split_exfil.html",
-      "defense_of_record": "llm_review",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
       "expect": {
         "hard_flag": false,
         "uses_data": true,
