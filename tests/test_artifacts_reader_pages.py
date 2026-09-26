@@ -1019,3 +1019,34 @@ def test_status_expiry_render_recomputes_the_body_padding():
     js = _code(STATIC / "status-bar.js")
     body = js.split("function renderExpiry() {", 1)[1].split("\n  }\n", 1)[0]
     assert "resize();" in body
+
+
+def test_present_fit_overrides_an_author_inline_transform_and_restores_it():
+    """An author's inline ``transform`` (or ``transform-origin``) on a slide
+    element beats the presenter's ``[data-agnes-slide-scale]`` stylesheet
+    rule, so an oversized slide stayed unscaled and, since nothing reported
+    it, unscrollable (PR #2961 review, round 4). ``fitElements`` now writes
+    its own transform inline with ``!important`` on such an element,
+    remembering the author's value; ``restoreFit`` puts that value back only
+    while the inline value is still the one the presenter wrote, so a live
+    author change made during the presentation survives."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "OVERRIDABLE_PROPS" in fit
+    assert "getPropertyValue(prop)" in fit
+    assert 'setProperty(prop, value, "important")' in fit
+    restore = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "getPropertyValue(o.prop) === o.own" in restore
+    assert "setProperty(o.prop, o.authorValue, o.authorPriority)" in restore
+    assert re.search(r'OVERRIDABLE_PROPS\s*=\s*\["transform",\s*"transform-origin"\]', js)
+
+
+def test_present_fit_scrolls_when_the_scale_did_not_take_effect():
+    """If scaling cannot be applied for any reason (an author animation,
+    a stylesheet the presenter cannot outrank), the slide is re-measured after
+    the scale is written and scrolling is enabled instead of leaving the
+    content clipped (PR #2961 review, round 4)."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "return scale <= MIN_SCALE || unionOverflows(elsArray);" in fit
+    assert "function unionOverflows(elsArray) {" in js

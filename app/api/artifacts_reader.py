@@ -1667,16 +1667,21 @@ def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
         return None
 
 
-def _present_tail(ctx: ReaderContext) -> bytes:
+def _present_tail(ctx: ReaderContext, *, head: bool = False) -> bytes:
     """The presenter tags (spec §3), appended on every route `_tail` covers.
 
     Independent of the reader-menu setting: entry is also possible via the
     ``#present`` URL fragment, which never reaches the server, so the
     scripts must be on the page whether or not the menu is.
+
+    ``start`` auto-enters only on the head route (``head=True``): a numbered
+    version link is read as a document, so there it is sent as
+    ``available`` -- the menu item and ``#present`` still work.
     """
-    tag = pages.present_script_tag(
-        str(ctx.artifact["share_id"]), presentation=str(ctx.artifact.get("presentation") or "available")
-    )
+    presentation = str(ctx.artifact.get("presentation") or "available")
+    if presentation == "start" and not head:
+        presentation = "available"
+    tag = pages.present_script_tag(str(ctx.artifact["share_id"]), presentation=presentation)
     return ("\n" + tag).encode("utf-8")
 
 
@@ -1737,7 +1742,9 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
         if version_number is not None:
             from src.artifacts.code_review import viewer_hold
 
-            hold = viewer_hold(pub, version_number)
+            # Read-only: this runs on a document GET, which must never
+            # queue a review; the live-data routes schedule it instead.
+            hold = viewer_hold(pub, version_number, schedule=False)
             if hold:
                 hold_state = hold["state"]
                 hold_message = hold["message"]
@@ -1772,11 +1779,20 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
     return ("\n" + tag).encode("utf-8")
 
 
-def _tail(ctx: ReaderContext, number: int | None = None) -> bytes | None:
-    """Everything appended to a document response, in one place."""
+def _tail(ctx: ReaderContext, number: int | None = None, *, head: bool = False) -> bytes | None:
+    """Everything appended to a document response, in one place.
+
+    ``head`` marks the head route ``/p/{s}``, the only one where
+    ``presentation="start"`` auto-enters.
+    """
     parts = [
         part
-        for part in (_menu_tail(ctx), _present_tail(ctx), _status_tail(ctx, number), _data_tail(ctx, number))
+        for part in (
+            _menu_tail(ctx),
+            _present_tail(ctx, head=head),
+            _status_tail(ctx, number),
+            _data_tail(ctx, number),
+        )
         if part
     ]
     return b"".join(parts) if parts else None
@@ -1793,7 +1809,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     return _document_response(
         stream,
         request=request,
-        tail=_tail(ctx, pub["head_version"]),
+        tail=_tail(ctx, pub["head_version"], head=True),
         head=_ai_snippet(ctx, pub["head_version"]),
     )
 

@@ -201,7 +201,7 @@ def ensure_head_reviewed(artifact: dict, repo: Any = None) -> None:
 # ---------------------------------------------------------------------------
 
 
-def viewer_hold(artifact: dict, number: Any, repo: Any = None) -> dict | None:
+def viewer_hold(artifact: dict, number: Any, repo: Any = None, *, schedule: bool = True) -> dict | None:
     """``None`` when ``viewer`` data may flow to version ``number``'s page;
     otherwise ``{"state", "error", "message"}`` describing why it is held.
 
@@ -212,6 +212,11 @@ def viewer_hold(artifact: dict, number: Any, repo: Any = None) -> dict | None:
     releases data. A never-reviewed version is requested here (lazily), an
     approval made under an older policy is re-requested; both answer
     ``pending`` until the job decides.
+
+    ``schedule=False`` is the read-only variant: the same answer, but it
+    never requests a review. A document GET (the status bar's hold state)
+    uses it, since a GET must never mutate review state; only the live-data
+    routes, whose call is the actual request for held data, schedule.
     """
     repo = repo or _repo()
     try:
@@ -229,10 +234,12 @@ def viewer_hold(artifact: dict, number: Any, repo: Any = None) -> dict | None:
     if state == "approved":
         if version.get("code_review_binding") == binding_for(version):
             return None
-        request_review(str(artifact["id"]), num, force=True, repo=repo)
+        if schedule:
+            request_review(str(artifact["id"]), num, force=True, repo=repo)
         return _hold("pending")
     if state is None:
-        request_review(str(artifact["id"]), num, repo=repo)
+        if schedule:
+            request_review(str(artifact["id"]), num, repo=repo)
         return _hold("pending")
     return _hold(state if state in HOLDS else "error")
 

@@ -76,9 +76,9 @@ html.agnes-presenting.agnes-present-scroll body {
 
 /* The scale factor and the centering offset each live in a custom
    property, set per element by present.js via 'style.setProperty', rather
-   than writing 'transform' directly — an author's own inline 'transform'
-   on the same element is never overwritten, only this rule's contribution
-   to the cascade is. The translate is expressed in the element's own,
+   than writing 'transform' directly. An element with the author's own
+   inline 'transform' outranks this rule, so there present.js writes the
+   same transform inline and restores the author's value on exit. The translate is expressed in the element's own,
    unscaled pixel space (it is applied outside the 'scale()' term), which is
    what lets present.js re-center a slide that had to be scaled down instead
    of leaving it pinned to its top-left corner. */
@@ -207,7 +207,7 @@ html.agnes-presenting.agnes-present-scroll body {
   var restoreFocus = null;
   var htmlOriginalClass = null; // <html>'s `class` attribute before entry (null = absent)
   var originalHash = "";        // location.hash before entry, restored on exit unless it was #present
-  var fittedTracked = [];       // [{el, style}] — elements fitCurrentSlide touched, for exact restore
+  var fittedTracked = [];       // [{el, style, cssText, overrides}] — elements fitElements touched, for exact restore
   var resizeTimer = null;
   var hideTimer = null;
 
@@ -435,6 +435,14 @@ html.agnes-presenting.agnes-present-scroll body {
      element leaves byte-identical. */
   function restoreFit() {
     fittedTracked.forEach(function (t) {
+      /* An author inline value the presenter overrode goes back only while
+         the inline value is still the presenter's own: one the author's
+         script changed during the presentation is theirs and stays. */
+      t.overrides.forEach(function (o) {
+        if (t.el.style.getPropertyValue(o.prop) === o.own && t.el.style.getPropertyPriority(o.prop) === "important") {
+          t.el.style.setProperty(o.prop, o.authorValue, o.authorPriority);
+        }
+      });
       t.el.style.removeProperty("--agnes-present-scale");
       t.el.style.removeProperty("--agnes-present-tx");
       t.el.style.removeProperty("--agnes-present-ty");
@@ -454,25 +462,48 @@ html.agnes-presenting.agnes-present-scroll body {
      clobbering an author's own inline one, and — when a scale is needed —
      a single shared `--agnes-present-tx`/`-ty` translate that re-centers
      the whole union horizontally and vertically, so a scaled-down slide
-     never sits pinned to its top-left corner. Returns whether the content
-     still overflows at the scale floor, which `show()` uses to allow
-     scrolling instead of clipping. */
+     never sits pinned to its top-left corner. An element that carries its
+     own inline `transform`/`transform-origin` would cancel that rule, so on
+     such an element alone the presenter's transform is written inline
+     (`!important`) and the author's value restored on exit. Returns whether
+     the content still overflows — at the scale floor, or because the scale
+     did not take effect — which `show()` uses to allow scrolling instead of
+     clipping. */
+  /* The union of `elsArray`'s bounding boxes, as the browser renders them
+     right now (transforms included). */
+  function unionRect(elsArray) {
+    var box = { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity };
+    elsArray.forEach(function (el) {
+      var rect = el.getBoundingClientRect();
+      if (rect.top < box.top) { box.top = rect.top; }
+      if (rect.bottom > box.bottom) { box.bottom = rect.bottom; }
+      if (rect.left < box.left) { box.left = rect.left; }
+      if (rect.right > box.right) { box.right = rect.right; }
+    });
+    return box;
+  }
+
+  /* Whether the union, as actually rendered, still exceeds the viewport —
+     the check behind "never clip": whatever kept the scale from taking
+     effect, the slide then scrolls instead. One pixel of slack absorbs
+     sub-pixel rounding. */
+  function unionOverflows(elsArray) {
+    var box = unionRect(elsArray);
+    return box.bottom - box.top > window.innerHeight + 1 || box.right - box.left > window.innerWidth + 1;
+  }
+
+  /* Inline properties that outrank the `[data-agnes-slide-scale]` rule: an
+     author's inline value for either would silently cancel the scale. */
+  var OVERRIDABLE_PROPS = ["transform", "transform-origin"];
+
   function fitElements(elsArray) {
     restoreFit();
     if (!elsArray.length) { return false; }
-    var minTop = Infinity;
-    var maxBottom = -Infinity;
-    var minLeft = Infinity;
-    var maxRight = -Infinity;
-    elsArray.forEach(function (el) {
-      var rect = el.getBoundingClientRect();
-      if (rect.top < minTop) { minTop = rect.top; }
-      if (rect.bottom > maxBottom) { maxBottom = rect.bottom; }
-      if (rect.left < minLeft) { minLeft = rect.left; }
-      if (rect.right > maxRight) { maxRight = rect.right; }
-    });
-    var height = maxBottom - minTop;
-    var width = maxRight - minLeft;
+    var box = unionRect(elsArray);
+    var minTop = box.top;
+    var minLeft = box.left;
+    var height = box.bottom - box.top;
+    var width = box.right - box.left;
     var availableHeight = window.innerHeight;
     var availableWidth = window.innerWidth;
     if (height <= 0 || width <= 0 || (height <= availableHeight && width <= availableWidth)) { return false; }
@@ -486,14 +517,34 @@ html.agnes-presenting.agnes-present-scroll body {
        top instead: centering it would give a negative offset and push its
        top out of reach, while `show()` turns scrolling on for it. */
     var ty = height * scale > availableHeight ? -minTop : (availableHeight - height * scale) / 2 - minTop;
+    var own = { "transform": "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")", "transform-origin": "top left" };
     elsArray.forEach(function (el) {
-      fittedTracked.push({ el: el, style: el.getAttribute("style"), cssText: el.style.cssText });
+      var entry = { el: el, style: el.getAttribute("style"), cssText: el.style.cssText, overrides: [] };
+      fittedTracked.push(entry);
       el.setAttribute("data-agnes-slide-scale", "");
       el.style.setProperty("--agnes-present-scale", String(scale));
       el.style.setProperty("--agnes-present-tx", tx + "px");
       el.style.setProperty("--agnes-present-ty", ty + "px");
+      /* An author inline value beats the stylesheet rule, so the
+         presenter's own goes inline too, `!important`, remembering the
+         author's for `restoreFit`. The serialized value is read back rather
+         than assumed, so the restore-time comparison matches the browser's
+         own normalisation. */
+      OVERRIDABLE_PROPS.forEach(function (prop) {
+        var authorValue = el.style.getPropertyValue(prop);
+        if (!authorValue) { return; }
+        var authorPriority = el.style.getPropertyPriority(prop);
+        var value = own[prop];
+        el.style.setProperty(prop, value, "important");
+        entry.overrides.push({
+          prop: prop,
+          authorValue: authorValue,
+          authorPriority: authorPriority,
+          own: el.style.getPropertyValue(prop)
+        });
+      });
     });
-    return scale <= MIN_SCALE;
+    return scale <= MIN_SCALE || unionOverflows(elsArray);
   }
 
   /* Sets `<html>`'s presentation classes on top of whatever is there right
