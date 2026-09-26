@@ -194,6 +194,36 @@ spot-check shows pseudonyms, not names.
   nothing but a 429 storm — the report on that (now closed) planning row
   names `mode: "inline (planner fallback)"` and why.
 
+  **Folder scopes are sized from their own collection, and small shards
+  are bundled (#2954).** A folder scope used to be compared against its
+  whole drive's total, so on a large drive holding hundreds of folder
+  scopes none looked small: every one was split into packed folder shards
+  plus a remainder. One such connection planned 996 shards for an
+  incremental run of 982 changed documents, and at a few minutes of fixed
+  cost per shard the run took most of a day. Now:
+  - A folder scope whose collection (plus its permission zones'
+    collections) already holds documents is planned from that count. If it
+    fits under `shard_target_docs`, it gets one whole-subtree shard, with
+    no listing or Search call.
+  - Every single-target shard with a sized estimate (a small scope's whole
+    subtree, or a split scope's packed folder) is then packed with others
+    into bundles of at most `shard_target_docs` expected documents and 25
+    targets each. Each target keeps its own scope (collection, filter,
+    exclusions) and its own crawl-state row, so bundling never moves a
+    cursor.
+  - Remainder shards, and shards of unknown size, are never bundled.
+  - `shard_target_docs` is therefore also the lever for how many jobs an
+    incremental run fans out to: raising it packs more small scopes into
+    each job.
+  - A shard that ingested nothing no longer queues a streamed facts pass.
+
+  An existing connection keeps reusing its persisted plan. Trigger one run
+  with `force_replan` after upgrading to adopt the new planning. A scope
+  that was split before is now one whole-subtree target, keyed on the
+  scope's own root, which is the key its old remainder shard already
+  used. It therefore resumes from the remainder's cursor rather than
+  walking the subtree from scratch.
+
   **Visibility from the first second.** The parent `extraction_runs` row
   opens with `phase="planning"` BEFORE any Graph call — the fleet
   dashboard and source card show "planning k/N folders" (checkpointed as

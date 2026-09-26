@@ -4497,6 +4497,121 @@ class TestShardChildScopeMinModifiedFilter:
         assert FakeIngestor.instances[-1].ingested == []
 
 
+class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
+    """A bundled shard (several small scopes packed into one job, #2954)
+    carries each target's own ``scope_id``; the child must crawl every
+    target under ITS scope's context — collection, filter — never the
+    first scope's."""
+
+    def test_two_scopes_in_one_shard_land_in_their_own_collections(self, crawl_env, monkeypatch):
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        _install_runs_repo(monkeypatch)
+        scope_a = _drive_scope(drive_id="b!drive1")
+        scope_b = _drive_scope(source_scope_id="b!drive2", collection_id="col2", drive_id="b!drive2")
+        connection = _connection([scope_a, scope_b])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/content"):
+                return _content_response()
+            item = "itemA" if "b!drive1" in url else "itemB"
+            return httpx.Response(
+                200,
+                json={"value": [_file_item(item)], "@odata.deltaLink": f"{DRIVE_DELTA}?{item}&t=1"},
+            )
+
+        _install_graph(monkeypatch, handler)
+
+        shard = {
+            "scope_id": "b!drive1",
+            "label": "bundle 1/1 (2 scopes)",
+            "expected": 2,
+            "exclude_prefixes": [],
+            "targets": [
+                {"drive_id": "b!drive1", "root_item_id": None, "state_key": "b!drive1", "scope_id": "b!drive1"},
+                {"drive_id": "b!drive2", "root_item_id": None, "state_key": "b!drive2", "scope_id": "b!drive2"},
+            ],
+        }
+        crawler.run_shard_crawl(
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+        )
+
+        landed = {row["stable_id"]: row["collection_id"] for row in FakeIngestor.instances[-1].ingested}
+        assert landed == {"graph:itemA": "col1", "graph:itemB": "col2"}
+
+
+class TestKnownTargetTotals:
+    """The planner's per-target size signal (#2954): a folder scope's own
+    collection count, plus its zones', keyed by the scope's single target."""
+
+    class _Files:
+        def __init__(self, counts: Dict[str, Dict[str, Dict[str, int]]]) -> None:
+            self.counts = counts
+
+        def top_folder_status_counts(self, collection_id: str) -> Dict[str, Dict[str, int]]:
+            return self.counts.get(collection_id, {})
+
+    def test_folder_scopes_get_their_collection_and_zone_totals(self, monkeypatch):
+        files = self._Files(
+            {
+                "colA": {"": {"done": 3}, "Sub": {"done": 10, "failed": 2}},
+                "zoneA": {"Private": {"done": 5}},
+                "colB": {},
+            }
+        )
+        monkeypatch.setattr("src.repositories.corpus_files_repo", lambda: files)
+        monkeypatch.setattr(
+            crawler,
+            "active_zone_rows",
+            lambda _conn: [{"parent_scope_id": "b!drive1!folderA", "collection_id": "zoneA"}],
+        )
+        monkeypatch.setattr(crawler, "_scope_kind", lambda sid: "drive" if sid == "b!drive9" else "folder")
+        scopes = [
+            {"source_scope_id": "b!drive1!folderA", "collection_id": "colA"},
+            {"source_scope_id": "b!drive1!folderB", "collection_id": "colB"},
+            {"source_scope_id": "b!drive9", "collection_id": "colD"},
+        ]
+        targets = {
+            "b!drive1!folderA": [crawler.DriveTarget("b!drive1", None, root_item_id="folderA")],
+            "b!drive1!folderB": [crawler.DriveTarget("b!drive1", None, root_item_id="folderB")],
+            "b!drive9": [crawler.DriveTarget("b!drive9", None)],
+        }
+
+        totals = crawler._known_target_totals({"config": {}}, scopes, targets)
+
+        # colB is empty (no false 0); the drive scope is left to _known_folder_counts.
+        assert totals == {"b!drive1:folderA": 20}
+
+
+class TestShardFactsTailSkippedWhenNothingIngested:
+    def test_a_shard_that_ingested_nothing_enqueues_no_streamed_facts_pass(self, crawl_env, monkeypatch):
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        _install_runs_repo(monkeypatch)
+        connection = _connection([_drive_scope(drive_id="b!drive1")])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        monkeypatch.setattr(crawler, "_facts_stream_every", lambda: 300)
+        enqueued: List[str] = []
+        monkeypatch.setattr(crawler, "_enqueue_streamed_facts_pass", lambda cid: enqueued.append(cid))
+        _install_graph(
+            monkeypatch,
+            lambda request: httpx.Response(200, json={"value": [], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"}),
+        )
+        shard = {
+            "scope_id": "b!drive1",
+            "label": "A",
+            "expected": 0,
+            "exclude_prefixes": [],
+            "targets": [{"drive_id": "b!drive1", "root_item_id": None, "state_key": "b!drive1"}],
+        }
+
+        crawler.run_shard_crawl(
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+        )
+
+        assert enqueued == []
+
+
 # --------------------------------------------------------------------------
 # Permission-zone routing (TCRD-284)
 # --------------------------------------------------------------------------
@@ -9943,6 +10058,9 @@ class TestPlannerAndShardChildrenAreSuperseded(_AutoParallelCrawlPlannerHelpers)
 
         repo.claim_run_generation = _claim_that_fails_the_first_time  # type: ignore[method-assign]
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
+        # One job per planned shard, so the per-child assertions below see
+        # both children rather than one bundle of them.
+        monkeypatch.setattr(crawler, "_MAX_SCOPES_PER_BUNDLE", 1)
 
         competing: List[int] = []
 
