@@ -1165,7 +1165,9 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
             },
         )
     try:
-        job_id = live.enqueue_refresh(pub["id"], human_id(user))
+        from src.artifacts.usage_telemetry import is_human
+
+        job_id = live.enqueue_refresh(pub["id"], human_id(user), by_principal=not is_human(user))
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(

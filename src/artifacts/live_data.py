@@ -373,8 +373,12 @@ class LiveDataService:
     # refreshing
     # ------------------------------------------------------------------
 
-    def refresh_shared(self, artifact: dict, *, actor_user_id: str | None) -> dict:
-        """Run every query under the artifact's data identity and store it."""
+    def refresh_shared(self, artifact: dict, *, actor_user_id: str | None, by_principal: bool = False) -> dict:
+        """Run every query under the artifact's data identity and store it.
+
+        ``by_principal``: the refresh was requested by a restricted principal
+        (agent / co-session / data-app viewer), not by the person behind it —
+        the usage event then carries no personal identity."""
         self._require_mode(artifact, "shared")
         pid = artifact["id"]
         pending = self.next_allowed_at(artifact)
@@ -503,7 +507,12 @@ class LiveDataService:
                     )
         if superseded:
             return self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True)
-        _emit_refresh(artifact, "shared", results, actor={"id": actor_user_id} if actor_user_id else None)
+        # A principal-requested run is marked as such, so the usage event
+        # never exports the person behind an agent as the one who acted.
+        refresh_actor: dict | None = None
+        if actor_user_id:
+            refresh_actor = {"id": actor_user_id, **({"principal": "requested_by_principal"} if by_principal else {})}
+        _emit_refresh(artifact, "shared", results, actor=refresh_actor)
         return {
             "generation": generation,
             "results": results,
@@ -631,7 +640,7 @@ class LiveDataService:
             "refreshed": True,
         }
 
-    def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None) -> str:
+    def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None, *, by_principal: bool = False) -> str:
         """Queue ONE shared refresh for this artifact; return the job id.
 
         Deduplicated on the artifact, not on the caller: ten readers hitting
@@ -644,6 +653,8 @@ class LiveDataService:
             {
                 "artifact_id": artifact_id,
                 "requested_by": actor_user_id,
+                # A restricted principal asked (see ``refresh_shared``).
+                "requested_by_principal": bool(by_principal),
                 "generation": self.data_repo.latest_generation(artifact_id) + 1,
             },
             idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}",

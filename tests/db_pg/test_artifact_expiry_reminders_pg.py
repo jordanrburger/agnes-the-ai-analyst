@@ -581,7 +581,53 @@ def queued_expiry_hook(repo, svc, sent, monkeypatch):
 
 def test_expiry_webhook_job_carries_what_it_was_queued_for(queued_expiry_hook):
     payload, _posted = queued_expiry_hook
+    notice_id = payload["expiry"].pop("notice_id")
+    assert notice_id
     assert payload["expiry"] == {"artifact_id": "p1", "expiry_revision": 0, "phase": "expiring"}
+
+
+def test_an_expiry_webhook_that_finally_fails_is_recorded_on_the_notice(repo, queued_expiry_hook, monkeypatch):
+    """Devin 4113370381: enqueueing is not delivering. When the delivery
+    job for an ``expiry.*`` kind is finally failed, ``webhook`` is appended
+    to the notice's ``last_error`` (once, beside any other failed channel)."""
+    from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    payload, _posted = queued_expiry_hook
+    (notice,) = [n for n in _notices(repo) if n["id"] == payload["expiry"]["notice_id"]]
+    assert notice["last_error"] is None
+    job = {"kind": "artifact-webhook-deliver", "payload_json": payload}
+    record_webhook_delivery_failed(job)
+    record_webhook_delivery_failed(job)  # a second failed hook: not repeated
+    (notice,) = [n for n in _notices(repo) if n["id"] == payload["expiry"]["notice_id"]]
+    assert notice["last_error"] == "failed: webhook"
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_expiry_notices SET last_error = 'failed: email' WHERE id = :id"),
+            {"id": notice["id"]},
+        )
+    record_webhook_delivery_failed(job)
+    (notice,) = [n for n in _notices(repo) if n["id"] == payload["expiry"]["notice_id"]]
+    assert notice["last_error"] == "failed: email,webhook"
+    # Any other job kind, or a change webhook without a notice, is ignored.
+    record_webhook_delivery_failed({"kind": "webhook-deliver", "payload_json": payload})
+    record_webhook_delivery_failed({"kind": "artifact-webhook-deliver", "payload_json": {"webhook_id": "x"}})
+
+
+def test_a_webhook_failure_recorded_before_the_tick_finishes_is_kept(repo):
+    """The delivery job can fail before the tick records the notice's
+    outcome; that outcome must not wipe the webhook failure."""
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_expiry_notices (id, artifact_id, expiry_revision, phase, last_error) "
+                "VALUES ('n1', 'p1', 0, 'expiring', 'failed: webhook'), ('n2', 'p1', 0, 'expired', 'failed: webhook')"
+            )
+        )
+        repo.mark_expiry_notice(conn, "n1", delivered=True, error=None)
+        repo.mark_expiry_notice(conn, "n2", delivered=True, error="failed: chat")
+    errors = {n["id"]: n["last_error"] for n in _notices(repo)}
+    assert errors == {"n1": "failed: webhook", "n2": "failed: chat,webhook"}
 
 
 def test_expiry_webhook_still_current_is_delivered(queued_expiry_hook):

@@ -1357,6 +1357,32 @@ def test_a_completed_shared_refresh_emits_one_data_refresh_event(svc, repos, liv
     assert len(emitted) == 1
 
 
+def test_a_principal_requested_shared_refresh_exports_no_identity(svc, repos, live, emitted):
+    """Devin 4113370508: an agent-requested refresh is not the person
+    behind the agent acting — the event's actor is marked as a principal,
+    so ``is_human`` is false and no identity is exported."""
+    from src.artifacts.usage_telemetry import is_human
+
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1", by_principal=True)
+    ((_name, _pid, actor, _attrs),) = emitted
+    assert actor["id"] == "u1" and is_human(actor) is False
+
+
+def test_enqueue_refresh_carries_whether_a_principal_asked(live, repos):
+    payloads: list[dict] = []
+
+    class _Jobs:
+        def enqueue(self, kind, payload, **_kw):
+            payloads.append(payload)
+            return {"id": f"job{len(payloads)}"}
+
+    live._jobs = _Jobs()
+    live.enqueue_refresh("p1", "u1", by_principal=True)
+    live.enqueue_refresh("p2", "u1")
+    assert [p["requested_by_principal"] for p in payloads] == [True, False]
+
+
 def test_a_completed_viewer_refresh_emits_one_event_as_the_viewer(svc, repos, live, emitted):
     pub = _artifact(svc, repos, mode="viewer")
     live.refresh_viewer(pub, viewer=VIEWER)

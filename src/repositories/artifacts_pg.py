@@ -1760,15 +1760,42 @@ class ArtifactsPgRepository:
         to the completion time, and ``delivered=False`` leaves it as is — it
         never returns a notice to :meth:`pending_expiry_notices`
         (at-most-once)."""
+        # A queued ``expiry`` webhook delivery can finally fail BEFORE this
+        # records the tick's outcome (``append_expiry_notice_failure``); the
+        # only thing that can have written ``last_error`` by then is that, so
+        # it is kept rather than overwritten.
         conn.execute(
             sa.text(
                 "UPDATE artifact_expiry_notices "
-                "SET last_error = :err, "
+                "SET last_error = CASE "
+                "      WHEN last_error = 'failed: webhook' AND CAST(:err AS TEXT) IS NULL THEN last_error "
+                "      WHEN last_error = 'failed: webhook' AND CAST(:err AS TEXT) LIKE 'failed: %' "
+                "        THEN CAST(:err AS TEXT) || ',webhook' "
+                "      ELSE CAST(:err AS TEXT) END, "
                 "    delivered_at = CASE WHEN :delivered THEN current_timestamp ELSE delivered_at END "
                 "WHERE id = :id"
             ),
             {"err": error, "delivered": delivered, "id": notice_id},
         )
+
+    def append_expiry_notice_failure(self, notice_id: str, channel: str) -> None:
+        """Add ``channel`` to a notice's ``failed: a,b`` list, once — for a
+        channel whose outcome is only known after the tick (a queued webhook
+        delivery that finally failed). A ``stale`` notice sent nothing and is
+        left alone."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_expiry_notices SET last_error = CASE "
+                    "  WHEN last_error IS NULL OR last_error = '' THEN 'failed: ' || CAST(:ch AS TEXT) "
+                    "  WHEN last_error LIKE 'failed: %' "
+                    "   AND (',' || substr(last_error, 9) || ',') NOT LIKE ('%,' || CAST(:ch AS TEXT) || ',%') "
+                    "    THEN last_error || ',' || CAST(:ch AS TEXT) "
+                    "  ELSE last_error END "
+                    "WHERE id = :id"
+                ),
+                {"ch": channel, "id": notice_id},
+            )
 
     def expiry_reminder_candidates(self, *, horizon: datetime, enforced: bool) -> list[dict[str, Any]]:
         """Final artifacts with an ``expires_at`` at or before ``horizon``

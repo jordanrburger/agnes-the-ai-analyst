@@ -1669,7 +1669,11 @@ def _run_artifacts_refresh(payload: dict) -> dict:
         if artifact is None or artifact.get("status") == "trashed":
             logger.info("artifacts-refresh: %s no longer exists/is trashed — skipping", artifact_id)
             return {"skipped": "not_found"}
-        result = live_data_service().refresh_shared(artifact, actor_user_id=payload.get("requested_by"))
+        result = live_data_service().refresh_shared(
+            artifact,
+            actor_user_id=payload.get("requested_by"),
+            by_principal=bool(payload.get("requested_by_principal")),
+        )
         log_safe(
             user_id=payload.get("requested_by"),
             action="artifact.data.refresh",

@@ -571,7 +571,10 @@
       <div id="usage-telemetry-status" class="cfg-loading">Loading status…</div>
     </div>
     <div class="section-actions">
-      <button type="button" class="btn btn-primary" id="usage-telemetry-headers-save-btn">Save headers</button>
+      {# btn-secondary, not btn-primary: the paper theme's primary fill is
+         4.1:1 against its white label (every primary on this page is on the
+         a11y allowlist for it); a new control must meet 4.5:1, not join it. #}
+      <button type="button" class="btn btn-secondary" id="usage-telemetry-headers-save-btn">Save headers</button>
       <button type="button" class="btn btn-secondary" id="usage-telemetry-headers-clear-btn">Clear headers</button>
       <button type="button" class="btn btn-secondary" id="usage-telemetry-test-btn">Send test</button>
       <span id="usage-telemetry-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>

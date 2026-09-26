@@ -1,9 +1,9 @@
 ### Added
 - Artifacts: an owner (or Editor) can set an expiry-reminder lead time on a
   final artifact — days before `expires_at` (0 to turn reminders off, or the
-  instance default) and whether Editors are also reminded; the owner (or an
-  admin) can also choose an agent to receive the digest, which runs as the
-  owner — from the detail page's Lifecycle panel, `agnes
+  instance default) and whether Editors are also reminded; the human owner (or
+  an admin; never an agent or other restricted principal) can also choose an
+  agent to receive the digest, which runs as the owner — from the detail page's Lifecycle panel, `agnes
   artifact settings --remind-days/--remind-editors/--remind-agent`, or the
   `artifact_settings` MCP tool. An admin can set the instance-wide default
   lead time and enforce it for every artifact in `/admin/server-config`

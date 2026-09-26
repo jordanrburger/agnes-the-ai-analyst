@@ -874,8 +874,11 @@ class ArtifactsService:
                 # value is not a change and stays open to Editors; any other
                 # Editor write — including one naming an agent that does not
                 # resolve, so the answer never probes the owner's agents — is
-                # a 403.
-                owner_level = at_least(self._level(actor, artifact), "owner")
+                # a 403. "Owner" means the human owner (or an admin): a
+                # restricted principal (agent / co-session / data-app viewer)
+                # never qualifies, even at ``owner`` level on an artifact it
+                # published — the agent would later run as the PERSON.
+                owner_level = at_least(self._level(actor, artifact), "owner") and not self._restricted(actor)
                 unresolved = False
                 try:
                     agent_id = (

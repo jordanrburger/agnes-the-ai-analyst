@@ -1357,7 +1357,7 @@ and `.enforce` are the instance-wide default in `/admin/server-config`.
 |---|---|---|
 | *Remind before expiry* (`expiry_reminder_days`) | `1`-`365` days, `0` off, `null`/`default` the instance default | Editors and the owner; locked while `enforce` is on (`409 expiry_reminder_enforced`) |
 | *Also remind editors* (`expiry_remind_editors`) | on/off, default off | Editors and the owner, even while enforced |
-| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
+| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The human owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor, and any agent, co-session or data-app principal (even one that published the artifact), gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
 
 With `enforce` on every final artifact uses `default_days`, whatever it
 stored. Expiry marks the content as out of date; it does not remove access
@@ -1388,7 +1388,9 @@ under the same rules as a pending reminder — revision moved, no longer
 owner, through the same path as a watch agent, only while the owner may
 still run it; its answer lands in the owner's session history. A failed
 channel never blocks the others and is not retried (a retry would re-send
-the channels that worked); every recipient is tried on every channel, so
+the channels that worked); it is recorded on the notice (`last_error`,
+e.g. `failed: email,webhook`) — a webhook delivery that finally fails in
+the worker adds `webhook` there too, since queuing it is not delivering it; every recipient is tried on every channel, so
 one failed email does not stop the next recipient's. A missing address or an unlinked chat is not a
 failure. Email needs SMTP and chat needs a linked Telegram or Slack
 account — without them only webhooks and the agent are reached. Only the
@@ -2068,7 +2070,7 @@ resource is `service.name=agnes`, `service.version`,
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
 | `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
 | `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
-| `agnes.artifact.data_refresh` | a completed live-data refresh | `agnes.data.mode` = `shared`/`viewer`, `agnes.data.ok` |
+| `agnes.artifact.data_refresh` | a completed live-data refresh (one an agent or other restricted principal requested carries no personal identity) | `agnes.data.mode` = `shared`/`viewer`, `agnes.data.ok` |
 | `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact and per data mode it had activity under (an artifact switched between live and static that day gets one record per mode; `agnes.artifact.data_mode` is the mode the activity happened under, and scope applies to it) | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.agent_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails). One record per artifact, day and mode, however often the job runs; its `agnes.event.id` is derived from all three |
 
 Never sent: document content or titles, comment text, query SQL or rows,
@@ -2108,7 +2110,10 @@ is one; reads best-effort). A failing outbox never fails the request.
   the count is added to the cumulative *rejected by collector* figure and
   the collector's `errorMessage` (control characters removed, any configured
   header value redacted, truncated to 300 characters) becomes the last
-  error, shown on the status panel until a clean send clears it.
+  error, shown on the status panel until a clean send clears it. A
+  **Send test** whose record the collector rejects this way did not pass:
+  it answers `ok: false` with the collector's reason and does not resume a
+  paused flush.
 - `artifacts-usage-daily` runs at 00:15 UTC: one daily record per artifact
   and data mode active on the previous UTC day (a re-run for the same day adds
   none), counted entirely from the outbox — opens, refreshes, new comments and

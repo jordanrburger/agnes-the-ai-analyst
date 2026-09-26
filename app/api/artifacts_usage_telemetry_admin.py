@@ -174,11 +174,12 @@ def send_telemetry_test(user: dict = Depends(require_admin), repo: Any = Depends
     rejected = int(result.pop("rejected_records", 0) or 0)
     rejection_error = result.pop("rejection_error", None)
     if result["ok"] and rejected:
-        # Delivered, but the collector refused the record (OTLP
-        # partialSuccess): not a failure to retry, yet not a clean pass
-        # either; the collector's reason is the answer the admin needs.
+        # The test's ONLY record was refused by the collector (OTLP
+        # partialSuccess): the test did not pass. Reported as ok=false with
+        # the collector's reason, counted, and it does NOT resume a paused
+        # flush or stamp a success — only a test the collector accepted does.
         repo.record_usage_telemetry_rejected(count=rejected, error=rejection_error)
-        repo.set_usage_telemetry_state(last_success_at=datetime.now(UTC), paused=False, consecutive_exhausted_batches=0)
+        result["ok"] = False
         result["error"] = rejection_error
     elif result["ok"]:
         repo.set_usage_telemetry_state(

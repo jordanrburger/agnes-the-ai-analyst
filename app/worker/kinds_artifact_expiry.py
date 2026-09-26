@@ -36,7 +36,9 @@ Run every 15 minutes by the scheduler. One tick does two things:
      run it.
 
    A failed channel is logged and never blocks the others; it is recorded
-   in ``last_error`` (``email``, ``chat``, ``webhooks``, ``agent``), never
+   in ``last_error`` (``email``, ``chat``, ``webhooks`` when the fan-out
+   itself failed, ``webhook`` when a queued delivery finally failed,
+   ``agent``), never
    retried — a retry would re-send the channels that worked. A missing
    address, an unlinked chat, or SMTP simply not being configured on this
    instance is not a failure.
@@ -187,7 +189,7 @@ def _send_people(recipients: list[dict], headline: str, link: str) -> list[str]:
     return [name for name, bad in (("email", email_failed), ("chat", chat_failed)) if bad]
 
 
-def _send_webhooks(svc: Any, artifact: dict, phase: str) -> None:
+def _send_webhooks(svc: Any, artifact: dict, phase: str, notice_id: str | None = None) -> None:
     from src.artifacts.ids import prefixed
     from src.repositories import jobs_repo
 
@@ -210,13 +212,37 @@ def _send_webhooks(svc: Any, artifact: dict, phase: str) -> None:
         }
         # ``expiry`` is what the delivery worker re-checks before it POSTs
         # (``expiry_webhook_is_stale``): a job queued before the settings
-        # changed must not go out afterwards.
+        # changed must not go out afterwards. ``notice_id`` is where a
+        # delivery that finally fails is recorded
+        # (:func:`record_webhook_delivery_failed`): enqueueing is not
+        # delivering.
         expiry = {
             "artifact_id": artifact["id"],
             "expiry_revision": int(artifact.get("expiry_revision") or 0),
             "phase": phase,
+            "notice_id": notice_id,
         }
         jobs.enqueue("artifact-webhook-deliver", {"webhook_id": hook["id"], "body": body, "expiry": expiry})
+
+
+def record_webhook_delivery_failed(job: dict) -> None:
+    """Append ``webhook`` to the notice's ``last_error`` when the delivery
+    job of an ``expiry.*`` webhook reaches a terminal failure (called by the
+    worker runtime only when ``fail()`` finalized the job, never on a retry).
+    Any other job — a change webhook, another kind — is ignored. Best-effort
+    and raise-free: bookkeeping must not break the worker."""
+    if job.get("kind") != "artifact-webhook-deliver":
+        return
+    try:
+        expiry = (job.get("payload_json") or {}).get("expiry") or {}
+        notice_id = expiry.get("notice_id")
+        if not notice_id:
+            return
+        from src.repositories import artifacts_repo
+
+        artifacts_repo().append_expiry_notice_failure(str(notice_id), "webhook")
+    except Exception:
+        logger.warning("artifacts-expiry-reminders: could not record a failed webhook on its notice", exc_info=True)
 
 
 def expiry_webhook_is_stale(expiry: dict, *, now: datetime | None = None) -> bool:
@@ -285,7 +311,7 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
         logger.warning("artifacts-expiry-reminders: people delivery failed for %s", artifact["id"], exc_info=True)
         failed.append("people")
     try:
-        _send_webhooks(svc, artifact, notice["phase"])
+        _send_webhooks(svc, artifact, notice["phase"], notice["id"])
     except Exception:
         logger.warning("artifacts-expiry-reminders: webhook fan-out failed for %s", artifact["id"], exc_info=True)
         failed.append("webhooks")

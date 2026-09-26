@@ -458,6 +458,55 @@ def test_html_without_a_markdown_source_stores_no_second_copy(svc, store):
 # -- settings, visibility, password, rotation ----------------------------
 
 
+@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+def test_a_restricted_principal_never_chooses_the_reminder_agent_even_as_owner(svc, monkeypatch, kind):
+    """Devin 4113370452: the reminder agent later runs as the HUMAN owner, so
+    only that person (or an admin) may set or change it. A restricted
+    principal — even one at ``owner`` level on an artifact it published —
+    gets ``403 agent_owner_only``; re-sending the stored value stays open."""
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from src.artifacts.service import ArtifactsService
+
+    monkeypatch.setattr(ArtifactsService, "_resolve_reminder_agent", staticmethod(lambda owner, ref: f"agt-{ref}"))
+    pub = _create(svc)
+    principal = {
+        "agent": lambda: AgentPrincipal(
+            session_id="s1",
+            agent_id="a1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+            caller_user_id="u1",
+            caller_email="u1@example.com",
+        ),
+        "co-session": lambda: SessionPrincipal(
+            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
+        ),
+        "viewer": lambda: DataAppViewerPrincipal(
+            slug="app",
+            app_id="app-1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            viewer_user_id="u1",
+            viewer_email="u1@example.com",
+            intersection={},
+        ),
+    }[kind]()
+    actor = {"id": "u1", "agent_id": "a1", "principal": principal, "level": "owner"}
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id="bot")
+    assert exc.value.code == "agent_owner_only" and exc.value.status == 403
+    # The human owner may; afterwards the principal may re-send, not clear.
+    assert (
+        svc.update_settings(actor=U1, artifact_id=pub["id"], expiry_reminder_agent_id="bot")["expiry_reminder_agent_id"]
+        == "agt-bot"
+    )
+    svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id="bot")
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id=None)
+    assert exc.value.code == "agent_owner_only"
+
+
 def test_update_settings_validates_and_refuses_unknown_fields(svc):
     pub = _create(svc)
     updated = svc.update_settings(

@@ -309,7 +309,11 @@ def test_test_success_clears_error_and_unpauses(seeded_app, fake_repo, monkeypat
     assert fake_repo.state["last_success_at"] is not None
 
 
-def test_test_partial_success_records_rejection_and_keeps_it_as_last_error(seeded_app, fake_repo, monkeypatch):
+def test_test_partial_success_is_a_failed_test_that_does_not_unpause(seeded_app, fake_repo, monkeypatch):
+    """Devin 4113370425: a test whose only record the collector rejected
+    did not pass — ok=false with the collector's reason, and a paused flush
+    stays paused."""
+    fake_repo.state["paused"] = True
     monkeypatch.setattr(
         "src.artifacts.usage_telemetry.send_batch",
         lambda payload: {
@@ -324,11 +328,13 @@ def test_test_partial_success_records_rejection_and_keeps_it_as_last_error(seede
     r = seeded_app["client"].post("/api/admin/artifacts/usage-telemetry/test", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["ok"] is True
+    assert body["ok"] is False
+    assert body["status_code"] == 200
     assert body["error"] == "the collector rejected 1 record(s): bad attr"
     assert fake_repo.state["rejected_records"] == 1
     assert fake_repo.state["last_error"] == "the collector rejected 1 record(s): bad attr"
-    assert fake_repo.state["last_success_at"] is not None
+    assert fake_repo.state["paused"] is True
+    assert fake_repo.state["last_success_at"] is None
 
 
 def test_test_failure_records_error_without_raising(seeded_app, fake_repo, monkeypatch):

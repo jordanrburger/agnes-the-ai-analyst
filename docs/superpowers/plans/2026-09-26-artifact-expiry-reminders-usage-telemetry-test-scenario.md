@@ -162,6 +162,9 @@ připomínek (0.3).
   Očekáváno: přijde nový `expiry.expiring` s vyšším `expiry_revision`.
 - Nastavte **Valid until** na včerejšek a spusťte úlohu. Očekáváno: přijde
   `"kinds": ["expiry.expired"]`.
+- Webhook, jehož doručení nakonec selže (sink ve chybovém režimu, všechny
+  pokusy vyčerpané), se zapíše do záznamu připomínky: `last_error` v
+  `artifact_expiry_notices` obsahuje `webhook`.
 - Webhook, který už čeká ve frontě, se těsně před odesláním znovu ověří:
   když se mezitím změní datum, artefakt přestane být `final` nebo se
   připomínka vypne, doručení se zahodí (v logu workeru „is stale — dropped“)
@@ -429,6 +432,8 @@ curl -s -X PUT http://localhost:4318/mode -d '{"reject": 2}'
   `rejected by collector: 2` a `last error: the collector rejected 2
   record(s): sink rejects on request`. Další flush se sinkem v normálu
   (`{"reject": 0}`) chybu smaže, počet odmítnutých zůstane (je souhrnný).
+- **Send test** se sinkem v režimu `{"reject": 1}` ukáže neúspěch
+  (`ok: false` s hláškou kolektoru) a pozastavené doručování neobnoví.
 
 ---
 

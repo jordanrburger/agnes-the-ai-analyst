@@ -235,6 +235,13 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/artifacts/usage": (
         "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    # Usage-telemetry delivery health reads `artifact_usage_events` and
+    # `artifact_usage_telemetry_state` (0168/0169, PG-only). The sibling
+    # `/headers` routes are the `system_secrets` vault row, a frozen pre-A3
+    # pair, and answer the same on both backends -- no entry.
+    "GET /api/admin/artifacts/usage-telemetry/status": (
+        "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
     # Readers' watches (0128) -- `artifact_watches_repo()` is PG-only; DuckDB
     # answers the typed 501, Postgres the feature-off 503 of a sweep app
     # without `artifacts.enabled`.
