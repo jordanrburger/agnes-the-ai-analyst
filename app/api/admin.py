@@ -937,9 +937,20 @@ _SUPPORT_RETRY_INTERVAL_MIN = support_config.RETRY_INTERVAL_STEP_SECONDS
 #: Terraform-managed VM.
 _ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS: frozenset[str] = frozenset({"model"})
 
+#: The reader-host status bars (design 2026-09-25 §2): how long before
+#: `expires_at` the "Expires on {date}" warning starts showing, and whether
+#: the draft state renders as a small persistent badge (default) or the
+#: always-expanded full bar. Read per request in `app/api/artifacts_reader.py`
+#: (`_status_tail`) — no restart needed for either.
+_ARTIFACTS_EDITABLE_STATUS_BARS_KEYS: frozenset[str] = frozenset({"expiry_warning_days", "draft"})
+
+#: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
+_ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset({"code_review", "status_bars"})
+
 
 def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Allow ``artifacts.code_review.model`` and nothing else.
+    """Allow ``artifacts.code_review.model`` and ``artifacts.status_bars.*``
+    and nothing else.
 
     The generic editor deep-merges whatever a section patch holds, so opening
     ``artifacts`` would otherwise let a save flip ``artifacts.enabled`` (a
@@ -947,44 +958,78 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
     model id is read on every review job (``src/artifacts/code_review.py::
     review_config``), so a save reaches the next check without a restart; an
     empty value clears it and the check falls back to the ``ai:`` model.
+    ``status_bars.expiry_warning_days``/``status_bars.draft`` are read on
+    every reader-host request (``app/api/artifacts_reader.py::_status_tail``),
+    so a save applies to the next request without a restart too.
     """
     patch = sections.get("artifacts")
     if patch is None:
         return
     if not isinstance(patch, dict):
         raise HTTPException(status_code=422, detail="artifacts must be an object")
-    unknown = sorted(k for k in patch if k != "code_review")
+    unknown = sorted(k for k in patch if k not in _ARTIFACTS_EDITABLE_TOP_KEYS)
     if unknown:
         raise HTTPException(
             status_code=422,
             detail=(
-                f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model is "
-                "editable at runtime. The rest of artifacts is set in instance.yaml or by the deployment."
+                f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model and "
+                "artifacts.status_bars.* are editable at runtime. The rest of artifacts is set in "
+                "instance.yaml or by the deployment."
             ),
         )
-    if "code_review" not in patch:
-        return
-    code_review = patch["code_review"]
-    # A null (or any non-object) would REPLACE the whole code_review subtree
-    # in the deep merge, silently resetting its other settings to defaults.
-    if not isinstance(code_review, dict):
-        raise HTTPException(status_code=422, detail="artifacts.code_review must be an object")
-    extra = sorted(k for k in code_review if k not in _ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS)
-    if extra:
-        raise HTTPException(
-            status_code=422,
-            detail=f"artifacts.code_review.{extra[0]} cannot be changed here; only artifacts.code_review.model is.",
-        )
-    model = code_review.get("model")
-    if model is not None and not isinstance(model, str):
-        raise HTTPException(status_code=422, detail="artifacts.code_review.model must be a string (a model id)")
-    if isinstance(model, str) and model and not model.strip():
-        # The resolver strips it to "unset", so the panel would show spaces
-        # while the check silently used the `ai:` model.
-        raise HTTPException(
-            status_code=422,
-            detail="artifacts.code_review.model is blank; send an empty value to use the model in the AI settings",
-        )
+    if "code_review" in patch:
+        code_review = patch["code_review"]
+        # A null (or any non-object) would REPLACE the whole code_review subtree
+        # in the deep merge, silently resetting its other settings to defaults.
+        if not isinstance(code_review, dict):
+            raise HTTPException(status_code=422, detail="artifacts.code_review must be an object")
+        extra = sorted(k for k in code_review if k not in _ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.code_review.{extra[0]} cannot be changed here; only artifacts.code_review.model is."
+                ),
+            )
+        model = code_review.get("model")
+        if model is not None and not isinstance(model, str):
+            raise HTTPException(status_code=422, detail="artifacts.code_review.model must be a string (a model id)")
+        if isinstance(model, str) and model and not model.strip():
+            # The resolver strips it to "unset", so the panel would show spaces
+            # while the check silently used the `ai:` model.
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "artifacts.code_review.model is blank; send an empty value to use the model in the AI settings"
+                ),
+            )
+    if "status_bars" in patch:
+        status_bars = patch["status_bars"]
+        # Same null-replaces-the-subtree hazard as code_review above.
+        if not isinstance(status_bars, dict):
+            raise HTTPException(status_code=422, detail="artifacts.status_bars must be an object")
+        extra = sorted(k for k in status_bars if k not in _ARTIFACTS_EDITABLE_STATUS_BARS_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.status_bars.{extra[0]} cannot be changed here; only expiry_warning_days and draft are."
+                ),
+            )
+        if "expiry_warning_days" in status_bars:
+            days = status_bars["expiry_warning_days"]
+            if isinstance(days, bool) or not isinstance(days, int) or days < 0:
+                raise HTTPException(
+                    status_code=422,
+                    detail="artifacts.status_bars.expiry_warning_days must be a non-negative integer",
+                )
+        if "draft" in status_bars:
+            draft = status_bars["draft"]
+            if draft not in ("badge", "full"):
+                raise HTTPException(
+                    status_code=422,
+                    detail='artifacts.status_bars.draft must be "badge" or "full"',
+                )
 
 
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1664,9 +1709,9 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # secrets are never written here: `_validate_support_section` refuses
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
-    # `artifacts` is editable for ONE leaf, `code_review.model` — see
-    # `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked switch
-    # stays locked.
+    # `artifacts` is editable for `code_review.model` and `status_bars.*` —
+    # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
+    # switch stays locked.
     "artifacts",
 )
 
@@ -1679,8 +1724,9 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 #: every entry to both conditions.
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     "artifacts": (
-        "only artifacts.code_review.model (the security check's model); the artifacts switch "
-        "stays locked and _validate_artifacts_section refuses it"
+        "only artifacts.code_review.model (the security check's model) and "
+        "artifacts.status_bars.* (the reader-host status bars); the artifacts switch "
+        "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
 
@@ -1690,7 +1736,11 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
 #: key it renders, and an export must be valid `apply` input, so either would
 #: otherwise carry a key the section's validator refuses.
 _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
-    "artifacts": (("code_review", "model"),),
+    "artifacts": (
+        ("code_review", "model"),
+        ("status_bars", "expiry_warning_days"),
+        ("status_bars", "draft"),
+    ),
 }
 
 
@@ -1715,6 +1765,7 @@ def _project_partial_section(section: str, value: Any) -> Any:
             target = target.setdefault(key, {})
         target[path[-1]] = node
     return out
+
 
 _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
     sorted(set(_STATIC_EDITABLE_SECTIONS) | {s.config_keys[0] for s in SWITCHES if s.editable and s.config_keys})
@@ -1852,7 +1903,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
-    "artifacts": "live",  # its one editable leaf, code_review.model, is read per review job (review_config() -> artifacts_config() -> get_value()); _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()) and status_bars.* (read per reader-host request in _status_tail), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
@@ -2247,15 +2298,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
-    # Only `code_review.model`: `_validate_artifacts_section` refuses every
-    # other `artifacts` key on save, and `enabled` (a locked switch) is
-    # deliberately not declared, so the form never renders it.
+    # Only `code_review.model` and `status_bars.*`: `_validate_artifacts_section`
+    # refuses every other `artifacts` key on save, and `enabled` (a locked
+    # switch) is deliberately not declared, so the form never renders it.
     "artifacts": {
         "code_review": {
             "kind": "object",
             "hint": (
                 "The security check a version must pass before per-reader live data "
-                "(\"Each reader sees their own\") reaches its script."
+                '("Each reader sees their own") reaches its script.'
             ),
             "fields": {
                 "model": {
@@ -2266,6 +2317,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "model in the AI settings (`ai:`). Read on every check, so a save "
                         "applies to the next check without a restart. Must be a model the "
                         "configured AI provider serves."
+                    ),
+                },
+            },
+        },
+        "status_bars": {
+            "kind": "object",
+            "hint": ("The reader-host status bars shown on a published artifact (design 2026-09-25 §2)."),
+            "fields": {
+                "expiry_warning_days": {
+                    "kind": "int",
+                    "default": 14,
+                    "hint": (
+                        "How many calendar days (UTC) before an artifact's expiry date the "
+                        '"Expires on {date}" bar starts showing. 0 disables the pre-expiry '
+                        "warning only; the Expired bar still shows once the deadline is reached. "
+                        "Read per request, so a save applies immediately."
+                    ),
+                },
+                "draft": {
+                    "kind": "string",
+                    "default": "badge",
+                    "hint": (
+                        '"badge" (default): a draft artifact shows a small persistent "Draft" '
+                        'badge that expands on click/Enter/Space. "full": the always-expanded '
+                        "bar (the earlier look). Read per request, so a save applies immediately."
                     ),
                 },
             },
@@ -4657,9 +4733,7 @@ def _known_fields_resolved() -> dict:
     # Exactly the failure mode the preset-coupled leaves above describe, so
     # the same fix: resolve at request time. Retire with LEGACY_CONFIG_KEYS.
     fields["graph"]["enabled"]["default"] = bool(_renamed_knob_default(("graph", "enabled"), False))
-    fields["graph"]["visibility_mode"]["default"] = _renamed_knob_default(
-        ("graph", "visibility_mode"), "any_evidence"
-    )
+    fields["graph"]["visibility_mode"]["default"] = _renamed_knob_default(("graph", "visibility_mode"), "any_evidence")
     # Same rule for the navigation chrome, which now has a layer BELOW the
     # overlay: an operator brand's `shell`. Under a `topnav` brand and no
     # explicit choice the runtime serves topbar while the registry's static
@@ -4899,9 +4973,7 @@ async def get_server_config(
     # Surface every editable section so the UI renders them even when the
     # file omits them — operator can populate from scratch without manual
     # JSON edits.
-    sections = {
-        section: _project_partial_section(section, redacted.get(section, {})) for section in _EDITABLE_SECTIONS
-    }
+    sections = {section: _project_partial_section(section, redacted.get(section, {})) for section in _EDITABLE_SECTIONS}
     # Always surface the optional BQ knobs so the operator sees them in the
     # UI's JSON editor instead of having to know they exist (Phase J).
     _ensure_bq_optional_fields(sections)

@@ -509,6 +509,107 @@ def test_status_bar_mailto_is_percent_encoded_but_keeps_the_at_sign():
     assert '.replace(/%40/g, "@")' in js
 
 
+def test_status_bar_tag_carries_expiry_warning_days_and_draft_mode():
+    tag = pages.status_bar_script_tag(
+        status="final",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at="2027-01-01T00:00:00+00:00",
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+        expiry_warning_days=7,
+        draft_mode="full",
+    )
+    assert 'data-expiry-warning-days="7"' in tag
+    assert 'data-draft-mode="full"' in tag
+
+
+def test_status_bar_tag_expiry_warning_days_and_draft_mode_default():
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert 'data-expiry-warning-days="14"' in tag
+    assert 'data-draft-mode="badge"' in tag
+
+
+def test_reader_menu_tag_carries_status_and_expires_at_when_present():
+    tag = pages.reader_menu_script_tag(SHARE, status="final", expires_at="2027-01-01T00:00:00+00:00")
+    assert 'data-status="final"' in tag
+    assert 'data-expires-at="2027-01-01T00:00:00+00:00"' in tag
+
+
+def test_reader_menu_tag_default_still_matches_the_exact_string():
+    """Guards the default-args exact-string test above: omitted `status` /
+    `expires_at` must add NOTHING to the tag."""
+    tag = pages.reader_menu_script_tag(SHARE)
+    assert "data-status" not in tag
+    assert "data-expires-at" not in tag
+
+
+def test_status_bar_pure_rule_is_exported_before_touching_the_dom():
+    """`AgnesStatusBarRules.classify` (the "which bars apply at time T" rule,
+    tests/test_artifacts_status_bar_rules.py) must be assigned to the global
+    BEFORE the script reads `document.currentScript` -- otherwise loading the
+    file in a document-less runtime (node) would throw instead of just
+    exporting the rule and returning."""
+    js = _code(STATIC / "status-bar.js")
+    export_pos = js.find("globalThis.AgnesStatusBarRules")
+    doc_pos = js.find("document.currentScript")
+    assert export_pos != -1 and doc_pos != -1
+    assert export_pos < doc_pos
+
+
+def test_status_bar_draft_badge_is_an_accessible_toggle_button():
+    js = _code(STATIC / "status-bar.js")
+    assert 'pubstatus-draft-toggle", "Draft")' in js
+    assert 'draftToggle.setAttribute("aria-expanded", "false")' in js
+    assert 'draftToggle.setAttribute("aria-label", "Draft — show details")' in js
+    assert 'draftToggle.addEventListener("click"' in js
+
+
+def test_status_bar_reacts_to_the_tab_becoming_visible_again():
+    js = _code(STATIC / "status-bar.js")
+    assert 'addEventListener("visibilitychange"' in js
+    assert "!document.hidden" in js
+
+
+def test_status_bar_has_a_polite_live_region_for_later_changes():
+    js = _code(STATIC / "status-bar.js")
+    assert 'aria-live", "polite"' in js
+    assert "function announce(" in js
+
+
+def test_reader_menu_about_row_shows_valid_until_for_a_final_artifact_with_expiry():
+    """The ONE place an artifact's expiry date is shown outside the status
+    bar's own warning/expired window (design 2026-09-25 §2)."""
+    js = _code(STATIC / "reader-menu.js")
+    assert 'pubStatus === "final" && expiresAt' in js
+    assert '" Valid until "' in js
+    assert 'timeZone: "UTC"' in js
+    assert "deadline.getTime() - 1" in js
+
+
+def test_status_bar_css_has_a_print_rule_for_a_plain_text_summary():
+    css = (STATIC / "status-bar.css").read_text()
+    assert "@media print" in css
+    assert ".pubstatus-print-line" in css
+    # Interactive controls are pointless on paper.
+    rule = css.split("@media print", 1)[1]
+    assert ".pubstatus-badge" in rule
+    assert ".pubstatus-draft-toggle" in rule
+
+
 def test_review_helper_posts_only_to_its_data_origin():
     """A ``postMessage`` target of ``"*"`` in the frame would let any page
     that managed to embed it receive the reader's selections."""

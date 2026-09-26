@@ -1,0 +1,55 @@
+"""The status bars' "which bars apply at time T" rule (design 2026-09-25 §2).
+
+``expires_at`` is the EXCLUSIVE UTC instant; a date-only expiry of the 15th is
+stored as 2027-01-15T00:00:00Z, so the last VALID calendar day is the 14th.
+The warning window (default 14 calendar days) opens on the 14th day before
+that, and covers the last day itself ("Expires today").
+"""
+
+from __future__ import annotations
+
+from tests._status_bar_rules_js import classify
+
+EXPIRES_AT = "2027-01-15T00:00:00Z"  # last valid day: 2027-01-14
+
+
+def test_outside_the_warning_window_is_ok():
+    # 15 calendar days before the last valid day: still outside a 14-day window.
+    result = classify("2026-12-30T12:00:00Z", EXPIRES_AT, 14)
+    assert result["phase"] == "ok"
+    assert result["daysRemaining"] == 15
+
+
+def test_the_warning_window_boundary_is_inclusive():
+    # Exactly 14 days before the last valid day: the window just opened.
+    result = classify("2026-12-31T12:00:00Z", EXPIRES_AT, 14)
+    assert result["phase"] == "warn"
+    assert result["daysRemaining"] == 14
+
+
+def test_the_last_valid_day_reads_as_expires_today():
+    result = classify("2027-01-14T08:00:00Z", EXPIRES_AT, 14)
+    assert result["phase"] == "warn"
+    assert result["daysRemaining"] == 0
+
+
+def test_at_or_past_the_exclusive_deadline_is_expired():
+    result = classify("2027-01-15T00:00:00Z", EXPIRES_AT, 14)
+    assert result["phase"] == "expired"
+
+    result = classify("2027-02-01T00:00:00Z", EXPIRES_AT, 14)
+    assert result["phase"] == "expired"
+
+
+def test_a_zero_warning_window_disables_the_warning_but_not_the_expired_bar():
+    # Last valid day, warning disabled: no warn bar...
+    result = classify("2027-01-14T08:00:00Z", EXPIRES_AT, 0)
+    assert result["phase"] == "ok"
+    # ...but the artifact still reads as expired once the deadline passes.
+    result = classify("2027-01-15T00:00:00Z", EXPIRES_AT, 0)
+    assert result["phase"] == "expired"
+
+
+def test_no_expiry_is_none():
+    result = classify("2027-01-01T00:00:00Z", "", 14)
+    assert result["phase"] == "none"

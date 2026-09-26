@@ -1312,15 +1312,32 @@ change a bar without a reload:
 
 | Bar | When | Says | Action |
 |---|---|---|---|
-| Draft | `status=draft` | "Draft · by {owner}" | Editors and above: "Mark as final" |
-| Valid until | `final` with a future `expires_at` | "Valid until {date}" | none |
+| Draft | `status=draft` | Default (`artifacts.status_bars.draft: badge`): a small persistent "Draft" badge, expanded on click/Enter/Space to "Draft · by {owner}". `draft: full`: the always-expanded bar. | Editors and above (either mode): "Mark as final" |
+| Expires soon | `final`, `expires_at` within `artifacts.status_bars.expiry_warning_days` (default 14 calendar days, UTC) of its last valid day, not yet reached | "Expires on {date}" (or "Expires today" on the last valid day) | none |
 | Expired | `final` with a past `expires_at` | "Expired on {date} · the content may be out of date" | none |
 | Data held | viewer-mode live data and the rendered version is held | why, plus the hold's own detail | "Contact the author" (mailto), and "Agnes support" when `instance.support` is configured |
+
+Outside the warning window (a `final` artifact with a distant expiry, or none
+at all), no bar shows for it at all — the expiry date, when there is one, is
+instead in the reader menu's About row ("Valid until {date}"), always shown
+regardless of the window. Both `artifacts.status_bars.expiry_warning_days`
+(non-negative integer; `0` disables the pre-expiry warning only — the
+Expired bar still shows once the deadline is reached) and
+`artifacts.status_bars.draft` (`badge` | `full`) are editable in
+`/admin/server-config` and read per request, so a save applies with no
+restart. Dates are always UTC, recomputed on the existing expiry timer and
+again whenever a backgrounded tab becomes visible.
 
 The owner's email on the "Contact the author" link, and the held bar
 itself, only ever appear to a signed-in reader — an anonymous public-link
 visitor has no viewer-mode data of their own to hold, and is not shown the
-owner's address. In presentation mode the whole stack collapses to a
+owner's address. A later change (an expiry window crossed, a held state
+that changed) is announced through a polite `aria-live` region without
+moving focus; the initial statuses are ordinary visible text and are never
+announced. A hidden `@media print` line keeps a plain-text summary
+(draft/expiry/data held) on paper even when the on-screen version is
+collapsed to a badge; interactive controls print as nothing. In presentation
+mode the whole stack (including a full-mode draft bar) collapses to a
 corner badge (e.g. "Draft · Expired"), tapped to reveal the full bars; see
 [Presenting](#presenting).
 

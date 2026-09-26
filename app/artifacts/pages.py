@@ -674,6 +674,8 @@ def reader_menu_script_tag(
     signed_in: bool = False,
     view_as: bool = False,
     may_comment: bool = False,
+    status: str | None = None,
+    expires_at: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -695,16 +697,27 @@ def reader_menu_script_tag(
     from the same rule as the review page's composer (``_may_comment_now``
     in ``app/api/artifacts_reader.py``), so the menu never offers what the
     review page would then refuse.
+
+    ``status``/``expires_at`` (status bars design §2) let the About row show
+    "Valid until {date}" for a `final` artifact with an expiry — the ONE
+    place that date is shown outside the status bars' own warning/expired
+    window, so a reader can always find it, not only inside the last 14
+    days. Both are omitted from the tag (and the row says nothing extra)
+    when there is no expiry to report.
     """
-    return (
+    attrs = (
         '<script src="/_static/reader-menu.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-readership="{"1" if readership_enabled else "0"}"'
         f' data-signed-in="{"1" if signed_in else "0"}"'
         f' data-view-as="{"1" if view_as else "0"}"'
         f' data-may-comment="{"1" if may_comment else "0"}"'
-        "></script>"
     )
+    if status:
+        attrs += f' data-status="{html.escape(status, quote=True)}"'
+    if expires_at:
+        attrs += f' data-expires-at="{html.escape(expires_at, quote=True)}"'
+    return attrs + "></script>"
 
 
 def status_bar_script_tag(
@@ -718,6 +731,8 @@ def status_bar_script_tag(
     hold_state: str | None,
     hold_message: str | None,
     support_url: str | None,
+    expiry_warning_days: int = 14,
+    draft_mode: str = "badge",
 ) -> str:
     """The status-bar tag (design spec §2), appended like the reader menu.
 
@@ -733,11 +748,17 @@ def status_bar_script_tag(
     version is currently held (``src/artifacts/code_review.py::viewer_hold``)
     -- an anonymous reader has no viewer-mode data to hold in the first
     place, so the bar never appears for one.
+
+    ``expiry_warning_days``/``draft_mode`` come from the instance's
+    ``artifacts.status_bars.*`` (``app/instance_config.py::artifacts_config``),
+    read per request so an admin's save applies without a restart.
     """
     attrs = [
         ("data-status", status),
         ("data-owner-name", owner_name),
         ("data-may-finalize", "1" if may_finalize else "0"),
+        ("data-expiry-warning-days", str(max(0, int(expiry_warning_days)))),
+        ("data-draft-mode", draft_mode if draft_mode in ("badge", "full") else "badge"),
     ]
     if detail_url:
         attrs.append(("data-detail-url", detail_url))

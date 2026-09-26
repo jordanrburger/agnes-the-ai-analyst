@@ -37,13 +37,23 @@
   clears it, distinct from an omitted field), or through the MCP settings
   tool, which clears it with the string `"none"` instead of `null`.
 - **Status bars on the reader host.** Every artifact page now shows a
-  small bar for what it needs to say: "Draft" (with "Mark as final" for
-  Editors), "Valid until"/"Expired" for a final artifact with an expiry
-  date, and "Data held" (with "Contact the author" and, when configured,
-  "Agnes support") when a viewer-mode version's live data is on hold. The
-  expiry bar switches from "Valid until" to "Expired" on its own, without a
-  reload, and the held bar follows the artifact's live-data manifest. The
-  owner's email and the held bar are shown only to signed-in readers.
+  small bar for what it needs to say: "Draft" (a small persistent badge by
+  default, expanded on click/Enter/Space; "Mark as final" for Editors),
+  "Expires on"/"Expired" for a final artifact with an expiry date, and "Data
+  held" (with "Contact the author" and, when configured, "Agnes support")
+  when a viewer-mode version's live data is on hold. A final artifact's
+  expiry only shows a bar within `artifacts.status_bars.expiry_warning_days`
+  (default 14 calendar days, UTC) of its last valid day; outside that window
+  the reader menu's About row carries "Valid until {date}" instead. Both
+  `expiry_warning_days` and the draft bar's `badge`/`full` mode
+  (`artifacts.status_bars.draft`) are editable in `/admin/server-config`
+  with no restart. The bar switches state on its own, without a reload, on
+  the existing expiry timer, on a backgrounded tab becoming visible again,
+  and (for held data) as the artifact's live-data manifest changes. A later
+  change is announced through a polite screen-reader region; a hidden
+  print-only line keeps a plain-text summary on paper even when the bar is
+  collapsed. The owner's email and the held bar are shown only to
+  signed-in readers.
 - **Presentation mode for artifacts.** A reader can present any artifact as
   slides from the reader menu ("Present") or by opening its link with
   `#present`/`#present=N`. Slides come from explicit `class="slide"` marks
