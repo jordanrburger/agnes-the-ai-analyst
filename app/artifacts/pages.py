@@ -728,6 +728,12 @@ def reader_menu_script_tag(
     return attrs + "></script>"
 
 
+def _html_attr(name: str, value: str) -> str:
+    """`` name="value"`` with the value escaped for the attribute context
+    (leading space included, ready to append inside a tag)."""
+    return " " + name + '="' + html.escape(value, quote=True) + '"'
+
+
 def status_bar_script_tag(
     *,
     status: str,
@@ -780,7 +786,7 @@ def status_bar_script_tag(
         attrs.append(("data-hold-message", hold_message))
     if support_url:
         attrs.append(("data-support-url", support_url))
-    rendered = "".join(f' {name}="{html.escape(str(value), quote=True)}"' for name, value in attrs)
+    rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
 
@@ -800,15 +806,10 @@ def present_script_tag(share_id: str, *, presentation: str = "available") -> str
     presentation mode on load, exactly like the ``#present`` fragment; the
     other two values change nothing about this tag's own behaviour.
     """
-    escaped_share = html.escape(share_id, quote=True)
+    share_attr = _html_attr("data-share", share_id)
     return (
-        '<script src="/_static/slide-model.js"'
-        f' data-share="{escaped_share}"'
-        "></script>"
-        '<script src="/_static/present.js"'
-        f' data-share="{escaped_share}"'
-        f' data-presentation="{html.escape(presentation, quote=True)}"'
-        "></script>"
+        f'<script src="/_static/slide-model.js"{share_attr}></script>'
+        f'<script src="/_static/present.js"{share_attr}{_html_attr("data-presentation", presentation)}></script>'
     )
 
 
