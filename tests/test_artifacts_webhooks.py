@@ -228,6 +228,20 @@ def test_notify_changed_enqueues_one_delivery_per_matching_active_webhook(monkey
     assert set(body) == {"event", "artifact_id", "url", "kinds", "ts", "event_id"}
 
 
+def test_notify_changed_never_sends_the_expiry_kind(monkeypatch):
+    """``expiry`` is sent by the reminder job only, never as a change."""
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+    svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["expiry"])
+    jobs = _FakeJobs()
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+    monkeypatch.setattr(ArtifactsService, "_fan_out_watches", lambda *_a, **_kw: None)
+
+    svc.notify_changed("pub_1", "expiry")
+
+    assert jobs.enqueued == []
+
+
 def test_notify_changed_skips_inactive_webhooks(monkeypatch):
     webhooks = _FakeWebhooks()
     svc = _service(_pub(), webhooks=webhooks)

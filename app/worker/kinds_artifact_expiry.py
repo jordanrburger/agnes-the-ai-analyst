@@ -11,7 +11,9 @@ Run every 15 minutes by the scheduler. One tick does two things:
    under ``(artifact_id, expiry_revision, phase)``, whose unique key is what
    makes a phase fire once per revision. Only the CURRENT phase is claimed,
    so after downtime past the deadline only ``expired`` goes out.
-2. **Deliver** each pending notice. The artifact is re-read first: a notice
+2. **Deliver** each pending notice. It is claimed first (``delivered_at``
+   stamped by a conditional UPDATE), so overlapping ticks send it at most
+   once. The artifact is then re-read: a notice
    whose revision moved on (the expiry or lead time changed), whose artifact
    is no longer ``final``, whose reminder is now off — or an ``expiring``
    notice whose deadline has since passed — is dropped (``delivered_at`` set,
@@ -28,9 +30,10 @@ Run every 15 minutes by the scheduler. One tick does two things:
      the artifact-watch agent path, which re-checks that the owner may still
      run it.
 
-   A failed channel is logged and never blocks the others; the notice is
-   marked delivered either way (a retry would re-send the channels that
-   worked), with the failed channels in ``last_error``.
+   A failed channel is logged and never blocks the others; it is recorded
+   in ``last_error`` (``email``, ``chat``, ``webhooks``, ``agent``), never
+   retried — a retry would re-send the channels that worked. A missing
+   address or an unlinked chat is not a failure.
 
 Content-free except the title: no document content, no comment, no data.
 Watchers are not notified.
@@ -91,7 +94,8 @@ def scan(repo: Any, svc: Any, *, now: datetime | None = None) -> int:
     notices were newly claimed."""
     now = now or datetime.now(UTC)
     claimed = 0
-    for row in repo.expiry_reminder_candidates(horizon=now + timedelta(days=MAX_REMINDER_DAYS)):
+    enforced = bool(svc.config.get("expiry_reminders_enforce"))
+    for row in repo.expiry_reminder_candidates(horizon=now + timedelta(days=MAX_REMINDER_DAYS), enforced=enforced):
         try:
             phase = phase_for(row["expires_at"], svc.effective_reminder_days(row), now)
             if phase is None:
@@ -119,19 +123,28 @@ def _review_link(artifact_id: str) -> str:
 
 
 def _headline(title: str, phase: str, date: str) -> str:
+    # One line: a title with newlines would break an email subject header
+    # and the chat message's shape.
+    title = " ".join(title.split()) or "Untitled"
     verb = "expired on" if phase == "expired" else "expires on"
     return f"“{title}” {verb} {date}"
 
 
-def _send_people(recipients: list[dict], headline: str, link: str) -> None:
+def _send_people(recipients: list[dict], headline: str, link: str) -> list[str]:
+    """Email and chat to each recipient; returns the channels that failed
+    for anyone (``email``, ``chat``). A missing address or an unlinked chat
+    is not a failure. Both transports never raise and log their own."""
     from src.artifacts.share_notify import send_user_chat, send_user_email
 
     text = f"{headline}\nReview expiry: {link}"
     body = f'<p>{html.escape(headline)}</p><p><a href="{html.escape(link)}">Review expiry</a></p>'
+    failed: list[str] = []
     for user in recipients:
-        # Both transports never raise; each logs its own failure.
-        send_user_email(user, headline, text, body)
-        send_user_chat(user["id"], text)
+        if user.get("email") and not send_user_email(user, headline, text, body) and "email" not in failed:
+            failed.append("email")
+        if send_user_chat(user["id"], text) == "failed" and "chat" not in failed:
+            failed.append("chat")
+    return failed
 
 
 def _send_webhooks(svc: Any, artifact: dict, phase: str) -> None:
@@ -179,7 +192,14 @@ def _run_agent(notice: dict, artifact: dict, owner: dict, headline: str, link: s
 
 
 def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
-    """Deliver or drop one notice; returns ``delivered`` or ``stale``."""
+    """Deliver or drop one notice; returns ``delivered``, ``stale`` or
+    ``skipped`` (another run claimed it first).
+
+    Claimed BEFORE anything is sent (``delivered_at`` stamped), so two
+    overlapping ticks cannot both send it; the outcome is recorded after.
+    """
+    if not repo.claim_expiry_notice(notice["id"]):
+        return "skipped"
     artifact = repo.get(notice["artifact_id"])
     if _is_stale(notice, artifact, svc, now):
         with repo.engine.begin() as conn:
@@ -196,7 +216,7 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
         recipients = repo.expiry_reminder_recipients(
             artifact["id"], include_editors=bool(artifact.get("expiry_remind_editors"))
         )
-        _send_people(recipients, headline, link)
+        failed.extend(_send_people(recipients, headline, link))
     except Exception:
         logger.warning("artifacts-expiry-reminders: people delivery failed for %s", artifact["id"], exc_info=True)
         failed.append("people")
@@ -224,12 +244,12 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
 
 def deliver_pending(repo: Any, svc: Any, *, now: datetime | None = None) -> dict:
     now = now or datetime.now(UTC)
-    counts = {"delivered": 0, "stale": 0}
+    counts = {"delivered": 0, "stale": 0, "skipped": 0}
     for notice in repo.pending_expiry_notices(limit=DELIVERY_BATCH):
         try:
             counts[deliver_one(repo, svc, notice, now=now)] += 1
         except Exception:
-            # Left pending: the next tick tries again.
+            # Claimed, so not retried (at-most-once).
             logger.warning("artifacts-expiry-reminders: notice %s failed", notice.get("id"), exc_info=True)
     return counts
 

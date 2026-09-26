@@ -1847,7 +1847,10 @@ class ArtifactsService:
         version submit, a comment, a recorded read), and a
         notification-fan-out hiccup must never undo or fail that write.
         """
-        if kind not in WEBHOOK_EVENTS:
+        # ``expiry`` is sent by the reminder job alone
+        # (``app.worker.kinds_artifact_expiry``) with its own body, and never
+        # reaches watchers.
+        if kind not in WEBHOOK_EVENTS or kind == "expiry":
             return
         self._fan_out_watches(artifact_id, kind, comment_author=comment_author)
         try:

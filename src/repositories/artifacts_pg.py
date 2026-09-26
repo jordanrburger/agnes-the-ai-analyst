@@ -1623,6 +1623,21 @@ class ArtifactsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def claim_expiry_notice(self, notice_id: str) -> bool:
+        """Take one pending notice for delivery: stamps ``delivered_at``
+        BEFORE anything is sent. ``False`` when another run already took it —
+        the gate that keeps two overlapping ticks from sending the same
+        reminder twice (at-most-once: a crash after the claim loses it)."""
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE artifact_expiry_notices SET delivered_at = current_timestamp "
+                    "WHERE id = :id AND delivered_at IS NULL RETURNING id"
+                ),
+                {"id": notice_id},
+            ).first()
+        return row is not None
+
     def mark_expiry_notice(self, conn: Connection, notice_id: str, *, delivered: bool, error: str | None) -> None:
         """Record one delivery attempt. ``last_error`` moves on both a
         success (cleared) and a failure (recorded); ``delivered_at`` moves
@@ -1638,18 +1653,22 @@ class ArtifactsPgRepository:
             {"err": error, "delivered": delivered, "id": notice_id},
         )
 
-    def expiry_reminder_candidates(self, *, horizon: datetime) -> list[dict[str, Any]]:
+    def expiry_reminder_candidates(self, *, horizon: datetime, enforced: bool) -> list[dict[str, Any]]:
         """Final artifacts with an ``expires_at`` at or before ``horizon``
         whose CURRENT revision has not yet claimed its ``expired`` notice —
-        what the reminder scan considers. The effective lead time (instance
-        default, enforcement) is resolved by the caller, not here; an
-        artifact fully reminded for its revision drops out of the scan."""
+        what the reminder scan considers. An artifact fully reminded for its
+        revision drops out, and so — unless the instance ``enforced`` its
+        default — does one whose reminder is off (``0``), so the scan stays
+        bounded by what can still send. The effective lead time itself is
+        resolved by the caller."""
+        off = "" if enforced else "AND (a.expiry_reminder_days IS NULL OR a.expiry_reminder_days > 0) "
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT a.id, a.expires_at, a.expiry_revision, a.expiry_reminder_days FROM artifacts a "
                         "WHERE a.status = 'final' AND a.expires_at IS NOT NULL AND a.expires_at <= :horizon "
+                        f"{off}"
                         "AND NOT EXISTS (SELECT 1 FROM artifact_expiry_notices n WHERE n.artifact_id = a.id "
                         "AND n.expiry_revision = a.expiry_revision AND n.phase = 'expired') "
                         "ORDER BY a.expires_at, a.id"

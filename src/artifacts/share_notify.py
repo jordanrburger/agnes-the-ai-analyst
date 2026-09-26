@@ -80,19 +80,34 @@ def send_user_email(user: dict, subject: str, text: str, html_body: str) -> bool
     return True
 
 
-def send_user_chat(user_id: str, text: str) -> bool:
-    """``text`` to the user's linked Telegram, else their linked Slack.
-    ``False`` when neither is linked or the send failed (logged). Never
-    raises. Plain text, as ``watch_delivery`` sends its own messages."""
-    from app.artifacts.watch_delivery import send_slack, send_telegram
+def _chat_linked(user_id: str) -> bool:
+    """Whether the user has a Telegram or Slack link a message could reach."""
+    from src.artifacts import watches as w
 
     try:
-        if send_telegram(user_id, text):
-            return True
-        return bool(send_slack(user_id, text))
+        telegram = w.telegram_chat_id(user_id) is not None and bool(w.telegram_token())
+        slack = bool(w.slack_user_id(user_id)) and bool(w.slack_token())
     except Exception:
-        logger.warning("artifact-notify: chat delivery failed for %s", user_id, exc_info=True)
+        logger.warning("artifact-notify: could not read chat links for %s", user_id, exc_info=True)
         return False
+    return telegram or slack
+
+
+def send_user_chat(user_id: str, text: str) -> str:
+    """``text`` to the user's linked Telegram, else their linked Slack.
+
+    Returns ``sent``, ``not_linked`` (neither surface linked — not a
+    failure) or ``failed`` (logged). Never raises. Plain text, as
+    ``watch_delivery`` sends its own messages."""
+    from app.artifacts.watch_delivery import send_slack, send_telegram
+
+    for sender in (send_telegram, send_slack):
+        try:
+            if sender(user_id, text):
+                return "sent"
+        except Exception:
+            logger.warning("artifact-notify: chat delivery failed for %s", user_id, exc_info=True)
+    return "failed" if _chat_linked(user_id) else "not_linked"
 
 
 def _send_email(user: dict, *, sharer_name: str, title: str, role: str, url: str | None) -> None:

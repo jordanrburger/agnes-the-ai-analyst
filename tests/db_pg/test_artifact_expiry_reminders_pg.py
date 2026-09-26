@@ -187,7 +187,7 @@ def test_revision_change_drops_the_pending_notice(repo, svc, sent):
     result = deliver_pending(repo, svc, now=now)
     (notice,) = _notices(repo)
     assert notice["delivered_at"] is not None and notice["last_error"] == "stale"
-    assert result == {"delivered": 0, "stale": 1}
+    assert result == {"delivered": 0, "stale": 1, "skipped": 0}
     assert sent["email"] == []
 
 
@@ -332,3 +332,84 @@ def test_agent_the_owner_may_no_longer_run_is_skipped(repo, svc, sent, agent_env
 def test_no_agent_chosen_starts_no_run(repo, svc, sent, agent_env):
     _run(repo, svc, DEADLINE - timedelta(days=1))
     assert [k for k, _p, _key in sent["jobs"].enqueued if k == "agent_response"] == []
+
+
+# -- fix round 1: at-most-once, recorded failures, bounded scan --------------
+
+
+def test_overlapping_deliveries_send_each_notice_once(repo, svc, sent):
+    from app.worker.kinds_artifact_expiry import deliver_one, scan
+
+    now = DEADLINE - timedelta(days=1)
+    scan(repo, svc, now=now)
+    pending = repo.pending_expiry_notices(limit=10)
+    # Two runs that both read the same pending rows before either sends.
+    for notice in pending:
+        deliver_one(repo, svc, notice, now=now)
+    for notice in pending:
+        assert deliver_one(repo, svc, notice, now=now) == "skipped"
+    assert len(sent["email"]) == 1 and len(sent["telegram"]) == 1
+
+
+def test_parallel_threads_send_once(repo, svc, sent):
+    import threading
+
+    from app.worker.kinds_artifact_expiry import deliver_one, scan
+
+    now = DEADLINE - timedelta(days=1)
+    scan(repo, svc, now=now)
+    (notice,) = repo.pending_expiry_notices(limit=10)
+    barrier = threading.Barrier(4)
+
+    def _go():
+        barrier.wait()
+        deliver_one(repo, svc, notice, now=now)
+
+    threads = [threading.Thread(target=_go) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(sent["email"]) == 1
+
+
+def test_failed_email_and_chat_are_recorded(repo, svc, sent, monkeypatch):
+    monkeypatch.setattr("app.auth._common.send_smtp_email", lambda *_a: (_ for _ in ()).throw(RuntimeError("x")))
+    monkeypatch.setattr("app.artifacts.watch_delivery.send_telegram", lambda _u, _t: False)
+    monkeypatch.setattr("app.artifacts.watch_delivery.send_slack", lambda _u, _t: False)
+    monkeypatch.setattr("src.artifacts.share_notify._chat_linked", lambda _u: True)
+    _run(repo, svc, DEADLINE - timedelta(days=1))
+    (notice,) = _notices(repo)
+    assert notice["delivered_at"] is not None
+    assert "email" in notice["last_error"] and "chat" in notice["last_error"]
+
+
+def test_unlinked_chat_is_not_a_failure(repo, svc, sent, monkeypatch):
+    monkeypatch.setattr("app.artifacts.watch_delivery.send_telegram", lambda _u, _t: False)
+    monkeypatch.setattr("app.artifacts.watch_delivery.send_slack", lambda _u, _t: False)
+    monkeypatch.setattr("src.artifacts.share_notify._chat_linked", lambda _u: False)
+    _run(repo, svc, DEADLINE - timedelta(days=1))
+    (notice,) = _notices(repo)
+    assert notice["last_error"] is None
+
+
+def test_title_whitespace_is_collapsed(repo, svc, sent):
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET title = :t WHERE id = 'p1'"), {"t": "Q3\n\n  plan\tfinal"})
+    _run(repo, svc, DEADLINE - timedelta(days=1))
+    (mail,) = sent["email"]
+    assert mail["subject"] == "“Q3 plan final” expires on 2026-10-09"
+    assert sent["telegram"][0][1].startswith("“Q3 plan final” expires on")
+
+
+def test_candidates_skip_reminder_off_unless_enforced(repo):
+    horizon = DEADLINE + timedelta(days=400)
+    assert [r["id"] for r in repo.expiry_reminder_candidates(horizon=horizon, enforced=False)] == ["p1"]
+    repo.update_settings("p1", expiry_reminder_days=0)
+    assert repo.expiry_reminder_candidates(horizon=horizon, enforced=False) == []
+    assert [r["id"] for r in repo.expiry_reminder_candidates(horizon=horizon, enforced=True)] == ["p1"]
+
+
+def test_candidates_skip_an_already_expired_and_reminded_artifact(repo, svc, sent):
+    _run(repo, svc, DEADLINE + timedelta(days=1))
+    assert repo.expiry_reminder_candidates(horizon=DEADLINE + timedelta(days=400), enforced=False) == []
