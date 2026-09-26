@@ -74,13 +74,23 @@ _typer_get_command = typer.testing._get_command
 _typer_commands: dict[tuple, tuple] = {}
 
 
+def _typer_shape(app) -> tuple:
+    """``app`` and every nested Typer app, as ids plus registered command counts and callback presence."""
+    return (
+        id(app),
+        len(app.registered_commands),
+        app.registered_callback is not None,
+        tuple(_typer_shape(group.typer_instance) for group in app.registered_groups if group.typer_instance),
+    )
+
+
 def _cached_get_command(app):
-    """``CliRunner.invoke``'s click command tree for ``app``, built once per shape of ``app``.
+    """``CliRunner.invoke``'s click command tree for ``app``, built once per shape of its whole tree.
 
     - typer rebuilds the whole tree on every invoke (~67 ms for ``cli.main.app``).
-    - The key includes the registered command/group counts, so an app that gains commands is rebuilt.
+    - The key covers nested apps too, so a command added anywhere in the tree forces a rebuild.
     """
-    key = (id(app), len(app.registered_commands), len(app.registered_groups), app.registered_callback is not None)
+    key = _typer_shape(app)
     hit = _typer_commands.get(key)
     if hit is not None and hit[0] is app:
         return hit[1]
