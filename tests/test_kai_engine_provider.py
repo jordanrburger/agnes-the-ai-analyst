@@ -921,6 +921,43 @@ def test_cancel_posts_stop_and_suppresses_abort_noise():
     asyncio.run(_run())
 
 
+def test_a_turn_targeted_cancel_never_stops_another_turn():
+    """A cancel naming a queued turn drops that turn unstarted (still answered
+    with its own ``done``) without stopping the running one; a cancel naming a
+    turn that already finished stops nothing either."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [{"type": "text-start", "id": "t1"}, {"type": "text-delta", "id": "t1", "delta": "one"}],
+                "gate": gate,
+                "post": [{"type": "finish"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "first", "turn_id": "turn-1"})
+        first = [json.loads(await handle.stdout.readline()) for _ in range(2)]
+        assert _types(first) == ["runner_ready", "token"]
+        await _send(handle, {"type": "user_msg", "text": "second", "turn_id": "turn-2"})
+        await _send(handle, {"type": "cancel", "turn_id": "turn-2"})
+        await asyncio.sleep(0.1)
+        assert engine.stop_count == 0
+        gate.set()
+        frames = await _drain_until_done(handle)  # turn 1's done
+        frames += await _drain_until_done(handle)  # the dropped turn 2's done
+        await _send(handle, {"type": "cancel", "turn_id": "turn-1"})
+        await asyncio.sleep(0.1)
+        await handle.kill()
+        assert engine.stop_count == 0
+        assert len(engine.chat_requests) == 1
+        assert _types(frames).count("done") == 2
+
+    asyncio.run(_run())
+
+
 def test_approval_round_trip():
     async def _run():
         engine = FakeEngine()

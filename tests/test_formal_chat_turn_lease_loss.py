@@ -306,3 +306,32 @@ def test_a_lease_proven_lost_during_attach_sends_nothing(tmp_path, monkeypatch):
     exc, frames = asyncio.run(_run())
     assert exc.status_code == 409 and exc.detail == {"code": "turn_in_flight"}
     assert [f for f in frames if f["type"] == "user_msg"] == [], frames
+
+
+def test_a_late_cancel_for_a_turn_that_already_finished_interrupts_nothing(monkeypatch):
+    """Between turns, a turn-targeted cancel naming the turn that just sent
+    its ``done`` (a delayed lease-loss cancel) is ignored - never an
+    interrupt of an idle client."""
+    from app.chat import runner
+    from tests.test_chat_runner import _make_fake_sdk
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+
+    async def _run():
+        queue: asyncio.Queue = asyncio.Queue()
+        loop_task = asyncio.create_task(runner._real_agent_loop(queue, Path("/tmp")))
+        await queue.put({"type": "user_msg", "text": "question 1", "turn_id": "t1"})
+        for _ in range(500):
+            if any(f.get("type") == "done" for f in emitted):
+                break
+            await asyncio.sleep(0.01)
+        await queue.put({"type": "cancel", "turn_id": "t1"})
+        await queue.put({"type": "_eof"})
+        await asyncio.wait_for(loop_task, timeout=5)
+        return mod.ClaudeSDKClient.instances[-1].calls
+
+    calls = asyncio.run(_run())
+    assert [f["type"] for f in emitted].count("done") == 1, emitted
+    assert ("interrupt", None) not in calls, calls

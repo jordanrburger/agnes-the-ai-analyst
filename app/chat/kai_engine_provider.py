@@ -583,6 +583,7 @@ class KaiEngineHandle:
                     get_task = None
                 if self._turn_task is not None and self._turn_task in done:
                     self._turn_task = None
+                    self._running_turn_id = None
                 # Ordering when a frame and a turn-end land in the same wake:
                 # control frames FIRST (a cancel/decision was aimed at the
                 # turn that just ended — with it gone they no-op instead of
@@ -630,7 +631,8 @@ class KaiEngineHandle:
                 self._start_turn(text, turn_id)
         elif kind == "cancel":
             target = frame.get("turn_id")
-            if target and self._running_turn_id is not None and target != self._running_turn_id:
+            active = self._turn_task is not None and not self._turn_task.done()
+            if target and not (active and (self._running_turn_id is None or target == self._running_turn_id)):
                 # A turn-targeted cancel never stops ANOTHER turn: a queued
                 # target is dropped before it starts; a finished one is moot.
                 if any(tid == target for _, tid in self._pending_msgs):
