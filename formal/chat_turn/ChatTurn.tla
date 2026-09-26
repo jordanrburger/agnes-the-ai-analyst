@@ -108,10 +108,12 @@ CONSTANTS Clients, NoOne, MaxExpiries, AllowDisconnect,
           BookFirst  \* TRUE: turns_undone bookkeeping before the stdin write
 
 VARIABLES lease, pc, lost, captured, sinks, sinkQ, mgrTurn, undone, delegated,
-          stdin, pendBuf, dropped, runCur, result, interrupts, delegCount, expiries
+          stdin, pendBuf, dropped, runCur, result, interrupts, delegCount, expiries,
+          answered   \* ghost: turns whose `done` has gone out
 
 vars == <<lease, pc, lost, captured, sinks, sinkQ, mgrTurn, undone, delegated,
-          stdin, pendBuf, dropped, runCur, result, interrupts, delegCount, expiries>>
+          stdin, pendBuf, dropped, runCur, result, interrupts, delegCount, expiries,
+          answered>>
 
 Turn == Clients \cup {NoOne}
 NoResult == [kind |-> "none", actual |-> NoOne, label |-> NoOne]
@@ -135,6 +137,7 @@ Init ==
   /\ interrupts = {}
   /\ delegCount = [c \in Clients |-> 0]
   /\ expiries = 0
+  /\ answered = {}
 
 Release(c) == IF lease = c THEN NoOne ELSE lease   \* lease_release is holder-checked
 
@@ -144,13 +147,13 @@ Acquire(c) ==
   /\ pc[c] = "idle" /\ lease = NoOne
   /\ lease' = c /\ pc' = [pc EXCEPT ![c] = "acquired"]
   /\ UNCHANGED <<lost, captured, sinks, sinkQ, mgrTurn, undone, delegated, stdin, pendBuf,
-                 dropped, runCur, result, interrupts, delegCount, expiries>>
+                 dropped, runCur, result, interrupts, delegCount, expiries, answered>>
 
 Attach(c) ==
   /\ pc[c] = "acquired"
   /\ sinks' = sinks \cup {c} /\ pc' = [pc EXCEPT ![c] = "attached"]
   /\ UNCHANGED <<lease, lost, captured, sinkQ, mgrTurn, undone, delegated, stdin, pendBuf,
-                 dropped, runCur, result, interrupts, delegCount, expiries>>
+                 dropped, runCur, result, interrupts, delegCount, expiries, answered>>
 
 EndStream(c, res) ==
   /\ result' = [result EXCEPT ![c] = res]
@@ -163,7 +166,7 @@ Refuse(c) ==
   /\ pc[c] = "attached" /\ lost[c]
   /\ EndStream(c, [kind |-> "refused", actual |-> NoOne, label |-> NoOne])
   /\ UNCHANGED <<lost, captured, sinkQ, mgrTurn, undone, delegated, stdin, pendBuf,
-                 dropped, runCur, interrupts, delegCount, expiries>>
+                 dropped, runCur, interrupts, delegCount, expiries, answered>>
 
 \* The check and the send are not atomic: send_user_message awaits before
 \* it takes _stdin_lock, and the renewer may set lease_lost meanwhile.
@@ -171,7 +174,7 @@ Check(c) ==
   /\ pc[c] = "attached" /\ ~lost[c]
   /\ pc' = [pc EXCEPT ![c] = "checked"]
   /\ UNCHANGED <<lease, lost, captured, sinks, sinkQ, mgrTurn, undone, delegated, stdin,
-                 pendBuf, dropped, runCur, result, interrupts, delegCount, expiries>>
+                 pendBuf, dropped, runCur, result, interrupts, delegCount, expiries, answered>>
 
 \* _stdin_lock is held from Send to SendDone; cancel() takes it too.
 Locked == \E x \in Clients : pc[x] \in {"booking", "draining"}
@@ -190,7 +193,7 @@ Send(c) ==
        THEN Book(c) /\ pc' = [pc EXCEPT ![c] = "draining"]
        ELSE UNCHANGED <<undone, delegated>> /\ pc' = [pc EXCEPT ![c] = "booking"]
   /\ UNCHANGED <<lease, lost, captured, sinks, sinkQ, pendBuf, dropped, runCur, result,
-                 interrupts, delegCount, expiries>>
+                 interrupts, delegCount, expiries, answered>>
 
 \* drain() returned (the runner may have moved meanwhile); bookkeeping now
 \* if it was not done before the write; lock released; the route captures
@@ -201,43 +204,42 @@ SendDone(c) ==
   /\ captured' = [captured EXCEPT ![c] = c]
   /\ pc' = [pc EXCEPT ![c] = "streaming"]
   /\ UNCHANGED <<lease, lost, sinks, sinkQ, mgrTurn, stdin, pendBuf, dropped, runCur, result,
-                 interrupts, delegCount, expiries>>
+                 interrupts, delegCount, expiries, answered>>
 
 Expire ==
   /\ lease # NoOne /\ expiries < MaxExpiries
   /\ lease' = NoOne /\ expiries' = expiries + 1
   /\ UNCHANGED <<pc, lost, captured, sinks, sinkQ, mgrTurn, undone, delegated, stdin, pendBuf,
-                 dropped, runCur, result, interrupts, delegCount>>
+                 dropped, runCur, result, interrupts, delegCount, answered>>
 
 Renew(c) ==
   /\ pc[c] \in Holding /\ lease # c /\ ~lost[c]
   /\ lost' = [lost EXCEPT ![c] = TRUE]
   /\ UNCHANGED <<lease, pc, captured, sinks, sinkQ, mgrTurn, undone, delegated, stdin, pendBuf,
-                 dropped, runCur, result, interrupts, delegCount, expiries>>
+                 dropped, runCur, result, interrupts, delegCount, expiries, answered>>
 
 \* manager.cancel(expected_turn_id=captured[c]), decided under _stdin_lock:
 \* admitted only while the turn still owes a `done`.
 StillOutstanding(t) == t \in Range(undone)
 
-\* A stream only ever captures a turn it delivered, so an admitted cancel
-\* for a turn no longer in turns_undone targets one whose `done` (answer)
-\* is already out: recorded as kind "cancel_after_answer".
+\* An admitted cancel for a turn in the ghost `answered` set (its `done`
+\* already went out) is recorded as kind "cancel_after_answer".
 StreamLost(c) ==
   /\ pc[c] = "streaming" /\ lost[c] /\ ~Locked
   /\ stdin' = IF StillOutstanding(captured[c])
                 THEN Append(stdin, [k |-> "cancel", t |-> captured[c]])
                 ELSE stdin                      \* CANCEL_TURN_CHANGED
-  /\ EndStream(c, [kind |-> IF StillOutstanding(captured[c]) /\ captured[c] \notin Range(undone)
+  /\ EndStream(c, [kind |-> IF StillOutstanding(captured[c]) /\ captured[c] \in answered
                               THEN "cancel_after_answer" ELSE "lease_lost",
                    actual |-> NoOne, label |-> NoOne])
   /\ UNCHANGED <<lost, captured, sinkQ, mgrTurn, undone, delegated, pendBuf, dropped, runCur,
-                 interrupts, delegCount, expiries>>
+                 interrupts, delegCount, expiries, answered>>
 
 StreamSkip(c) ==
   /\ pc[c] = "streaming" /\ sinkQ[c] # <<>> /\ Head(sinkQ[c]).label # captured[c]
   /\ sinkQ' = [sinkQ EXCEPT ![c] = Tail(@)]
   /\ UNCHANGED <<lease, pc, lost, captured, sinks, mgrTurn, undone, delegated, stdin, pendBuf,
-                 dropped, runCur, result, interrupts, delegCount, expiries>>
+                 dropped, runCur, result, interrupts, delegCount, expiries, answered>>
 
 StreamConsume(c) ==
   /\ pc[c] = "streaming" /\ sinkQ[c] # <<>> /\ Head(sinkQ[c]).label = captured[c]
@@ -245,13 +247,13 @@ StreamConsume(c) ==
                    label |-> Head(sinkQ[c]).label])
   /\ sinkQ' = [sinkQ EXCEPT ![c] = Tail(@)]
   /\ UNCHANGED <<lost, captured, mgrTurn, undone, delegated, stdin, pendBuf, dropped, runCur,
-                 interrupts, delegCount, expiries>>
+                 interrupts, delegCount, expiries, answered>>
 
 StreamDisconnect(c) ==
   /\ AllowDisconnect /\ pc[c] = "streaming"
   /\ EndStream(c, [kind |-> "disconnected", actual |-> NoOne, label |-> NoOne])
   /\ UNCHANGED <<lost, captured, sinkQ, mgrTurn, undone, delegated, stdin, pendBuf, dropped,
-                 runCur, interrupts, delegCount, expiries>>
+                 runCur, interrupts, delegCount, expiries, answered>>
 
 \* ---- runner `done` + the pump handling it ----
 \* Label = the executing turn (head of turns_undone), popped with a fresh
@@ -264,6 +266,7 @@ Emit(t) ==
                    ELSE sinkQ[c]]
   /\ undone' = IF undone # <<>> THEN Tail(undone) ELSE undone
   /\ delegated' = IF undone # <<>> THEN FALSE ELSE delegated
+  /\ answered' = answered \cup {t}
 
 \* ---- runner ----
 \* Idle: take a buffered user_msg first, else the stdin head. A dropped turn
@@ -276,10 +279,10 @@ RunnerStart ==
              THEN /\ dropped' = dropped \ {Head(pendBuf)} /\ Emit(Head(pendBuf))
                   /\ UNCHANGED runCur
              ELSE /\ runCur' = Head(pendBuf)
-                  /\ UNCHANGED <<dropped, sinkQ, undone, delegated>>
+                  /\ UNCHANGED <<dropped, sinkQ, undone, delegated, answered>>
      \/ /\ pendBuf = <<>> /\ stdin # <<>> /\ stdin' = Tail(stdin) /\ UNCHANGED pendBuf
         /\ runCur' = IF Head(stdin).k = "msg" THEN Head(stdin).t ELSE NoOne
-        /\ UNCHANGED <<dropped, sinkQ, undone, delegated>>
+        /\ UNCHANGED <<dropped, sinkQ, undone, delegated, answered>>
   /\ UNCHANGED <<lease, pc, lost, captured, sinks, mgrTurn, result, interrupts, delegCount,
                  expiries>>
 
@@ -292,7 +295,7 @@ RunnerReadBusy ==
   /\ LET f == Head(stdin) IN
      CASE f.k = "msg" ->
             /\ pendBuf' = Append(pendBuf, f.t)
-            /\ UNCHANGED <<runCur, sinkQ, undone, delegated, dropped, interrupts>>
+            /\ UNCHANGED <<runCur, sinkQ, undone, delegated, dropped, interrupts, answered>>
        [] f.t = runCur ->
             /\ interrupts' = interrupts \cup {<<f.t, runCur>>}
             /\ Emit(runCur)
@@ -300,9 +303,9 @@ RunnerReadBusy ==
             /\ UNCHANGED <<pendBuf, dropped>>
        [] f.t \in Range(pendBuf) ->
             /\ dropped' = dropped \cup {f.t}
-            /\ UNCHANGED <<runCur, sinkQ, undone, delegated, pendBuf, interrupts>>
+            /\ UNCHANGED <<runCur, sinkQ, undone, delegated, pendBuf, interrupts, answered>>
        [] OTHER ->
-            UNCHANGED <<runCur, sinkQ, undone, delegated, pendBuf, dropped, interrupts>>
+            UNCHANGED <<runCur, sinkQ, undone, delegated, pendBuf, dropped, interrupts, answered>>
   /\ UNCHANGED <<lease, pc, lost, captured, sinks, mgrTurn, result, delegCount, expiries>>
 
 RunnerFinish ==
@@ -318,7 +321,7 @@ Delegate ==
   /\ delegated' = TRUE
   /\ delegCount' = [delegCount EXCEPT ![runCur] = @ + 1]
   /\ UNCHANGED <<lease, pc, lost, captured, sinks, sinkQ, mgrTurn, undone, stdin, pendBuf,
-                 dropped, runCur, result, interrupts, expiries>>
+                 dropped, runCur, result, interrupts, expiries, answered>>
 
 Next ==
   \/ \E c \in Clients : Acquire(c) \/ Attach(c) \/ Refuse(c) \/ Check(c) \/ Send(c) \/ SendDone(c)
