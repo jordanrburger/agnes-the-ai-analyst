@@ -215,18 +215,21 @@ def parse_expiry(value: str) -> datetime:
     normalized to UTC (a naive one is treated as already UTC).
     """
     text = value.strip()
-    if _ISO_DATE_RE.match(text):
-        day = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=UTC)
-        return day + timedelta(days=1)
+    # A well-shaped but impossible date (``2026-02-30``) raises ValueError,
+    # and the last representable day (``9999-12-31``) overflows on the +1 day
+    # boundary or the UTC shift — both are the caller's bad input, not a 500.
     try:
+        if _ISO_DATE_RE.match(text):
+            day = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=UTC)
+            return day + timedelta(days=1)
         dt = datetime.fromisoformat(text)
-    except ValueError:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC)
+    except (ValueError, OverflowError):
         raise ArtifactError(
             "invalid_expiry", 422, f"expires_at must be a YYYY-MM-DD date or an ISO datetime, got {value!r}"
         ) from None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC)
 
 
 class ArtifactsService:

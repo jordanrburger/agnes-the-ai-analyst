@@ -160,5 +160,63 @@
     return detectExplicit(nodes) || detectHr(nodes) || detectHeading(nodes) || detectSingle(nodes);
   }
 
-  global.AgnesSlideModel = { detect: detect };
+  /* --- DOM-free helpers present.js delegates to ------------------------- */
+
+  /* Which element the slide walk starts from, given how many `<article>`
+     and `<main>` elements (Agnes chrome excluded) the document has: a
+     single `article` wins even inside a single `main` (`<main><article>`
+     is the common shape), then a single `main`, else `<body>`. */
+  function pickRootTag(counts) {
+    if (counts.article === 1) { return "article"; }
+    if (counts.main === 1) { return "main"; }
+    return "body";
+  }
+
+  var CONTAINER_TAGS = { div: true, section: true, main: true, article: true };
+  var NEVER_RENDERED = { script: true, style: true, template: true, noscript: true };
+
+  /* Given the current root's child nodes as `{kind, tag, chrome, isSlide,
+     text}`, returns the index of the one child the walk should descend
+     into — a generic wrapper `<div>`/`<section>`/`<main>`/`<article>` that
+     is the root's ONLY meaningful child (Agnes chrome, never-rendered
+     elements and whitespace text ignored) — or -1 when the root is already
+     where the content starts. A lone explicit slide mark is not descended
+     into: it is one slide, not a wrapper to split. */
+  function singleContainerChild(children) {
+    var found = -1;
+    for (var i = 0; i < children.length; i++) {
+      var c = children[i];
+      if (c.kind === "text") {
+        if (c.text && /\S/.test(c.text)) { return -1; }
+        continue;
+      }
+      if (c.chrome || NEVER_RENDERED[c.tag]) { continue; }
+      if (found !== -1) { return -1; }
+      found = i;
+    }
+    if (found === -1) { return -1; }
+    var only = children[found];
+    return CONTAINER_TAGS[only.tag] && !only.isSlide ? found : -1;
+  }
+
+  /* The `class` attribute to leave on `<html>` on exit: the CURRENT value
+     minus only the presenter's own tokens, so a class the author's script
+     toggled while presenting survives. When what remains is exactly the
+     entry-time token list, the entry-time string itself (or its absence,
+     `null`) comes back, byte for byte. */
+  function classAttrWithout(original, current, ownTokens) {
+    var own = {};
+    ownTokens.forEach(function (t) { own[t] = true; });
+    var remaining = (current || "").split(/\s+/).filter(function (t) { return t && !own[t]; });
+    var before = (original || "").split(/\s+/).filter(Boolean);
+    if (remaining.join(" ") === before.join(" ")) { return original; }
+    return remaining.join(" ");
+  }
+
+  global.AgnesSlideModel = {
+    detect: detect,
+    pickRootTag: pickRootTag,
+    singleContainerChild: singleContainerChild,
+    classAttrWithout: classAttrWithout
+  };
 })(typeof window !== "undefined" ? window : globalThis);

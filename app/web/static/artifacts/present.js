@@ -18,15 +18,14 @@
  * first). This file is the DOM half: it builds the node descriptors the
  * model consumes, then hides/shows real elements per its verdict.
  *
- * RESTORING THE AUTHOR'S DOM. Every attribute this script adds to an
- * AUTHOR element (as opposed to its own chrome, which it simply removes)
- * is tracked before it is written, and restored verbatim — `setAttribute`
- * back to the exact original string, or `removeAttribute` when the
- * attribute was absent — rather than assuming the element started empty.
- * `<html>`'s own `class` attribute gets the same treatment: `exit()` and
- * every `show()` reapply this presentation's classes onto whatever the
- * page's OWN script may have set in between, instead of leaving a stray
- * `class=""` or dropping an author toggle.
+ * RESTORING THE AUTHOR'S DOM. On exit this script removes only what it
+ * added to AUTHOR elements (its own chrome it simply deletes): its
+ * `data-agnes-*` attributes, its own `<html>` class tokens and the CSS
+ * custom properties it set inline — never overwriting an attribute with an
+ * entry-time snapshot, so whatever the page's OWN script changed while
+ * presenting survives. The entry-time string (or the attribute's absence)
+ * is put back only when nothing but the presenter's additions changed,
+ * which keeps an untouched document byte-identical after exit.
  */
 (function () {
   "use strict";
@@ -220,13 +219,50 @@ html.agnes-presenting.agnes-present-scroll body {
   // content by buildDescriptors below.
   var SKIP_TAGS = { script: true, style: true, template: true, noscript: true };
 
+  /* The element whose children become the slide walk's depth 0. The
+     choice itself is DOM-free (`AgnesSlideModel.pickRootTag`: a single
+     `article`, else a single `main`, else `<body>` — so `<main><article>`
+     picks the article instead of counting two candidates), and so is the
+     descent that follows (`singleContainerChild`): through every generic
+     wrapper that is the current root's only meaningful child, so
+     `<body><div class="page"><div>…headings…` still splits on headings. */
   function pickContentRoot() {
-    var mains = document.querySelectorAll("main, article");
-    var candidates = [];
-    for (var i = 0; i < mains.length; i++) {
-      if (!isChromeNode(mains[i])) { candidates.push(mains[i]); }
+    function nonChrome(tag) {
+      var found = document.getElementsByTagName(tag);
+      var out = [];
+      for (var i = 0; i < found.length; i++) {
+        if (!isChromeNode(found[i])) { out.push(found[i]); }
+      }
+      return out;
     }
-    return candidates.length === 1 ? candidates[0] : document.body;
+    var articles = nonChrome("article");
+    var mains = nonChrome("main");
+    var tag = window.AgnesSlideModel.pickRootTag({ article: articles.length, main: mains.length });
+    var root = tag === "article" ? articles[0] : tag === "main" ? mains[0] : document.body;
+    while (root) {
+      var kids = root.childNodes;
+      var described = [];
+      for (var k = 0; k < kids.length; k++) {
+        var n = kids[k];
+        if (n.nodeType === 1) {
+          described.push({
+            kind: "element",
+            tag: n.tagName.toLowerCase(),
+            chrome: isChromeNode(n),
+            isSlide: n.hasAttribute("data-slide") || !!(n.classList && n.classList.contains("slide")),
+            text: null
+          });
+        } else if (n.nodeType === 3) {
+          described.push({ kind: "text", tag: null, chrome: false, isSlide: false, text: n.nodeValue });
+        } else {
+          described.push({ kind: "other", tag: null, chrome: true, isSlide: false, text: null });
+        }
+      }
+      var next = window.AgnesSlideModel.singleContainerChild(described);
+      if (next < 0) { break; }
+      root = kids[next];
+    }
+    return root || document.body;
   }
 
   /* Builds the flat descriptor list `slide-model.js` consumes, alongside a
@@ -391,13 +427,20 @@ html.agnes-presenting.agnes-present-scroll body {
       .filter(function (el) { return el && el.nodeType === 1; });
   }
 
-  /* Undoes every `style` attribute change `fitElements` made, restoring the
-     exact original attribute (or its absence) rather than clearing
-     specific properties — safe even if the author's own script touched
-     `style` on the same element while it was scaled. */
+  /* Undoes `fitElements`: removes only the three custom properties it set
+     (and its own marker attribute), so an inline style the author's own
+     script changed on the same element while it was scaled survives. When
+     what is left is exactly the entry-time declaration list, the entry-time
+     attribute string itself (or its absence) is put back, so an untouched
+     element leaves byte-identical. */
   function restoreFit() {
     fittedTracked.forEach(function (t) {
-      if (t.style === null) { t.el.removeAttribute("style"); } else { t.el.setAttribute("style", t.style); }
+      t.el.style.removeProperty("--agnes-present-scale");
+      t.el.style.removeProperty("--agnes-present-tx");
+      t.el.style.removeProperty("--agnes-present-ty");
+      if (t.el.style.cssText === t.cssText) {
+        if (t.style === null) { t.el.removeAttribute("style"); } else { t.el.setAttribute("style", t.style); }
+      }
       t.el.removeAttribute("data-agnes-slide-scale");
     });
     fittedTracked = [];
@@ -441,7 +484,7 @@ html.agnes-presenting.agnes-present-scroll body {
     var tx = (availableWidth - width * scale) / 2 - minLeft;
     var ty = (availableHeight - height * scale) / 2 - minTop;
     elsArray.forEach(function (el) {
-      fittedTracked.push({ el: el, style: el.getAttribute("style") });
+      fittedTracked.push({ el: el, style: el.getAttribute("style"), cssText: el.style.cssText });
       el.setAttribute("data-agnes-slide-scale", "");
       el.style.setProperty("--agnes-present-scale", String(scale));
       el.style.setProperty("--agnes-present-tx", tx + "px");
@@ -450,15 +493,16 @@ html.agnes-presenting.agnes-present-scroll body {
     return scale <= MIN_SCALE;
   }
 
-  /* Reapplies `<html>`'s presentation classes on top of whatever is there
-     right now — not additive `classList.add`, so a class an author's own
-     script happens to toggle on `<html>` while presenting is never
-     silently kept or dropped by us. */
+  /* Sets `<html>`'s presentation classes on top of whatever is there right
+     now, touching only the presenter's own tokens — a class the author's
+     own script toggles on `<html>` while presenting is left exactly as the
+     author set it. */
+  var OWN_HTML_CLASSES = ["agnes-presenting", "agnes-present-scroll"];
+
   function applyHtmlClasses(scrolling) {
-    var base = htmlOriginalClass ? htmlOriginalClass.split(/\s+/).filter(Boolean) : [];
-    var classes = base.concat(["agnes-presenting"]);
-    if (scrolling) { classes.push("agnes-present-scroll"); }
-    document.documentElement.setAttribute("class", classes.join(" "));
+    var list = document.documentElement.classList;
+    list.add("agnes-presenting");
+    if (scrolling) { list.add("agnes-present-scroll"); } else { list.remove("agnes-present-scroll"); }
   }
 
   function show(i) {
@@ -795,7 +839,11 @@ html.agnes-presenting.agnes-present-scroll body {
     restoreFit();
     unwrapBareDepthZeroText();
     destroyChrome();
-    if (htmlOriginalClass === null) { document.documentElement.removeAttribute("class"); } else { document.documentElement.setAttribute("class", htmlOriginalClass); }
+    /* Strip only the presenter's own tokens; the entry-time string comes
+       back byte for byte only when the author changed nothing else. */
+    var htmlClass = window.AgnesSlideModel.classAttrWithout(
+      htmlOriginalClass, document.documentElement.getAttribute("class"), OWN_HTML_CLASSES);
+    if (htmlClass === null) { document.documentElement.removeAttribute("class"); } else { document.documentElement.setAttribute("class", htmlClass); }
     /* Leave the reader where they came from: `/p/abc#methodology` comes back
        to `#methodology`. A `#present[=N]` entry hash is dropped instead, or
        the next `hashchange`/reload would re-enter the presentation. */

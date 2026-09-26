@@ -241,8 +241,24 @@ html.agnes-presenting .pubstatus-badge {
     return { phase: "ok", daysRemaining: daysRemaining };
   }
 
+  /* The collapsed presentation badge's text for a status and a
+     `classifyExpiry` result (or null when there is no expiry): the draft
+     and expiry signals the collapsed bars would have carried, including
+     the pre-expiry warning — "Expires today" on the last valid day,
+     "Expires soon" earlier in the window — so presenting never hides it. */
+  function badgeLabel(status, expiry) {
+    var parts = [];
+    if (status === "draft") { parts.push("Draft"); }
+    if (expiry && expiry.phase === "expired") {
+      parts.push("Expired");
+    } else if (expiry && expiry.phase === "warn") {
+      parts.push(expiry.daysRemaining === 0 ? "Expires today" : "Expires soon");
+    }
+    return parts.join(" · ");
+  }
+
   if (typeof globalThis !== "undefined") {
-    globalThis.AgnesStatusBarRules = { classify: classifyExpiry };
+    globalThis.AgnesStatusBarRules = { classify: classifyExpiry, badgeLabel: badgeLabel };
   }
 
   if (typeof document === "undefined") { return; }
@@ -427,6 +443,7 @@ html.agnes-presenting .pubstatus-badge {
      far dates in some engines well before 24h, so a long wait is re-armed
      rather than scheduled in one jump. */
   var lastExpiryPhase = null;
+  var lastExpiryResult = null; /* the latest classifyExpiry result, for the badge */
 
   function renderExpiry() {
     if (!expiresAtRaw) { return; }
@@ -456,6 +473,7 @@ html.agnes-presenting .pubstatus-badge {
       announce(result.phase === "ok" ? "" : expiryBar.textContent);
     }
     lastExpiryPhase = result.phase;
+    lastExpiryResult = result;
     updateBadge();
     if (expiryTimer) { window.clearTimeout(expiryTimer); expiryTimer = null; }
     if (result.phase === "expired") { return; }
@@ -543,12 +561,7 @@ html.agnes-presenting .pubstatus-badge {
      a full bar (see renderHeld's `stack.insertBefore`, above the collapsible
      group), visible even while presenting. */
   function badgeText() {
-    var parts = [];
-    if (status === "draft") { parts.push("Draft"); }
-    if (expiryBar && !expiryBar.hidden && expiryBar.className.indexOf("pubstatus-bar--expired") !== -1) {
-      parts.push("Expired");
-    }
-    return parts.join(" · ");
+    return badgeLabel(status, lastExpiryResult);
   }
 
   function updateBadge() {

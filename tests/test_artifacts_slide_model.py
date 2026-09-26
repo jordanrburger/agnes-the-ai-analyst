@@ -145,3 +145,71 @@ def test_titles():
     assert len(result["slides"]) == 2
     assert result["slides"][0]["title"] == "First"
     assert result["slides"][1]["title"] is None
+
+
+# --- content-root choice (PR #2961 review, second round) -------------------
+
+
+def test_content_root_prefers_a_single_article_inside_main():
+    """``<main><article>…</article></main>`` has one ``main`` AND one
+    ``article``; it used to count two candidates and fall back to ``<body>``,
+    which made the whole document one slide."""
+    assert run_model("M.pickRootTag(c)", c={"article": 1, "main": 1}) == "article"
+
+
+def test_content_root_falls_back_to_main_then_body():
+    assert run_model("M.pickRootTag(c)", c={"article": 2, "main": 1}) == "main"
+    assert run_model("M.pickRootTag(c)", c={"article": 0, "main": 1}) == "main"
+    assert run_model("M.pickRootTag(c)", c={"article": 2, "main": 2}) == "body"
+    assert run_model("M.pickRootTag(c)", c={"article": 0, "main": 0}) == "body"
+
+
+def child(kind="element", tag=None, chrome=False, is_slide=False, text=None):
+    return {"kind": kind, "tag": tag, "chrome": chrome, "isSlide": is_slide, "text": text}
+
+
+def test_descends_through_a_single_container_wrapper():
+    kids = [
+        child(kind="text", text="\n  "),
+        child(tag="div"),
+        child(tag="script"),
+        child(tag="div", chrome=True),
+        child(kind="text", text="  "),
+    ]
+    assert run_model("M.singleContainerChild(k)", k=kids) == 1
+
+
+def test_does_not_descend_past_content_or_non_containers():
+    # two real children
+    assert run_model("M.singleContainerChild(k)", k=[child(tag="div"), child(tag="div")]) == -1
+    # a single non-container child (a heading is content, not a wrapper)
+    assert run_model("M.singleContainerChild(k)", k=[child(tag="h1")]) == -1
+    # a bare text node beside the wrapper is content
+    kids = [child(kind="text", text="Intro"), child(tag="section")]
+    assert run_model("M.singleContainerChild(k)", k=kids) == -1
+    # a lone explicit slide mark stays a slide rather than being split
+    assert run_model("M.singleContainerChild(k)", k=[child(tag="section", is_slide=True)]) == -1
+    for tag in ("div", "section", "main", "article"):
+        assert run_model("M.singleContainerChild(k)", k=[child(tag=tag)]) == 0
+
+
+# --- exit restores only what the presenter added (PR #2961 review) ---------
+
+
+OWN = ["agnes-presenting", "agnes-present-scroll"]
+
+
+def test_html_class_exit_is_byte_identical_when_the_author_changed_nothing():
+    assert run_model("M.classAttrWithout(o, c, own)", o=None, c="agnes-presenting", own=OWN) is None
+    assert run_model("M.classAttrWithout(o, c, own)", o="", c="agnes-presenting", own=OWN) == ""
+    current = "a b agnes-presenting agnes-present-scroll"
+    assert run_model("M.classAttrWithout(o, c, own)", o="  a   b ", c=current, own=OWN) == "  a   b "
+
+
+def test_html_class_exit_keeps_author_changes_made_while_presenting():
+    # author added "dark" and removed "a" during the presentation
+    assert run_model("M.classAttrWithout(o, c, own)", o="a b", c="b agnes-presenting dark", own=OWN) == "b dark"
+    # author removed every class of its own
+    assert run_model("M.classAttrWithout(o, c, own)", o="a", c="agnes-presenting", own=OWN) == ""
+    # author added a class to an html that had no class attribute
+    assert run_model("M.classAttrWithout(o, c, own)", o=None, c="agnes-presenting x", own=OWN) == "x"

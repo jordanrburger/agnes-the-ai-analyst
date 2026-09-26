@@ -951,3 +951,50 @@ def test_present_js_exit_restores_the_original_hash():
     exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
     assert "HASH_RE.test(originalHash)" in exit_body
     assert re.search(r"window\.location\.search \+ restoredHash", exit_body)
+
+
+def test_present_js_content_root_uses_the_model_and_descends_wrappers():
+    """``<main><article>…</article></main>`` used to count two candidates
+    and fall back to ``<body>`` — one slide (PR #2961 review, round 2). The
+    choice now goes through the DOM-free ``pickRootTag`` (article, then
+    main, then body) and then descends through single container wrappers
+    via ``singleContainerChild`` — both unit-tested in
+    tests/test_artifacts_slide_model.py."""
+    js = _code(STATIC / "present.js")
+    body = js.split("function pickContentRoot() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "AgnesSlideModel.pickRootTag(" in body
+    assert "AgnesSlideModel.singleContainerChild(" in body
+    assert "isChromeNode(" in body
+    assert re.search(r"while\s*\(", body)
+
+
+def test_present_js_exit_removes_only_what_the_presenter_added():
+    """Exit used to overwrite ``<html class>`` and each scaled element's
+    ``style`` with entry-time snapshots, discarding whatever the author's
+    own script changed while presenting (PR #2961 review, round 2). It now
+    strips only the presenter's own class tokens (``classAttrWithout``) and
+    CSS custom properties (``removeProperty``), restoring the exact original
+    string only when nothing else changed."""
+    js = _code(STATIC / "present.js")
+    exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "AgnesSlideModel.classAttrWithout(" in exit_body
+    assert 'setAttribute("class", htmlOriginalClass)' not in exit_body
+    fit = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
+    for prop in ("--agnes-present-scale", "--agnes-present-tx", "--agnes-present-ty"):
+        assert f'removeProperty("{prop}")' in fit
+    # the snapshot is put back only when the author left the style alone
+    assert "t.cssText" in fit
+    apply = js.split("function applyHtmlClasses(scrolling) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "htmlOriginalClass" not in apply
+
+
+def test_status_badge_text_delegates_to_the_rule_with_the_latest_expiry():
+    """The collapsed badge's text comes from the DOM-free
+    ``AgnesStatusBarRules.badgeLabel`` (node-tested in
+    tests/test_artifacts_status_bar_rules.py), fed the latest expiry
+    classification — so the pre-expiry warning survives presenting
+    (PR #2961 review, round 2)."""
+    js = _code(STATIC / "status-bar.js")
+    body = js.split("function badgeText() {", 1)[1].split("\n  }", 1)[0]
+    assert "badgeLabel(status, lastExpiryResult)" in body
+    assert "lastExpiryResult = result;" in js
