@@ -582,7 +582,7 @@ class SplitApplyBody(BaseModel):
 #: ``Sites.Selected`` a bookmarked ``manual_sites`` entry is how the clone
 #: resolves the site AT ALL (``/sites`` enumeration 403s), and the other two
 #: are inert bookkeeping until the clone has scopes/subscriptions of its own.
-_CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction")
+_CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction", "webhook_subscriptions")
 
 #: Upper bound on ``SplitApplyBody.n`` / the ``split-plan`` preview's ``n``
 #: query param — see :class:`SplitApplyBody`'s own docstring for why.
