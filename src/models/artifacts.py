@@ -660,3 +660,26 @@ class ArtifactUsageEvent(Base):
         Index("ix_artifact_usage_events_sent_next", "sent_at", "next_attempt_at"),
         Index("ix_artifact_usage_events_artifact_occurred", "artifact_id", "occurred_at"),
     )
+
+
+class ArtifactUsageTelemetryState(Base):
+    """Singleton delivery-health row for workspace usage telemetry
+    (migration ``0169``) — one row, ``id = 'default'``.
+
+    Read by ``GET /api/admin/artifacts/usage-telemetry/status`` (Task 4) and
+    written by the "Send test" endpoint and the
+    ``artifacts-usage-telemetry-flush`` worker (Task 5). See the migration's
+    docstring for why this is a dedicated table rather than an existing
+    key-value store.
+    """
+
+    __tablename__ = "artifact_usage_telemetry_state"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    paused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    consecutive_exhausted_batches: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )

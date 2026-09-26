@@ -51,10 +51,17 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     body = r.json()
     assert "artifacts" in body["editable_sections"]
     fields = body["known_fields"]["artifacts"]
-    assert set(fields) == {"code_review", "status_bars", "expiry_reminders"}
+    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry"}
     assert set(fields["code_review"]["fields"]) == {"model"}
     assert set(fields["status_bars"]["fields"]) == {"expiry_warning_days", "draft"}
     assert set(fields["expiry_reminders"]["fields"]) == {"default_days", "enforce"}
+    assert set(fields["usage_telemetry"]["fields"]) == {
+        "enabled",
+        "endpoint",
+        "scope",
+        "include_identity",
+        "events",
+    }
     assert "enabled" not in fields
 
 
@@ -68,6 +75,62 @@ def test_a_saved_status_bars_setting_is_used_by_the_next_request_without_a_resta
     assert cfg["status_bars_expiry_warning_days"] == 7
     assert cfg["status_bars_draft_mode"] == "full"
     assert _overlay(seeded_app)["artifacts"]["status_bars"] == {"expiry_warning_days": 7, "draft": "full"}
+
+
+def test_a_saved_usage_telemetry_setting_is_used_by_the_next_send_without_a_restart(seeded_app):
+    from app.instance_config import artifacts_config
+
+    r = _post(
+        seeded_app,
+        {
+            "usage_telemetry": {
+                "enabled": True,
+                "endpoint": "https://collector.example.com/v1/logs",
+                "scope": "live",
+                "include_identity": True,
+                "events": False,
+            }
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["sections_effect"]["artifacts"] == "live"
+    cfg = artifacts_config()
+    assert cfg["usage_telemetry"] == {
+        "enabled": True,
+        "endpoint": "https://collector.example.com/v1/logs",
+        "scope": "live",
+        "include_identity": True,
+        "events": False,
+    }
+    assert _overlay(seeded_app)["artifacts"]["usage_telemetry"]["endpoint"] == "https://collector.example.com/v1/logs"
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"usage_telemetry": {"enabled": "yes"}},
+        {"usage_telemetry": {"endpoint": "http://collector.example.com/v1/logs"}},
+        {"usage_telemetry": {"endpoint": 42}},
+        {"usage_telemetry": {"scope": "everything"}},
+        {"usage_telemetry": {"include_identity": "on"}},
+        {"usage_telemetry": {"events": "no"}},
+        {"usage_telemetry": {"unknown_key": 1}},
+        {"usage_telemetry": None},
+    ],
+)
+def test_an_invalid_usage_telemetry_value_is_refused_and_nothing_is_written(seeded_app, patch):
+    r = _post(seeded_app, patch)
+    assert r.status_code == 422, r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_usage_telemetry_endpoint_may_be_cleared_with_an_empty_string(seeded_app):
+    _post(seeded_app, {"usage_telemetry": {"endpoint": "https://collector.example.com/v1/logs"}})
+    r = _post(seeded_app, {"usage_telemetry": {"endpoint": ""}})
+    assert r.status_code == 200, r.text
+    from app.instance_config import artifacts_config
+
+    assert artifacts_config()["usage_telemetry"]["endpoint"] == ""
 
 
 @pytest.mark.parametrize(
@@ -180,6 +243,13 @@ _POPULATED = {
     "code_review": {"model": "claude-sonnet-5", "timeout_seconds": 90},
     "status_bars": {"expiry_warning_days": 7, "draft": "full"},
     "expiry_reminders": {"default_days": 21, "enforce": True},
+    "usage_telemetry": {
+        "enabled": True,
+        "endpoint": "https://collector.example.com/v1/logs",
+        "scope": "live",
+        "include_identity": True,
+        "events": False,
+    },
 }
 
 
@@ -205,6 +275,7 @@ def test_the_form_gets_only_the_editable_leaf_of_a_populated_section(seeded_app)
         "code_review": {"model": "claude-sonnet-5"},
         "status_bars": {"expiry_warning_days": 7, "draft": "full"},
         "expiry_reminders": {"default_days": 21, "enforce": True},
+        "usage_telemetry": _POPULATED["usage_telemetry"],
     }
 
 
@@ -220,6 +291,7 @@ def test_saving_what_the_form_shows_succeeds_and_keeps_every_other_key(seeded_ap
     assert on_disk["code_review"] == {"model": "claude-opus-5-5", "timeout_seconds": 90}
     assert on_disk["status_bars"] == {"expiry_warning_days": 7, "draft": "full"}
     assert on_disk["expiry_reminders"] == {"default_days": 21, "enforce": True}
+    assert on_disk["usage_telemetry"] == _POPULATED["usage_telemetry"]
     for key in ("enabled", "host", "external_access", "object_store", "summaries"):
         assert on_disk[key] == _POPULATED[key], key
 
@@ -233,6 +305,7 @@ def test_an_export_of_a_populated_section_applies_back_cleanly(seeded_app):
         "code_review": {"model": "claude-sonnet-5"},
         "status_bars": {"expiry_warning_days": 7, "draft": "full"},
         "expiry_reminders": {"default_days": 21, "enforce": True},
+        "usage_telemetry": _POPULATED["usage_telemetry"],
     }
     r = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
     assert r.status_code == 200, r.text

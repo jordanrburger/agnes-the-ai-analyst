@@ -14,7 +14,7 @@ import json
 
 import typer
 
-from cli.client import api_get, api_post, api_put
+from cli.client import api_delete, api_get, api_post, api_put
 
 admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC", no_args_is_help=True)
 
@@ -146,6 +146,97 @@ def gc():
         typer.echo(f"skipped: {body.get('reason')}")
         return
     typer.echo(f"queued: {body.get('jobs')}")
+
+
+_TELEMETRY_BASE = f"{_BASE}/usage-telemetry"
+
+
+def _read_headers_value() -> str:
+    """The auth-headers value for `telemetry-headers set` — NEVER a command
+    argument (argv is visible to every other process on the box, `ps`, and
+    the shell history). Hidden prompt on a terminal, same as `agnes admin
+    sso set-secret`; one line from stdin when piped
+    (`printf '%s' 'k=v' | agnes admin artifacts telemetry-headers set`),
+    where hiding input is neither possible nor meaningful.
+
+    A standalone function (rather than inlined) so a test can monkeypatch
+    it directly instead of fighting Click's own stdin/tty handling under
+    `CliRunner`.
+    """
+    import sys
+
+    if sys.stdin.isatty():
+        return typer.prompt("Auth headers (k1=v1,k2=v2)", hide_input=True)
+    return sys.stdin.readline().rstrip("\n")
+
+
+@admin_artifacts_app.command("telemetry-headers")
+def telemetry_headers(
+    action: str = typer.Argument(..., help="set | clear | status"),
+):
+    """Workspace usage-telemetry OTLP auth headers (a write-only vault
+    secret) — `PUT`/`DELETE`/`GET /api/admin/artifacts/usage-telemetry/headers`.
+
+    `set` never takes the value on the command line — see
+    `_read_headers_value`'s docstring."""
+    if action == "set":
+        value = _read_headers_value()
+        if not value:
+            typer.echo("Error: no headers value provided", err=True)
+            raise typer.Exit(2)
+        resp = api_put(f"{_TELEMETRY_BASE}/headers", json={"value": value})
+        if resp.status_code != 204:
+            _fail(resp)
+        typer.echo("usage-telemetry headers set")
+    elif action == "clear":
+        resp = api_delete(f"{_TELEMETRY_BASE}/headers")
+        if resp.status_code != 204:
+            _fail(resp)
+        typer.echo("usage-telemetry headers cleared")
+    elif action == "status":
+        resp = api_get(f"{_TELEMETRY_BASE}/headers")
+        if resp.status_code != 200:
+            _fail(resp)
+        typer.echo(f"has_value={resp.json().get('has_value')}")
+    else:
+        typer.echo("Error: action must be one of set|clear|status", err=True)
+        raise typer.Exit(2)
+
+
+@admin_artifacts_app.command("telemetry-test")
+def telemetry_test(as_json: bool = typer.Option(False, "--json")):
+    """Send one synthetic OTLP record to the configured endpoint now —
+    `POST /api/admin/artifacts/usage-telemetry/test`."""
+    resp = api_post(f"{_TELEMETRY_BASE}/test")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(
+        f"ok={body.get('ok')} status_code={body.get('status_code')} "
+        f"duration_ms={body.get('duration_ms')} error={body.get('error')}"
+    )
+
+
+@admin_artifacts_app.command("telemetry-status")
+def telemetry_status(as_json: bool = typer.Option(False, "--json")):
+    """Workspace usage-telemetry delivery health —
+    `GET /api/admin/artifacts/usage-telemetry/status`."""
+    resp = api_get(f"{_TELEMETRY_BASE}/status")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(
+        f"enabled={body.get('enabled')} endpoint_host={body.get('endpoint_host')} "
+        f"headers_set={body.get('headers_set')} backlog={body.get('backlog')} "
+        f"paused={body.get('paused')} last_success_at={body.get('last_success_at')} "
+        f"last_error={body.get('last_error')}"
+    )
 
 
 __all__ = ["admin_artifacts_app"]

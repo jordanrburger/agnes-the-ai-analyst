@@ -2468,6 +2468,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/usage-telemetry/headers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Telemetry Headers
+         * @description Presence only — never a value.
+         */
+        get: operations["get_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_get"];
+        /**
+         * Set Telemetry Headers
+         * @description Store (or rotate) the vault row. Write-only — ``value`` is never
+         *     echoed back or logged.
+         *
+         *     Parsed and validated BEFORE storing (``src.artifacts.usage_telemetry.
+         *     validate_headers``): a non-token key, or a key/value containing a
+         *     control character (CR, LF, NUL, ...) — e.g. a pasted ``%0D%0A`` that
+         *     ``parse_otlp_headers`` decodes back to a real CRLF — is refused with a
+         *     generic 422 rather than ever being stored. See
+         *     ``src/artifacts/usage_telemetry.py``'s module docstring for why: an
+         *     unsafe value stored here would otherwise resurface, quoted verbatim by
+         *     the underlying HTTP client's own error, in ``/test``'s response,
+         *     ``/status``'s ``last_error`` and the admin page.
+         */
+        put: operations["set_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_put"];
+        post?: never;
+        /** Delete Telemetry Headers */
+        delete: operations["delete_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/usage-telemetry/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Telemetry Status
+         * @description Delivery health: whether the feature is on, the endpoint's host
+         *     (never the full URL — a query string on a collector URL could carry a
+         *     token), whether auth headers are set, and the outbox/state numbers.
+         */
+        get: operations["telemetry_status_api_admin_artifacts_usage_telemetry_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/usage-telemetry/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Telemetry Test
+         * @description Send ONE synthetic OTLP record now and report how the receiver took
+         *     it — ``200`` whether or not the receiver accepted it, mirroring
+         *     ``ArtifactsService.send_test_webhook``'s contract (the result IS the
+         *     answer, never an API error). A passing test clears any recorded
+         *     delivery error and un-pauses the flush worker (Task 5).
+         */
+        post: operations["send_telemetry_test_api_admin_artifacts_usage_telemetry_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/{artifact_id}/code-review": {
         parameters: {
             query?: never;
@@ -32561,6 +32643,46 @@ export interface components {
             /** Tags */
             tags?: string[] | null;
         };
+        /** TelemetryHeadersBody */
+        TelemetryHeadersBody: {
+            /** Value */
+            value: string;
+        };
+        /** TelemetryHeadersStatus */
+        TelemetryHeadersStatus: {
+            /** Has Value */
+            has_value: boolean;
+        };
+        /** TelemetryStatus */
+        TelemetryStatus: {
+            /** Backlog */
+            backlog: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Endpoint Host */
+            endpoint_host: string | null;
+            /** Headers Set */
+            headers_set: boolean;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Oldest Pending At */
+            oldest_pending_at: string | null;
+            /** Paused */
+            paused: boolean;
+        };
+        /** TelemetryTestResult */
+        TelemetryTestResult: {
+            /** Duration Ms */
+            duration_ms: number;
+            /** Error */
+            error: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Status Code */
+            status_code: number | null;
+        };
         /** TemplatePreviewRequest */
         TemplatePreviewRequest: {
             /** Content */
@@ -37096,6 +37218,231 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactUsageResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryHeadersStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelemetryHeadersBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    telemetry_status_api_admin_artifacts_usage_telemetry_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_telemetry_test_api_admin_artifacts_usage_telemetry_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryTestResult"];
                 };
             };
             /** @description Not authenticated */

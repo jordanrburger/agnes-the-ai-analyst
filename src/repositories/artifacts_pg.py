@@ -1802,6 +1802,95 @@ class ArtifactsPgRepository:
             )
         return [{"event_name": r["event_name"], "count": int(r["count"])} for r in rows]
 
+    def usage_events_backlog(self) -> dict[str, Any]:
+        """``{count, oldest_pending_at}`` over unsent
+        ``artifact_usage_events`` rows — the numbers behind ``GET
+        /api/admin/artifacts/usage-telemetry/status``'s ``backlog`` /
+        ``oldest_pending_at``. ``oldest_pending_at`` is ``None`` when the
+        outbox is empty."""
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) AS count, MIN(occurred_at) AS oldest "
+                        "FROM artifact_usage_events WHERE sent_at IS NULL"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        return {"count": int(row["count"] or 0), "oldest_pending_at": row["oldest"]}
+
+    _USAGE_TELEMETRY_STATE_ID = "default"
+
+    def usage_telemetry_state(self) -> dict[str, Any]:
+        """The singleton delivery-health row (migration ``0169``). Always
+        returns a row: the migration seeds it, so a missing row here means
+        the migration has not run rather than "nothing to report" —
+        surfaced as a plain default rather than raising, since the status
+        endpoint must still answer something."""
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT last_success_at, last_error, paused, consecutive_exhausted_batches "
+                        "FROM artifact_usage_telemetry_state WHERE id = :id"
+                    ),
+                    {"id": self._USAGE_TELEMETRY_STATE_ID},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return {
+                "last_success_at": None,
+                "last_error": None,
+                "paused": False,
+                "consecutive_exhausted_batches": 0,
+            }
+        return dict(row)
+
+    def set_usage_telemetry_state(
+        self,
+        *,
+        last_success_at: datetime | None = None,
+        last_error: str | None = None,
+        paused: bool | None = None,
+        consecutive_exhausted_batches: int | None = None,
+        clear_error: bool = False,
+    ) -> dict[str, Any]:
+        """Partially update the singleton row — only the keyword args
+        actually passed change; the rest keep their current value. A
+        successful send (test or flush) passes ``last_success_at`` and
+        ``clear_error=True`` together, which is what makes a passing test
+        the one thing (besides a config save, Task 5) that resumes a
+        paused flush."""
+        sets: list[str] = []
+        params: dict[str, Any] = {"id": self._USAGE_TELEMETRY_STATE_ID}
+        if last_success_at is not None:
+            sets.append("last_success_at = :last_success_at")
+            params["last_success_at"] = last_success_at
+        if clear_error:
+            sets.append("last_error = NULL")
+        elif last_error is not None:
+            sets.append("last_error = :last_error")
+            params["last_error"] = last_error
+        if paused is not None:
+            sets.append("paused = :paused")
+            params["paused"] = paused
+        if consecutive_exhausted_batches is not None:
+            sets.append("consecutive_exhausted_batches = :batches")
+            params["batches"] = consecutive_exhausted_batches
+        if not sets:
+            return self.usage_telemetry_state()
+        sets.append("updated_at = current_timestamp")
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(f"UPDATE artifact_usage_telemetry_state SET {', '.join(sets)} WHERE id = :id"),
+                params,
+            )
+        return self.usage_telemetry_state()
+
     # -- helpers --------------------------------------------------------
     def _one(self, where: str, value: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

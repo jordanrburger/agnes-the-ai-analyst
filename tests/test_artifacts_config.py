@@ -53,7 +53,42 @@ def test_artifacts_config_defaults(monkeypatch):
         "status_bars_draft_mode": "badge",
         "expiry_reminders_default_days": 14,
         "expiry_reminders_enforce": False,
+        "usage_telemetry": {
+            "enabled": False,
+            "endpoint": "",
+            "scope": "all",
+            "include_identity": False,
+            "events": True,
+        },
     }
+
+
+def test_usage_telemetry_config_reads_yaml_and_refuses_bad_scope(monkeypatch):
+    block = {
+        "usage_telemetry": {
+            "enabled": True,
+            "endpoint": "https://collector.example.com/v1/logs",
+            "scope": "live",
+            "include_identity": True,
+            "events": False,
+        }
+    }
+    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: block if k == ("artifacts",) else default)
+    cfg = ic.artifacts_config()
+    assert cfg["usage_telemetry"] == {
+        "enabled": True,
+        "endpoint": "https://collector.example.com/v1/logs",
+        "scope": "live",
+        "include_identity": True,
+        "events": False,
+    }
+
+
+def test_usage_telemetry_config_bad_scope_falls_back_to_all(monkeypatch):
+    block = {"usage_telemetry": {"scope": "nonsense"}}
+    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: block if k == ("artifacts",) else default)
+    cfg = ic.artifacts_config()
+    assert cfg["usage_telemetry"]["scope"] == "all"
 
 
 def test_summary_suggest_limits_read_yaml_and_refuse_nonsense(monkeypatch):

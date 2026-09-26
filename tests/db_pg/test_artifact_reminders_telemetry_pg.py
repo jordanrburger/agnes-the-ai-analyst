@@ -257,3 +257,48 @@ def test_usage_events_survive_artifact_delete(repo):
             sa.text("SELECT count(*) FROM artifact_usage_events WHERE id = :id"), {"id": event_id}
         ).scalar()
     assert count == 1
+
+
+# -- usage-telemetry backlog + delivery-health state (migration 0169) ---
+
+
+def test_usage_events_backlog_counts_unsent_and_oldest_pending(repo):
+    assert repo.usage_events_backlog() == {"count": 0, "oldest_pending_at": None}
+    oldest = datetime.now(UTC) - timedelta(hours=2)
+    newest = datetime.now(UTC)
+    e1 = repo.append_usage_event(
+        None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=oldest, attributes=None
+    )
+    repo.append_usage_event(None, event_name="b", artifact_id="p1", data_mode=None, occurred_at=newest, attributes=None)
+    backlog = repo.usage_events_backlog()
+    assert backlog["count"] == 2
+    assert abs(backlog["oldest_pending_at"] - oldest) < timedelta(seconds=1)
+
+    repo.mark_usage_events_sent([e1])
+    assert repo.usage_events_backlog()["count"] == 1
+
+
+def test_usage_telemetry_state_defaults(repo):
+    state = repo.usage_telemetry_state()
+    assert state == {
+        "last_success_at": None,
+        "last_error": None,
+        "paused": False,
+        "consecutive_exhausted_batches": 0,
+    }
+
+
+def test_set_usage_telemetry_state_updates_only_given_fields(repo):
+    now = datetime.now(UTC)
+    state = repo.set_usage_telemetry_state(last_error="boom", paused=True, consecutive_exhausted_batches=3)
+    assert state["last_error"] == "boom"
+    assert state["paused"] is True
+    assert state["consecutive_exhausted_batches"] == 3
+    assert state["last_success_at"] is None
+
+    state = repo.set_usage_telemetry_state(last_success_at=now, clear_error=True, paused=False)
+    assert state["last_error"] is None
+    assert state["paused"] is False
+    # untouched by this call
+    assert state["consecutive_exhausted_batches"] == 3
+    assert abs(state["last_success_at"] - now) < timedelta(seconds=1)

@@ -3197,6 +3197,11 @@ def artifacts_config() -> dict:
             _expiry_reminders_default_days = 14
     except (TypeError, ValueError):
         _expiry_reminders_default_days = 14
+    _telemetry_raw = raw.get("usage_telemetry") if isinstance(raw.get("usage_telemetry"), dict) else {}
+    _telemetry_endpoint = str(_telemetry_raw.get("endpoint") or "").strip()
+    _telemetry_scope = _telemetry_raw.get("scope")
+    if _telemetry_scope not in ("all", "live", "static"):
+        _telemetry_scope = "all"
     cfg = {
         "enabled": bool(raw.get("enabled", False)),
         "host": str(raw.get("host") or "").strip().lower().rstrip("."),
@@ -3246,6 +3251,18 @@ def artifacts_config() -> dict:
         # call by `ArtifactsService.effective_reminder_days`.
         "expiry_reminders_default_days": _expiry_reminders_default_days,
         "expiry_reminders_enforce": coerce_flag_value(_expiry_reminders_raw.get("enforce"), default=False),
+        # Workspace usage telemetry (OTLP/HTTP logs, design
+        # 2026-09-26 §2). The auth headers are a vault secret
+        # (``artifacts/usage_telemetry_headers``), never here. Read per
+        # send (``src/artifacts/usage_telemetry.py``), so a save applies to
+        # the next send without a restart.
+        "usage_telemetry": {
+            "enabled": coerce_flag_value(_telemetry_raw.get("enabled"), default=False),
+            "endpoint": _telemetry_endpoint,
+            "scope": _telemetry_scope,
+            "include_identity": coerce_flag_value(_telemetry_raw.get("include_identity"), default=False),
+            "events": coerce_flag_value(_telemetry_raw.get("events"), default=True),
+        },
     }
     env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
     if env_code_review is not None:
