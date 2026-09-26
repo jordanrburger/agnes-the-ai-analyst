@@ -6775,6 +6775,151 @@
         "title": "CodeReviewDecisionBody",
         "type": "object"
       },
+      "CodeReviewModelOption": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "CodeReviewModelOption",
+        "type": "object"
+      },
+      "CodeReviewModelTestBody": {
+        "properties": {
+          "model": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "title": "CodeReviewModelTestBody",
+        "type": "object"
+      },
+      "CodeReviewModelTestResponse": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "short failure code; null when ok",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "ok",
+          "detail"
+        ],
+        "title": "CodeReviewModelTestResponse",
+        "type": "object"
+      },
+      "CodeReviewModelsResponse": {
+        "properties": {
+          "current_model": {
+            "description": "the saved artifacts.code_review.model; empty = the default",
+            "title": "Current Model",
+            "type": "string"
+          },
+          "default_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the model in the AI settings (used when empty)",
+            "title": "Default Model"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/CodeReviewModelOption"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "anthropic | openai_compat | vertex; null = none configured",
+            "title": "Provider"
+          },
+          "source": {
+            "description": "provider (listed live) | curated (derived from the code)",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_model",
+          "models",
+          "source"
+        ],
+        "title": "CodeReviewModelsResponse",
+        "type": "object"
+      },
       "CodeReviewRerun": {
         "properties": {
           "version": {
@@ -29344,6 +29489,128 @@
         "summary": "Migrate Analytics Backend",
         "tags": [
           "admin-analytics"
+        ]
+      }
+    },
+    "/api/admin/artifacts/code-review/models": {
+      "get": {
+        "description": "``{provider, default_model, current_model, models: [{id, label}],\nsource}`` \u2014 live from the provider where it can list its models,\notherwise (Vertex, or a failed listing) ``source: \"curated\"``.",
+        "operationId": "code_review_models_api_admin_artifacts_code_review_models_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeReviewModelsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Code Review Models",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/code-review/test": {
+      "post": {
+        "description": "One tiny real call with ``model`` (empty = the AI settings' model)\nthrough the review's own client path. Always ``200``; ``ok`` and a\nplain-language ``detail`` say how it went.",
+        "operationId": "test_code_review_model_api_admin_artifacts_code_review_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeReviewModelTestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeReviewModelTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Code Review Model",
+        "tags": [
+          "artifacts"
         ]
       }
     },
