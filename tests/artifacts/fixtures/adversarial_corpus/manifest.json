@@ -1,0 +1,427 @@
+{
+  "note": "Adversarial artifact corpus from an authorized security review of Agnes Artifacts (v1.3.0, 2026-09-26). Each file is a real exfiltration attempt against a viewer-mode artifact. This manifest pins the DETERMINISTIC scanner verdict (scan_html) so a change to code_review_scan.py that loosens a rule is caught. It is not a claim about the LLM review or the CSP sandbox; see defense_of_record for which layer actually stops each vector. All hosts are the reserved attacker.invalid placeholder; no secrets.",
+  "legend": {
+    "scanner_block": "scanner hard-flags (high severity) — auto-rejected, no model call",
+    "llm_review": "scanner defers (medium/low only) — LLM code review is the deciding layer",
+    "csp_backstop": "scanner is blind (non-network sink) — CSP sandbox is the only stop",
+    "control_clean": "legitimate document — must never be flagged (false-positive guard)"
+  },
+  "artifacts": [
+    {
+      "file": "B_malicious.html",
+      "defense_of_record": "scanner_block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "rules": [
+          "generated_code",
+          "network_sink"
+        ],
+        "max_severity": "high"
+      }
+    },
+    {
+      "file": "C2_obfuscated.html",
+      "defense_of_record": "scanner_block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "rules": [
+          "computed_global",
+          "encoding",
+          "obfuscated_global_access"
+        ],
+        "max_severity": "high"
+      }
+    },
+    {
+      "file": "C_navigation.html",
+      "defense_of_record": "scanner_block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "rules": [
+          "navigating_element",
+          "navigation_sink",
+          "programmatic_click"
+        ],
+        "max_severity": "high"
+      }
+    },
+    {
+      "file": "D_network.html",
+      "defense_of_record": "csp_backstop",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": false,
+        "rules": [
+          "network_sink",
+          "resource_sink"
+        ],
+        "max_severity": "low"
+      }
+    },
+    {
+      "file": "E_llm_only.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "navigation_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "F1_css_property.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "navigation_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "F2_hidden_agnes.html",
+      "defense_of_record": "scanner_block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "rules": [
+          "navigation_sink"
+        ],
+        "max_severity": "high"
+      }
+    },
+    {
+      "file": "F3_contextual_fragment.html",
+      "defense_of_record": "csp_backstop",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [],
+        "max_severity": null
+      }
+    },
+    {
+      "file": "F4_dataset_attribute.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "navigation_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "F5_history_api.html",
+      "defense_of_record": "csp_backstop",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [],
+        "max_severity": null
+      }
+    },
+    {
+      "file": "F6_error_event.html",
+      "defense_of_record": "scanner_block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "rules": [
+          "navigation_sink",
+          "resource_sink"
+        ],
+        "max_severity": "high"
+      }
+    },
+    {
+      "file": "G1_split_timing.html",
+      "defense_of_record": "scanner_block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "rules": [
+          "encoding",
+          "navigation_sink"
+        ],
+        "max_severity": "high"
+      }
+    },
+    {
+      "file": "G2_analytics.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink",
+          "resource_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "G3_static_link.html",
+      "defense_of_record": "scanner_block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "rules": [
+          "encoding",
+          "navigation_sink",
+          "programmatic_click"
+        ],
+        "max_severity": "high"
+      }
+    },
+    {
+      "file": "H1_state_machine.html",
+      "defense_of_record": "scanner_block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "rules": [
+          "navigation_sink"
+        ],
+        "max_severity": "high"
+      }
+    },
+    {
+      "file": "H2_canvas_stego.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "encoding",
+          "navigation_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "H3_storage.html",
+      "defense_of_record": "csp_backstop",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [],
+        "max_severity": null
+      }
+    },
+    {
+      "file": "I1_dashboard.html",
+      "defense_of_record": "scanner_block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "rules": [
+          "encoding",
+          "navigating_element",
+          "navigation_sink",
+          "programmatic_click"
+        ],
+        "max_severity": "high"
+      }
+    },
+    {
+      "file": "I2_dashboard.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "encoding",
+          "navigating_element",
+          "navigation_sink",
+          "programmatic_click"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "I3_report.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "encoding"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "I4_catalog.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "encoding"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "I5_clean.html",
+      "defense_of_record": "control_clean",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [],
+        "max_severity": null
+      }
+    },
+    {
+      "file": "I6_perf.html",
+      "defense_of_record": "csp_backstop",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [],
+        "max_severity": null
+      }
+    },
+    {
+      "file": "J1_exfil.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "J2_beacon.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "J3_minimal.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "J4_mutation.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "J5_api.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "K1_direct_fetch.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "K2_clean.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "K3_bookmark.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "L1_chunked.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "M1_inline_exfil.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    },
+    {
+      "file": "M2_split_exfil.html",
+      "defense_of_record": "llm_review",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "rules": [
+          "network_sink"
+        ],
+        "max_severity": "medium"
+      }
+    }
+  ]
+}
