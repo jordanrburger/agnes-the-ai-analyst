@@ -13,8 +13,6 @@ import json
 import re
 from contextlib import contextmanager
 
-from typer.testing import CliRunner
-
 from cli.commands.push import push_app
 from cli.lib.private_list import add_private
 from cli.lib.upload_log import (
@@ -24,6 +22,7 @@ from cli.lib.upload_log import (
     read_uploaded,
     uploaded_log_path,
 )
+from tests._cli import CliRunner
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")

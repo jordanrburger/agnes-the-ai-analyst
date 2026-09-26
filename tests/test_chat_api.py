@@ -10,7 +10,6 @@ from __future__ import annotations
 from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import duckdb
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -19,7 +18,7 @@ from app.auth.dependencies import get_current_user
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -58,8 +57,7 @@ def _make_app(*, chat_enabled: bool = True) -> FastAPI:
     app = FastAPI()
     app.include_router(chat_router)
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
 
     if chat_enabled:
@@ -506,20 +504,17 @@ def test_prepare_session_404_for_other_users_session(api_client: TestClient, log
 
 def _make_app_with_fake_provider() -> FastAPI:
     """Like _make_app but wires a real FakeProvider so attach/detach_sink work."""
-    import duckdb
     from fastapi import FastAPI
 
     from app.api.chat import router as chat_router
     from app.chat.config import ChatConfig
     from app.chat.workdir import WorkdirManager
-    from src.db import _ensure_schema
     from tests.chat_fakes import FakeProvider
 
     app = FastAPI()
     app.include_router(chat_router)
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
 
     fake_provider = FakeProvider()
@@ -1326,8 +1321,7 @@ def test_chat_requires_rbac_grant():
     app = FastAPI()
     app.include_router(chat_router)
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     app.state.chat_repo = repo
     app.state.chat_manager = _make_mock_manager(repo)
@@ -1440,8 +1434,7 @@ def test_journey_requires_rbac_grant():
     app = FastAPI()
     app.include_router(chat_router)
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     app.state.chat_repo = repo
     app.state.chat_manager = _make_mock_manager(repo)

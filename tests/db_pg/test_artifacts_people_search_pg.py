@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
 from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
@@ -21,13 +22,12 @@ from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstra
 
 
 def _upgrade(pg_engine) -> None:
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
 
 @pytest.fixture

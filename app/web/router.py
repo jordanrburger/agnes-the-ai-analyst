@@ -14951,6 +14951,43 @@ _ARTIFACT_LIST_SORTS = (
 #: is not cut in half by a page boundary on any realistic inbox.
 _ARTIFACT_LIST_PAGE = 50
 _ARTIFACT_LIST_GROUPED_PAGE = 200
+#: The owner typeahead's owner set is capped (ordered by name); past the cap
+#: the page says so rather than pretending the list is complete.
+_ARTIFACT_OWNER_OPTIONS_CAP = 500
+#: No-JS fallback: at most this many "Show only artifacts owned by …" links
+#: when a submitted search also names owners.
+_ARTIFACT_OWNER_FALLBACK_LINKS = 3
+
+
+def _fold_for_match(text: str) -> str:
+    """Case- and accent-insensitive form ("Mašek" -> "masek") — mirrored by
+    `fold()` in `static/js/artifacts_owner_suggest.js`. Upper-then-lower
+    (not ``casefold()``) because JavaScript has no casefold: both languages
+    apply the same Unicode full case mapping this way ("ß" -> "ss",
+    dotless "ı" -> "i"), so the typeahead and these links always agree.
+    Capital sharp S ("ẞ") lowers to "ß" without expanding, hence the
+    explicit "ß" -> "ss" at the end (mirrored in JS)."""
+    import unicodedata
+
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper().lower().replace("ß", "ss")
+
+
+def _owner_matches(query: str, name: str | None, email: str | None) -> bool:
+    """Word-prefix match of a search box `query` against an owner.
+
+    The query is split into words on anything that is not a letter or digit
+    ("renat.m" -> "renat", "m"), and every one must start some word of the
+    name or of the email's local part. The email domain takes no part:
+    typing a company domain would otherwise match every owner. The same
+    rule runs client-side in `static/js/artifacts_owner_suggest.js`.
+    """
+    tokens = [t for t in re.split(r"[\W_]+", _fold_for_match(query)) if t]
+    if not tokens:
+        return False
+    local = (email or "").split("@", 1)[0]
+    words = [w for h in (name or "", local) for w in re.split(r"[\W_]+", _fold_for_match(h)) if w]
+    return all(any(w.startswith(t) for w in words) for t in tokens)
 
 
 def _relative_time(value: "datetime | None", now: "datetime") -> str:
@@ -15022,6 +15059,11 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     # "Watching": only artifacts the caller watches (any of their channels).
     watching = qp.get("watching") == "1"
     q = (qp.get("q") or "").strip()[:200]
+    # Exact "filter by owner": unlike `q` (which ORs an owner name/email
+    # substring in with title/summary/tags), `owner` is a single
+    # `owner_user_id` and clears `q` on the link that sets it — see the
+    # owner-cell/chip below.
+    owner = (qp.get("owner") or "").strip()[:200] or None
     try:
         offset = max(0, int(qp.get("offset") or 0))
     except ValueError:
@@ -15067,6 +15109,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         sort=sort,
         limit=limit,
         offset=offset,
+        owner=owner,
     )
 
     # The caller's tag cloud (the sidebar "folders"). Decorative next to the
@@ -15078,6 +15121,40 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         my_tags = artifact_user_tags_repo().list_tags(uid)
     except RequiresPostgresBackend:
         my_tags = []
+
+    # The owner typeahead's scoped owner set: the owners of what THIS view
+    # and its structured filters would list — never `q`, `owner` or paging,
+    # so a search that matched nothing or an owner filter already in place
+    # never blocks switching owners. Only names/emails the rows' own owner
+    # tooltips already disclose to this caller. Decorative: a failure
+    # renders the page without suggestions.
+    owner_options: list[dict] = []
+    owner_options_truncated = False
+    try:
+        owner_rows, owner_options_truncated = svc.repo.list_view_owners(
+            uid,
+            group_ids=_group_ids(uid),
+            view=view,
+            is_admin=is_admin,
+            tag=tag,
+            keyword=keyword,
+            status=status,
+            include_trashed=status == "trashed",
+            has_live_data=True if live else None,
+            watching=watching,
+            limit=_ARTIFACT_OWNER_OPTIONS_CAP,
+        )
+        owner_options = [
+            {
+                "id": o["owner_user_id"],
+                "name": o.get("owner_name") or o.get("owner_email") or o["owner_user_id"],
+                "email": o.get("owner_email") or "",
+            }
+            for o in owner_rows
+            if o.get("owner_user_id")
+        ]
+    except Exception:  # noqa: BLE001 — suggestions are decorative next to the list
+        logger.warning("artifacts list: owner set lookup failed", exc_info=True)
 
     # ONE read of the grants table for the whole page — see
     # `share_group_ids_by_resource`; the per-row helper would repeat it.
@@ -15175,6 +15252,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "q": q or None,
             "tag": tag,
             "keyword": keyword,
+            "owner": owner,
             "status": status,
             "live": "1" if live else None,
             "watching": "1" if watching else None,
@@ -15184,7 +15262,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         params.update(over)
         return "/artifacts?" + urlencode({k: v for k, v in params.items() if v not in (None, "")})
 
-    filters_active = bool(q or tag or keyword or status or live or watching)
+    filters_active = bool(q or tag or keyword or owner or status or live or watching)
 
     # "What can artifacts do?" (templates/_artifacts_landing.html): the full
     # landing replaces an empty, unfiltered view; a list with rows gets the
@@ -15212,6 +15290,35 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         except Exception:
             logger.debug("artifacts landing: guide lookup failed", exc_info=True)
 
+    # The chip's label comes only from visible data — the scoped owner set,
+    # then the rows this call returned — never a global user lookup by id,
+    # which would leak whether an id exists at all. Neither knowing it means
+    # the caller cannot see this owner's artifacts (or the id does not
+    # exist); either way the chip still shows, generically, so the filter
+    # itself stays visible and removable.
+    owner_label = None
+    if owner:
+        owner_label = next((o["name"] for o in owner_options if o["id"] == owner), None)
+        if not owner_label:
+            for a in artifacts:
+                if a.get("owner_user_id") == owner:
+                    owner_label = a.get("owner_label")
+                    break
+        if not owner_label:
+            owner_label = "Owner filter"
+
+    # No-JS fallback for the typeahead: a submitted search that also names
+    # owners in the scoped owner set offers explicit links to the exact
+    # owner filter (even on a zero-result page). `q` itself is never
+    # reinterpreted as an owner filter.
+    owner_suggestions = []
+    if q:
+        for o in owner_options:
+            if o["id"] != owner and _owner_matches(q, o["name"], o["email"]):
+                owner_suggestions.append({**o, "url": _url(owner=o["id"], q=None, offset=None)})
+                if len(owner_suggestions) == _ARTIFACT_OWNER_FALLBACK_LINKS:
+                    break
+
     design_systems = svc.design_systems.list()
     return templates.TemplateResponse(
         request,
@@ -15229,6 +15336,12 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "q": q,
             "tag": tag,
             "keyword": keyword,
+            "owner": owner,
+            "owner_label": owner_label,
+            "owner_options": owner_options,
+            "owner_options_truncated": owner_options_truncated,
+            "owner_suggestions": owner_suggestions,
+            "owner_url_template": _url(owner="__OWNER__", q=None, offset=None),
             "status": status,
             "live": live,
             "watching": watching,

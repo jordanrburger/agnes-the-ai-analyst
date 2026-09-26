@@ -8,9 +8,9 @@ import time
 
 import pytest
 import yaml
-from typer.testing import CliRunner
 
 import cli.commands.global_scope as gs_module
+from tests._cli import CliRunner
 
 
 class _Recorder:

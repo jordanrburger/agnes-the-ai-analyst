@@ -17,12 +17,12 @@ import json
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 import cli.commands.admin_artifacts as admin_artifacts_mod
 import cli.commands.artifact as artifact_mod
 import cli.commands.design_system as design_system_mod
 from cli.main import app
+from tests._cli import CliRunner
 
 
 class FakeAPI:
@@ -1123,6 +1123,17 @@ def test_list_forwards_keyword_and_prints_the_summary_line(runner, api):
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["params"]["keyword"] == "ops"
     assert "How to restart the stack." in result.output
+
+
+def test_list_forwards_owner(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts",
+        httpx.Response(200, json={"data": [{"id": "p1", "title": "Runbook", "status": "draft"}], "total": 1}),
+    )
+    result = runner.invoke(app, ["artifact", "list", "--owner", "u2"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["owner"] == "u2"
 
 
 # ---------------------------------------------------------------------------

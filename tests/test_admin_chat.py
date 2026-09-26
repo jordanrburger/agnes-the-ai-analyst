@@ -11,7 +11,6 @@ from __future__ import annotations
 from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -21,7 +20,7 @@ from app.auth.dependencies import get_current_user
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 TEST_ADMIN = {"id": "admin1", "email": "admin@test.com", "is_admin": True}
 TEST_USER = {"id": "user1", "email": "alice@test.com", "is_admin": False}
@@ -54,8 +53,7 @@ def _make_app(*, as_admin: bool = True) -> tuple[FastAPI, ChatRepository]:
     app.include_router(chat_router)
     app.include_router(admin_chat_router)
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     mgr = _make_mock_manager(repo)
     app.state.chat_manager = mgr

@@ -13,7 +13,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
@@ -23,7 +22,6 @@ from app.chat.runner import turn_stopped_no_answer_message
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 
 
@@ -55,8 +53,7 @@ def _make_workdir_mgr(tmp_path: Path, repo: ChatRepository) -> WorkdirManager:
 
 @pytest.fixture
 def manager(tmp_path: Path) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -632,8 +629,7 @@ def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatc
 
     monkeypatch.setattr(ChatManager, "_msg_window_key", staticmethod(lambda sender: f"chat-msgs:{sender}:test-window"))
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -691,8 +687,7 @@ def test_send_user_message_restores_a_session_that_was_archived_under_it(tmp_pat
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -749,8 +744,7 @@ def test_send_user_message_rejects_when_session_tokens_exhausted(tmp_path):
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -812,8 +806,7 @@ def test_idle_reaper_kills_sessions_older_than_max_session_seconds(tmp_path):
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -965,8 +958,7 @@ def test_daily_token_budget_uses_shared_coordination_counter(tmp_path):
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -1038,8 +1030,7 @@ def test_daily_token_totals_seeds_from_db_after_restart(tmp_path):
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -1110,8 +1101,7 @@ def test_daily_token_totals_seed_race_has_single_winner(tmp_path):
 
     from app.coordination.factory import coordination
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()
@@ -1861,8 +1851,7 @@ from tests.chat_fakes import FakeProvider
 
 def _make_pause_manager(tmp_path, linger_seconds=0):
     """ChatManager with FakeProvider and on_detach='pause'."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = FakeProvider()
@@ -1883,8 +1872,7 @@ def _make_pause_manager(tmp_path, linger_seconds=0):
 
 
 def _make_kill_manager(tmp_path):
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = FakeProvider()
@@ -3123,8 +3111,7 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
 
     monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     mgr = ChatManager(
         provider=MagicMock(),
@@ -3423,6 +3410,7 @@ def test_spawn_live_happy_path_does_not_kill_sandbox(manager: ChatManager):
 
 from app.chat.manager import _PAUSED_SWEEP_LEASE_NAME
 from app.coordination.factory import coordination
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)

@@ -124,13 +124,14 @@ def test_every_content_route_is_covered_by_the_header_test():
     assert marked == expected
 
 
-def test_static_assets_are_immutable_and_not_sandboxed(reader_client):
+def test_static_assets_are_cached_briefly_and_not_sandboxed(reader_client):
     """``/_static/`` is Agnes's own bytes: cacheable, and never CSP-sandboxed
-    (a sandboxed script response would be pointless, and these are the two
-    vendored libraries the content CSP's ``script-src 'self'`` exists for)."""
+    (a sandboxed script response would be pointless, and these are the
+    vendored libraries the content CSP's ``script-src 'self'`` exists for).
+    Not ``immutable``: a release upgrades a library behind the same name."""
     response = reader_client.get("/_static/menu.css")
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert response.headers["cache-control"] == "public, max-age=86400"
     assert response.headers["x-robots-tag"].startswith("noindex")
 
 
@@ -155,13 +156,13 @@ def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
     css = reader_client.get("/_static/fonts/fonts.css")
     assert css.status_code == 200
     assert css.headers["content-type"].startswith("text/css")
-    assert css.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert css.headers["cache-control"] == "public, max-age=86400"
     assert css.headers["access-control-allow-origin"] == "*"
 
     woff2 = reader_client.get("/_static/fonts/inter/inter-normal-400-800-latin.woff2")
     assert woff2.status_code == 200
     assert woff2.headers["content-type"] == "font/woff2"
-    assert woff2.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert woff2.headers["cache-control"] == "public, max-age=86400"
     assert woff2.headers["access-control-allow-origin"] == "*"
 
 

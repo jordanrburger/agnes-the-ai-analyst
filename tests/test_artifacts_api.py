@@ -149,6 +149,9 @@ class FakeArtifactsRepo:
             rows = [r for r in rows if r["owner_user_id"] == user_id]
         elif view == "shared":
             rows = [r for r in rows if r["owner_user_id"] != user_id]
+        owner = filters.get("owner")
+        if owner:
+            rows = [r for r in rows if r["owner_user_id"] == owner]
         decorated = [
             {
                 "owner_name": None,
@@ -169,6 +172,20 @@ class FakeArtifactsRepo:
         """:meth:`get`, in the caller's (fake) transaction — no real locking,
         an in-memory stand-in has nothing else to race with."""
         return self.get(artifact_id)
+
+    def list_view_owners(self, user_id, *, group_ids, view="all", limit=500, **filters) -> tuple[list[dict], bool]:
+        """The owner typeahead's scoped owner set: the owners of what
+        :meth:`list_view` would show, ignoring ``q``/``owner``/paging (the
+        caller never passes them)."""
+        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters)
+        seen: dict[str, dict] = {}
+        for r in rows:
+            seen.setdefault(
+                r["owner_user_id"],
+                {"owner_user_id": r["owner_user_id"], "owner_name": r["owner_name"], "owner_email": r["owner_email"]},
+            )
+        owners = list(seen.values())
+        return owners[:limit], len(owners) > limit
 
     def update_settings(self, artifact_id: str, **fields) -> dict:
         row = self._pubs[artifact_id]
@@ -608,6 +625,24 @@ def test_list_artifacts_mine(client: TestClient, auth_headers, created_pub):
     assert r.status_code == 200
     ids = {p["id"] for p in r.json()["data"]}
     assert created_pub["id"] in ids
+
+
+def test_list_artifacts_owner_query_param_is_forwarded(client: TestClient, auth_headers, created_pub, fake_repo):
+    # `owner` reaches `list_view` as its own keyword, not folded into `q` —
+    # a second artifact owned by someone else is excluded even though the
+    # caller (owner of `created_pub`) could otherwise see it.
+    other = fake_repo.create(
+        owner_user_id="someone-else",
+        title="Someone else's",
+        visibility="instance",
+        instance_audience="everyone",
+        reader_menu=True,
+    )
+    r = client.get("/api/artifacts", params={"owner": created_pub["owner_user_id"]}, headers=auth_headers)
+    assert r.status_code == 200
+    ids = {p["id"] for p in r.json()["data"]}
+    assert ids == {created_pub["id"]}
+    assert other["id"] not in ids
 
 
 def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_headers, created_pub):

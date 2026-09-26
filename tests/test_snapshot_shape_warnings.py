@@ -135,9 +135,9 @@ def test_real_fetch_prints_warning_but_still_succeeds(tmp_path, monkeypatch):
     from unittest.mock import patch
 
     import pyarrow as pa
-    from typer.testing import CliRunner
 
     from cli.commands.snapshot import snapshot_app
+    from tests._cli import CliRunner
 
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
     _prep_local_db(tmp_path)
@@ -160,9 +160,9 @@ def test_auto_snapshot_from_query_path_is_silent(tmp_path, monkeypatch):
     from unittest.mock import patch
 
     import pyarrow as pa
-    from typer.testing import CliRunner
 
     from cli.commands.snapshot import snapshot_app
+    from tests._cli import CliRunner
 
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
     _prep_local_db(tmp_path)

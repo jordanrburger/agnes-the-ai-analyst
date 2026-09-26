@@ -160,9 +160,8 @@ class TestCliSurface:
     owed was a correctly encoded request path."""
 
     def test_cli_download_reaches_the_endpoint(self, seeded_app, sessions_root, tmp_path, monkeypatch):
-        from typer.testing import CliRunner
-
         from cli.commands.admin_sessions import sessions_app
+        from tests._cli import CliRunner
 
         email = "seventh.user@example.com"
         uid = _mkuser(email)
