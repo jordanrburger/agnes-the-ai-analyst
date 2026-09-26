@@ -108,11 +108,16 @@ _LIST_SORTS = {
 #: Who may see an artifact's open counts in the list: readership must be on,
 #: and the caller must be the owner, hold ``manage`` through a group, or be an
 #: admin — the audience of ``GET /api/artifacts/{id}/reads``.
-#: The caller is an Editor of the row: admin, owner, or a ``manage`` grant.
+#: The caller is an Editor of the row: admin, owner, a ``manage`` group
+#: grant, or a direct ``manage`` grant (``artifact_user_grants``, spec §1) —
+#: a person shared with directly at Editor counts exactly like a group
+#: Editor for the "may see every open thread" check.
 _EDITS = (
     "(:is_admin OR p.owner_user_id = :uid OR EXISTS ("
     "SELECT 1 FROM artifact_grants mg WHERE mg.artifact_id = p.id "
-    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage'))"
+    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage') OR EXISTS ("
+    "SELECT 1 FROM artifact_user_grants mug WHERE mug.artifact_id = p.id "
+    "AND mug.user_id = :uid AND mug.level = 'manage'))"
 )
 _OPENS_VISIBLE = f"(p.readership_enabled AND {_EDITS})"
 
@@ -408,7 +413,9 @@ class ArtifactsPgRepository:
             "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
             "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
             "AND pg.group_id = ANY(:groups)) "
-            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone'))"
+            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') "
+            "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id "
+            "AND ug.user_id = :uid))"
         )
         where = {
             "mine": own,
@@ -481,6 +488,17 @@ class ArtifactsPgRepository:
                        SELECT 'everyone' WHERE p.visibility = 'instance' AND p.instance_audience = 'everyone'
                      ) via ORDER BY x
                    ) AS via_group_ids,
+                   EXISTS (
+                     SELECT 1 FROM artifact_user_grants ug
+                      WHERE ug.artifact_id = p.id AND ug.user_id = :uid
+                   ) AS shared_directly,
+                   EXISTS (
+                     SELECT 1 FROM artifact_user_grants ug
+                      WHERE ug.artifact_id = p.id AND ug.user_id = :uid AND ug.seen_at IS NULL
+                   ) AS new_for_me,
+                   EXISTS (
+                     SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id
+                   ) AS has_user_grants,
                    (SELECT COUNT(*) FROM artifact_comment_threads t
                      WHERE t.artifact_id = p.id AND t.status = 'open'
                        AND (p.comments_visible OR t.author_user_id = :uid OR {_EDITS})) AS open_comments,
@@ -517,6 +535,9 @@ class ArtifactsPgRepository:
             row = _row(r) or {}
             total = int(row.pop("total_count") or 0)
             row["open_comments"] = int(row["open_comments"] or 0)
+            row["shared_directly"] = bool(row.get("shared_directly"))
+            row["new_for_me"] = bool(row.get("new_for_me"))
+            row["has_user_grants"] = bool(row.get("has_user_grants"))
             for key in ("opens_total", "opens_unique"):
                 if row[key] is not None:
                     row[key] = int(row[key])
@@ -1335,7 +1356,7 @@ class ArtifactsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT g.user_id, u.email, u.name, g.level, g.assigned_by, g.assigned_at "
+                        "SELECT g.user_id, u.email, u.name, g.level, g.assigned_by, g.assigned_at, g.seen_at "
                         "FROM artifact_user_grants g JOIN users u ON u.id = g.user_id "
                         "WHERE g.artifact_id = :pid ORDER BY g.assigned_at"
                     ),
@@ -1361,6 +1382,28 @@ class ArtifactsPgRepository:
                     {"pid": artifact_id},
                 ).scalars()
             )
+
+    def mark_user_grant_seen(self, artifact_id: str, user_id: str) -> bool:
+        """Clear the "New" badge on this user's direct grant, the first
+        time they open the artifact (fix round 1, CRITICAL 1).
+
+        Independent of ``readership_enabled`` — ``seen_at`` is not a
+        readership metric, so a reader route calls this unconditionally,
+        the same way ``artifact_reads`` recording is unconditional at the
+        call site even though the repository below it may no-op. A no-op
+        (returns ``False``) when the grant does not exist or was already
+        seen; the caller (``app/api/artifacts_reader.py::_record_read``) is
+        best-effort and never surfaces this either way.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE artifact_user_grants SET seen_at = current_timestamp "
+                    "WHERE artifact_id = :pid AND user_id = :uid AND seen_at IS NULL RETURNING 1"
+                ),
+                {"pid": artifact_id, "uid": user_id},
+            )
+            return result.first() is not None
 
     def remove_user_grant(self, conn: Connection, artifact_id: str, user_id: str) -> bool:
         """Drop one person's direct grant, in the caller's transaction.

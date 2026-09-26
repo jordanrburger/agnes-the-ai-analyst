@@ -705,6 +705,107 @@ def test_list_page_groups_shared_rows(web_client, owner_headers, fake_service):
     assert 'data-art-group="owner"' in by_owner
 
 
+def test_grouping_bucket_not_everyone(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """A row reachable ONLY through a direct grant (`via_group_ids == []`)
+    is bucketed under "Shared with you directly" — before Task 7 it fell
+    through to the Everyone bucket for lack of any group id at all."""
+    pub = _make_pub(fake_service, "Direct doc", actor_id="someone-else")
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            if r["id"] == pub["id"]:
+                r["shared_directly"] = True
+                r["via_group_ids"] = []
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    assert "Direct doc" in text
+    assert "Shared with you directly" in text
+    band = text.split('data-art-group-key="__direct__"', 1)[1]
+    assert "Everyone (workspace)" not in band.split("</section>", 1)[0]
+
+
+def test_direct_and_group_listed_once(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """The same artifact reachable both directly AND through a group
+    (Review Focus 2) is listed exactly once — under the direct bucket, not
+    duplicated into the group bucket as well."""
+    pub = _make_pub(fake_service, "Both ways", actor_id="someone-else")
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            if r["id"] == pub["id"]:
+                r["shared_directly"] = True
+                r["via_group_ids"] = ["team-a"]
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    # The title itself shows up more than once per row (dialog templates
+    # carry it in a `data-*` attribute too) — the row's own table cell,
+    # keyed on the artifact id, is the part that must not be duplicated.
+    assert text.count(f'data-artifact-id="{pub["id"]}"') == 1
+    assert "Shared with you directly" in text
+
+
+def test_new_badge_shown_for_a_fresh_direct_grant(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    pub = _make_pub(fake_service, "Fresh share", actor_id="someone-else")
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            r["new_for_me"] = r["id"] == pub["id"]
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    assert ">New<" in text
+
+
+def test_list_page_upgrades_private_badge_for_a_people_only_share(
+    web_client, owner_headers, fake_service, fake_repo, monkeypatch
+):
+    """The owner's list badge (fix round 1, IMPORTANT 2) must not read
+    "Private" for an artifact shared with people only, no group — the same
+    upgrade `visibility_for` makes for the sharing API, from
+    `has_user_grants` (batched with the rest of `list_view`, not a per-row
+    lookup)."""
+    # NOT `_make_pub` — its `instance_audience="everyone"` default makes the
+    # reach chip read "workspace" regardless of `share_visibility`, masking
+    # exactly the private/shared distinction this test is about.
+    pub = fake_service.create(
+        actor={"id": "analyst1"},
+        title="People only",
+        content={"markdown": "# Hi"},
+        visibility="instance",
+        instance_audience="shared",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            if r["id"] == pub["id"]:
+                r["has_user_grants"] = True
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=mine", headers=owner_headers).text
+    # Scope the check to THIS row — "Specific groups" also appears in an
+    # unrelated CSS-sizing comment elsewhere on the page.
+    row = text.split(f'data-artifact-id="{pub["id"]}"', 1)[1].split("</tr>", 1)[0]
+    assert "detail-vis--shared" in row and "Specific groups" in row
+    assert "detail-vis--private" not in row
+
+
 def test_list_page_unknown_params_fall_back_instead_of_422(web_client, owner_headers):
     r = web_client.get("/artifacts?view=bogus&sort=nope&offset=abc&status=zzz&tag=%20", headers=owner_headers)
     assert r.status_code == 200

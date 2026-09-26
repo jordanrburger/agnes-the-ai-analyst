@@ -1475,6 +1475,32 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
         )
     except Exception:
         log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    _mark_user_grant_seen(ctx)
+
+
+def _mark_user_grant_seen(ctx: ReaderContext) -> None:
+    """Clear a signed-in direct grantee's "New" badge on their first open
+    (fix round 1, CRITICAL 1).
+
+    Deliberately NOT gated on ``readership_enabled`` — that switch is off by
+    default (spec §3), so a badge that only cleared through
+    ``record_read``/``artifact_reads`` would never clear on most artifacts.
+    ``seen_at`` is its own, always-on marker. Best-effort, same as the
+    readership call above: an anonymous public-link reader has no grant to
+    clear, and a repository failure here must never fail the document
+    response it rides on.
+    """
+    if ctx.actor is None:
+        return
+    user_id = ctx.actor.get("id")
+    if not user_id:
+        return
+    try:
+        from src.repositories import artifacts_repo
+
+        artifacts_repo().mark_user_grant_seen(ctx.artifact_id, user_id)
+    except Exception:
+        log.exception("marking artifact_user_grants.seen_at failed for artifact=%s", ctx.artifact_id)
 
 
 class _Primed:

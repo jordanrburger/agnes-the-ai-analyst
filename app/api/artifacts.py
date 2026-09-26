@@ -278,6 +278,11 @@ def _principal_row(principal: Any, row: dict) -> dict:
     out["my_tags"] = []
     out["via_group_ids"] = []
     out["i_watch"] = False
+    # A direct grant and its "New" badge are the PERSON's own sharing state
+    # (spec §1), not the restricted principal's — same redaction as the
+    # groups/tags/watch above.
+    out["shared_directly"] = False
+    out["new_for_me"] = False
     return out
 
 

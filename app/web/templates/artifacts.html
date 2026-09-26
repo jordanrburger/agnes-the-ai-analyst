@@ -403,6 +403,10 @@
             {% if p.can_restore %}<button type="button" class="btn btn-secondary btn-sm art-restore" data-restore-artifact="{{ p.id }}" data-restore-title="{{ p.title }}">Restore</button>{% endif %}
             {% else %}<span class="badge">draft</span>{% endif %}
             {% if p.data_mode and p.data_mode != 'none' %}<span class="badge badge--info" title="Refreshes its data from the warehouse">live data</span>{% endif %}
+            {#- Shared with this reader directly (spec §1); clears on the
+                first read of the artifact, never re-appears for the same
+                grant. -#}
+            {% if p.new_for_me %}<span class="badge badge--info" title="New — shared with you, not opened yet">New</span>{% endif %}
             {#- Watching is for someone else's artifact — on your own you made the
                 change and know about it (its Webhooks section is the tool
                 there). js/artifact_watch.js drives the toggle. -#}

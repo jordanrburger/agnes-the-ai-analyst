@@ -15089,12 +15089,25 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         decorated["is_mine"] = row.get("owner_user_id") == uid
         decorated["i_watch"] = bool(row.get("i_watch"))
         decorated["webhook_count"] = int(row.get("webhook_count") or 0)
+        # A direct (per-person) grant, spec §1 — its own "Shared with you
+        # directly" bucket below, and the "New" badge in the row itself.
+        decorated["shared_directly"] = bool(row.get("shared_directly"))
+        decorated["new_for_me"] = bool(row.get("new_for_me"))
         decorated["age_label"] = _relative_time(row.get("created_at"), now)
         decorated["updated_label"] = _relative_time(row.get("updated_at"), now)
         # The sharing badge is the row's share CONTROL for an owner/Admin and
         # a read-out for everyone else, exactly as the Library table's is.
         granted = granted_by_id.get(row["id"], set())
-        decorated["share_visibility"] = visibility_from_group_ids(granted)
+        share_visibility = visibility_from_group_ids(granted)
+        # A people-only artifact (no group grant at all) still reads
+        # "Shared", never "Private" — same upgrade `visibility_for` makes,
+        # from the same batched `list_view` query rather than a per-row
+        # lookup (`has_user_grants` is ANY direct grant, not just the
+        # caller's own — this is the OWNER's list, checking their own
+        # artifact's reach, not "am I shared with").
+        if share_visibility == "private" and row.get("has_user_grants"):
+            share_visibility = "shared"
+        decorated["share_visibility"] = share_visibility
         # How many named groups hold a grant — the Reach cell's tooltip says
         # "shared with 2 groups" where the badge itself says "Specific groups".
         decorated["share_group_count"] = len(set(granted) - {EVERYONE_TARGET_ID})
@@ -15116,18 +15129,39 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     # "Shared with me" is grouped — by the group it reached the caller
     # through (a row reachable through two groups is listed under both), or
     # by who owns it. Everyone first, then alphabetical.
+    #
+    # A directly-shared row (spec §1, Review Focus 2) is bucketed under
+    # "Shared with you directly" ONLY, even when it is also reachable
+    # through a group — it appears once, never duplicated across a group
+    # bucket and the direct one, and never falls through to the Everyone
+    # bucket for lack of a `via_group_ids` entry (a direct grant carries no
+    # group at all).
+    _DIRECT_BUCKET = "__direct__"
     groups: list[dict] = []
     if grouped:
         buckets: dict[str, dict] = {}
         for p in artifacts:
             if group_by == "owner":
                 keys = [(p.get("owner_user_id") or "", p["owner_label"] or "Unknown owner")]
+            elif p.get("shared_directly"):
+                keys = [(_DIRECT_BUCKET, "Shared with you directly")]
             else:
                 via = p.get("via_group_ids") or [EVERYONE_TARGET_ID]
                 keys = [(gid, group_names.get(gid, gid)) for gid in via]
             for key, label in keys:
                 buckets.setdefault(key, {"key": key, "label": label, "rows": []})["rows"].append(p)
-        groups = sorted(buckets.values(), key=lambda b: (b["key"] != EVERYONE_TARGET_ID, b["label"].lower()))
+
+        def _bucket_order(b: dict) -> tuple[int, str]:
+            # Everyone first, then the direct bucket (a person is a
+            # narrower, more personal audience than any single named
+            # group), then every group alphabetically.
+            if b["key"] == EVERYONE_TARGET_ID:
+                return (0, "")
+            if b["key"] == _DIRECT_BUCKET:
+                return (1, "")
+            return (2, b["label"].lower())
+
+        groups = sorted(buckets.values(), key=_bucket_order)
 
     def _url(**over: object) -> str:
         """This page's URL with `over` applied; `None` drops a parameter."""
@@ -15352,6 +15386,17 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             row["members"] = user_group_members_repo().count_members(row["id"])
         except Exception:
             row["members"] = None
+    # The artifact's direct (per-user) grants, resolved for the "Who sees
+    # what" card next to `shared_with`'s groups (spec §1) — degrades to none
+    # on a backend without the table (DuckDB app-state) rather than 500ing a
+    # page that is otherwise still readable.
+    try:
+        people = [
+            {"user_id": g["user_id"], "name": g.get("name") or g.get("email") or g["user_id"], "level": g["level"]}
+            for g in svc.repo.user_grants_for(pub["id"])
+        ]
+    except Exception:  # noqa: BLE001 — advisory card content, never the page itself
+        people = []
     # The "Who sees what" card: who can open it, whose access fetches its
     # numbers, and whether the two agree — computed here, in plain language,
     # from the same audience rule the data routes enforce.
@@ -15365,6 +15410,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         owner_label=owner_label,
         shared_with=shared_with,
         data_settings=data_settings,
+        people=people,
     )
 
     return templates.TemplateResponse(
