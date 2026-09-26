@@ -49,6 +49,17 @@ _DISPATCHING_STATUS = "dispatching"
 #: flip) rather than ever duplicating it.
 _DISPATCH_LEASE_SECONDS = 60
 
+
+def _trigger_lock_key(trigger_id: str) -> str:
+    """The ``pg_advisory_xact_lock(hashtext(...))`` key every claim/takeover
+    operation for one trigger serializes on. Centralized so
+    :meth:`AgentTriggersPgRepository.claim_guard_sql`'s caller can take the
+    SAME lock (via ``JobsPgRepository.enqueue``'s ``lock_key``) around its
+    guarded enqueue, closing the race a plain snapshot read of the guard
+    would otherwise leave open against a concurrent takeover (see
+    :meth:`AgentTriggersPgRepository.claim_guard_sql`)."""
+    return f"agent_trigger:{trigger_id}"
+
 _UPDATABLE = frozenset({"name", "event_filter", "prompt_template", "enabled", "rate_limit_per_hour"})
 
 _COLUMNS = (
@@ -328,7 +339,7 @@ class AgentTriggersPgRepository:
         retry). Serialized with :meth:`claim_accepted_within_limit` under the
         same per-trigger lock."""
         with self._engine.begin() as conn:
-            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:t))"), {"t": f"agent_trigger:{trigger_id}"})
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:t))"), {"t": _trigger_lock_key(trigger_id)})
             r = conn.execute(
                 sa.text(
                     """
@@ -395,7 +406,7 @@ class AgentTriggersPgRepository:
         """
         at = received_at or _now()
         with self._engine.begin() as conn:
-            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:t))"), {"t": f"agent_trigger:{trigger_id}"})
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:t))"), {"t": _trigger_lock_key(trigger_id)})
             existing = conn.execute(
                 sa.text(
                     "SELECT status, received_at FROM agent_trigger_deliveries "
@@ -452,11 +463,14 @@ class AgentTriggersPgRepository:
             )
         return outcome
 
-    def claim_guard_sql(self, trigger_id: str, delivery_id: str, *, claimed_at: datetime) -> tuple[str, dict[str, Any]]:
-        """SQL fragment (for ``JobsPgRepository.enqueue``'s ``require_sql``)
-        plus its bind params, true iff THIS caller's ``dispatching`` claim --
-        the row written with ``received_at == claimed_at`` -- is still on
-        disk, unstolen.
+    def claim_guard_sql(
+        self, trigger_id: str, delivery_id: str, *, claimed_at: datetime
+    ) -> tuple[str, dict[str, Any], str]:
+        """SQL fragment (for ``JobsPgRepository.enqueue``'s ``require_sql``),
+        its bind params, and the advisory-lock key (for ``enqueue``'s
+        ``lock_key``) to hold around the guarded insert. True iff THIS
+        caller's ``dispatching`` claim -- the row written with
+        ``received_at == claimed_at`` -- is still on disk, unstolen.
 
         A takeover by a later attempt (:meth:`claim_accepted_within_limit`
         re-claiming a lease it found expired) overwrites ``received_at``
@@ -467,7 +481,20 @@ class AgentTriggersPgRepository:
         work a takeover already finished: ``enqueue``'s own idempotency
         guard only covers ``queued``/``running`` jobs, not one that has
         already reached ``done``, so without this the stale holder's INSERT
-        would no longer conflict."""
+        would no longer conflict.
+
+        The guard alone is a plain (unlocked) read: under READ COMMITTED, a
+        takeover's UPDATE could still be uncommitted at the instant the
+        guard's snapshot is taken, so the guard could read the pre-takeover
+        row and let the insert through concurrently with the takeover. The
+        returned lock key is the SAME ``pg_advisory_xact_lock`` namespace
+        :meth:`claim_accepted_within_limit` and :meth:`claim_delivery` take
+        for this trigger; the caller holding it for the guard-check-and-
+        insert (via ``enqueue``'s ``lock_key``) makes the two mutually
+        exclusive, so the guard can no longer observe a takeover mid-flight
+        -- it is either fully committed (and the guard correctly sees it)
+        or has not started (and cannot start until the guarded insert's
+        transaction releases the lock)."""
         sql = (
             "EXISTS (SELECT 1 FROM agent_trigger_deliveries "
             "WHERE trigger_id = :atd_trigger_id AND delivery_id = :atd_delivery_id "
@@ -481,6 +508,7 @@ class AgentTriggersPgRepository:
                 "atd_status": _DISPATCHING_STATUS,
                 "atd_claimed_at": claimed_at,
             },
+            _trigger_lock_key(trigger_id),
         )
 
     def set_delivery_status(self, trigger_id: str, delivery_id: str, status: str) -> None:

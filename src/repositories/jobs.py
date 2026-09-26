@@ -175,6 +175,7 @@ class JobsRepository:
         idempotency_key: Optional[str] = None,
         require_sql: Optional[str] = None,
         require_params: Optional[dict] = None,
+        lock_key: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Insert a queued job and return its row.
 
@@ -208,8 +209,32 @@ class JobsRepository:
         guard is false; the caller lost a race for whatever the guard
         checks, not for the idempotency key, and must not treat this as an
         enqueue failure.
+
+        The guard is evaluated BEFORE the idempotency dedup lookup, on
+        PURPOSE, to match ``JobsPgRepository.enqueue``'s precedence: a
+        false guard always returns ``None``, even when a live (queued or
+        running) job with the same ``idempotency_key`` already exists.
+        Reusing that dedup match instead would tell a caller whose fence
+        just failed "your enqueue succeeded" for work it does not actually
+        own — the caller's own post-``None`` fallback (looking up any
+        persisted job for the key, regardless of status) is the correct
+        way to find and reuse someone else's job.
+
+        ``lock_key`` is accepted for signature parity with
+        ``JobsPgRepository.enqueue`` (whose ``require_sql`` guard needs an
+        explicit ``pg_advisory_xact_lock`` to be safe against a concurrent
+        writer's uncommitted transaction). DuckDB has no such race here:
+        ``_JOBS_LOCK`` already serializes this entire critical section
+        in-process across every ``JobsRepository`` instance (see the
+        module docstring), so ``lock_key`` is a no-op on this backend.
         """
         with _JOBS_LOCK:
+            if require_sql is not None:
+                guard_sql, guard_values = _named_sql_to_positional(require_sql, require_params or {})
+                guard_row = self.conn.execute(f"SELECT 1 WHERE ({guard_sql})", guard_values).fetchone()
+                if guard_row is None:
+                    return None
+
             if idempotency_key is not None:
                 existing = self.conn.execute(
                     """SELECT * FROM jobs
@@ -221,12 +246,6 @@ class JobsRepository:
                 if existing_row is not None:
                     existing_row["deduped"] = True
                     return existing_row
-
-            if require_sql is not None:
-                guard_sql, guard_values = _named_sql_to_positional(require_sql, require_params or {})
-                guard_row = self.conn.execute(f"SELECT 1 WHERE ({guard_sql})", guard_values).fetchone()
-                if guard_row is None:
-                    return None
 
             job_id = uuid.uuid4().hex
             now = datetime.now(timezone.utc)

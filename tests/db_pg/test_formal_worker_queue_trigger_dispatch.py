@@ -101,3 +101,16 @@ def test_a_stalled_dispatch_and_its_takeover_enqueue_the_work_once(trig_env, mon
 
     jobs = _jobs(env)
     assert len(jobs) == 1, f"one delivery enqueued its work {len(jobs)} times: {[j['key'] for j in jobs]}"
+
+    # A's own response must be checked too, not just the job count: a
+    # request that 500s (or otherwise fails) alongside a coincidentally
+    # correct job count would pass the assertion above while leaving the
+    # fenced-enqueue fallback (`if job is None: ...` in
+    # app/api/agent_triggers.py) completely unexercised. A's fence lost the
+    # race (B's takeover holds the claim), so A must cleanly report the SAME
+    # accepted run B produced -- never a 500, and no separate run of its own.
+    a_result = results["a"]
+    assert a_result.status_code == 202, a_result.text
+    a_body = a_result.json()
+    assert a_body["status"] == "accepted"
+    assert a_body["run_id"] == b.json()["run_id"]

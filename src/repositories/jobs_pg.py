@@ -105,6 +105,7 @@ class JobsPgRepository:
         idempotency_key: Optional[str] = None,
         require_sql: Optional[str] = None,
         require_params: Optional[dict] = None,
+        lock_key: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Insert a queued job and return its row.
 
@@ -142,6 +143,20 @@ class JobsPgRepository:
         interpolated. Same convention (``:name`` placeholders) as the
         DuckDB sibling's ``require_sql``, so one fragment written against
         it works unchanged against either backend.
+
+        ``lock_key``, when given, is hashed into a
+        ``pg_advisory_xact_lock`` held for this call's whole transaction,
+        taken BEFORE the guard is evaluated. A ``require_sql`` guard alone
+        is a plain snapshot read: under READ COMMITTED, a concurrent writer
+        elsewhere could still be mid-transaction (its update uncommitted)
+        at the instant the guard's snapshot is taken, so the guard could
+        observe stale (pre-update) state. Passing the SAME lock key that
+        writer takes for its own update (e.g. the per-trigger key
+        ``AgentTriggersPgRepository.claim_guard_sql`` returns) makes the
+        guard-check-and-insert mutually exclusive with it: the writer's
+        transaction is either fully committed (so the guard correctly sees
+        it) or blocked from starting until this transaction releases the
+        lock.
         """
         now = datetime.now(timezone.utc)
         guard_where = f"WHERE ({require_sql})" if require_sql else ""
@@ -188,6 +203,8 @@ class JobsPgRepository:
         # correct here).
         max_fallback_retries = 3
         with self._engine.begin() as conn:
+            if lock_key is not None:
+                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
             row = _try_insert(conn)
             deduped = False
             attempt = 0

@@ -809,7 +809,15 @@ async def fire_trigger(trigger_id: str, request: Request):
     # fails and the insert never happens. Without it, `enqueue`'s own
     # idempotency guard (queued/running only) would not stop us from
     # duplicating work the new holder already ran to completion.
-    guard_sql, guard_params = repo.claim_guard_sql(trigger_id, delivery.delivery_id, claimed_at=now)
+    #
+    # `lock_key` closes a narrower window the guard alone cannot: it holds
+    # the SAME per-trigger advisory lock a takeover
+    # (`claim_accepted_within_limit`) takes, so a takeover cannot be
+    # concurrently mid-transaction (its update to `received_at` uncommitted)
+    # while our guard's snapshot is taken — it is either fully committed
+    # (and our guard correctly sees it) or blocked until we release the
+    # lock at commit.
+    guard_sql, guard_params, guard_lock_key = repo.claim_guard_sql(trigger_id, delivery.delivery_id, claimed_at=now)
     try:
         job = jobs_repo().enqueue(
             _JOB_KIND,
@@ -830,6 +838,7 @@ async def fire_trigger(trigger_id: str, request: Request):
             idempotency_key=_job_key(trigger_id, delivery.delivery_id),
             require_sql=guard_sql,
             require_params=guard_params,
+            lock_key=guard_lock_key,
         )
     except Exception:
         logger.exception("agent_trigger %s: enqueue failed", trigger_id)
