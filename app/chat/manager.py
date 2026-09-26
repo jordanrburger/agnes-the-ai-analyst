@@ -7107,7 +7107,8 @@ class ChatManager:
         is still queued behind another turn — never the other turn (an
         untargeted cancel interrupted whatever ran, so a turn that lost its
         lease while queued stopped the turn ahead of it and then ran anyway).
-        A turn that already finished is ``CANCEL_TURN_CHANGED``. Omitted, the
+        A turn that already finished (its ``done`` is in) is
+        ``CANCEL_TURN_CHANGED``, never a cancel announced after its answer. Omitted, the
         behaviour is exactly as before: cancel whatever is running.
 
         Multi-replica gate lift: a REST/webhook cancel (e.g. the Slack
@@ -7139,9 +7140,10 @@ class ChatManager:
             # Inside the lock, never before it: this is the only point at
             # which "the turn I mean is still outstanding" is still true when
             # the cancel frame goes out.
-            if expected_turn_id is not None and not (
-                expected_turn_id in live.turns_undone or (not live.turns_undone and live.turn_id == expected_turn_id)
-            ):
+            # Only a turn the runner still owes a `done` can be cancelled: once
+            # its `done` is in, it answered, and a late caller (a delayed
+            # lease-loss check) must not announce a cancellation after the fact.
+            if expected_turn_id is not None and expected_turn_id not in live.turns_undone:
                 logger.info(
                     "cancel for %s skipped — turn %s is no longer running or queued (executing: %s)",
                     chat_id,

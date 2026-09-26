@@ -174,3 +174,32 @@ def test_the_finishing_turns_done_is_labelled_with_that_turn_not_the_one_queued_
     turn_a, turn_b, labels, undone = asyncio.run(_run())
     assert labels == [("assistant_message", turn_a), ("done", turn_a)], labels
     assert undone == [turn_b]
+
+
+def test_a_turn_that_already_answered_cannot_be_cancelled_after_the_fact(tmp_path):
+    """A late ``cancel(expected_turn_id=X)`` (e.g. a delayed lease-loss check)
+    arriving after X's ``done`` must not write a cancel frame or announce a
+    cancellation for an answer that was already delivered."""
+    from app.chat.manager import CANCEL_TURN_CHANGED
+
+    mgr, provider = _manager(tmp_path)
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.API)
+        ws = FakeWS()
+        await mgr.attach(s.id, ws)
+        await mgr.send_user_message(s.id, "question X", sender_email="u@x")
+        turn_x = mgr.current_turn_id(s.id)
+        handle = provider.spawned[0]
+        handle.emit({"type": "assistant_message", "content": "ANSWER TO X", "tokens_in": 1, "tokens_out": 1})
+        handle.emit({"type": "done"})
+        await _wait_until(lambda: handle.pump_parked and any(f.get("type") == "done" for f in ws.sent))
+        outcome = await mgr.cancel(s.id, expected_turn_id=turn_x)
+        cancels = [b for b in handle._stdin_buf if b'"cancel"' in b]
+        announced = [f for f in ws.sent if f.get("type") == "cancelled"]
+        await mgr.kill(s.id, reason="test_done")
+        return outcome, cancels, announced
+
+    outcome, cancels, announced = asyncio.run(_run())
+    assert outcome == CANCEL_TURN_CHANGED
+    assert cancels == [] and announced == []
