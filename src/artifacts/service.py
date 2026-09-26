@@ -813,16 +813,17 @@ class ArtifactsService:
         artifact's data reaches (``formal/artifact_sharing``,
         ``NoUnauthorisedWrite``). The sharing PUT re-authorises the same way.
         The per-artifact ``level`` an ``actor`` dict carries is deliberately
-        ignored here. Admin authority is not a per-artifact fact (group
-        membership, which the sharing PUT also decides before the lock), so a
-        caller the route resolved as ``admin`` — or who is an Admin now —
-        passes.
+        ignored here, and so is a pre-computed ``is_admin`` flag: Admin
+        authority is re-derived from the caller's CURRENT Admin group
+        membership, read under the lock like the owner and the grants. A
+        caller the route resolved as ``admin`` whose membership was revoked
+        while this write waited is refused (PR #2969 review, round 3).
         """
         from app.artifacts.access import at_least
 
-        if isinstance(actor, dict) and actor.get("level") == "admin":
-            return
-        fresh = {k: v for k, v in actor.items() if k != "level"} if isinstance(actor, dict) else actor
+        fresh = (
+            {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
+        )
         level = self._level(fresh, artifact)
         if at_least(level, required):
             return

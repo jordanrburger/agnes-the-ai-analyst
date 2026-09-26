@@ -79,6 +79,13 @@ def transfer_ownership(
 
     new_owner = body.new_owner_user_id
     with repo.reach_lock(artifact_id):
+        # `require_admin` answered before the lock: re-check Admin membership
+        # under it, so an Admin revoked while this request waited cannot
+        # still hand the artifact away (PR #2969 review, round 3).
+        from app.auth.access import is_user_admin
+
+        if not is_user_admin(human_id(user)):
+            raise HTTPException(status_code=403, detail={"error": "forbidden", "message": "admin access required"})
         pub = repo.get(artifact_id)
         if pub is None:
             raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})

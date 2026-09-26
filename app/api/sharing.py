@@ -715,6 +715,11 @@ def _validate_and_write_artifact_shares(
     artifact = repo.get(resource_id)
     if artifact is None:
         raise HTTPException(status_code=404, detail="resource_not_found")
+    if admin:
+        # Admin is group membership, decided by the route BEFORE the lock:
+        # re-read it here, as the owner is, so an Admin revoked while this
+        # request waited cannot write grants (PR #2969 review, round 3).
+        admin = is_user_admin(user["id"])
     owner_id = artifact.get("owner_user_id")
     if owner_id != user["id"] and not admin:
         raise HTTPException(status_code=404, detail="resource_not_found")

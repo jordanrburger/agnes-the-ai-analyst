@@ -193,3 +193,81 @@ def test_admin_still_changes_reach_of_someone_elses_artifact(env):
     assert r.status_code == 200, r.text
     r = c.put(f"/api/artifacts/{pid}/data-settings", json={"remote_allowed": True}, headers=env["admin"])
     assert r.status_code == 200, r.text
+
+
+def _race_admin_revoke(request: Callable[[], Any], pid: str) -> Any:
+    """Hold the artifact's reach lock, start ``request`` (an admin's write,
+    authorised as Admin before the lock), wait until it queues on the lock,
+    revoke admin1's Admin membership, then release the lock.
+
+    TLC-style trace for "losing Admin membership mid-request": the write
+    must re-check Admin under the lock, not trust the pre-lock answer."""
+    from src.repositories import artifacts_repo, user_group_members_repo, user_groups_repo
+
+    admin_group = user_groups_repo().get_by_name("Admin")
+    out: dict[str, Any] = {}
+    with artifacts_repo().reach_lock(pid):
+        t = threading.Thread(target=lambda: out.__setitem__("r", request()))
+        t.start()
+        _wait_for_lock_waiter()
+        assert user_group_members_repo().remove_member("admin1", admin_group["id"])
+    t.join(30)
+    return out["r"]
+
+
+def test_revoked_admin_cannot_change_visibility(env):
+    from src.repositories import artifacts_repo
+
+    c, pid = env["c"], env["pid"]
+    r = _race_admin_revoke(
+        lambda: c.put(f"/api/artifacts/{pid}/visibility", json={"visibility": "public"}, headers=env["admin"]),
+        pid,
+    )
+    assert r.status_code in (403, 404), r.text
+    assert artifacts_repo().get(pid)["visibility"] != "public"
+
+
+def test_revoked_admin_cannot_change_data_settings(env):
+    from src.repositories import artifacts_repo
+
+    c, pid = env["c"], env["pid"]
+    before = bool(artifacts_repo().get(pid)["remote_allowed"])
+    r = _race_admin_revoke(
+        lambda: c.put(f"/api/artifacts/{pid}/data-settings", json={"remote_allowed": not before}, headers=env["admin"]),
+        pid,
+    )
+    assert r.status_code in (403, 404), r.text
+    assert bool(artifacts_repo().get(pid)["remote_allowed"]) == before
+
+
+def test_revoked_admin_cannot_share(env):
+    from src.repositories import artifacts_repo
+
+    c, pid = env["c"], env["pid"]
+    r = _race_admin_revoke(
+        lambda: c.put(
+            f"/api/sharing/artifact/{pid}",
+            json={"users": [{"email": "bob@test.com", "level": "manage"}]},
+            headers=env["admin"],
+        ),
+        pid,
+    )
+    assert r.status_code in (403, 404), r.text
+    assert artifacts_repo().user_level(pid, "bob1") is None
+
+
+def test_revoked_admin_cannot_transfer_ownership(env):
+    from src.repositories import artifacts_repo
+
+    c, pid = env["c"], env["pid"]
+    owner = artifacts_repo().get(pid)["owner_user_id"]
+    r = _race_admin_revoke(
+        lambda: c.post(
+            f"/api/admin/artifacts/{pid}/transfer-ownership",
+            json={"new_owner_user_id": "bob1"},
+            headers=env["admin"],
+        ),
+        pid,
+    )
+    assert r.status_code in (403, 404), r.text
+    assert artifacts_repo().get(pid)["owner_user_id"] == owner

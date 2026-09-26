@@ -10,7 +10,7 @@ A config whose first line is `\* EXPECT: violation <Invariant> — <reason>` doc
 
 Invariants (checked clean by `ArtifactSharing.cfg` and `ArtifactSharing__shared_admin.cfg`; `ArtifactSharing__admin_grant.cfg` checks `AudienceHolds`, `TokenFresh` and `NoLostUpdate` clean with the admin grant attempt in play):
 
-- `NoUnauthorisedWrite` — a caller who is not (still) owner/Editor/Admin at commit time never changes who an artifact reaches.
+- `NoUnauthorisedWrite` — a caller who is not (still) owner/Editor/Admin when re-checked under the reach lock never changes who an artifact reaches. Includes an admin losing Admin membership mid-request (`RevokeAdmin`, process `rv`, in `ArtifactSharing.cfg` and `ArtifactSharing__shared_admin.cfg`): the sharing PUT and the ownership transfer re-read Admin membership under the lock.
 - `TokenFresh` — a reader's data token never outlives the share generation it was minted against.
 - `AudienceHolds` — live-data sharing never reaches past what the backing service account's audience covers.
 - `NoLostUpdate` — two concurrent sharing PUTs never silently drop what the other one sent.
