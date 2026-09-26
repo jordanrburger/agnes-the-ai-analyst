@@ -27,6 +27,16 @@ logger = logging.getLogger(__name__)
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
 
+#: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
+#: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
+#: this directory just now" apart from "the agent's own writable session dir
+#: happens to have something called uploads/" — a plain ``.is_dir()`` alone
+#: would treat an agent's ordinary scratch directory of that name the same
+#: as a server-synced one, exactly the mixup a co-drive session's ephemeral
+#: workdir (agent-writable, no personal-workspace link at all) must never be
+#: mistaken for.
+UPLOADS_SYNC_MARKER = ".agnes-uploads-synced"
+
 #: Workspace entries ``prepare_session_dir`` symlinks into a session dir
 #: (``CLAUDE.local.md`` only when ``include_personal_override``). "scaffolds"
 #: carries the data-apps starter templates the agnes-data-apps-extras skill
@@ -107,7 +117,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
     runs on a reinit, and a feature flag is not something ``needs_reinit``
     compares). Restoring is the same shape as the prune — copy the directory
     back from the bundled tree, which is the source this only ever subtracted
-    from. (Devin Review on this PR.)
+    from. (#2869)
     """
     import shutil
 
@@ -119,7 +129,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
     # tree, and copying a skill in from the SHIPPED default because a flag is
     # on would add something their template deliberately omits. Restore only
     # puts back what the default tree would have provided anyway.
-    # (Devin Review on this PR.)
+    # (#2869)
     if not allow_restore:
         return
 
@@ -424,7 +434,7 @@ class WorkdirManager:
             # flipping `data_apps.enabled` off on a live instance changed
             # nothing until an unrelated upgrade happened to force a reinit.
             # Cheap enough to run on every convergence: one `is_dir()` per
-            # gated skill on the common path. (Devin Review on this PR.)
+            # gated skill on the common path. (#2869)
             _reconcile_feature_gated_skills(
                 ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
             )
@@ -596,6 +606,15 @@ class WorkdirManager:
         for entry in entries:
             if entry in profile_owned:
                 continue
+            if entry == UPLOADS_DIRNAME:
+                # Never a whole-directory symlink here (see
+                # _sync_visible_uploads): that exposed every upload the user
+                # has ever made, in EVERY one of their sessions, regardless
+                # of which chat it was attached in — the exact leak TEAG-212
+                # closed for the other two delivery paths but missed for this
+                # one (#2869).
+                self._sync_visible_uploads(sdir, ws, user_email, chat_id)
+                continue
             link = sdir / entry
             target = ws / entry
             if not target.exists():
@@ -613,6 +632,102 @@ class WorkdirManager:
             self._materialize_profile(sdir, ws, profile)
         (sdir / "work").mkdir(exist_ok=True)
         return sdir
+
+    @staticmethod
+    def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:
+        """Docker sessions mount ``uploads/`` as a real directory of per-file
+        HARD LINKS, filtered to what ``chat_id`` may see (TEAG-212) — never
+        the whole shared pool the old wholesale directory symlink exposed
+        (#2869: the engine-provider delivery paths were scoped, this one was
+        not, so a native Docker chat still saw every upload the user ever
+        made).
+
+        HARD links, not symlinks: the docker provider bind-mounts this
+        directory AT the workspace's own ``uploads`` path (the one thing that
+        makes an unfiltered whole-workspace mount safe to keep for
+        everything else it carries) — a symlink pointing at a path the mount
+        itself now occupies resolves to nothing, since the mount is what a
+        container sees AT that path, not the host directory tree behind it.
+        A hard link is a second directory entry for the SAME inode: no path
+        resolution involved, so it keeps working once the overlay covers the
+        very path its target used to name (#2869, round 2). Same filesystem
+        as the source by construction (both under DATA_DIR), so this cannot
+        cross a device boundary; ``os.link`` failing here would mean DATA_DIR
+        itself spans filesystems, which nothing else in this codebase
+        supports either.
+
+        Every visible name is unlinked and relinked on EVERY call, never
+        left alone because a same-named entry already exists: the session
+        dir is agent-writable, and leaving an existing entry untouched let an
+        agent substitute its own file or symlink under an allowed name once
+        and have THIS method preserve it as looking legitimate on every later
+        sync (#2869, round 2 — the forged-link finding). Re-syncing here also
+        means restarting or reconnecting a session picks up a file uploaded
+        after that session started, though a file pasted mid-turn into an
+        ALREADY-RUNNING container is not (yet) picked up without one of
+        those — the old wholesale symlink's one guarantee this design does
+        not fully restore, traded for the leak it closed.
+
+        A leftover DIRECTORY-level SYMLINK here (from a session prepared
+        under the pre-TEAG-212 code, never since resynced) would make
+        ``mkdir(exist_ok=True)`` below a silent no-op — it already resolves
+        to an existing directory — and every subsequent read/write in this
+        method would land on the LIVE SHARED workspace directory it points
+        at, so the cleanup loop deletes another chat's uploads outright
+        (#2869, round 2). Removed unconditionally before anything else runs.
+
+        Fails closed the same way ``visible_upload_names`` already does: an
+        unresolvable visibility table (e.g. a DuckDB-backed instance, where
+        it is Postgres-only) means an empty directory, never the whole pool.
+        """
+        import os
+        import shutil
+
+        from app.chat.sandbox_uploads import visible_upload_names
+
+        uploads_dir = sdir / UPLOADS_DIRNAME
+        if uploads_dir.is_symlink():
+            uploads_dir.unlink()
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        src_dir = ws / UPLOADS_DIRNAME
+        visible = visible_upload_names(user_email, chat_id)
+        for existing in uploads_dir.iterdir():
+            if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
+                continue
+            # Any type, not just a link this method itself planted: this
+            # directory is inside the agent-writable session dir, and the
+            # docker provider mounts it verbatim on the NEXT spawn — a
+            # regular file the agent left behind under a name that lost
+            # visibility (or never had it) must not survive to be mounted
+            # again.
+            if existing.is_dir() and not existing.is_symlink():
+                shutil.rmtree(existing, ignore_errors=True)
+            else:
+                existing.unlink(missing_ok=True)
+        for name in visible:
+            target = src_dir / name
+            link = uploads_dir / name
+            # The upload endpoint (`app/api/chat_uploads.py`) only ever
+            # writes a plain regular file directly under `src_dir` — never a
+            # symlink. `target.is_symlink()` here means something else put
+            # one there (the workspace uploads dir is agent-writable), and
+            # `is_file()` alone follows it: hard-linking through it would
+            # expose whatever it resolves to — possibly outside `src_dir`
+            # entirely — into the session's mounted uploads view (#2869,
+            # round 5). Rejected outright rather than realpath-checked: a
+            # legitimate upload is never a symlink, so there is no case to
+            # allow.
+            if target.is_symlink() or not target.is_file():
+                continue
+            # Unconditional: never "only if missing" — see the forged-link
+            # paragraph above.
+            if link.exists() or link.is_symlink():
+                if link.is_dir() and not link.is_symlink():
+                    shutil.rmtree(link, ignore_errors=True)
+                else:
+                    link.unlink(missing_ok=True)
+            os.link(target, link)
+        (uploads_dir / UPLOADS_SYNC_MARKER).touch(exist_ok=True)
 
     @staticmethod
     def _materialize_profile(sdir: Path, ws: Path, profile: ChatProfile) -> None:

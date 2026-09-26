@@ -431,6 +431,7 @@ POSTURE: dict[str, str] = {
     "POST /api/chat/sessions/{chat_id}/files/save-artefact": "chat.session_file.save_artefact",
     # -- app.api.chat_uploads --------------------------------------------------
     "POST /api/chat/uploads": "chat.upload",
+    "POST /api/chat/uploads/{upload_id}/attach": "chat.upload.attach",
     # -- app.api.claude_md -----------------------------------------------------
     "DELETE /api/admin/workspace-prompt-template": "workspace_prompt_template.reset",
     "POST /api/admin/workspace-prompt-template/preview": "workspace_prompt_template.preview",
@@ -1303,6 +1304,11 @@ READ_POSTURE: dict[str, str] = {
     # `/api/collections/{id}/files/{id}/preview`, which is cataloged as
     # `collection.file_preview` and writes its own row.
     "GET /api/chat/citation": "exempt:ui_support",
+    # -- app.api.chat_uploads --
+    # The caller's own uploads across their own chats -- the attach picker's
+    # candidate list. Never another user's files (RBAC in the handler scopes
+    # this to the authenticated principal's own email).
+    "GET /api/chat/uploads": "exempt:self",
     # -- app.api.chat --
     "GET /api/chat/journey": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
@@ -1328,6 +1334,11 @@ READ_POSTURE: dict[str, str] = {
     # browser, which is the same egress `…/download` records.
     "GET /api/chat/sessions/{chat_id}/files/preview": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/files/raw": "chat.session_file.download",
+    # The manifest is metadata (status, slide count, image URLs), like the
+    # /files/preview listing of a file's text.
+    "GET /api/chat/sessions/{chat_id}/files/deck": "exempt:self",
+    # A slide PNG is the file's content leaving the server, like /files/raw.
+    "GET /api/chat/sessions/{chat_id}/files/deck/slide": "chat.session_file.download",
     # -- app.api.claude_md --
     "GET /api/admin/workspace-prompt-template": "exempt:ui_support",
     "GET /api/welcome": "exempt:ui_support",

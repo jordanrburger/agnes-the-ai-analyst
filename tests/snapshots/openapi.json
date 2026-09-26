@@ -5107,6 +5107,56 @@
         "title": "ArtifactsGcResponse",
         "type": "object"
       },
+      "AttachUploadRequest": {
+        "properties": {
+          "chat_id": {
+            "title": "Chat Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chat_id"
+        ],
+        "title": "AttachUploadRequest",
+        "type": "object"
+      },
+      "AttachUploadResponse": {
+        "properties": {
+          "delivery_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Warning"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "visible_chat_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Visible Chat Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "visible_chat_ids"
+        ],
+        "title": "AttachUploadResponse",
+        "type": "object"
+      },
       "AudienceClassIn": {
         "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of Agnes groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
         "properties": {
@@ -5305,15 +5355,8 @@
       "Body_chat_upload_api_chat_uploads_post": {
         "properties": {
           "chat_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Chat Id"
+            "title": "Chat Id",
+            "type": "string"
           },
           "file": {
             "contentMediaType": "application/octet-stream",
@@ -5342,7 +5385,8 @@
         },
         "required": [
           "file",
-          "kind"
+          "kind",
+          "chat_id"
         ],
         "title": "Body_chat_upload_api_chat_uploads_post",
         "type": "object"
@@ -6521,6 +6565,55 @@
           }
         },
         "title": "ChatSecretsBody",
+        "type": "object"
+      },
+      "ChatUploadListItem": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "owner_chat_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Chat Id"
+          },
+          "visible_chat_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Visible Chat Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "owner_chat_id",
+          "visible_chat_ids"
+        ],
+        "title": "ChatUploadListItem",
         "type": "object"
       },
       "ChatUploadResponse": {
@@ -9370,6 +9463,115 @@
           "value"
         ],
         "title": "DatasourceSecretBody",
+        "type": "object"
+      },
+      "DeckPreviewResponse": {
+        "description": "A rendered deck, or where its render stands.\n\n``rendering`` carries ``key`` and ``retry_after_ms``: poll again with\n``key`` and the server answers from its cache without re-reading the\nfile. ``failed`` carries a human ``reason``; the client offers the text\npreview (``\u2026/files/preview``) instead.",
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "retry_after_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After Ms"
+          },
+          "slide_total": {
+            "default": 0,
+            "title": "Slide Total",
+            "type": "integer"
+          },
+          "slides": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DeckSlide"
+            },
+            "title": "Slides",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "rendering",
+              "ready",
+              "failed",
+              "too_large"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "path",
+          "name"
+        ],
+        "title": "DeckPreviewResponse",
+        "type": "object"
+      },
+      "DeckSlide": {
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "image_url": {
+            "title": "Image Url",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "width",
+          "height",
+          "image_url"
+        ],
+        "title": "DeckSlide",
         "type": "object"
       },
       "DelegateRequest": {
@@ -59146,6 +59348,198 @@
         ]
       }
     },
+    "/api/chat/sessions/{chat_id}/files/deck": {
+      "get": {
+        "description": "Render a deck's slides to images, or report the render's progress.\n\nThe first call reads the file, hashes it, and starts a background render;\npolls that pass the returned ``key`` skip the read while it is rendering.",
+        "operationId": "deck_preview_manifest_api_chat_sessions__chat_id__files_deck_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Session-relative file path, as returned by the listing.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "Session-relative file path, as returned by the listing.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The key a previous call returned; lets a poll skip re-reading the file while it renders.",
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The key a previous call returned; lets a poll skip re-reading the file while it renders.",
+              "title": "Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deck Preview Manifest",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/files/deck/slide": {
+      "get": {
+        "description": "One rendered slide. Only for a key the caller resolved through a deck they own.",
+        "operationId": "deck_preview_slide_api_chat_sessions__chat_id__files_deck_slide_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Session-relative file path of the deck.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "Session-relative file path of the deck.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "n",
+            "required": true,
+            "schema": {
+              "maximum": 60,
+              "minimum": 1,
+              "title": "N",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "One rendered slide."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deck Preview Slide",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/sessions/{chat_id}/files/download": {
       "get": {
         "description": "Download one file from this chat session's workspace.\n\nServed from the live sandbox when it still has the file, and from the\nharvested copy otherwise (#2268) \u2014 a deliverable stays downloadable long\nafter the sandbox that produced it is gone. Always an attachment with\n``nosniff`` either way; HTML/SVG/XML bodies are additionally pinned to\n``application/octet-stream`` so a generated file can never render as\nsame-origin active content. 404 for a missing path and for anything\nresolving outside your session dir / workspace alike.",
@@ -60282,8 +60676,66 @@
       }
     },
     "/api/chat/uploads": {
+      "get": {
+        "description": "Every upload the caller owns, across every one of their own chats.\n\nThe candidate list for the \"attach an existing upload\" picker. Scoped to\n``user[\"email\"]`` alone \u2014 never another user's files, whatever chat_id is\nlater passed to attach.",
+        "operationId": "list_chat_uploads_api_chat_uploads_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChatUploadListItem"
+                  },
+                  "title": "Response List Chat Uploads Api Chat Uploads Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Chat Uploads",
+        "tags": [
+          "chat"
+        ]
+      },
       "post": {
-        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n    chat_id: The conversation this upload is destined for, when the\n        client already has one (TEAG-213). Never required \u2014 uploads\n        still land in the per-user workspace regardless \u2014 it only feeds\n        ``delivery_warning`` below.\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation; null\n        otherwise (TEAG-95).",
+        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn) \u2014 but ONLY\nin ``chat_id``'s sandbox (TEAG-212). The directory itself is still one\nflat per-user tree; ``chat_id`` records which conversation owns this\nupload, and delivery to any OTHER chat is filtered out unless the user\nexplicitly attaches it there (``POST /api/chat/uploads/{id}/attach``).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    chat_id: The chat this upload is attached to. Required \u2014 an upload\n        with no owning chat is not deliverable anywhere.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation; null\n        otherwise (TEAG-95).",
         "operationId": "chat_upload_api_chat_uploads_post",
         "parameters": [
           {
@@ -60342,6 +60794,81 @@
           }
         },
         "summary": "Chat Upload",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/uploads/{upload_id}/attach": {
+      "post": {
+        "description": "Make an existing upload of the caller's ALSO visible in ``body.chat_id``.\n\nNo file is copied \u2014 this only widens the ``visible_chat_ids`` set on the\nexisting row. RBAC is two independent checks, both must pass:\n  - the upload must be owned by the caller (enforced by the repository);\n  - ``chat_id`` must be one of the caller's OWN chats (enforced here).\nEither mismatch is a 404, not a 403 \u2014 see ``_require_own_chat_or_404``.",
+        "operationId": "attach_chat_upload_api_chat_uploads__upload_id__attach_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachUploadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Attach Chat Upload",
         "tags": [
           "chat"
         ]

@@ -1111,6 +1111,18 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    # Cross-chat upload attach (TEAG-212): widens an EXISTING upload's
+    # visibility into another of the caller's own chats. This is a picker
+    # action bound to the composer's own upload widget — there is no
+    # scriptable analyst task independent of "I am looking at chat B and want
+    # a file from chat A", and no agent-invokable form is needed either: an
+    # agent already reaches every file in ITS OWN chat's sandbox once
+    # uploaded there, and letting it reach into another chat's uploads is
+    # exactly the cross-chat leak this feature exists to close, not open a
+    # second door for.
+    "/api/chat/uploads/{upload_id}/attach": (
+        "composer picker action, not an independent analyst/agent task — see the TEAG-212 comment above"
+    ),
     # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
     # else: two aggregate reads whose only consumer is that page's own fetch,
@@ -2567,6 +2579,16 @@ _EXEMPT: dict[str, str] = {
         "web chat affordance — streams image/PDF bytes INLINE for the preview "
         "modal to draw; there is no JSON or MCP analogue of a byte stream, and "
         "CLI sessions already have the files locally"
+    ),
+    "/api/chat/sessions/{chat_id}/files/deck": (
+        "web chat affordance — renders a session-workspace .pptx to per-slide "
+        "PNGs (or reports the render's progress) for the deck preview pane; "
+        "CLI sessions already have the files locally, no MCP analogue"
+    ),
+    "/api/chat/sessions/{chat_id}/files/deck/slide": (
+        "web chat affordance — streams one rendered slide PNG for the deck "
+        "preview pane to draw; there is no JSON or MCP analogue of a byte "
+        "stream, and CLI sessions already have the files locally"
     ),
     "/api/chat/sessions/{chat_id}/files/save-artefact": (
         "web chat affordance — saves one session-workspace file as the "

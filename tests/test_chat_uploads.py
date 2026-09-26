@@ -15,12 +15,25 @@ from __future__ import annotations
 import io
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 TEST_USER = {"id": "user_upload_tester", "email": "upload@test.com", "is_admin": False}
+
+
+class _AnyChatOwnedByTestUser:
+    """Stand-in for ``request.app.state.chat_repo`` — every ``chat_id`` this
+    file uploads against resolves as TEST_USER's own chat, whatever id a test
+    makes up (``"chat-test"``, ``"chat-1"``, ...). The chat_id-ownership RBAC
+    boundary itself (a caller naming someone ELSE's chat_id) is covered by
+    ``tests/test_chat_uploads_attach_endpoint.py``; this file exercises
+    upload mechanics, not that boundary."""
+
+    def get_session(self, chat_id):
+        return SimpleNamespace(user_email=TEST_USER["email"], archived=False)
 
 
 def _make_app(*, data_dir: Path) -> FastAPI:
@@ -33,6 +46,7 @@ def _make_app(*, data_dir: Path) -> FastAPI:
 
     app = FastAPI()
     app.include_router(chat_uploads_router)
+    app.state.chat_repo = _AnyChatOwnedByTestUser()
     # The endpoint is gated by ``require_chat_access`` (ResourceType.CHAT), the
     # same gate as the rest of the chat API. Override it to a fixed test user so
     # these tests exercise the upload logic rather than the RBAC grant check
@@ -53,8 +67,28 @@ def data_dir(tmp_path: Path) -> Path:
     return d
 
 
+class _NoopChatUploadsRepo:
+    """A working ``chat_uploads_repo()`` stand-in for this file's tests.
+
+    The real one is Postgres-only; these tests run on the DuckDB test
+    backend, where recording visibility would always raise
+    ``RequiresPostgresBackend`` and — since that failure now correctly
+    surfaces as a ``delivery_warning`` (#2869: it used to
+    be silently swallowed) — every upload here would carry one, unrelated to
+    whatever each test actually exercises. This file is about upload
+    mechanics, not the PG-only visibility table; that failure path has its
+    own coverage below and in ``tests/test_sandbox_uploads_visibility.py``.
+    """
+
+    def record_upload(self, *, owner_email, chat_id, filename):
+        return None
+
+
 @pytest.fixture
-def client(data_dir: Path) -> TestClient:
+def client(data_dir: Path, monkeypatch) -> TestClient:
+    import src.repositories as repos_module
+
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: _NoopChatUploadsRepo())
     app = _make_app(data_dir=data_dir)
     return TestClient(app)
 
@@ -93,7 +127,7 @@ def test_upload_csv_data_file(client: TestClient, data_dir: Path) -> None:
     csv_content = b"id,name\n1,Alice\n2,Bob\n"
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("test_data.csv", io.BytesIO(csv_content), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -118,7 +152,7 @@ def test_upload_image(client: TestClient, data_dir: Path) -> None:
     png_content = b"\x89PNG\r\n\x1a\n" + b"\x00" * 10  # minimal fake PNG
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "image"},
+        data={"kind": "image", "chat_id": "chat-test"},
         files={"file": ("chart.png", io.BytesIO(png_content), "image/png")},
     )
     assert resp.status_code == 200, resp.text
@@ -132,7 +166,7 @@ def test_upload_document_pdf(client: TestClient, data_dir: Path) -> None:
     pdf_content = b"%PDF-1.4\n"
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("report.pdf", io.BytesIO(pdf_content), "application/pdf")},
     )
     assert resp.status_code == 200, resp.text
@@ -154,7 +188,7 @@ def test_upload_document_pptx(client: TestClient, data_dir: Path) -> None:
     pptx_content = b"PK\x03\x04" + b"\x00" * 16  # minimal fake OOXML zip header
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={
             "file": (
                 "deck.pptx",
@@ -179,7 +213,7 @@ def test_upload_document_rtf(client: TestClient, data_dir: Path, content_type: s
     """
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("notes.rtf", io.BytesIO(b"{\\rtf1 hello}"), content_type)},
     )
     assert resp.status_code == 200, resp.text
@@ -198,7 +232,7 @@ def test_register_as_table_csv(client: TestClient, data_dir: Path) -> None:
     csv_content = b"id,value\n1,100\n2,200\n"
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data", "register_as_table": "true", "table_name": "my_upload"},
+        data={"kind": "data", "register_as_table": "true", "table_name": "my_upload", "chat_id": "chat-test"},
         files={"file": ("sales.csv", io.BytesIO(csv_content), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -219,7 +253,7 @@ def test_register_as_table_auto_name(client: TestClient, data_dir: Path) -> None
     csv_content = b"x\n1\n2\n"
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data", "register_as_table": "true"},
+        data={"kind": "data", "register_as_table": "true", "chat_id": "chat-test"},
         files={"file": ("my_data.csv", io.BytesIO(csv_content), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -235,7 +269,7 @@ def test_registered_table_is_queryable_after_rebuild(client: TestClient, data_di
     csv_content = b"city,pop\nPrague,1300000\nBrno,380000\n"
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data", "register_as_table": "true", "table_name": "cities"},
+        data={"kind": "data", "register_as_table": "true", "table_name": "cities", "chat_id": "chat-test"},
         files={"file": ("cities.csv", io.BytesIO(csv_content), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -277,11 +311,69 @@ def test_register_as_table_replaces_preexisting_view(client: TestClient, data_di
 
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data", "register_as_table": "true", "table_name": "cities"},
+        data={"kind": "data", "register_as_table": "true", "table_name": "cities", "chat_id": "chat-test"},
         files={"file": ("cities.csv", io.BytesIO(b"city,pop\nPrague,1300000\n"), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["table_name"] == "cities"
+
+
+def test_chat_id_must_be_the_callers_own_chat(data_dir: Path, monkeypatch) -> None:
+    """A ``chat_id`` naming someone ELSE's chat 404s rather than recording
+    the upload against it unchecked — the same RBAC boundary the attach
+    endpoint has always enforced (#2869: this endpoint
+    took chat_id on faith, and only delivery's own owner-email filter
+    happened to catch the mismatch downstream, not this endpoint)."""
+    os.environ["DATA_DIR"] = str(data_dir)
+    from app.api.chat_uploads import require_chat_access
+    from app.api.chat_uploads import router as chat_uploads_router
+
+    class _ChatOwnedBySomeoneElse:
+        def get_session(self, chat_id):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(user_email="someone-else@test.com", archived=False)
+
+    app = FastAPI()
+    app.include_router(chat_uploads_router)
+    app.state.chat_repo = _ChatOwnedBySomeoneElse()
+    app.dependency_overrides[require_chat_access] = lambda: TEST_USER
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "not-mine"},
+        files={"file": ("data.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+    assert resp.status_code == 404, resp.text
+
+
+def test_chat_id_must_not_be_an_archived_chat(data_dir: Path) -> None:
+    """Scoping a file to an archived chat is not a leak (still the caller's
+    own chat) but is pointless — no sandbox spawns for it and the sidebar no
+    longer shows it — until the owner restores it first (#2869, round 2)."""
+    os.environ["DATA_DIR"] = str(data_dir)
+    from app.api.chat_uploads import require_chat_access
+    from app.api.chat_uploads import router as chat_uploads_router
+
+    class _ArchivedChat:
+        def get_session(self, chat_id):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(user_email=TEST_USER["email"], archived=True)
+
+    app = FastAPI()
+    app.include_router(chat_uploads_router)
+    app.state.chat_repo = _ArchivedChat()
+    app.dependency_overrides[require_chat_access] = lambda: TEST_USER
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "archived-chat"},
+        files={"file": ("data.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+    assert resp.status_code == 404, resp.text
 
 
 def test_co_session_principal_rejected(data_dir: Path) -> None:
@@ -307,7 +399,7 @@ def test_co_session_principal_rejected(data_dir: Path) -> None:
 
     resp = c.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("x.csv", io.BytesIO(b"a\n1\n"), "text/csv")},
     )
     assert resp.status_code == 403, resp.text
@@ -317,7 +409,7 @@ def test_register_as_table_requires_data_kind(client: TestClient) -> None:
     """register_as_table=true on a non-data kind is rejected with 400."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "image", "register_as_table": "true"},
+        data={"kind": "image", "register_as_table": "true", "chat_id": "chat-test"},
         files={"file": ("photo.png", io.BytesIO(b"fake"), "image/png")},
     )
     assert resp.status_code == 400
@@ -338,7 +430,7 @@ def test_oversize_rejected(client: TestClient) -> None:
     oversized = b"x" * (MAX_CHAT_UPLOAD_BYTES + 1)
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("big.csv", io.BytesIO(oversized), "text/csv")},
     )
     assert resp.status_code == 413
@@ -348,7 +440,7 @@ def test_path_traversal_rejected(client: TestClient) -> None:
     """Filenames with directory separators or traversal sequences are rejected."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={
             "file": (
                 "../../../etc/passwd",
@@ -365,7 +457,7 @@ def test_dotdot_in_name_rejected(client: TestClient) -> None:
     """Double-dot in filename is rejected."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("some..file.txt", io.BytesIO(b"x"), "text/plain")},
     )
     assert resp.status_code == 400
@@ -375,7 +467,7 @@ def test_invalid_kind_rejected(client: TestClient) -> None:
     """Unknown kind value is rejected with 422."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "skill"},
+        data={"kind": "skill", "chat_id": "chat-test"},
         files={"file": ("foo.csv", io.BytesIO(b"a"), "text/csv")},
     )
     assert resp.status_code == 422
@@ -385,7 +477,7 @@ def test_unauthenticated_rejected(unauthed_client: TestClient) -> None:
     """Request without a bearer token is rejected."""
     resp = unauthed_client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("foo.csv", io.BytesIO(b"x"), "text/csv")},
     )
     assert resp.status_code in (401, 403)
@@ -395,7 +487,7 @@ def test_unsupported_content_type_rejected(client: TestClient) -> None:
     """Content types not on the allow-list return 415."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
     )
     assert resp.status_code == 415
@@ -426,7 +518,7 @@ def test_upload_rtf_whose_type_the_machine_does_not_know(client: TestClient, dat
     """
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("notes.rtf", io.BytesIO(b"{\\rtf1 hello}"), content_type)},
     )
     assert resp.status_code == 200, resp.text
@@ -454,14 +546,14 @@ def test_typeless_upload_is_checked_by_extension_for_every_kind(client: TestClie
     for kind, (name, content) in accepted.items():
         resp = client.post(
             "/api/chat/uploads",
-            data={"kind": kind},
+            data={"kind": kind, "chat_id": "chat-test"},
             files={"file": (name, io.BytesIO(content), "application/octet-stream")},
         )
         assert resp.status_code == 200, f"{kind}/{name}: {resp.text}"
     # …and a document kind still refuses a spreadsheet, on the same reading.
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("rows.csv", io.BytesIO(b"a\n1\n"), "application/octet-stream")},
     )
     assert resp.status_code == 415, resp.text
@@ -471,14 +563,14 @@ def test_typeless_upload_is_checked_by_extension_for_every_kind(client: TestClie
     # extension unread (Devin Review on #2604).
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
     )
     assert resp.status_code == 415, resp.text
     # The upload that allowlist entry exists for is untouched.
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("rows.parquet", io.BytesIO(b"PAR1"), "application/octet-stream")},
     )
     assert resp.status_code == 200, resp.text
@@ -494,7 +586,7 @@ def test_typeless_rejection_is_plain_language_not_a_stack_trace(client: TestClie
     """
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
     )
     assert resp.status_code == 415
@@ -514,7 +606,7 @@ def test_missing_content_type_is_no_longer_a_way_past_the_check(client: TestClie
     all was accepted for any kind. The extension now answers instead."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "")},
     )
     assert resp.status_code == 415, resp.text
@@ -529,7 +621,7 @@ def test_content_type_rejection_never_leaks_the_raw_mime_string(client: TestClie
     """
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/x-msdownload")},
     )
     assert resp.status_code == 415
@@ -551,7 +643,7 @@ def test_known_unsupported_shape_gets_a_plain_english_name(client: TestClient) -
     ``kind=image``."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "image"},
+        data={"kind": "image", "chat_id": "chat-test"},
         files={"file": ("IMG_4821.heic", io.BytesIO(b"not a real heic but non-empty"), "image/heic")},
     )
     assert resp.status_code == 415
@@ -570,7 +662,7 @@ def test_response_includes_hint(client: TestClient) -> None:
     """Response always includes a hint pointing to next steps."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("sample.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
     )
     assert resp.status_code == 200
@@ -597,7 +689,7 @@ def test_delivery_warning_absent_for_small_engine_upload(client: TestClient) -> 
     client.app.state.chat_config = ChatConfig(provider="kai-agent")
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -656,8 +748,11 @@ def test_delivery_warning_absent_on_docker_provider(client: TestClient) -> None:
 
 def test_delivery_warning_absent_on_a_brand_new_chat(client: TestClient) -> None:
     """TEAG-213: the bug this fixes. A brand-new, never-opened chat has no
-    ``chat_id`` yet — the client sends none — so a big upload on the engine
-    provider must NOT warn about a running conversation that doesn't exist.
+    live sandbox to warn about yet — even though TEAG-212 now requires the
+    client to always send a real ``chat_id`` (created up front, before the
+    first turn), that id has claimed no routing lease, so a big upload on
+    the engine provider must NOT warn about a running conversation that
+    doesn't exist.
     """
     from app.chat.config import ChatConfig
     from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
@@ -666,7 +761,7 @@ def test_delivery_warning_absent_on_a_brand_new_chat(client: TestClient) -> None
     big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},  # no chat_id — the new-chat case
+        data={"kind": "data", "chat_id": "chat-teag213-brand-new"},
         files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -693,11 +788,71 @@ def test_delivery_warning_absent_for_chat_with_no_live_sandbox(client: TestClien
     assert resp.json().get("delivery_warning") is None
 
 
+def test_visibility_recording_failure_surfaces_as_a_delivery_warning(data_dir: Path, monkeypatch) -> None:
+    """A file lands fine either way, so this still returns 200 — but a
+    failure to record which chat owns it (e.g. RequiresPostgresBackend on a
+    DuckDB-backed instance) used to be swallowed into a mere log line while
+    the response claimed full success, leaving an upload no chat sandbox
+    could ever deliver (#2869). It must say so, the same
+    way an oversized file's delivery already does."""
+    import src.repositories as repos_module
+
+    class _RepoThatCannotRecord:
+        def record_upload(self, *, owner_email, chat_id, filename):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: _RepoThatCannotRecord())
+    app = _make_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-test"},
+        files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["filename"] == "small.csv"  # the file still landed
+    assert body.get("delivery_warning"), f"expected a delivery_warning, got: {body}"
+    assert "not reach any chat sandbox" in body["delivery_warning"]
+
+
+def test_a_stale_visibility_row_is_cleared_when_reupload_recording_fails(data_dir: Path, monkeypatch) -> None:
+    """The disk bytes are already replaced by the time `record_upload` is
+    called — a failure there must not leave a PRE-EXISTING row still
+    pointing at an earlier chat, which would keep authorizing delivery of
+    the NEW file's content to that earlier chat (#2869, round 2)."""
+    import src.repositories as repos_module
+
+    class _RepoThatFailsOnReupload:
+        def __init__(self):
+            self.deleted = []
+
+        def record_upload(self, *, owner_email, chat_id, filename):
+            raise RuntimeError("boom")
+
+        def delete_by_filename(self, owner_email, filename):
+            self.deleted.append((owner_email, filename))
+
+    repo = _RepoThatFailsOnReupload()
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: repo)
+    app = _make_app(data_dir=data_dir)
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-new"},
+        files={"file": ("report.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert repo.deleted == [(TEST_USER["email"], "report.csv")]
+
+
 def test_empty_filename_rejected(client: TestClient) -> None:
     """Empty or missing filename is rejected (400 from our guard or 422 from FastAPI validation)."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data"},
+        data={"kind": "data", "chat_id": "chat-test"},
         files={"file": ("", io.BytesIO(b"x"), "text/csv")},
     )
     assert resp.status_code in (400, 422), f"expected 4xx, got {resp.status_code}: {resp.text}"
@@ -713,7 +868,7 @@ def test_empty_file_content_rejected(client: TestClient) -> None:
     empty ``.rtf`` sailed straight through."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("notes.rtf", io.BytesIO(b""), "application/rtf")},
     )
     assert resp.status_code == 415, resp.text
@@ -729,7 +884,7 @@ def test_heic_renamed_to_jpg_is_still_rejected(client: TestClient, data_dir: Pat
     heic_bytes = b"\x00\x00\x00\x18ftypheic" + b"\x00" * 16
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "image"},
+        data={"kind": "image", "chat_id": "chat-test"},
         files={"file": ("vacation.jpg", io.BytesIO(heic_bytes), "image/jpeg")},
     )
     assert resp.status_code == 415, resp.text
@@ -748,7 +903,7 @@ def test_exe_renamed_to_pdf_is_still_rejected(client: TestClient) -> None:
     through on its extension."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("invoice.pdf", io.BytesIO(b"MZ" + b"\x00" * 30), "application/pdf")},
     )
     assert resp.status_code == 415, resp.text
@@ -758,7 +913,7 @@ def test_real_pdf_content_is_accepted(client: TestClient) -> None:
     """The sniff is a check, not a tax: a real PDF still uploads fine."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("report.pdf", io.BytesIO(b"%PDF-1.7\n%..."), "application/pdf")},
     )
     assert resp.status_code == 200, resp.text
@@ -769,14 +924,14 @@ def test_svg_content_is_sniffed(client: TestClient) -> None:
     still be caught, and a real SVG must still upload."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "image"},
+        data={"kind": "image", "chat_id": "chat-test"},
         files={"file": ("bad.svg", io.BytesIO(b"MZ" + b"\x00" * 30), "image/svg+xml")},
     )
     assert resp.status_code == 415, resp.text
 
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "image"},
+        data={"kind": "image", "chat_id": "chat-test"},
         files={"file": ("icon.svg", io.BytesIO(b'<?xml version="1.0"?><svg xmlns="x"></svg>'), "image/svg+xml")},
     )
     assert resp.status_code == 200, resp.text
@@ -791,7 +946,7 @@ def test_unrecognized_content_mismatch_does_not_imply_pdf_is_unsupported(client:
     not that the format is unsupported."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={"file": ("weird.pdf", io.BytesIO(b"just some random junk, not any known signature"), "application/pdf")},
     )
     assert resp.status_code == 415, resp.text
@@ -806,7 +961,7 @@ def test_docx_content_is_not_sniffed(client: TestClient) -> None:
     before, so placeholder bytes in an otherwise-valid upload still pass."""
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "document"},
+        data={"kind": "document", "chat_id": "chat-test"},
         files={
             "file": (
                 "brief.docx",

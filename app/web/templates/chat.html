@@ -610,6 +610,13 @@
               <span class="cloud-chat-plus-menu-item-hint">{{ upload_hint }} &mdash; or just paste or drag one into the box</span>
             </span>
           </li>
+          <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
+              data-upload-action="existing">
+            <span class="cloud-chat-plus-menu-item-text">
+              <span class="cloud-chat-plus-menu-item-label">Previous upload</span>
+              <span class="cloud-chat-plus-menu-item-hint">Reuse a file from one of your other conversations</span>
+            </span>
+          </li>
         </ul>
       </span>
       {# The placeholder says what the FIELD is for, and nothing else.
@@ -817,6 +824,10 @@
           Optionally register the file as a queryable table (workspace-local, no admin required).
           Max 20 MB.
         </p>
+        <p class="cloud-chat-upload-scope-note">
+          This file is only available in this conversation. To reuse a file you already
+          uploaded elsewhere, pick it from your previous uploads instead of uploading it again.
+        </p>
         <div id="chat-data-drop" class="cloud-chat-drop-zone" role="button" tabindex="0"
              aria-label="Drop a CSV, Parquet, or Excel file here, or click to browse">
           <span class="cloud-chat-drop-zone-icon" aria-hidden="true">&#x1F4C2;</span>
@@ -932,6 +943,9 @@
         <p class="cloud-chat-upload-desc">
           Land in your workspace so {{ instance_brand_short or 'Agnes' }} can read them in this conversation. Max 20 MB.
         </p>
+        <p class="cloud-chat-upload-scope-note">
+          This file is only available in this conversation.
+        </p>
         <div id="chat-media-drop" class="cloud-chat-drop-zone" role="button" tabindex="0"
              aria-label="Drop an image or document here, or click to browse">
           <span class="cloud-chat-drop-zone-icon" aria-hidden="true">&#x1F5BC;&#xFE0F;</span>
@@ -944,6 +958,34 @@
         <div class="cloud-chat-upload-actions">
           <button type="button" class="btn btn-secondary" data-close-upload>Cancel</button>
           <button type="button" id="chat-media-submit" class="btn btn-primary" disabled>Upload</button>
+        </div>
+      </div>
+    </div>
+
+    {# Dialog 4: Attach an existing upload from another chat (TEAG-212).
+       An upload is scoped to the chat it landed in; this is the explicit,
+       user-driven way to reuse one elsewhere instead of it happening
+       automatically. #}
+    <div id="chat-upload-existing-overlay" class="cloud-chat-upload-overlay" hidden
+         role="dialog" aria-modal="true" aria-labelledby="chat-upload-existing-title">
+      <div class="cloud-chat-upload-panel">
+        <div class="cloud-chat-upload-panel-head">
+          <h2 id="chat-upload-existing-title" class="cloud-chat-upload-panel-title">Choose from previous uploads</h2>
+          <button type="button" class="cloud-chat-upload-close" data-close-upload aria-label="Close">&#x2715;</button>
+        </div>
+        <p class="cloud-chat-upload-desc">
+          Files you've uploaded in your other conversations. Picking one makes it
+          available here too &mdash; it stays available in the conversation it
+          came from as well.
+        </p>
+        <div id="chat-existing-status" class="cloud-chat-upload-desc" hidden>Loading&hellip;</div>
+        <div id="chat-existing-empty" class="cloud-chat-upload-desc" hidden>
+          No uploads from other conversations yet. Use "Data file" or "Image / Document" above instead.
+        </div>
+        <ul id="chat-existing-list" class="cloud-chat-existing-uploads-list"></ul>
+        <div id="chat-existing-error" class="cloud-chat-upload-error" hidden></div>
+        <div class="cloud-chat-upload-actions">
+          <button type="button" class="btn btn-secondary" data-close-upload>Close</button>
         </div>
       </div>
     </div>
@@ -1014,6 +1056,10 @@
        margin-top:auto, muted 12.5px type) on the element. See _footer.html. #}
     {% with footer_class = 'cloud-chat-empty-foot' %}{% include '_footer.html' %}{% endwith %}
   </section>
+
+  {# Deck preview widget island (ADR-FE-7). Hidden until chat.js opens a
+     deck; hidden elements take no grid track. #}
+  <div data-agnes-island="deck-preview" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
 </div>
 {% endblock %}
 
@@ -1043,5 +1089,13 @@
   {# window.openFilePreview — classic + defer so it is defined before the
      session-files drawer wires a row's Preview action. #}
   <script src="{{ static_url('js/file_preview.js') }}" defer></script>
+  {# Instance's configurable product brand, for chat_errors.js — a plain
+     static JS file has no server templating, so this global is the only way
+     it can say anything other than the literal "Agnes" (white-label leak,
+     TEAG-215 follow-up). Runs before chat.js's module import graph, which is
+     what matters: a module script always defers to after parsing, same as
+     `defer`, so document order here is enough. #}
+  <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};</script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
+  {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
 {% endblock %}

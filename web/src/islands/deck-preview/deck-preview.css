@@ -1,0 +1,220 @@
+/* web/src/islands/deck-preview/deck-preview.css — scoped to the island mount.
+ *
+ * This island mounts into a still-Jinja page (chat.html extends base_ds.html),
+ * which is what loads app/web/static/css/design-tokens.css globally — so the
+ * `--ds-*` names below are that file's, not the Vite app's own compiled
+ * `@keboola/design` tokens (those are scoped to `#agnes-spa` and don't reach
+ * this mount, see src/build-plugins/scope-design-tokens.ts).
+ *
+ * design-tokens.css has no spacing, radius or type-size *scale* (only
+ * `--ds-radius-btn` for labelled buttons and `--ds-radius-pill` for circular
+ * icon-only buttons / badges — see .claude/skills/agnes-conventions/
+ * references/design-system.md rule 5), so spacing and font-size below are
+ * literal rem values rather than invented tokens.
+ */
+[data-agnes-island='deck-preview'] {
+  min-width: 0;
+  min-height: 0;
+}
+[data-agnes-island='deck-preview'][hidden] {
+  display: none;
+}
+[data-agnes-island='deck-preview'] .deck-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ds-surface);
+  border-left: 1px solid var(--ds-border);
+  color: var(--ds-text-primary);
+}
+/* The page's legacy stylesheet styles bare `header` (wrap, 24px margin, and a
+ * column layout under 600px) — pin every property it sets. */
+[data-agnes-island='deck-preview'] .deck-pane__head {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  text-align: start;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--ds-border);
+}
+[data-agnes-island='deck-preview'] .deck-pane__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  outline: none;
+}
+[data-agnes-island='deck-preview'] .deck-pane__count {
+  color: var(--ds-text-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+[data-agnes-island='deck-preview'] .deck-pane__action {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  padding: 0.25rem 0.5rem;
+  background: transparent;
+  color: var(--ds-text-primary);
+  font-size: 0.75rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+[data-agnes-island='deck-preview'] .deck-pane__icon {
+  border: 0;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 1.25rem;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--ds-radius-pill);
+  cursor: pointer;
+}
+[data-agnes-island='deck-preview'] .deck-pane__icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+[data-agnes-island='deck-preview']
+  :is(.deck-pane__icon, .deck-pane__action, .deck-pane__thumb):focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+[data-agnes-island='deck-preview'] .deck-pane__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+}
+[data-agnes-island='deck-preview'] .deck-pane__stage {
+  margin: 0;
+  display: grid;
+  place-items: center;
+  background: var(--ds-surface-sunken);
+  border-radius: 0.75rem;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+}
+[data-agnes-island='deck-preview'] .deck-pane__stage--loading {
+  gap: 0.5rem;
+  color: var(--ds-text-muted);
+  font-size: 0.8125rem;
+}
+[data-agnes-island='deck-preview'] .deck-pane__slide {
+  max-width: 100%;
+  max-height: 100%;
+  height: auto;
+  box-shadow: var(--ds-shadow-md);
+  background: var(--ds-surface);
+}
+[data-agnes-island='deck-preview'] .deck-pane__spinner {
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  border: 2px solid var(--ds-border);
+  border-top-color: var(--ds-primary);
+  animation: deck-pane-spin 0.8s linear infinite;
+}
+@keyframes deck-pane-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-agnes-island='deck-preview'] .deck-pane__spinner {
+    animation: none;
+  }
+}
+[data-agnes-island='deck-preview'] .deck-pane__nav {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+[data-agnes-island='deck-preview'] .deck-pane__strip {
+  flex: 1;
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem;
+}
+[data-agnes-island='deck-preview'] .deck-pane__thumb {
+  display: block;
+  width: 5.5rem;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 0.5rem;
+  background: var(--ds-surface-sunken);
+  cursor: pointer;
+}
+[data-agnes-island='deck-preview'] .deck-pane__thumb[aria-current='true'] {
+  border-color: var(--ds-primary);
+}
+[data-agnes-island='deck-preview'] .deck-pane__thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0.375rem;
+}
+[data-agnes-island='deck-preview'] .deck-pane__note {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: 0.8125rem;
+}
+
+/* Enlarged: the pane leaves its column and covers the browser viewport (and,
+ * through the Fullscreen API, the screen). The slide then fills whatever height
+ * the head and the thumbnail strip leave, instead of the column's 16:9 box.
+ * `position: fixed` escapes the mount's `overflow: hidden`; the z-index sits
+ * above the page chrome and the mobile sheet (chat.css, z-index 1000). */
+[data-agnes-island='deck-preview'] .deck-pane--expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  border-left: 0;
+}
+[data-agnes-island='deck-preview'] .deck-pane:fullscreen {
+  border-left: 0;
+}
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__body {
+  overflow: hidden;
+}
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+/* Absolutely placed with `margin: auto`, a replaced element keeps its aspect
+ * ratio under both max constraints and centres in the stage, so the shadow
+ * hugs the slide rather than a letterboxed box. */
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__slide {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: auto;
+  height: auto;
+}
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__strip {
+  justify-content: safe center;
+}
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__thumb {
+  width: 7.5rem;
+}
+[data-agnes-island='deck-preview'] .deck-pane__stage:not(.deck-pane__stage--loading) {
+  cursor: zoom-in;
+}
+[data-agnes-island='deck-preview'] .deck-pane--expanded .deck-pane__stage {
+  cursor: zoom-out;
+}

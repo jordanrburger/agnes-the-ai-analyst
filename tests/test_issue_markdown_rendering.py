@@ -969,6 +969,7 @@ def _render_comment(comment: dict) -> dict:
                 "removedFileNode",
                 "removedRef",
                 "markRemovedAttachments",
+                "isInlineImage",
                 "uploadNode",
                 "renderUploads",
                 "renderComment",

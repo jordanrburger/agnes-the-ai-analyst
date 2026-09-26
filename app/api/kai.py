@@ -1478,6 +1478,25 @@ def _uploads_dir_for(session: Any) -> Path | None:
     return user_uploads_dir(user_email)
 
 
+def _visible_upload_names_for(session: Any) -> frozenset[str]:
+    """This session's chat-scoped subset of ``_uploads_dir_for`` (TEAG-212).
+
+    Same co-session / missing-email short-circuit as :func:`_uploads_dir_for`
+    (an empty set either way, so the archive carries no uploads for a session
+    that has none by design) — the chat id is what narrows the shared
+    directory down to what THIS chat may see.
+    """
+    if session is None or getattr(session, "is_co_session", False):
+        return frozenset()
+    user_email = getattr(session, "user_email", None)
+    chat_id = getattr(session, "id", None)
+    if not user_email or not chat_id:
+        return frozenset()
+    from app.chat.sandbox_uploads import visible_upload_names
+
+    return visible_upload_names(user_email, chat_id)
+
+
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
 #: have to end up, since this shape has no installed plugin to carry them.
 _SETTINGS_ARCNAME = ".claude/settings.json"
@@ -1837,6 +1856,7 @@ def _build_workspace_archive(
             sandbox_uploads.MAX_ARCHIVE_UPLOAD_BYTES,
             _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - base_bytes,
         ),
+        visible_names=_visible_upload_names_for(session),
     )
     # They are the user's file at the path the user's own message names, so
     # they win any collision with a template or marketplace member spelled

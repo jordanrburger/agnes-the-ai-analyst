@@ -387,3 +387,21 @@ def test_a_route_cannot_go_react_before_the_image_can_serve_it() -> None:
         "a shell whose script 404s. Add the node:22-alpine build stage that copies the bundle "
         "into the runtime image in this same change."
     )
+
+
+def test_the_image_builds_the_bundle_the_islands_load() -> None:
+    """A widget island (``spa.ISLAND_ENTRIES``) is mounted by a live Jinja page
+    today, not after a flip, so the image must carry the bundle now. Without
+    it the island's script never loads and the page silently falls back to
+    its pre-island behaviour on every deployed instance. The bundle has to
+    land in the LAST stage, which is what a plain ``docker build .`` ships."""
+    repo_root = Path(__file__).resolve().parents[1]
+    assert spa.ISLAND_ENTRIES, "no islands left — drop this test with the last one"
+    for dockerfile in ("Dockerfile", "tests/e2e/Dockerfile.e2e"):
+        text = (repo_root / dockerfile).read_text()
+        assert "FROM node:22-alpine AS web" in text, f"{dockerfile} has no web build stage"
+        last_stage = text.rsplit("\nFROM ", 1)[-1]
+        assert "COPY --from=web /src/app/web/static/spa /app/app/web/static/spa" in last_stage, (
+            f"{dockerfile}: the final stage does not copy the built bundle, so the image "
+            "serves pages whose island script 404s"
+        )

@@ -15,11 +15,35 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _own_chat_id(seeded_app) -> str:
+    """A real chat_id owned by the admin caller — the upload endpoint now
+    404s a made-up one (TEAG-212's ownership check, #2869 — `chat_upload`
+    used to accept any `chat_id` unverified). Written directly
+    through ``ChatRepository`` rather than ``POST /api/chat/sessions``: this
+    shared app has chat disabled (``chat_disabled``), which that route
+    refuses regardless of RBAC, and its lifespan (which normally sets
+    ``app.state.chat_repo``, per app/main.py's CHAT-INIT block) never runs
+    under a bare ``TestClient`` — so this constructs the same repository the
+    app would have, the first time any test needs it.
+    """
+    app = seeded_app["client"].app
+    if not hasattr(app.state, "chat_repo"):
+        from app.chat.persistence import ChatRepository
+        from src.db import get_system_db
+        from src.repositories import use_pg
+
+        app.state.chat_repo = ChatRepository(None if use_pg() else get_system_db())
+    from app.chat.types import Surface
+
+    session = app.state.chat_repo.create_session(user_email="admin@test.com", surface=Surface.WEB)
+    return session.id
+
+
 def _chat_upload(seeded_app, filename: str, content: bytes, ctype: str, kind: str):
     return seeded_app["client"].post(
         "/api/chat/uploads",
         files={"file": (filename, io.BytesIO(content), ctype)},
-        data={"kind": kind},
+        data={"kind": kind, "chat_id": _own_chat_id(seeded_app)},
         headers=_auth(seeded_app["admin_token"]),
     )
 

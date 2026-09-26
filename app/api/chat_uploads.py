@@ -5,21 +5,37 @@ POST /api/chat/uploads
   ResourceType.CHAT gate the rest of the chat API uses; Admin short-circuits).
   Accepts a multipart file upload plus metadata fields:
     - kind: "data" | "image" | "document"
+    - chat_id: the chat this upload is attached to (required)
     - register_as_table: optional "true"/"false" (data files only)
     - table_name: optional name for the registered table
 
   Writes the file into the caller's per-user workspace under an ``uploads/``
   subdirectory (this endpoint enforces a per-file size cap).  That directory
   is symlinked into every chat session dir by ``app.chat.workdir``, so the
-  file is reachable from the sandbox as ``uploads/<name>`` relative to the
-  working directory — including in a session that was already running when
-  the upload landed.
+  file is REACHABLE from every session dir — but ``chat_id`` is what makes it
+  DELIVERED only to the sandbox of the chat it was uploaded into (TEAG-212):
+  ``src/repositories/chat_uploads_pg.py`` records the owning chat, and
+  ``app/chat/sandbox_uploads.py`` filters every delivery path by it. Making
+  the same upload visible in ANOTHER of the caller's own chats is a distinct,
+  explicit action — see ``POST /api/chat/uploads/{upload_id}/attach`` below.
 
   When register_as_table=true on a data file (CSV/parquet/XLSX), the file is
   also registered as a workspace-local queryable table by writing/refreshing
   an extract.duckdb under the workspace uploads area following the connector
   _meta contract.  The server-side admin table_registry is NOT mutated — the
   admin gate on /api/admin/register-table is unchanged.
+
+GET /api/chat/uploads
+  The caller's own uploads across every one of their own chats — the
+  candidate list for "attach an existing upload" in another chat. Never
+  another user's files.
+
+POST /api/chat/uploads/{upload_id}/attach
+  Adds ``chat_id`` (body) to an upload's visibility set. No file is copied —
+  one physical file, a growing set of chats allowed to see it. RBAC: the
+  upload must be owned by the caller, and ``chat_id`` must be one of the
+  caller's OWN chats; either mismatch is a 404, never a 403, so this cannot be
+  used to probe for the existence of another user's chat or upload.
 """
 
 from __future__ import annotations
@@ -464,28 +480,30 @@ async def chat_upload(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     kind: UploadKind = Form(...),
+    chat_id: str = Form(...),
     register_as_table: bool = Form(False),
     table_name: str | None = Form(None),
-    chat_id: str | None = Form(None),
     user: dict = Depends(require_chat_access),
 ) -> ChatUploadResponse:
     """Upload a file into your chat workspace.
 
     The file lands under ``uploads/`` in your per-user workspace so it is
-    available in your next chat sandbox session (synced on spawn).
+    available in your next chat sandbox session (synced on spawn) — but ONLY
+    in ``chat_id``'s sandbox (TEAG-212). The directory itself is still one
+    flat per-user tree; ``chat_id`` records which conversation owns this
+    upload, and delivery to any OTHER chat is filtered out unless the user
+    explicitly attaches it there (``POST /api/chat/uploads/{id}/attach``).
 
     Args (multipart/form-data):
         file: The file to upload.
         kind: One of ``data``, ``image``, ``document``.
+        chat_id: The chat this upload is attached to. Required — an upload
+            with no owning chat is not deliverable anywhere.
         register_as_table: When ``true`` (data files only), register the file
             as a workspace-local queryable table so ``agnes query`` can reach
             it in-session.  Does NOT mutate the server admin table_registry.
         table_name: Optional name for the registered table.  Defaults to the
             filename stem (sanitized).
-        chat_id: The conversation this upload is destined for, when the
-            client already has one (TEAG-213). Never required — uploads
-            still land in the per-user workspace regardless — it only feeds
-            ``delivery_warning`` below.
 
     Returns:
         workspace_path: Workspace-relative path of the uploaded file.
@@ -511,6 +529,17 @@ async def chat_upload(
             status_code=403,
             detail="Chat uploads require a personal user workspace.",
         )
+
+    # --- chat_id must be the caller's own chat ------------------------------
+    # Unlike the attach endpoint (which has always gone through
+    # `_require_own_chat_or_404`), this one took `chat_id` on faith: a caller
+    # naming another user's chat_id got their upload recorded against it
+    # unchecked, and delivery's own owner-email filter only happened to catch
+    # it downstream rather than this endpoint ever refusing it (#2869).
+    # Same 404-not-403 shape as the attach check, for the same
+    # reason: this must not tell an unauthorized caller whether chat_id
+    # exists.
+    _require_own_chat_or_404(request, user, chat_id)
 
     # --- validate filename --------------------------------------------------
     safe_name = _validate_filename(file.filename)
@@ -576,6 +605,53 @@ async def chat_upload(
 
         shutil.move(str(tmp_path), str(dest))
         tmp_path = dest  # update reference so finally-block knows the move succeeded
+
+        # --- record which chat owns this upload (TEAG-212) -------------------
+        # The file landed fine either way, so this endpoint still returns 200
+        # rather than discarding a successful upload — but a failure here
+        # means the file is not delivered to ANY chat sandbox (a scoping
+        # table this feature cannot write to must fail CLOSED, never fail
+        # open into the old "visible everywhere" behavior this endpoint
+        # exists to end), and silently swallowing that left the caller
+        # believing an unusable upload had fully succeeded (#2869). Surfaced
+        # the same way an oversized file's delivery
+        # already is: `delivery_warning`, which the composer already renders
+        # under the chip.
+        visibility_warning: str | None = None
+        try:
+            from src.repositories import chat_uploads_repo
+
+            chat_uploads_repo().record_upload(owner_email=email, chat_id=chat_id, filename=safe_name)
+        except Exception:
+            # A reused filename's DISK bytes are already replaced by this
+            # point (the shutil.move above) — a row still pointing at a
+            # PREVIOUS chat would keep authorizing delivery of these NEW
+            # bytes to it, a cross-chat leak this failure path must not
+            # create just because it could not also record the correct
+            # owner (#2869, round 2). Best-effort: a second failure here
+            # only means the stale row survives, no worse than not trying.
+            try:
+                from src.repositories import chat_uploads_repo as _chat_uploads_repo_cleanup
+
+                _chat_uploads_repo_cleanup().delete_by_filename(email, safe_name)
+            except Exception:
+                logger.warning(
+                    "chat_upload: could not clear a possibly-stale visibility row for user=%s file=%s",
+                    email,
+                    safe_name,
+                    exc_info=True,
+                )
+            logger.warning(
+                "chat_upload: could not record chat visibility for user=%s file=%s chat=%s",
+                email,
+                safe_name,
+                chat_id,
+                exc_info=True,
+            )
+            visibility_warning = (
+                "This file could not be scoped to this conversation and will not reach any "
+                "chat sandbox. Try uploading it again."
+            )
 
         # --- optional table registration ------------------------------------
         resolved_table_name: str | None = None
@@ -667,7 +743,7 @@ async def chat_upload(
             resolved_table_name,
         )
 
-        delivery_warning = await _mid_conversation_delivery_warning(request, size_bytes, chat_id)
+        delivery_warning = visibility_warning or await _mid_conversation_delivery_warning(request, size_bytes, chat_id)
 
         return ChatUploadResponse(
             filename=safe_name,
@@ -691,3 +767,145 @@ async def chat_upload(
             pass
         logger.exception("chat_upload: unexpected error for user=%s file=%s", user.get("email"), safe_name)
         raise
+
+
+# ---------------------------------------------------------------------------
+# Cross-chat attach (TEAG-212)
+# ---------------------------------------------------------------------------
+
+
+class ChatUploadListItem(BaseModel):
+    id: str
+    filename: str
+    owner_chat_id: str | None
+    visible_chat_ids: list[str]
+    created_at: str | None = None
+
+
+class AttachUploadRequest(BaseModel):
+    chat_id: str
+
+
+class AttachUploadResponse(BaseModel):
+    id: str
+    filename: str
+    visible_chat_ids: list[str]
+    delivery_warning: str | None = None
+
+
+def _require_own_chat_or_404(request: Request, user: dict, chat_id: str) -> None:
+    """RBAC boundary for the attach endpoint's ``chat_id`` body field.
+
+    A user may only widen an upload's visibility into a chat THEY own — never
+    another user's chat, admin short-circuit aside. 404 rather than 403: this
+    must not tell an unauthorized caller whether ``chat_id`` even exists,
+    mirroring every other chat-ownership check in ``app/api/chat.py``.
+
+    Also refuses an archived chat (#2869, round 2): scoping a file to a chat
+    the sidebar no longer shows and no sandbox will spawn for is a file
+    stuck until the owner restores that chat first — not a leak, since it is
+    still only their own chat, but pointless to accept silently when saying
+    so costs nothing extra.
+    """
+    repo = request.app.state.chat_repo
+    session = repo.get_session(chat_id)
+    if session is None or session.user_email != user["email"] or session.archived:
+        raise HTTPException(status_code=404, detail="chat not found")
+
+
+@router.get("/uploads", response_model=list[ChatUploadListItem])
+async def list_chat_uploads(
+    user: dict = Depends(require_chat_access),
+) -> list[ChatUploadListItem]:
+    """Every upload the caller owns, across every one of their own chats.
+
+    The candidate list for the "attach an existing upload" picker. Scoped to
+    ``user["email"]`` alone — never another user's files, whatever chat_id is
+    later passed to attach.
+    """
+    from app.auth.session_principal import SessionPrincipal
+
+    if isinstance(user, SessionPrincipal) or not isinstance(user, dict) or not user.get("email"):
+        raise HTTPException(status_code=403, detail="Chat uploads require a personal user workspace.")
+
+    from src.repositories import chat_uploads_repo
+
+    # Let RequiresPostgresBackend propagate to app/main.py's handler (typed
+    # 501) on a DuckDB-backed instance, rather than degrading to an empty
+    # list here — the picker should say the feature is unavailable, not
+    # silently claim the caller has never uploaded anything.
+    rows = chat_uploads_repo().list_for_user(user["email"])
+    uploads_dir = user_uploads_dir(user["email"])
+    return [
+        ChatUploadListItem(
+            id=row["id"],
+            filename=row["filename"],
+            owner_chat_id=row.get("owner_chat_id"),
+            visible_chat_ids=list(row.get("visible_chat_ids") or []),
+            created_at=str(row["created_at"]) if row.get("created_at") else None,
+        )
+        for row in rows
+        # The metadata row can outlive the physical file (workspace cleanup,
+        # a manual delete) — offering it as a picker candidate would let the
+        # reader select a chip attach can never actually deliver (#2869,
+        # round 5).
+        if (uploads_dir / row["filename"]).is_file()
+    ]
+
+
+@router.post("/uploads/{upload_id}/attach", response_model=AttachUploadResponse)
+async def attach_chat_upload(
+    request: Request,
+    upload_id: str,
+    body: AttachUploadRequest,
+    user: dict = Depends(require_chat_access),
+) -> AttachUploadResponse:
+    """Make an existing upload of the caller's ALSO visible in ``body.chat_id``.
+
+    No file is copied — this only widens the ``visible_chat_ids`` set on the
+    existing row. RBAC is two independent checks, both must pass:
+      - the upload must be owned by the caller (enforced by the repository);
+      - ``chat_id`` must be one of the caller's OWN chats (enforced here).
+    Either mismatch is a 404, not a 403 — see ``_require_own_chat_or_404``.
+    """
+    from app.auth.session_principal import SessionPrincipal
+
+    if isinstance(user, SessionPrincipal) or not isinstance(user, dict) or not user.get("email"):
+        raise HTTPException(status_code=403, detail="Chat uploads require a personal user workspace.")
+
+    _require_own_chat_or_404(request, user, body.chat_id)
+
+    from src.repositories import chat_uploads_repo
+
+    repo = chat_uploads_repo()
+    row = repo.get(upload_id)
+    # The metadata row can outlive the physical file (workspace cleanup, a
+    # manual delete) — widening visibility for it would hand the picker a
+    # ready chip no sandbox can ever read (#2869, round 5). Checked before
+    # the write below, not after, so a missing file never costs a mutation.
+    upload_path = user_uploads_dir(user["email"]) / row["filename"] if row is not None else None
+    if row is None or row["owner_email"] != user["email"] or upload_path is None or not upload_path.is_file():
+        raise HTTPException(status_code=404, detail="upload not found")
+
+    updated = repo.attach(owner_email=user["email"], upload_id=upload_id, chat_id=body.chat_id)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="upload not found")
+
+    logger.info(
+        "chat_upload_attach: user=%s upload=%s now visible in chat=%s",
+        user["email"],
+        upload_id,
+        body.chat_id,
+    )
+    # An attached file never rides a turn or a fresh-sandbox tarball build —
+    # both only ever run for a NEW upload — so a file too big for the
+    # per-turn cap has no delivery channel at all into an already-running
+    # engine sandbox, the same gap a fresh oversized upload already warns
+    # about (#2869, round 6).
+    delivery_warning = await _mid_conversation_delivery_warning(request, upload_path.stat().st_size, body.chat_id)
+    return AttachUploadResponse(
+        id=updated["id"],
+        filename=updated["filename"],
+        visible_chat_ids=list(updated["visible_chat_ids"]),
+        delivery_warning=delivery_warning,
+    )

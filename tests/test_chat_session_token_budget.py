@@ -31,6 +31,7 @@ import yaml
 from app.chat.config import ChatConfig, load_chat_config
 from app.chat.manager import enforce_sender_limits, session_token_budget_message
 from app.coordination.factory import reset_coordination_for_tests
+from tests._system_db import migrated_system_db
 
 CHAT_JS = Path("app/web/static/js/chat.js")
 EXAMPLE_YAML = Path("config/instance.yaml.example")
@@ -321,16 +322,12 @@ def test_the_refusal_reaches_only_the_senders_own_sinks(tmp_path: Path):
     from datetime import datetime, timezone
     from unittest.mock import AsyncMock
 
-    import duckdb
-
     from app.chat.manager import ChatManager, LiveSession, SinkEntry
     from app.chat.persistence import ChatRepository
     from app.chat.types import SessionState
     from app.chat.workdir import WorkdirManager
-    from src.db import _ensure_schema
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     cfg = ChatConfig(enabled=True, max_session_tokens=10, daily_anthropic_spend_usd=10**6)
     mgr = ChatManager(provider=MagicMock(), workdir_mgr=MagicMock(spec=WorkdirManager), repo=repo, config=cfg)

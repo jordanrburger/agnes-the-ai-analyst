@@ -148,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -168,8 +168,8 @@ jobs:
       - name: Run tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         # `scripts/ci/shard_files.py` packs whole test files onto the matrix's
         # jobs, balanced by the committed `.test_durations` file, and pytest
-        # gets only this shard's paths — so each xdist worker collects ~1/8 of
-        # the suite instead of all of it; `-n logical` (one worker per
+        # gets only this shard's paths — so each xdist worker collects its shard's
+        # share of the suite instead of all of it; `-n logical` (one worker per
         # logical CPU — xdist's `auto` counts PHYSICAL cores when psutil is
         # installed, which gave every shard a SINGLE worker on these runners
         # until 2026-09-07, `created: 1/1 worker` in every log) parallelises
@@ -190,11 +190,12 @@ jobs:
         # they shard like any other test.
         run: |
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
-          mapfile -t files < <(python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --ignore tests/db_pg tests connectors)
-          # An empty list would make a bare `pytest` run the whole repository.
-          if [ "${#files[@]}" -eq 0 ]; then echo "::error::shard_files.py gave shard ${{ matrix.group }} no files"; exit 1; fi
-          echo "shard ${{ matrix.group }}: ${#files[@]} test files"
-          pytest "${files[@]}" -v --tb=short -n logical
+          shard_list="$RUNNER_TEMP/shard-files.txt"
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --ignore tests/db_pg tests connectors > "$shard_list"
+          echo "shard ${{ matrix.group }}: $(wc -l < "$shard_list") test files"
+          # Directories + --shard-files (root conftest.py), not the file paths
+          # themselves: pytest re-collects the package once per file argument.
+          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical
         env:
           TESTING: "1"
 
@@ -212,16 +213,14 @@ jobs:
     # four jobs at 22-27 min against main shards at 16-20, i.e. 5-7 min of
     # every run spent waiting on this job alone; 8 -> 16: the slowest of eight
     # jobs at a median 28.8 min against main shards at 21.2 over 60 runs on
-    # 2026-09-24). The committed durations hold 208 min of db_pg test time
-    # against 212 min for the rest, so at 16 ways a test-pg job carries half
-    # a main shard's test time. Each extra job still costs ~40 s of
+    # 2026-09-24). Each extra job still costs ~40 s of
     # collection plus the pgserver start, and more jobs compete for the same
     # runners (see `concurrency` above).
     #
-    # Width is a stopgap, not the fix: almost all of a db_pg test's time is
-    # its setup — a `create_app()` per test, an `alembic upgrade head` per
-    # `[pg]` variant, and a variant that skips itself in the body still pays
-    # both. Cutting that setup is what shortens this job for good.
+    # Width is a stopgap, not the fix: much of a db_pg test's time is its
+    # setup — an `alembic upgrade head` per `[pg]` variant, which a variant
+    # that skips itself in the body still pays. Cutting that setup is what
+    # shortens this job for good.
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
     # hold the required `test` check for GitHub's 6 h default. Fail fast, re-run.
@@ -257,7 +256,7 @@ jobs:
           TESTING: "1"
 
   # Single required status check. Branch protection requires `test`, but the
-  # matrices above publish `test-shard (1..8)` and `test-pg (1..16)` — this job
+  # matrices above publish `test-shard (1..12)` and `test-pg (1..16)` — this job
   # aggregates them into one `test` result so no branch-protection change is needed.
   lock-check:
     # `uv.lock` is what the image and every job above install from
@@ -274,8 +273,35 @@ jobs:
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
 
+  web:
+    name: Web (lint, format, typecheck, unit tests, build)
+    needs: decide
+    if: needs.decide.outputs.scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@11.9.0 --activate
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Regenerate API types and run the full check
+        run: pnpm gen:api && pnpm check
+      - name: Generated files are committed and current
+        run: |
+          if ! git diff --exit-code -- src/api/schema.d.ts src/routeTree.gen.ts; then
+            echo "::error::A generated file is stale. src/api/schema.d.ts comes from tests/snapshots/openapi.json, so an API change refreshing that snapshot must regenerate it too — 'make update-openapi-snapshot' does both. src/routeTree.gen.ts comes from web/src/routes/. Run 'pnpm --dir web gen:api' and commit the result."
+            exit 1
+          fi
+
   test:
-    needs: [decide, docs-tests, test-shard, test-pg, lock-check]
+    needs: [decide, docs-tests, test-shard, test-pg, lock-check, web]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -309,7 +335,11 @@ jobs:
             echo "::error::test-pg result was '${{ needs.test-pg.result }}' — Postgres contract tests failed"
             exit 1
           fi
-          echo "All 8 test shards, all Postgres contract shards and the uv.lock check passed."
+          if [ "${{ needs.web.result }}" != "success" ]; then
+            echo "::error::web result was '${{ needs.web.result }}' — the web check failed; run 'pnpm --dir web check' locally"
+            exit 1
+          fi
+          echo "All main test shards, all Postgres contract shards, the uv.lock check and the web check passed."
 
   lint:
     # Advisory only (continue-on-error) — ruff + mypy surface issues but

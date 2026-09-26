@@ -3398,7 +3398,10 @@ comment), and each upload `sent` (it may have reached the tracker),
 (default `0`) saying how many uploads are coming on follow-up requests. It is
 what stops the outbound mirror sending the comment before its files exist —
 the same deferral, and the same deadline, as `expect_screenshot` on the
-report.
+report. With `attachment_count` of at least `1` the `body` may be empty: a
+comment can be only files. It is stored as `""`, and if none of its files
+reaches the tracker it is not sent at all. Blank text with no files announced
+is `400 missing_body`.
 
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
@@ -4143,6 +4146,12 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/next-actions/accept
 - /api/chat/sessions/{chat_id}/next-actions/memory
 - /api/chat/sessions/{chat_id}/files
+- /api/chat/sessions/{chat_id}/files/deck — `GET`. Renders a session-workspace
+  `.pptx` to per-slide PNGs for the chat deck preview pane, or reports the
+  render's progress; poll again with the returned `key` to skip re-reading
+  the file while it renders.
+- /api/chat/sessions/{chat_id}/files/deck/slide — `GET`. One rendered slide
+  PNG for a `key` the caller already resolved through `.../files/deck`.
 - /api/chat/sessions/{chat_id}/files/download
 - /api/chat/sessions/{chat_id}/files/preview
 - /api/chat/sessions/{chat_id}/files/publish
@@ -4202,7 +4211,11 @@ field ever being non-empty.
 - /api/chat/suggestions
 - /api/chat/status/ticket — `POST`, mints the one-shot ticket for the per-user
   session status WebSocket (`WS /api/chat/status/stream`, see `docs/architecture.md`)
-- /api/chat/uploads
+- /api/chat/uploads — `POST` records the owning chat (`chat_id`, required)
+  so delivery is scoped to it (TEAG-212); `GET` lists the caller's own
+  uploads across every one of their own chats
+- /api/chat/uploads/{upload_id}/attach — `POST`, widens an existing upload's
+  visibility into another of the caller's own chats (no file copy)
 - /api/chat/{session_id}/fork
 - /api/chat/{session_id}/invite
 - /api/chat/{session_id}/join-ticket

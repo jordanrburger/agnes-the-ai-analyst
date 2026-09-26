@@ -47,9 +47,59 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import argon2
 import pytest
+import typer.testing
 
 DURATIONS_PATH = Path(__file__).parent / ".test_durations"
+
+
+class _TestPasswordHasher(argon2.PasswordHasher):
+    """``PasswordHasher()`` at argon2's cheapest cost, for the test session.
+
+    - Production defaults (t=3, m=64 MiB, p=4) cost ~140 ms per hash or verify.
+    - Only the default construction changes; explicit parameters and hash/salt lengths are kept.
+    - Installed here, before any ``src``/``app`` module binds ``argon2.PasswordHasher``.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        if not args and not kwargs:
+            kwargs = {"time_cost": 1, "memory_cost": 8, "parallelism": 1}
+        super().__init__(*args, **kwargs)
+
+
+argon2.PasswordHasher = _TestPasswordHasher
+
+_typer_get_command = typer.testing._get_command
+_typer_commands: dict[tuple, tuple] = {}
+
+
+def _typer_shape(app) -> tuple:
+    """``app`` and every nested Typer app, as ids plus registered command counts and callback presence."""
+    return (
+        id(app),
+        len(app.registered_commands),
+        app.registered_callback is not None,
+        tuple(_typer_shape(group.typer_instance) for group in app.registered_groups if group.typer_instance),
+    )
+
+
+def _cached_get_command(app):
+    """``CliRunner.invoke``'s click command tree for ``app``, built once per shape of its whole tree.
+
+    - typer rebuilds the whole tree on every invoke (~67 ms for ``cli.main.app``).
+    - The key covers nested apps too, so a command added anywhere in the tree forces a rebuild.
+    """
+    key = _typer_shape(app)
+    hit = _typer_commands.get(key)
+    if hit is not None and hit[0] is app:
+        return hit[1]
+    command = _typer_get_command(app)
+    _typer_commands[key] = (app, command)
+    return command
+
+
+typer.testing._get_command = _cached_get_command
 
 # Default threshold in milliseconds of RECORDED duration, tuned to the scale
 # `.test_durations` was last measured on: the lane splits almost exactly along
@@ -90,6 +140,50 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=DEFAULT_LANE_BUDGET_MS,
         help=(f"Recorded-duration ceiling for --lane fast, in milliseconds (default {DEFAULT_LANE_BUDGET_MS:g})."),
     )
+    parser.addoption(
+        "--shard-files",
+        action="store",
+        default=None,
+        metavar="PATH",
+        help="Collect only the test files listed in PATH (one repo-relative path per line); ci.yml's test-shard.",
+    )
+
+
+_SHARD_FILES: pytest.StashKey[frozenset[Path]] = pytest.StashKey()
+
+
+def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
+    """The ``--shard-files`` list as resolved paths, or ``None`` without the option."""
+    listing = config.getoption("--shard-files")
+    if listing is None:
+        return None
+    if _SHARD_FILES not in config.stash:
+        root = config.rootpath
+        paths = frozenset(
+            (root / line.strip()).resolve() for line in Path(listing).read_text().splitlines() if line.strip()
+        )
+        if not paths:
+            raise pytest.UsageError(f"--shard-files {listing} lists no test files")
+        config.stash[_SHARD_FILES] = paths
+    return config.stash[_SHARD_FILES]
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Skip test files outside ``--shard-files``.
+
+    - pytest re-collects the enclosing package for every file given on the
+      command line, so ci.yml passes directories plus this list instead of
+      ~200 file paths.
+    - Only ``test_*.py`` / ``*_test.py`` files are filtered; directories and
+      conftests are always collected.
+    """
+    keep = _shard_files(config)
+    if keep is None or collection_path.suffix != ".py":
+        return None
+    name = collection_path.name
+    if (name.startswith("test_") or name.endswith("_test.py")) and collection_path.resolve() not in keep:
+        return True
+    return None
 
 
 def load_recorded_durations(path: Path = DURATIONS_PATH) -> dict[str, float]:
