@@ -9,6 +9,7 @@ import re as _re
 import shutil as _shutil
 import sys
 import time as _time
+import weakref
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -209,10 +210,7 @@ def _system_db_template() -> Path | None:
 
 if _TEMPLATE_ENABLED:
     import src.db as _src_db  # noqa: E402  (must follow the duckdb.connect patch above)
-
-    import weakref  # noqa: E402
-
-    from src.duckdb_conn import _open_duckdb  # noqa: E402
+    from src.duckdb_conn import _open_duckdb
 
     _orig_try_open_system_db = _src_db._try_open_system_db
     _orig_ensure_schema = _src_db._ensure_schema
