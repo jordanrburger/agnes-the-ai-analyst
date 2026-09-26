@@ -1637,9 +1637,12 @@ Why each piece earns its place:
   WebSocket, `sendBeacon`).
 - **`worker-src 'none'`** stops a service worker from installing itself as a
   persistent interceptor for the whole host.
-- **`script-src 'self' 'unsafe-inline'`** exists for the two vendored
-  libraries under `/_static/` and the author's own inline scripts — no
-  `https:`, so an artifact cannot pull a script off the network.
+- **`script-src 'self' 'unsafe-inline'`** exists for the vendored
+  visualization libraries under `/_static/` (mermaid, highlight.js,
+  Chart.js, Apache ECharts, D3, Tabulator, Three.js, KaTeX, Cytoscape.js,
+  anime.js, Rough.js — see `app/web/static/vendor/LICENSES.md`) and the
+  author's own inline scripts — no `https:`, so an artifact cannot pull a
+  script off the network.
 - **`Cache-Control: private, no-store`** rather than a revalidation policy:
   a reader's access is re-checked per request (grants can be revoked, a
   password epoch can move), so a shared cache holding one byte of a

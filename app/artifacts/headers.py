@@ -19,10 +19,11 @@ Why each piece earns its place:
 * ``worker-src 'none'`` stops a service worker from installing itself as a
   persistent interceptor for the whole host — the one capability that would
   outlive the document that asked for it.
-* ``script-src 'self' 'unsafe-inline'`` exists for the two vendored libraries
-  under ``/_static/`` and for the author's own inline scripts. Note what is
-  NOT there: no ``https:``, so an artifact cannot pull a script off the
-  network, and no ``'strict-dynamic'``.
+* ``script-src 'self' 'unsafe-inline'`` exists for the vendored visualization
+  libraries under ``/_static/`` (see ``app/web/static/vendor/LICENSES.md``)
+  and for the author's own inline scripts. Note what is NOT there: no
+  ``https:``, so an artifact cannot pull a script off the network, and no
+  ``'strict-dynamic'``.
 * ``frame-ancestors 'none'`` everywhere except ``/review/frame``
   (:data:`FRAME_CSP`), the one document the same-host review page embeds,
   and ``/v/{n}/embed`` (:func:`embed_csp`), the read-only preview the MAIN
@@ -97,7 +98,7 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
     ``sandbox`` (without ``allow-same-origin``) gives the document an opaque
     origin. CSP's ``'self'`` keyword is specified as a match against the
     document's ORIGIN, and an engine that takes that literally matches
-    nothing under this very policy, refusing the two vendored libraries and
+    nothing under this very policy, refusing the vendored libraries and
     the reader menu. A host source (``https://hub.example.com``) is matched
     against the request URL, which the sandbox does not touch — so the
     reader host is named explicitly and ``'self'`` stays only for engines
