@@ -6721,6 +6721,7 @@ def test_cancel_with_an_expected_turn_id_never_cancels_the_turn_that_replaced_it
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
         live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")  # delivered, its `done` not yet in
 
         # A replacement turn holds the stdin lock and installs its own id —
         # exactly what `_deliver_local_user_message` does — while the cancel
@@ -6731,7 +6732,10 @@ def test_cancel_with_an_expected_turn_id_never_cancels_the_turn_that_replaced_it
             if live._stdin_lock.locked() and not cancel_task.done():
                 break
             await asyncio.sleep(0.005)
+        # turn-a answered (its `done` popped it) and turn-b was delivered.
+        live.turns_undone.clear()
         live.turn_id = "turn-b"
+        live.turns_undone.append("turn-b")
         live._stdin_lock.release()
 
         assert await cancel_task == CANCEL_TURN_CHANGED
