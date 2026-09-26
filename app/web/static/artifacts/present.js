@@ -56,9 +56,14 @@
 
 html.agnes-presenting [data-agnes-slide-hidden] { display: none !important; }
 
+/* The toolbar OVERLAYS the slide (fixed, on top) rather than reserving
+   space at the bottom of the layout — a slide sized to exactly fill the
+   viewport (e.g. every panel at 'min-height: 100vh') must still render
+   full-bleed, with nothing reserved for chrome the reader may not even be
+   looking at (it auto-hides — see '.agnes-present-chrome[hidden]' and
+   present.js's 'scheduleHide'). */
 html.agnes-presenting body {
   overflow: hidden;
-  padding-bottom: 3.4rem;
 }
 
 /* Rule "single" always scrolls (there is nothing to hide/scale), and any
@@ -70,12 +75,16 @@ html.agnes-presenting.agnes-present-scroll body {
 
 [data-agnes-slide-text] { display: inline; }
 
-/* The scale factor lives in a custom property, set per element by
-   present.js via 'style.setProperty', rather than writing 'transform'
-   directly — an author's own inline 'transform' on the same element is
-   never overwritten, only this rule's contribution to the cascade is. */
+/* The scale factor and the centering offset each live in a custom
+   property, set per element by present.js via 'style.setProperty', rather
+   than writing 'transform' directly — an author's own inline 'transform'
+   on the same element is never overwritten, only this rule's contribution
+   to the cascade is. The translate is expressed in the element's own,
+   unscaled pixel space (it is applied outside the 'scale()' term), which is
+   what lets present.js re-center a slide that had to be scaled down instead
+   of leaving it pinned to its top-left corner. */
 [data-agnes-slide-scale] {
-  transform: scale(var(--agnes-present-scale, 1));
+  transform: translate(var(--agnes-present-tx, 0px), var(--agnes-present-ty, 0px)) scale(var(--agnes-present-scale, 1));
   transform-origin: top left;
 }
 
@@ -175,6 +184,7 @@ html.agnes-presenting.agnes-present-scroll body {
   var HEADING_RE = /^h[1-6]$/;
   var MIN_SCALE = 0.3;
   var RESIZE_DEBOUNCE_MS = 150;
+  var HIDE_DELAY_MS = 2500; // auto-hide the toolbar after this long without pointer/key activity
 
   var active = false;
   var styleEl = null;
@@ -194,6 +204,7 @@ html.agnes-presenting.agnes-present-scroll body {
   var htmlOriginalClass = null; // <html>'s `class` attribute before entry (null = absent)
   var fittedTracked = [];       // [{el, style}] — elements fitCurrentSlide touched, for exact restore
   var resizeTimer = null;
+  var hideTimer = null;
 
   function isChromeNode(node) {
     return !!(node && node.nodeType === 1 && node.hasAttribute && node.hasAttribute("data-agnes-chrome"));
@@ -369,30 +380,49 @@ html.agnes-presenting.agnes-present-scroll body {
     fittedTracked = [];
   }
 
-  /* Scales the UNION of `elsArray`'s boxes down to fit the viewport (above
-     the chrome), applying the same factor to each element individually via
-     the `--agnes-present-scale` custom property (see present.css) rather
-     than writing `transform` and clobbering an author's own inline one.
-     Returns whether the content still overflows at the scale floor, which
-     `show()` uses to allow scrolling instead of clipping. */
+  /* Scales the UNION of `elsArray`'s boxes down to fit the FULL viewport —
+     the toolbar overlays the slide rather than reserving space (see
+     present.css), so nothing here is subtracted for it. Applies the same
+     scale factor to every element via the `--agnes-present-scale` custom
+     property (see present.css) rather than writing `transform` and
+     clobbering an author's own inline one, and — when a scale is needed —
+     a single shared `--agnes-present-tx`/`-ty` translate that re-centers
+     the whole union horizontally and vertically, so a scaled-down slide
+     never sits pinned to its top-left corner. Returns whether the content
+     still overflows at the scale floor, which `show()` uses to allow
+     scrolling instead of clipping. */
   function fitElements(elsArray) {
     restoreFit();
     if (!elsArray.length) { return false; }
     var minTop = Infinity;
     var maxBottom = -Infinity;
+    var minLeft = Infinity;
+    var maxRight = -Infinity;
     elsArray.forEach(function (el) {
       var rect = el.getBoundingClientRect();
       if (rect.top < minTop) { minTop = rect.top; }
       if (rect.bottom > maxBottom) { maxBottom = rect.bottom; }
+      if (rect.left < minLeft) { minLeft = rect.left; }
+      if (rect.right > maxRight) { maxRight = rect.right; }
     });
     var height = maxBottom - minTop;
-    var available = window.innerHeight - (chromeEl ? chromeEl.offsetHeight : 0) - 16;
-    if (height <= 0 || height <= available) { return false; }
-    var scale = Math.max(MIN_SCALE, available / height);
+    var width = maxRight - minLeft;
+    var availableHeight = window.innerHeight;
+    var availableWidth = window.innerWidth;
+    if (height <= 0 || width <= 0 || (height <= availableHeight && width <= availableWidth)) { return false; }
+    var scale = Math.max(MIN_SCALE, Math.min(1, availableHeight / height, availableWidth / width));
+    /* Translate is computed once for the whole union — in the UNSCALED
+       pixel space each element's own `transform-origin: top left` leaves
+       its corner in place, so the same shift centers every kept element
+       together rather than each individually. */
+    var tx = (availableWidth - width * scale) / 2 - minLeft;
+    var ty = (availableHeight - height * scale) / 2 - minTop;
     elsArray.forEach(function (el) {
       fittedTracked.push({ el: el, style: el.getAttribute("style") });
       el.setAttribute("data-agnes-slide-scale", "");
       el.style.setProperty("--agnes-present-scale", String(scale));
+      el.style.setProperty("--agnes-present-tx", tx + "px");
+      el.style.setProperty("--agnes-present-ty", ty + "px");
     });
     return scale <= MIN_SCALE;
   }
@@ -532,6 +562,7 @@ html.agnes-presenting.agnes-present-scroll body {
   function toggleList(open) {
     listEl.hidden = open === undefined ? !listEl.hidden : !open;
     listBtn.setAttribute("aria-expanded", listEl.hidden ? "false" : "true");
+    showToolbar(); // opening/closing the list is activity, and the list stays reachable while open
   }
 
   function destroyChrome() {
@@ -543,6 +574,51 @@ html.agnes-presenting.agnes-present-scroll body {
     fsBtn = null;
     counterEl = null;
     prevBtn = null;
+  }
+
+  /* Whether the toolbar (or its open slide list) currently holds focus —
+     `scheduleHide` never hides it in that case, and the Tab trap must be
+     able to find its controls even while auto-hidden (see `onKeydown`,
+     which calls `showToolbar` on every keypress before `trapTab` runs). */
+  function chromeHasFocus() {
+    var target = document.activeElement;
+    if (!target) { return false; }
+    if (chromeEl && chromeEl.contains(target)) { return true; }
+    if (listEl && !listEl.hidden && listEl.contains(target)) { return true; }
+    return false;
+  }
+
+  /* Auto-hide (design fix): the toolbar is shown on entry and on any
+     pointer movement or key press, and hides itself again after
+     `HIDE_DELAY_MS` of inactivity — never while it (or the open slide
+     list) has focus, and never while the slide list is open. */
+  function scheduleHide() {
+    if (hideTimer) { window.clearTimeout(hideTimer); hideTimer = null; }
+    hideTimer = window.setTimeout(function () {
+      hideTimer = null;
+      if (!active || !chromeEl) { return; }
+      if (chromeHasFocus()) { return; }
+      if (listEl && !listEl.hidden) { return; }
+      chromeEl.hidden = true;
+    }, HIDE_DELAY_MS);
+  }
+
+  function showToolbar() {
+    if (!active || !chromeEl) { return; }
+    chromeEl.hidden = false;
+    scheduleHide();
+  }
+
+  function onPointerActivity() {
+    if (!active) { return; }
+    showToolbar();
+  }
+
+  function onChromeFocusIn(ev) {
+    if (!active) { return; }
+    if ((chromeEl && chromeEl.contains(ev.target)) || (listEl && listEl.contains(ev.target))) {
+      showToolbar();
+    }
   }
 
   /* Toggles full screen rather than only ever requesting it, and never
@@ -612,6 +688,7 @@ html.agnes-presenting.agnes-present-scroll body {
 
   function onKeydown(ev) {
     if (!active) { return; }
+    showToolbar(); // any key press is activity — un-hides before the Tab trap looks for focusables
     if (ev.key === "Escape") {
       if (menuIsOpen()) { return; }
       if (document.fullscreenElement) {
@@ -661,10 +738,21 @@ html.agnes-presenting.agnes-present-scroll body {
 
     var startIndex = typeof startAt === "number" && !isNaN(startAt) ? startAt - 1 : 0;
     show(startIndex);
-    if (prevBtn && prevBtn.focus) { prevBtn.focus(); }
+    /* No autofocus into the toolbar here (unlike the reader menu's own
+       dialog pattern): every navigation key already works from the
+       document-level `onKeydown` regardless of focus, and starting with
+       nothing focused inside the toolbar is what lets it auto-hide after
+       entry — an initial `prevBtn.focus()` would satisfy "never hidden
+       while it has focus" forever, since nothing else moves focus away on
+       its own. Tab still reaches it: `trapTab` sends focus to the first
+       control when nothing in the toolbar currently has it. */
     document.addEventListener("keydown", onKeydown, true);
     document.addEventListener("fullscreenchange", onFullscreenChange);
     window.addEventListener("resize", onWindowResize);
+    document.addEventListener("mousemove", onPointerActivity);
+    document.addEventListener("pointermove", onPointerActivity);
+    document.addEventListener("focusin", onChromeFocusIn);
+    showToolbar();
   }
 
   function exit() {
@@ -673,7 +761,11 @@ html.agnes-presenting.agnes-present-scroll body {
     document.removeEventListener("keydown", onKeydown, true);
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     window.removeEventListener("resize", onWindowResize);
+    document.removeEventListener("mousemove", onPointerActivity);
+    document.removeEventListener("pointermove", onPointerActivity);
+    document.removeEventListener("focusin", onChromeFocusIn);
     if (resizeTimer) { window.clearTimeout(resizeTimer); resizeTimer = null; }
+    if (hideTimer) { window.clearTimeout(hideTimer); hideTimer = null; }
     if (document.fullscreenElement) { document.exitFullscreen(); }
     clearHidden();
     restoreFit();

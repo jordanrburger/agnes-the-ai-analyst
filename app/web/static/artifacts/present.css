@@ -21,9 +21,14 @@
 
 html.agnes-presenting [data-agnes-slide-hidden] { display: none !important; }
 
+/* The toolbar OVERLAYS the slide (fixed, on top) rather than reserving
+   space at the bottom of the layout — a slide sized to exactly fill the
+   viewport (e.g. every panel at 'min-height: 100vh') must still render
+   full-bleed, with nothing reserved for chrome the reader may not even be
+   looking at (it auto-hides — see '.agnes-present-chrome[hidden]' and
+   present.js's 'scheduleHide'). */
 html.agnes-presenting body {
   overflow: hidden;
-  padding-bottom: 3.4rem;
 }
 
 /* Rule "single" always scrolls (there is nothing to hide/scale), and any
@@ -35,12 +40,16 @@ html.agnes-presenting.agnes-present-scroll body {
 
 [data-agnes-slide-text] { display: inline; }
 
-/* The scale factor lives in a custom property, set per element by
-   present.js via 'style.setProperty', rather than writing 'transform'
-   directly — an author's own inline 'transform' on the same element is
-   never overwritten, only this rule's contribution to the cascade is. */
+/* The scale factor and the centering offset each live in a custom
+   property, set per element by present.js via 'style.setProperty', rather
+   than writing 'transform' directly — an author's own inline 'transform'
+   on the same element is never overwritten, only this rule's contribution
+   to the cascade is. The translate is expressed in the element's own,
+   unscaled pixel space (it is applied outside the 'scale()' term), which is
+   what lets present.js re-center a slide that had to be scaled down instead
+   of leaving it pinned to its top-left corner. */
 [data-agnes-slide-scale] {
-  transform: scale(var(--agnes-present-scale, 1));
+  transform: translate(var(--agnes-present-tx, 0px), var(--agnes-present-ty, 0px)) scale(var(--agnes-present-scale, 1));
   transform-origin: top left;
 }
 

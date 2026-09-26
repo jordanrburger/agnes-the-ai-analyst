@@ -384,17 +384,84 @@ def test_present_js_reenters_on_hashchange():
     assert re.search(r'addEventListener\("hashchange",\s*tryHashEntry\)', js)
 
 
-def test_status_badge_and_menu_button_lift_above_the_presenter_toolbar():
-    """The collapsed status badge (bottom-left) and the reader-menu button
-    (bottom-right) both sit at the same z-index/edge as the presenter
-    toolbar's full-width bar (bottom, spec §3), so entering presentation mode
-    used to bury the badge under the toolbar and the toolbar's Exit button
-    under the menu button (final-review finding B2). Both must move clear of
-    the toolbar while ``html.agnes-presenting`` is set."""
+def test_status_badge_moves_to_the_top_right_corner_while_presenting():
+    """The collapsed status badge is the forced "Draft/Expired/Data held"
+    signal (spec §2) and must stay visible even during a presentation, but it
+    used to sit at the same bottom-left corner the presenter toolbar
+    overlays. It now moves to a small badge in the top-right corner while
+    ``html.agnes-presenting`` is set, clear of both the toolbar and the
+    reader-menu button (which hides outright, see the test below) — a real
+    demo-deck regression (v3)."""
     status_css = (STATIC / "status-bar.css").read_text()
+    rule = re.search(r"html\.agnes-presenting\s+\.pubstatus-badge\s*\{([^}]*)\}", status_css)
+    assert rule, "expected a presenting rule for .pubstatus-badge"
+    body = rule.group(1)
+    assert re.search(r"top:\s*\.6rem", body)
+    assert re.search(r"right:\s*\.6rem", body)
+    assert "bottom: auto" in body
+    assert "left: auto" in body
+    assert re.search(r"font-size:\s*\.62rem", body)
+
+
+def test_reader_menu_button_and_panel_hide_while_presenting():
+    """The reader-menu "?" button (and its panel) used to be lifted above
+    the presenter toolbar, but the toolbar's own controls already cover that
+    corner and offer their own way out — so the menu button and panel simply
+    hide while ``html.agnes-presenting`` is set (pure CSS, so both return on
+    exit with no JS bookkeeping) rather than staying reachable over slide
+    content (a real demo-deck regression, v3)."""
     menu_css = (STATIC / "menu.css").read_text()
-    assert re.search(r"html\.agnes-presenting\s+\.pubstatus-badge\s*\{[^}]*bottom:\s*4rem", status_css)
-    assert re.search(r"html\.agnes-presenting\s+\.pubmenu-btn\s*\{[^}]*bottom:\s*4rem", menu_css)
+    assert re.search(r"html\.agnes-presenting\s+\.pubmenu-btn\s*\{\s*display:\s*none;\s*\}", menu_css)
+    assert re.search(r"html\.agnes-presenting\s+\.pubmenu\s*\{\s*display:\s*none;\s*\}", menu_css)
+
+
+def test_present_toolbar_overlays_rather_than_reserving_body_padding():
+    """A slide sized to exactly fill the viewport (e.g. every panel at
+    ``min-height: 100vh``) must render full-bleed: the toolbar now overlays
+    the slide instead of reserving space via a bottom body padding, which
+    used to force every full-viewport slide into an unwanted, top-left
+    anchored scale-down (a real demo-deck regression, v3)."""
+    css = (STATIC / "present.css").read_text()
+    assert "padding-bottom" not in css
+
+
+def test_present_fit_scales_against_the_full_viewport_and_centers():
+    """``fitElements`` used to reserve ``chromeEl.offsetHeight`` out of the
+    available height (so the toolbar shrank every slide that would otherwise
+    fit) and always anchored the scaled result at its own top-left corner,
+    leaving a blank strip at the bottom/right of a full-bleed slide (v3).
+    The fix fits against the whole viewport in both dimensions and computes a
+    shared translate that centers the scaled union instead."""
+    js = _code(STATIC / "present.js")
+    assert "chromeEl.offsetHeight" not in js
+    assert "window.innerHeight" in js
+    assert "window.innerWidth" in js
+    assert "--agnes-present-tx" in js
+    assert "--agnes-present-ty" in js
+
+
+def test_present_toolbar_auto_hides_and_reappears_on_activity():
+    """The toolbar auto-hides after ~2.5s of inactivity and reappears on
+    pointer movement, a key press, or focus landing on one of its own
+    controls — but never while it (or its open slide list) holds focus, and
+    never while the slide list is open (v3, real demo-deck regression)."""
+    js = _code(STATIC / "present.js")
+    assert re.search(r"HIDE_DELAY_MS\s*=\s*2500", js)
+    assert 'addEventListener("mousemove", onPointerActivity)' in js
+    assert 'addEventListener("pointermove", onPointerActivity)' in js
+    assert 'addEventListener("focusin", onChromeFocusIn)' in js
+    assert "function chromeHasFocus" in js
+    assert "if (chromeHasFocus()) { return; }" in js
+    assert "if (listEl && !listEl.hidden) { return; }" in js
+
+
+def test_present_keydown_shows_toolbar_before_the_tab_trap_runs():
+    """A hidden toolbar must still be reachable by Tab: any key press shows
+    it again before ``trapTab`` looks for focusable controls, so an
+    auto-hidden toolbar never strands keyboard focus (v3)."""
+    js = _code(STATIC / "present.js")
+    keydown = js.split("function onKeydown(ev) {", 1)[1].split("\n  }", 1)[0]
+    assert "showToolbar();" in keydown.split('if (ev.key === "Tab")')[0]
 
 
 def test_status_bar_static_file_registered():

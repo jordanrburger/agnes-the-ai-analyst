@@ -93,9 +93,19 @@
 
 /* Presenting (spec §3): the presenter toolbar is a full-width bar pinned
    to the SAME bottom edge at the SAME z-index, so the badge would sit
-   underneath it. Lift the badge clear of the toolbar's height while
-   'html.agnes-presenting' is set. */
-html.agnes-presenting .pubstatus-badge { bottom: 4rem; }
+   underneath (and, now that the toolbar overlays the slide instead of
+   reserving space, ON TOP of) it. The badge is the forced "Draft/Expired/
+   Data held" signal and must stay visible even while presenting, so it
+   moves to the top-right corner instead, small, clear of both the toolbar
+   and the reader-menu button (which hides outright — see menu.css). */
+html.agnes-presenting .pubstatus-badge {
+  left: auto;
+  right: .6rem;
+  bottom: auto;
+  top: .6rem;
+  padding: .18rem .5rem;
+  font-size: .62rem;
+}
 
 @media (prefers-color-scheme: dark) {
   .pubstatus-stack { border-color: #22303f; }

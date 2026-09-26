@@ -47,12 +47,14 @@
 .pubmenu-btn:hover { opacity: .9; }
 .pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
 
-/* Presenting (spec §3): the presenter toolbar's Exit button lives at the
-   toolbar's right edge, directly under this button's fixed bottom-right
-   corner. Lift both the button and its menu clear of the toolbar's height
-   while 'html.agnes-presenting' is set. */
-html.agnes-presenting .pubmenu-btn { bottom: 4rem; }
-html.agnes-presenting .pubmenu { bottom: 7.2rem; }
+/* Presenting (spec §3): the presenter toolbar's own controls (including its
+   Exit button) cover this corner, and the toolbar itself already offers a
+   "Present" exit path — so the reader-menu button (and its panel, in case
+   it was already open) simply hides while 'html.agnes-presenting' is set,
+   rather than being lifted above the toolbar. Pure CSS, so it returns on
+   exit with no JS bookkeeping. */
+html.agnes-presenting .pubmenu-btn { display: none; }
+html.agnes-presenting .pubmenu { display: none; }
 
 .pubmenu {
   position: fixed;
