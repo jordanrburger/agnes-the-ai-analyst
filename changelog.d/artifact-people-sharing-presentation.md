@@ -77,3 +77,5 @@
   them with no request to a third-party font provider. The ten starter
   design systems now reference the bundled stylesheet instead of
   `fonts.googleapis.com`.
+- **A "For readers" panel on the artifact page** holds the Presentation
+  setting and the reader-menu switch; Lifecycle keeps status and expiry.
