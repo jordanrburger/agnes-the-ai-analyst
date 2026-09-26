@@ -351,6 +351,140 @@ def test_share_refuses_an_unknown_role(runner, api):
     assert result.exit_code == 2
 
 
+def test_cli_share_user_adds_without_touching_groups(runner, api):
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": ["g1"], "levels": {}, "users": []}),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": ["g1"],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "a@x.com", "--level", "reader"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
+
+
+def test_cli_remove_user(runner, api):
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+            },
+        ),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--remove-user", "a@x.com"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": []}
+
+
+def test_cli_remove_user_is_case_insensitive(runner, api):
+    """The existing grant is stored as ``a@x.com``; ``--remove-user
+    Bob@x.com``-style case must still find it (final-review finding B6)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "read"}],
+            },
+        ),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--remove-user", "Bob@x.com"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": []}
+
+
+def test_cli_share_user_re_level_different_case_does_not_duplicate(runner, api):
+    """Re-granting the same person at a different case must overwrite their
+    one entry, never add a second one keyed by the different case
+    (final-review finding B6)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "read"}],
+            },
+        ),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "manage"}],
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "Bob@x.com", "--level", "editor"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "bob@x.com", "level": "manage"}]}
+
+
+def test_cli_share_user_without_level_defaults_to_reader(runner, api):
+    """``--user`` with no ``--level`` grants Reader, matching the docs/MCP
+    default (final-review finding B7)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={"group_ids": [], "levels": {}, "users": [{"user_id": "u1", "email": "a@x.com", "level": "read"}]},
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "a@x.com"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
+
+
+def test_cli_share_bare_level_without_group_or_user_errors(runner, api):
+    """A bare ``--level`` with neither ``--group`` nor ``--user`` must error,
+    not silently fall through to the listing view (final-review finding
+    B8)."""
+    result = runner.invoke(app, ["artifact", "share", "p1", "--level", "reader"])
+    assert result.exit_code == 2
+    assert "--group" in result.output or "--user" in result.output
+
+
 def test_purge_requires_yes(runner, api):
     result = runner.invoke(app, ["artifact", "purge", "p1"])
     assert result.exit_code == 2
@@ -1064,6 +1198,35 @@ def test_settings_rejects_an_unknown_status(runner, api):
     assert result.exit_code == 2
 
 
+def test_settings_presentation_sets_the_mode(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "presentation": "start"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--presentation", "start"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"presentation": "start"}
+
+
+def test_settings_rejects_an_unknown_presentation(runner, api):
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--presentation", "everyone"])
+    assert result.exit_code == 2
+
+
+def test_settings_expires_sets_the_date(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "status": "final"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--status", "final", "--expires", "2026-12-31"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"status": "final", "expires_at": "2026-12-31"}
+
+
+def test_cli_expires_none_clears(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "expires_at": None}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--expires", "none"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"expires_at": None}
+
+
 def test_links_prints_every_reader_url(runner, api):
     api.route(
         "GET",
@@ -1099,6 +1262,25 @@ def test_share_without_flags_shows_the_current_sharing(runner, api):
     assert "g1  Reader" in result.output
     assert "g2  Editor" in result.output
     assert not [c for c in api.calls if c[0] == "PUT"]
+
+
+def test_share_without_flags_shows_people_too(runner, api):
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "visibility": "shared",
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "manage"}],
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "a@x.com  Editor" in result.output
 
 
 def test_list_live_filter(runner, api):

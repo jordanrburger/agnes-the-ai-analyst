@@ -31,12 +31,14 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.artifacts.grants import GrantDiff
+
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
     "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
-    "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, "
-    "created_at, updated_at"
+    "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
+    "presentation, created_at, updated_at"
 )
 
 #: The data settings that decide WHICH authority produces an artifact's live
@@ -79,6 +81,8 @@ _SETTINGS_WHITELIST = frozenset(
         "password_hash",
         "trashed_at",
         "owner_user_id",
+        "expires_at",
+        "presentation",
         # Wave 2 Task 5: readership is toggled through the generic settings
         # PATCH (spec §3), unlike the other wave-2 columns in
         # ``_DATA_SETTINGS_WHITELIST`` above — it carries no extra
@@ -105,11 +109,16 @@ _LIST_SORTS = {
 #: Who may see an artifact's open counts in the list: readership must be on,
 #: and the caller must be the owner, hold ``manage`` through a group, or be an
 #: admin — the audience of ``GET /api/artifacts/{id}/reads``.
-#: The caller is an Editor of the row: admin, owner, or a ``manage`` grant.
+#: The caller is an Editor of the row: admin, owner, a ``manage`` group
+#: grant, or a direct ``manage`` grant (``artifact_user_grants``, spec §1) —
+#: a person shared with directly at Editor counts exactly like a group
+#: Editor for the "may see every open thread" check.
 _EDITS = (
     "(:is_admin OR p.owner_user_id = :uid OR EXISTS ("
     "SELECT 1 FROM artifact_grants mg WHERE mg.artifact_id = p.id "
-    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage'))"
+    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage') OR EXISTS ("
+    "SELECT 1 FROM artifact_user_grants mug WHERE mug.artifact_id = p.id "
+    "AND mug.user_id = :uid AND mug.level = 'manage'))"
 )
 _OPENS_VISIBLE = f"(p.readership_enabled AND {_EDITS})"
 
@@ -136,6 +145,10 @@ def _escape_like(value: str) -> str:
 
 #: Ordering for "the strongest level these groups give me".
 _LEVEL_RANK = {"contribute": 1, "manage": 2}
+
+#: Ordering for a direct user grant's three stored levels — whether
+#: ``replace_user_grants`` reports a level change as a raise or a lowering.
+_USER_LEVEL_RANK = {"read": 1, "contribute": 2, "manage": 3}
 
 
 def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
@@ -440,6 +453,17 @@ class ArtifactsPgRepository:
                        SELECT 'everyone' WHERE p.visibility = 'instance' AND p.instance_audience = 'everyone'
                      ) via ORDER BY x
                    ) AS via_group_ids,
+                   EXISTS (
+                     SELECT 1 FROM artifact_user_grants ug
+                      WHERE ug.artifact_id = p.id AND ug.user_id = :uid
+                   ) AS shared_directly,
+                   EXISTS (
+                     SELECT 1 FROM artifact_user_grants ug
+                      WHERE ug.artifact_id = p.id AND ug.user_id = :uid AND ug.seen_at IS NULL
+                   ) AS new_for_me,
+                   EXISTS (
+                     SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id
+                   ) AS has_user_grants,
                    (SELECT COUNT(*) FROM artifact_comment_threads t
                      WHERE t.artifact_id = p.id AND t.status = 'open'
                        AND (p.comments_visible OR t.author_user_id = :uid OR {_EDITS})) AS open_comments,
@@ -476,6 +500,9 @@ class ArtifactsPgRepository:
             row = _row(r) or {}
             total = int(row.pop("total_count") or 0)
             row["open_comments"] = int(row["open_comments"] or 0)
+            row["shared_directly"] = bool(row.get("shared_directly"))
+            row["new_for_me"] = bool(row.get("new_for_me"))
+            row["has_user_grants"] = bool(row.get("has_user_grants"))
             for key in ("opens_total", "opens_unique"):
                 if row[key] is not None:
                     row[key] = int(row[key])
@@ -600,7 +627,9 @@ class ArtifactsPgRepository:
             "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
             "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
             "AND pg.group_id = ANY(:groups)) "
-            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone'))"
+            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') "
+            "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id "
+            "AND ug.user_id = :uid))"
         )
         where = {
             "mine": own,
@@ -1363,46 +1392,57 @@ class ArtifactsPgRepository:
         }
 
     # -- above-read grants ---------------------------------------------
-    def grants_for(self, artifact_id: str) -> list[dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text("SELECT * FROM artifact_grants WHERE artifact_id = :pid ORDER BY group_id"),
-                    {"pid": artifact_id},
-                )
-                .mappings()
-                .all()
-            )
+    def grants_for(self, artifact_id: str, *, conn: Connection | None = None) -> list[dict[str, Any]]:
+        """Every above-read group level. ``conn`` reads inside the caller's
+        transaction, so a sharing write sees its own uncommitted levels."""
+        statement = sa.text("SELECT * FROM artifact_grants WHERE artifact_id = :pid ORDER BY group_id")
+        if conn is not None:
+            return [dict(r) for r in conn.execute(statement, {"pid": artifact_id}).mappings().all()]
+        with self._engine.connect() as own:
+            rows = own.execute(statement, {"pid": artifact_id}).mappings().all()
         return [dict(r) for r in rows]
 
-    def set_grant(self, artifact_id: str, group_id: str, level: str, *, assigned_by: str | None = None) -> None:
+    def set_grant(
+        self,
+        artifact_id: str,
+        group_id: str,
+        level: str,
+        *,
+        assigned_by: str | None = None,
+        conn: Connection | None = None,
+    ) -> None:
         """Upsert one above-read level.
 
         This writes ``artifact_grants`` only. The matching plain-read
         ``resource_grants`` row that makes the artifact visible at all is
         the access layer's job, so that ``/admin/access`` stays the single
-        place a read grant is created and revoked.
+        place a read grant is created and revoked. ``conn`` writes in the
+        caller's transaction (the sharing PUT, spec §1 Atomicity).
         """
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO artifact_grants (artifact_id, group_id, level, assigned_by)
-                    VALUES (:pid, :gid, :level, :by)
-                    ON CONFLICT (artifact_id, group_id)
-                    DO UPDATE SET level = EXCLUDED.level, assigned_by = EXCLUDED.assigned_by,
-                                  assigned_at = current_timestamp
-                    """
-                ),
-                {"pid": artifact_id, "gid": group_id, "level": level, "by": assigned_by},
-            )
+        statement = sa.text(
+            """
+            INSERT INTO artifact_grants (artifact_id, group_id, level, assigned_by)
+            VALUES (:pid, :gid, :level, :by)
+            ON CONFLICT (artifact_id, group_id)
+            DO UPDATE SET level = EXCLUDED.level, assigned_by = EXCLUDED.assigned_by,
+                          assigned_at = current_timestamp
+            """
+        )
+        params = {"pid": artifact_id, "gid": group_id, "level": level, "by": assigned_by}
+        if conn is not None:
+            conn.execute(statement, params)
+            return
+        with self._engine.begin() as own:
+            own.execute(statement, params)
 
-    def remove_grant(self, artifact_id: str, group_id: str) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("DELETE FROM artifact_grants WHERE artifact_id = :pid AND group_id = :gid"),
-                {"pid": artifact_id, "gid": group_id},
-            )
+    def remove_grant(self, artifact_id: str, group_id: str, *, conn: Connection | None = None) -> None:
+        statement = sa.text("DELETE FROM artifact_grants WHERE artifact_id = :pid AND group_id = :gid")
+        params = {"pid": artifact_id, "gid": group_id}
+        if conn is not None:
+            conn.execute(statement, params)
+            return
+        with self._engine.begin() as own:
+            own.execute(statement, params)
 
     def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
         """The STRONGEST level these groups give, or ``None``.
@@ -1420,6 +1460,134 @@ class ArtifactsPgRepository:
             ).scalars()
             best = max((lv for lv in levels), key=lambda lv: _LEVEL_RANK.get(lv, 0), default=None)
         return best
+
+    # -- direct, per-user grants (migration 0167, spec §1 Data) --------
+    def user_grants_for(self, artifact_id: str) -> list[dict[str, Any]]:
+        """Every direct grant on this artifact, joined to ``users`` for
+        ``email``/``name`` — what the Share dialog's people list shows."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT g.user_id, u.email, u.name, g.level, g.assigned_by, g.assigned_at, g.seen_at "
+                        "FROM artifact_user_grants g JOIN users u ON u.id = g.user_id "
+                        "WHERE g.artifact_id = :pid ORDER BY g.assigned_at"
+                    ),
+                    {"pid": artifact_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def user_level(self, artifact_id: str, user_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT level FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid"),
+                {"pid": artifact_id, "uid": user_id},
+            ).scalar()
+
+    def share_user_ids(self, artifact_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text("SELECT user_id FROM artifact_user_grants WHERE artifact_id = :pid"),
+                    {"pid": artifact_id},
+                ).scalars()
+            )
+
+    def mark_user_grant_seen(self, artifact_id: str, user_id: str) -> bool:
+        """Clear the "New" badge on this user's direct grant, the first
+        time they open the artifact (fix round 1, CRITICAL 1).
+
+        Independent of ``readership_enabled`` — ``seen_at`` is not a
+        readership metric, so a reader route calls this unconditionally,
+        the same way ``artifact_reads`` recording is unconditional at the
+        call site even though the repository below it may no-op. A no-op
+        (returns ``False``) when the grant does not exist or was already
+        seen; the caller (``app/api/artifacts_reader.py::_record_read``) is
+        best-effort and never surfaces this either way.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE artifact_user_grants SET seen_at = current_timestamp "
+                    "WHERE artifact_id = :pid AND user_id = :uid AND seen_at IS NULL RETURNING 1"
+                ),
+                {"pid": artifact_id, "uid": user_id},
+            )
+            return result.first() is not None
+
+    def remove_user_grant(self, conn: Connection, artifact_id: str, user_id: str) -> bool:
+        """Drop one person's direct grant, in the caller's transaction.
+
+        Ownership transfer uses it: the new owner's grant is superseded by
+        ownership and must not outlive a later transfer away from them."""
+        return (
+            conn.execute(
+                sa.text("DELETE FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid RETURNING 1"),
+                {"pid": artifact_id, "uid": user_id},
+            ).first()
+            is not None
+        )
+
+    def replace_user_grants(
+        self, conn: Connection, artifact_id: str, grants: dict[str, str], *, actor_id: str
+    ) -> GrantDiff:
+        """Write the desired end state ``{user_id: level}`` and report the diff.
+
+        Runs in the CALLER's transaction (``conn``), never its own — the
+        sharing PUT writes group grants, direct grants and the
+        ``share_generation`` bump together (spec §1 API, Atomicity). Only the
+        rows that actually change are written, so ``assigned_at`` (the "New"
+        badge clock) is untouched for a user whose level did not move.
+        """
+        current = {
+            r["user_id"]: r["level"]
+            for r in conn.execute(
+                sa.text("SELECT user_id, level FROM artifact_user_grants WHERE artifact_id = :pid"),
+                {"pid": artifact_id},
+            )
+            .mappings()
+            .all()
+        }
+        added: list[tuple[str, str]] = []
+        raised: list[tuple[str, str]] = []
+        lowered: list[tuple[str, str]] = []
+        removed: list[tuple[str, str]] = []
+
+        for user_id, level in grants.items():
+            before = current.get(user_id)
+            if before is None:
+                added.append((user_id, level))
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_user_grants (artifact_id, user_id, level, assigned_by, assigned_at) "
+                        "VALUES (:pid, :uid, :level, :by, current_timestamp)"
+                    ),
+                    {"pid": artifact_id, "uid": user_id, "level": level, "by": actor_id},
+                )
+            elif before != level:
+                rank_before = _USER_LEVEL_RANK.get(before, 0)
+                rank_after = _USER_LEVEL_RANK.get(level, 0)
+                (raised if rank_after > rank_before else lowered).append((user_id, level))
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_user_grants SET level = :level, assigned_by = :by, "
+                        "assigned_at = current_timestamp WHERE artifact_id = :pid AND user_id = :uid"
+                    ),
+                    {"pid": artifact_id, "uid": user_id, "level": level, "by": actor_id},
+                )
+
+        for user_id, level in current.items():
+            if user_id not in grants:
+                removed.append((user_id, level))
+                conn.execute(
+                    sa.text("DELETE FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid"),
+                    {"pid": artifact_id, "uid": user_id},
+                )
+
+        return GrantDiff(added=added, raised=raised, lowered=lowered, removed=removed)
 
     # -- quota counters ------------------------------------------------
     def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str) -> int:

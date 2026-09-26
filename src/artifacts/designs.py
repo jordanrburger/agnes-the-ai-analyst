@@ -157,6 +157,15 @@ class DesignLimits:
         )
 
 
+#: The bundled, self-hosted design-system font stylesheet (see
+#: ``app/web/static/artifacts/fonts/fonts.css``), always accepted as a
+#: ``fonts[].href`` regardless of ``font_hosts`` -- it is Agnes's own byte on
+#: the reader host, not an external font provider, so the host allowlist
+#: (which exists to bound what a THIRD PARTY may see on every request) does
+#: not apply to it.
+BUNDLED_FONTS_HREF = "/_static/fonts/fonts.css"
+
+
 def _f(path: str, message: str) -> dict[str, str]:
     return {"path": path, "message": message}
 
@@ -373,6 +382,9 @@ def validate_bundle(raw: Any, *, limits: DesignLimits) -> tuple[dict, list[dict[
     for i, item in enumerate(fonts):
         p = f"/bundle/fonts/{i}/href"
         href = item.get("href") if isinstance(item, dict) else None
+        if href == BUNDLED_FONTS_HREF:
+            norm_fonts.append({"href": href})
+            continue
         parts = urlsplit(href) if isinstance(href, str) else None
         if parts is None or parts.scheme != "https":
             findings.append(_f(p, "must be an https URL"))

@@ -193,6 +193,74 @@ def test_trash_restore_purge_cycle(state_backend, seeded_app_both):
     assert c.get(f"/api/artifacts/{pub['id']}", headers=tok).status_code == 404
 
 
+def test_api_null_clears_omitted_keeps(state_backend, seeded_app_both):
+    """Task 10: PATCH ``expires_at: null`` clears it, an omitted key keeps it."""
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    refused = c.patch(base, json={"expires_at": "2026-12-31"}, headers=tok)
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "expiry_requires_final"
+
+    finalized = c.patch(base, json={"status": "final", "expires_at": "2026-12-31"}, headers=tok)
+    assert finalized.status_code == 200 and finalized.json()["status"] == "final"
+    assert finalized.json()["expires_at"] is not None
+
+    kept = c.patch(base, json={"title": "Still final"}, headers=tok)
+    assert kept.status_code == 200 and kept.json()["expires_at"] is not None
+
+    cleared = c.patch(base, json={"expires_at": None}, headers=tok)
+    assert cleared.status_code == 200
+    assert cleared.json()["expires_at"] is None and cleared.json()["status"] == "final"
+
+
+def test_api_unparseable_expiry_is_422_not_500(state_backend, seeded_app_both):
+    """An expiry string ``parse_expiry`` cannot parse (e.g. ``2026/12/31``,
+    ``tomorrow``) must be a typed 422, not an unhandled 500 from a bare
+    ``ValueError`` (final-review finding B3)."""
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    # 2026-02-30 matches the YYYY-MM-DD shape but is no calendar day
+    # (ValueError); 9999-12-31 is one, but its next-day boundary overflows
+    # (OverflowError) — both used to escape as a 500 (PR #2961 review).
+    for bad in ("2026/12/31", "tomorrow", "2026-02-30", "9999-12-31", "9999-12-31T23:00:00-05:00"):
+        r = c.patch(base, json={"status": "final", "expires_at": bad}, headers=tok)
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["error"] == "invalid_expiry"
+
+
+def test_api_presentation_defaults_and_set_each_value(state_backend, seeded_app_both):
+    """Fix round 2: ``presentation`` defaults to ``available`` (today's
+    behaviour), an Editor can set each value, and it persists."""
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+    assert pub["presentation"] == "available"
+
+    for mode in ("off", "start", "available"):
+        updated = c.patch(base, json={"presentation": mode}, headers=tok)
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["presentation"] == mode
+        fetched = c.get(base, headers=tok)
+        assert fetched.json()["presentation"] == mode
+
+
+def test_api_invalid_presentation_is_422(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    r = c.patch(base, json={"presentation": "weird"}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_presentation"
+
+
 def test_admin_usage_and_transfer_ownership(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]

@@ -650,7 +650,12 @@ curl -s -X POST "$AGNES/api/design-systems/acme-corporate/versions" -H "Authoriz
 Defaults (editable under `artifacts.limits.design_systems.*`): 20 design
 systems per owner, 50 versions per system (20 per UTC day), 5000 tokens,
 100 components, 12-colour palette, `fonts.googleapis.com` the only allowed
-font host.
+font host. Prefer the bundled, self-hosted fonts over an external provider
+when one of the nine vendored families fits (Archivo, Crimson Pro, IBM Plex
+Mono, IBM Plex Sans, Inter, JetBrains Mono, Manrope, Nunito, Source
+Serif 4): `"fonts": [ { "href": "/_static/fonts/fonts.css" } ]` always
+validates, no third-party request on open, no `font_hosts` entry needed —
+the ten starter design systems all use it.
 
 Every token needs a `$type`; supported: `color`, `dimension`, `fontFamily`,
 `fontWeight`, `number`, `duration`, `cubicBezier`, `shadow`, `border`,
@@ -730,6 +735,15 @@ HTML unlock form instead.
   this.
 - **When the user names a design system, use it** (see *Design systems*);
   publish `html` then, never `markdown`.
+- **When asked for a presentation, mark slides explicitly.** Wrap each slide
+  in `<section class="slide">…</section>` (or `data-slide`) rather than
+  relying on the reader's heading/`<hr>` fallback — needed whenever a slide
+  should stay together as one unit despite containing its own sub-headings,
+  or the document isn't a clean run of same-level headings or `---` breaks.
+  Also set the artifact's `presentation` setting to `"start"`
+  (`artifact_settings(artifact_id, presentation="start")` /
+  `agnes artifact settings <id> --presentation start`) so the reader link
+  opens straight into presentation mode instead of the plain document.
 - **When in doubt, publish Markdown.**
 
 ## Error semantics

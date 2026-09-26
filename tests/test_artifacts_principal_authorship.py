@@ -75,6 +75,12 @@ class _Repo:
     def list_view(self, user_id, **kw):
         return [dict(r) for r in self.list_rows], len(self.list_rows)
 
+    def user_level(self, artifact_id: str, user_id: str):
+        return None
+
+    def share_user_ids(self, artifact_id: str) -> list:
+        return []
+
 
 class _Comments:
     def __init__(self, threads: list[dict]):

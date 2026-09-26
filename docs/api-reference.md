@@ -3612,11 +3612,12 @@ separate surface — see `docs/artifacts.md`.
 Every route below that backs a web-UI action is also reachable from the CLI
 (`agnes artifact …`, `agnes design-system …`, `agnes admin artifacts …`) and
 from MCP (`artifact_*`, `design_system_*`, `admin_artifacts_*`) — see the
-CLI cheat sheet and MCP tool table in `docs/artifacts.md`. The only
-browser-only route is `embed-codes` (the compare modal's visual side-by-side).
+CLI cheat sheet and MCP tool table in `docs/artifacts.md`. The
+browser-only routes are `embed-codes` (the compare modal's visual side-by-side) and `people` (the "Add person" sharing picker's type-ahead).
 
 - /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email, the caller's own tags and the head version's summary and keywords; literal substring), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title`, `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields.
 - /api/artifacts/tags — `GET` the caller's own private tags with artifact counts.
+- /api/artifacts/people — `GET` type-ahead search for the "Add person" sharing picker: `q` (2-64 characters, trimmed, else `422 invalid_query`), `limit` (default and cap 10). Any signed-in human; 30 requests/minute/user (`429 rate_limited`). Returns `{data: [{user_id, email, name}]}`, restricted to active, non-service users and excluding the caller. Browser-only alongside `embed-codes` above — CLI/MCP grant flows take an email directly.
 - /api/artifacts/by-share/{share_id} — `GET` the artifact behind a reader link (`https://<reader host>/p/{share_id}`): `{id, share_id, title, status, head_version, url}`, read-gated like `GET /api/artifacts/{id}` (`404 artifact_not_found` for an unknown share id and for one the caller cannot read alike). What the CLI and MCP tools call to accept a link wherever they take an artifact id.
 - /api/artifacts/{artifact_id}
 - /api/artifacts/{artifact_id}/tags — `PUT {tags?, add?, remove?}` sets the caller's private tags on an artifact they can read (`404 artifact_not_found` otherwise); tags are trimmed, lower-cased, 1-40 characters, at most 20 per artifact (`400 invalid_tag`). Returns `{artifact_id, tags}`.
@@ -4321,6 +4322,36 @@ settings side. Every successful artifact share (levels included) bumps
 
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
+
+  **`artifact` — sharing with people.** For `artifact` only, the PUT also takes
+  `users: [{email, level}]`, the desired end state of the direct (per-person)
+  grants (`level` is `read`/`contribute`/`manage` or `reader`/`commenter`/
+  `editor`), and `GET`/`PUT` return `users: [{user_id, email, name, level}]`.
+  Omitted `users` leaves people untouched; `[]` removes every direct grant. For
+  an artifact an omitted `group_ids` leaves group sharing untouched too — send
+  `group_ids: []` to clear groups on purpose; every other resource type still
+  reads an omitted `group_ids` as empty. An email that is not an active human
+  account answers `422 {"error": "unknown_user", "email": ...}` (the owner in
+  the list is a no-op), and a person the live-data account does not cover is
+  refused with `409 audience_exceeded` carrying `uncovered_people:
+  [{user_id, name}]`; removing such a person is always allowed. A request that
+  leaves groups and levels untouched checks only the people it adds or raises,
+  so a stored group or person the account no longer covers does not block it.
+  Group grants,
+  levels, direct grants and the `share_generation` bump commit in one
+  transaction, under the artifact's reach lock that ownership transfer takes
+  as well. The audit row (`artifact.share.update`) records `user_ids` and
+  `removed_user_ids`.
+
+  **CLI/MCP — sharing with people.** `agnes artifact share <id> --user EMAIL
+  [--level …] [--user EMAIL ...]` and `--remove-user EMAIL [--remove-user
+  EMAIL ...]` (both repeatable) do a GET → modify `users` → PUT with `users`
+  only, leaving group sharing untouched; the existing `--group`/`--remove`
+  still touch only groups. No-flags `agnes artifact share <id>` lists people
+  alongside groups. MCP `artifact_share(artifact_id, group_id=None, level=
+  "read", users=None)` and `artifact_unshare(artifact_id, group_id=None,
+  users=None)` take an optional `users` (list of emails) alongside the
+  existing `group_id`, and `artifact_share_get` returns `users`.
 
 ### `/api/admin/share-requests` — Agent-sharing approval queue (Track C6, PG-only)
 

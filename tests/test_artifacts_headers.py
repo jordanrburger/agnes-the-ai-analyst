@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.artifacts import pages
 from app.artifacts.headers import CONTENT_CSP, FRAME_CSP
 from tests.artifacts import reader_fixtures as _fx
 
@@ -148,6 +149,40 @@ def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
         assert reader_client.get(f"/_static/{name}").status_code == 404, name
 
 
+def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
+    """The bundled stylesheet and one representative woff2 answer 200, with
+    caching, CORS (the sandboxed document's origin is opaque, so a font
+    fetch from it is cross-origin) and the right content type."""
+    css = reader_client.get("/_static/fonts/fonts.css")
+    assert css.status_code == 200
+    assert css.headers["content-type"].startswith("text/css")
+    assert css.headers["cache-control"] == "public, max-age=86400"
+    assert css.headers["access-control-allow-origin"] == "*"
+
+    woff2 = reader_client.get("/_static/fonts/inter/inter-normal-400-800-latin.woff2")
+    assert woff2.status_code == 200
+    assert woff2.headers["content-type"] == "font/woff2"
+    assert woff2.headers["cache-control"] == "public, max-age=86400"
+    assert woff2.headers["access-control-allow-origin"] == "*"
+
+
+def test_static_fonts_refuses_traversal_and_unknown_names(reader_client):
+    """Only ``fonts.css`` and ``family/file.woff2`` names resolve; anything
+    else — traversal, an unlisted family, a non-woff2 extension, a name
+    escaping the family/file shape — is a plain 404."""
+    for path in (
+        "../../../../etc/passwd",
+        "..%2f..%2fmain.py",
+        "inter/..%2f..%2fmain.py",
+        "nonexistent-family/whatever.woff2",
+        "inter/inter-normal-400-800-latin.woff",
+        "inter/nonexistent-file.woff2",
+        "fonts.CSS",
+        "",
+    ):
+        assert reader_client.get(f"/_static/fonts/{path}").status_code == 404, path
+
+
 def _without_ai_snippet(body: bytes) -> bytes:
     from app.artifacts import pages
 
@@ -170,9 +205,18 @@ def test_raw_is_byte_exact_and_the_head_document_is_not(reader_client, reader_st
 
 
 def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, reader_state):
+    """The reader menu is gone, but the presenter and status-bar tags stay:
+    entry via the ``#present`` fragment (design spec §3) never reaches the
+    server and a status bar (design spec §2) can apply after load, so both
+    must be on the page whether or not the menu is (route matrix,
+    independent of ``reader_menu``)."""
     reader_state["artifact"]["reader_menu"] = False
     head = reader_client.get(f"/p/{SHARE}").content
-    assert _without_ai_snippet(head) == reader_state["service"].html
+    assert b'src="/_static/reader-menu.js"' not in head
+    body_without_present = _without_ai_snippet(head).replace(("\n" + pages.present_script_tag(SHARE)).encode(), b"")
+    stored = reader_state["service"].html
+    assert body_without_present.startswith(stored)
+    assert b'src="/_static/status-bar.js"' in body_without_present[len(stored) :]
 
 
 def test_reads_are_disclosed_even_when_the_owner_turned_the_menu_off(reader_client, reader_state):
@@ -226,6 +270,9 @@ def test_content_csp_names_the_reader_host_as_script_and_style_source(reader_cli
     csp = reader_client.get(f"/p/{SHARE}").headers["content-security-policy"]
     assert "script-src 'self' https://hub.agnes.example.com 'unsafe-inline'" in csp
     assert "style-src 'self' https://hub.agnes.example.com 'unsafe-inline'" in csp
+    # The bundled fonts (`/_static/fonts/*.woff2`) load from this same host;
+    # `data:` stays for an author's own inlined font.
+    assert "font-src data: https://hub.agnes.example.com" in csp
 
 
 def test_the_bare_policy_still_connects_nowhere():
@@ -241,6 +288,7 @@ def test_content_csp_helper_without_origin_is_the_bare_policy():
     assert content_csp(None, frame=True) == FRAME_CSP
     assert "script-src 'self' http://hub.localhost:8010 'unsafe-inline'" in content_csp("http://hub.localhost:8010")
     assert "connect-src http://hub.localhost:8010" in content_csp("http://hub.localhost:8010")
+    assert "font-src data: http://hub.localhost:8010" in content_csp("http://hub.localhost:8010")
 
 
 # -- the main-origin embed (compare modal, side by side) ----------------------

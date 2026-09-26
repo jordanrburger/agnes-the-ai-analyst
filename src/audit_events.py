@@ -1927,7 +1927,8 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.share.update": AuditEvent(
         "artifact.share.update",
         "mutation",
-        "An artifact's group grants and/or contribute/manage levels were changed.",
+        "An artifact's group grants, contribute/manage levels and/or direct per-person grants were changed "
+        "(params: group_ids, removed, levels, user_ids, removed_user_ids — ids only, never emails).",
     ),
     "artifact.ownership.transfer": AuditEvent(
         "artifact.ownership.transfer", "mutation", "An artifact's ownership was transferred to another user."

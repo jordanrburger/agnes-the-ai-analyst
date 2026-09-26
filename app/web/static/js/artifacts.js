@@ -781,18 +781,60 @@
       );
     });
 
-    // Lifecycle — Draft / Final only. Who can open the link, comments and
-    // the reader menu are in People & access (accessPanel below).
+    // Lifecycle — Draft / Final only, plus the status bar's expiry (spec
+    // §2): "Valid until", settable only on a final artifact, so the date
+    // input tracks the status select live rather than only after a save +
+    // reload.
+    const statusSelect = $("pd-status");
+    const expiresInput = $("pd-expires");
+    // The date as rendered: a timed expiry only round-trips when it is not
+    // re-sent, so the save below sends `expires_at` only when this changed.
+    const expiresInitial = expiresInput ? expiresInput.value : "";
+    if (statusSelect && expiresInput) {
+      statusSelect.addEventListener("change", function () {
+        expiresInput.disabled = statusSelect.value !== "final";
+      });
+    }
     const saveSettingsBtn = $("pd-save-settings");
     if (saveSettingsBtn) saveSettingsBtn.addEventListener("click", async function () {
       setBusy(saveSettingsBtn, true, "Saving…");
       try {
-        const res = await patchJSON(base, { status: $("pd-status").value });
+        const status = $("pd-status").value;
+        const body = { status: status };
+        if (expiresInput && status === "final" && expiresInput.value !== expiresInitial) {
+          // An emptied date field is an explicit clear; an untouched one is
+          // left out so a timed expiry is not rewritten to a day boundary.
+          // Reopening to draft needs nothing here — the server clears
+          // expires_at itself.
+          body.expires_at = expiresInput.value || null;
+        }
+        const res = await patchJSON(base, body);
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the status")); return; }
         toast("success", "Status saved");
         await reload();
       } finally {
         setBusy(saveSettingsBtn, false, "Save");
+      }
+    });
+
+    // For readers — what a reader sees on the document itself: presentation
+    // mode and the reader menu. Same PATCH endpoint as Lifecycle, its own
+    // Save (fix round: moved out of Lifecycle and People & access, 2026-09-26).
+    const saveReadersBtn = $("pd-save-readers");
+    if (saveReadersBtn) saveReadersBtn.addEventListener("click", async function () {
+      setBusy(saveReadersBtn, true, "Saving…");
+      try {
+        const body = {};
+        const presentationSelect = $("pd-presentation");
+        if (presentationSelect) body.presentation = presentationSelect.value;
+        const readerMenuBox = $("pd-reader-menu");
+        if (readerMenuBox) body.reader_menu = readerMenuBox.checked;
+        const res = await patchJSON(base, body);
+        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save")); return; }
+        toast("success", "Saved");
+        await reload();
+      } finally {
+        setBusy(saveReadersBtn, false, "Save");
       }
     });
 
@@ -813,9 +855,9 @@
     }
 
     // People & access (PO, 2026-09-23) — groups + roles, who can open the
-    // link, the two comment toggles and the reader menu, saved with one
-    // button through the EXISTING APIs, each only when its part changed:
-    //   rules  → PATCH /api/artifacts/{id} (comments_open, comments_visible, reader_menu)
+    // link and the two comment toggles, saved with one button through the
+    // EXISTING APIs, each only when its part changed:
+    //   rules  → PATCH /api/artifacts/{id} (comments_open, comments_visible)
     //   groups → PUT /api/sharing/artifact/{id} (group_ids + levels)
     //   link   → PATCH instance_audience, then PUT …/visibility when it moves
     //            between public and signed-in
@@ -833,15 +875,21 @@
       const options = $("pd-access-add-options");
       const commentsOpenBox = $("pd-access-comments-open");
       const commentsVisibleBox = $("pd-access-comments-visible");
-      const readerMenuBox = $("pd-reader-menu");
       const saveBtn = $("pd-access-save");
       const errEl = $("pd-access-err");
       const dirtyEl = $("pd-access-dirty");
+      // People with access (Task 8) — a direct, per-person grant, owner-only
+      // like the group controls. `pd-people-list`/`pd-people-add-input` are
+      // absent from the DOM for anyone who is not `editGroups`.
+      const peopleTbody = $("pd-people-list");
+      const peopleEmptyRow = $("pd-people-empty");
+      const peopleAddInput = $("pd-people-add-input");
+      const peopleAddBtn = $("pd-people-add");
+      const peopleOptions = $("pd-people-add-options");
       const initial = {
         reach: panel.dataset.reach,
         commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
         commentsVisible: commentsVisibleBox ? commentsVisibleBox.checked : null,
-        readerMenu: readerMenuBox ? readerMenuBox.checked : null,
       };
       const LEVELS = ["read", "contribute", "manage"];
       // The same words the server-rendered rows use (artifact_detail.html
@@ -849,6 +897,8 @@
       const LEVEL_LABELS = { read: "Reader", contribute: "Commenter", manage: "Editor" };
       let groupsDirty = false;
       let targets = [];
+      let peopleDirty = false;
+      let peopleResults = [];  // last `/api/artifacts/people` response
 
       // The header's Share and the card's "Change sharing" jump here; land
       // on the group picker so the next keystroke searches.
@@ -976,7 +1026,7 @@
           markDirty();
         });
       });
-      [commentsOpenBox, commentsVisibleBox, readerMenuBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
+      [commentsOpenBox, commentsVisibleBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
 
       // The refusal a reader of this page can act on, in words — the codes
       // the sharing/settings APIs answer with (`audience_exceeded` is a 409
@@ -987,11 +1037,20 @@
         const detail = body && body.detail;
         const code = typeof detail === "string" ? detail : (detail && detail.error) || "";
         if (code === "audience_exceeded") {
+          const uncovered = detail && typeof detail === "object" ? detail.uncovered_people : null;
+          const names = Array.isArray(uncovered)
+            ? uncovered.map(function (p) { return p && (p.name || p.user_id); }).filter(Boolean)
+            : [];
           return "The technical account that fetches this artifact's live data may not serve everyone this change "
-            + "would let in. Keep the narrower setting, or ask an admin to widen that account's artifact audience.";
+            + "would let in" + (names.length ? " — not covered: " + names.join(", ") : "") + "."
+            + " Keep the narrower setting, or ask an admin to widen that account's artifact audience.";
         }
         if (code === "group_not_shareable") {
           return "You can only share with groups you belong to. Remove that group, or ask an admin to share it.";
+        }
+        if (code === "unknown_user") {
+          const email = detail && typeof detail === "object" ? detail.email : "";
+          return "No Agnes account for " + (email || "that address") + ".";
         }
         if (detail && typeof detail === "object" && detail.message) {
           return detail.message + (detail.hint ? " (" + detail.hint + ")" : "");
@@ -1012,6 +1071,143 @@
         return { group_ids: ids, levels: levels };
       }
 
+      // -- people (Task 8: direct, per-person grants) --------------------
+      function peopleRows() {
+        return peopleTbody ? Array.prototype.slice.call(peopleTbody.querySelectorAll("tr[data-people-user]")) : [];
+      }
+      function syncPeopleEmpty() { if (peopleEmptyRow) peopleEmptyRow.hidden = peopleRows().length > 0; }
+      function onPeopleChanged() { peopleDirty = true; markDirty(); syncPeopleEmpty(); }
+      function wirePersonRow(tr) {
+        const sel = tr.querySelector("[data-people-level]");
+        if (sel) sel.addEventListener("change", onPeopleChanged);
+        const rm = tr.querySelector("[data-people-remove]");
+        if (rm) rm.addEventListener("click", function () { tr.remove(); onPeopleChanged(); });
+      }
+      // Server-rendered rows carry the name/email as `data-*` (escaped
+      // server-side); hydrate them with `textContent` here, same rule as
+      // every other author string on this page.
+      peopleRows().forEach(function (tr) {
+        const nameTd = tr.querySelector(".pd-people-name");
+        if (nameTd) {
+          const name = nameTd.dataset.name || "";
+          const email = nameTd.dataset.email || "";
+          nameTd.textContent = "";
+          nameTd.appendChild(document.createTextNode(name));
+          if (email && email !== name) nameTd.appendChild(el("span", "pd-sub", email));
+        }
+        wirePersonRow(tr);
+      });
+
+      function personLabel(p) { return p.name ? p.name + " <" + p.email + ">" : p.email; }
+
+      function refreshPeopleOptions() {
+        if (!peopleOptions) return;
+        peopleOptions.replaceChildren();
+        peopleResults.forEach(function (p) {
+          const opt = document.createElement("option");
+          opt.value = personLabel(p);
+          peopleOptions.appendChild(opt);
+        });
+      }
+
+      let peopleDebounce = null;
+      // Clearing the debounce timer only stops a query that has not left
+      // yet — an already in-flight fetch for an earlier keystroke can still
+      // resolve after a later one, and out of order, so every response is
+      // tagged with the query it answers and dropped unless that query is
+      // still the input's current value.
+      if (peopleAddInput) peopleAddInput.addEventListener("input", function () {
+        const q = peopleAddInput.value.trim();
+        if (peopleDebounce) window.clearTimeout(peopleDebounce);
+        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); clearErr(errEl); return; }
+        peopleDebounce = window.setTimeout(function () {
+          fetch("/api/artifacts/people?q=" + encodeURIComponent(q) + "&limit=10", { credentials: "same-origin" })
+            .then(function (r) {
+              if (peopleAddInput.value.trim() !== q) return null;  // superseded by a later query
+              if (r.status === 429) {
+                showErr(errEl, "Too many searches, try again in a minute.");
+                return [];
+              }
+              return r.ok ? r.json() : { data: [] };
+            })
+            .then(function (body) {
+              if (body === null || peopleAddInput.value.trim() !== q) return;  // superseded meanwhile
+              const list = body && Array.isArray(body.data) ? body.data : [];
+              peopleResults = list;
+              refreshPeopleOptions();
+            })
+            .catch(function () { /* the picker stays empty; typing again retries */ });
+        }, 250);
+      });
+
+      function findPerson(query) {
+        const q = query.trim();
+        if (!q) return null;
+        const present = new Set(peopleRows().map(function (tr) { return tr.dataset.peopleUser; }));
+        const open = peopleResults.filter(function (p) { return !present.has(p.user_id); });
+        const exact = open.filter(function (p) { return personLabel(p) === q || p.email.toLowerCase() === q.toLowerCase(); });
+        return exact.length ? exact[0] : null;
+      }
+
+      function newPersonRow(target) {
+        const tr = document.createElement("tr");
+        tr.className = "is-new";
+        tr.dataset.peopleUser = target.user_id;
+        tr.dataset.peopleEmail = target.email;
+        const name = cell(String(target.name || target.email), "pd-people-name");
+        if (target.name) name.appendChild(el("span", "pd-sub", target.email + " — added, saved with Save access"));
+        else name.appendChild(el("span", "pd-sub", "added — saved with Save access"));
+        tr.appendChild(name);
+        const wrap = el("span", "fbar-select");
+        const sel = document.createElement("select");
+        sel.setAttribute("data-people-level", "");
+        sel.setAttribute("aria-label", "Role for " + (target.name || target.email));
+        LEVELS.forEach(function (lv) {
+          const opt = document.createElement("option");
+          opt.value = lv;
+          opt.textContent = LEVEL_LABELS[lv];
+          sel.appendChild(opt);
+        });
+        wrap.appendChild(sel);
+        tr.appendChild(cell(wrap));
+        const rm = el("button", "btn btn-secondary btn-sm", "Remove");
+        rm.type = "button";
+        rm.setAttribute("data-people-remove", "");
+        rm.setAttribute("aria-label", "Remove " + (target.name || target.email));
+        tr.appendChild(cell(rm, "pd-actions-cell"));
+        return tr;
+      }
+
+      function addPerson() {
+        if (!peopleAddInput) return;
+        const typed = peopleAddInput.value.trim();
+        if (!typed) { peopleAddInput.focus(); return; }
+        const target = findPerson(typed);
+        if (!target) {
+          showErr(errEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
+          return;
+        }
+        clearErr(errEl);
+        const tr = newPersonRow(target);
+        peopleTbody.insertBefore(tr, peopleEmptyRow);
+        wirePersonRow(tr);
+        peopleAddInput.value = "";
+        onPeopleChanged();
+      }
+      if (peopleAddBtn) peopleAddBtn.addEventListener("click", addPerson);
+      if (peopleAddInput) peopleAddInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); addPerson(); }
+      });
+
+      function peoplePayload() {
+        const users = [];
+        peopleRows().forEach(function (tr) {
+          const sel = tr.querySelector("[data-people-level]");
+          users.push({ email: tr.dataset.peopleEmail, level: sel ? sel.value : "read" });
+        });
+        return { users: users };
+      }
+
       function currentReach() {
         const checked = panel.querySelector('input[name="pd-access-reach"]:checked');
         return checked ? checked.value : initial.reach;
@@ -1029,16 +1225,22 @@
           const rules = {};
           if (commentsOpenBox && commentsOpenBox.checked !== initial.commentsOpen) rules.comments_open = commentsOpenBox.checked;
           if (commentsVisibleBox && commentsVisibleBox.checked !== initial.commentsVisible) rules.comments_visible = commentsVisibleBox.checked;
-          if (readerMenuBox && readerMenuBox.checked !== initial.readerMenu) rules.reader_menu = readerMenuBox.checked;
           if (Object.keys(rules).length) {
             const res = await patchJSON(base, rules);
-            if (!res.ok) { fail("the comment and reader settings", await refusal(res, "Request failed")); return; }
-            saved.push("the comment and reader settings");
+            if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }
+            saved.push("the comment settings");
           }
           if (editGroups && groupsDirty) {
             const res = await putJSON("/api/sharing/artifact/" + encodeURIComponent(pubId), sharePayload());
             if (!res.ok) { fail("the groups", await refusal(res, "Request failed")); return; }
             saved.push("the groups");
+          }
+          if (editGroups && peopleDirty) {
+            // Its own PUT, `users` only — a people change never touches
+            // `group_ids`, exactly as a group change never sends `users`.
+            const res = await putJSON("/api/sharing/artifact/" + encodeURIComponent(pubId), peoplePayload());
+            if (!res.ok) { fail("the people", await refusal(res, "Request failed")); return; }
+            saved.push("the people");
           }
           const reach = currentReach();
           if (editGroups && reach !== initial.reach) {

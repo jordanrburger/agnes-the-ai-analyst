@@ -19,6 +19,7 @@ def test_owner_and_admin_levels(monkeypatch):
     monkeypatch.setattr(access, "_group_ids", lambda uid: [])
     monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
     assert access.effective_level({"id": "owner"}, _pub()) == "owner"
     assert access.effective_level({"id": "x", "is_admin": True}, _pub()) == "admin"
     assert access.effective_level({"id": "x"}, _pub()) is None
@@ -29,7 +30,57 @@ def test_grant_levels_dominate_read(monkeypatch):
     monkeypatch.setattr(access, "_group_ids", lambda uid: ["g1"])
     monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: True)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: "manage")
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
     assert access.effective_level({"id": "x"}, _pub()) == "manage"
+
+
+def test_direct_read_grant_opens(monkeypatch):
+    monkeypatch.setattr(access, "_group_ids", lambda uid: [])
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: "read")
+    assert access.effective_level({"id": "x"}, _pub()) == "read"
+
+
+def test_direct_manage_beats_group_read(monkeypatch):
+    monkeypatch.setattr(access, "_group_ids", lambda uid: ["g1"])
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: True)
+    monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: "manage")
+    assert access.effective_level({"id": "x"}, _pub()) == "manage"
+
+
+def test_group_manage_beats_direct_read(monkeypatch):
+    monkeypatch.setattr(access, "_group_ids", lambda uid: ["g1"])
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: "manage")
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: "read")
+    assert access.effective_level({"id": "x"}, _pub()) == "manage"
+
+
+def test_group_manage_skips_the_direct_grant_query(monkeypatch):
+    """A group grant already at the ceiling (``manage``) short-circuits — no
+    direct-grant lookup needed since it could never beat ``manage``."""
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(access, "_group_ids", lambda uid: ["g1"])
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: "manage")
+
+    def _spy(pid, uid):
+        calls.append((pid, uid))
+        return "manage"
+
+    monkeypatch.setattr(access, "_level_for_user", _spy)
+    assert access.effective_level({"id": "x"}, _pub()) == "manage"
+    assert calls == []
+
+
+def test_removed_direct_grant_revokes(monkeypatch):
+    monkeypatch.setattr(access, "_group_ids", lambda uid: [])
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
+    assert access.effective_level({"id": "x"}, _pub()) is None
 
 
 def test_comment_matrix():

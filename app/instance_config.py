@@ -3175,6 +3175,17 @@ def artifacts_config() -> dict:
     raw = dict(_artifacts_section(default={}) or {})
     _summaries_raw = raw.get("summaries") if isinstance(raw.get("summaries"), dict) else {}
     _code_review_raw = raw.get("code_review") if isinstance(raw.get("code_review"), dict) else {}
+    _status_bars_raw = raw.get("status_bars") if isinstance(raw.get("status_bars"), dict) else {}
+    _expiry_warning_days_raw = _status_bars_raw.get("expiry_warning_days")
+    try:
+        _expiry_warning_days = int(_expiry_warning_days_raw)
+        if _expiry_warning_days < 0:
+            _expiry_warning_days = 14
+    except (TypeError, ValueError):
+        _expiry_warning_days = 14
+    _draft_mode = _status_bars_raw.get("draft")
+    if _draft_mode not in ("badge", "full"):
+        _draft_mode = "badge"
     cfg = {
         "enabled": bool(raw.get("enabled", False)),
         "host": str(raw.get("host") or "").strip().lower().rstrip("."),
@@ -3211,6 +3222,13 @@ def artifacts_config() -> dict:
         "code_review_rerun_limit": _positive_int(_code_review_raw.get("rerun_limit"), 3),
         "code_review_rerun_window_seconds": _positive_int(_code_review_raw.get("rerun_window_seconds"), 86_400),
         "code_review_error_cooldown_seconds": _positive_int(_code_review_raw.get("error_cooldown_seconds"), 600),
+        # Reader-host status bars (design 2026-09-25 §2): how many calendar
+        # days (UTC) before `expires_at` the muted "Expires on {date}" bar
+        # starts showing (0 disables the warning, the Expired bar still
+        # shows), and whether a draft artifact's bar renders as a small
+        # persistent badge (default) or the always-expanded full bar.
+        "status_bars_expiry_warning_days": _expiry_warning_days,
+        "status_bars_draft_mode": _draft_mode,
     }
     env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
     if env_code_review is not None:
@@ -3599,9 +3617,7 @@ def get_session_analysis_clustering_config() -> dict | None:
             hi=hi,
         )
 
-    raw_drift = get_value(
-        "session_analysis", "clustering", "refit_drift_threshold", default=_DRIFT_THRESHOLD_DEFAULT
-    )
+    raw_drift = get_value("session_analysis", "clustering", "refit_drift_threshold", default=_DRIFT_THRESHOLD_DEFAULT)
     try:
         drift = float(raw_drift)
     except (TypeError, ValueError):

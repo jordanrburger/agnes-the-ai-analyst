@@ -97,6 +97,8 @@ class ArtifactOut(ArtifactReaderUrls):
     has_password: bool | None = None
     status: str | None = None
     trashed_at: Stamp | None = None
+    expires_at: Stamp | None = None
+    presentation: str | None = None
     head_mode: str | None = None
     head_version: int | None = None
     next_version: int | None = None
@@ -140,6 +142,8 @@ class ArtifactListItem(ArtifactDetail):
     my_tags: list[str] | None = None
     i_watch: bool | None = None
     webhook_count: int | None = None
+    shared_directly: bool | None = None
+    new_for_me: bool | None = None
 
 
 class ArtifactListResponse(_Out):
@@ -162,6 +166,16 @@ class ArtifactTagsResponse(_Out):
 class ArtifactTagsUpdateResponse(_Out):
     artifact_id: str
     tags: list[str]
+
+
+class ArtifactPersonMatch(_Out):
+    user_id: str
+    email: str
+    name: str | None = None
+
+
+class ArtifactPeopleSearchResponse(_Out):
+    data: list[ArtifactPersonMatch]
 
 
 class ArtifactByShareResponse(_Out):
