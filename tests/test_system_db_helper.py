@@ -47,13 +47,13 @@ def built() -> dict:
         conn.close()
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def _needs_the_template():
     if harness._system_db_template() is None:
         pytest.skip("template could not be built in this environment")
 
 
-def test_an_in_memory_copy_matches_a_built_schema(built):
+def test_an_in_memory_copy_matches_a_built_schema(built, _needs_the_template):
     conn = migrated_system_db()
     try:
         assert _catalog(conn) == built
@@ -61,7 +61,7 @@ def test_an_in_memory_copy_matches_a_built_schema(built):
         conn.close()
 
 
-def test_a_file_copy_matches_a_built_schema(built, tmp_path):
+def test_a_file_copy_matches_a_built_schema(built, tmp_path, _needs_the_template):
     conn = migrated_system_db(tmp_path / "state" / "system.duckdb")
     try:
         assert _catalog(conn) == built
@@ -69,7 +69,7 @@ def test_a_file_copy_matches_a_built_schema(built, tmp_path):
         conn.close()
 
 
-def test_an_existing_file_is_migrated_not_overwritten(tmp_path):
+def test_an_existing_file_is_migrated_not_overwritten(tmp_path, _needs_the_template):
     path = tmp_path / "old.duckdb"
     conn = duckdb.connect(str(path))
     conn.execute("CREATE TABLE keep_me (x INTEGER)")
@@ -104,19 +104,53 @@ _SCHEMA_INSPECTION = re.compile(
 )
 
 
+def _functions(tree: ast.AST):
+    return [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def _is_fixture(node) -> bool:
+    return any("fixture" in ast.unparse(d) for d in node.decorator_list)
+
+
 def test_no_schema_test_takes_its_schema_from_the_template():
-    """A function that inspects the schema must build it with ``_ensure_schema``, not copy the template."""
+    """A function that inspects the schema must build it with ``_ensure_schema``, not copy the template.
+
+    - Flags a function that calls ``migrated_system_db()`` and inspects the schema itself.
+    - Flags a test that inspects the schema of a fixture (same file or a conftest) that calls it.
+    """
     tests_dir = Path(__file__).parent
+    sources = {path: path.read_text(encoding="utf-8", errors="replace") for path in sorted(tests_dir.rglob("*.py"))}
+    trees = {
+        path: ast.parse(text)
+        for path, text in sources.items()
+        if "migrated_system_db(" in text or path.name == "conftest.py"
+    }
+
+    def helper_fixtures(path: Path) -> set[str]:
+        names = set()
+        for scope in [p for p in trees if p.name == "conftest.py" and p.parent in (path.parent, *path.parents)] + [
+            path
+        ]:
+            if scope not in trees:
+                continue
+            for node in _functions(trees[scope]):
+                if _is_fixture(node) and "migrated_system_db(" in (ast.get_source_segment(sources[scope], node) or ""):
+                    names.add(node.name)
+        return names
+
     offenders = []
-    for path in sorted(tests_dir.rglob("test_*.py")):
-        if path.name == Path(__file__).name:
+    for path, text in sources.items():
+        if not path.name.startswith("test_") or path.name == Path(__file__).name or not _SCHEMA_INSPECTION.search(text):
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        if "migrated_system_db(" not in text:
-            continue
-        for node in ast.walk(ast.parse(text)):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                body = ast.get_source_segment(text, node) or ""
-                if "migrated_system_db(" in body and _SCHEMA_INSPECTION.search(body):
-                    offenders.append(f"{path.relative_to(tests_dir)}::{node.name}")
+        tree = trees.get(path) or ast.parse(text)
+        fixtures = helper_fixtures(path)
+        for node in _functions(tree):
+            body = ast.get_source_segment(text, node) or ""
+            if not _SCHEMA_INSPECTION.search(body):
+                continue
+            takes = {a.arg for a in node.args.args} & fixtures
+            if "migrated_system_db(" in body or takes:
+                offenders.append(
+                    f"{path.relative_to(tests_dir)}::{node.name}" + (f" (via {sorted(takes)})" if takes else "")
+                )
     assert not offenders, f"these inspect the schema but copy it from the template: {offenders}"
