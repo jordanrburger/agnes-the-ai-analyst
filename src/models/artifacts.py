@@ -236,8 +236,13 @@ class ArtifactUserGrant(Base):
     read for a GROUP (plain read is an ordinary ``resource_grants`` row so
     ``/admin/access`` keeps working), a direct user grant needs no matching
     ``resource_grants`` row: all three stored levels (``read`` /
-    ``contribute`` / ``manage``) live in this one table. ``assigned_at``
-    drives the "New" badge (spec §1 API/Surfaces).
+    ``contribute`` / ``manage``) live in this one table.
+
+    ``seen_at`` (fix round 1), not ``assigned_at``, drives the "New" badge:
+    it is NULL for a brand-new grant, set the first time the grantee opens
+    the artifact through a reader route (independent of the
+    ``readership_enabled`` switch — see ``app/api/artifacts_reader.py``'s
+    ``_record_read``), and left untouched by a level change.
     """
 
     __tablename__ = "artifact_user_grants"
@@ -249,6 +254,7 @@ class ArtifactUserGrant(Base):
     assigned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_artifact_user_grants_user", "user_id"),

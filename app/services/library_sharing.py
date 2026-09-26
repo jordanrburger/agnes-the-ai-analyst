@@ -49,6 +49,7 @@ Share control on ``/agents`` is the natural next step.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -56,6 +57,8 @@ from typing import Any
 from app.resource_types import ResourceType
 from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
 from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL, carrier_group_id
+
+logger = logging.getLogger(__name__)
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "library_share"
@@ -322,11 +325,19 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     if visibility == "private" and resource_type == "artifact":
         try:
             from src.repositories import artifacts_repo
+            from src.repository_errors import RequiresPostgresBackend
 
             if artifacts_repo().share_user_ids(resource_id):
                 return "shared"
-        except Exception:  # noqa: BLE001 — advisory widening only; never the caller's error
+        except RequiresPostgresBackend:
+            # Direct grants are a PG-only surface (A3 ratchet) — a
+            # DuckDB-backed instance has none to check; the group-only
+            # answer above is already correct for it. Expected, not logged.
             pass
+        except Exception:
+            logger.warning(
+                "visibility_for: could not check direct grants for %s/%s", resource_type, resource_id, exc_info=True
+            )
     return visibility
 
 

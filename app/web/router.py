@@ -15098,7 +15098,16 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         # The sharing badge is the row's share CONTROL for an owner/Admin and
         # a read-out for everyone else, exactly as the Library table's is.
         granted = granted_by_id.get(row["id"], set())
-        decorated["share_visibility"] = visibility_from_group_ids(granted)
+        share_visibility = visibility_from_group_ids(granted)
+        # A people-only artifact (no group grant at all) still reads
+        # "Shared", never "Private" — same upgrade `visibility_for` makes,
+        # from the same batched `list_view` query rather than a per-row
+        # lookup (`has_user_grants` is ANY direct grant, not just the
+        # caller's own — this is the OWNER's list, checking their own
+        # artifact's reach, not "am I shared with").
+        if share_visibility == "private" and row.get("has_user_grants"):
+            share_visibility = "shared"
+        decorated["share_visibility"] = share_visibility
         # How many named groups hold a grant — the Reach cell's tooltip says
         # "shared with 2 groups" where the badge itself says "Specific groups".
         decorated["share_group_count"] = len(set(granted) - {EVERYONE_TARGET_ID})
@@ -15141,7 +15150,18 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
                 keys = [(gid, group_names.get(gid, gid)) for gid in via]
             for key, label in keys:
                 buckets.setdefault(key, {"key": key, "label": label, "rows": []})["rows"].append(p)
-        groups = sorted(buckets.values(), key=lambda b: (b["key"] != EVERYONE_TARGET_ID, b["label"].lower()))
+
+        def _bucket_order(b: dict) -> tuple[int, str]:
+            # Everyone first, then the direct bucket (a person is a
+            # narrower, more personal audience than any single named
+            # group), then every group alphabetically.
+            if b["key"] == EVERYONE_TARGET_ID:
+                return (0, "")
+            if b["key"] == _DIRECT_BUCKET:
+                return (1, "")
+            return (2, b["label"].lower())
+
+        groups = sorted(buckets.values(), key=_bucket_order)
 
     def _url(**over: object) -> str:
         """This page's URL with `over` applied; `None` drops a parameter."""

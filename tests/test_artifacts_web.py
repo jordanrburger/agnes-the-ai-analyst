@@ -767,6 +767,45 @@ def test_new_badge_shown_for_a_fresh_direct_grant(web_client, owner_headers, fak
     assert ">New<" in text
 
 
+def test_list_page_upgrades_private_badge_for_a_people_only_share(
+    web_client, owner_headers, fake_service, fake_repo, monkeypatch
+):
+    """The owner's list badge (fix round 1, IMPORTANT 2) must not read
+    "Private" for an artifact shared with people only, no group — the same
+    upgrade `visibility_for` makes for the sharing API, from
+    `has_user_grants` (batched with the rest of `list_view`, not a per-row
+    lookup)."""
+    # NOT `_make_pub` — its `instance_audience="everyone"` default makes the
+    # reach chip read "workspace" regardless of `share_visibility`, masking
+    # exactly the private/shared distinction this test is about.
+    pub = fake_service.create(
+        actor={"id": "analyst1"},
+        title="People only",
+        content={"markdown": "# Hi"},
+        visibility="instance",
+        instance_audience="shared",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            if r["id"] == pub["id"]:
+                r["has_user_grants"] = True
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=mine", headers=owner_headers).text
+    # Scope the check to THIS row — "Specific groups" also appears in an
+    # unrelated CSS-sizing comment elsewhere on the page.
+    row = text.split(f'data-artifact-id="{pub["id"]}"', 1)[1].split("</tr>", 1)[0]
+    assert "detail-vis--shared" in row and "Specific groups" in row
+    assert "detail-vis--private" not in row
+
+
 def test_list_page_unknown_params_fall_back_instead_of_422(web_client, owner_headers):
     r = web_client.get("/artifacts?view=bogus&sort=nope&offset=abc&status=zzz&tag=%20", headers=owner_headers)
     assert r.status_code == 200

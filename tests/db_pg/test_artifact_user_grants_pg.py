@@ -167,7 +167,11 @@ def test_direct_only_artifact_listed_under_shared_with_me(repo):
     assert repo.list_view("u3", group_ids=[], view="shared")[1] == 0
 
 
-def test_new_badge_clears_after_read(repo):
+def test_new_badge_clears_after_seen_not_after_a_read_row(repo):
+    """The "New" badge is keyed on ``artifact_user_grants.seen_at`` (fix
+    round 1, CRITICAL 1), NOT on ``artifact_reads`` — that table is only
+    written when `readership_enabled` is on, so a badge keyed on it would
+    never clear on the (default) artifacts that leave it off."""
     row = _mk(repo)
     pid = row["id"]
     with repo.engine.begin() as conn:
@@ -176,6 +180,8 @@ def test_new_badge_clears_after_read(repo):
     rows, _total = repo.list_view("u2", group_ids=[], view="shared")
     assert rows[0]["new_for_me"] is True
 
+    # A read row alone (readership on, or a stray backfill) must NOT clear
+    # the badge — only `mark_user_grant_seen` does.
     with repo.engine.begin() as conn:
         conn.execute(
             sa.text(
@@ -184,9 +190,36 @@ def test_new_badge_clears_after_read(repo):
             ),
             {"pid": pid},
         )
+    rows, _total = repo.list_view("u2", group_ids=[], view="shared")
+    assert rows[0]["new_for_me"] is True
+
+    assert repo.mark_user_grant_seen(pid, "u2") is True
+    # Idempotent: seeing it again reports "already seen", not another clear.
+    assert repo.mark_user_grant_seen(pid, "u2") is False
 
     rows, _total = repo.list_view("u2", group_ids=[], view="shared")
     assert rows[0]["new_for_me"] is False
+
+
+def test_seen_at_survives_a_level_change(repo):
+    """A raised or lowered level must not resurrect the "New" badge — only
+    `replace_user_grants`' INSERT path (a brand-new grant) leaves it NULL."""
+    row = _mk(repo)
+    pid = row["id"]
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pid, {"u2": "read"}, actor_id="u1")
+    assert repo.mark_user_grant_seen(pid, "u2") is True
+
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pid, {"u2": "manage"}, actor_id="u1")
+
+    rows, _total = repo.list_view("u2", group_ids=[], view="shared")
+    assert rows[0]["new_for_me"] is False
+
+
+def test_mark_user_grant_seen_is_a_noop_without_a_grant(repo):
+    row = _mk(repo)
+    assert repo.mark_user_grant_seen(row["id"], "u2") is False
 
 
 def test_direct_manage_counts_open_comments_like_editor(repo):
@@ -209,3 +242,34 @@ def test_direct_manage_counts_open_comments_like_editor(repo):
     read_rows, _ = repo.list_view("u3", group_ids=[], view="shared")
     assert manage_rows[0]["open_comments"] == 1
     assert read_rows[0]["open_comments"] == 0
+
+
+def test_direct_and_group_reach_is_one_row(repo):
+    """A caller reachable BOTH through a direct grant and through a group
+    grant on the SAME artifact still gets exactly one row from `list_view`
+    — `shared_directly` true, `via_group_ids` non-empty on it (fix round 1,
+    IMPORTANT 3)."""
+    row = _mk(repo)
+    pid = row["id"]
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO user_groups (id, name, created_at) VALUES ('g1', 'Team G1', now()) ON CONFLICT DO NOTHING"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO resource_grants (id, group_id, resource_type, resource_id) "
+                "VALUES ('rg1', 'g1', 'artifact', :pid)"
+            ),
+            {"pid": pid},
+        )
+        repo.replace_user_grants(conn, pid, {"u2": "read"}, actor_id="u1")
+
+    for view in ("shared", "all"):
+        rows, total = repo.list_view("u2", group_ids=["g1"], view=view)
+        matches = [r for r in rows if r["id"] == pid]
+        assert len(matches) == 1, f"view={view!r} returned {len(matches)} rows for the same artifact"
+        assert total == 1, f"view={view!r} total should count the artifact once, not per reach path"
+        assert matches[0]["shared_directly"] is True
+        assert matches[0]["via_group_ids"] == ["g1"]

@@ -11,6 +11,15 @@ levels live in this one table.
 the artifact's status is ``final`` (enforced by ``ArtifactService``, not
 here), and cleared on every transition away from ``final``.
 
+``seen_at`` (fix round 1, still unreleased — amended in place, not a new
+revision) drives the "New" badge instead of ``artifact_reads``:
+``artifact_reads`` is only written when an artifact's ``readership_enabled``
+switch is on (spec §3, off by default), so a badge keyed on it would never
+clear on most artifacts. ``seen_at`` is set the first time the grantee opens
+the artifact through a reader route, independent of that switch, and untouched
+by ``replace_user_grants``' UPDATE path — a raised or lowered level does not
+reset it (only a brand-new grant starts with it NULL).
+
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 Alembic is the only schema step, no ``_vN_to_v(N+1)`` in ``src/db.py``.
 
@@ -52,6 +61,7 @@ def upgrade() -> None:
             sa.Column(
                 "assigned_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")
             ),
+            sa.Column("seen_at", sa.DateTime(timezone=True), nullable=True),
             sa.PrimaryKeyConstraint("artifact_id", "user_id"),
             sa.CheckConstraint("level IN ('read', 'contribute', 'manage')", name="ck_artifact_user_grants_level"),
         )

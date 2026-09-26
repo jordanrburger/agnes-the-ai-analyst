@@ -406,7 +406,7 @@
             {#- Shared with this reader directly (spec §1); clears on the
                 first read of the artifact, never re-appears for the same
                 grant. -#}
-            {% if p.new_for_me %}<span class="badge badge--info" title="Shared directly with you since your last visit">New</span>{% endif %}
+            {% if p.new_for_me %}<span class="badge badge--info" title="New — shared with you, not opened yet">New</span>{% endif %}
             {#- Watching is for someone else's artifact — on your own you made the
                 change and know about it (its Webhooks section is the tool
                 there). js/artifact_watch.js drives the toggle. -#}

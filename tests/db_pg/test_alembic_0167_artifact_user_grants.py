@@ -44,7 +44,7 @@ def test_upgrade_downgrade_0167(pg_engine):
 
     assert "artifact_user_grants" in _tables(pg_engine)
     cols = _columns(pg_engine, "artifact_user_grants")
-    assert {"artifact_id", "user_id", "level", "assigned_by", "assigned_at"} <= cols
+    assert {"artifact_id", "user_id", "level", "assigned_by", "assigned_at", "seen_at"} <= cols
     assert "expires_at" in _columns(pg_engine, "artifacts")
 
     command.downgrade(cfg, _PREV)
@@ -124,3 +124,31 @@ def test_level_check_constraint(pg_engine):
                 "VALUES ('p1', 'u1', 'owner', 'u1', now())"
             )
         )
+
+
+def test_seen_at_starts_null(pg_engine):
+    """A brand-new grant starts unread (fix round 1) — the "New" badge is
+    keyed on this column, not on `artifact_reads`, which is only written
+    when `readership_enabled` is on."""
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _THIS)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email, created_at) VALUES ('u1', 'u1@example.com', now())"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, created_at, updated_at) "
+                "VALUES ('p1', 'p1', 'u1', 'T', now(), now())"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_user_grants (artifact_id, user_id, level, assigned_by, assigned_at) "
+                "VALUES ('p1', 'u1', 'read', 'u1', now())"
+            )
+        )
+        seen_at = conn.execute(
+            sa.text("SELECT seen_at FROM artifact_user_grants WHERE artifact_id = 'p1' AND user_id = 'u1'")
+        ).scalar()
+    assert seen_at is None
