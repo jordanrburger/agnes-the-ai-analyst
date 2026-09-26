@@ -184,7 +184,7 @@ def test_models_openai_compat_lists_ids(seeded_app, monkeypatch):
 
 
 def test_models_falls_back_to_the_curated_list_when_listing_fails(seeded_app, monkeypatch):
-    from connectors.llm.factory import MODEL_TIERS
+    from connectors.llm.factory import CURRENT_CLAUDE_MODELS
 
     _use(
         monkeypatch,
@@ -195,8 +195,8 @@ def test_models_falls_back_to_the_curated_list_when_listing_fails(seeded_app, mo
     body = r.json()
     assert body["source"] == "curated"
     ids = [m["id"] for m in body["models"]]
-    assert set(MODEL_TIERS.values()) <= set(ids)
-    assert len(ids) == len(set(ids))
+    # Current models only, newest first — no retired ids from the price table.
+    assert ids == list(CURRENT_CLAUDE_MODELS)
 
 
 def test_models_vertex_uses_the_curated_list(seeded_app, monkeypatch):

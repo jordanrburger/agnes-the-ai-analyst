@@ -729,17 +729,11 @@ def probe_model(model: str | None) -> dict:
 
 
 def _curated_models() -> list[dict]:
-    """Known model ids from the code itself — the fallback when the provider
-    cannot be asked. The factory's tiers first, then the priced ``claude-*``
-    ids (``src/llm_pricing.py``); no separate list to keep current."""
-    from connectors.llm.factory import MODEL_TIERS
-    from src.llm_pricing import PRICES
+    """The fallback when the provider cannot be asked: the current Claude
+    models, newest first (``connectors/llm/factory.py::CURRENT_CLAUDE_MODELS``)."""
+    from connectors.llm.factory import CURRENT_CLAUDE_MODELS
 
-    ids: list[str] = []
-    for mid in [*MODEL_TIERS.values(), *(k for k in PRICES if k.startswith("claude-"))]:
-        if mid not in ids:
-            ids.append(mid)
-    return [{"id": mid, "label": mid} for mid in ids]
+    return [{"id": mid, "label": mid} for mid in CURRENT_CLAUDE_MODELS]
 
 
 def _live_models(extractor: Any, provider: str) -> list[dict] | None:
