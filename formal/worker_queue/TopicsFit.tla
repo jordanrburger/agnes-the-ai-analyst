@@ -20,7 +20,7 @@
 (*                       _complete_run_once from scratch -> Abort(f)       *)
 (*     _complete_run_once, one SERIALIZABLE transaction:                   *)
 (*       txn snapshot                                     -> Snap(f)       *)
-(*       SELECT own created_at, SELECT the 'active' run's created_at;      *)
+(*       SELECT own created_at, SELECT MAX(created_at) of 'active' runs;   *)
 (*       a newer run is active -> mark self 'superseded'; else             *)
 (*       UPDATE .. 'superseded' WHERE status='active', then                *)
 (*       UPDATE .. 'active' WHERE id = :run_id           -> Decide(f)      *)

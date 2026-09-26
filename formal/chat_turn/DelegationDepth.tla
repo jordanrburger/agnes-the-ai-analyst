@@ -11,7 +11,9 @@
 (*                 every row on the frozen DuckDB app-state backend        *)
 (*   memo[s]       ChatManager._unpersisted_delegation_depth: the depth    *)
 (*                 this PROCESS recorded at create_session when the row    *)
-(*                 reads back None (DuckDB); lost on restart               *)
+(*                 reads back None (DuckDB) and the fail-closed fallback   *)
+(*                 would differ -- in practice an agent-API session at     *)
+(*                 depth 0; lost on restart                                *)
 (*   live[s]       an entry in ChatManager._live                           *)
 (*   depth[s]      LiveSession.delegation_depth                            *)
 (*   parent[s]     which session delegated to s (ground truth)             *)
@@ -57,7 +59,10 @@ Init ==
   /\ rowDepth \in {f \in [Sessions -> {0, Unknown}] :
                      /\ f[Root] \in RootRowDepths(agentApi[Root])
                      /\ \A s \in Sessions : s # Root => f[s] = Unknown}
-  /\ memo = [s \in Sessions |-> Unknown]
+  \* A DuckDB agent-API root this process created itself is recorded at 0.
+  /\ memo \in {f \in [Sessions -> {0, Unknown}] :
+                 /\ f[Root] \in (IF Backend = "duckdb" /\ agentApi[Root] THEN {0, Unknown} ELSE {Unknown})
+                 /\ \A s \in Sessions : s # Root => f[s] = Unknown}
   /\ live = [s \in Sessions |-> s = Root]
   /\ depth = [s \in Sessions |-> IF s = Root THEN DepthOf(Root) ELSE 0]
   /\ parent = [s \in Sessions |-> None]
@@ -67,7 +72,10 @@ Delegate(s, c) ==
   /\ exists' = [exists EXCEPT ![c] = TRUE]
   /\ agentApi' = [agentApi EXCEPT ![c] = TRUE]
   /\ rowDepth' = [rowDepth EXCEPT ![c] = IF Backend = "pg" THEN depth[s] + 1 ELSE Unknown]
-  /\ memo' = [memo EXCEPT ![c] = IF Backend = "pg" THEN @ ELSE depth[s] + 1]
+  \* create_session records in-process only when the row reads back None
+  \* AND the fail-closed fallback (MaxDepth for an agent-API row) differs.
+  /\ memo' = [memo EXCEPT ![c] = IF Backend = "duckdb" /\ MaxDepth # depth[s] + 1
+                                   THEN depth[s] + 1 ELSE @]
   /\ live' = [live EXCEPT ![c] = TRUE]
   /\ depth' = [depth EXCEPT ![c] = depth[s] + 1]      \* = DepthOf(c) after create
   /\ parent' = [parent EXCEPT ![c] = s]
