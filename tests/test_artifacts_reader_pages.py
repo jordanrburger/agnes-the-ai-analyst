@@ -376,6 +376,14 @@ def test_read_notice_button_is_marked_as_agnes_chrome():
     assert 'note.setAttribute("data-agnes-chrome", "");' in js
 
 
+def test_present_js_reenters_on_hashchange():
+    """Setting ``#present``/``#present=N`` on an already-open page must
+    (re-)enter presentation mode, not just at initial load (final-review
+    finding B10)."""
+    js = _code(STATIC / "present.js")
+    assert re.search(r'addEventListener\("hashchange",\s*tryHashEntry\)', js)
+
+
 def test_status_badge_and_menu_button_lift_above_the_presenter_toolbar():
     """The collapsed status badge (bottom-left) and the reader-menu button
     (bottom-right) both sit at the same z-index/edge as the presenter

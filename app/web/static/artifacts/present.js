@@ -720,4 +720,9 @@ html.agnes-presenting.agnes-present-scroll body {
   } else {
     window.addEventListener("load", tryHashEntry);
   }
+  // Setting #present[=N] on an ALREADY-open page (e.g. a reader pasting a
+  // link, or "back"/"forward" through presenter history) must also enter
+  // or re-page -- `enter()` itself already no-ops into a page jump when
+  // `active` is true.
+  window.addEventListener("hashchange", tryHashEntry);
 })();
