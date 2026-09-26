@@ -8109,8 +8109,9 @@ class TestCrawlTargetsShardSeam:
         assert ingestor.ingested == []
         assert stats.unchanged == 1
         assert not any(url.endswith("/content") for url in seen)
-        # A cache hit never writes the seed back into the active state.
-        assert state["ctags"] == {}
+        # The hit is recorded in THIS target's own row, so its next bare walk
+        # no longer depends on the seed (#2954).
+        assert dict(state["ctags"]) == {"graph:item1": "ctag-1"}
 
     @pytest.mark.parametrize("stored_ctag, ingested", [("ctag-1", []), ("ctag-0", ["graph:item1"])])
     def test_a_ctag_stored_by_any_crawl_row_counts_the_file_unchanged(
@@ -10681,6 +10682,33 @@ class TestFinalizerFactsPass:
 
         (finished,) = [f for f in runs.finished if f["run_id"] == "er_parent1"]
         assert finished["report"]["partial_shard_rerun"] is True
+
+    def test_the_finalizer_keeps_the_legacy_ctag_seed(self, monkeypatch):
+        """Clearing the seed made the next bare walk re-download every file
+        last seen before sharding — and it ran on failed finalizes too."""
+        runs = _install_runs_repo(monkeypatch)
+        store = FakeStateStore()
+        _install_fake_state_store(monkeypatch, store)
+        crawler.save_state("conn1", {"ctags": {"graph:old": "c-old"}})
+        runs.children_for = lambda parent_ids: {
+            parent_ids[0]: [
+                {
+                    "id": "er_1",
+                    "shard_key": "d1",
+                    "shard_label": "A",
+                    "status": "failed",
+                    "report": {"new": 0},
+                    "files_seen": 0,
+                    "files_done": 0,
+                    "error": "boom",
+                }
+            ]
+        }
+        monkeypatch.setattr(crawler, "maybe_run_facts_extraction", lambda *a, **k: None)
+
+        crawler._finalize_site_run({"id": "conn1", "source_type": "sharepoint"}, "er_parent1")
+
+        assert dict(crawler.load_state("conn1")["ctags"]) == {"graph:old": "c-old"}
 
     def test_a_facts_hard_stop_still_finalizes_the_parent_as_failed(self, monkeypatch):
         """A hard stop inside the chained pass must not leave the parent

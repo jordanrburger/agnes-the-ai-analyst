@@ -9,6 +9,10 @@
   collection. Small shards are packed several to a job,
   up to `extraction.crawler.shard_target_docs` expected documents and 25
   targets each. Each target keeps its own scope and crawl state. A shard
-  that ingested nothing no longer queues a streamed facts pass. An existing
+  that ingested nothing no longer queues a streamed facts pass. A sharded
+  run no longer clears the cTag record the crawler kept from before
+  sharding. That clearing ran even on failed runs, and it made the next
+  re-plan download every unchanged file again. A file matched through that
+  record is now copied into its shard's own state. An existing
   connection adopts the new plan on its next run triggered with
   `force_replan`.

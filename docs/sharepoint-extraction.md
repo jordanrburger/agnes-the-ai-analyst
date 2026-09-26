@@ -220,6 +220,11 @@ spot-check shows pseudonyms, not names.
     incremental run fans out to: raising it packs more small scopes into
     each job.
   - A shard that ingested nothing no longer queues a streamed facts pass.
+  - The connection-level cTag seed (what the crawler recorded before
+    sharding) is kept after a sharded run rather than cleared. A file
+    matched through it is copied into its target's own row. Clearing the
+    seed made the next bare walk (a re-plan, a 410, `resync`) download and
+    convert again every file last seen before sharding.
 
   An existing connection keeps reusing its persisted plan. Trigger one run
   with `force_replan` after upgrading to adopt the new planning. A scope

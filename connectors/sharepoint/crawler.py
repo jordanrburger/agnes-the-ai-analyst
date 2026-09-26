@@ -5553,6 +5553,12 @@ async def _process_item(
             stats.add(renamed=1)
         else:
             stats.add(unchanged=1)
+        if ctag and stable_id not in ctags:
+            # Matched through the read-only legacy seed: record it in THIS
+            # target's own row, so the next bare walk of this target (a
+            # re-plan, a 410, `resync`) finds it without the seed (#2954).
+            with _state_lock:
+                ctags[stable_id] = ctag
         return
 
     # 2026-09-04 finding #66 item 2 — a document that has already failed
@@ -9586,12 +9592,14 @@ def _finalize_site_run(connection: Dict[str, Any], parent_run_id: str) -> None:
     state = load_state(connection_id)
     state["last_run"] = aggregated
     # The legacy connection-level `ctags` seed (`_ScopeContext.legacy_
-    # ctags`) has now served its purpose for every shard that could ever
-    # consult it — cleared ONCE, on the first fully-done sharded run, so a
-    # future resync (or re-plan) never re-seeds from a cursor every shard's
-    # own row has long since superseded.
-    if state.get("ctags"):
-        state["ctags"] = {}
+    # ctags`) is deliberately KEPT. It is only consulted when a target walks
+    # from a bare delta (a re-plan, a 410, `resync`), and an incremental
+    # walk never re-offers an unchanged file, so no finalize can know every
+    # seed entry has been copied into a target's own row. Clearing it here
+    # used to make the next bare walk re-download every file the crawler
+    # last saw before sharding, and it ran on failed finalizes too (#2954).
+    # A stale entry is harmless: a target's own row is checked first, and a
+    # changed file carries a new cTag.
     save_state(connection_id, state)
 
     error: Optional[str] = None
