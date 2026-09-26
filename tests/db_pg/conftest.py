@@ -523,11 +523,9 @@ def _seed_both(state_backend, tmp_path, monkeypatch) -> dict:
 def _client_for(app, client_cls=None):
     """A TestClient on ``app`` with app/main's typed-501 handler re-bound.
 
-    ``state_backend`` ALWAYS reloads ``src.repositories``, which rebinds
-    ``RequiresPostgresBackend`` to a NEW class object; ``app.main`` registered
-    its 501-translation handler against the pre-reload one, so a PG-only
-    repository raised here would surface as a raw 500 instead of the typed
-    501. Same repair as ``_parity_sweep_util.build_seeded_client``.
+    - ``state_backend`` reloads ``src.repositories``; the re-bind keeps the
+      typed 501 should that reload ever mint a new ``RequiresPostgresBackend``
+      (see ``tests/_backend_pin.py``).
     """
     from fastapi.testclient import TestClient
 
@@ -568,8 +566,10 @@ def seeded_app_both(state_backend, tmp_path, monkeypatch, _shared_seeded_app):
 
     - The app is the session-shared one (``_shared_seeded_app``); the backend,
       DATA_DIR, seed and TestClient are per test.
-    - The client cannot be entered as a context manager (no lifespan); use
-      ``seeded_app_both_fresh`` for that.
+    - The client cannot be entered as a context manager (no lifespan), and the
+      ``/uploads`` mount points at the DATA_DIR of whichever test built the app
+      (``tests/test_shared_app_uploads_binding.py``); use ``seeded_app_both_fresh``
+      for either.
     - Teardown restores ``app.state`` and clears ``dependency_overrides``, as
       ``seeded_app`` does.
     """
