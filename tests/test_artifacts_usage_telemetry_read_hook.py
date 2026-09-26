@@ -1,0 +1,78 @@
+"""The reader host's recorded open emits one ``agnes.artifact.read`` usage
+event (spec 2026-09-26 §2), independent of ``readership_enabled`` and of a
+readership failure. The dedupe itself is pinned against Postgres in
+``tests/db_pg/test_artifacts_usage_telemetry_pipeline_pg.py``."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+
+@pytest.fixture
+def emitted(monkeypatch):
+    from app.api import artifacts_reader
+
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        "src.artifacts.usage_telemetry.emit",
+        lambda name, artifact, **kw: calls.append((name, artifact, kw.get("actor"), kw.get("attributes"))),
+    )
+    monkeypatch.setattr(artifacts_reader, "_mark_user_grant_seen", lambda ctx: None)
+    return calls
+
+
+def _ctx(actor):
+    return SimpleNamespace(
+        artifact_id="p1", artifact={"id": "p1", "readership_enabled": False, "data_mode": "none"}, actor=actor
+    )
+
+
+def test_a_signed_in_open_emits_one_read_event(emitted, monkeypatch):
+    from app.api import artifacts_reader
+
+    monkeypatch.setattr(artifacts_reader, "_service", lambda: SimpleNamespace(record_read=lambda **_k: False))
+    ctx = _ctx({"id": "u1", "email": "a@example.com"})
+    artifacts_reader._record_read(ctx, 3, source="raw")
+    assert emitted == [
+        (
+            "agnes.artifact.read",
+            ctx.artifact,
+            ctx.actor,
+            {"agnes.read.route": "raw", "agnes.artifact.version": 3},
+        )
+    ]
+
+
+def test_an_anonymous_open_passes_no_actor(emitted, monkeypatch):
+    from app.api import artifacts_reader
+
+    monkeypatch.setattr(artifacts_reader, "_service", lambda: SimpleNamespace(record_read=lambda **_k: False))
+    artifacts_reader._record_read(_ctx(None), 1)
+    ((_name, _art, actor, attrs),) = emitted
+    assert actor is None and attrs["agnes.read.route"] == "page"
+
+
+def test_a_readership_failure_does_not_stop_the_event(emitted, monkeypatch):
+    from app.api import artifacts_reader
+
+    def boom(**_k):
+        raise RuntimeError("readership down")
+
+    monkeypatch.setattr(artifacts_reader, "_service", lambda: SimpleNamespace(record_read=boom))
+    artifacts_reader._record_read(_ctx({"id": "u1"}), 1, source="review")
+    assert len(emitted) == 1 and emitted[0][3]["agnes.read.route"] == "review"
+
+
+def test_emit_itself_never_raises_into_the_reader(monkeypatch):
+    from src.artifacts import usage_telemetry as ut
+
+    monkeypatch.setattr(ut, "_telemetry_config", lambda: {"enabled": True, "events": True, "scope": "all"})
+    monkeypatch.setattr(ut, "_use_pg", lambda: True)
+
+    def boom():
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(ut, "_repo", boom)
+    assert ut.emit(ut.EVENT_READ, {"id": "p1", "data_mode": "none"}, actor=None) is None

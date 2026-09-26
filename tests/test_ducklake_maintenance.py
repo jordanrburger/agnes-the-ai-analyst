@@ -149,6 +149,8 @@ class TestRegistration:
             "artifacts-reserved-expire",
             "artifacts-reconcile",
             "artifacts-expiry-reminders",
+            "artifacts-usage-telemetry-flush",
+            "artifacts-usage-daily",
             "artifacts-refresh",
             "artifact-webhook-deliver",
             "artifact-watch-deliver",

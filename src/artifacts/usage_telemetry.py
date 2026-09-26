@@ -45,11 +45,13 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import httpx
 
@@ -357,3 +359,404 @@ def _post_otlp(url: str, headers: dict[str, str], payload: dict[str, Any]) -> in
         # quotes the offending header verbatim — never let it propagate.
         raise InvalidHeaders() from None
     return status
+
+
+# ---------------------------------------------------------------------------
+# Emission (Task 5) — spec §2 "Records" + "Pipeline"
+# ---------------------------------------------------------------------------
+
+EVENT_READ = "agnes.artifact.read"
+EVENT_VERSION = "agnes.artifact.version"
+EVENT_COMMENT = "agnes.artifact.comment"
+EVENT_SHARING = "agnes.artifact.sharing"
+EVENT_LIFECYCLE = "agnes.artifact.lifecycle"
+EVENT_DATA_REFRESH = "agnes.artifact.data_refresh"
+EVENT_DAILY = "agnes.artifact.usage.daily"
+
+#: The short human-readable ``body`` each record carries (spec §2 Records).
+_BODIES: dict[str, str] = {
+    EVENT_READ: "artifact opened",
+    EVENT_VERSION: "artifact version changed",
+    EVENT_COMMENT: "artifact comment activity",
+    EVENT_SHARING: "artifact sharing changed",
+    EVENT_LIFECYCLE: "artifact lifecycle changed",
+    EVENT_DATA_REFRESH: "artifact live data refreshed",
+    EVENT_DAILY: "artifact daily usage",
+}
+
+#: Events the daily summary counts from the outbox. While the live event
+#: stream is off (``events: false``) these are still recorded — already
+#: marked sent, never delivered on their own — because the daily summary
+#: stays on and has no other source for them. Every other event is simply
+#: not written.
+_DAILY_SOURCE_EVENTS = frozenset({EVENT_READ, EVENT_DATA_REFRESH})
+
+#: Same window as readership (``src.artifacts.service.READ_WINDOW_SECONDS``),
+#: applied to every artifact while telemetry is on, whatever its
+#: ``readership_enabled``.
+READ_DEDUPE_SECONDS = 900
+
+#: The reader key every anonymous read of one artifact shares. A public-link
+#: visitor has no identity, and none is invented for them (no IP, no cookie,
+#: no hash of either): all anonymous opens of an artifact inside one window
+#: collapse onto this key — exactly how ``artifact_reads`` counts them — so
+#: ``anonymous_opens`` counts anonymous 15-minute windows, not people.
+ANONYMOUS_READER_KEY = "anon"
+
+#: Internal attributes (reader key, reader id) live under a ``_`` prefix in
+#: the outbox and are stripped before a record leaves the instance.
+_INTERNAL_PREFIX = "_"
+
+
+def _telemetry_config() -> dict[str, Any]:
+    """``artifacts.usage_telemetry`` — read fresh on every call."""
+    from app.instance_config import artifacts_config
+
+    return dict(artifacts_config().get("usage_telemetry") or {})
+
+
+def _repo() -> Any:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo()
+
+
+def _use_pg() -> bool:
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
+def _lookup_user(user_id: str) -> dict | None:
+    from src.repositories import users_repo
+
+    return users_repo().get_by_id(user_id)
+
+
+def in_scope(scope: str | None, data_mode: str | None) -> bool:
+    """The scope filter (spec §2), against the artifact's ``data_mode`` at
+    event time: ``live`` = ``shared``/``viewer``, ``static`` = ``none``."""
+    live = (data_mode or "none") != "none"
+    if scope == "live":
+        return live
+    if scope == "static":
+        return not live
+    return True
+
+
+def _actor_user_id(actor: Any) -> str | None:
+    """The signed-in account behind ``actor`` (a person, or the person an
+    agent/co-session/data-app principal acts for), or ``None``."""
+    if actor is None:
+        return None
+    try:
+        from app.artifacts.access import human_id
+
+        if isinstance(actor, dict):
+            uid = actor.get("id") or actor.get("user_id")
+            return str(uid) if uid else None
+        return human_id(actor) or None
+    except Exception:
+        return None
+
+
+def _is_human(actor: Any) -> bool:
+    """A signed-in person acting as themself — not an agent, co-session or
+    data-app viewer principal (``ArtifactsService._restricted``'s rule)."""
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if actor is None or isinstance(actor, PRINCIPAL_TYPES):
+        return False
+    if isinstance(actor, dict) and actor.get("principal") is not None:
+        return False
+    return _actor_user_id(actor) is not None
+
+
+def _identity_attributes(user_id: str) -> dict[str, Any]:
+    user = _lookup_user(user_id) or {}
+    return {"user.id": user_id, "user.email": user.get("email"), "user.full_name": user.get("name")}
+
+
+def _artifact_row(artifact: Any) -> dict | None:
+    if isinstance(artifact, dict):
+        return artifact
+    return _repo().get(str(artifact))
+
+
+def emit(
+    event_name: str,
+    artifact: Any,
+    *,
+    actor: Any = None,
+    attributes: dict[str, Any] | None = None,
+    conn: Any = None,
+) -> str | None:
+    """Queue one usage event for ``artifact`` (a row dict or an id); returns
+    the outbox id, or ``None`` when nothing was written.
+
+    A no-op unless telemetry is enabled on the Postgres backend; applies the
+    scope filter and the ``events`` toggle; adds ``user.id``/``user.email``/
+    ``user.full_name`` only when ``include_identity`` is on AND ``actor`` is
+    a signed-in person. A read is deduplicated per ``(artifact, reader)``
+    over :data:`READ_DEDUPE_SECONDS`; an anonymous read never carries
+    identity.
+
+    With ``conn`` the event is written in the caller's transaction, under a
+    SAVEPOINT, so it commits or rolls back with the triggering write while
+    its own failure cannot abort it. Never raises: a hook must not break
+    the request it rides on.
+    """
+    try:
+        cfg = _telemetry_config()
+        if not cfg.get("enabled") or not _use_pg():
+            return None
+        record_only = not cfg.get("events", True)
+        if record_only and event_name not in _DAILY_SOURCE_EVENTS:
+            return None
+        row = _artifact_row(artifact)
+        if row is None:
+            return None
+        data_mode = str(row.get("data_mode") or "none")
+        if not in_scope(cfg.get("scope"), data_mode):
+            return None
+        attrs: dict[str, Any] = {
+            "event.name": event_name,
+            "agnes.event.id": str(uuid4()),
+            "agnes.artifact.id": str(row["id"]),
+            "agnes.artifact.data_mode": data_mode,
+            "agnes.artifact.live_data": data_mode != "none",
+            "agnes.artifact.status": row.get("status"),
+        }
+        attrs.update({k: v for k, v in (attributes or {}).items() if v is not None})
+        user_id = _actor_user_id(actor)
+        if event_name == EVENT_READ:
+            attrs["agnes.read.kind"] = "user" if user_id else "anonymous"
+            if user_id:
+                attrs["_user"] = user_id
+        if user_id and cfg.get("include_identity") and _is_human(actor):
+            attrs.update(_identity_attributes(user_id))
+        repo = _repo()
+        common = {
+            "event_name": event_name,
+            "artifact_id": str(row["id"]),
+            "data_mode": data_mode,
+            "occurred_at": datetime.now(UTC),
+            "attributes": attrs,
+            "record_only": record_only,
+        }
+        if event_name == EVENT_READ:
+            return repo.append_read_event_deduped(
+                reader_key=f"u:{user_id}" if user_id else ANONYMOUS_READER_KEY,
+                window_s=READ_DEDUPE_SECONDS,
+                **common,
+            )
+        if conn is not None:
+            with conn.begin_nested():
+                return repo.append_usage_event(conn, **common)
+        return repo.append_usage_event(None, **common)
+    except Exception:
+        logger.warning("usage telemetry: could not record %s", event_name, exc_info=True)
+        return None
+
+
+def added_user_emails(user_ids: list[str]) -> list[str]:
+    """Emails for ``agnes.sharing.added_user_emails`` (identity on only)."""
+    out = []
+    for uid in user_ids:
+        user = _lookup_user(uid) or {}
+        if user.get("email"):
+            out.append(str(user["email"]))
+    return sorted(out)
+
+
+def identity_enabled() -> bool:
+    try:
+        cfg = _telemetry_config()
+        return bool(cfg.get("enabled") and cfg.get("include_identity"))
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Delivery pipeline — ``artifacts-usage-telemetry-flush``
+# ---------------------------------------------------------------------------
+
+#: Records per OTLP request (spec: at most 100).
+FLUSH_BATCH = 100
+#: How long an event is retried before it is dropped (spec: 24 h).
+RETRY_WINDOW = timedelta(hours=24)
+#: Backoff: ``BASE * 2**attempts`` seconds, capped, times a jitter factor in
+#: ``[0.5, 1.0)`` so a fleet of instances does not retry in lockstep.
+BACKOFF_BASE_S = 60
+BACKOFF_MAX_S = 3600
+#: Consecutive exhausted batches before the flush pauses itself.
+PAUSE_AFTER_EXHAUSTED = 5
+#: Outbox retention, enforced by the daily job.
+RETENTION_DAYS = 30
+#: ``last_error`` a dropped event carries.
+DROPPED = "dropped after 24 h of failed delivery"
+
+
+def resource_attributes() -> dict[str, Any]:
+    """The resource every usage-telemetry payload carries —
+    ``service.name``/``service.version``/``deployment.environment`` mirror
+    ``src.observability.otel._build_resource`` (same resolvers) so a
+    receiver correlates these records with the instance's other OTLP
+    exports; ``agnes.instance`` is the operator-facing instance name."""
+    from app.instance_config import get_instance_name
+    from src.observability.otel import _app_version, _deployment_env
+
+    return {
+        "service.name": "agnes",
+        "service.version": _app_version(),
+        "deployment.environment": _deployment_env(),
+        "agnes.instance": get_instance_name(),
+    }
+
+
+def _utc(value: Any) -> datetime:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def record_from_event(event: dict[str, Any], *, observed: datetime) -> dict[str, Any]:
+    """One outbox row -> one :func:`build_otlp_payload` record. Internal
+    ``_``-prefixed attributes never leave; ``event.name`` comes first and the
+    rest are sorted, so the encoding does not depend on JSONB key order."""
+    raw = dict(event.get("attributes") or {})
+    name = str(raw.pop("event.name", None) or event["event_name"])
+    public = {k: v for k, v in raw.items() if not str(k).startswith(_INTERNAL_PREFIX)}
+    attrs = {"event.name": name, **dict(sorted(public.items()))}
+    return {
+        "timestamp": _utc(event["occurred_at"]),
+        "observed_timestamp": observed,
+        "body": _BODIES.get(name, name),
+        "attributes": attrs,
+    }
+
+
+def _backoff_seconds(attempts: int, rand: float) -> float:
+    return min(BACKOFF_MAX_S, BACKOFF_BASE_S * 2 ** max(0, attempts)) * (0.5 + rand / 2)
+
+
+def resume() -> None:
+    """Un-pause the flush and reset its exhausted-batch count — on an admin
+    config save or a passing "Send test". Best-effort."""
+    try:
+        if _use_pg():
+            _repo().set_usage_telemetry_state(paused=False, consecutive_exhausted_batches=0)
+    except Exception:
+        logger.warning("usage telemetry: could not resume the flush", exc_info=True)
+
+
+def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str, Any]:
+    """Send one batch of due events. Returns a summary; never raises for a
+    failing receiver.
+
+    A failed batch is deferred with exponential backoff and jitter; events
+    that have been failing for :data:`RETRY_WINDOW` are dropped instead
+    (``sent_at`` set, ``last_error`` = :data:`DROPPED`) and make the batch
+    "exhausted". :data:`PAUSE_AFTER_EXHAUSTED` exhausted batches in a row
+    pause the flush — shown on the admin page — until a config save or a
+    passing test calls :func:`resume`. There is no admin-alert channel to
+    notify beyond that page.
+    """
+    cfg = _telemetry_config()
+    if not cfg.get("enabled"):
+        return {"status": "skipped", "reason": "disabled"}
+    if not _use_pg():
+        return {"status": "skipped", "reason": "requires_postgres_backend"}
+    repo = _repo()
+    state = repo.usage_telemetry_state()
+    if state.get("paused"):
+        return {"status": "skipped", "reason": "paused"}
+    if not str(cfg.get("endpoint") or "").strip():
+        return {"status": "skipped", "reason": "endpoint_not_configured"}
+    now = now or datetime.now(UTC)
+    batch = repo.due_usage_events(limit=FLUSH_BATCH, now=now)
+    if not batch:
+        return {"status": "ok", "sent": 0}
+    payload = build_otlp_payload([record_from_event(e, observed=now) for e in batch], resource_attributes())
+    result = send_batch(payload)
+    ids = [e["id"] for e in batch]
+    if result["ok"]:
+        repo.mark_usage_events_sent(ids)
+        repo.set_usage_telemetry_state(last_success_at=now, clear_error=True, consecutive_exhausted_batches=0)
+        return {"status": "ok", "sent": len(ids)}
+    error = str(result.get("error") or "delivery failed")
+    expired = {e["id"] for e in batch if _utc(e["occurred_at"]) <= now - RETRY_WINDOW}
+    retry = [e for e in batch if e["id"] not in expired]
+    if expired:
+        repo.drop_usage_events(sorted(expired), error=DROPPED)
+    if retry:
+        attempts = max(int(e.get("attempts") or 0) for e in retry)
+        repo.defer_usage_events(
+            [e["id"] for e in retry], error=error, next_at=now + timedelta(seconds=_backoff_seconds(attempts, rand()))
+        )
+    exhausted = int(state.get("consecutive_exhausted_batches") or 0) + (1 if expired else 0)
+    paused = exhausted >= PAUSE_AFTER_EXHAUSTED
+    repo.set_usage_telemetry_state(
+        last_error=error, consecutive_exhausted_batches=exhausted, paused=True if paused else None
+    )
+    return {"status": "failed", "deferred": len(retry), "dropped": len(expired), "paused": paused}
+
+
+# ---------------------------------------------------------------------------
+# Daily summary — ``artifacts-usage-daily``
+# ---------------------------------------------------------------------------
+
+
+def daily_event_id(artifact_id: str, day: date) -> str:
+    """Stable per (artifact, day): a re-run of the daily job produces the
+    same ``agnes.event.id``, which is what receivers dedupe on."""
+    return str(uuid5(NAMESPACE_URL, f"agnes:artifact-usage-daily:{artifact_id}:{day.isoformat()}"))
+
+
+def run_daily(*, now: datetime | None = None) -> dict[str, Any]:
+    """Queue one ``agnes.artifact.usage.daily`` record per artifact with any
+    activity on the previous UTC day (in scope), and prune sent outbox rows
+    older than :data:`RETENTION_DAYS`. Always on while telemetry is enabled,
+    whatever the ``events`` toggle."""
+    cfg = _telemetry_config()
+    if not cfg.get("enabled"):
+        return {"status": "skipped", "reason": "disabled"}
+    if not _use_pg():
+        return {"status": "skipped", "reason": "requires_postgres_backend"}
+    now = now or datetime.now(UTC)
+    day = (now.astimezone(UTC) - timedelta(days=1)).date()
+    repo = _repo()
+    identity = bool(cfg.get("include_identity"))
+    queued = 0
+    for row in repo.usage_counts_for_day(day):
+        data_mode = str(row.get("data_mode") or "none")
+        if not in_scope(cfg.get("scope"), data_mode):
+            continue
+        attrs: dict[str, Any] = {
+            "event.name": EVENT_DAILY,
+            "agnes.event.id": daily_event_id(row["artifact_id"], day),
+            "agnes.artifact.id": row["artifact_id"],
+            "agnes.artifact.data_mode": data_mode,
+            "agnes.artifact.live_data": data_mode != "none",
+            "agnes.artifact.status": row.get("status"),
+            "agnes.usage.day": day.isoformat(),
+            "agnes.usage.opens": row["opens"],
+            "agnes.usage.unique_users": row["unique_users"],
+            "agnes.usage.anonymous_opens": row["anonymous_opens"],
+            "agnes.usage.data_refreshes": row["data_refreshes"],
+            "agnes.usage.comments": row["comments"],
+            "agnes.usage.versions": row["versions"],
+        }
+        if identity:
+            attrs["agnes.usage.users"] = list(row.get("user_emails") or [])
+        repo.append_usage_event(
+            None,
+            event_name=EVENT_DAILY,
+            artifact_id=row["artifact_id"],
+            data_mode=data_mode,
+            occurred_at=now,
+            attributes=attrs,
+        )
+        queued += 1
+    pruned = repo.prune_usage_events(before=now - timedelta(days=RETENTION_DAYS))
+    return {"status": "ok", "day": day.isoformat(), "queued": queued, "pruned": pruned}

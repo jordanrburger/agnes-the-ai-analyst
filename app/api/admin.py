@@ -5478,6 +5478,13 @@ async def update_server_config(
         # is out of scope — the restart banner tells the operator to bounce.
         reset_cache()
 
+    # Saving the usage-telemetry config resumes a paused flush (spec
+    # 2026-09-26 §2 "Pipeline") — the admin has just looked at it. Best-effort.
+    if isinstance((scrubbed_sections.get("artifacts") or {}).get("usage_telemetry"), dict):
+        from src.artifacts.usage_telemetry import resume as _resume_usage_telemetry
+
+        _resume_usage_telemetry()
+
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-
     # masking the inputs would collapse a secret rotation into "no

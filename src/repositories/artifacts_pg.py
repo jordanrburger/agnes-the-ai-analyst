@@ -24,7 +24,7 @@ import json
 import secrets
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -1701,6 +1701,7 @@ class ArtifactsPgRepository:
         data_mode: str | None,
         occurred_at: datetime,
         attributes: dict[str, Any] | None,
+        record_only: bool = False,
     ) -> str:
         """Queue one usage-telemetry event; returns its id.
 
@@ -1708,14 +1709,20 @@ class ArtifactsPgRepository:
         recorded alongside another write (e.g. the read that produced it);
         otherwise this opens its own — the request path must never block on
         the telemetry sink, only on this one durable insert.
+
+        ``record_only`` stores the event already marked sent: it feeds the
+        daily summary while the live event stream is turned off, and is
+        never delivered on its own.
         """
         event_id = f"aue_{uuid4().hex[:16]}"
         statement = sa.text(
             "INSERT INTO artifact_usage_events "
-            "(id, event_name, artifact_id, data_mode, occurred_at, attributes) "
-            "VALUES (:id, :name, :pid, :mode, :occurred, CAST(:attrs AS jsonb))"
+            "(id, event_name, artifact_id, data_mode, occurred_at, attributes, sent_at) "
+            "VALUES (:id, :name, :pid, :mode, :occurred, CAST(:attrs AS jsonb), "
+            "CASE WHEN :record_only THEN current_timestamp END)"
         )
         params = {
+            "record_only": bool(record_only),
             "id": event_id,
             "name": event_name,
             "pid": artifact_id,
@@ -1774,6 +1781,23 @@ class ArtifactsPgRepository:
                 {"err": error, "next": next_at, "ids": ids},
             )
 
+    def drop_usage_events(self, ids: Collection[str], *, error: str) -> None:
+        """Give up on events whose retry window ran out: ``sent_at`` is set
+        so they leave the queue (and are pruned with the rest), and
+        ``last_error`` records that they were never delivered."""
+        ids = list(ids)
+        if not ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_usage_events "
+                    "SET sent_at = current_timestamp, attempts = attempts + 1, last_error = :err "
+                    "WHERE id = ANY(:ids)"
+                ),
+                {"err": error, "ids": ids},
+            )
+
     def prune_usage_events(self, *, before: datetime) -> int:
         """Delete already-sent events older than ``before``; an unsent event
         is never pruned regardless of age — losing an event that was never
@@ -1785,22 +1809,150 @@ class ArtifactsPgRepository:
             )
         return int(result.rowcount or 0)
 
+    def append_read_event_deduped(
+        self,
+        *,
+        reader_key: str,
+        window_s: int,
+        event_name: str,
+        artifact_id: str,
+        data_mode: str | None,
+        occurred_at: datetime,
+        attributes: dict[str, Any] | None,
+        record_only: bool = False,
+    ) -> str | None:
+        """Queue one read event unless the same reader of the same artifact
+        already has one within ``window_s``; returns the new id or ``None``.
+
+        The reader key is stored in the internal ``_reader`` attribute (the
+        flush strips every ``_``-prefixed key before sending). Serialised per
+        ``(artifact, reader)`` by a transaction-scoped advisory lock, the same
+        way ``artifact_reads`` dedupes, so two concurrent opens cannot both
+        pass the window check.
+        """
+        attrs = {**(attributes or {}), "_reader": reader_key}
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext('usage-read:' || CAST(:pid AS TEXT) || ':' || :rk))"),
+                {"pid": artifact_id, "rk": reader_key},
+            )
+            seen = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM artifact_usage_events WHERE artifact_id = :pid AND event_name = :name "
+                    "AND attributes->>'_reader' = :rk AND occurred_at > :since LIMIT 1"
+                ),
+                {
+                    "pid": artifact_id,
+                    "name": event_name,
+                    "rk": reader_key,
+                    "since": occurred_at - timedelta(seconds=int(window_s)),
+                },
+            ).first()
+            if seen is not None:
+                return None
+            return self.append_usage_event(
+                conn,
+                event_name=event_name,
+                artifact_id=artifact_id,
+                data_mode=data_mode,
+                occurred_at=occurred_at,
+                attributes=attrs,
+                record_only=record_only,
+            )
+
     def usage_counts_for_day(self, day: Any) -> list[dict[str, Any]]:
-        """Per-event-name counts for one calendar day (``occurred_at``'s
-        date, server-side), used by the daily usage-telemetry rollup."""
+        """The daily usage-telemetry rollup for one UTC calendar day: one row
+        per artifact with any activity that day.
+
+        The day is an explicit ``[00:00Z, next 00:00Z)`` range, never
+        ``occurred_at::date`` — that cast follows the SESSION time zone, so
+        a connection outside UTC would count the wrong day.
+
+        Reads and data refreshes come from the outbox (``_user`` is the
+        internal reader id a signed-in read carries; an anonymous read has
+        none); comments (new threads and replies) and published versions
+        come from their own tables. ``user_emails`` is always returned; the
+        caller decides whether identity may leave the instance.
+        """
+        start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+        params = {
+            "start": start,
+            "end": start + timedelta(days=1),
+            "read": "agnes.artifact.read",
+            "refresh": "agnes.artifact.data_refresh",
+        }
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT event_name, COUNT(*) AS count FROM artifact_usage_events "
-                        "WHERE occurred_at::date = :day GROUP BY event_name ORDER BY event_name"
+                        """
+                        WITH ev AS (
+                            SELECT artifact_id,
+                                   COUNT(*) FILTER (WHERE event_name = :read) AS opens,
+                                   COUNT(DISTINCT attributes->>'_user') FILTER (WHERE event_name = :read)
+                                       AS unique_users,
+                                   COUNT(*) FILTER (WHERE event_name = :read AND attributes->>'_user' IS NULL)
+                                       AS anonymous_opens,
+                                   COUNT(*) FILTER (WHERE event_name = :refresh) AS data_refreshes,
+                                   MAX(data_mode) AS event_data_mode,
+                                   ARRAY_AGG(DISTINCT attributes->>'_user')
+                                       FILTER (WHERE event_name = :read AND attributes->>'_user' IS NOT NULL)
+                                       AS user_ids
+                              FROM artifact_usage_events
+                             WHERE occurred_at >= :start AND occurred_at < :end AND artifact_id IS NOT NULL
+                             GROUP BY artifact_id
+                        ), cm AS (
+                            SELECT artifact_id, COUNT(*) AS comments FROM (
+                                SELECT artifact_id FROM artifact_comment_threads
+                                 WHERE created_at >= :start AND created_at < :end
+                                UNION ALL
+                                SELECT t.artifact_id FROM artifact_comment_replies r
+                                  JOIN artifact_comment_threads t ON t.id = r.thread_id
+                                 WHERE r.created_at >= :start AND r.created_at < :end
+                            ) c GROUP BY artifact_id
+                        ), vs AS (
+                            SELECT artifact_id, COUNT(*) AS versions FROM artifact_versions
+                             WHERE state = 'live' AND finalized_at >= :start AND finalized_at < :end
+                             GROUP BY artifact_id
+                        ), ids AS (
+                            SELECT artifact_id FROM ev UNION SELECT artifact_id FROM cm
+                            UNION SELECT artifact_id FROM vs
+                        )
+                        SELECT ids.artifact_id,
+                               COALESCE(a.data_mode, ev.event_data_mode) AS data_mode,
+                               a.status,
+                               COALESCE(ev.opens, 0) AS opens,
+                               COALESCE(ev.unique_users, 0) AS unique_users,
+                               COALESCE(ev.anonymous_opens, 0) AS anonymous_opens,
+                               COALESCE(ev.data_refreshes, 0) AS data_refreshes,
+                               COALESCE(cm.comments, 0) AS comments,
+                               COALESCE(vs.versions, 0) AS versions,
+                               ARRAY(SELECT u.email FROM users u WHERE u.id = ANY(ev.user_ids) ORDER BY u.email)
+                                   AS user_emails
+                          FROM ids
+                          LEFT JOIN ev ON ev.artifact_id = ids.artifact_id
+                          LEFT JOIN cm ON cm.artifact_id = ids.artifact_id
+                          LEFT JOIN vs ON vs.artifact_id = ids.artifact_id
+                          LEFT JOIN artifacts a ON a.id = ids.artifact_id
+                         ORDER BY ids.artifact_id
+                        """
                     ),
-                    {"day": day},
+                    params,
                 )
                 .mappings()
                 .all()
             )
-        return [{"event_name": r["event_name"], "count": int(r["count"])} for r in rows]
+        counts = ("opens", "unique_users", "anonymous_opens", "data_refreshes", "comments", "versions")
+        return [
+            {
+                "artifact_id": r["artifact_id"],
+                "data_mode": r["data_mode"],
+                "status": r["status"],
+                **{k: int(r[k]) for k in counts},
+                "user_emails": [e for e in (r["user_emails"] or []) if e],
+            }
+            for r in rows
+        ]
 
     def usage_events_backlog(self) -> dict[str, Any]:
         """``{count, oldest_pending_at}`` over unsent

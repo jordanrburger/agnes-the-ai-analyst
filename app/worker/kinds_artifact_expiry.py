@@ -219,6 +219,11 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
         repo.mark_expiry_notice(
             conn, notice["id"], delivered=True, error=("failed: " + ",".join(failed)) if failed else None
         )
+    from src.artifacts import usage_telemetry
+
+    usage_telemetry.emit(
+        usage_telemetry.EVENT_LIFECYCLE, artifact, attributes={"agnes.lifecycle.action": f"expiry.{notice['phase']}"}
+    )
     return "delivered"
 
 
