@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import ast
+import re
+from pathlib import Path
+
 import duckdb
 import pytest
 
@@ -77,3 +81,42 @@ def test_an_existing_file_is_migrated_not_overwritten(tmp_path):
         assert conn.execute("SELECT count(*) FROM schema_version").fetchone()[0] >= 1
     finally:
         conn.close()
+
+
+def test_a_disabled_template_builds_from_scratch(monkeypatch):
+    import src.db
+
+    calls = []
+    real = src.db._ensure_schema
+    monkeypatch.setattr(harness, "_TEMPLATE_ENABLED", False)
+    monkeypatch.setattr(harness, "_system_db_template", lambda: pytest.fail("template used while disabled"))
+    monkeypatch.setattr(src.db, "_ensure_schema", lambda conn: (calls.append(conn), real(conn)))
+
+    conn = migrated_system_db()
+    try:
+        assert calls == [conn]
+    finally:
+        conn.close()
+
+
+_SCHEMA_INSPECTION = re.compile(
+    r"PRAGMA table_info|information_schema\.columns|duckdb_(columns|indexes|constraints|tables)\(\)"
+)
+
+
+def test_no_schema_test_takes_its_schema_from_the_template():
+    """A function that inspects the schema must build it with ``_ensure_schema``, not copy the template."""
+    tests_dir = Path(__file__).parent
+    offenders = []
+    for path in sorted(tests_dir.rglob("test_*.py")):
+        if path.name == Path(__file__).name:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if "migrated_system_db(" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                body = ast.get_source_segment(text, node) or ""
+                if "migrated_system_db(" in body and _SCHEMA_INSPECTION.search(body):
+                    offenders.append(f"{path.relative_to(tests_dir)}::{node.name}")
+    assert not offenders, f"these inspect the schema but copy it from the template: {offenders}"

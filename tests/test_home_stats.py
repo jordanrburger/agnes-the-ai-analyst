@@ -18,8 +18,12 @@ from datetime import datetime, timezone
 import duckdb
 import pytest
 
-from src.db import SCHEMA_VERSION, _SYSTEM_SCHEMA, _v43_to_v44
-from tests._system_db import migrated_system_db
+from src.db import (
+    SCHEMA_VERSION,
+    _SYSTEM_SCHEMA,
+    _ensure_schema,
+    _v43_to_v44,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -32,7 +36,8 @@ def test_v44_fresh_install_has_token_columns_and_last_pull(tmp_path):
     _SYSTEM_SCHEMA (the migration function is a no-op on fresh install
     but the columns must exist regardless)."""
     db_path = tmp_path / "system.duckdb"
-    conn = migrated_system_db(str(db_path))
+    conn = duckdb.connect(str(db_path))
+    _ensure_schema(conn)
 
     user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
     assert "last_pull_at" in user_cols

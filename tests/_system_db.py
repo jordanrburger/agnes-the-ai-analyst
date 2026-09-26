@@ -3,8 +3,10 @@
 - Copies the per-process template (``tests/conftest.py::_system_db_template``) instead of
   running ``_ensure_schema``'s full ladder (~26 ms vs ~340 ms locally); tables, columns,
   indexes, constraints, macros and seed rows are identical.
-- Falls back to ``_ensure_schema`` when there is no template, or when ``path`` already exists.
-- For setup only: a test of the schema or the migrations must call ``_ensure_schema`` itself.
+- Falls back to ``_ensure_schema`` when the template is off (``AGNES_TEST_DB_TEMPLATE=0``) or
+  missing, or when ``path`` already exists.
+- For setup only: a test of the schema or the migrations must call ``_ensure_schema`` itself
+  (``tests/test_system_db_helper.py`` rejects a file that inspects the schema and uses this).
 """
 
 from __future__ import annotations
@@ -17,10 +19,10 @@ import duckdb
 
 def migrated_system_db(path: str | Path = ":memory:") -> duckdb.DuckDBPyConnection:
     """Open ``path`` (in-memory by default) at the current system schema."""
+    import tests.conftest as harness
     from src.db import _ensure_schema
-    from tests.conftest import _system_db_template
 
-    template = _system_db_template()
+    template = harness._system_db_template() if harness._TEMPLATE_ENABLED else None
     target = str(path)
     if template is None or (target != ":memory:" and Path(target).exists()):
         conn = duckdb.connect(target)
