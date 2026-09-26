@@ -223,11 +223,11 @@ def test_has_ctag_matches_only_the_named_kinds_and_the_exact_ctag(pg_engine, mon
 
 
 # ---------------------------------------------------------------------------
-# ctag_counts — per-kind cTag totals, the shard planner's per-scope size signal
+# distinct_ctag_count — the shard planner's per-scope size signal
 # ---------------------------------------------------------------------------
 
 
-def test_ctag_counts_counts_only_ctags_per_requested_kind(pg_engine, monkeypatch):
+def test_distinct_ctag_count_counts_each_file_once_across_the_requested_kinds(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     repo.apply_delta(
         "conn1",
@@ -237,19 +237,24 @@ def test_ctag_counts_counts_only_ctags_per_requested_kind(pg_engine, monkeypatch
         empty=_EMPTY_DELTA,
     )
     repo.apply_delta(
-        "conn1", "crawl:drv:b", ctags=_delta(set_entries={"s4": "c4"}), failed=_EMPTY_DELTA, empty=_EMPTY_DELTA
+        "conn1",
+        "crawl:drv:b",
+        ctags=_delta(set_entries={"s2": "c2", "s4": "c4"}),
+        failed=_EMPTY_DELTA,
+        empty=_EMPTY_DELTA,
+    )
+    repo.apply_delta(
+        "conn1", "crawl:drv:z", ctags=_delta(set_entries={"s9": "c9"}), failed=_EMPTY_DELTA, empty=_EMPTY_DELTA
     )
     repo.apply_delta(
         "conn2", "crawl:drv:a", ctags=_delta(set_entries={"x": "c"}), failed=_EMPTY_DELTA, empty=_EMPTY_DELTA
     )
 
-    counts = repo.ctag_counts("conn1", ["crawl:drv:a", "crawl:drv:b", "crawl:drv:none"])
-
-    # s3 carries only a failed entry, so it is not a cTag; conn2 never leaks in;
-    # a kind with no rows is simply absent.
-    assert counts == {"crawl:drv:a": 2, "crawl:drv:b": 1}
+    # s2 is in both rows (counted once); s3 has only a failed entry; drv:z and
+    # conn2 are not asked for.
+    assert repo.distinct_ctag_count("conn1", ["crawl:drv:a", "crawl:drv:b", "crawl:drv:none"]) == 3
 
 
-def test_ctag_counts_with_no_kinds_is_empty_and_issues_no_query(pg_engine, monkeypatch):
+def test_distinct_ctag_count_with_no_kinds_is_zero(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
-    assert repo.ctag_counts("conn1", []) == {}
+    assert repo.distinct_ctag_count("conn1", []) == 0

@@ -8308,8 +8308,10 @@ def _known_target_totals(
     file to a scope. The connection's last persisted shard plan records
     which targets belonged to each scope (a split scope's packed folders
     and its remainder), and each target's ``crawl:<state_key>`` row holds
-    one cTag per file ingested under it — their sum is what the scope
-    holds, whatever collection the files landed in.
+    one cTag per file ingested under it — the number of DISTINCT files
+    across them is what the scope holds, whatever collection the files
+    landed in (distinct, because :func:`_adopt_retired_target_state` copies
+    a retired target's entries into the root row on re-plan).
 
     A scope with no persisted plan entry and no cTag in its own root row
     (never sharded, or never crawled) yields no entry, never a false ``0``,
@@ -8320,13 +8322,7 @@ def _known_target_totals(
     from src.repositories import sharepoint_crawl_items_repo
 
     persisted = (load_state(connection_id).get("shard_plan") or {}).get("shards") or []
-    planned_keys_of_scope: Dict[str, set] = {}
-    for shard in persisted:
-        shard_scope = str(shard.get("scope_id") or "")
-        for t in shard.get("targets") or ():
-            key = t.get("state_key")
-            if key:
-                planned_keys_of_scope.setdefault(str(t.get("scope_id") or shard_scope), set()).add(str(key))
+    planned_keys_of_scope = _planned_keys_by_scope(persisted)
 
     keys_of_target: Dict[str, set] = {}
     for scope in scopes:
@@ -8339,23 +8335,97 @@ def _known_target_totals(
         keys_of_target[targets[0].state_key] = {targets[0].state_key} | planned_keys_of_scope.get(
             source_scope_id, set()
         )
-    if not keys_of_target:
-        return {}
 
+    out: Dict[str, int] = {}
+    if not keys_of_target:
+        return out
     try:
-        counts = sharepoint_crawl_items_repo().ctag_counts(
-            connection_id, [_crawl_state_kind(k) for keys in keys_of_target.values() for k in keys]
-        )
+        repo = sharepoint_crawl_items_repo()
+        for state_key, keys in keys_of_target.items():
+            total = repo.distinct_ctag_count(connection_id, [_crawl_state_kind(k) for k in keys])
+            if total > 0:
+                out[state_key] = total
     except Exception:  # noqa: BLE001 — a cheap-signal lookup failing must never block planning
         logger.debug("sharepoint shard planner: cTag count lookup failed — skipping target totals", exc_info=True)
         return {}
-
-    out: Dict[str, int] = {}
-    for state_key, keys in keys_of_target.items():
-        total = sum(counts.get(_crawl_state_kind(k), 0) for k in keys)
-        if total > 0:
-            out[state_key] = total
     return out
+
+
+def _planned_keys_by_scope(shards: Sequence[Dict[str, Any]]) -> Dict[str, set]:
+    """``scope_id -> {state_key}`` over a shard plan, honouring a bundled
+    target's own ``scope_id`` over its shard's."""
+    out: Dict[str, set] = {}
+    for shard in shards:
+        shard_scope = str(shard.get("scope_id") or "")
+        for t in shard.get("targets") or ():
+            key = t.get("state_key")
+            if key:
+                out.setdefault(str(t.get("scope_id") or shard_scope), set()).add(str(key))
+    return out
+
+
+def _adopt_retired_target_state(
+    connection_id: str, previous_shards: Sequence[Dict[str, Any]], shard_defs: Sequence[Dict[str, Any]]
+) -> None:
+    """Hand a split scope's per-file state to the one target that replaces
+    it on re-plan (#2954).
+
+    A scope that was split crawled as packed folder targets plus a
+    remainder, each with its own ``crawl:<state_key>`` row. When a fresh
+    plan collapses it into ONE whole-subtree target (keyed on the scope's
+    root, the key the remainder already had), that target resumes the
+    remainder's delta cursor but holds none of the packed targets' cTags —
+    and the folder-shard delete guard in :func:`_process_item` ignores a
+    delete for an item the target's own row does not carry, so a later
+    deletion of a formerly packed file would leave it indexed. Merging the
+    retired rows' ``ctags``/``failed_items``/``empty_items`` into the new
+    target's row (never overwriting an entry it already has) closes that,
+    and leaves its delta cursor untouched. The retired rows are left in
+    place: no plan names them any more, and nothing reads them.
+
+    Only a scope whose new plan is exactly one target is handled — which
+    new target inherits a retired one's files is otherwise ambiguous, and
+    those scopes keep the guard's existing behaviour. Never raises: a scope
+    whose merge fails is logged and planning continues.
+    """
+    previous = _planned_keys_by_scope(previous_shards)
+    current = _planned_keys_by_scope(shard_defs)
+    for scope_id, keys in current.items():
+        if len(keys) != 1:
+            continue
+        (new_key,) = keys
+        retired = sorted(previous.get(scope_id, set()) - {new_key})
+        if not retired:
+            continue
+        try:
+            new_state = load_state(connection_id, shard_key=new_key)
+            adopted = 0
+            for old_key in retired:
+                old_state = load_state(connection_id, shard_key=old_key)
+                for field_name in _ITEM_TABLE_FIELDS:
+                    into = new_state.setdefault(field_name, {})
+                    for stable_id, value in (old_state.get(field_name) or {}).items():
+                        if stable_id not in into:
+                            into[stable_id] = value
+                            adopted += 1
+            if adopted:
+                save_state(connection_id, new_state, shard_key=new_key)
+                logger.info(
+                    "sharepoint shard planner: connection %s scope %s — adopted %d per-file entries from %d "
+                    "retired target(s) into %s",
+                    connection_id,
+                    scope_id,
+                    adopted,
+                    len(retired),
+                    new_key,
+                )
+        except Exception:  # noqa: BLE001 — planning must not fail on one scope's state handoff
+            logger.warning(
+                "sharepoint shard planner: connection %s scope %s — could not adopt retired target state",
+                connection_id,
+                scope_id,
+                exc_info=True,
+            )
 
 
 def _reusable_shard_plan(connection_id: str, scopes: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -8636,6 +8706,14 @@ async def _plan_or_run_inline(
             )
 
     shard_defs = bundle_whole_scope_shards(shard_defs, target_docs=target_docs, max_scopes=_MAX_SCOPES_PER_BUNDLE)
+
+    if shard_defs:
+        # Before `_enqueue_shard_plan` overwrites the persisted plan: the
+        # previous plan is the only record of which targets each scope used
+        # to crawl under.
+        _adopt_retired_target_state(
+            connection_id, (load_state(connection_id).get("shard_plan") or {}).get("shards") or [], shard_defs
+        )
 
     if not shard_defs:
         reason = "plan produced no non-empty shard"

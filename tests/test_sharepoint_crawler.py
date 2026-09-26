@@ -4542,26 +4542,28 @@ class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
 
 
 class TestKnownTargetTotals:
-    """The planner's per-target size signal (#2954): the cTags held by every
-    target the last persisted plan gave a scope, keyed by the scope's single
-    current target. Independent of collections, which scopes often share."""
+    """The planner's per-target size signal (#2954): the distinct files
+    holding a cTag in any target the last persisted plan gave a scope, keyed
+    by the scope's single current target. Independent of collections, which
+    scopes often share."""
 
     class _Items:
-        def __init__(self, counts: Dict[str, int]) -> None:
-            self.counts = counts
+        def __init__(self, rows: Dict[str, set]) -> None:
+            self.rows = rows
             self.asked: List[str] = []
 
-        def ctag_counts(self, connection_id: str, kinds) -> Dict[str, int]:
-            self.asked = sorted(kinds)
-            return {k: v for k, v in self.counts.items() if k in self.asked}
+        def distinct_ctag_count(self, connection_id: str, kinds) -> int:
+            kinds = list(kinds)
+            self.asked.extend(kinds)
+            return len(set().union(*(self.rows.get(k, set()) for k in kinds))) if kinds else 0
 
-    def test_a_scope_sums_every_target_its_last_plan_gave_it(self, monkeypatch):
+    def test_a_scope_counts_distinct_files_across_every_target_its_last_plan_gave_it(self, monkeypatch):
         items = self._Items(
             {
-                "crawl:drv:A": 7,  # scope A's remainder (its own root)
-                "crawl:drv:A1": 30,  # scope A's packed folder
-                "crawl:drv:B": 5,
-                "crawl:drv:Z": 999,  # not A's or B's
+                "crawl:drv:A": {"f1", "f2", "f3"},  # scope A's root/remainder, already holding f3 after a merge
+                "crawl:drv:A1": {"f3", "f4"},  # scope A's retired packed folder
+                "crawl:drv:B": {"g1"},
+                "crawl:drv:Z": {"z1", "z2"},  # nobody's
             }
         )
         monkeypatch.setattr("src.repositories.sharepoint_crawl_items_repo", lambda: items)
@@ -4589,12 +4591,12 @@ class TestKnownTargetTotals:
 
         totals = crawler._known_target_totals("conn1", scopes, targets)
 
-        assert totals == {"drv:A": 37, "drv:B": 5}
+        assert totals == {"drv:A": 4, "drv:B": 1}  # f3 counted once
         assert "crawl:drv" not in items.asked
 
     def test_a_count_lookup_failure_yields_no_signal(self, monkeypatch):
         class _Boom:
-            def ctag_counts(self, *_a, **_k):
+            def distinct_ctag_count(self, *_a, **_k):
                 raise RuntimeError("db down")
 
         monkeypatch.setattr("src.repositories.sharepoint_crawl_items_repo", lambda: _Boom())
@@ -4603,6 +4605,96 @@ class TestKnownTargetTotals:
         targets = {"sA": [crawler.DriveTarget("drv", None, root_item_id="A")]}
 
         assert crawler._known_target_totals("conn1", [{"source_scope_id": "sA"}], targets) == {}
+
+
+class TestAdoptRetiredTargetState:
+    """A split scope collapsed into one root target on re-plan inherits the
+    retired targets' per-file state, so the folder-shard delete guard still
+    lets a formerly packed file's deletion through (#2954 review)."""
+
+    def _seed(self, store: "FakeStateStore") -> None:
+        crawler.save_state(
+            "conn1",
+            {"delta_links": {"b!drive1:scopeRoot": "https://graph/root?t=keep"}, "ctags": {"graph:rem": "c0"}},
+            shard_key="b!drive1:scopeRoot",
+        )
+        crawler.save_state(
+            "conn1",
+            {
+                "delta_links": {"b!drive1:sub": "https://graph/sub?t=old"},
+                "ctags": {"graph:packed": "c1", "graph:rem": "OLD"},
+            },
+            shard_key="b!drive1:sub",
+        )
+
+    def test_the_root_target_adopts_retired_ctags_and_keeps_its_cursor(self, crawl_env, monkeypatch):
+        store = FakeStateStore()
+        _install_fake_state_store(monkeypatch, store)
+        self._seed(store)
+        previous = [
+            {"scope_id": "s1", "targets": [{"state_key": "b!drive1:sub"}]},
+            {"scope_id": "s1", "targets": [{"state_key": "b!drive1:scopeRoot"}]},
+        ]
+        current = [{"scope_id": "s1", "targets": [{"state_key": "b!drive1:scopeRoot"}]}]
+
+        crawler._adopt_retired_target_state("conn1", previous, current)
+
+        root = crawler.load_state("conn1", shard_key="b!drive1:scopeRoot")
+        assert dict(root["ctags"]) == {"graph:rem": "c0", "graph:packed": "c1"}  # never overwrites its own
+        assert root["delta_links"] == {"b!drive1:scopeRoot": "https://graph/root?t=keep"}
+
+    def test_a_scope_still_split_is_left_alone(self, crawl_env, monkeypatch):
+        store = FakeStateStore()
+        _install_fake_state_store(monkeypatch, store)
+        self._seed(store)
+        previous = [{"scope_id": "s1", "targets": [{"state_key": "b!drive1:sub"}, {"state_key": "b!drive1:x"}]}]
+        current = [
+            {"scope_id": "s1", "targets": [{"state_key": "b!drive1:scopeRoot"}]},
+            {"scope_id": "s1", "targets": [{"state_key": "b!drive1:other"}]},
+        ]
+
+        crawler._adopt_retired_target_state("conn1", previous, current)
+
+        assert dict(crawler.load_state("conn1", shard_key="b!drive1:scopeRoot")["ctags"]) == {"graph:rem": "c0"}
+
+    def test_after_adoption_a_formerly_packed_files_delete_is_applied(self, crawl_env, monkeypatch):
+        store = FakeStateStore()
+        _install_fake_state_store(monkeypatch, store)
+        _install_runs_repo(monkeypatch)
+        scope = _drive_scope(source_scope_id="b!drive1!scopeRoot", drive_id="b!drive1")
+        connection = _connection([scope])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        monkeypatch.setattr(crawler, "_scope_kind", lambda sid: "folder")
+        FakeIngestor._collection_of["graph:packed"] = "col1"
+        crawler.save_state(
+            "conn1", {"delta_links": {}, "ctags": {"graph:packed": "c1"}}, shard_key="b!drive1:sub"
+        )
+        crawler._adopt_retired_target_state(
+            "conn1",
+            [{"scope_id": "b!drive1!scopeRoot", "targets": [{"state_key": "b!drive1:sub"}]}],
+            [{"scope_id": "b!drive1!scopeRoot", "targets": [{"state_key": "b!drive1:scopeRoot"}]}],
+        )
+        _install_graph(
+            monkeypatch,
+            lambda request: httpx.Response(
+                200,
+                json={"value": [{"id": "packed", "deleted": {"state": "deleted"}}], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"},
+            ),
+        )
+        shard = {
+            "scope_id": "b!drive1!scopeRoot",
+            "label": "whole drive",
+            "expected": 1,
+            "exclude_prefixes": [],
+            "targets": [{"drive_id": "b!drive1", "root_item_id": "scopeRoot", "state_key": "b!drive1:scopeRoot"}],
+        }
+
+        report = crawler.run_shard_crawl(
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+        )
+
+        assert report["deleted"] == 1
+        assert FakeIngestor.instances[-1].deleted == ["graph:packed"]
 
 
 class TestBundledShardSurvivesARemovedScope:

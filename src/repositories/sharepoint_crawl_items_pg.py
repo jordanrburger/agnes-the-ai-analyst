@@ -179,27 +179,27 @@ class SharepointCrawlItemsPgRepository:
             "empty_items_count": int(row["empty_items_count"] or 0),
         }
 
-    def ctag_counts(self, connection_id: str, kinds: Iterable[str]) -> Dict[str, int]:
-        """``{kind: number of files holding a cTag}`` for each of ``kinds``
-        that has any, in one grouped query, without decoding a row's JSON.
-        The shard planner's per-scope size signal (#2954): a scope's own
-        targets' ``crawl:<state_key>`` rows count what the crawler has
-        actually ingested under it, whatever collection the files landed
-        in and however their paths are shaped. A kind with no row is
-        absent, never ``0``."""
+    def distinct_ctag_count(self, connection_id: str, kinds: Iterable[str]) -> int:
+        """How many DISTINCT files hold a cTag in any of ``kinds``, in one
+        query, without decoding a row's JSON. The shard planner's per-scope
+        size signal (#2954): a scope's targets' ``crawl:<state_key>`` rows
+        count what the crawler has actually ingested under it, whatever
+        collection the files landed in and however their paths are shaped.
+        Distinct, because a file can sit in two of a scope's rows at once —
+        a retired packed target's row and the root row its state was merged
+        into on re-plan — and must be counted once."""
         wanted = sorted({str(k) for k in kinds})
         if not wanted:
-            return {}
+            return 0
         with self._engine.connect() as conn:
-            rows = conn.execute(
+            n = conn.execute(
                 sa.text(
-                    "SELECT kind, count(*) AS n FROM sharepoint_crawl_items "
-                    "WHERE connection_id = :cid AND kind = ANY(:kinds) AND ctag IS NOT NULL "
-                    "GROUP BY kind"
+                    "SELECT count(DISTINCT stable_id) FROM sharepoint_crawl_items "
+                    "WHERE connection_id = :cid AND kind = ANY(:kinds) AND ctag IS NOT NULL"
                 ),
                 {"cid": connection_id, "kinds": wanted},
-            ).all()
-        return {str(kind): int(n) for kind, n in rows}
+            ).scalar()
+        return int(n or 0)
 
     def apply_delta(
         self,

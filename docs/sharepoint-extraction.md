@@ -226,7 +226,9 @@ spot-check shows pseudonyms, not names.
   that was split before is now one whole-subtree target, keyed on the
   scope's own root, which is the key its old remainder shard already
   used. It therefore resumes from the remainder's cursor rather than
-  walking the subtree from scratch.
+  walking the subtree from scratch. On that re-plan it also inherits the
+  retired packed targets' per-file state (cTags and retry entries), so a
+  later deletion of a file a packed folder used to own is still applied.
 
   **Visibility from the first second.** The parent `extraction_runs` row
   opens with `phase="planning"` BEFORE any Graph call — the fleet
