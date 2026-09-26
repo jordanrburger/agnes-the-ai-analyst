@@ -811,13 +811,15 @@ def run_daily(*, now: datetime | None = None) -> dict[str, Any]:
     only thing that bounds the outbox, and turning telemetry off must not
     leave rows (identity attributes included) behind forever. Nothing else
     runs then."""
-    if not _use_pg():
-        return {"status": "skipped", "reason": "requires_postgres_backend"}
     now = now or datetime.now(UTC)
     cfg = _telemetry_config()
     if not cfg.get("enabled"):
+        if not _use_pg():
+            return {"status": "skipped", "reason": "disabled"}
         pruned = _repo().prune_usage_events(before=now - timedelta(days=RETENTION_DAYS))
         return {"status": "skipped", "reason": "disabled", "pruned": pruned}
+    if not _use_pg():
+        return {"status": "skipped", "reason": "requires_postgres_backend"}
     day = (now.astimezone(UTC) - timedelta(days=1)).date()
     repo = _repo()
     identity = bool(cfg.get("include_identity"))

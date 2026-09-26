@@ -14,7 +14,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import typer
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 from cli.commands import admin_artifacts
 from cli.commands.admin_artifacts import admin_artifacts_app
