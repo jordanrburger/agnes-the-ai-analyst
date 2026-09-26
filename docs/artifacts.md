@@ -237,7 +237,7 @@ the author folds into a new version), and these controls:
 
 | Control | Choices (stored value) |
 |---|---|
-| Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the groups above* (`instance` + `instance_audience=shared`) |
+| Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the people and groups above* (`instance` + `instance_audience=shared`) |
 | Anyone who can open it may comment | on (`comments_open=true`, default) · off — only Commenters and Editors may |
 | Comments are visible to everyone who can open it | on (`comments_visible=true`, default) · off — each person sees only their own; Editors see all |
 | Reader menu | on / off (`reader_menu`) — the small menu on the document |

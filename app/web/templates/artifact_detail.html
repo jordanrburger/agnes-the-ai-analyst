@@ -358,7 +358,7 @@
 {% set _reach_choices = [
      {'value': 'public', 'title': 'Public link', 'desc': 'Anyone with the link can open it, signed in or not.'},
      {'value': 'everyone', 'title': 'Everyone signed in', 'desc': 'Everyone signed in to ' ~ config.INSTANCE_NAME ~ ' can open it.'},
-     {'value': 'groups', 'title': 'Only the groups above', 'desc': 'Only you and the groups listed above.'},
+     {'value': 'groups', 'title': 'Only the people and groups above', 'desc': 'Only you and the people and groups listed above.'},
    ] %}
 {% set _reach_label = {'public': 'Public link', 'everyone': 'Everyone signed in', 'groups': 'Only the shared groups'}[_reach_choice] %}
 {% set _role = {'read': 'Reader', 'contribute': 'Commenter', 'manage': 'Editor', 'owner': 'Owner', 'admin': 'Admin'} %}

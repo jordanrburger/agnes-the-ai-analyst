@@ -1208,7 +1208,7 @@ def _refused_change(r: Run, change: Callable[[Page], None]) -> str:
     groups = sorted(_access_groups(page))
     need(groups == ["Finance", "Leadership"], f"sharing after the refusal: {groups}")
     need(
-        page.get_by_role("radio", name=re.compile(r"^Only the groups above")).is_checked(),
+        page.get_by_role("radio", name=re.compile(r"^Only the people and groups above")).is_checked(),
         "the link is no longer groups-only",
     )
     art = dc.expect(r.api.get(f"/api/artifacts/{r.arts['09']['id']}"), 200)
