@@ -58,14 +58,16 @@ class _Client:
         return self
 
 
-def _fake_extractor(kind: str, model: str, *, items: list | Exception = (), error: Exception | None = None):
+def _fake_extractor(
+    kind: str, model: str, *, items: list | Exception = (), error: Exception | None = None, answer: object = None
+):
     cls = type(kind, (), {})
 
     def extract_json(self, **kw):
         if error is not None:
             raise error
         assert kw["timeout_s"] > 0
-        return {"ok": True}
+        return {"ok": True} if answer is None else answer
 
     cls.extract_json = extract_json
     obj = cls()
@@ -199,6 +201,25 @@ def test_models_falls_back_to_the_curated_list_when_listing_fails(seeded_app, mo
     assert ids == list(CURRENT_CLAUDE_MODELS)
 
 
+@pytest.mark.parametrize("answer", [{"ok": False}, {}, "ok", []])
+def test_probe_refuses_a_model_that_does_not_return_the_requested_json(monkeypatch, answer):
+    from src.artifacts import code_review
+
+    _use(monkeypatch, lambda m: _fake_extractor("OpenAICompatExtractor", m or "qwen3-32b", answer=answer))
+    out = code_review.probe_model("qwen3-32b")
+    assert out["ok"] is False and out["reason"] == "bad_answer"
+
+
+def test_models_openai_compat_offers_no_claude_ids_when_listing_fails(seeded_app, monkeypatch):
+    _use(
+        monkeypatch,
+        lambda m: _fake_extractor("OpenAICompatExtractor", m or "qwen3-32b", items=RuntimeError("down")),
+    )
+    body = seeded_app["client"].get(_MODELS, headers=_auth(seeded_app["admin_token"])).json()
+    assert body["provider"] == "openai_compat" and body["source"] == "curated"
+    assert body["models"] == []
+
+
 def test_models_vertex_uses_the_curated_list(seeded_app, monkeypatch):
     _use(monkeypatch, lambda m: _fake_extractor("VertexExtractor", m or "claude-haiku-4-5@20251001"))
     body = seeded_app["client"].get(_MODELS, headers=_auth(seeded_app["admin_token"])).json()
@@ -313,3 +334,19 @@ def test_save_of_the_unchanged_model_is_not_reprobed(seeded_app, probes):
     probes.fail = True
     assert _post(seeded_app, "claude-opus-5-5").status_code == 200
     assert probes.calls == ["claude-opus-5-5"]
+
+
+def test_save_refuses_a_new_model_together_with_an_ai_change(seeded_app, probes):
+    """The probe tests the STORED provider; with `ai` changing in the same
+    save it would vouch for a provider the next review does not use."""
+    r = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={
+            "sections": {"ai": {"model": "claude-sonnet-5"}, "artifacts": {"code_review": {"model": "claude-opus-5-5"}}}
+        },
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert r.status_code == 422, r.text
+    assert "Save the AI settings first" in r.text
+    assert probes.calls == []
+    assert "artifacts" not in _overlay()

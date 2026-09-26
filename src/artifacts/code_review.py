@@ -683,7 +683,7 @@ def probe_model(model: str | None) -> dict:
     started = time.monotonic()
     try:
         with llm_context(workload="artifacts", purpose="artifact_code_review_probe"):
-            extractor.extract_json(
+            answer = extractor.extract_json(
                 prompt='Answer with {"ok": true}.',
                 max_tokens=32,
                 json_schema=_PROBE_SCHEMA,
@@ -725,6 +725,14 @@ def probe_model(model: str | None) -> dict:
             reason, detail = "error", f"The call failed ({type(exc).__name__})."
         return {**out, "reason": reason, "detail": detail}
     out["latency_ms"] = int((time.monotonic() - started) * 1000)
+    if not (isinstance(answer, dict) and answer.get("ok") is True):
+        # The review parses a strict verdict (_parse_verdict); a model that
+        # cannot return the requested JSON here would error every review.
+        return {
+            **out,
+            "reason": "bad_answer",
+            "detail": f"The model '{name}' answered, but not with the requested JSON, so it cannot run the check.",
+        }
     return {**out, "ok": True, "reason": None, "detail": f"works ({out['provider']}, {name}, {out['latency_ms']} ms)"}
 
 
@@ -776,11 +784,14 @@ def available_models() -> dict:
         }
     provider = _provider_of(extractor)
     live = _live_models(extractor, provider)
+    # Claude ids mean nothing to an OpenAI-compatible server: offer none
+    # there (Default and Other… remain) rather than misleading suggestions.
+    fallback = [] if provider == "openai_compat" else _curated_models()
     return {
         "provider": provider,
         "default_model": getattr(extractor, "_model", None),
         "current_model": current,
-        "models": live if live is not None else _curated_models(),
+        "models": live if live is not None else fallback,
         "source": "provider" if live is not None else "curated",
     }
 

@@ -1009,6 +1009,17 @@ def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user
 
     if model.strip() == (code_review.review_config().get("model") or ""):
         return
+    if sections.get("ai"):
+        # The probe runs against the STORED AI settings; tested alongside an
+        # unsaved `ai` change it would vouch for a provider the next review
+        # does not use (or refuse a model only the new one serves).
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "artifacts.code_review.model was not saved: the AI settings change in the same save. "
+                "Save the AI settings first, then pick and test the model."
+            ),
+        )
     result = code_review.probe_model(model.strip())
     log_safe(
         user_id=user.get("id"),
@@ -1761,6 +1772,7 @@ def _project_partial_section(section: str, value: Any) -> Any:
             target = target.setdefault(key, {})
         target[path[-1]] = node
     return out
+
 
 _EDITABLE_SECTIONS: tuple[str, ...] = tuple(
     sorted(set(_STATIC_EDITABLE_SECTIONS) | {s.config_keys[0] for s in SWITCHES if s.editable and s.config_keys})
@@ -5219,7 +5231,10 @@ async def update_server_config(
     # never typed.
     _validate_support_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
-    _probe_artifacts_code_review_model(scrubbed_sections, user)
+    # A network call with a 30 s budget: off the event loop.
+    from starlette.concurrency import run_in_threadpool
+
+    await run_in_threadpool(_probe_artifacts_code_review_model, scrubbed_sections, user)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their

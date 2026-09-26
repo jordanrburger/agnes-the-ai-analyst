@@ -2038,6 +2038,9 @@ async function onTestKeboola(btn) {
 // model that fails it; postPatch() shows that refusal as the save error.
 const CRM_API = "/api/admin/artifacts/code-review";
 const CRM_OTHER = "__other__";
+// The model list is fetched once per page load and reused across re-renders
+// (every save re-renders the form); saving the AI settings clears it.
+let crmModelsPromise = null;
 
 async function crmEnhance() {
   const input = document.getElementById("f_artifacts_code_review_model");
@@ -2054,10 +2057,13 @@ async function crmEnhance() {
 
   let data;
   try {
-    const r = await fetch(CRM_API + "/models", { credentials: "include" });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    data = await r.json();
+    crmModelsPromise = crmModelsPromise || fetch(CRM_API + "/models", { credentials: "include" }).then(r => {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+    data = await crmModelsPromise;
   } catch (e) {
+    crmModelsPromise = null;
     host.innerHTML = '<span class="crm-note">Could not load the model list (' + escHtml(e.message) + '). Type a model id below.</span>';
     return;
   }
@@ -2086,7 +2092,9 @@ async function crmEnhance() {
     ? "No AI provider is configured, so the security check cannot run yet. Set one in the AI settings first."
     : (data.source === "provider"
       ? "Models offered by " + provider + "."
-      : "Suggested models (" + provider + " could not list its models). Test a model before saving it.");
+      : ((data.models || []).length
+        ? "Suggested models (" + provider + " could not list its models). Test a model before saving it."
+        : provider + " could not list its models. Pick Other… and type the model id, then test it."));
   host.insertAdjacentElement("afterend", note);
 
   input.placeholder = "Model id, exactly as the provider names it";
@@ -2141,6 +2149,7 @@ async function crmTest(btn, input, result) {
 // ── Save flow ─────────────────────────────────────────────────────────
 async function onSaveSection(section) {
   hideBanner();
+  if (section === "ai") crmModelsPromise = null;
   let patch;
   try { patch = collectSection(section); }
   catch (e) { showBanner(e.message, "error"); return; }
