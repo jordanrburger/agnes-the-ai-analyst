@@ -692,3 +692,24 @@ def test_a_role_above_reader_on_everyone_is_refused_cleanly(env):
     assert ok.status_code == 200, ok.text
     assert ok.json()["group_ids"] == ["everyone"]
     assert ok.json()["levels"] == {}
+
+
+def test_role_only_group_visibility_is_shared(env):
+    """A group whose ONLY access is a Commenter/Editor role in
+    ``artifact_grants`` (no plain read row in ``resource_grants``) can open
+    the artifact, so the sharing API and the owner's list badge both say
+    ``shared`` — never ``private`` (PR #2969 review, round 3)."""
+    from src.repositories import artifacts_repo, resource_grants_repo
+
+    c, tok, g = env["c"], env["tok"], env["group"]
+    pid = env["pub"]["id"]
+    artifacts_repo().set_grant(pid, g, "manage", assigned_by="analyst1")
+    assert not [r for r in resource_grants_repo().list_all(resource_type="artifact") if r["resource_id"] == pid]
+
+    got = c.get(_url(env), headers=tok)
+    assert got.status_code == 200, got.text
+    assert got.json()["visibility"] == "shared"
+
+    text = c.get("/artifacts?view=mine", headers=tok).text
+    row = text.split(f'data-artifact-id="{pid}"', 1)[1].split("</tr>", 1)[0]
+    assert "detail-vis--private" not in row

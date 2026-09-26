@@ -317,6 +317,11 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     a person shared with directly, and nobody else, still means it IS
     shared. Direct grants are group-less by construction, so they can never
     make an artifact "workspace"; only an everyone-scoped group grant does.
+    The same holds for a group whose only access is a Commenter/Editor
+    role in ``artifact_grants`` with no plain read row in
+    ``resource_grants``: its members can open the artifact, so it is
+    "shared". A role is keyed by a real group, never the everyone scope,
+    so it can never make an artifact "workspace" either.
     Degrades to the group-only answer on a backend without the direct-grant
     table (DuckDB app-state) rather than raising through a caller that has
     nothing to do with the A3 ratchet.
@@ -327,7 +332,8 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
             from src.repositories import artifacts_repo
             from src.repository_errors import RequiresPostgresBackend
 
-            if artifacts_repo().share_user_ids(resource_id):
+            repo = artifacts_repo()
+            if repo.share_user_ids(resource_id) or repo.grants_for(resource_id):
                 return "shared"
         except RequiresPostgresBackend:
             # Direct grants are a PG-only surface (A3 ratchet) — a

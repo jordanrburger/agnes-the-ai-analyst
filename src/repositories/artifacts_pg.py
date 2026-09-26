@@ -464,6 +464,9 @@ class ArtifactsPgRepository:
                    EXISTS (
                      SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id
                    ) AS has_user_grants,
+                   ARRAY(
+                     SELECT ag.group_id FROM artifact_grants ag WHERE ag.artifact_id = p.id
+                   ) AS role_group_ids,
                    (SELECT COUNT(*) FROM artifact_comment_threads t
                      WHERE t.artifact_id = p.id AND t.status = 'open'
                        AND (p.comments_visible OR t.author_user_id = :uid OR {_EDITS})) AS open_comments,
@@ -507,6 +510,7 @@ class ArtifactsPgRepository:
                 if row[key] is not None:
                     row[key] = int(row[key])
             row["via_group_ids"] = list(row["via_group_ids"] or [])
+            row["role_group_ids"] = list(row.get("role_group_ids") or [])
             row["my_tags"] = list(row["my_tags"] or [])
             row["head_keywords"] = _keywords(row["head_keywords"])
             out.append(row)

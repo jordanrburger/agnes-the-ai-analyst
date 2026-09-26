@@ -15185,7 +15185,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         decorated["updated_label"] = _relative_time(row.get("updated_at"), now)
         # The sharing badge is the row's share CONTROL for an owner/Admin and
         # a read-out for everyone else, exactly as the Library table's is.
-        granted = granted_by_id.get(row["id"], set())
+        # A group holding only a Commenter/Editor role (`artifact_grants`, no
+        # plain read row) reaches the artifact too — count it, as
+        # `visibility_for` and `_artifact_shared_with` do.
+        granted = set(granted_by_id.get(row["id"], set())) | set(row.get("role_group_ids") or ())
         share_visibility = visibility_from_group_ids(granted)
         # A people-only artifact (no group grant at all) still reads
         # "Shared", never "Private" — same upgrade `visibility_for` makes,
