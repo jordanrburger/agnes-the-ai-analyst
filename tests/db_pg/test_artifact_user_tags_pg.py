@@ -314,6 +314,81 @@ def test_search_matches_title_owner_and_my_tags_literally(repos, pg_engine):
     assert _ids(pubs.list_view("u1", group_ids=[], q="bob-only")) == set()
 
 
+def test_owner_filter_is_exact_unlike_q_substring_search(repos):
+    # `q="bob builder"` and `q="bob@example"` both find u2's artifact by a
+    # name/email substring (see the test above) — `owner=` must be an EXACT
+    # `owner_user_id` match instead, so it never widens to another account
+    # whose name or email happens to share a substring with the target.
+    pubs, _tags, _reads = repos
+    bob_pub = _mk(pubs, owner_user_id="u2", title="Bob's doc", instance_audience="everyone")
+    # "Bob" also appears inside Carol's title/summary-searchable content —
+    # `q="bob"` would catch it too, but `owner=` must not.
+    carol_pub = _mk(pubs, owner_user_id="u3", title="Mentions bob in passing", instance_audience="everyone")
+
+    assert _ids(pubs.list_view("u1", group_ids=[], q="bob")) == {bob_pub["id"], carol_pub["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2")) == {bob_pub["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u3")) == {carol_pub["id"]}
+
+
+def test_owner_filter_combined_with_status_view_and_q(repos):
+    pubs, _tags, _reads = repos
+    draft = _mk(pubs, owner_user_id="u2", title="Owner draft", instance_audience="everyone")
+    final = _mk(pubs, owner_user_id="u2", title="Owner final", instance_audience="everyone")
+    pubs.update_settings(final["id"], status="final")
+    other_owner_draft = _mk(pubs, owner_user_id="u3", title="Owner draft", instance_audience="everyone")
+
+    # owner + status narrows to exactly that owner's draft.
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", status="draft")) == {draft["id"]}
+    # owner + q still requires both to match.
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", q="final")) == {final["id"]}
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", q="nonexistent-term")) == set()
+    # owner + view=mine (the caller does not own either) excludes both.
+    assert _ids(pubs.list_view("u1", group_ids=[], owner="u2", view="mine")) == set()
+    assert other_owner_draft["id"] not in _ids(pubs.list_view("u1", group_ids=[], owner="u2"))
+
+
+def test_owner_filter_on_invisible_owner_is_empty_like_unknown_id(repos):
+    # Probing an owner whose artifacts the caller cannot see (private, no
+    # grant, not instance-wide) must answer the same empty page as an owner
+    # id that does not exist at all — no distinguishing signal.
+    pubs, _tags, _reads = repos
+    _mk(pubs, owner_user_id="u3", title="Carol's private doc", instance_audience="shared")
+
+    assert pubs.list_view("u1", group_ids=[], owner="u3") == ([], 0)
+    assert pubs.list_view("u1", group_ids=[], owner="no-such-user") == ([], 0)
+
+
+def test_owner_filter_narrowed_for_restricted_principal(repos, pg_engine):
+    # A restricted principal (agent/co-session) must stay inside its live
+    # intersection even when it also asks for a specific owner.
+    pubs, _tags, _reads = repos
+    granted = _mk(pubs, owner_user_id="u2", title="granted")
+    other = _mk(pubs, owner_user_id="u2", title="not granted", instance_audience="everyone")
+    _grant(pg_engine, granted["id"], "g1")
+
+    full = _ids(pubs.list_view("u1", group_ids=["g1"], view="all", owner="u2"))
+    assert full == {granted["id"], other["id"]}
+
+    narrowed = _ids(
+        pubs.list_view(
+            "u1", group_ids=["g1"], view="all", owner="u2", principal_ids=[granted["id"]], principal_agent_id=None
+        )
+    )
+    assert narrowed == {granted["id"]}
+
+
+def test_owner_filter_pagination_total(repos):
+    pubs, _tags, _reads = repos
+    ids = {_mk(pubs, owner_user_id="u2", title=f"Doc {i}", instance_audience="everyone")["id"] for i in range(3)}
+    _mk(pubs, owner_user_id="u3", title="Someone else's", instance_audience="everyone")
+
+    page1, total1 = pubs.list_view("u1", group_ids=[], owner="u2", sort="title", limit=2, offset=0)
+    page2, total2 = pubs.list_view("u1", group_ids=[], owner="u2", sort="title", limit=2, offset=2)
+    assert total1 == total2 == 3
+    assert {r["id"] for r in page1} | {r["id"] for r in page2} == ids
+    assert len(page1) == 2 and len(page2) == 1
+
+
 def test_tag_filter_and_my_tags_column(repos):
     pubs, tags, _reads = repos
     a, b = _mk(pubs, title="A"), _mk(pubs, title="B")

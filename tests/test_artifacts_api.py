@@ -146,6 +146,9 @@ class FakeArtifactsRepo:
             rows = [r for r in rows if r["owner_user_id"] == user_id]
         elif view == "shared":
             rows = [r for r in rows if r["owner_user_id"] != user_id]
+        owner = filters.get("owner")
+        if owner:
+            rows = [r for r in rows if r["owner_user_id"] == owner]
         decorated = [
             {
                 "owner_name": None,
@@ -588,6 +591,24 @@ def test_list_artifacts_mine(client: TestClient, auth_headers, created_pub):
     assert r.status_code == 200
     ids = {p["id"] for p in r.json()["data"]}
     assert created_pub["id"] in ids
+
+
+def test_list_artifacts_owner_query_param_is_forwarded(client: TestClient, auth_headers, created_pub, fake_repo):
+    # `owner` reaches `list_view` as its own keyword, not folded into `q` —
+    # a second artifact owned by someone else is excluded even though the
+    # caller (owner of `created_pub`) could otherwise see it.
+    other = fake_repo.create(
+        owner_user_id="someone-else",
+        title="Someone else's",
+        visibility="instance",
+        instance_audience="everyone",
+        reader_menu=True,
+    )
+    r = client.get("/api/artifacts", params={"owner": created_pub["owner_user_id"]}, headers=auth_headers)
+    assert r.status_code == 200
+    ids = {p["id"] for p in r.json()["data"]}
+    assert ids == {created_pub["id"]}
+    assert other["id"] not in ids
 
 
 def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_headers, created_pub):

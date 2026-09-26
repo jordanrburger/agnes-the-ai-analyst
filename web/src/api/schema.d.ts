@@ -11600,6 +11600,10 @@ export interface paths {
          *     otherwise). ``q`` searches title, owner name/email, the caller's own
          *     tags and the head version's summary and keywords; ``tag`` filters to one
          *     of the caller's tags, ``keyword`` to one keyword of the head version.
+         *     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
+         *     ORs an owner name/email substring in with other fields) — an unknown id,
+         *     or one whose artifacts are not visible to the caller, returns the same
+         *     empty page as any other filter that matches nothing, never a 404.
          *     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
          *     ``open_comments``, ``opens_total``/``opens_unique``
          *     (``null`` unless readership is on and the caller may see it),
@@ -54153,6 +54157,7 @@ export interface operations {
                 q?: string | null;
                 tag?: string | null;
                 keyword?: string | null;
+                owner?: string | null;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
                 sort?: "updated" | "created" | "opens" | "title";
