@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from connectors.keboola.storage_api import StorageApiError
+from tests._system_db import migrated_system_db
 
 
 # ---- classifier -------------------------------------------------------------
@@ -139,14 +140,11 @@ def test_materialized_pass_no_flag_on_transient_error(fake_registry_one_row):
 
 
 def _seed_bq_only_registry(tmp_path):
-    import duckdb
 
-    from src.db import _ensure_schema
     from src.repositories.table_registry import TableRegistryRepository
 
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
     TableRegistryRepository(conn).register(
         id="m1",
         name="m1",

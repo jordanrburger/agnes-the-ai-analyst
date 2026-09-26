@@ -297,6 +297,7 @@ def list_artifacts(
     q: str | None = Query(default=None, max_length=200),
     tag: str | None = Query(default=None, max_length=200),
     keyword: str | None = Query(default=None, max_length=200),
+    owner: str | None = Query(default=None, max_length=200),
     has_live_data: bool | None = None,
     include_trashed: bool = True,
     sort: ListSort = "updated",
@@ -313,6 +314,10 @@ def list_artifacts(
     otherwise). ``q`` searches title, owner name/email, the caller's own
     tags and the head version's summary and keywords; ``tag`` filters to one
     of the caller's tags, ``keyword`` to one keyword of the head version.
+    ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
+    ORs an owner name/email substring in with other fields) — an unknown id,
+    or one whose artifacts are not visible to the caller, returns the same
+    empty page as any other filter that matches nothing, never a 404.
     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
     ``open_comments``, ``opens_total``/``opens_unique``
     (``null`` unless readership is on and the caller may see it),
@@ -353,6 +358,7 @@ def list_artifacts(
         sort=sort,
         limit=limit,
         offset=offset,
+        owner=owner,
         **narrowed,
     )
     if scope is not None:

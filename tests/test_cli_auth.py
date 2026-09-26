@@ -5,9 +5,9 @@ from datetime import UTC
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -632,9 +632,9 @@ class TestAuthWhoami:
 
 def test_da_login_sends_password(monkeypatch):
     import httpx
-    from typer.testing import CliRunner
 
     from cli.commands import auth as auth_mod
+    from tests._cli import CliRunner
 
     captured = {}
 
@@ -666,10 +666,10 @@ def test_da_login_sends_password(monkeypatch):
 
 def test_da_auth_token_create_calls_api(monkeypatch):
     import httpx
-    from typer.testing import CliRunner
 
     from cli.commands import tokens as tok_mod
     from cli.commands.auth import auth_app
+    from tests._cli import CliRunner
 
     captured = {}
 

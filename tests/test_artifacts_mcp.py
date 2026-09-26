@@ -915,6 +915,17 @@ class TestArtifactSummaryTools:
 
         assert mock_get.call_args[1]["params"]["keyword"] == "revenue"
 
+    def test_list_forwards_owner(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp({"data": []}))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            _run(mod.artifact_list(owner="u2"))
+
+        assert mock_get.call_args[1]["params"]["owner"] == "u2"
+
 
 # ── feedback (wave 3) + link resolution ─────────────────────────────────────
 

@@ -78,14 +78,20 @@ def consolidated_skill() -> str:
         fields, body = _split_frontmatter((PLUGIN_DIR / "skills" / name / "SKILL.md").read_text(encoding="utf-8"))
         description = fields.get("description", "")
         contents.append(f"- `{name}` — {description}")
-        sections.append(
-            f"<!-- skill: {name} -->\n\n> Skill `{name}`: {description}\n\n{_demote_headings(body.strip())}\n"
-        )
+        section = f"<!-- skill: {name} -->\n\n> Skill `{name}`: {description}\n\n{_demote_headings(body.strip())}\n"
+        # A skill's `references/*.md` ship with it in the Library; fold them in
+        # here too, or a runtime reading only `/skill` never sees the recipes
+        # the SKILL.md points at.
+        for ref in sorted((PLUGIN_DIR / "skills" / name / "references").glob("*.md")):
+            ref_body = _demote_headings(_demote_headings(ref.read_text(encoding="utf-8").strip()))
+            section += f"\n<!-- reference: {name}/references/{ref.name} -->\n\n{ref_body}\n"
+        sections.append(section)
     header = (
         "---\n"
         "name: agnes-artifacts\n"
         "description: Everything an agent needs to publish, share, version, review and follow Agnes "
-        "Artifacts, including live data and comments between assistants. Use whenever the user "
+        "Artifacts, including live data, visualizations (charts, dashboards, maps, 3D, tables, formulas) "
+        "and comments between assistants. Use whenever the user "
         "mentions an artifact, hands you an artifact link, or wants a document shared as a stable link.\n"
         "---\n\n"
         "# Agnes Artifacts — the complete skill\n\n"

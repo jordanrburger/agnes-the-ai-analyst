@@ -244,6 +244,13 @@ registered with `Agnes.onData`, not something that runs once at page load —
 that only reads data once on load will show a stale "Data as of" line next to
 numbers that quietly never update.
 
+`drawBarChart` below stands in for however you actually render the rows — see
+`artifact-publisher`'s `references/visualizations.md` for real chart/table
+library recipes (Chart.js, ECharts, Tabulator, …), all served from
+`/_static/`. On re-render, update the existing chart/table instance in place
+(e.g. Chart.js's `chart.data = …; chart.update()`) rather than destroying and
+recreating it on every refresh.
+
 ```js
 let chartDrawn = false;
 async function renderCharts() {

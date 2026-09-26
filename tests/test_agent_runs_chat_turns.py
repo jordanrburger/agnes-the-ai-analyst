@@ -27,7 +27,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 from app.chat.agent_run_chat import (
@@ -44,7 +43,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 
 _ASSISTANT = {
@@ -441,8 +440,7 @@ def manager(tmp_path: Path, monkeypatch) -> ChatManager:
 
     monkeypatch.setattr(manager_mod, "users_repo", lambda: _FakeUsersRepo("owner_1"))
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()

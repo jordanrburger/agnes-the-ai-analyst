@@ -818,6 +818,44 @@ def test_list_page_filtered_empty_state_offers_clear(web_client, owner_headers):
     assert "Clear all" in text
 
 
+def test_list_page_owner_cell_links_to_the_exact_owner_filter(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert f'href="/artifacts?view=all&amp;owner={pub["owner_user_id"]}"' in text
+
+
+def test_list_page_owner_filter_shows_a_removable_chip(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Owned doc")
+    text = web_client.get(f"/artifacts?owner={pub['owner_user_id']}", headers=owner_headers).text
+    assert 'fbar-chip__label">Owner:' in text
+    # The chip's own clear link ("×") drops `owner` and nothing else invents it.
+    assert 'href="/artifacts?view=all" aria-label="Clear owner filter"' in text
+
+
+def test_list_page_owner_filtered_empty_state_clear_drops_owner(web_client, owner_headers):
+    text = web_client.get("/artifacts?owner=nobody-visible", headers=owner_headers).text
+    assert "No artifacts match these filters." in text
+    assert '<a href="/artifacts?view=all">Clear the filters</a>' in text
+
+
+def test_list_page_owner_and_watching_empty_state_is_the_filtered_one(web_client, owner_headers):
+    text = web_client.get("/artifacts?owner=nobody-visible&watching=1", headers=owner_headers).text
+    assert "You are not watching anything here." not in text
+    assert "No artifacts match these filters." in text
+    assert '<a href="/artifacts?view=all">Clear the filters</a>' in text
+
+
+def test_list_page_owner_filter_and_q_clear_each_other_on_the_owner_link(web_client, owner_headers, fake_service):
+    _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts?q=owned", headers=owner_headers).text
+    # The owner link in a row must clear `q`, never carry it forward.
+    import re
+
+    m = re.search(r'href="(/artifacts\?[^"]*owner=[^"]*)"', text)
+    assert m, "expected an owner link in the rendered list"
+    assert "q=" not in m.group(1)
+
+
 # ---------------------------------------------------------------------------
 # Comments panel — passage and document comments in one list
 # ---------------------------------------------------------------------------

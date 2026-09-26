@@ -34,7 +34,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import httpx
 import pytest
 
@@ -46,7 +45,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -1850,8 +1849,7 @@ def test_provider_declares_its_capabilities():
 
 
 def _make_manager(tmp_path: Path, config: ChatConfig) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir(exist_ok=True)
@@ -1886,12 +1884,10 @@ def test_slack_producer_mints_uuid_ids_for_engine_provider(tmp_path):
     """The producer twin (api role, no ChatManager) must mint the same
     engine-shaped ids — a `chat_<hex>` Slack DM row on an engine instance
     de-dupes forever to a session the provider can never spawn."""
-    import duckdb as _duckdb
 
     from app.chat.manager import resolve_or_create_slack_session
 
-    conn = _duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     session = resolve_or_create_slack_session(
         repo,

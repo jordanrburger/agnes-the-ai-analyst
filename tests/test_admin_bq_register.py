@@ -907,7 +907,7 @@ class TestCliRegisterTableDryRun:
         return r
 
     def test_dry_run_calls_precheck_endpoint(self, monkeypatch, tmp_path):
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.main import app
 
         runner = CliRunner()
@@ -965,7 +965,7 @@ class TestCliRegisterTableDryRun:
         assert "created_at" in result.output
 
     def test_dry_run_failure_exits_nonzero(self, monkeypatch, tmp_path):
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.main import app
 
         runner = CliRunner()
@@ -996,7 +996,7 @@ class TestCliRegisterTableDryRun:
 
     def test_register_without_dry_run_still_works(self, monkeypatch, tmp_path):
         """Backwards compat — the existing flag set unchanged."""
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.main import app
 
         runner = CliRunner()
@@ -1028,7 +1028,7 @@ class TestCliRegisterTableDryRun:
 
     def test_register_handles_202_response(self, monkeypatch, tmp_path):
         """BQ register can return 202 when materialize exceeds the budget."""
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.main import app
 
         runner = CliRunner()
@@ -1975,7 +1975,7 @@ class TestCliDiscoverAndRegisterAcceptsAllSuccessCodes:
         return r
 
     def _run(self, monkeypatch, status_code, body=None, source_type="keboola"):
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.main import app
 
         runner = CliRunner()

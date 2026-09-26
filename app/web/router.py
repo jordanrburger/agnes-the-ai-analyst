@@ -15017,6 +15017,11 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     # "Watching": only artifacts the caller watches (any of their channels).
     watching = qp.get("watching") == "1"
     q = (qp.get("q") or "").strip()[:200]
+    # Exact "filter by owner": unlike `q` (which ORs an owner name/email
+    # substring in with title/summary/tags), `owner` is a single
+    # `owner_user_id` and clears `q` on the link that sets it — see the
+    # owner-cell/chip below.
+    owner = (qp.get("owner") or "").strip()[:200] or None
     try:
         offset = max(0, int(qp.get("offset") or 0))
     except ValueError:
@@ -15062,6 +15067,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         sort=sort,
         limit=limit,
         offset=offset,
+        owner=owner,
     )
 
     # The caller's tag cloud (the sidebar "folders"). Decorative next to the
@@ -15178,6 +15184,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "q": q or None,
             "tag": tag,
             "keyword": keyword,
+            "owner": owner,
             "status": status,
             "live": "1" if live else None,
             "watching": "1" if watching else None,
@@ -15187,7 +15194,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         params.update(over)
         return "/artifacts?" + urlencode({k: v for k, v in params.items() if v not in (None, "")})
 
-    filters_active = bool(q or tag or keyword or status or live or watching)
+    filters_active = bool(q or tag or keyword or owner or status or live or watching)
 
     # "What can artifacts do?" (templates/_artifacts_landing.html): the full
     # landing replaces an empty, unfiltered view; a list with rows gets the
@@ -15215,6 +15222,21 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         except Exception:
             logger.debug("artifacts landing: guide lookup failed", exc_info=True)
 
+    # The chip's label comes only from the rows this call actually returned
+    # (visible data) — never a global user lookup by id, which would leak
+    # whether an id exists at all. No rows means the caller cannot see this
+    # owner's artifacts (or the id does not exist); either way the chip
+    # still shows, generically, so the filter itself stays visible and
+    # removable.
+    owner_label = None
+    if owner:
+        for a in artifacts:
+            if a.get("owner_user_id") == owner:
+                owner_label = a.get("owner_label")
+                break
+        if not owner_label:
+            owner_label = "Owner filter"
+
     design_systems = svc.design_systems.list()
     return templates.TemplateResponse(
         request,
@@ -15232,6 +15254,8 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "q": q,
             "tag": tag,
             "keyword": keyword,
+            "owner": owner,
+            "owner_label": owner_label,
             "status": status,
             "live": live,
             "watching": watching,

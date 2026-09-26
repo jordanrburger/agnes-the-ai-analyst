@@ -47,9 +47,27 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import argon2
 import pytest
 
 DURATIONS_PATH = Path(__file__).parent / ".test_durations"
+
+
+class _TestPasswordHasher(argon2.PasswordHasher):
+    """``PasswordHasher()`` at argon2's cheapest cost, for the test session.
+
+    - Production defaults (t=3, m=64 MiB, p=4) cost ~140 ms per hash or verify.
+    - Only the default construction changes; explicit parameters and hash/salt lengths are kept.
+    - Installed here, before any ``src``/``app`` module binds ``argon2.PasswordHasher``.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        if not args and not kwargs:
+            kwargs = {"time_cost": 1, "memory_cost": 8, "parallelism": 1}
+        super().__init__(*args, **kwargs)
+
+
+argon2.PasswordHasher = _TestPasswordHasher
 
 # Default threshold in milliseconds of RECORDED duration, tuned to the scale
 # `.test_durations` was last measured on: the lane splits almost exactly along

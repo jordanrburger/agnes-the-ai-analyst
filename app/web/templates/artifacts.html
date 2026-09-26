@@ -140,6 +140,8 @@
   .art-tag-input:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
   .art-owner { font-size: 13px; color: var(--ds-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .art-owner--me { color: var(--ds-text-primary); font-weight: var(--font-medium); }
+  .art-owner__link { color: inherit; text-decoration: none; }
+  .art-owner__link:hover, .art-owner__link:focus-visible { color: var(--ds-primary); text-decoration: underline; }
   /* Reach: the link's own axis (public link / signed-in) and the sharing
      badge, read as ONE pill. The sharing badge inside stays the shared
      component — it is the share control and the share dialog re-renders it
@@ -424,7 +426,12 @@
             {{ tag_chips(p) }}
           </div>
         </td>
-        <td class="art-owner{{ ' art-owner--me' if p.is_mine }}" data-label="Owner">{% if p.is_mine %}<span title="{{ p.owner_email or 'You own this artifact' }}">You</span>{% else %}<span title="{{ p.owner_label or '' }}{{ ' · ' ~ p.owner_email if p.owner_email and p.owner_email != p.owner_label }}">{{ p.owner_label or '—' }}</span>{% endif %}</td>
+        {#- The owner name (including "You") is a link to the exact-owner
+            filter: it sets `owner=<owner_user_id>` and clears `q` (an
+            owner-name substring match would otherwise pull in other
+            people's artifacts too), resetting paging while keeping every
+            other filter. #}
+        <td class="art-owner{{ ' art-owner--me' if p.is_mine }}" data-label="Owner">{% if p.is_mine %}<a class="art-owner__link" href="{{ list_url(owner=p.owner_user_id, q=None, offset=None) }}" title="{{ p.owner_email or 'You own this artifact' }} — show only artifacts you own">You</a>{% else %}<a class="art-owner__link" href="{{ list_url(owner=p.owner_user_id, q=None, offset=None) }}" title="{{ p.owner_label or '' }}{{ ' · ' ~ p.owner_email if p.owner_email and p.owner_email != p.owner_label }} — show only this owner's artifacts">{{ p.owner_label or '—' }}</a>{% endif %}</td>
         {# "Reach" answers "who can open this": the link's own axis (a public
            link anyone can open, or signed-in people only) and the groups
            holding a grant, as ONE pill. The sharing half is the shared
@@ -525,6 +532,7 @@
     <input type="hidden" name="view" value="{{ view }}">
     {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
     {% if keyword %}<input type="hidden" name="keyword" value="{{ keyword }}">{% endif %}
+    {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
     {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
     {% if live %}<input type="hidden" name="live" value="1">{% endif %}
     {% if watching %}<input type="hidden" name="watching" value="1">{% endif %}
@@ -554,10 +562,11 @@
     {% if q %}<span class="fbar-chip"><span class="fbar-chip__label">Search: {{ q }}</span><a class="fbar-chip__x" href="{{ list_url(q=None, offset=None) }}" aria-label="Clear search">&times;</a></span>{% endif %}
     {% if tag %}<span class="fbar-chip"><span class="fbar-chip__label">Tag: {{ tag }}</span><a class="fbar-chip__x" href="{{ list_url(tag=None, offset=None) }}" aria-label="Clear tag filter">&times;</a></span>{% endif %}
     {% if keyword %}<span class="fbar-chip"><span class="fbar-chip__label">Keyword: {{ keyword }}</span><a class="fbar-chip__x" href="{{ list_url(keyword=None, offset=None) }}" aria-label="Clear keyword filter">&times;</a></span>{% endif %}
+    {% if owner %}<span class="fbar-chip"><span class="fbar-chip__label">Owner: {{ owner_label or 'Owner filter' }}</span><a class="fbar-chip__x" href="{{ list_url(owner=None, offset=None) }}" aria-label="Clear owner filter">&times;</a></span>{% endif %}
     {% if status %}<span class="fbar-chip"><span class="fbar-chip__label">Status: {{ status }}</span><a class="fbar-chip__x" href="{{ list_url(status=None, offset=None) }}" aria-label="Clear status filter">&times;</a></span>{% endif %}
     {% if live %}<span class="fbar-chip"><span class="fbar-chip__label">Has live data</span><a class="fbar-chip__x" href="{{ list_url(live=None, offset=None) }}" aria-label="Clear live-data filter">&times;</a></span>{% endif %}
     {% if watching %}<span class="fbar-chip"><span class="fbar-chip__label">Watching</span><a class="fbar-chip__x" href="{{ list_url(watching=None, offset=None) }}" aria-label="Clear watching filter">&times;</a></span>{% endif %}
-    <a class="fbar-chips__clear" href="{{ list_url(q=None, tag=None, keyword=None, status=None, live=None, watching=None, offset=None) }}">Clear all</a>
+    <a class="fbar-chips__clear" href="{{ list_url(q=None, tag=None, keyword=None, owner=None, status=None, live=None, watching=None, offset=None) }}">Clear all</a>
   </div>
   {% endif %}
 
@@ -579,12 +588,12 @@
     <section class="art-results" aria-live="polite">
       {% if not artifacts %}
       <div class="empty-state">
-        {% if watching and not (q or tag or keyword or status or live) %}
+        {% if watching and not (q or tag or keyword or owner or status or live) %}
         <p>You are not watching anything here.</p>
         <p>Use <strong>Watch</strong> on an artifact someone shared with you — <a href="{{ list_url(view='shared', watching=None, offset=None, group=None) }}">Shared with me</a> — to hear about its new versions and comments.</p>
         {% elif filters_active %}
         <p>No artifacts match these filters.</p>
-        <p><a href="{{ list_url(q=None, tag=None, keyword=None, status=None, live=None, watching=None, offset=None) }}">Clear the filters</a> to see everything in this view.</p>
+        <p><a href="{{ list_url(q=None, tag=None, keyword=None, owner=None, status=None, live=None, watching=None, offset=None) }}">Clear the filters</a> to see everything in this view.</p>
         {% elif view == 'shared' %}
         <p>Nothing shared with you yet.</p>
         <p>Artifacts someone shares with a group you belong to, or with everyone on this instance, show up here.</p>

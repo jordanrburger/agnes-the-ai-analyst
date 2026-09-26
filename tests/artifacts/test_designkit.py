@@ -150,7 +150,7 @@ def test_chart_and_mermaid_blocks_use_resolved_colours():
     s = starter_html(BUNDLE, *_sets(), chartjs_url="https://cdn/x.js", mermaid_url="https://cdn/m.mjs")
     assert '<script src="https://cdn/x.js"></script>' in s
     assert 'window.DS_PALETTE = (dark ? ["#ff0000"] : ["#ff0000"])' in s
-    assert '"primaryColor": "#1442e0"' in s and 'import mermaid from "https://cdn/m.mjs"' in s
+    assert '"primaryColor": "#1442e0"' in s and '<script src="https://cdn/m.mjs"></script>' in s
     assert 'matchMedia("(prefers-color-scheme: dark)")' in s
     assert "var(--" not in s.split("<script", 1)[1]  # scripts never see var()
 
@@ -216,7 +216,7 @@ def test_chart_and_mermaid_scripts_fall_back_to_light_without_dark_mode():
     assert dark is None
     s = starter_html(BUNDLE, base, dark, chartjs_url="https://cdn/x.js", mermaid_url="https://cdn/m.mjs")
     assert 'window.DS_PALETTE = (dark ? ["#ff0000"] : ["#ff0000"])' in s
-    assert '"primaryColor": "#1442e0"' in s and 'import mermaid from "https://cdn/m.mjs"' in s
+    assert '"primaryColor": "#1442e0"' in s and '<script src="https://cdn/m.mjs"></script>' in s
     scripts = s.split("<script", 1)[1]
     assert "var(--" not in scripts
     css = to_css(base, dark, mode="all")

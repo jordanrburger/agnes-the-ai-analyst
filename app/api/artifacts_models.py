@@ -598,6 +598,28 @@ class SummariesSettingsResponse(_Out):
     model: SummariesModelInfo
 
 
+class CodeReviewModelOption(_Out):
+    id: str
+    label: str
+
+
+class CodeReviewModelsResponse(_Out):
+    provider: str | None = Field(default=None, description="anthropic | openai_compat | vertex; null = none configured")
+    default_model: str | None = Field(default=None, description="the model in the AI settings (used when empty)")
+    current_model: str = Field(description="the saved artifacts.code_review.model; empty = the default")
+    models: list[CodeReviewModelOption]
+    source: str = Field(description="provider (listed live) | curated (derived from the code)")
+
+
+class CodeReviewModelTestResponse(_Out):
+    ok: bool
+    provider: str | None = None
+    model: str | None = None
+    latency_ms: int | None = None
+    reason: str | None = Field(default=None, description="short failure code; null when ok")
+    detail: str
+
+
 class ArtifactsGcResponse(_Out):
     status: str = Field(description="queued | skipped")
     jobs: dict[str, str] | None = Field(default=None, description="job kind -> job id, when queued")
