@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -76,20 +77,33 @@ def test_a_non_empty_schema_runs_alembic(pg_engine, monkeypatch):
     assert calls == ["head"]
 
 
-def _is_migration_test(text: str) -> bool:
-    """Upgrades to a named revision or downgrades: it tests the migrations, so it runs alembic."""
-    return bool(re.search(r"command\.downgrade\(|command\.upgrade\(cfg, (?!\"head\")", text))
+#: Files that test the migration/revision machinery itself; every upgrade in them runs alembic.
+_REAL_ALEMBIC_FILES = {"test_startup_revision_check.py"}
 
 
 def test_setup_migrates_through_migrate_to_head():
-    """A db_pg test file that only needs a schema at head uses ``migrate_to_head``, not alembic."""
+    """A db_pg function that only needs a schema at head uses ``migrate_to_head``, not alembic.
+
+    - Per function: one that also upgrades to a named revision or downgrades is a migration
+      test and keeps alembic.
+    - ``test_alembic_*.py`` and ``_REAL_ALEMBIC_FILES`` are migration tests throughout.
+    """
     tests_dir = Path(__file__).parent
-    offenders = [
-        path.name
-        for path in sorted(tests_dir.glob("test_*.py"))
-        if path.name != Path(__file__).name
-        and not path.name.startswith("test_alembic_")
-        and 'command.upgrade(cfg, "head")' in (text := path.read_text(encoding="utf-8"))
-        and not _is_migration_test(text)
-    ]
+    offenders = []
+    for path in sorted(tests_dir.glob("test_*.py")):
+        if (
+            path.name == Path(__file__).name
+            or path.name.startswith("test_alembic_")
+            or path.name in _REAL_ALEMBIC_FILES
+        ):
+            continue
+        text = path.read_text(encoding="utf-8")
+        if 'command.upgrade(cfg, "head")' not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                body = ast.get_source_segment(text, node) or ""
+                migrates = re.search(r"command\.downgrade\(|command\.upgrade\(cfg, (?!\"head\")", body)
+                if 'command.upgrade(cfg, "head")' in body and not migrates:
+                    offenders.append(f"{path.name}::{node.name}")
     assert not offenders, f"use migrate_to_head(cfg) for schema setup in: {offenders}"
