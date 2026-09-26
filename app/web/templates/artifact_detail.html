@@ -503,6 +503,42 @@
     {% endif %}
   </div>
 
+  {% if _edit_groups %}
+  {# People with access — direct, per-person grants (migration 0167).
+     Owner-only like the group edit controls above: naming individuals is a
+     step further than naming a group, so it is not shown read-only to
+     every viewer the way "Groups with access" is. #}
+  <div class="pd-access__block">
+    <h3 class="pd-access__title">People with access</h3>
+    <div class="data-table-wrap">
+      <table class="data-table pd-access__groups" id="pd-people-table">
+        <thead><tr><th>Person</th><th>Role</th><th aria-label="Actions"></th></tr></thead>
+        <tbody id="pd-people-list">
+          {% for u in shared_users %}
+          <tr data-people-user="{{ u.user_id }}" data-people-email="{{ u.email }}">
+            <td class="pd-people-name" data-name="{{ u.name or u.email }}" data-email="{{ u.email }}"></td>
+            <td>
+              <span class="fbar-select"><select data-people-level aria-label="Role for {{ u.name or u.email }}">
+                {% for lv in ('read', 'contribute', 'manage') %}<option value="{{ lv }}"{% if u.level == lv %} selected{% endif %}>{{ _role[lv] }}</option>{% endfor %}
+              </select></span>
+            </td>
+            <td class="pd-actions-cell"><button type="button" class="btn btn-secondary btn-sm" data-people-remove aria-label="Remove {{ u.name or u.email }}">Remove</button></td>
+          </tr>
+          {% endfor %}
+          <tr id="pd-people-empty"{% if shared_users %} hidden{% endif %}><td colspan="3">Not shared with any person directly yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="pd-access__add">
+      <input type="search" id="pd-people-add-input" list="pd-people-add-options"
+             placeholder="Search people by name or email…" aria-label="Person to add" autocomplete="off">
+      <datalist id="pd-people-add-options"></datalist>
+      {{ ds.button('Add person', variant='secondary', size='sm', id='pd-people-add') }}
+    </div>
+    <p class="pd-note">A person added here gets Reader access; change the role before saving.</p>
+  </div>
+  {% endif %}
+
   <div class="pd-access__block">
     <h3 class="pd-access__title">Who can open the link</h3>
     {% if _edit_groups %}

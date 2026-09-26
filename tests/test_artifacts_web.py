@@ -22,7 +22,7 @@ import pytest
 from app.api import artifacts
 from app.artifacts.access import human_id
 from tests.artifacts.fakes import FakeObjectStore
-from tests.test_artifacts_api import FakeCommentsRepo, FakeArtifactsRepo, _fake_require_level
+from tests.test_artifacts_api import FakeArtifactsRepo, FakeCommentsRepo, _fake_require_level
 
 
 class FakeDesignSystemsRepo:
@@ -1347,6 +1347,23 @@ def test_reader_sees_a_read_only_people_and_access(web_client, viewer_headers, f
     assert 'id="pd-access-save"' not in access
     assert "Everyone signed in" in access
     assert "Anyone who can open it may comment" in access  # comments, as text
+
+
+def test_detail_page_has_people_section(web_client, owner_headers, viewer_headers, fake_service, fake_repo):
+    """People & access adds a people list next to the groups: an "Add
+    person" type-ahead and the rows, owner-only like the group edit
+    controls — no group's row is a proxy for a named individual."""
+    pub = _make_pub(fake_service, "People doc")
+    fake_repo.set_user_grant(pub["id"], "user-viewer", "viewer@example.com", "Viewer One", "read")
+
+    owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-people-add-input"' in owner_text
+    assert 'id="pd-people-list"' in owner_text
+    assert "Viewer One" in owner_text and "viewer@example.com" in owner_text
+
+    reader_text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="pd-people-add-input"' not in reader_text
+    assert 'id="pd-people-list"' not in reader_text
 
 
 def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_headers, fake_service):
