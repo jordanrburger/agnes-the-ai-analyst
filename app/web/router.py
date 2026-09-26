@@ -15153,7 +15153,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             for o in owner_rows
             if o.get("owner_user_id")
         ]
-    except Exception:  # noqa: BLE001 — suggestions are decorative next to the list
+    except Exception:
         logger.warning("artifacts list: owner set lookup failed", exc_info=True)
 
     # ONE read of the grants table for the whole page — see
@@ -15483,6 +15483,25 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
+    # A group outside the caller's own shareable set (an admin's or a
+    # previous owner's share) is "foreign": the owner may only remove it,
+    # never edit its role (PR #2969 decision 2). Computed here, server-side,
+    # so the template can stamp `data-foreign` on the row at render time —
+    # the JS Remove handler no longer depends on the async
+    # `/api/sharing/groups` fetch to know a row is foreign, which used to
+    # race the fetch and silently no-op a Remove click that landed first
+    # (issue 2969 review). That fetch still runs, but only to populate the
+    # "add a group" picker.
+    try:
+        from app.services.library_sharing import shareable_group_ids
+
+        _shareable_group_ids = shareable_group_ids(human_id(user), is_admin=page_admin)
+    except Exception:
+        _shareable_group_ids = None
+    for row in shared_with:
+        row["foreign"] = (
+            _shareable_group_ids is not None and not row.get("is_everyone") and row["id"] not in _shareable_group_ids
+        )
     # Direct, per-person grants (migration 0167) — the People & access
     # panel's people list, owner-only like the group edit controls; a
     # failure here should not break the rest of the page.

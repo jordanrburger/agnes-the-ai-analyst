@@ -946,23 +946,30 @@
       // A group the caller cannot share into (an admin or a previous owner
       // shared it): its role is fixed — only an admin can change it — but
       // the owner may always remove it (PR #2969 decision 2), so its Remove
-      // button stays live and the save sends `remove_group_ids`.
-      function lockForeignRows(shareable) {
+      // button stays live and the save sends `remove_group_ids`. The router
+      // computes this server-side (`g.foreign`, templated as `data-foreign`
+      // on the row) so it is known the moment the row exists — locking used
+      // to wait on the `/api/sharing/groups` fetch, and a Remove click that
+      // landed before that fetch resolved (or after it failed) silently
+      // treated a foreign row as an ordinary one and dropped the removal.
+      function lockForeignRows() {
         groupRows().forEach(function (tr) {
-          if (shareable.has(tr.dataset.accessGroup)) return;
+          if (tr.dataset.foreign !== "true") return;
           tr.dataset.accessLocked = "true";
           tr.querySelectorAll("select").forEach(function (c) { c.disabled = true; });
           tr.cells[0].appendChild(el("span", "pd-access__locked",
             "Shared by an admin or a previous owner — you can remove it; only an admin can change its role."));
         });
       }
+      lockForeignRows();
 
       if (editGroups) {
+        // Only feeds the "add a group" picker now — foreign rows are
+        // already locked from server-rendered `data-foreign`, above.
         fetch("/api/sharing/groups", { credentials: "same-origin" })
           .then(function (r) { return r.ok ? r.json() : []; })
           .then(function (list) {
             targets = Array.isArray(list) ? list : [];
-            lockForeignRows(new Set(targets.map(function (t) { return t.id; })));
             refreshOptions();
           })
           .catch(function () { /* the picker stays empty; saving still works */ });

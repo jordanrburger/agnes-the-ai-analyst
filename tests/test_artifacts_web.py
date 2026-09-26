@@ -1556,6 +1556,22 @@ def test_owner_edits_people_and_access_on_the_page(web_client, owner_headers, fa
     assert "js/components/share_dialog.js" not in text
 
 
+def test_owner_access_panel_marks_a_foreign_group_server_side(web_client, owner_headers, fake_service, monkeypatch):
+    """A group the owner cannot share into (an admin's or a previous
+    owner's share) is stamped `data-foreign="true"` at render time, not
+    discovered later by the `/api/sharing/groups` fetch (PR #2969 review:
+    the fetch race let a Remove click that landed first silently no-op).
+    Only Finance is in the caller's own shareable set here; Sales is not."""
+    _with_groups(monkeypatch, _ACCESS_GROUPS)
+    monkeypatch.setattr("app.services.library_sharing.shareable_group_ids", lambda *a, **k: {"grp-finance"})
+    pub = _make_pub(fake_service, "Foreign group doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    sales_row = text.split('data-access-group="grp-sales"', 1)[1].split("</tr>", 1)[0]
+    finance_row = text.split('data-access-group="grp-finance"', 1)[1].split("</tr>", 1)[0]
+    assert 'data-foreign="true"' in sales_row
+    assert 'data-foreign="true"' not in finance_row
+
+
 def test_lifecycle_panel_keeps_only_draft_final_and_a_library_teaser(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Settings doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
@@ -1695,6 +1711,36 @@ def test_save_sends_groups_and_people_in_one_put():
     assert "groupsDirty || peopleDirty" in save
     assert "if (groupsDirty) Object.assign(payload, sharePayload());" in save
     assert "if (peopleDirty) Object.assign(payload, peoplePayload());" in save
+
+
+def test_removing_a_data_foreign_row_always_queues_remove_group_ids():
+    """Foreign rows are marked from the server-rendered `data-foreign`
+    attribute at setup time, not from the async `/api/sharing/groups`
+    fetch — so Remove always knows, even if that fetch is still pending or
+    has failed (PR #2969 review: the old fetch-driven lock left a Remove
+    click a no-op in that window)."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    panel = js[js.index("(function accessPanel()") :]
+    panel = panel[: panel.index("\n    })();") + 10]
+    # Locking reads `data-foreign` directly and runs unconditionally at
+    # setup, before any fetch resolves.
+    lock = panel[panel.index("function lockForeignRows()") :]
+    lock = lock[: lock.index("\n      }") + 8]
+    assert 'tr.dataset.foreign !== "true"' in lock
+    assert "lockForeignRows();" in panel
+    # The fetch to /api/sharing/groups only feeds the picker now — it no
+    # longer calls lockForeignRows.
+    fetch_block = panel[panel.index('fetch("/api/sharing/groups"') :]
+    fetch_block = fetch_block[: fetch_block.index(".catch(") + 200]
+    assert "lockForeignRows(" not in fetch_block
+    assert "refreshOptions();" in fetch_block
+    # The Remove handler still keys off `accessLocked`, which
+    # `lockForeignRows` now sets from `data-foreign`.
+    wire = panel[panel.index("function wireRow(tr)") :]
+    wire = wire[: wire.index("\n      }") + 8]
+    assert 'if (tr.dataset.accessLocked === "true") removedForeign.add(tr.dataset.accessGroup);' in wire
 
 
 # ---------------------------------------------------------------------------

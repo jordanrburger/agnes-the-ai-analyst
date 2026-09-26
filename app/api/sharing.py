@@ -762,7 +762,15 @@ def _validate_and_write_artifact_shares(
         stored_read = current_share_group_ids("artifact", resource_id)
         stored_levels = _artifact_levels(resource_id)
         stored_any = stored_read | set(stored_levels)
-        base = payload.group_ids if payload.group_ids is not None else sorted((stored_read & shareable) - removes)
+        # `group_ids` omitted means "leave read grants as they are" — for
+        # EVERY stored group, foreign ones included. Narrowing this to
+        # `stored_read & shareable` used to drop a foreign group's read grant
+        # on any levels-only update that named it (e.g. lowering its role),
+        # since the group was then absent from the new `group_ids` and
+        # `set_shares` treats absence as removal — the group kept whatever
+        # role it was given but lost read outright (review finding). Only
+        # `remove_group_ids` may take a foreign group's read grant away.
+        base = payload.group_ids if payload.group_ids is not None else sorted(stored_read - removes)
         group_ids = list(dict.fromkeys([*base, *read_groups]))
         named = {*group_ids, *(artifact_levels or {}), *removes}
         also_manage = (named & stored_any) - shareable

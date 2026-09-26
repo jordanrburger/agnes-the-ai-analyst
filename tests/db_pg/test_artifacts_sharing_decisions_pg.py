@@ -262,6 +262,31 @@ def test_owner_may_lower_but_not_raise_a_foreign_groups_role(env):
     assert lowered.json()["levels"] == {}
 
 
+def test_levels_only_update_keeps_a_foreign_groups_read_grant(env):
+    """A levels-only PUT (no ``group_ids``) that names a foreign group must
+    not drop its plain read grant just because the group sits outside the
+    caller's shareable set — that used to make ``group_ids`` for the write
+    ``stored_read & shareable``, so a foreign group named only to lower its
+    role fell out of the new read-grant set and lost read outright, even
+    though only ``remove_group_ids`` is supposed to take read away from a
+    foreign group (review finding)."""
+    _admin_shares_group_c(env, "manage")
+    gc = env["group_c"]
+    r = env["c"].put(_url(env), json={"levels": {gc: "contribute"}}, headers=env["tok"])
+    assert r.status_code == 200, r.text
+    assert gc in r.json()["group_ids"]
+    assert r.json()["levels"] == {gc: "contribute"}
+    # Carol (reachable only through team-c) still opens it — read was kept.
+    assert env["c"].get(f"/api/artifacts/{env['pub']['id']}", headers=env["carol"]).status_code == 200
+    # Removing the role entirely (another levels-only request) leaves the
+    # group at plain read, not gone.
+    r2 = env["c"].put(_url(env), json={"levels": {gc: "read"}}, headers=env["tok"])
+    assert r2.status_code == 200, r2.text
+    assert gc in r2.json()["group_ids"]
+    assert r2.json()["levels"] == {}
+    assert env["c"].get(f"/api/artifacts/{env['pub']['id']}", headers=env["carol"]).status_code == 200
+
+
 def test_owner_still_cannot_add_a_foreign_group(env):
     r = env["c"].put(_url(env), json={"group_ids": [env["group_c"]]}, headers=env["tok"])
     assert r.status_code == 403, r.text

@@ -57,6 +57,19 @@
   re-check the caller's role against the artifact as it is at the moment of
   the write, as sharing already did; the late request is refused. Admins are
   unaffected.
+- **A levels-only sharing update no longer drops a foreign group's read
+  access.** `PUT /api/sharing/artifact/{id}` with `levels` but no
+  `group_ids` used to rebuild the read-grant set from only the groups the
+  caller may share into, so naming a foreign group (an Admin's or a
+  previous owner's share) just to lower its role also removed its plain
+  read grant. Only `remove_group_ids` takes a foreign group's read access
+  away now; an untouched or re-leveled foreign group keeps reading.
+- **Removing a foreign group from the artifact's page no longer silently
+  no-ops while the group picker is still loading.** The owner's Remove
+  button used to learn a row was foreign only once the async
+  `/api/sharing/groups` fetch resolved; a click before that (or after the
+  fetch failed) queued nothing for `remove_group_ids`. The page now renders
+  `data-foreign` on the row itself, so Remove always knows.
 
 ### Internal
 - A model-based test of artifact access control
