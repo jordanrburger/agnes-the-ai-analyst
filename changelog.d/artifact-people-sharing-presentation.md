@@ -6,3 +6,14 @@
   back to one scrollable slide. Right/Space/PageDown, Left/PageUp and
   Home/End move between slides; Esc leaves full screen first, then the
   presentation.
+- **Share an artifact with individual people.** `PUT /api/sharing/artifact/{id}`
+  accepts `users: [{email, level}]` — the desired set of direct grants at
+  Reader, Commenter or Editor — and `GET`/`PUT` return them as `users`. For
+  artifacts an omitted `group_ids` now leaves group sharing untouched (send
+  `[]` to clear it), so a people-only request cannot revoke groups. Group
+  grants, levels, direct grants and the data-token invalidation commit in
+  one transaction. An unknown, deactivated or service account answers
+  `422 unknown_user`; a person the live-data account does not cover is
+  refused with `409 audience_exceeded` naming them. Ownership transfer now
+  serialises with sharing, re-checks the live-data audience for the new
+  owner, drops the new owner's own direct grant and invalidates data tokens.

@@ -350,6 +350,7 @@ def set_shares(
     group_ids: list[str],
     actor_id: str,
     is_admin: bool = False,
+    conn: Any = None,
 ) -> dict[str, Any]:
     """Replace the caller-controllable grants on a resource.
 
@@ -387,6 +388,15 @@ def set_shares(
     signal the endpoint uses to answer 202 instead of 200. Raises
     ``ValueError`` with a stable machine token when a requested group isn't
     shareable by this caller.
+
+    ``conn`` (Postgres only) writes every grant in the CALLER's transaction
+    instead of one transaction per row — the artifact sharing PUT commits
+    group grants, levels, direct grants and the share-generation bump
+    together (spec §1 Atomicity). The returned ``visibility`` / ``group_ids``
+    are then the end state this call computed, not a re-read: another
+    connection cannot see the uncommitted rows yet. Not combinable with the
+    approval queue (``share_requests`` has no connection-taking write), which
+    no connection-passing caller needs — only ``agent`` is gated.
     """
     from src.repositories import RequiresPostgresBackend, resource_grants_repo
 
@@ -416,6 +426,9 @@ def set_shares(
             # gated type at all.
             gate_approval = False
 
+    if conn is not None and gate_approval:
+        raise ValueError("approval_queue_not_transactional")
+
     queued: set[str] = set()
     if gate_approval and to_add:
         for gid in sorted(to_add):
@@ -428,7 +441,11 @@ def set_shares(
         queued = set(to_add)
         to_add = set()  # nothing granted yet — queued for admin decision
 
+    # Only forwarded when set: a connection-less call keeps the exact
+    # repository call it always made.
+    tx: dict[str, Any] = {"conn": conn} if conn is not None else {}
     carrier = carrier_group_id()
+    written: set[str] = set()
     for gid in sorted(to_add):
         if gid == EVERYONE_TARGET_ID:
             # The scope needs a row to live on, and `group_id` is NOT NULL.
@@ -444,9 +461,12 @@ def set_shares(
                 assigned_by=actor_id,
                 source=GRANT_SOURCE,
                 scope=SCOPE_EVERYONE,
+                **tx,
             )
+            written.add(gid)
             continue
-        grants_repo.ensure_grant(gid, resource_type, resource_id, assigned_by=actor_id, source=GRANT_SOURCE)
+        grants_repo.ensure_grant(gid, resource_type, resource_id, assigned_by=actor_id, source=GRANT_SOURCE, **tx)
+        written.add(gid)
     for gid in sorted(to_remove):
         # Un-sharing from everyone deletes the row the scope lives on, which
         # is the carrier's. `list_all(group_id=...)` is still the lookup —
@@ -456,7 +476,18 @@ def set_shares(
             continue
         for g in grants_repo.list_all(resource_type=resource_type, group_id=lookup_gid):
             if g["resource_id"] == resource_id:
-                grants_repo.delete(g["id"])
+                grants_repo.delete(g["id"], **tx)
+
+    if conn is not None:
+        end_state = (existing - to_remove) | written
+        return {
+            "visibility": visibility_from_group_ids(end_state),
+            "group_ids": sorted(end_state),
+            "added": sorted(to_add),
+            "removed": sorted(to_remove),
+            "pending_group_ids": [],
+            "queued_group_ids": [],
+        }
 
     return {
         "visibility": visibility_for(resource_type, resource_id),

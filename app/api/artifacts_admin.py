@@ -63,13 +63,40 @@ def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_rep
 def transfer_ownership(
     artifact_id: str, body: TransferOwnershipBody, user: Any = Depends(require_admin), repo: Any = Depends(_repo)
 ) -> dict:
-    if repo.get(artifact_id) is None:
-        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+    """Hand an artifact to another user (spec §1 API, Ownership transfer).
+
+    Serialised with sharing on the artifact's reach lock, and the row is
+    re-read under it — so a share that was authorised against the old owner
+    and a transfer can never interleave. Grants survive; the new owner's own
+    direct grant is dropped (ownership supersedes it), the live-data audience
+    is re-validated for the new owner, and ``share_generation`` moves in the
+    same transaction so no data token minted under the old owner outlives it.
+    """
+    from src.artifacts.audience import audience_covers
     from src.repositories import users_repo
 
-    if users_repo().get_by_id(body.new_owner_user_id) is None:
-        raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
-    updated = repo.update_settings(artifact_id, owner_user_id=body.new_owner_user_id)
+    new_owner = body.new_owner_user_id
+    with repo.reach_lock(artifact_id):
+        pub = repo.get(artifact_id)
+        if pub is None:
+            raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+        if users_repo().get_by_id(new_owner) is None:
+            raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
+        remaining = [uid for uid in repo.share_user_ids(artifact_id) if uid != new_owner]
+        if not audience_covers({**pub, "owner_user_id": new_owner}, grant_user_ids=remaining):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "audience_exceeded",
+                    "message": "the artifact's backing account does not cover the new owner",
+                    "hint": "ask an admin to widen the account's artifact audience, or switch the data mode first",
+                },
+            )
+        with repo.engine.begin() as conn:
+            repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner)
+            repo.remove_user_grant(conn, artifact_id, new_owner)
+            repo.bump_share_generation(conn, artifact_id)
+    updated = repo.get(artifact_id)
     # `log()` has no dedicated "acting as admin" column, so the spec's
     # `actor_is_admin=true` lands in `params` instead — a kwarg `log()`
     # doesn't accept would silently vanish behind `log_safe`'s blanket
@@ -78,7 +105,7 @@ def transfer_ownership(
         user_id=human_id(user),
         action="artifact.ownership.transfer",
         resource=artifact_id,
-        params={"new_owner_user_id": body.new_owner_user_id, "actor_is_admin": True},
+        params={"new_owner_user_id": new_owner, "actor_is_admin": True},
     )
     return updated
 

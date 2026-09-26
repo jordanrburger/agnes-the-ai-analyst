@@ -1257,46 +1257,57 @@ class ArtifactsPgRepository:
         }
 
     # -- above-read grants ---------------------------------------------
-    def grants_for(self, artifact_id: str) -> list[dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text("SELECT * FROM artifact_grants WHERE artifact_id = :pid ORDER BY group_id"),
-                    {"pid": artifact_id},
-                )
-                .mappings()
-                .all()
-            )
+    def grants_for(self, artifact_id: str, *, conn: Connection | None = None) -> list[dict[str, Any]]:
+        """Every above-read group level. ``conn`` reads inside the caller's
+        transaction, so a sharing write sees its own uncommitted levels."""
+        statement = sa.text("SELECT * FROM artifact_grants WHERE artifact_id = :pid ORDER BY group_id")
+        if conn is not None:
+            return [dict(r) for r in conn.execute(statement, {"pid": artifact_id}).mappings().all()]
+        with self._engine.connect() as own:
+            rows = own.execute(statement, {"pid": artifact_id}).mappings().all()
         return [dict(r) for r in rows]
 
-    def set_grant(self, artifact_id: str, group_id: str, level: str, *, assigned_by: str | None = None) -> None:
+    def set_grant(
+        self,
+        artifact_id: str,
+        group_id: str,
+        level: str,
+        *,
+        assigned_by: str | None = None,
+        conn: Connection | None = None,
+    ) -> None:
         """Upsert one above-read level.
 
         This writes ``artifact_grants`` only. The matching plain-read
         ``resource_grants`` row that makes the artifact visible at all is
         the access layer's job, so that ``/admin/access`` stays the single
-        place a read grant is created and revoked.
+        place a read grant is created and revoked. ``conn`` writes in the
+        caller's transaction (the sharing PUT, spec §1 Atomicity).
         """
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO artifact_grants (artifact_id, group_id, level, assigned_by)
-                    VALUES (:pid, :gid, :level, :by)
-                    ON CONFLICT (artifact_id, group_id)
-                    DO UPDATE SET level = EXCLUDED.level, assigned_by = EXCLUDED.assigned_by,
-                                  assigned_at = current_timestamp
-                    """
-                ),
-                {"pid": artifact_id, "gid": group_id, "level": level, "by": assigned_by},
-            )
+        statement = sa.text(
+            """
+            INSERT INTO artifact_grants (artifact_id, group_id, level, assigned_by)
+            VALUES (:pid, :gid, :level, :by)
+            ON CONFLICT (artifact_id, group_id)
+            DO UPDATE SET level = EXCLUDED.level, assigned_by = EXCLUDED.assigned_by,
+                          assigned_at = current_timestamp
+            """
+        )
+        params = {"pid": artifact_id, "gid": group_id, "level": level, "by": assigned_by}
+        if conn is not None:
+            conn.execute(statement, params)
+            return
+        with self._engine.begin() as own:
+            own.execute(statement, params)
 
-    def remove_grant(self, artifact_id: str, group_id: str) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("DELETE FROM artifact_grants WHERE artifact_id = :pid AND group_id = :gid"),
-                {"pid": artifact_id, "gid": group_id},
-            )
+    def remove_grant(self, artifact_id: str, group_id: str, *, conn: Connection | None = None) -> None:
+        statement = sa.text("DELETE FROM artifact_grants WHERE artifact_id = :pid AND group_id = :gid")
+        params = {"pid": artifact_id, "gid": group_id}
+        if conn is not None:
+            conn.execute(statement, params)
+            return
+        with self._engine.begin() as own:
+            own.execute(statement, params)
 
     def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
         """The STRONGEST level these groups give, or ``None``.
@@ -1349,6 +1360,19 @@ class ArtifactsPgRepository:
                     {"pid": artifact_id},
                 ).scalars()
             )
+
+    def remove_user_grant(self, conn: Connection, artifact_id: str, user_id: str) -> bool:
+        """Drop one person's direct grant, in the caller's transaction.
+
+        Ownership transfer uses it: the new owner's grant is superseded by
+        ownership and must not outlive a later transfer away from them."""
+        return (
+            conn.execute(
+                sa.text("DELETE FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid RETURNING 1"),
+                {"pid": artifact_id, "uid": user_id},
+            ).first()
+            is not None
+        )
 
     def replace_user_grants(
         self, conn: Connection, artifact_id: str, grants: dict[str, str], *, actor_id: str
