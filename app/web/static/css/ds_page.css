@@ -250,6 +250,7 @@
   .ds-conn-test-result.show { display: flex; }
   .ds-conn-test-result.ok   { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); }
   .ds-conn-test-result.fail { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
+  .ds-conn-test-result.warn { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); }
 
   /* Inline token rotate row */
   .ds-rotate-row {

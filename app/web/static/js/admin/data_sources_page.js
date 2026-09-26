@@ -2522,6 +2522,10 @@ async function testSpConn(id) {
     }
     const treeResp = await fetch(`${base}/tree`, { credentials: "include" });
     const tree = await treeResp.json().catch(() => ({}));
+    if (!treeResp.ok && tree.detail && tree.detail.error === "sharepoint_discovery_forbidden") {
+      await _testSpSitesSelected(id, base, resultEl);
+      return;
+    }
     if (!treeResp.ok) {
       const detail = tree.detail;
       resultEl.className = "ds-conn-test-result show fail";
@@ -2535,6 +2539,41 @@ async function testSpConn(id) {
     resultEl.className = "ds-conn-test-result show fail";
     resultEl.textContent = "✗ Request failed";
   }
+}
+
+/* `testSpConn`'s branch for a `Sites.Selected` app registration (#2952).
+   Graph forbids that permission every site enumeration, so the unscoped
+   tree call 403s (`sharepoint_discovery_forbidden`) — but only AFTER the
+   token exchange succeeded, which is what the test set out to prove (a bad
+   certificate or tenant fails at token acquisition, a different error).
+   Reachability is then measured on the sites the admin added by URL
+   (`config.manual_sites`, the same `_connections` cache the wizard seeds
+   from): listing each one's drives proves its grant. */
+async function _testSpSitesSelected(id, base, resultEl) {
+  const conn = (_connections || []).find((c) => c.id === id);
+  const sites = ((conn && conn.config && conn.config.manual_sites) || []).filter((s) => s && s.id);
+  if (!sites.length) {
+    resultEl.className = "ds-conn-test-result show ok";
+    resultEl.textContent =
+      "✓ Connected — token authenticated. Site discovery is restricted (Sites.Selected); "
+      + "add a granted site by its URL in Manage scopes….";
+    return;
+  }
+  const denied = [];
+  for (const s of sites) {
+    const r = await fetch(`${base}/tree?site_id=${encodeURIComponent(s.id)}`, { credentials: "include" });
+    if (!r.ok) denied.push(s.name || s.web_url || s.id);
+  }
+  const reachable = sites.length - denied.length;
+  const summary = `${reachable} of ${sites.length} saved site${sites.length === 1 ? "" : "s"} reachable`;
+  if (!denied.length) {
+    resultEl.className = "ds-conn-test-result show ok";
+    resultEl.textContent = `✓ Connected — ${summary} (Sites.Selected: site discovery restricted)`;
+    return;
+  }
+  resultEl.className = "ds-conn-test-result show warn";
+  resultEl.textContent =
+    `⚠ Token authenticated, but ${summary}. No grant on: ${denied.join(", ")}`;
 }
 
 function _spRunOption(id, prefix, min, max) {
