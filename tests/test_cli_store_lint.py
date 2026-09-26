@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import re
 
-from typer.testing import CliRunner
-
 import cli.commands.admin_store as admin_store_mod
 from cli.commands.admin_store import admin_store_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")

@@ -49,7 +49,6 @@ from pathlib import Path
 
 import argon2
 import pytest
-import typer.testing
 
 DURATIONS_PATH = Path(__file__).parent / ".test_durations"
 
@@ -69,37 +68,6 @@ class _TestPasswordHasher(argon2.PasswordHasher):
 
 
 argon2.PasswordHasher = _TestPasswordHasher
-
-_typer_get_command = typer.testing._get_command
-_typer_commands: dict[tuple, tuple] = {}
-
-
-def _typer_shape(app) -> tuple:
-    """``app`` and every nested Typer app, as ids plus registered command counts and callback presence."""
-    return (
-        id(app),
-        len(app.registered_commands),
-        app.registered_callback is not None,
-        tuple(_typer_shape(group.typer_instance) for group in app.registered_groups if group.typer_instance),
-    )
-
-
-def _cached_get_command(app):
-    """``CliRunner.invoke``'s click command tree for ``app``, built once per shape of its whole tree.
-
-    - typer rebuilds the whole tree on every invoke (~67 ms for ``cli.main.app``).
-    - The key covers nested apps too, so a command added anywhere in the tree forces a rebuild.
-    """
-    key = _typer_shape(app)
-    hit = _typer_commands.get(key)
-    if hit is not None and hit[0] is app:
-        return hit[1]
-    command = _typer_get_command(app)
-    _typer_commands[key] = (app, command)
-    return command
-
-
-typer.testing._get_command = _cached_get_command
 
 # Default threshold in milliseconds of RECORDED duration, tuned to the scale
 # `.test_durations` was last measured on: the lane splits almost exactly along

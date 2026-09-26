@@ -13,9 +13,9 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.commands.collections import collections_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

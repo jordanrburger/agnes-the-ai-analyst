@@ -1,6 +1,6 @@
 # tests/test_cli_catalog.py
 import json
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 from unittest.mock import patch
 import typer
 import pytest

@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 from cli.commands.attachment import _server_filename, attachment_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

@@ -604,7 +604,7 @@ def cli_client_both(seeded_app_both, monkeypatch):
     no real ports, full API surface, both backends.
     """
     import contextlib
-    from typer.testing import CliRunner
+    from tests._cli import CliRunner
 
     tc = seeded_app_both["client"]
     admin_token = seeded_app_both["admin_token"]

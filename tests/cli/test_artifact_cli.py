@@ -17,12 +17,12 @@ import json
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 import cli.commands.admin_artifacts as admin_artifacts_mod
 import cli.commands.artifact as artifact_mod
 import cli.commands.design_system as design_system_mod
 from cli.main import app
+from tests._cli import CliRunner
 
 
 class FakeAPI:
