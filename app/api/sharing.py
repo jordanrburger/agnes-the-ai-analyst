@@ -76,6 +76,7 @@ from app.services.library_sharing import (
 from src.artifacts.grants import GrantDiff
 from src.artifacts.share_notify import notify_new_grantees
 from src.audit_helpers import log_safe
+from src.grant_scopes import EVERYONE_TARGET_ID
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,15 @@ def _normalize_artifact_levels(levels: dict[str, str]) -> tuple[dict[str, str], 
             )
         if level == "read":
             read_groups.append(group_id)
+        elif group_id == EVERYONE_TARGET_ID:
+            # `everyone` is a sharing scope, not a group: a Commenter/Editor
+            # role is an `artifact_grants` row keyed by a real group, so the
+            # scope can only be a Reader (it used to fail the grant table's
+            # foreign key — a 500).
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "invalid_level", "level": raw, "group_id": group_id, "allowed": ["read", "reader"]},
+            )
         else:
             finer[group_id] = level
     return finer, read_groups

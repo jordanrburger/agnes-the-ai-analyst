@@ -578,3 +578,23 @@ def test_adding_uncovered_group_refused(env):
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["error"] == "audience_exceeded"
     assert _generation(env["pub"]["id"]) == gen
+
+
+def test_a_role_above_reader_on_everyone_is_refused_cleanly(env):
+    """``everyone`` is a sharing scope, not a group: ``artifact_grants`` holds
+    a Commenter/Editor role for a real group only. A role above Reader on it
+    used to reach the grant table and fail its foreign key (a 500); it is a
+    malformed request instead, and nothing is written. Found by the access
+    model walk (``tests/db_pg/test_artifacts_access_model.py``)."""
+    c, tok = env["c"], env["tok"]
+    gen = _generation(env["pub"]["id"])
+    r = c.put(_url(env), json={"group_ids": ["everyone"], "levels": {"everyone": "manage"}}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_level"
+    assert c.get(_url(env), headers=tok).json()["group_ids"] == []
+    assert _generation(env["pub"]["id"]) == gen
+
+    ok = c.put(_url(env), json={"levels": {"everyone": "Reader"}}, headers=tok)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["group_ids"] == ["everyone"]
+    assert ok.json()["levels"] == {}
