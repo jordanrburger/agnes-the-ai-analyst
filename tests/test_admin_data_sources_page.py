@@ -5207,12 +5207,15 @@ global.fetch = async (url) => {{
         return json.loads(proc.stdout)
 
     _CERT_OK = [200, {"certificate": {"thumbprint": "abc"}}]
+    _NO_SCOPES = [200, {"items": []}]
+    _DRIVES_OK = [200, {"level": "drives", "items": []}]
+    _NOT_GRANTED = [502, {"detail": {"error": "sharepoint_site_not_granted", "message": "no grant"}}]
+
+    def _base(self, **extra):
+        return {"/certificate": self._CERT_OK, "/tree": [502, self._FORBIDDEN], "/scopes": self._NO_SCOPES, **extra}
 
     def test_discovery_forbidden_without_saved_sites_is_a_success(self):
-        out = self._run(
-            manual_sites=[],
-            responses={"/certificate": self._CERT_OK, "/tree": [502, self._FORBIDDEN]},
-        )
+        out = self._run(manual_sites=[], responses=self._base())
         assert out["cls"] == "ds-conn-test-result show ok"
         assert out["text"].startswith("✓ Connected — token authenticated")
         assert "Sites.Selected" in out["text"]
@@ -5220,30 +5223,67 @@ global.fetch = async (url) => {{
     def test_discovery_forbidden_probes_each_saved_site(self):
         out = self._run(
             manual_sites=[{"id": "host,a,b", "name": "Finance"}, {"id": "host,c,d", "name": "HR"}],
-            responses={
-                "/certificate": self._CERT_OK,
-                "/tree": [502, self._FORBIDDEN],
-                "/tree?site_id=host%2Ca%2Cb": [200, {"level": "drives", "items": []}],
-                "/tree?site_id=host%2Cc%2Cd": [200, {"level": "drives", "items": []}],
-            },
+            responses=self._base(**{
+                "/tree?site_id=host%2Ca%2Cb": self._DRIVES_OK,
+                "/tree?site_id=host%2Cc%2Cd": self._DRIVES_OK,
+            }),
         )
         assert out["cls"] == "ds-conn-test-result show ok"
         assert "2 of 2 saved sites reachable" in out["text"]
-        assert len(out["fetched"]) == 4
+        assert len(out["fetched"]) == 5
+
+    def test_site_scopes_are_probed_too_and_deduplicated(self):
+        """Devin on #2955: a site confirmed as a scope while discovery still
+        worked is in `config.scopes`, not `manual_sites` — a revoked grant on
+        it must not pass as green. Folder/library scopes carry no site id and
+        are reported as not checked, never silently counted."""
+        out = self._run(
+            manual_sites=[{"id": "host,a,b", "name": "Finance"}],
+            responses=self._base(**{
+                "/scopes": [200, {"items": [
+                    {"source_scope_id": "host,a,b", "display_path": "Finance"},
+                    {"source_scope_id": "host,e,f", "display_path": "Legal"},
+                    {"source_scope_id": "01ABCFOLDER", "display_path": "Legal/Contracts"},
+                ]}],
+                "/tree?site_id=host%2Ca%2Cb": self._DRIVES_OK,
+                "/tree?site_id=host%2Ce%2Cf": self._NOT_GRANTED,
+            }),
+        )
+        assert out["cls"] == "ds-conn-test-result show warn"
+        assert "1 of 2 saved sites reachable" in out["text"]
+        assert "No grant on: Legal." in out["text"]
+        assert "1 folder/library scope not checked" in out["text"]
+        assert sum("site_id=host%2Ca%2Cb" in u for u in out["fetched"]) == 1
 
     def test_an_ungranted_saved_site_is_a_warning_naming_it(self):
         out = self._run(
             manual_sites=[{"id": "host,a,b", "name": "Finance"}, {"id": "host,c,d", "name": "HR"}],
-            responses={
-                "/certificate": self._CERT_OK,
-                "/tree": [502, self._FORBIDDEN],
-                "/tree?site_id=host%2Ca%2Cb": [200, {"level": "drives", "items": []}],
-                "/tree?site_id=host%2Cc%2Cd": [502, {"detail": {"error": "sharepoint_graph_error"}}],
-            },
+            responses=self._base(**{
+                "/tree?site_id=host%2Ca%2Cb": self._DRIVES_OK,
+                "/tree?site_id=host%2Cc%2Cd": self._NOT_GRANTED,
+            }),
         )
         assert out["cls"] == "ds-conn-test-result show warn"
         assert "1 of 2 saved sites reachable" in out["text"]
         assert "HR" in out["text"] and "Finance" not in out["text"]
+
+    def test_an_outage_on_a_saved_site_fails_rather_than_warning(self):
+        """Devin on #2955: only a typed missing grant is a warning — a 429 or
+        an outage while listing a site's drives must fail the test."""
+        out = self._run(
+            manual_sites=[{"id": "host,a,b", "name": "Finance"}],
+            responses=self._base(**{
+                "/tree?site_id=host%2Ca%2Cb": [502, {"detail": {
+                    "error": "sharepoint_graph_error", "message": "HTTP 429 throttled"}}],
+            }),
+        )
+        assert out["cls"] == "ds-conn-test-result show fail"
+        assert out["text"] == "✗ Checking Finance failed: HTTP 429 throttled"
+
+    def test_unreadable_scopes_fail(self):
+        out = self._run(manual_sites=[], responses=self._base(**{"/scopes": [500, {}]}))
+        assert out["cls"] == "ds-conn-test-result show fail"
+        assert "Could not read saved scopes" in out["text"]
 
     def test_other_tree_errors_still_fail(self):
         out = self._run(
