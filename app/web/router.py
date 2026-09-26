@@ -14921,6 +14921,43 @@ _ARTIFACT_LIST_SORTS = (
 #: is not cut in half by a page boundary on any realistic inbox.
 _ARTIFACT_LIST_PAGE = 50
 _ARTIFACT_LIST_GROUPED_PAGE = 200
+#: The owner typeahead's owner set is capped (ordered by name); past the cap
+#: the page says so rather than pretending the list is complete.
+_ARTIFACT_OWNER_OPTIONS_CAP = 500
+#: No-JS fallback: at most this many "Show only artifacts owned by …" links
+#: when a submitted search also names owners.
+_ARTIFACT_OWNER_FALLBACK_LINKS = 3
+
+
+def _fold_for_match(text: str) -> str:
+    """Case- and accent-insensitive form ("Mašek" -> "masek") — mirrored by
+    `fold()` in `static/js/artifacts_owner_suggest.js`. Upper-then-lower
+    (not ``casefold()``) because JavaScript has no casefold: both languages
+    apply the same Unicode full case mapping this way ("ß" -> "ss",
+    dotless "ı" -> "i"), so the typeahead and these links always agree.
+    Capital sharp S ("ẞ") lowers to "ß" without expanding, hence the
+    explicit "ß" -> "ss" at the end (mirrored in JS)."""
+    import unicodedata
+
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper().lower().replace("ß", "ss")
+
+
+def _owner_matches(query: str, name: str | None, email: str | None) -> bool:
+    """Word-prefix match of a search box `query` against an owner.
+
+    The query is split into words on anything that is not a letter or digit
+    ("renat.m" -> "renat", "m"), and every one must start some word of the
+    name or of the email's local part. The email domain takes no part:
+    typing a company domain would otherwise match every owner. The same
+    rule runs client-side in `static/js/artifacts_owner_suggest.js`.
+    """
+    tokens = [t for t in re.split(r"[\W_]+", _fold_for_match(query)) if t]
+    if not tokens:
+        return False
+    local = (email or "").split("@", 1)[0]
+    words = [w for h in (name or "", local) for w in re.split(r"[\W_]+", _fold_for_match(h)) if w]
+    return all(any(w.startswith(t) for w in words) for t in tokens)
 
 
 def _relative_time(value: "datetime | None", now: "datetime") -> str:
@@ -15055,6 +15092,40 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     except RequiresPostgresBackend:
         my_tags = []
 
+    # The owner typeahead's scoped owner set: the owners of what THIS view
+    # and its structured filters would list — never `q`, `owner` or paging,
+    # so a search that matched nothing or an owner filter already in place
+    # never blocks switching owners. Only names/emails the rows' own owner
+    # tooltips already disclose to this caller. Decorative: a failure
+    # renders the page without suggestions.
+    owner_options: list[dict] = []
+    owner_options_truncated = False
+    try:
+        owner_rows, owner_options_truncated = svc.repo.list_view_owners(
+            uid,
+            group_ids=_group_ids(uid),
+            view=view,
+            is_admin=is_admin,
+            tag=tag,
+            keyword=keyword,
+            status=status,
+            include_trashed=status == "trashed",
+            has_live_data=True if live else None,
+            watching=watching,
+            limit=_ARTIFACT_OWNER_OPTIONS_CAP,
+        )
+        owner_options = [
+            {
+                "id": o["owner_user_id"],
+                "name": o.get("owner_name") or o.get("owner_email") or o["owner_user_id"],
+                "email": o.get("owner_email") or "",
+            }
+            for o in owner_rows
+            if o.get("owner_user_id")
+        ]
+    except Exception:  # noqa: BLE001 — suggestions are decorative next to the list
+        logger.warning("artifacts list: owner set lookup failed", exc_info=True)
+
     # ONE read of the grants table for the whole page — see
     # `share_group_ids_by_resource`; the per-row helper would repeat it.
     granted_by_id = share_group_ids_by_resource("artifact")
@@ -15163,20 +15234,34 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         except Exception:
             logger.debug("artifacts landing: guide lookup failed", exc_info=True)
 
-    # The chip's label comes only from the rows this call actually returned
-    # (visible data) — never a global user lookup by id, which would leak
-    # whether an id exists at all. No rows means the caller cannot see this
-    # owner's artifacts (or the id does not exist); either way the chip
-    # still shows, generically, so the filter itself stays visible and
-    # removable.
+    # The chip's label comes only from visible data — the scoped owner set,
+    # then the rows this call returned — never a global user lookup by id,
+    # which would leak whether an id exists at all. Neither knowing it means
+    # the caller cannot see this owner's artifacts (or the id does not
+    # exist); either way the chip still shows, generically, so the filter
+    # itself stays visible and removable.
     owner_label = None
     if owner:
-        for a in artifacts:
-            if a.get("owner_user_id") == owner:
-                owner_label = a.get("owner_label")
-                break
+        owner_label = next((o["name"] for o in owner_options if o["id"] == owner), None)
+        if not owner_label:
+            for a in artifacts:
+                if a.get("owner_user_id") == owner:
+                    owner_label = a.get("owner_label")
+                    break
         if not owner_label:
             owner_label = "Owner filter"
+
+    # No-JS fallback for the typeahead: a submitted search that also names
+    # owners in the scoped owner set offers explicit links to the exact
+    # owner filter (even on a zero-result page). `q` itself is never
+    # reinterpreted as an owner filter.
+    owner_suggestions = []
+    if q:
+        for o in owner_options:
+            if o["id"] != owner and _owner_matches(q, o["name"], o["email"]):
+                owner_suggestions.append({**o, "url": _url(owner=o["id"], q=None, offset=None)})
+                if len(owner_suggestions) == _ARTIFACT_OWNER_FALLBACK_LINKS:
+                    break
 
     design_systems = svc.design_systems.list()
     return templates.TemplateResponse(
@@ -15197,6 +15282,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "keyword": keyword,
             "owner": owner,
             "owner_label": owner_label,
+            "owner_options": owner_options,
+            "owner_options_truncated": owner_options_truncated,
+            "owner_suggestions": owner_suggestions,
+            "owner_url_template": _url(owner="__OWNER__", q=None, offset=None),
             "status": status,
             "live": live,
             "watching": watching,
