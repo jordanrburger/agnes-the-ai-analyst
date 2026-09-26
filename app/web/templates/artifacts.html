@@ -589,7 +589,7 @@
         <p>Use <strong>Watch</strong> on an artifact someone shared with you — <a href="{{ list_url(view='shared', watching=None, offset=None, group=None) }}">Shared with me</a> — to hear about its new versions and comments.</p>
         {% elif filters_active %}
         <p>No artifacts match these filters.</p>
-        <p><a href="{{ list_url(q=None, tag=None, keyword=None, status=None, live=None, watching=None, offset=None) }}">Clear the filters</a> to see everything in this view.</p>
+        <p><a href="{{ list_url(q=None, tag=None, keyword=None, owner=None, status=None, live=None, watching=None, offset=None) }}">Clear the filters</a> to see everything in this view.</p>
         {% elif view == 'shared' %}
         <p>Nothing shared with you yet.</p>
         <p>Artifacts someone shares with a group you belong to, or with everyone on this instance, show up here.</p>

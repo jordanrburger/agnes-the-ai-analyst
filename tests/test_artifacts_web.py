@@ -731,6 +731,12 @@ def test_list_page_owner_filter_shows_a_removable_chip(web_client, owner_headers
     assert 'href="/artifacts?view=all" aria-label="Clear owner filter"' in text
 
 
+def test_list_page_owner_filtered_empty_state_clear_drops_owner(web_client, owner_headers):
+    text = web_client.get("/artifacts?owner=nobody-visible", headers=owner_headers).text
+    assert "No artifacts match these filters." in text
+    assert '<a href="/artifacts?view=all">Clear the filters</a>' in text
+
+
 def test_list_page_owner_filter_and_q_clear_each_other_on_the_owner_link(web_client, owner_headers, fake_service):
     _make_pub(fake_service, "Owned doc")
     text = web_client.get("/artifacts?q=owned", headers=owner_headers).text
