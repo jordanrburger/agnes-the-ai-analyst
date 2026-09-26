@@ -26,6 +26,15 @@
   page no longer offers artifacts. Existing grant rows keep working.
 
 ### Fixed
+- **A group holding only a Commenter or Editor role, with no plain read
+  grant, now shows up on the artifact's page.** Such a group had no row in
+  the sharing table's read-grant list, so its Remove button never rendered
+  and the owner had no way to take the role back from the page.
+- **Sharing a trashed artifact is refused.** `PUT /api/sharing/artifact/{id}`
+  used to accept new or changed grants on a trashed artifact, which then took
+  effect only once it was restored — a change that appeared to do nothing at
+  the time. It now answers `409 artifact_trashed`; restore the artifact
+  first.
 - **Giving "everyone" a Commenter or Editor role on an artifact is now a clear
   refusal instead of a server error.** `everyone` is a sharing scope, not a
   group, so it can only be a Reader; `PUT /api/sharing/artifact/{id}` with

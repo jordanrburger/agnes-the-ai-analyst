@@ -1659,3 +1659,22 @@ def test_lifecycle_save_sends_expires_at_only_when_the_date_changed():
     save = save[: save.index("\n    });") + 8]
     assert "expiresInput.value !== expiresInitial" in save
     assert "body.expires_at = expiresInput.value || null;" in save
+
+
+def test_artifact_shared_with_includes_a_role_only_group(monkeypatch, fake_repo):
+    """A group holding only a Commenter/Editor row in `artifact_grants`, with
+    no plain read row in `resource_grants`, still gets a row here — otherwise
+    the detail page has nothing to render a Remove button against and the
+    owner can never take the grant back (Devin review, PR #2969)."""
+    from app.web import router as web_router
+
+    monkeypatch.setattr("app.services.library_sharing.current_share_group_ids", lambda *a, **k: set())
+    monkeypatch.setattr(
+        "src.repositories.user_groups_repo",
+        lambda: type("R", (), {"list_all": staticmethod(lambda: [{"id": "grp-admins", "name": "Admins"}])})(),
+    )
+    fake_repo.set_grant("pub-1", "grp-admins", "manage")
+
+    rows = web_router._artifact_shared_with(fake_repo, "pub-1")
+
+    assert rows == [{"id": "grp-admins", "name": "Admins", "level": "manage", "is_everyone": False}]

@@ -718,6 +718,14 @@ def _validate_and_write_artifact_shares(
     owner_id = artifact.get("owner_user_id")
     if owner_id != user["id"] and not admin:
         raise HTTPException(status_code=404, detail="resource_not_found")
+    if artifact.get("status") == "trashed":
+        # A trashed artifact's grants would only take effect on restore
+        # (the reader and every other authorised path already treat trashed
+        # as gone), so a share written here is invisible now and a surprise
+        # later. Refuse the whole write rather than split hairs over which
+        # part narrows — an owner who wants to prune grants can restore
+        # first, edit, and trash again.
+        raise HTTPException(status_code=409, detail="artifact_trashed")
 
     user_grants = (
         _resolve_share_users(

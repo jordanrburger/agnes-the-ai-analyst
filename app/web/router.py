@@ -14904,12 +14904,17 @@ def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] |
     from src.repositories import user_groups_repo
 
     granted = current_share_group_ids("artifact", artifact_id) if granted_group_ids is None else granted_group_ids
-    if not granted:
-        return []
     try:
         levels = {g["group_id"]: g["level"] for g in repo.grants_for(artifact_id)}
     except Exception:
         levels = {}
+    # A group can hold a Commenter/Editor level in `artifact_grants` with no
+    # plain read row in `resource_grants` (the level table is additive, not
+    # gating) — union both sources so such a group still gets a row here and
+    # the owner can Remove it (issue: detail page dropped it silently).
+    all_group_ids = set(granted) | set(levels)
+    if not all_group_ids:
+        return []
     try:
         names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
     except Exception:
@@ -14921,7 +14926,7 @@ def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] |
             "level": levels.get(gid, "read"),
             "is_everyone": gid == EVERYONE_TARGET_ID,
         }
-        for gid in granted
+        for gid in all_group_ids
     ]
     # Everyone first, then alphabetical — the widest audience is the one a
     # reader checking "who can see this" most needs to see without scanning.

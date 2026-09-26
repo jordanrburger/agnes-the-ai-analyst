@@ -160,6 +160,11 @@ class Model:
     def share(self, caller: str, group_ids, levels, users, removes=None) -> Refusal | None:
         if caller not in (self.owner, ADMIN):
             return Refusal(404, "resource_not_found")
+        if self.trashed:
+            # Grants written on a trashed artifact would only take effect on
+            # restore, invisible until then — refused outright, narrowing
+            # included, same as the other settings writers.
+            return Refusal(409, "artifact_trashed")
         norm_levels = None
         if levels is not None:
             norm_levels = {}
@@ -809,6 +814,18 @@ SCENARIOS: dict[str, list[dict]] = {
         {"op": "restore", "caller": "other"},
         {"op": "restore", "caller": "owner"},
         {"op": "audience", "caller": "owner", "value": "everyone"},
+    ],
+    # A trashed artifact accepts no sharing PUT at all — a grant written
+    # while trashed would take effect only on restore, invisible until
+    # then. Both an addition and a bare removal are refused; restoring
+    # first makes the same write succeed.
+    "sharing_a_trashed_artifact_is_refused": [
+        *_shared(G1, G2),
+        {"op": "trash", "caller": "owner"},
+        {"op": "share", "caller": "owner", "group_ids": [G1, G3]},
+        {"op": "share", "caller": "owner", "remove": [G1]},
+        {"op": "restore", "caller": "owner"},
+        {"op": "share", "caller": "owner", "remove": [G1]},
     ],
 }
 
