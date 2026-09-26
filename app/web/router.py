@@ -14934,11 +14934,13 @@ def _fold_for_match(text: str) -> str:
     `fold()` in `static/js/artifacts_owner_suggest.js`. Upper-then-lower
     (not ``casefold()``) because JavaScript has no casefold: both languages
     apply the same Unicode full case mapping this way ("ß" -> "ss",
-    dotless "ı" -> "i"), so the typeahead and these links always agree."""
+    dotless "ı" -> "i"), so the typeahead and these links always agree.
+    Capital sharp S ("ẞ") lowers to "ß" without expanding, hence the
+    explicit "ß" -> "ss" at the end (mirrored in JS)."""
     import unicodedata
 
     decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper().lower()
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper().lower().replace("ß", "ss")
 
 
 def _owner_matches(query: str, name: str | None, email: str | None) -> bool:

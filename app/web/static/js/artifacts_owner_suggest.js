@@ -32,7 +32,9 @@
       // Upper then lower approximates Python's casefold() (the fallback
       // matcher): "ß" -> "SS" -> "ss", which toLowerCase() alone leaves as-is.
       .toUpperCase()
-      .toLowerCase();
+      .toLowerCase()
+      // Capital sharp S ("ẞ") lowers to "ß" without expanding.
+      .replace(/ß/g, "ss");
   }
 
   function words(text) {
