@@ -351,6 +351,52 @@ def test_share_refuses_an_unknown_role(runner, api):
     assert result.exit_code == 2
 
 
+def test_cli_share_user_adds_without_touching_groups(runner, api):
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": ["g1"], "levels": {}, "users": []}),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": ["g1"],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "a@x.com", "--level", "reader"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
+
+
+def test_cli_remove_user(runner, api):
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+            },
+        ),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--remove-user", "a@x.com"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": []}
+
+
 def test_purge_requires_yes(runner, api):
     result = runner.invoke(app, ["artifact", "purge", "p1"])
     assert result.exit_code == 2
@@ -1104,6 +1150,25 @@ def test_share_without_flags_shows_the_current_sharing(runner, api):
     assert "g1  Reader" in result.output
     assert "g2  Editor" in result.output
     assert not [c for c in api.calls if c[0] == "PUT"]
+
+
+def test_share_without_flags_shows_people_too(runner, api):
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "visibility": "shared",
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "manage"}],
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "a@x.com  Editor" in result.output
 
 
 def test_list_live_filter(runner, api):

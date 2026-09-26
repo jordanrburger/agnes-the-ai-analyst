@@ -17,6 +17,9 @@
   refused with `409 audience_exceeded` naming them. Ownership transfer now
   serialises with sharing, re-checks the live-data audience for the new
   owner, drops the new owner's own direct grant and invalidates data tokens.
+  `agnes artifact share --user EMAIL [--level …]` / `--remove-user EMAIL`
+  (both repeatable) and MCP `artifact_share`/`artifact_unshare`'s new
+  `users` argument reach the same direct grants from the CLI and MCP.
 - **New grantees are told.** Sharing an artifact directly with someone (a new
   grant, or a level raised) now emails them — subject, role and reader link
   — when SMTP is configured, and messages their linked Telegram or Slack.

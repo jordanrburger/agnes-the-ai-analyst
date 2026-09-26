@@ -788,54 +788,88 @@ def share(
         None, "--level", help="reader | commenter | editor (or read | contribute | manage)"
     ),
     remove: str | None = typer.Option(None, "--remove", help="Group id to revoke"),
+    user: list[str] = typer.Option(
+        [], "--user", help="Email to grant direct access to (repeatable); role from --level"
+    ),
+    remove_user: list[str] = typer.Option([], "--remove-user", help="Email to revoke direct access from (repeatable)"),
 ):
-    """Give a group a role — Reader, Commenter or Editor — or revoke it; no flags shows the current sharing."""
+    """Give a group or specific people a role — Reader, Commenter or Editor — or revoke it;
+    no flags shows the current sharing."""
 
-    if not group and not remove and level is None:
+    group_op = group is not None or remove is not None
+    user_op = bool(user) or bool(remove_user)
+
+    if not group_op and not user_op:
         resp = api_get(f"/api/sharing/artifact/{artifact_id}")
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
         state = resp.json()
         levels = state.get("levels") or {}
         group_ids = state.get("group_ids") or []
+        people = state.get("users") or []
         typer.echo(f"visibility={state.get('visibility')}")
-        if not group_ids:
+        if not group_ids and not people:
             typer.echo(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )
         for gid in group_ids:
             typer.echo(f"  {gid}  {ROLE_NAMES[levels.get(gid, 'read')]}")
+        for person in people:
+            email = person.get("email")
+            person_level = person.get("level", "read")
+            typer.echo(f"  {email}  {ROLE_NAMES.get(person_level, person_level)}")
         return
-    if bool(group) == bool(remove):
+
+    if group_op and bool(group) == bool(remove):
         typer.echo("Pass exactly one of --group (with --level) or --remove.", err=True)
         raise typer.Exit(2)
     stored = normalize_level(level) if group is not None else None
     if group is not None and stored is None:
         typer.echo("--level must be one of: reader, commenter, editor (or read, contribute, manage)", err=True)
         raise typer.Exit(2)
+    user_stored = normalize_level(level) if user else None
+    if user and user_stored is None:
+        typer.echo(
+            "--level must be one of: reader, commenter, editor (or read, contribute, manage) — required with --user",
+            err=True,
+        )
+        raise typer.Exit(2)
+
     resp = api_get(f"/api/sharing/artifact/{artifact_id}")
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     state = resp.json()
-    group_ids = set(state.get("group_ids") or [])
-    levels = dict(state.get("levels") or {})
-    if remove is not None:
-        group_ids.discard(remove)
-        levels.pop(remove, None)
-    else:
-        group_ids.add(group)
-        if stored == "read":
-            levels.pop(group, None)
+
+    body: dict[str, Any] = {}
+    if group_op:
+        group_ids = set(state.get("group_ids") or [])
+        levels = dict(state.get("levels") or {})
+        if remove is not None:
+            group_ids.discard(remove)
+            levels.pop(remove, None)
         else:
-            levels[group] = stored
-    resp = api_put(
-        f"/api/sharing/artifact/{artifact_id}",
-        json={"group_ids": sorted(group_ids), "levels": levels},
-    )
+            group_ids.add(group)
+            if stored == "read":
+                levels.pop(group, None)
+            else:
+                levels[group] = stored
+        body["group_ids"] = sorted(group_ids)
+        body["levels"] = levels
+    if user_op:
+        desired = {p["email"]: p["level"] for p in (state.get("users") or []) if p.get("email")}
+        for email in remove_user:
+            desired.pop(email, None)
+        for email in user:
+            desired[email] = user_stored
+        body["users"] = [{"email": email, "level": lvl} for email, lvl in desired.items()]
+
+    resp = api_put(f"/api/sharing/artifact/{artifact_id}", json=body)
     if resp.status_code not in (200, 202):
         _fail(resp, ref=artifact_id)
     result = resp.json()
     typer.echo(f"group_ids={result.get('group_ids')} levels={result.get('levels')}")
+    if result.get("users") is not None:
+        typer.echo(f"users={result.get('users')}")
 
 
 #: Stored sharing level -> product role name, and the names accepted for a

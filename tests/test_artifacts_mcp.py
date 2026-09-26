@@ -406,6 +406,29 @@ class TestArtifactShareTool:
             with pytest.raises(ValueError):
                 _run(mod.artifact_share("pub1", "Nonexistent", level="read"))
 
+    def test_mcp_share_users(self):
+        """users= adds direct grants without touching group_ids/levels."""
+        mod = _import_mod()
+        current_state = {"visibility": "private", "group_ids": [], "levels": {}, "users": []}
+        new_state = {
+            "visibility": "shared",
+            "group_ids": [],
+            "levels": {},
+            "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+        }
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            # First GET is the tool's link resolution (``pub1`` is not a
+            # share id -> 404 -> used as the id), then the share-state GET.
+            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(current_state)])
+            client.put = AsyncMock(return_value=_mock_resp(new_state))
+            result = _run(mod.artifact_share("pub1", users=["a@x.com"], level="read"))
+
+        assert result == new_state
+        assert client.put.call_args[1]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
+
 
 # ── design_system_list / design_system_get ──────────────────────────────────
 
@@ -1203,12 +1226,37 @@ def test_share_get_resolves_group_names():
     assert result["levels"] == {"g1": "manage"}
 
 
+def test_mcp_share_get_lists_users():
+    state = {
+        "visibility": "shared",
+        "group_ids": [],
+        "levels": {},
+        "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+    }
+    groups: list[dict] = []
+    result, _client = _call("artifact_share_get", REF, responses={"get": [state, groups]})
+    assert result["users"] == [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}]
+
+
 def test_unshare_drops_the_group_and_its_level():
     state = {"group_ids": ["g1", "g2"], "levels": {"g1": "manage", "g2": "contribute"}}
     groups = [{"id": "g1", "name": "Finance"}, {"id": "g2", "name": "Sales"}]
     _result, client = _call("artifact_unshare", REF, "finance", responses={"get": [groups, state]})
     assert client.put.call_args[0][0].endswith("/api/sharing/artifact/P1")
     assert client.put.call_args[1]["json"] == {"group_ids": ["g2"], "levels": {"g2": "contribute"}}
+
+
+def test_mcp_unshare_users():
+    state = {
+        "group_ids": [],
+        "levels": {},
+        "users": [
+            {"user_id": "u1", "email": "a@x.com", "level": "read"},
+            {"user_id": "u2", "email": "b@x.com", "level": "manage"},
+        ],
+    }
+    _result, client = _call("artifact_unshare", REF, users=["a@x.com"], responses={"get": state})
+    assert client.put.call_args[1]["json"] == {"users": [{"email": "b@x.com", "level": "manage"}]}
 
 
 def test_versions_with_number_reads_one_version():
