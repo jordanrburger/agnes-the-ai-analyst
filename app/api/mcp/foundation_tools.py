@@ -7370,10 +7370,16 @@ def register_foundation_tools(
                 body["group_ids"] = group_ids
                 body["levels"] = levels
             if users:
-                existing = {u["email"]: u["level"] for u in (state.get("users") or []) if u.get("email")}
+                # Keyed case-insensitively: re-granting the same person via
+                # a different email case must overwrite their one entry,
+                # never add a second one.
+                existing = {u["email"].lower(): u["email"] for u in (state.get("users") or []) if u.get("email")}
+                levels_by_email = {u["email"].lower(): u["level"] for u in (state.get("users") or []) if u.get("email")}
                 for email in users:
-                    existing[email] = stored
-                body["users"] = [{"email": email, "level": lvl} for email, lvl in existing.items()]
+                    key = email.lower()
+                    existing[key] = key
+                    levels_by_email[key] = stored
+                body["users"] = [{"email": email, "level": levels_by_email[key]} for key, email in existing.items()]
             r = await c.put(
                 f"{base_url}/api/sharing/artifact/{artifact_id}",
                 json=body,
@@ -8088,11 +8094,11 @@ def register_foundation_tools(
             body["group_ids"] = [g for g in (state.get("group_ids") or []) if g != resolved]
             body["levels"] = {g: lv for g, lv in (state.get("levels") or {}).items() if g != resolved}
         if users:
-            remove_set = set(users)
+            remove_set = {email.lower() for email in users}
             body["users"] = [
                 {"email": u["email"], "level": u["level"]}
                 for u in (state.get("users") or [])
-                if u.get("email") and u["email"] not in remove_set
+                if u.get("email") and u["email"].lower() not in remove_set
             ]
         return await _artifact_call("put", f"/api/sharing/artifact/{artifact_id}", json=body)
 

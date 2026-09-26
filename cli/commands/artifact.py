@@ -799,6 +799,10 @@ def share(
     group_op = group is not None or remove is not None
     user_op = bool(user) or bool(remove_user)
 
+    if level is not None and not group_op and not user_op:
+        typer.echo("--level needs --group or --user to apply to.", err=True)
+        raise typer.Exit(2)
+
     if not group_op and not user_op:
         resp = api_get(f"/api/sharing/artifact/{artifact_id}")
         if resp.status_code != 200:
@@ -827,7 +831,9 @@ def share(
     if group is not None and stored is None:
         typer.echo("--level must be one of: reader, commenter, editor (or read, contribute, manage)", err=True)
         raise typer.Exit(2)
-    user_stored = normalize_level(level) if user else None
+    # --user defaults to Reader when --level is omitted, matching the docs
+    # and MCP artifact_share tool.
+    user_stored = normalize_level(level) if level is not None else "read"
     if user and user_stored is None:
         typer.echo(
             "--level must be one of: reader, commenter, editor (or read, contribute, manage) — required with --user",
@@ -856,12 +862,22 @@ def share(
         body["group_ids"] = sorted(group_ids)
         body["levels"] = levels
     if user_op:
-        desired = {p["email"]: p["level"] for p in (state.get("users") or []) if p.get("email")}
+        # Emails are compared and keyed case-insensitively (lower-cased):
+        # a stored grant for "bob@x.com" must be found by "--remove-user
+        # Bob@x.com", and re-granting "Bob@x.com" at a new level must
+        # overwrite that one entry, never add a second one keyed by the
+        # different case.
+        desired = {p["email"].lower(): p["email"] for p in (state.get("users") or []) if p.get("email")}
+        levels_by_email = {p["email"].lower(): p["level"] for p in (state.get("users") or []) if p.get("email")}
         for email in remove_user:
-            desired.pop(email, None)
+            key = email.lower()
+            desired.pop(key, None)
+            levels_by_email.pop(key, None)
         for email in user:
-            desired[email] = user_stored
-        body["users"] = [{"email": email, "level": lvl} for email, lvl in desired.items()]
+            key = email.lower()
+            desired[key] = key
+            levels_by_email[key] = user_stored
+        body["users"] = [{"email": email, "level": levels_by_email[key]} for key, email in desired.items()]
 
     resp = api_put(f"/api/sharing/artifact/{artifact_id}", json=body)
     if resp.status_code not in (200, 202):

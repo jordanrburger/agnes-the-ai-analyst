@@ -429,6 +429,33 @@ class TestArtifactShareTool:
         assert result == new_state
         assert client.put.call_args[1]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
 
+    def test_mcp_share_user_re_level_different_case_does_not_duplicate(self):
+        """Re-granting the same person via a different email case must
+        overwrite their one entry, never add a second one (final-review
+        finding B6)."""
+        mod = _import_mod()
+        current_state = {
+            "visibility": "shared",
+            "group_ids": [],
+            "levels": {},
+            "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "read"}],
+        }
+        new_state = {
+            "visibility": "shared",
+            "group_ids": [],
+            "levels": {},
+            "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "manage"}],
+        }
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(current_state)])
+            client.put = AsyncMock(return_value=_mock_resp(new_state))
+            _run(mod.artifact_share("pub1", users=["Bob@x.com"], level="manage"))
+
+        assert client.put.call_args[1]["json"] == {"users": [{"email": "bob@x.com", "level": "manage"}]}
+
 
 # ── design_system_list / design_system_get ──────────────────────────────────
 
@@ -1257,6 +1284,18 @@ def test_mcp_unshare_users():
     }
     _result, client = _call("artifact_unshare", REF, users=["a@x.com"], responses={"get": state})
     assert client.put.call_args[1]["json"] == {"users": [{"email": "b@x.com", "level": "manage"}]}
+
+
+def test_mcp_unshare_users_is_case_insensitive():
+    """The stored grant is "bob@x.com"; ``users=["Bob@x.com"]`` must still
+    find and remove it (final-review finding B6)."""
+    state = {
+        "group_ids": [],
+        "levels": {},
+        "users": [{"user_id": "u1", "email": "bob@x.com", "level": "read"}],
+    }
+    _result, client = _call("artifact_unshare", REF, users=["Bob@x.com"], responses={"get": state})
+    assert client.put.call_args[1]["json"] == {"users": []}
 
 
 def test_versions_with_number_reads_one_version():

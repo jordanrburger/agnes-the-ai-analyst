@@ -397,6 +397,94 @@ def test_cli_remove_user(runner, api):
     assert api.calls[-1][2]["json"] == {"users": []}
 
 
+def test_cli_remove_user_is_case_insensitive(runner, api):
+    """The existing grant is stored as ``a@x.com``; ``--remove-user
+    Bob@x.com``-style case must still find it (final-review finding B6)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "read"}],
+            },
+        ),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--remove-user", "Bob@x.com"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": []}
+
+
+def test_cli_share_user_re_level_different_case_does_not_duplicate(runner, api):
+    """Re-granting the same person at a different case must overwrite their
+    one entry, never add a second one keyed by the different case
+    (final-review finding B6)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "read"}],
+            },
+        ),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "manage"}],
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "Bob@x.com", "--level", "editor"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "bob@x.com", "level": "manage"}]}
+
+
+def test_cli_share_user_without_level_defaults_to_reader(runner, api):
+    """``--user`` with no ``--level`` grants Reader, matching the docs/MCP
+    default (final-review finding B7)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={"group_ids": [], "levels": {}, "users": [{"user_id": "u1", "email": "a@x.com", "level": "read"}]},
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "a@x.com"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
+
+
+def test_cli_share_bare_level_without_group_or_user_errors(runner, api):
+    """A bare ``--level`` with neither ``--group`` nor ``--user`` must error,
+    not silently fall through to the listing view (final-review finding
+    B8)."""
+    result = runner.invoke(app, ["artifact", "share", "p1", "--level", "reader"])
+    assert result.exit_code == 2
+    assert "--group" in result.output or "--user" in result.output
+
+
 def test_purge_requires_yes(runner, api):
     result = runner.invoke(app, ["artifact", "purge", "p1"])
     assert result.exit_code == 2
