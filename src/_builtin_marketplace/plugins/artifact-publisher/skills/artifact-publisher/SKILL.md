@@ -704,6 +704,11 @@ HTML unlock form instead.
   this.
 - **When the user names a design system, use it** (see *Design systems*);
   publish `html` then, never `markdown`.
+- **When asked for a presentation, mark slides explicitly.** Wrap each slide
+  in `<section class="slide">…</section>` (or `data-slide`) rather than
+  relying on the reader's heading/`<hr>` fallback — needed whenever a slide
+  should stay together as one unit despite containing its own sub-headings,
+  or the document isn't a clean run of same-level headings or `---` breaks.
 - **When in doubt, publish Markdown.**
 
 ## Error semantics

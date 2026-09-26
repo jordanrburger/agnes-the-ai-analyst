@@ -122,6 +122,9 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "embed-diff.js": ("artifacts/embed-diff.js", "application/javascript; charset=utf-8"),
     "review.css": ("artifacts/review.css", "text/css; charset=utf-8"),
     "menu.css": ("artifacts/menu.css", "text/css; charset=utf-8"),
+    "slide-model.js": ("artifacts/slide-model.js", "application/javascript; charset=utf-8"),
+    "present.js": ("artifacts/present.js", "application/javascript; charset=utf-8"),
+    "present.css": ("artifacts/present.css", "text/css; charset=utf-8"),
 }
 
 _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
@@ -1576,9 +1579,19 @@ def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
         return None
 
 
+def _present_tail(ctx: ReaderContext) -> bytes:
+    """The presenter tags (spec §3), appended on every route `_tail` covers.
+
+    Independent of the reader-menu setting: entry is also possible via the
+    ``#present`` URL fragment, which never reaches the server, so the
+    scripts must be on the page whether or not the menu is.
+    """
+    return ("\n" + pages.present_script_tag(str(ctx.artifact["share_id"]))).encode("utf-8")
+
+
 def _tail(ctx: ReaderContext, number: int | None = None) -> bytes | None:
     """Everything appended to a document response, in one place."""
-    parts = [part for part in (_menu_tail(ctx), _data_tail(ctx, number)) if part]
+    parts = [part for part in (_menu_tail(ctx), _present_tail(ctx), _data_tail(ctx, number)) if part]
     return b"".join(parts) if parts else None
 
 

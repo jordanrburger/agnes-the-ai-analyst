@@ -1,0 +1,121 @@
+/* Presenter-chrome styles for the artifacts host (design spec §3).
+ *
+ * This sheet has a twin: 'present.js' carries the exact same text in its
+ * 'CSS' constant and injects it as a '<style>' element. That duplication is
+ * deliberate and guarded (tests/test_artifacts_reader_pages.py asserts the
+ * two are byte-identical): the presenter chrome is injected into an
+ * AUTHOR's document, whose CSP is 'style-src 'unsafe-inline'' with no
+ * ''self'', so a '<link rel="stylesheet" href="/_static/present.css">'
+ * inside that document is blocked by the browser. An inline '<style>' is
+ * the only channel.
+ *
+ * Every background is written 'var(--token, #hex)': the fallback form keeps
+ * this working in a document that has none of Agnes's design tokens, and
+ * also satisfies the raw-hex design guard. Dark values live under
+ * 'prefers-color-scheme', the only theme signal available inside somebody
+ * else's document.
+ *
+ * Class prefix 'agnes-present-' and a z-index just under the 32-bit
+ * ceiling, same reasoning as the reader menu's 'pubmenu-' sheet.
+ */
+
+html.agnes-presenting [data-agnes-slide-hidden] { display: none !important; }
+
+html.agnes-presenting body {
+  overflow: hidden;
+  padding-bottom: 3.4rem;
+}
+
+[data-agnes-slide-text] { display: inline; }
+
+.agnes-present-current {
+  transform-origin: top left;
+}
+
+.agnes-present-chrome {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .55rem .9rem;
+  border-top: 1px solid var(--agnes-present-line, #d8e0ea);
+  background: var(--agnes-present-panel, #ffffff);
+  color: var(--agnes-present-ink, #0d1622);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: .82rem;
+}
+.agnes-present-chrome[hidden] { display: none; }
+.agnes-present-chrome button {
+  font: inherit;
+  cursor: pointer;
+  padding: .3rem .6rem;
+  border-radius: 6px;
+  border: 1px solid var(--agnes-present-line, #d8e0ea);
+  background: var(--agnes-present-paper, #f6f8fb);
+  color: var(--agnes-present-ink, #0d1622);
+}
+.agnes-present-chrome button:hover { border-color: var(--agnes-present-accent, #1442e0); }
+.agnes-present-chrome button:focus-visible { outline: 2px solid var(--agnes-present-ink, #0d1622); outline-offset: 2px; }
+.agnes-present-counter { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.agnes-present-spacer { flex: 1; }
+
+.agnes-present-list {
+  position: fixed;
+  right: .9rem;
+  bottom: 3.6rem;
+  z-index: 2147483001;
+  width: min(20rem, calc(100vw - 2rem));
+  max-height: min(28rem, calc(100vh - 6rem));
+  overflow: auto;
+  border: 1px solid var(--agnes-present-line, #d8e0ea);
+  border-radius: 10px;
+  background: var(--agnes-present-panel, #ffffff);
+  color: var(--agnes-present-ink, #0d1622);
+  box-shadow: 0 10px 34px rgba(13, 22, 34, .22);
+  padding: .5rem;
+}
+.agnes-present-list[hidden] { display: none; }
+.agnes-present-list button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  padding: .4rem .5rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--agnes-present-ink, #0d1622);
+}
+.agnes-present-list button:hover,
+.agnes-present-list button:focus-visible {
+  background: var(--agnes-present-accent-soft, #e7ecfd);
+  outline: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .agnes-present-chrome {
+    border-top-color: #22303f;
+    background: #111a25;
+    color: #e7edf5;
+  }
+  .agnes-present-chrome button {
+    border-color: #22303f;
+    background: #0b1119;
+    color: #e7edf5;
+  }
+  .agnes-present-chrome button:hover { border-color: #7aa2ff; }
+  .agnes-present-list {
+    border-color: #22303f;
+    background: #111a25;
+    color: #e7edf5;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, .6);
+  }
+  .agnes-present-list button { color: #e7edf5; }
+  .agnes-present-list button:hover,
+  .agnes-present-list button:focus-visible { background: #16233d; }
+}

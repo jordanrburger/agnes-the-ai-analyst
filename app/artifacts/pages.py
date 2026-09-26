@@ -707,6 +707,28 @@ def reader_menu_script_tag(
     )
 
 
+def present_script_tag(share_id: str) -> str:
+    """The presenter tags (design spec §3), appended like the menu above.
+
+    Two ``<script src>`` tags, slide-model.js before present.js: the model
+    is the DOM-free half present.js calls into, loaded first so it is ready
+    by the time present.js's own top-level code runs. Appended on ``/p/{s}``
+    and ``/v/{n}`` only (never ``/raw``, ``?raw=1`` or ``/review/frame`` —
+    the route matrix in the spec), independent of the reader-menu setting:
+    entry is also possible via the ``#present`` URL fragment, which never
+    reaches the server.
+    """
+    escaped_share = html.escape(share_id, quote=True)
+    return (
+        '<script src="/_static/slide-model.js"'
+        f' data-share="{escaped_share}"'
+        "></script>"
+        '<script src="/_static/present.js"'
+        f' data-share="{escaped_share}"'
+        "></script>"
+    )
+
+
 def read_notice_script_tag() -> str:
     """The readership disclosure alone, for a document with the menu off.
 
@@ -1220,6 +1242,7 @@ __all__ = [
     "design_system_page",
     "design_systems_page",
     "embed_gate_page",
+    "present_script_tag",
     "read_notice_script_tag",
     "reader_menu_script_tag",
     "review_page",

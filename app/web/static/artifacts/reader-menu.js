@@ -216,11 +216,16 @@
   btn.setAttribute("aria-controls", "pubmenu-panel");
   btn.setAttribute("aria-label", LABEL);
   btn.title = LABEL;
+  /* Agnes-injected chrome, not the author's document — the presenter
+     (present.js) excludes any node carrying this attribute when it builds
+     its slide model, so the menu button/panel never become slide content. */
+  btn.setAttribute("data-agnes-chrome", "");
 
   var panel = el("div", "pubmenu");
   panel.id = "pubmenu-panel";
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", LABEL);
+  panel.setAttribute("data-agnes-chrome", "");
   panel.hidden = true;
   panel.appendChild(el("h2", null, LABEL));
 
@@ -339,6 +344,21 @@
     link(base + "/export/markdown", "Read as Markdown"),
     "Downloads the document as a plain Markdown file, for reading somewhere " +
       "else or for reuse."
+  );
+
+  /* Presentation mode (design spec §3): present.js listens for this event
+     rather than a link, since entering fills the window in place — there is
+     nothing to navigate to. */
+  var presentBtn = el("button", null, "Present");
+  presentBtn.type = "button";
+  presentBtn.addEventListener("click", function () {
+    setOpen(false);
+    document.dispatchEvent(new CustomEvent("agnes:present"));
+  });
+  item(
+    presentBtn,
+    "Shows this document as slides. Mark slides explicitly with a " +
+      "`slide` class, or let Agnes split on headings or horizontal rules."
   );
 
   var copy = el("button", "pubmenu-copy", "Copy link");

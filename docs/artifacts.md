@@ -1247,6 +1247,35 @@ only be called on an already-trashed artifact (`trash it first, then
 purge`). The blob-delete outbox is what the GC worker drains (see
 [Operations](#operations)).
 
+## Presenting
+
+Any reader can show an artifact as slides — the "Present" item in the reader
+menu, or opening the link with `#present` (or `#present=N` for a specific
+slide; the fragment never reaches the server). The first rule below that
+finds at least two slides wins:
+
+1. **Explicit marks.** An element with `data-slide` or a `slide` class, at
+   any depth. If a document nests one `.slide` inside another (a carousel
+   using the same class for something unrelated), the nesting makes this
+   rule inapplicable and detection falls through to the next rule, rather
+   than hiding the whole page.
+2. **`<hr>` runs** — direct children of the content root. Markdown `---`
+   renders as `<hr>`, so a plain Markdown document splits on its own rule.
+3. **Headings** — direct children of the content root, at the highest level
+   that repeats. Content before the first such heading is its own slide.
+4. **Otherwise**, the whole document is one scrollable slide.
+
+Controls: Right/Space/PageDown and Left/PageUp move between slides, Home/End
+jump to the first/last, Esc leaves full screen first and then the
+presentation. A live chart or other script-driven content keeps its node
+(nothing is cloned or re-parented), and a `resize` event fires on every
+slide change so chart libraries that initialised while hidden re-measure.
+
+To present cleanly, mark slides explicitly with `<section class="slide">…
+</section>` rather than relying on the heading/`<hr>` fallback, especially
+when a section should stay together as one slide despite containing its own
+sub-headings.
+
 ## Design systems
 
 A versioned bundle of design tokens, role aliases, guidance text and

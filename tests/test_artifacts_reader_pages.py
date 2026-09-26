@@ -175,6 +175,16 @@ def test_reader_menu_tag_is_one_script_with_its_data_attributes():
     )
 
 
+def test_present_tag_is_two_scripts_slide_model_then_present():
+    tag = pages.present_script_tag(SHARE)
+    model_pos = tag.find('<script src="/_static/slide-model.js"')
+    present_pos = tag.find('<script src="/_static/present.js"')
+    assert model_pos != -1
+    assert present_pos != -1
+    assert model_pos < present_pos
+    assert f'data-share="{SHARE}"' in tag
+
+
 def test_reader_menu_tag_discloses_readership_when_enabled():
     tag = pages.reader_menu_script_tag(SHARE, readership_enabled=True)
     assert 'data-readership="1"' in tag
@@ -218,6 +228,26 @@ def test_menu_css_and_the_reader_menu_js_copy_are_identical():
     js = (STATIC / "reader-menu.js").read_text()
     embedded = js.split("var CSS = `", 1)[1].split("`", 1)[0]
     assert embedded.strip() == css.strip(), "menu.css and reader-menu.js's CSS constant have drifted"
+
+
+def test_present_css_byte_identical():
+    """The duplication is deliberate (a content document's CSP forbids a
+    stylesheet ``<link>``) and this is what keeps it from drifting.
+
+    If this fails: copy ``present.css`` into the ``CSS`` template literal in
+    ``present.js`` verbatim, or change both.
+    """
+    css = (STATIC / "present.css").read_text()
+    js = (STATIC / "present.js").read_text()
+    embedded = js.split("var CSS = `", 1)[1].split("`", 1)[0]
+    assert embedded.strip() == css.strip(), "present.css and present.js's CSS constant have drifted"
+
+
+def test_menu_has_present_item():
+    js = _code(STATIC / "reader-menu.js")
+    assert "agnes:present" in js
+    assert "Present" in js
+    assert "data-agnes-chrome" in js
 
 
 def test_review_helper_posts_only_to_its_data_origin():
@@ -303,6 +333,9 @@ def test_the_six_artifact_assets_exist_and_are_the_static_allowlist():
         "review.js",
         "review.css",
         "menu.css",
+        "present.js",
+        "slide-model.js",
+        "present.css",
     }
     for relative, _ct in _STATIC_FILES.values():
         assert (Path("app/web/static") / relative).is_file(), relative
@@ -388,6 +421,26 @@ def test_download_redirects_to_a_presigned_url(reader_client):
     response = reader_client.get(f"/p/{SHARE}/raw?download=1", follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["location"].startswith("https://signed.example/")
+
+
+def test_present_tag_on_head_and_version_only(reader_client, reader_state):
+    """The presenter script is appended to the head document and to a live
+    version page, never to ``/raw``, ``?raw=1`` or ``/review/frame`` (spec
+    §3 route matrix)."""
+    head = reader_client.get(f"/p/{SHARE}")
+    assert "/_static/present.js" in head.text
+
+    version = reader_client.get(f"/p/{SHARE}/v/1")
+    assert "/_static/present.js" in version.text
+
+    raw_version = reader_client.get(f"/p/{SHARE}/v/1?raw=1")
+    assert "/_static/present.js" not in raw_version.text
+
+    raw = reader_client.get(f"/p/{SHARE}/raw")
+    assert "/_static/present.js" not in raw.text
+
+    frame = reader_client.get(f"/p/{SHARE}/review/frame")
+    assert "/_static/present.js" not in frame.text
 
 
 def test_a_reserved_version_is_not_readable(reader_client, reader_state):
