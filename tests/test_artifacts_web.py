@@ -1647,6 +1647,8 @@ def test_owner_matcher_is_the_same_in_python_and_in_the_typeahead_js():
         ("nov", "Rosa Nováková", "rosa@example.com"),
         ("", "Rosa Nováková", "rosa@example.com"),
         ("ro zz", "Rosa Nováková", "rosa@example.com"),
+        ("strasse", "Hans Straße", ""),
+        ("STRASSE", "Hans Straße", ""),
     ]
     js = Path("app/web/static/js/artifacts_owner_suggest.js").resolve()
     script = (
@@ -1657,5 +1659,5 @@ def test_owner_matcher_is_the_same_in_python_and_in_the_typeahead_js():
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, timeout=30)
     assert json.loads(out.stdout) == [_owner_matches(q, n, e) for q, n, e in cases]
     assert [_owner_matches(q, n, e) for q, n, e in cases] == [
-        True, True, True, True, True, False, False, True, False, False,
+        True, True, True, True, True, False, False, True, False, False, True, True,
     ]  # fmt: skip

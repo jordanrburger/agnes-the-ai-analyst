@@ -29,6 +29,9 @@
     return String(text || "")
       .normalize("NFKD")
       .replace(/\p{M}/gu, "")
+      // Upper then lower approximates Python's casefold() (the fallback
+      // matcher): "ß" -> "SS" -> "ss", which toLowerCase() alone leaves as-is.
+      .toUpperCase()
       .toLowerCase();
   }
 
@@ -119,7 +122,18 @@
       ? owners.filter(function (o) { return matches(query, o.name, o.email); })
       : [];
     if (!matched.length) {
-      close();
+      // A capped owner set may simply not contain the person being typed:
+      // say so instead of silently offering nothing.
+      if (truncated && query.trim()) {
+        shown = [];
+        list.replaceChildren(note("Not every owner is listed — press Enter to search all artifacts"));
+        active = -1;
+        input.removeAttribute("aria-activedescendant");
+        list.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+      } else {
+        close();
+      }
       return;
     }
     shown = matched.slice(0, MAX_SHOWN);
@@ -170,6 +184,13 @@
           setActive(0);
         }
       }
+      return;
+    }
+    if (!shown.length) {
+      // Only the "not every owner is listed" note is open: nothing to move
+      // to, and Enter must still submit the normal text search.
+      if (event.key === "Escape") event.preventDefault();
+      if (event.key === "Escape" || event.key === "Enter") close();
       return;
     }
     if (event.key === "ArrowDown") {
