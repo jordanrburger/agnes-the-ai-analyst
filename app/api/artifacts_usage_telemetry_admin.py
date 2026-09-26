@@ -122,21 +122,11 @@ def delete_telemetry_headers(user: dict = Depends(require_admin)) -> None:
 
 
 def _resource() -> dict:
-    """The resource attributes every usage-telemetry payload carries —
-    ``service.name``/``service.version``/``deployment.environment`` mirror
-    ``src.observability.otel._build_resource`` (same fields, same
-    resolvers) so a receiver correlates this feature's records with the
-    rest of the instance's OTLP exports; ``agnes.instance`` is the
-    operator-facing instance name (spec §2 Records)."""
-    from app.instance_config import get_instance_name
-    from src.observability.otel import _app_version, _deployment_env
+    """The resource attributes every usage-telemetry payload carries — one
+    definition, shared with the flush (``src.artifacts.usage_telemetry``)."""
+    from src.artifacts.usage_telemetry import resource_attributes
 
-    return {
-        "service.name": "agnes",
-        "service.version": _app_version(),
-        "deployment.environment": _deployment_env(),
-        "agnes.instance": get_instance_name(),
-    }
+    return resource_attributes()
 
 
 def _synthetic_payload() -> dict:
@@ -179,7 +169,9 @@ def send_telemetry_test(user: dict = Depends(require_admin), repo: Any = Depends
 
     result = send_batch(_synthetic_payload())
     if result["ok"]:
-        repo.set_usage_telemetry_state(last_success_at=datetime.now(UTC), clear_error=True, paused=False)
+        repo.set_usage_telemetry_state(
+            last_success_at=datetime.now(UTC), clear_error=True, paused=False, consecutive_exhausted_batches=0
+        )
     else:
         repo.set_usage_telemetry_state(last_error=result["error"])
     log_safe(

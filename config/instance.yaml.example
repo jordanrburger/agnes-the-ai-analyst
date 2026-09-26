@@ -2578,6 +2578,17 @@ studio:
 #                                      # bar still shows once the deadline is reached)
 #     draft: badge                    # badge (default, a small persistent toggle) | full
 #                                      # (the always-expanded bar)
+#   usage_telemetry:
+#     # Workspace usage telemetry: how artifacts are used, sent as OTLP/HTTP
+#     # JSON logs to one collector (docs/artifacts.md → "Workspace usage
+#     # telemetry"). Every key is also editable in /admin/server-config and
+#     # read per call (no restart). The collector's auth headers are a vault
+#     # secret (`agnes admin artifacts telemetry-headers set`), never a key here.
+#     enabled: false
+#     endpoint: https://collector.example.com/v1/logs   # https only
+#     scope: all                      # all | live (shared/viewer data) | static
+#     include_identity: false         # add user.id/email/full_name for signed-in people
+#     events: true                    # false = only the daily summary is sent
 #   object_store:
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts

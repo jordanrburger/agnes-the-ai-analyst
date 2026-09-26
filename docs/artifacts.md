@@ -1959,6 +1959,82 @@ snapshot — answers `403 view_as_read_only`. A `viewer`-mode refresh still
 runs: it is how a viewer-mode read is produced, and it computes only the
 viewed-as person's own rows.
 
+## Workspace usage telemetry
+
+Off by default. An admin can send how artifacts are used — opens, versions,
+comments, sharing, lifecycle and live-data refreshes, plus one daily summary
+per artifact — to one OpenTelemetry collector for the whole workspace, as
+OTLP/HTTP JSON logs.
+
+**Configure it** in `/admin/server-config` → artifacts section (live, no
+restart):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `artifacts.usage_telemetry.enabled` | `false` | Nothing is recorded or sent while off. |
+| `artifacts.usage_telemetry.endpoint` | — | The full OTLP/HTTP logs URL, e.g. `https://collector.example.com/v1/logs`. `https` only; SSRF-guarded like webhooks, re-checked on every send, redirects never followed. |
+| `artifacts.usage_telemetry.scope` | `all` | `all`, `live` (artifacts with live data: `data_mode` `shared`/`viewer`) or `static` (`none`). Checked when the event happens. |
+| `artifacts.usage_telemetry.include_identity` | `false` | Add the signed-in person to events (see below). |
+| `artifacts.usage_telemetry.events` | `true` | The live event stream. Off sends only the daily summary. |
+
+The collector's auth headers (`k1=v1,k2=v2`, like
+`OTEL_EXPORTER_OTLP_HEADERS`) are a write-only vault secret:
+`PUT/DELETE /api/admin/artifacts/usage-telemetry/headers`, or
+`agnes admin artifacts telemetry-headers set|clear`. **Send test**
+(`agnes admin artifacts telemetry-test`) sends one synthetic record, and the
+status panel (`agnes admin artifacts telemetry-status`) shows the backlog,
+the last success and error, and whether delivery is paused.
+
+**Records.** Each record carries `event.name`, `agnes.event.id` (a UUID,
+stable across retries — receivers dedupe on it), `agnes.artifact.id`,
+`agnes.artifact.data_mode`, `agnes.artifact.live_data`,
+`agnes.artifact.status` and, where relevant, `agnes.artifact.version`. The
+resource is `service.name=agnes`, `service.version`,
+`deployment.environment` and `agnes.instance`.
+
+| `event.name` | When | Extra attributes |
+|---|---|---|
+| `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
+| `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete` |
+| `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
+| `agnes.artifact.sharing` | a sharing change committed | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
+| `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
+| `agnes.artifact.data_refresh` | a completed live-data refresh | `agnes.data.mode` = `shared`/`viewer`, `agnes.data.ok` |
+| `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact with any activity | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails) |
+
+Never sent: document content or titles, comment text, query SQL or rows,
+error texts, share links, passwords or secrets.
+
+**Identity.** With `include_identity` on, an event caused by a signed-in
+person carries `user.id`, `user.email` and `user.full_name`. An agent,
+shared-session or data-app credential never does — its reads are
+`agnes.read.kind=agent` and never count as a unique user — and an anonymous
+public-link read never does: anonymous visitors get no identity and no
+substitute for one (no IP, cookie or hash), so all anonymous opens of one
+artifact inside 15 minutes count once — `agnes.usage.anonymous_opens` counts
+those windows, not people. Turning identity on sends personal data to the
+collector; check that your collector and its retention allow it.
+
+**Pipeline.** Events are written to the Postgres outbox
+`artifact_usage_events` (in the triggering write's transaction where there
+is one; reads best-effort). A failing outbox never fails the request.
+
+- `artifacts-usage-telemetry-flush` runs every minute: it claims a batch of
+  up to 100 records (so two flushes never send the same rows), drops any
+  event older than 24 hours instead of sending it, and backs off
+  exponentially with jitter (1 minute doubling, capped at an hour) while the
+  collector fails. Five failed sends in a row that also had to drop expired
+  events pause delivery; saving the usage-telemetry config or a passing
+  **Send test** resumes it.
+- `artifacts-usage-daily` runs at 00:15 UTC: one daily record per artifact
+  active on the previous UTC day (opens and refreshes from the outbox;
+  comments and published versions from their own tables), and prunes
+  every outbox row older than 30 days, delivered or not.
+
+Both are Postgres-only and do nothing while telemetry is off. Delivery is
+at-least-once and unordered. With `events: false`, opens and refreshes are
+still recorded locally for the daily summary but not sent on their own.
+
 ## Limits and usage
 
 All limits live under `artifacts.limits.*` (and

@@ -55,6 +55,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.artifacts import usage_telemetry
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
@@ -596,7 +597,14 @@ class ArtifactsService:
             summary=summary,
             keywords=keywords,
         )
-        return self._decorated(self._require(artifact["id"]))
+        created = self._require(artifact["id"])
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_VERSION,
+            created,
+            actor=actor,
+            attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
+        )
+        return self._decorated(created)
 
     def submit_version(
         self,
@@ -644,6 +652,12 @@ class ArtifactsService:
             keywords=keywords,
         )
         self.notify_changed(artifact_id, "version")
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_VERSION,
+            artifact_id,
+            actor=actor,
+            attributes={"agnes.version.action": "publish", "agnes.artifact.version": written.get("number")},
+        )
         return written
 
     def require_summary_editor(self, *, actor: Any, artifact_id: str, number: int) -> dict:
@@ -731,6 +745,12 @@ class ArtifactsService:
             )
         self._delete_version_rows(artifact_id, number, recompute_head=True)
         self.notify_changed(artifact_id, "version")
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_VERSION,
+            artifact_id,
+            actor=actor,
+            attributes={"agnes.version.action": "delete", "agnes.artifact.version": number},
+        )
 
     def set_head(self, *, actor: Any, artifact_id: str, mode: str, number: int | None = None) -> dict:
         """Pin the head to one version, or follow the latest live one."""
@@ -751,7 +771,14 @@ class ArtifactsService:
             self.repo.recompute_head(conn, artifact_id)
         self.notify_changed(artifact_id, "version")
         self._request_code_review(artifact_id)
-        return self._decorated(self._require(artifact_id))
+        headed = self._require(artifact_id)
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_VERSION,
+            headed,
+            actor=actor,
+            attributes={"agnes.version.action": f"head.{mode}", "agnes.artifact.version": headed.get("head_version")},
+        )
+        return self._decorated(headed)
 
     # ------------------------------------------------------------------
     # settings, sharing, lifecycle
@@ -914,6 +941,14 @@ class ArtifactsService:
                     self.repo.bump_expiry_revision(conn, artifact_id)
                 if bump:
                     self.repo.bump_share_generation(conn, artifact_id)
+                action = _lifecycle_action(current, patch)
+                if action is not None:
+                    usage_telemetry.emit(
+                        usage_telemetry.EVENT_LIFECYCLE,
+                        {**current, **patch, "id": artifact_id},
+                        attributes={"agnes.lifecycle.action": action},
+                        conn=conn,
+                    )
             return self._require(artifact_id)
         if not bump:
             return self.repo.update_settings(artifact_id, **patch)
@@ -1173,7 +1208,14 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         if artifact["status"] != "trashed":
             raise InvalidState("this artifact is not in the bin")
-        return self._decorated(self.repo.update_settings(artifact_id, status="draft", trashed_at=None, expires_at=None))
+        restored = self.repo.update_settings(artifact_id, status="draft", trashed_at=None, expires_at=None)
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_LIFECYCLE,
+            restored,
+            actor=actor,
+            attributes={"agnes.lifecycle.action": "status.draft"},
+        )
+        return self._decorated(restored)
 
     def purge(self, *, actor: Any, artifact_id: str) -> None:
         """Destroy it: rows now, blobs through the deletion outbox.
@@ -1257,6 +1299,12 @@ class ArtifactsService:
             author_user_id=user_id,
         )
         self.notify_changed(artifact_id, "comment", comment_author=user_id)
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_COMMENT,
+            artifact_id,
+            actor=actor,
+            attributes={"agnes.comment.action": "create", "agnes.artifact.version": version["number"]},
+        )
         return thread
 
     def list_comments(
@@ -1336,6 +1384,9 @@ class ArtifactsService:
         self._charge_comment(artifact_id, actor)
         added = self.comments.add_reply(thread_id, body=body, author_user_id=user_id)
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_COMMENT, artifact_id, actor=actor, attributes={"agnes.comment.action": "reply"}
+        )
         return added
 
     def set_comment_status(
@@ -1401,6 +1452,12 @@ class ArtifactsService:
         if updated is None:
             raise InvalidState("this comment changed meanwhile", hint="reload it and try again")
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_COMMENT,
+            artifact_id,
+            actor=actor,
+            attributes={"agnes.comment.action": f"status.{status}"},
+        )
         return updated
 
     def delete_thread(self, *, actor: Any, artifact_id: str, thread_id: str) -> None:
@@ -2332,3 +2389,15 @@ def service() -> ArtifactsService:
 
 
 __all__ = ["ArtifactError", "ArtifactsService", "service"]
+
+
+def _lifecycle_action(current: dict, patch: dict) -> str | None:
+    """``agnes.lifecycle.action`` for a settings write, or ``None`` when it
+    changed neither the status nor the expiry. A status change names the new
+    status (``status.final``, ``status.trashed``, ...) and wins over the
+    expiry it may carry; otherwise ``expiry.set`` / ``expiry.cleared``."""
+    if "status" in patch and patch["status"] != current.get("status"):
+        return f"status.{patch['status']}"
+    if "expires_at" in patch and patch["expires_at"] != current.get("expires_at"):
+        return "expiry.set" if patch["expires_at"] is not None else "expiry.cleared"
+    return None

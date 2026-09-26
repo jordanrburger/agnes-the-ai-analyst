@@ -23,8 +23,18 @@
   (`agnes admin artifacts telemetry-headers set|clear|status`), a "Send
   test" action (`agnes admin artifacts telemetry-test`) and a delivery-health
   status view (`agnes admin artifacts telemetry-status`) showing backlog,
-  last success/error and whether delivery is paused. Sending the actual
-  usage records lands in follow-up work.
+  last success/error and whether delivery is paused.
+- Artifacts workspace usage telemetry is sent. While enabled, opens (deduped
+  per person per 15 minutes), version publishes/head changes/deletes,
+  comments, sharing changes, status/expiry changes and expiry reminders, and
+  completed live-data refreshes each queue one `agnes.artifact.*` OTLP log
+  record, and a daily `agnes.artifact.usage.daily` summary per active
+  artifact goes out at 00:15 UTC. Records carry counts and ids only — never
+  content, comment text, query data or links; with identity on, the
+  signed-in person's id/email/name (never for anonymous readers or agents).
+  Delivery retries with backoff for 24 hours (older events are dropped,
+  never sent late), pauses after repeated failures (resumed by saving the
+  config or a passing test), and the local outbox keeps events 30 days.
 
 ### Internal
 - Added the schema for artifact expiry reminders and workspace usage

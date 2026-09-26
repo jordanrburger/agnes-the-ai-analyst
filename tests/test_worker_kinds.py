@@ -105,6 +105,8 @@ class TestRegisterAllKinds:
         "artifacts-reserved-expire",
         "artifacts-reconcile",
         "artifacts-expiry-reminders",
+        "artifacts-usage-telemetry-flush",
+        "artifacts-usage-daily",
         "artifacts-refresh",
         "session-facets",
         "next-action-mining",

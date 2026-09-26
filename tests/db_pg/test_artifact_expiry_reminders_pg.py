@@ -413,3 +413,30 @@ def test_candidates_skip_reminder_off_unless_enforced(repo):
 def test_candidates_skip_an_already_expired_and_reminded_artifact(repo, svc, sent):
     _run(repo, svc, DEADLINE + timedelta(days=1))
     assert repo.expiry_reminder_candidates(horizon=DEADLINE + timedelta(days=400), enforced=False) == []
+
+
+# -- usage telemetry: one lifecycle event per delivered phase (spec §2) ------
+
+
+def test_each_delivered_phase_emits_one_lifecycle_event(repo, svc, sent, monkeypatch):
+    from app.worker.kinds_artifact_expiry import deliver_pending, scan
+
+    emitted: list[tuple] = []
+    monkeypatch.setattr(
+        "src.artifacts.usage_telemetry.emit",
+        lambda name, artifact, **kw: emitted.append((name, artifact["id"], kw.get("attributes"))),
+    )
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    _run(repo, svc, DEADLINE + timedelta(minutes=1))
+    assert emitted == [
+        ("agnes.artifact.lifecycle", "p1", {"agnes.lifecycle.action": "expiry.expiring"}),
+        ("agnes.artifact.lifecycle", "p1", {"agnes.lifecycle.action": "expiry.expired"}),
+    ]
+    # A stale (dropped) notice is not an expiry event.
+    with repo.engine.begin() as conn:
+        repo.bump_expiry_revision(conn, "p1")
+    scan(repo, svc, now=DEADLINE + timedelta(minutes=2))
+    with repo.engine.begin() as conn:
+        repo.bump_expiry_revision(conn, "p1")
+    deliver_pending(repo, svc, now=DEADLINE + timedelta(minutes=2))
+    assert len(emitted) == 2

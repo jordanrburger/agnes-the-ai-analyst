@@ -105,6 +105,17 @@ def test_a_saved_usage_telemetry_setting_is_used_by_the_next_send_without_a_rest
     assert _overlay(seeded_app)["artifacts"]["usage_telemetry"]["endpoint"] == "https://collector.example.com/v1/logs"
 
 
+def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
+    """Spec 2026-09-26 §2 "Pipeline": a config save resumes the paused
+    flush; a save that does not touch usage_telemetry does not."""
+    calls: list[int] = []
+    monkeypatch.setattr("src.artifacts.usage_telemetry.resume", lambda: calls.append(1))
+    assert _post(seeded_app, {"status_bars": {"draft": "badge"}}).status_code == 200
+    assert calls == []
+    assert _post(seeded_app, {"usage_telemetry": {"scope": "live"}}).status_code == 200
+    assert calls == [1]
+
+
 @pytest.mark.parametrize(
     "patch",
     [

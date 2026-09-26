@@ -147,8 +147,11 @@ def test_append_usage_event_in_caller_transaction(repo):
             occurred_at=now,
             attributes=None,
         )
-    assert repo.usage_counts_for_day(now.date()) == [{"event_name": "artifact.commented", "count": 1}]
-    assert event_id
+    with repo.engine.connect() as conn:
+        count = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_usage_events WHERE id = :id"), {"id": event_id}
+        ).scalar()
+    assert count == 1
 
 
 def test_due_usage_events_excludes_sent_and_deferred(repo):
@@ -195,54 +198,139 @@ def test_defer_usage_events_bumps_attempts_and_records_error(repo):
     assert row["next_attempt_at"] is not None
 
 
-def test_prune_usage_events_deletes_only_sent_before_cutoff(repo):
+def test_prune_usage_events_deletes_every_row_older_than_the_cutoff(repo):
+    """Sent or not: an outbox a paused flush never drains must not grow
+    forever, and an event past the retry window is never sent anyway."""
     now = datetime.now(UTC)
-    e1 = repo.append_usage_event(
-        None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    old_sent = repo.append_usage_event(
+        None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=now - timedelta(days=40), attributes=None
     )
-    e2 = repo.append_usage_event(
-        None, event_name="b", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    old_unsent = repo.append_usage_event(
+        None, event_name="b", artifact_id="p1", data_mode=None, occurred_at=now - timedelta(days=40), attributes=None
     )
-    repo.mark_usage_events_sent([e1, e2])
-
-    deleted = repo.prune_usage_events(before=now - timedelta(days=1))
-    assert deleted == 0
+    young = repo.append_usage_event(
+        None, event_name="c", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    )
+    repo.mark_usage_events_sent([old_sent])
+    assert repo.prune_usage_events(before=now - timedelta(days=30)) == 2
     with repo.engine.connect() as conn:
-        count = conn.execute(sa.text("SELECT count(*) FROM artifact_usage_events")).scalar()
-    assert count == 2
-
-    deleted = repo.prune_usage_events(before=now + timedelta(days=1))
-    assert deleted == 2
-    with repo.engine.connect() as conn:
-        count = conn.execute(sa.text("SELECT count(*) FROM artifact_usage_events")).scalar()
-    assert count == 0
+        ids = set(conn.execute(sa.text("SELECT id FROM artifact_usage_events")).scalars())
+    assert ids == {young} and old_unsent not in ids
 
 
-def test_prune_usage_events_never_deletes_unsent(repo):
+READ = "agnes.artifact.read"
+REFRESH = "agnes.artifact.data_refresh"
+
+
+def _read(repo, when, *, user=None, pid="p1"):
+    return repo.append_usage_event(
+        None,
+        event_name=READ,
+        artifact_id=pid,
+        data_mode="none",
+        occurred_at=when,
+        attributes={"_user": user} if user else {},
+    )
+
+
+def test_usage_counts_for_day_breaks_down_per_artifact(repo):
+    day_start = datetime(2026, 9, 25, tzinfo=UTC)
+    at = day_start + timedelta(hours=10)
+    _read(repo, at, user="u1")
+    _read(repo, at + timedelta(minutes=20), user="u1")
+    _read(repo, at, user=None)
+    _read(repo, day_start - timedelta(seconds=1), user="u1")  # the day before: not counted
+    _read(repo, day_start + timedelta(days=1), user="u1")  # the day after: not counted
+    repo.append_usage_event(
+        None, event_name=REFRESH, artifact_id="p1", data_mode="shared", occurred_at=at, attributes={}
+    )
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_comment_threads (id, artifact_id, version_number, body, created_at) "
+                "VALUES ('t1', 'p1', 1, 'x', :at)"
+            ),
+            {"at": at},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_comment_replies (id, thread_id, body, created_at) VALUES ('r1', 't1', 'y', :at)"
+            ),
+            {"at": at},
+        )
+
+    rows = repo.usage_counts_for_day(day_start.date())
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["artifact_id"] == "p1"
+    assert row["opens"] == 3
+    assert row["unique_users"] == 1
+    assert row["anonymous_opens"] == 1
+    assert row["data_refreshes"] == 1
+    assert row["comments"] == 2
+    assert row["versions"] == 0
+    assert row["user_emails"] == ["a@example.com"]
+    assert row["status"] == "draft" and row["data_mode"] == "none"
+
+
+def test_usage_counts_for_day_is_a_utc_day_whatever_the_session_time_zone(repo, pg_engine):
+    """``occurred_at::date`` follows the SESSION time zone; the day must be
+    the UTC day regardless (controller carry from the Task 1 review)."""
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    la_engine = sa.create_engine(pg_engine.url, connect_args={"options": "-c timezone=America/Los_Angeles"})
+    try:
+        with la_engine.connect() as conn:
+            assert conn.execute(sa.text("SHOW TIME ZONE")).scalar() == "America/Los_Angeles"
+        la_repo = ArtifactsPgRepository(la_engine)
+        # 02:00Z on the 25th is still the 24th in Los Angeles.
+        _read(la_repo, datetime(2026, 9, 25, 2, tzinfo=UTC), user="u1")
+        # 23:30Z on the 25th is the 25th in both.
+        _read(la_repo, datetime(2026, 9, 25, 23, 30, tzinfo=UTC), user=None)
+        rows = la_repo.usage_counts_for_day(datetime(2026, 9, 25, tzinfo=UTC).date())
+        assert [(r["artifact_id"], r["opens"]) for r in rows] == [("p1", 2)]
+        assert la_repo.usage_counts_for_day(datetime(2026, 9, 24, tzinfo=UTC).date()) == []
+    finally:
+        la_engine.dispose()
+
+
+def test_usage_counts_for_day_empty_day(repo):
+    assert repo.usage_counts_for_day(datetime(2026, 1, 1, tzinfo=UTC).date()) == []
+
+
+def test_append_usage_event_record_only_is_never_due(repo):
     now = datetime.now(UTC)
-    repo.append_usage_event(None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None)
-    deleted = repo.prune_usage_events(before=now + timedelta(days=365))
-    assert deleted == 0
+    repo.append_usage_event(
+        None, event_name=READ, artifact_id="p1", data_mode=None, occurred_at=now, attributes={}, record_only=True
+    )
+    assert repo.due_usage_events(limit=10, now=now + timedelta(minutes=1)) == []
+    assert repo.usage_events_backlog()["count"] == 0
 
 
-def test_usage_counts_for_day_groups_by_event_name(repo):
-    day = datetime.now(UTC)
-    repo.append_usage_event(
-        None, event_name="artifact.opened", artifact_id="p1", data_mode=None, occurred_at=day, attributes=None
-    )
-    repo.append_usage_event(
-        None, event_name="artifact.opened", artifact_id="p1", data_mode=None, occurred_at=day, attributes=None
-    )
-    repo.append_usage_event(
-        None, event_name="artifact.commented", artifact_id="p1", data_mode=None, occurred_at=day, attributes=None
-    )
-    other_day = day - timedelta(days=2)
-    repo.append_usage_event(
-        None, event_name="artifact.opened", artifact_id="p1", data_mode=None, occurred_at=other_day, attributes=None
-    )
+def test_append_read_event_deduped_within_window_per_reader(repo):
+    now = datetime.now(UTC)
 
-    counts = {row["event_name"]: row["count"] for row in repo.usage_counts_for_day(day.date())}
-    assert counts == {"artifact.opened": 2, "artifact.commented": 1}
+    def read(key, when):
+        return repo.append_read_event_deduped(
+            reader_key=key,
+            window_s=900,
+            event_name=READ,
+            artifact_id="p1",
+            data_mode="none",
+            occurred_at=when,
+            attributes={},
+        )
+
+    assert read("u:u1", now) is not None
+    assert read("u:u1", now + timedelta(minutes=5)) is None  # same reader, inside the window
+    assert read("anon", now + timedelta(minutes=5)) is not None  # a different reader key
+    assert read("u:u1", now + timedelta(minutes=16)) is not None  # the window has passed
+    with repo.engine.connect() as conn:
+        rows = (
+            conn.execute(sa.text("SELECT attributes FROM artifact_usage_events ORDER BY occurred_at")).scalars().all()
+        )
+    assert len(rows) == 3
+    assert all("_reader" in dict(r) for r in rows)
 
 
 def test_usage_events_survive_artifact_delete(repo):

@@ -503,6 +503,7 @@ class LiveDataService:
                     )
         if superseded:
             return self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True)
+        _emit_refresh(artifact, "shared", results, actor={"id": actor_user_id} if actor_user_id else None)
         return {
             "generation": generation,
             "results": results,
@@ -619,6 +620,7 @@ class LiveDataService:
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
             self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
+        _emit_refresh(artifact, "viewer", results, actor=viewer)
         return {
             "generation": 0,
             # Carried-forward rows pass the same serve-time check as cached
@@ -1034,6 +1036,24 @@ class LiveDataService:
             return f"an access policy on this query's data could not be applied ({reason}), so no rows are shown"
         detail = getattr(exc, "detail", None)
         return str(detail if detail is not None else exc)[:500]
+
+
+def _emit_refresh(artifact: dict, mode: str, results: dict[str, Any], *, actor: Any) -> None:
+    """One ``agnes.artifact.data_refresh`` usage event for a completed run
+    (spec §2): the mode and whether every query succeeded — never a query,
+    a row or an error text. Never raises."""
+    try:
+        from src.artifacts import usage_telemetry
+
+        ok = all(not (r or {}).get("error") for r in results.values())
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_DATA_REFRESH,
+            artifact,
+            actor=actor,
+            attributes={"agnes.data.mode": mode, "agnes.data.ok": ok},
+        )
+    except Exception:
+        log.warning("artifacts: usage telemetry for the refresh of %s failed", artifact.get("id"), exc_info=True)
 
 
 def shared_refresh_pending(live: Any, artifact: dict) -> str | None:

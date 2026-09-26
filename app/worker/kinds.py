@@ -2135,6 +2135,20 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_artifacts_usage_telemetry_flush(payload: dict) -> dict:
+    """``artifacts-usage-telemetry-flush`` — see ``src.artifacts.usage_telemetry.flush``."""
+    from src.artifacts.usage_telemetry import flush
+
+    return flush()
+
+
+def _run_artifacts_usage_daily(payload: dict) -> dict:
+    """``artifacts-usage-daily`` — see ``src.artifacts.usage_telemetry.run_daily``."""
+    from src.artifacts.usage_telemetry import run_daily
+
+    return run_daily()
+
+
 def _run_support_sync(payload: dict) -> dict | None:
     """Retry half of the outbound support mirror.
 
@@ -2434,6 +2448,28 @@ def register_all_kinds() -> None:
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             # No retry: the next 15-minute tick picks up whatever is still
             # pending, and a notice is claimed once whatever happens here.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-usage-telemetry-flush",
+            handler=_run_artifacts_usage_telemetry_flush,
+            lane=LIGHT_LANE,
+            # One bounded HTTP POST (<= 100 records) plus outbox updates.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            # No job-level retry: the per-event backoff lives in the outbox,
+            # and the next one-minute tick picks up whatever is due.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-usage-daily",
+            handler=_run_artifacts_usage_daily,
+            lane=LIGHT_LANE,
+            # One aggregate query, one insert per active artifact, one prune.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )

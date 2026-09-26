@@ -684,6 +684,30 @@ def _validate_and_write_artifact_shares(
     return {**result, **committed}, diff
 
 
+def _emit_share_telemetry(
+    resource_id: str, result: dict, users: list[dict] | None, diff: GrantDiff | None, sharer: dict
+) -> None:
+    """One ``agnes.artifact.sharing`` usage event for a committed artifact
+    share (spec 2026-09-26 §2): counts only, plus — with identity on — the
+    emails of the people this request added. Never raises."""
+    try:
+        from src.artifacts import usage_telemetry
+
+        attributes: dict = {
+            "agnes.sharing.groups_count": len(result.get("group_ids") or []),
+            "agnes.sharing.people_count": len(users or []),
+        }
+        # Emails only for a person sharing as themself — an agent or
+        # shared-session credential never carries identity.
+        if diff is not None and diff.added and usage_telemetry.identity_enabled() and usage_telemetry.is_human(sharer):
+            attributes["agnes.sharing.added_user_emails"] = usage_telemetry.added_user_emails(
+                [uid for uid, _level in diff.added]
+            )
+        usage_telemetry.emit(usage_telemetry.EVENT_SHARING, resource_id, actor=sharer, attributes=attributes)
+    except Exception:
+        logger.warning("sharing: usage telemetry failed for %s", resource_id, exc_info=True)
+
+
 def _after_share_commit(resource_id: str, diff: GrantDiff | None, sharer: dict, background: BackgroundTasks) -> None:
     """Post-commit hook for an artifact share: the ONE place that acts on
     the committed direct-grant diff (telling a person they were given access,
@@ -855,6 +879,7 @@ async def put_share_state(
             },
         )
         _after_share_commit(resource_id, diff, user, background)
+        _emit_share_telemetry(resource_id, result, users, diff, user)
     return {
         "resource_type": resource_type,
         "resource_id": resource_id,
