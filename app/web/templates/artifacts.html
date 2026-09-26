@@ -584,7 +584,7 @@
     <section class="art-results" aria-live="polite">
       {% if not artifacts %}
       <div class="empty-state">
-        {% if watching and not (q or tag or keyword or status or live) %}
+        {% if watching and not (q or tag or keyword or owner or status or live) %}
         <p>You are not watching anything here.</p>
         <p>Use <strong>Watch</strong> on an artifact someone shared with you — <a href="{{ list_url(view='shared', watching=None, offset=None, group=None) }}">Shared with me</a> — to hear about its new versions and comments.</p>
         {% elif filters_active %}
