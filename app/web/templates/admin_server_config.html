@@ -2687,14 +2687,14 @@ async function usageTelemetryHeadersLoad() {
     const s = await r.json();
     el.className = "";
     el.innerHTML = s.has_value
-      ? '<span style="color: #2a8c4a;">✓ headers set</span> '
+      ? '<span style="color: var(--ds-accent-success-ink);">✓ headers set</span> '
         + '<button type="button" class="btn btn-secondary btn-sm" id="usage-telemetry-headers-inline-clear">Clear</button>'
-      : '<span style="color: #888;">— no headers set (collector needs none, or not yet configured)</span>';
+      : '<span style="color: var(--ds-text-muted);">— no headers set (collector needs none, or not yet configured)</span>';
     const inlineClear = document.getElementById("usage-telemetry-headers-inline-clear");
     if (inlineClear) inlineClear.addEventListener("click", () => usageTelemetryHeadersClear());
   } catch (e) {
     el.className = "";
-    el.innerHTML = '<span style="color: #c0392b;">Failed to load headers status: ' + escHtml(e.message) + '</span>';
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load headers status: ' + escHtml(e.message) + '</span>';
   }
 }
 
@@ -2780,7 +2780,7 @@ async function usageTelemetryStatusLoad() {
       : "";
     el.innerHTML =
       "<strong>Status:</strong> " + paused
-      + (s.enabled ? '<span class="badge badge--success">enabled</span>' : '<span style="color: #888;">disabled</span>')
+      + (s.enabled ? '<span class="badge badge--success">enabled</span>' : '<span style="color: var(--ds-text-muted);">disabled</span>')
       + " · endpoint: <code>" + escHtml(s.endpoint_host || "—") + "</code>"
       + " · headers: " + (s.headers_set ? "set" : "unset")
       + " · backlog: " + (s.backlog ?? 0)
@@ -2789,7 +2789,7 @@ async function usageTelemetryStatusLoad() {
       + (s.last_error ? " · last error: " + escHtml(s.last_error) : "");
   } catch (e) {
     el.className = "";
-    el.innerHTML = '<span style="color: #c0392b;">Failed to load status: ' + escHtml(e.message) + '</span>';
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load status: ' + escHtml(e.message) + '</span>';
   }
 }
 

@@ -151,16 +151,38 @@ def gc():
 _TELEMETRY_BASE = f"{_BASE}/usage-telemetry"
 
 
+def _read_headers_value() -> str:
+    """The auth-headers value for `telemetry-headers set` — NEVER a command
+    argument (argv is visible to every other process on the box, `ps`, and
+    the shell history). Hidden prompt on a terminal, same as `agnes admin
+    sso set-secret`; one line from stdin when piped
+    (`printf '%s' 'k=v' | agnes admin artifacts telemetry-headers set`),
+    where hiding input is neither possible nor meaningful.
+
+    A standalone function (rather than inlined) so a test can monkeypatch
+    it directly instead of fighting Click's own stdin/tty handling under
+    `CliRunner`.
+    """
+    import sys
+
+    if sys.stdin.isatty():
+        return typer.prompt("Auth headers (k1=v1,k2=v2)", hide_input=True)
+    return sys.stdin.readline().rstrip("\n")
+
+
 @admin_artifacts_app.command("telemetry-headers")
 def telemetry_headers(
     action: str = typer.Argument(..., help="set | clear | status"),
-    value: str | None = typer.Option(None, "--value", help='k1=v1,k2=v2 auth headers (required for "set")'),
 ):
     """Workspace usage-telemetry OTLP auth headers (a write-only vault
-    secret) — `PUT`/`DELETE`/`GET /api/admin/artifacts/usage-telemetry/headers`."""
+    secret) — `PUT`/`DELETE`/`GET /api/admin/artifacts/usage-telemetry/headers`.
+
+    `set` never takes the value on the command line — see
+    `_read_headers_value`'s docstring."""
     if action == "set":
+        value = _read_headers_value()
         if not value:
-            typer.echo("Error: --value is required for `set` (k1=v1,k2=v2)", err=True)
+            typer.echo("Error: no headers value provided", err=True)
             raise typer.Exit(2)
         resp = api_put(f"{_TELEMETRY_BASE}/headers", json={"value": value})
         if resp.status_code != 204:

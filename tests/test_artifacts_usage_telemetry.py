@@ -57,6 +57,7 @@ def test_build_otlp_payload_golden_shape():
                                 "timeUnixNano": str(int(ts.timestamp() * 1_000_000_000)),
                                 "observedTimeUnixNano": str(int(ts.timestamp() * 1_000_000_000)),
                                 "severityText": "INFO",
+                                "severityNumber": 9,
                                 "body": {"stringValue": "artifact read"},
                                 "attributes": [
                                     {"key": "event.name", "value": {"stringValue": "agnes.artifact.read"}},
@@ -207,3 +208,126 @@ def test_resolve_send_target_reads_fresh_config(monkeypatch):
 def test_resolve_send_target_none_when_endpoint_blank(monkeypatch):
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"usage_telemetry": {"endpoint": ""}})
     assert ut._resolve_send_target() is None
+
+
+# ---------------------------------------------------------------------------
+# validate_headers / InvalidHeaders — no secret leak (fix round 1)
+# ---------------------------------------------------------------------------
+
+
+def test_validate_headers_accepts_normal_headers():
+    ut.validate_headers({"Authorization": "Bearer tok", "X-Team": "data-eng"})  # no raise
+
+
+def test_validate_headers_rejects_crlf_in_value():
+    with pytest.raises(ut.InvalidHeaders) as exc_info:
+        ut.validate_headers({"Authorization": "Bearer tok\r\nX-Evil: 1"})
+    # the message is ALWAYS the fixed generic text — never the checked value
+    assert str(exc_info.value) == "invalid auth header in vault"
+    assert "tok" not in str(exc_info.value)
+    assert "Evil" not in str(exc_info.value)
+
+
+def test_validate_headers_rejects_percent_decoded_crlf():
+    """The exact reported shape: a vault value carrying a percent-encoded
+    CRLF that ``parse_otlp_headers`` faithfully decodes back to real
+    control characters."""
+    from src.observability.otel import parse_otlp_headers
+
+    headers = parse_otlp_headers("Authorization=secret%0D%0AX-Evil:%201")
+    assert "\r\n" in headers["Authorization"]
+    with pytest.raises(ut.InvalidHeaders):
+        ut.validate_headers(headers)
+
+
+def test_validate_headers_rejects_nul_byte():
+    with pytest.raises(ut.InvalidHeaders):
+        ut.validate_headers({"X-Team": "a\x00b"})
+
+
+def test_validate_headers_rejects_non_token_key():
+    with pytest.raises(ut.InvalidHeaders):
+        ut.validate_headers({"bad key with spaces": "v"})
+
+
+def test_validate_headers_rejects_control_char_in_key():
+    with pytest.raises(ut.InvalidHeaders):
+        ut.validate_headers({"X-Team\r\n": "v"})
+
+
+def test_vault_headers_raises_invalid_headers_for_a_bad_stored_value(monkeypatch):
+    """A row written before this check existed (or written directly against
+    the vault) must not reach a send unchecked — re-validated on read."""
+
+    class _BadSecret:
+        def get(self, key):
+            return "Authorization=tok%0D%0AX-Evil:%201"
+
+    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: _BadSecret())
+    with pytest.raises(ut.InvalidHeaders):
+        ut._vault_headers()
+
+
+def test_send_batch_invalid_headers_returns_fixed_message_not_endpoint_refused(monkeypatch):
+    monkeypatch.setattr(
+        ut, "_resolve_send_target", lambda: ("https://collector.example.com/v1/logs", {"X-Team": "a\r\nb"})
+    )
+    result = ut.send_batch({"resourceLogs": []})
+    assert result == {
+        "status_code": None,
+        "ok": False,
+        "error": "invalid auth header in vault",
+        "duration_ms": pytest.approx(0, abs=50),
+    }
+    # never "endpoint refused: ..." (that phrasing is for a bad URL, not a bad header)
+    assert "endpoint refused" not in result["error"]
+
+
+def test_post_otlp_maps_httpx_local_protocol_error_to_fixed_message(monkeypatch):
+    """Even when ``validate_headers`` misses something the underlying HTTP
+    client itself refuses, its own exception text (which would otherwise
+    quote the header verbatim) must never reach the caller."""
+    import httpx
+
+    def _fake_validate_and_resolve(url):
+        return "203.0.113.5"
+
+    class _FakeClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def stream(self, *a, **k):
+            raise httpx.LocalProtocolError("Illegal header value b'Bearer tok\\r\\nX-Evil: 1'")
+
+    monkeypatch.setattr("app.chat.webhook_delivery.validate_and_resolve", _fake_validate_and_resolve)
+    monkeypatch.setattr(httpx, "Client", lambda *a, **k: _FakeClient())
+    # bypass the pre-check so the httpx-level mapping is what's exercised
+    monkeypatch.setattr(ut, "validate_headers", lambda headers: None)
+    with pytest.raises(ut.InvalidHeaders) as exc_info:
+        ut._post_otlp("https://collector.example.com/v1/logs", {"Authorization": "ok"}, {"resourceLogs": []})
+    assert str(exc_info.value) == "invalid auth header in vault"
+
+
+# ---------------------------------------------------------------------------
+# _nano — exact integer arithmetic (fix round 1: no float)
+# ---------------------------------------------------------------------------
+
+
+def test_nano_matches_known_epoch_offset():
+    ts = datetime(1970, 1, 1, 0, 0, 1, tzinfo=UTC)
+    assert ut._nano(ts) == str(1_000_000_000)
+
+
+def test_nano_preserves_microsecond_precision():
+    ts = datetime(2026, 9, 26, 12, 0, 0, 123456, tzinfo=UTC)
+    expected_seconds = int((ts - datetime(1970, 1, 1, tzinfo=UTC)).total_seconds())
+    assert ut._nano(ts) == str(expected_seconds * 1_000_000_000 + 123456 * 1000)
+
+
+def test_nano_naive_datetime_treated_as_utc():
+    aware = datetime(2026, 1, 1, tzinfo=UTC)
+    naive = datetime(2026, 1, 1)  # noqa: DTZ001 — the point of the test is that it's naive
+    assert ut._nano(aware) == ut._nano(naive)

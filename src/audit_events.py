@@ -271,23 +271,15 @@ CATALOG: dict[str, AuditEvent] = {
     # unrenamed and unremoved, so historical audit_log rows written under
     # them remain a KNOWN action; LEGACY_ALIASES resolves them to these
     # names for read-side classification. Writers emit only `graph.*`.
-    "graph.correction.delete": AuditEvent(
-        "graph.correction.delete", "mutation", "A node-graph correction was deleted."
-    ),
-    "graph.correction.upsert": AuditEvent(
-        "graph.correction.upsert", "mutation", "A node-graph correction was created/updated."
-    ),
+    "graph.correction.delete": AuditEvent("graph.correction.delete", "mutation", "A node-graph correction was deleted."),
+    "graph.correction.upsert": AuditEvent("graph.correction.upsert", "mutation", "A node-graph correction was created/updated."),
     "graph.merge": AuditEvent("graph.merge", "mutation", "Two graph nodes were merged."),
     "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
-    "graph.stats.rebuild": AuditEvent(
-        "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
-    ),
+    "graph.stats.rebuild": AuditEvent("graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."),
     "graph.search": AuditEvent("graph.search", "read", "The node graph was searched by type/attribute filters."),
     "graph.neighbors": AuditEvent("graph.neighbors", "read", "The node graph was traversed from one subject."),
     "graph.claims": AuditEvent("graph.claims", "read", "A node/edge subject's readable evidence was read."),
-    "graph.edges": AuditEvent(
-        "graph.edges", "read", "The node graph's edges of one relationship type were listed with both endpoints."
-    ),
+    "graph.edges": AuditEvent("graph.edges", "read", "The node graph's edges of one relationship type were listed with both endpoints."),
     "graph.ingest": AuditEvent("graph.ingest", "mutation", "A node-graph producer batch was ingested."),
     "facts.correction.delete": AuditEvent(
         "facts.correction.delete", "mutation", "A fact-graph correction was deleted."

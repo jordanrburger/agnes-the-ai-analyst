@@ -84,9 +84,27 @@ def get_telemetry_headers(user: dict = Depends(require_admin)) -> dict:
 @router.put("/headers", status_code=204)
 def set_telemetry_headers(body: TelemetryHeadersBody, user: dict = Depends(require_admin)) -> None:
     """Store (or rotate) the vault row. Write-only — ``value`` is never
-    echoed back or logged."""
+    echoed back or logged.
+
+    Parsed and validated BEFORE storing (``src.artifacts.usage_telemetry.
+    validate_headers``): a non-token key, or a key/value containing a
+    control character (CR, LF, NUL, ...) — e.g. a pasted ``%0D%0A`` that
+    ``parse_otlp_headers`` decodes back to a real CRLF — is refused with a
+    generic 422 rather than ever being stored. See
+    ``src/artifacts/usage_telemetry.py``'s module docstring for why: an
+    unsafe value stored here would otherwise resurface, quoted verbatim by
+    the underlying HTTP client's own error, in ``/test``'s response,
+    ``/status``'s ``last_error`` and the admin page.
+    """
+    from src.artifacts.usage_telemetry import InvalidHeaders, validate_headers
+    from src.observability.otel import parse_otlp_headers
+
     if not body.value or not body.value.strip():
         raise HTTPException(status_code=400, detail="headers value required")
+    try:
+        validate_headers(parse_otlp_headers(body.value))
+    except InvalidHeaders as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     try:
         system_secrets_repo().upsert(_HEADERS_SECRET_NAME, body.value)
     except VaultKeyNotConfiguredError as exc:
@@ -103,6 +121,24 @@ def delete_telemetry_headers(user: dict = Depends(require_admin)) -> None:
     log_safe(user_id=user["id"], action="artifact.usage_telemetry.headers.clear", resource=_HEADERS_SECRET_NAME)
 
 
+def _resource() -> dict:
+    """The resource attributes every usage-telemetry payload carries —
+    ``service.name``/``service.version``/``deployment.environment`` mirror
+    ``src.observability.otel._build_resource`` (same fields, same
+    resolvers) so a receiver correlates this feature's records with the
+    rest of the instance's OTLP exports; ``agnes.instance`` is the
+    operator-facing instance name (spec §2 Records)."""
+    from app.instance_config import get_instance_name
+    from src.observability.otel import _app_version, _deployment_env
+
+    return {
+        "service.name": "agnes",
+        "service.version": _app_version(),
+        "deployment.environment": _deployment_env(),
+        "agnes.instance": get_instance_name(),
+    }
+
+
 def _synthetic_payload() -> dict:
     from src.artifacts.usage_telemetry import build_otlp_payload
 
@@ -115,7 +151,7 @@ def _synthetic_payload() -> dict:
                 "attributes": {"event.name": "agnes.artifacts.usage_telemetry.test"},
             }
         ],
-        {"service.name": "agnes"},
+        _resource(),
     )
 
 

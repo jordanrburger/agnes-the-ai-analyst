@@ -118,6 +118,39 @@ def test_set_headers_rejects_empty(seeded_app):
     assert r.status_code == 400
 
 
+def test_set_headers_rejects_crlf_without_echoing_value(seeded_app):
+    r = seeded_app["client"].put(
+        "/api/admin/artifacts/usage-telemetry/headers",
+        headers=_auth(seeded_app["admin_token"]),
+        json={"value": "Authorization=super-secret-token%0D%0AX-Evil:%201"},
+    )
+    assert r.status_code == 422, r.text
+    assert "super-secret-token" not in r.text
+    assert "X-Evil" not in r.text
+    assert r.json()["detail"] == "invalid auth header in vault"
+
+
+def test_set_headers_rejects_crlf_writes_nothing(seeded_app):
+    admin = _auth(seeded_app["admin_token"])
+    client = seeded_app["client"]
+    client.put(
+        "/api/admin/artifacts/usage-telemetry/headers",
+        headers=admin,
+        json={"value": "Authorization=secret%0D%0AX-Evil:%201"},
+    )
+    r = client.get("/api/admin/artifacts/usage-telemetry/headers", headers=admin)
+    assert r.json() == {"has_value": False}
+
+
+def test_set_headers_rejects_non_token_key(seeded_app):
+    r = seeded_app["client"].put(
+        "/api/admin/artifacts/usage-telemetry/headers",
+        headers=_auth(seeded_app["admin_token"]),
+        json={"value": "bad key=value"},
+    )
+    assert r.status_code == 422, r.text
+
+
 def test_set_then_status_reports_presence_never_value(seeded_app):
     admin = _auth(seeded_app["admin_token"])
     client = seeded_app["client"]
@@ -268,6 +301,29 @@ def test_test_failure_records_error_without_raising(seeded_app, fake_repo, monke
     assert body["ok"] is False
     assert body["error"] == "connection refused"
     assert fake_repo.state["last_error"] == "connection refused"
+
+
+def test_test_never_leaks_a_bad_vault_header_end_to_end(seeded_app, fake_repo, monkeypatch):
+    """A row written directly against the vault (bypassing the PUT
+    endpoint's validation) must still not leak through ``/test`` — the
+    real ``send_batch``/``_post_otlp`` path, not a mocked one."""
+    from src.repositories import system_secrets_repo
+
+    system_secrets_repo().upsert(
+        "artifacts/usage_telemetry_headers", "Authorization=super-secret-token%0D%0AX-Evil:%201"
+    )
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_config",
+        lambda: {"usage_telemetry": {"endpoint": "https://collector.example.com/v1/logs"}},
+    )
+    r = seeded_app["client"].post("/api/admin/artifacts/usage-telemetry/test", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is False
+    assert body["error"] == "invalid auth header in vault"
+    assert "super-secret-token" not in r.text
+    assert "X-Evil" not in r.text
+    assert fake_repo.state["last_error"] == "invalid auth header in vault"
 
 
 def test_test_rate_limited_after_cap(seeded_app, fake_repo, monkeypatch):
