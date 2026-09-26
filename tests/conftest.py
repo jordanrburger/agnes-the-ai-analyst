@@ -210,13 +210,22 @@ def _system_db_template() -> Path | None:
 if _TEMPLATE_ENABLED:
     import src.db as _src_db  # noqa: E402  (must follow the duckdb.connect patch above)
 
+    import weakref  # noqa: E402
+
+    from src.duckdb_conn import _open_duckdb  # noqa: E402
+
     _orig_try_open_system_db = _src_db._try_open_system_db
+    _orig_ensure_schema = _src_db._ensure_schema
+    _fresh_template_copies: weakref.WeakSet = weakref.WeakSet()
 
     def _try_open_system_db_from_template(db_path: str):
-        """Seed a missing `system.duckdb` from the template, then open normally.
+        """Seed a missing `system.duckdb` from the template and open it; open anything else normally.
 
-        Only fires on the create path (`not exists`); an existing database —
-        including one a test wrote itself — is opened untouched.
+        - Only fires on the create path (`not exists`); an existing database —
+          including one a test wrote itself — goes through the real opener.
+        - A fresh copy skips the ART-index probe and the next `_ensure_schema`:
+          the template was built by `_ensure_schema` in this process and closed
+          cleanly, so both would only re-check what the copy already is.
         """
         target = Path(db_path)
         if not target.exists():
@@ -229,9 +238,21 @@ if _TEMPLATE_ENABLED:
                     # Losing the copy costs time, never correctness — the
                     # from-scratch build below produces the same database.
                     pass
+                else:
+                    conn = _open_duckdb(db_path)
+                    _fresh_template_copies.add(conn)
+                    return conn
         return _orig_try_open_system_db(db_path)
 
+    def _ensure_schema_unless_fresh_template_copy(conn, *args, **kwargs):
+        """`src.db._ensure_schema`, a no-op once for a connection opened on a fresh template copy."""
+        if conn in _fresh_template_copies:
+            _fresh_template_copies.discard(conn)
+            return None
+        return _orig_ensure_schema(conn, *args, **kwargs)
+
     _src_db._try_open_system_db = _try_open_system_db_from_template
+    _src_db._ensure_schema = _ensure_schema_unless_fresh_template_copy
 
 
 _SYSTEM_DB_TEMPLATE_MEMORY_LIMIT = "1GB"

@@ -113,3 +113,36 @@ class TestTheTemplateIsOptional:
         monkeypatch.setattr(harness, "_template_state", "failed")
         monkeypatch.setattr(harness, "_template_path", None)
         assert harness._system_db_template() is None
+
+
+class TestAFreshCopyIsNotReverified:
+    """A template copy skips the checks the template already passed; anything else does not."""
+
+    def _spy_on_ensure_schema(self, monkeypatch) -> list:
+        calls: list = []
+        real = harness._orig_ensure_schema
+
+        def spy(conn, *args, **kwargs):
+            calls.append(conn)
+            return real(conn, *args, **kwargs)
+
+        monkeypatch.setattr(harness, "_orig_ensure_schema", spy)
+        return calls
+
+    def test_a_fresh_copy_skips_ensure_schema_and_a_reopen_does_not(self, data_dir, monkeypatch):
+        if harness._system_db_template() is None:
+            pytest.skip("template could not be built in this environment")
+        from src.db import SCHEMA_VERSION, close_system_db, get_system_db
+
+        calls = self._spy_on_ensure_schema(monkeypatch)
+        close_system_db()
+        conn = get_system_db()
+        try:
+            assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == SCHEMA_VERSION
+        finally:
+            conn.close()
+        assert calls == [], "a fresh template copy re-ran _ensure_schema"
+
+        close_system_db()
+        get_system_db().close()
+        assert len(calls) == 1, "an existing database must still go through _ensure_schema"
