@@ -1879,6 +1879,7 @@ READ_POSTURE: dict[str, str] = {
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
     "GET /api/artifacts": "artifact.read",
     "GET /api/artifacts/tags": "exempt:self",
+    "GET /api/artifacts/people": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions/{number}": "artifact.read",

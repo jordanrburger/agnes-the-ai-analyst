@@ -3380,6 +3380,51 @@
         "title": "ArtifactOwnerUsage",
         "type": "object"
       },
+      "ArtifactPeopleSearchResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPersonMatch"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ArtifactPeopleSearchResponse",
+        "type": "object"
+      },
+      "ArtifactPersonMatch": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email"
+        ],
+        "title": "ArtifactPersonMatch",
+        "type": "object"
+      },
       "ArtifactQueriesChange": {
         "properties": {
           "added": {
@@ -55181,6 +55226,83 @@
           }
         },
         "summary": "Resolve Share Id",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/people": {
+      "get": {
+        "description": "Type-ahead search backing the \"Add person\" sharing picker (spec \u00a71).\n\nAny signed-in human. Gated on ``artifacts.enabled`` like\n``mint_embed_codes`` above (``404 artifacts_disabled`` when the feature\nis off) rather than through ``_service`` \u2014 this route needs no artifact\nservice, only ``users_repo()``, which fails clean with the typed ``501``\non a DuckDB-backed instance on its own. ``q`` must be 2-64 characters\nafter trimming, else ``422 invalid_query``. ``limit`` defaults to and is\ncapped at 10. CLI and MCP callers add a person by email directly and\nnever need this endpoint \u2014 see the ``_EXEMPT`` entry in\n``tests/test_documentation_api_triple_surface.py``.",
+        "operationId": "search_people_api_artifacts_people_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactPeopleSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search People",
         "tags": [
           "artifacts"
         ]
