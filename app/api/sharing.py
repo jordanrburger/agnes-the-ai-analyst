@@ -74,6 +74,7 @@ from app.services.library_sharing import (
     visibility_for,
 )
 from src.artifacts.grants import GrantDiff
+from src.artifacts.share_notify import notify_new_grantees
 from src.audit_helpers import log_safe
 
 logger = logging.getLogger(__name__)
@@ -668,13 +669,41 @@ def _validate_and_write_artifact_shares(
     return {**result, **committed}, diff
 
 
-def _after_share_commit(resource_id: str, diff: GrantDiff | None, sharer: dict) -> None:
+def _after_share_commit(resource_id: str, diff: GrantDiff | None, sharer: dict, background: BackgroundTasks) -> None:
     """Post-commit hook for an artifact share: the ONE place that acts on
     the committed direct-grant diff (telling a person they were given access,
     spec §1 "Telling the person"). Called only after the transaction
-    committed, never for a refused or rolled-back request. A no-op until the
-    notification step lands."""
-    del resource_id, diff, sharer
+    committed, never for a refused or rolled-back request.
+
+    A no-op unless the diff actually added or raised someone — a removal or
+    a lowered level sends nothing (spec §1). The send itself runs off the
+    request path via FastAPI's ``BackgroundTasks``, after the response is
+    on its way, so an SMTP relay or a bot outage can never add latency to
+    the PUT. ``notify_new_grantees`` already never raises on its own, but
+    the scheduled call is wrapped in its own try/except too — Starlette
+    re-raises an unhandled background-task exception into the same ASGI
+    call the test client awaits, so without this a send failure (or any
+    other bug in the notifier) would surface as a failed PUT even though
+    the share itself already committed.
+    """
+    try:
+        if diff is None or not (diff.added or diff.raised):
+            return
+        from src.repositories import artifacts_repo
+
+        artifact = artifacts_repo().get(resource_id)
+        if artifact is None:
+            return
+
+        def _notify() -> None:
+            try:
+                notify_new_grantees(artifact, diff, sharer=sharer)
+            except Exception:
+                logger.warning("sharing: new-grantee notification failed for %s", resource_id, exc_info=True)
+
+        background.add_task(_notify)
+    except Exception:
+        logger.warning("sharing: could not schedule the new-grantee notification for %s", resource_id, exc_info=True)
 
 
 def _locked_validate_and_write_shares(
@@ -810,7 +839,7 @@ async def put_share_state(
                 "removed_user_ids": sorted(uid for uid, _level in (diff.removed if diff else [])),
             },
         )
-        _after_share_commit(resource_id, diff, user)
+        _after_share_commit(resource_id, diff, user, background)
     return {
         "resource_type": resource_type,
         "resource_id": resource_id,

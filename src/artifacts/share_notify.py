@@ -1,0 +1,124 @@
+"""Telling a new artifact grantee (spec §1 "Telling the person").
+
+Called from :func:`app.api.sharing._after_share_commit`, once, after the
+sharing PUT's transaction has committed. It notifies ``added ∪ raised``
+only — a removal or a lowered level sends nothing. Before each send it
+re-reads the grant and the recipient's active flag so a revoke that lands
+before delivery is never announced. It never raises: every send is
+independently wrapped, and a failure is logged, not propagated, so a
+mail-relay or bot outage can never fail the share itself.
+
+Content carries the artifact title, the sharer's name, the granted role and
+the reader link (``reader_urls``) — never a password, data token, query
+data, review finding or document content. Every untrusted value (title,
+display name) is HTML-escaped in the email body; the chat text is sent
+plain, as ``watch_delivery`` already does for its own messages.
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+
+from src.artifacts.grants import GrantDiff
+
+logger = logging.getLogger(__name__)
+
+
+def _sharer_name(sharer: dict) -> str:
+    return sharer.get("name") or sharer.get("email") or "Someone"
+
+
+def _reader_url(artifact: dict) -> str | None:
+    from src.artifacts.service import service
+
+    try:
+        return service().reader_urls(artifact).get("url")
+    except Exception:
+        logger.warning("share-notify: could not build a reader url for %s", artifact.get("id"), exc_info=True)
+        return None
+
+
+def _plain_text(sharer_name: str, title: str, role: str, url: str | None) -> str:
+    line = f'{sharer_name} shared "{title}" with you as {role}.'
+    return f"{line}\n{url}" if url else line
+
+
+def _email_subject(sharer_name: str, title: str) -> str:
+    return f"{sharer_name} shared “{title}” with you"
+
+
+def _email_html(sharer_name: str, title: str, role: str, url: str | None) -> str:
+    safe_name = html.escape(sharer_name)
+    safe_title = html.escape(title)
+    safe_role = html.escape(role)
+    body = f"<p>{safe_name} shared “{safe_title}” with you as <strong>{safe_role}</strong>.</p>"
+    if url:
+        safe_url = html.escape(url)
+        body += f'<p><a href="{safe_url}">{safe_url}</a></p>'
+    return body
+
+
+def _send_email(user: dict, *, sharer_name: str, title: str, role: str, url: str | None) -> None:
+    email = user.get("email")
+    if not email:
+        return
+    from app.auth._common import send_smtp_email
+
+    try:
+        send_smtp_email(
+            email,
+            _email_subject(sharer_name, title),
+            _plain_text(sharer_name, title, role, url),
+            _email_html(sharer_name, title, role, url),
+        )
+    except Exception:
+        logger.warning("share-notify: email failed for %s", user.get("id"), exc_info=True)
+
+
+def _send_chat(user_id: str, text: str) -> None:
+    from app.artifacts.watch_delivery import send_slack, send_telegram
+
+    try:
+        if send_telegram(user_id, text):
+            return
+        send_slack(user_id, text)
+    except Exception:
+        logger.warning("share-notify: chat delivery failed for %s", user_id, exc_info=True)
+
+
+def _notify_one(user_id: str, level: str, *, artifact: dict, sharer: dict, url: str | None) -> None:
+    from app.artifacts.access import role_name
+    from src.repositories import artifacts_repo, users_repo
+
+    # Re-check: a revoke or downgrade that lands between commit and this
+    # send must never be announced as still current.
+    if artifacts_repo().user_level(artifact["id"], user_id) != level:
+        return
+    user = users_repo().get_by_id(user_id)
+    if user is None or user.get("active") is False:
+        return
+
+    role = role_name(level) or level
+    title = artifact.get("title") or "Untitled"
+    sharer_name = _sharer_name(sharer)
+    text = _plain_text(sharer_name, title, role, url)
+
+    _send_email(user, sharer_name=sharer_name, title=title, role=role, url=url)
+    _send_chat(user_id, text)
+
+
+def notify_new_grantees(artifact: dict, diff: GrantDiff | None, *, sharer: dict) -> None:
+    """Tell every user in ``diff.added ∪ diff.raised`` they can now reach
+    *artifact*. Never raises."""
+    if diff is None:
+        return
+    targets = [*diff.added, *diff.raised]
+    if not targets:
+        return
+    url = _reader_url(artifact)
+    for user_id, level in targets:
+        try:
+            _notify_one(user_id, level, artifact=artifact, sharer=sharer, url=url)
+        except Exception:
+            logger.warning("share-notify: failed for %s on artifact %s", user_id, artifact.get("id"), exc_info=True)

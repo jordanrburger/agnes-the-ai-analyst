@@ -381,3 +381,17 @@ def test_transfer_and_share_serialise(env):
     t.join(10)
     assert result["r"].status_code == 200, result["r"].text
     assert artifacts_repo().get(pid)["owner_user_id"] == "bob1"
+
+
+def test_put_succeeds_when_notify_raises(env, monkeypatch):
+    """A new-grantee notification that fails (SMTP down, a bug in the
+    sender, anything) never fails the share itself (spec §1 "Telling the
+    person")."""
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("forced notify failure")
+
+    monkeypatch.setattr("app.api.sharing.notify_new_grantees", boom)
+    r = env["c"].put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=env["tok"])
+    assert r.status_code == 200, r.text
+    assert _user_levels(env["pub"]["id"]) == {"bob1": "read"}
