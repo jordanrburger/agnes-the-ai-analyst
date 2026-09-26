@@ -190,11 +190,12 @@ jobs:
         # they shard like any other test.
         run: |
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
-          mapfile -t files < <(python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --ignore tests/db_pg tests connectors)
-          # An empty list would make a bare `pytest` run the whole repository.
-          if [ "${#files[@]}" -eq 0 ]; then echo "::error::shard_files.py gave shard ${{ matrix.group }} no files"; exit 1; fi
-          echo "shard ${{ matrix.group }}: ${#files[@]} test files"
-          pytest "${files[@]}" -v --tb=short -n logical
+          shard_list="$RUNNER_TEMP/shard-files.txt"
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --ignore tests/db_pg tests connectors > "$shard_list"
+          echo "shard ${{ matrix.group }}: $(wc -l < "$shard_list") test files"
+          # Directories + --shard-files (root conftest.py), not the file paths
+          # themselves: pytest re-collects the package once per file argument.
+          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical
         env:
           TESTING: "1"
 
