@@ -165,6 +165,20 @@ class FakeArtifactsRepo:
         ]
         return decorated[offset : offset + limit], len(decorated)
 
+    def list_view_owners(self, user_id, *, group_ids, view="all", limit=500, **filters) -> tuple[list[dict], bool]:
+        """The owner typeahead's scoped owner set: the owners of what
+        :meth:`list_view` would show, ignoring ``q``/``owner``/paging (the
+        caller never passes them)."""
+        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters)
+        seen: dict[str, dict] = {}
+        for r in rows:
+            seen.setdefault(
+                r["owner_user_id"],
+                {"owner_user_id": r["owner_user_id"], "owner_name": r["owner_name"], "owner_email": r["owner_email"]},
+            )
+        owners = list(seen.values())
+        return owners[:limit], len(owners) > limit
+
     def update_settings(self, artifact_id: str, **fields) -> dict:
         row = self._pubs[artifact_id]
         row.update(fields)

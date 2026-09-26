@@ -699,6 +699,19 @@ id that does not exist, or one whose artifacts are not visible to the
 caller, returns the same empty page as any other filter matching nothing —
 never a `404` or other existence signal.
 
+The page's search box also suggests owners as you type (a word-prefix,
+case- and accent-insensitive match on the name and the email's local part;
+choosing one applies the `owner` filter above and drops `q`). The candidates
+are embedded in the page, not fetched: the distinct owners of what the
+current view and its structured filters could list
+(`ArtifactsPgRepository.list_view_owners`, the same visibility predicate as
+the list, without `q`, `owner` or paging, capped at 500 by name), so a
+suggestion never names an owner whose artifacts the caller cannot read, and
+neither a zero-result search nor an active owner filter hides the others.
+Without JavaScript, a submitted search that word-prefix-matches owners in
+that set shows up to three "Show only artifacts owned by …" links instead;
+the search itself is never reinterpreted as an owner filter.
+
 Each row carries the head version's summary as one muted line under the
 title (cut with an ellipsis, the full text on hover), its owner, reach
 (link visibility plus the sharing badge,
