@@ -164,6 +164,16 @@ class ArtifactTagsUpdateResponse(_Out):
     tags: list[str]
 
 
+class ArtifactPersonMatch(_Out):
+    user_id: str
+    email: str
+    name: str | None = None
+
+
+class ArtifactPeopleSearchResponse(_Out):
+    data: list[ArtifactPersonMatch]
+
+
 class ArtifactByShareResponse(_Out):
     id: str
     share_id: str

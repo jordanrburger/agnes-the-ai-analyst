@@ -50,6 +50,7 @@ from app.api.artifacts_models import (
     ArtifactEmbedCodesResponse,
     ArtifactListResponse,
     ArtifactOut,
+    ArtifactPeopleSearchResponse,
     ArtifactReadsResponse,
     ArtifactRefreshQueued,
     ArtifactSummarySuggestion,
@@ -360,6 +361,64 @@ def list_my_tags(user: Any = Depends(get_current_user), svc: Any = Depends(_serv
 
     uid = pub_access.require_person(user)
     return {"data": artifact_user_tags_repo().list_tags(uid)}
+
+
+_PEOPLE_SEARCH_PER_MINUTE = 30
+
+
+def _check_people_rate(user_id: str) -> None:
+    """Per-user cap on the "Add person" type-ahead — a fixed one-minute
+    window on the coordination backend, sibling of ``_check_suggest_rate``
+    above. A coordination outage fails OPEN: a search the caller is
+    entitled to is worth more than the cap."""
+    import time
+
+    from app.coordination.factory import coordination
+
+    window = int(time.time() // 60)
+    try:
+        used = coordination().incr(f"artifact-people-search:{user_id}:{window}", ttl_s=120)
+    except Exception:  # noqa: BLE001 — see docstring
+        return
+    if used > _PEOPLE_SEARCH_PER_MINUTE:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "rate_limited",
+                "message": f"At most {_PEOPLE_SEARCH_PER_MINUTE} people searches a minute. Try again shortly.",
+            },
+        )
+
+
+@router.get("/people", response_model=ArtifactPeopleSearchResponse, response_model_exclude_unset=True)
+def search_people(
+    q: str = Query(...),
+    limit: int = Query(default=10, ge=1),
+    user: Any = Depends(get_current_user),
+) -> dict:
+    """Type-ahead search backing the "Add person" sharing picker (spec §1).
+
+    Any signed-in human — not gated by the artifacts feature (``_service``
+    is not a dependency here, only ``users_repo()``, which fails clean with
+    the typed ``501`` on a DuckDB-backed instance on its own). ``q`` must be
+    2-64 characters after trimming, else ``422 invalid_query``. ``limit``
+    defaults to and is capped at 10 regardless of what the caller asks for.
+    CLI and MCP callers add a person by email directly and never need this
+    endpoint — see the ``_EXEMPT`` entry in
+    ``tests/test_documentation_api_triple_surface.py``.
+    """
+    from src.repositories import users_repo
+
+    uid = pub_access.require_person(user)
+    query = q.strip()
+    if len(query) < 2 or len(query) > 64:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_query", "message": "q must be 2-64 characters"},
+        )
+    _check_people_rate(uid)
+    effective_limit = min(limit, 10)
+    return {"data": users_repo().search_people(query, exclude_user_id=uid, limit=effective_limit)}
 
 
 class TagsUpdate(BaseModel):
