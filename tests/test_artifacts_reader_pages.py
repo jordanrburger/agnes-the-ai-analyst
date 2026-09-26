@@ -920,3 +920,34 @@ def test_mark_user_grant_seen_skips_an_admin_view_as_open(monkeypatch):
     )
     _mark_user_grant_seen(ctx)
     assert calls == []
+
+
+def test_present_js_explicit_path_hides_bare_sibling_text():
+    """Rule "explicit": a bare text node that is a sibling somewhere along the
+    path from the slide mark to the content root (``<body>Introduction<section
+    class="slide">A</section>...``) cannot be hidden by CSS, so it used to
+    stay visible on every slide (PR #2961 review). ``showExplicitPath`` wraps
+    each non-whitespace sibling text node in ``<span data-agnes-slide-text>``
+    and hides it like an element; ``unwrapBareDepthZeroText`` unwraps every
+    such span on exit, so the DOM is restored."""
+    js = _code(STATIC / "present.js")
+    body = js.split("function showExplicitPath(markEl) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "parent.childNodes" in body
+    assert "nodeType === 3" in body
+    assert "wrapTextNode(" in body
+    wrap = js.split("function wrapTextNode(textNode) {", 1)[1].split("\n  }\n", 1)[0]
+    assert 'setAttribute("data-agnes-slide-text", "")' in wrap
+    # whitespace-only text is left alone (it renders nothing)
+    assert re.search(r"/\\S/\.test\(", body)
+
+
+def test_present_js_exit_restores_the_original_hash():
+    """Entering from ``/p/abc#methodology`` and exiting must leave the reader
+    at ``#methodology``, not at a bare URL (PR #2961 review) — unless the
+    original hash was itself a ``#present`` fragment."""
+    js = _code(STATIC / "present.js")
+    enter_body = js.split("function enter(startAt) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "originalHash = window.location.hash" in enter_body
+    exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "HASH_RE.test(originalHash)" in exit_body
+    assert re.search(r"window\.location\.search \+ restoredHash", exit_body)

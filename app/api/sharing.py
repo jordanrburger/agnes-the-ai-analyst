@@ -468,7 +468,9 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
         )
 
 
-def _guard_artifact_audience(resource_id: str, group_ids: list[str] | None, user_ids: list[str] | None = None) -> None:
+def _guard_artifact_audience(
+    resource_id: str, group_ids: list[str] | None, user_grants: dict[str, str] | None = None
+) -> None:
     """Refuse a share that would hand an artifact's ``shared``-mode backing
     account's authority to a group outside its audience (Task 4, spec §2.1).
 
@@ -480,47 +482,54 @@ def _guard_artifact_audience(resource_id: str, group_ids: list[str] | None, user
     group); the ``everyone`` sentinel is the ``Everyone`` group too, so it
     passes only for an account whose audience names ``Everyone``.
 
-    ``group_ids`` / ``user_ids`` follow the audience module's convention:
-    ``None`` is the stored state (that side is untouched by this request), a
-    list is the prospective end state. So adding an uncovered person is
-    refused, and removing one never is. The refusal names the uncovered
-    people (``uncovered_people``) so the dialog can say who.
+    ``group_ids`` / ``user_grants`` (``{user_id: level}``) follow the
+    audience module's convention: ``None`` is the stored state (that side is
+    untouched by this request), a value is the prospective end state. So
+    adding an uncovered person is refused, and removing one never is. The
+    refusal names the uncovered people (``uncovered_people``) so the dialog
+    can say who.
 
-    A PURE removal is exempt outright, before ``audience_ok`` runs at all:
-    ``group_ids is None`` (the caller's own ``groups_touched`` check already
-    means groups AND levels are both untouched) and the requested
-    ``user_ids`` are a subset of what is already stored. Otherwise a
-    people-only un-share request would be blocked by an UNRELATED, already-
-    stored condition it never asked to change — the account's audience
-    narrowed after the artifact was first shared with a group, or with a
-    person, that this request does not touch at all. Narrowing the
-    audience is exactly what a removal does, never the reverse, so there is
-    nothing here to refuse.
+    A PEOPLE-ONLY request (``group_ids is None`` — the caller's own
+    ``groups_touched`` check already means groups AND levels are both
+    untouched) validates only the people it ADDS or RAISES: each must be
+    covered. Everything it leaves as stored — an untouched group, a person
+    kept at their level — is pre-existing state this request does not widen,
+    so the account's audience having narrowed after that state was written
+    never blocks it. A pure removal therefore always passes. A request that
+    touches groups validates the full prospective audience.
     """
-    from app.artifacts.access import audience_ok
+    from app.artifacts.access import at_least, audience_ok
     from src.repositories import artifacts_repo
 
     artifact = artifacts_repo().get(resource_id)
     if artifact is None:
         return  # 404 already raised by `_require_owned` before this runs
-    if group_ids is None and user_ids is not None:
-        stored_user_ids = {g["user_id"] for g in artifacts_repo().user_grants_for(resource_id)}
-        if set(user_ids) <= stored_user_ids:
-            return
+    user_ids = list(user_grants) if user_grants is not None else None
+    if group_ids is None and user_grants is not None:
+        stored = {g["user_id"]: g["level"] for g in artifacts_repo().user_grants_for(resource_id)}
+        widened = [uid for uid, level in user_grants.items() if uid not in stored or not at_least(stored[uid], level)]
+        uncovered = _uncovered_people(artifact, widened) if widened else []
+        if uncovered:
+            _raise_audience_exceeded(uncovered)
+        return
     requested = [g for g in group_ids if g] if group_ids is not None else None
     if not audience_ok(artifact, requested, user_ids):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "audience_exceeded",
-                "uncovered_people": _uncovered_people(artifact, user_ids),
-                "hint": (
-                    "this artifact runs its data under a service account whose artifact "
-                    "audience does not cover one or more of these groups or people — narrow "
-                    "the sharing, or ask an admin to widen the account's artifact audience"
-                ),
-            },
-        )
+        _raise_audience_exceeded(_uncovered_people(artifact, user_ids))
+
+
+def _raise_audience_exceeded(uncovered_people: list[dict[str, Any]]) -> None:
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "error": "audience_exceeded",
+            "uncovered_people": uncovered_people,
+            "hint": (
+                "this artifact runs its data under a service account whose artifact "
+                "audience does not cover one or more of these groups or people — narrow "
+                "the sharing, or ask an admin to widen the account's artifact audience"
+            ),
+        },
+    )
 
 
 def _uncovered_people(artifact: dict, user_ids: list[str] | None) -> list[dict[str, Any]]:
@@ -646,7 +655,7 @@ def _validate_and_write_artifact_shares(
         audience_groups = list(dict.fromkeys([*group_ids, *(artifact_levels or {})]))
         if {g for g in audience_groups if g} - shareable:
             raise HTTPException(status_code=403, detail="group_not_shareable")
-    _guard_artifact_audience(resource_id, audience_groups, list(user_grants) if user_grants is not None else None)
+    _guard_artifact_audience(resource_id, audience_groups, user_grants)
 
     result: dict | None = None
     diff: GrantDiff | None = None

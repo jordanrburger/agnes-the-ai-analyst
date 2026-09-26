@@ -4318,35 +4318,38 @@ fully cover — the same check `PUT .../data-settings` applies from the
 settings side. Every successful artifact share (levels included) bumps
 `share_generation`, invalidating outstanding data tokens.
 
-**`artifact` — sharing with people.** For `artifact` only, the PUT also takes
-`users: [{email, level}]`, the desired end state of the direct (per-person)
-grants (`level` is `read`/`contribute`/`manage` or `reader`/`commenter`/
-`editor`), and `GET`/`PUT` return `users: [{user_id, email, name, level}]`.
-Omitted `users` leaves people untouched; `[]` removes every direct grant. For
-an artifact an omitted `group_ids` leaves group sharing untouched too — send
-`group_ids: []` to clear groups on purpose; every other resource type still
-reads an omitted `group_ids` as empty. An email that is not an active human
-account answers `422 {"error": "unknown_user", "email": ...}` (the owner in
-the list is a no-op), and a person the live-data account does not cover is
-refused with `409 audience_exceeded` carrying `uncovered_people:
-[{user_id, name}]`; removing such a person is always allowed. Group grants,
-levels, direct grants and the `share_generation` bump commit in one
-transaction, under the artifact's reach lock that ownership transfer takes
-as well. The audit row (`artifact.share.update`) records `user_ids` and
-`removed_user_ids`.
-
-**CLI/MCP — sharing with people.** `agnes artifact share <id> --user EMAIL
-[--level …] [--user EMAIL ...]` and `--remove-user EMAIL [--remove-user
-EMAIL ...]` (both repeatable) do a GET → modify `users` → PUT with `users`
-only, leaving group sharing untouched; the existing `--group`/`--remove`
-still touch only groups. No-flags `agnes artifact share <id>` lists people
-alongside groups. MCP `artifact_share(artifact_id, group_id=None, level=
-"read", users=None)` and `artifact_unshare(artifact_id, group_id=None,
-users=None)` take an optional `users` (list of emails) alongside the
-existing `group_id`, and `artifact_share_get` returns `users`.
-
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
+
+  **`artifact` — sharing with people.** For `artifact` only, the PUT also takes
+  `users: [{email, level}]`, the desired end state of the direct (per-person)
+  grants (`level` is `read`/`contribute`/`manage` or `reader`/`commenter`/
+  `editor`), and `GET`/`PUT` return `users: [{user_id, email, name, level}]`.
+  Omitted `users` leaves people untouched; `[]` removes every direct grant. For
+  an artifact an omitted `group_ids` leaves group sharing untouched too — send
+  `group_ids: []` to clear groups on purpose; every other resource type still
+  reads an omitted `group_ids` as empty. An email that is not an active human
+  account answers `422 {"error": "unknown_user", "email": ...}` (the owner in
+  the list is a no-op), and a person the live-data account does not cover is
+  refused with `409 audience_exceeded` carrying `uncovered_people:
+  [{user_id, name}]`; removing such a person is always allowed. A request that
+  leaves groups and levels untouched checks only the people it adds or raises,
+  so a stored group or person the account no longer covers does not block it.
+  Group grants,
+  levels, direct grants and the `share_generation` bump commit in one
+  transaction, under the artifact's reach lock that ownership transfer takes
+  as well. The audit row (`artifact.share.update`) records `user_ids` and
+  `removed_user_ids`.
+
+  **CLI/MCP — sharing with people.** `agnes artifact share <id> --user EMAIL
+  [--level …] [--user EMAIL ...]` and `--remove-user EMAIL [--remove-user
+  EMAIL ...]` (both repeatable) do a GET → modify `users` → PUT with `users`
+  only, leaving group sharing untouched; the existing `--group`/`--remove`
+  still touch only groups. No-flags `agnes artifact share <id>` lists people
+  alongside groups. MCP `artifact_share(artifact_id, group_id=None, level=
+  "read", users=None)` and `artifact_unshare(artifact_id, group_id=None,
+  users=None)` take an optional `users` (list of emails) alongside the
+  existing `group_id`, and `artifact_share_get` returns `users`.
 
 ### `/api/admin/share-requests` — Agent-sharing approval queue (Track C6, PG-only)
 

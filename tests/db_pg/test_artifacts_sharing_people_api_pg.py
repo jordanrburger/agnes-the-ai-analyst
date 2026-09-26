@@ -456,3 +456,67 @@ def test_detail_shared_with_lists_people(env):
     detail = c.get(f"/artifacts/{pid}", headers=tok)
     assert detail.status_code == 200, detail.text
     assert "Only Bob" in detail.text
+
+
+def _store_uncovered_group(env) -> None:
+    """Share the artifact with ``team-b`` — outside the account's audience —
+    behind the guard's back (the audience narrowed after the group share)."""
+    from app.services.library_sharing import set_shares
+    from src.repositories import artifacts_repo
+
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        set_shares(
+            resource_type="artifact",
+            resource_id=env["pub"]["id"],
+            group_ids=[env["group_b"]],
+            actor_id="analyst1",
+            conn=conn,
+        )
+
+
+def test_adding_covered_person_allowed_despite_uncovered_stored_group(env):
+    """A people-only request (``group_ids``/``levels`` omitted) validates only
+    the people it adds or raises; an untouched, already-uncovered stored
+    group is not widened by it and must not block it (PR #2961 review)."""
+    from src.repositories import user_group_members_repo
+
+    _shared_mode(env, [env["group"]])
+    _store_uncovered_group(env)
+    user_group_members_repo().add_member("bob1", env["group"], source="test")
+    r = env["c"].put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=env["tok"])
+    assert r.status_code == 200, r.text
+    assert _user_levels(env["pub"]["id"]) == {"bob1": "read"}
+
+
+def test_adding_uncovered_person_refused_despite_untouched_groups(env):
+    _shared_mode(env, [env["group"]])
+    _store_uncovered_group(env)
+    r = env["c"].put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=env["tok"])
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["error"] == "audience_exceeded"
+    assert detail["uncovered_people"] == [{"user_id": "bob1", "name": "Bob"}]
+    assert _user_levels(env["pub"]["id"]) == {}
+
+
+def test_keeping_uncovered_stored_person_while_adding_covered_one(env):
+    """A stored, already-uncovered direct grantee the request keeps at the
+    same level is pre-existing state, not a widening; raising that person's
+    level is validated."""
+    from src.repositories import artifacts_repo, user_group_members_repo, users_repo
+
+    _shared_mode(env, [env["group"]])
+    users_repo().create(id="cara1", email="cara@test.com", name="Cara")
+    user_group_members_repo().add_member("cara1", env["group"], source="test")
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, env["pub"]["id"], {"bob1": "read"}, actor_id="analyst1")
+    people = [{"email": "bob@test.com", "level": "read"}, {"email": "cara@test.com", "level": "read"}]
+    r = env["c"].put(_url(env), json={"users": people}, headers=env["tok"])
+    assert r.status_code == 200, r.text
+
+    people[0]["level"] = "contribute"
+    r2 = env["c"].put(_url(env), json={"users": people}, headers=env["tok"])
+    assert r2.status_code == 409, r2.text
+    assert r2.json()["detail"]["uncovered_people"] == [{"user_id": "bob1", "name": "Bob"}]

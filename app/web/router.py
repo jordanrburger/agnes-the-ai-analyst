@@ -255,15 +255,21 @@ def _expiry_date_input(value: object) -> str:
     :func:`src.artifacts.service.parse_expiry` writes — midnight AFTER the
     last valid day) as the ``<input type=date>`` value for that last valid
     day, so re-saving it unchanged round-trips to the same stored instant.
+    A timed expiry (an ISO instant that is not a UTC midnight) shows the date
+    of the instant itself — it is not a day boundary, and the Lifecycle save
+    sends the field only when the user changed it, so it survives unchanged.
     Empty when there is no expiry."""
-    from datetime import UTC, datetime, timedelta
+    from datetime import UTC, datetime, time, timedelta
 
     if not value:
         return ""
     dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
-    return (dt.astimezone(UTC) - timedelta(days=1)).strftime("%Y-%m-%d")
+    dt = dt.astimezone(UTC)
+    if dt.timetz().replace(tzinfo=None) == time(0):
+        dt -= timedelta(days=1)
+    return dt.strftime("%Y-%m-%d")
 
 
 templates.env.filters["expiry_date_input"] = _expiry_date_input

@@ -207,6 +207,7 @@ html.agnes-presenting.agnes-present-scroll body {
   var savedScrollY = 0;
   var restoreFocus = null;
   var htmlOriginalClass = null; // <html>'s `class` attribute before entry (null = absent)
+  var originalHash = "";        // location.hash before entry, restored on exit unless it was #present
   var fittedTracked = [];       // [{el, style}] — elements fitCurrentSlide touched, for exact restore
   var resizeTimer = null;
   var hideTimer = null;
@@ -295,14 +296,21 @@ html.agnes-presenting.agnes-present-scroll body {
       if (d.depth === 0 && d.kind === "text") {
         var textNode = elements[i];
         if (textNode && textNode.nodeType === 3 && textNode.parentNode) {
-          var span = document.createElement("span");
-          span.setAttribute("data-agnes-slide-text", "");
-          textNode.parentNode.insertBefore(span, textNode);
-          span.appendChild(textNode);
-          elements[i] = span;
+          elements[i] = wrapTextNode(textNode);
         }
       }
     }
+  }
+
+  /* Wraps one bare text node in a hideable `<span data-agnes-slide-text>`
+     and returns the span. `unwrapBareDepthZeroText` removes every such span
+     on exit, whichever rule created it. */
+  function wrapTextNode(textNode) {
+    var span = document.createElement("span");
+    span.setAttribute("data-agnes-slide-text", "");
+    textNode.parentNode.insertBefore(span, textNode);
+    span.appendChild(textNode);
+    return span;
   }
 
   function unwrapBareDepthZeroText() {
@@ -326,14 +334,24 @@ html.agnes-presenting.agnes-present-scroll body {
      it. Ancestors themselves are never hidden, so wrappers and their
      styles survive; every other branch of the tree — including any other
      slide mark, wherever it sits — is covered because it is a descendant
-     of some sibling hidden along the way. */
+     of some sibling hidden along the way. A bare, non-whitespace text node
+     among those siblings (`<body>Intro<section class="slide">…`) cannot be
+     hidden by CSS, so it is wrapped in a `<span data-agnes-slide-text>`
+     first — the same wrapper the hr/heading rules use at depth 0, removed
+     again on exit. */
   function showExplicitPath(markEl) {
     var node = markEl;
     while (node && node !== contentRoot && node.parentNode) {
       var parent = node.parentNode;
-      var siblings = parent.children || [];
+      var siblings = parent.childNodes || [];
       for (var i = 0; i < siblings.length; i++) {
         var sib = siblings[i];
+        if (sib.nodeType === 3) {
+          if (!/\S/.test(sib.nodeValue || "")) { continue; }
+          sib = wrapTextNode(sib);
+        } else if (sib.nodeType !== 1) {
+          continue;
+        }
         if (isChromeNode(sib)) { continue; }
         if (sib === node) {
           sib.removeAttribute("data-agnes-slide-hidden");
@@ -732,6 +750,7 @@ html.agnes-presenting.agnes-present-scroll body {
     }
 
     savedScrollY = window.scrollY;
+    originalHash = window.location.hash;
     htmlOriginalClass = document.documentElement.getAttribute("class");
     active = true;
     restoreFocus = document.activeElement;
@@ -777,7 +796,12 @@ html.agnes-presenting.agnes-present-scroll body {
     unwrapBareDepthZeroText();
     destroyChrome();
     if (htmlOriginalClass === null) { document.documentElement.removeAttribute("class"); } else { document.documentElement.setAttribute("class", htmlOriginalClass); }
-    history.replaceState(null, "", window.location.pathname + window.location.search);
+    /* Leave the reader where they came from: `/p/abc#methodology` comes back
+       to `#methodology`. A `#present[=N]` entry hash is dropped instead, or
+       the next `hashchange`/reload would re-enter the presentation. */
+    var restoredHash = originalHash && !HASH_RE.test(originalHash) ? originalHash : "";
+    history.replaceState(null, "", window.location.pathname + window.location.search + restoredHash);
+    originalHash = "";
     window.scrollTo(0, savedScrollY);
     if (window.AgnesStatusBar && typeof window.AgnesStatusBar.collapse === "function") {
       window.AgnesStatusBar.collapse(false);
