@@ -168,13 +168,19 @@ def test_non_admin_allowed(state_backend, seeded_app_both):
     assert data == [{"user_id": "findme1", "email": "findme@example.com", "name": "Findme"}]
 
 
-def test_rate_limited_after_30(state_backend, seeded_app_both):
+def test_rate_limited_after_30(state_backend, seeded_app_both, monkeypatch):
     _skip_unless_pg(state_backend)
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()
     _create_other(seeded_app_both)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    # `_check_people_rate` buckets by `int(time.time() // 60)`; freeze it so
+    # 30 requests made in real wall-clock time never straddle a minute
+    # boundary and land in two different (under-cap) buckets (final-review
+    # finding B9).
+    monkeypatch.setattr("time.time", lambda: 1_700_000_000.0)
 
     for _ in range(30):
         assert c.get("/api/artifacts/people", params={"q": "findme"}, headers=me).status_code == 200
