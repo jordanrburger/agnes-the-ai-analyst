@@ -519,9 +519,8 @@ def _guard_artifact_audience(
     """
     from app.artifacts.access import at_least, audience_ok
     from src.artifacts.audience import everyone_group_id
-    from src.artifacts.service import service
     from src.grant_scopes import EVERYONE_TARGET_ID
-    from src.repositories import artifacts_repo
+    from src.repositories import artifacts_repo, resource_grants_repo
 
     artifact = artifacts_repo().get(resource_id)
     if artifact is None:
@@ -532,7 +531,17 @@ def _guard_artifact_audience(
 
     requested = [g for g in group_ids if g] if group_ids is not None else None
     if requested is not None:
-        stored_groups = {_norm(g) for g in service().share_group_ids(resource_id)}
+        # Both grant layers, as `ArtifactsService.share_group_ids` reads them
+        # -- inlined rather than calling `service()`, which builds every
+        # artifact repo (comments, watches...) just to read two of them.
+        stored_groups = {
+            _norm(row["group_id"])
+            for row in resource_grants_repo().list_all(resource_type="artifact")
+            if row.get("resource_id") == resource_id and row.get("group_id")
+        }
+        stored_groups.update(
+            _norm(row["group_id"]) for row in artifacts_repo().grants_for(resource_id) if row.get("group_id")
+        )
         if any(_norm(g) not in stored_groups for g in requested):
             user_ids = list(user_grants) if user_grants is not None else None
             if not audience_ok(artifact, requested, user_ids):
