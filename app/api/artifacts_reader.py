@@ -1489,7 +1489,13 @@ def _mark_user_grant_seen(ctx: ReaderContext) -> None:
     readership call above: an anonymous public-link reader has no grant to
     clear, and a repository failure here must never fail the document
     response it rides on.
+
+    ``ctx.read_only`` means an admin "view as" open — not the grantee's own
+    read — so it must never clear the grantee's badge on the grantee's
+    behalf (final-review finding B5).
     """
+    if ctx.read_only:
+        return
     if ctx.actor is None:
         return
     user_id = ctx.actor.get("id")

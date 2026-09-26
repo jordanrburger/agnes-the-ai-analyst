@@ -638,3 +638,31 @@ def test_a_reserved_version_is_not_readable(reader_client, reader_state):
     listed = reader_client.get(f"/p/{SHARE}/versions").json()["versions"]
     assert [row["number"] for row in listed] == [1]
     assert reader_client.get(f"/p/{SHARE}/source").status_code == 200
+
+
+def test_mark_user_grant_seen_skips_an_admin_view_as_open(monkeypatch):
+    """``ctx.read_only`` means an admin "view as" open, not the grantee's
+    own read — it must never clear the grantee's "New" badge on the
+    grantee's behalf (final-review finding B5)."""
+    from app.api.artifacts_reader import _mark_user_grant_seen
+    from app.artifacts.reader_auth import ReaderContext
+
+    # _mark_user_grant_seen swallows any exception from the repo call (a
+    # repo failure must never fail the document response), so a plain call
+    # counter -- not an exception -- is what proves the repo was never
+    # reached.
+    calls = []
+
+    class _FakeRepo:
+        def mark_user_grant_seen(self, artifact_id, user_id):
+            calls.append((artifact_id, user_id))
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _FakeRepo())
+    ctx = ReaderContext(
+        artifact={"id": "pub_1"},
+        actor={"id": "grantee1", "level": "read"},
+        level="read",
+        read_only=True,
+    )
+    _mark_user_grant_seen(ctx)
+    assert calls == []
