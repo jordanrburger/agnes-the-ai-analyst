@@ -50,8 +50,8 @@
 (*   StreamLost(c)   _event_stream: lease_lost.is_set() ->                 *)
 (*                   _cancel_turn_on_lease_loss -> manager.cancel(         *)
 (*                   expected_turn_id=...): under _stdin_lock, a cancel    *)
-(*                   frame naming the turn iff it is in turns_undone (or   *)
-(*                   nothing is undone and it is live.turn_id), else       *)
+(*                   frame naming the turn iff it is still in turns_undone *)
+(*                   (a turn that answered is never cancelled), else       *)
 (*                   CANCEL_TURN_CHANGED -> RUN_ERROR lease_lost           *)
 (*   StreamSkip(c)   _event_stream: a frame labelled with another turn_id  *)
 (*                   is skipped (the stream keeps waiting)                 *)
@@ -96,6 +96,11 @@
 (* when drain() yields there (write back-pressure) the runner can start    *)
 (* the turn first -- see ChatTurn__write_first.cfg for the trace; #2948    *)
 (* (commit f362f49aa) books before writing, as modelled here.              *)
+(* NoCancelAfterAnswer: with the earlier "nothing undone and it is         *)
+(* live.turn_id" admission fallback, c1 sends; its lease is lost; the      *)
+(* runner finishes c1 (answer out); c1's stream still admits a cancel for  *)
+(* c1. #2948 (commit 5165d1792) admits a cancel only while the turn is in  *)
+(* turns_undone.                                                           *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -210,15 +215,21 @@ Renew(c) ==
   /\ UNCHANGED <<lease, pc, captured, sinks, sinkQ, mgrTurn, undone, delegated, stdin, pendBuf,
                  dropped, runCur, result, interrupts, delegCount, expiries>>
 
-\* manager.cancel(expected_turn_id=captured[c]), decided under _stdin_lock.
-StillOutstanding(t) == t \in Range(undone) \/ (undone = <<>> /\ mgrTurn = t)
+\* manager.cancel(expected_turn_id=captured[c]), decided under _stdin_lock:
+\* admitted only while the turn still owes a `done`.
+StillOutstanding(t) == t \in Range(undone)
 
+\* A stream only ever captures a turn it delivered, so an admitted cancel
+\* for a turn no longer in turns_undone targets one whose `done` (answer)
+\* is already out: recorded as kind "cancel_after_answer".
 StreamLost(c) ==
   /\ pc[c] = "streaming" /\ lost[c] /\ ~Locked
   /\ stdin' = IF StillOutstanding(captured[c])
                 THEN Append(stdin, [k |-> "cancel", t |-> captured[c]])
                 ELSE stdin                      \* CANCEL_TURN_CHANGED
-  /\ EndStream(c, [kind |-> "lease_lost", actual |-> NoOne, label |-> NoOne])
+  /\ EndStream(c, [kind |-> IF StillOutstanding(captured[c]) /\ captured[c] \notin Range(undone)
+                              THEN "cancel_after_answer" ELSE "lease_lost",
+                   actual |-> NoOne, label |-> NoOne])
   /\ UNCHANGED <<lost, captured, sinkQ, mgrTurn, undone, delegated, pendBuf, dropped, runCur,
                  interrupts, delegCount, expiries>>
 
@@ -342,6 +353,10 @@ TurnAlive(c) == runCur = c \/ c \in Queued
 CancelPendingFor(c) == \E i \in 1..Len(stdin) : stdin[i].k = "cancel" /\ stdin[i].t = c
 LostLeaseStops == \A c \in Clients :
   result[c].kind = "lease_lost" /\ TurnAlive(c) => CancelPendingFor(c) \/ c \in dropped
+
+\* I7 a lease-loss cancel is never admitted (cancel frame written,
+\* `cancelled` announced) for a turn that has already answered.
+NoCancelAfterAnswer == \A c \in Clients : result[c].kind # "cancel_after_answer"
 
 \* I4 a cancel issued for turn t interrupts turn t, never another.
 CancelHitsIntended == \A p \in interrupts : p[1] = p[2]
