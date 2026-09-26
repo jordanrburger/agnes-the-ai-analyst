@@ -707,6 +707,53 @@ def reader_menu_script_tag(
     )
 
 
+def status_bar_script_tag(
+    *,
+    status: str,
+    owner_name: str,
+    owner_email: str | None,
+    may_finalize: bool,
+    detail_url: str,
+    expires_at: str | None,
+    hold_state: str | None,
+    hold_message: str | None,
+    support_url: str | None,
+) -> str:
+    """The status-bar tag (design spec §2), appended like the reader menu.
+
+    Every value rides in an escaped ``data-*`` attribute -- ``owner_name``
+    and ``hold_message`` in particular are text a person chose (a display
+    name, a security-check finding), never markup, and ``status-bar.js``
+    renders everything with ``textContent``.
+
+    ``owner_email`` is included only for a SIGNED-IN reader (an anonymous
+    link holder is not entitled to it, even to *contact* the owner).
+    ``hold_state``/``hold_message`` are included only when the artifact's
+    data is ``viewer``-mode, the reader is signed in, and the rendered
+    version is currently held (``src/artifacts/code_review.py::viewer_hold``)
+    -- an anonymous reader has no viewer-mode data to hold in the first
+    place, so the bar never appears for one.
+    """
+    attrs = [
+        ("data-status", status),
+        ("data-owner-name", owner_name),
+        ("data-may-finalize", "1" if may_finalize else "0"),
+        ("data-detail-url", detail_url),
+    ]
+    if owner_email:
+        attrs.append(("data-owner-email", owner_email))
+    if expires_at:
+        attrs.append(("data-expires-at", expires_at))
+    if hold_state:
+        attrs.append(("data-hold-state", hold_state))
+    if hold_message:
+        attrs.append(("data-hold-message", hold_message))
+    if support_url:
+        attrs.append(("data-support-url", support_url))
+    rendered = "".join(f' {name}="{html.escape(str(value), quote=True)}"' for name, value in attrs)
+    return f'<script src="/_static/status-bar.js"{rendered}></script>'
+
+
 def present_script_tag(share_id: str) -> str:
     """The presenter tags (design spec §3), appended like the menu above.
 

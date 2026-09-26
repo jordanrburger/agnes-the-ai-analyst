@@ -170,15 +170,18 @@ def test_raw_is_byte_exact_and_the_head_document_is_not(reader_client, reader_st
 
 
 def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, reader_state):
-    """The reader menu is gone, but the presenter tags stay: entry via the
-    ``#present`` fragment (design spec §3) never reaches the server, so the
-    scripts must be on the page whether or not the menu is (route matrix,
+    """The reader menu is gone, but the presenter and status-bar tags stay:
+    entry via the ``#present`` fragment (design spec §3) never reaches the
+    server and a status bar (design spec §2) can apply after load, so both
+    must be on the page whether or not the menu is (route matrix,
     independent of ``reader_menu``)."""
     reader_state["artifact"]["reader_menu"] = False
     head = reader_client.get(f"/p/{SHARE}").content
     assert b'src="/_static/reader-menu.js"' not in head
     body_without_present = _without_ai_snippet(head).replace(("\n" + pages.present_script_tag(SHARE)).encode(), b"")
-    assert body_without_present == reader_state["service"].html
+    stored = reader_state["service"].html
+    assert body_without_present.startswith(stored)
+    assert b'src="/_static/status-bar.js"' in body_without_present[len(stored) :]
 
 
 def test_reads_are_disclosed_even_when_the_owner_turned_the_menu_off(reader_client, reader_state):

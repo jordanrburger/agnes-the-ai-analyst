@@ -125,6 +125,8 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "slide-model.js": ("artifacts/slide-model.js", "application/javascript; charset=utf-8"),
     "present.js": ("artifacts/present.js", "application/javascript; charset=utf-8"),
     "present.css": ("artifacts/present.css", "text/css; charset=utf-8"),
+    "status-bar.js": ("artifacts/status-bar.js", "application/javascript; charset=utf-8"),
+    "status-bar.css": ("artifacts/status-bar.css", "text/css; charset=utf-8"),
 }
 
 _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
@@ -683,7 +685,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "comments_visible": bool(pub.get("comments_visible", True)),
         "design_system": pub.get("design_system_ref"),
         "protected": password_active(pub),
-        "expires_at": str(pub["expires_at"]) if pub.get("expires_at") else None,
+        "expires_at": _iso_expiry(pub.get("expires_at")),
         "updated_at": str(pub.get("updated_at") or ""),
         "your_level": ctx.level,
         "your_role": role_name(ctx.level) if ctx.actor is not None else None,
@@ -1590,9 +1592,89 @@ def _present_tail(ctx: ReaderContext) -> bytes:
     return ("\n" + pages.present_script_tag(str(ctx.artifact["share_id"]))).encode("utf-8")
 
 
+def _iso_expiry(value: Any) -> str | None:
+    """``expires_at`` as a T-separated ISO-8601 string, or ``None``.
+
+    ``.isoformat()`` rather than ``str()``: a Postgres ``timestamptz`` comes
+    back as a ``datetime`` whose ``str()`` is space-separated
+    (``2027-01-01 00:00:00+00:00``), which Safari's ``Date`` constructor
+    fails to parse -- the one form every engine agrees on is the ``T`` form
+    both the status bar's ``data-expires-at`` and ``/meta`` now emit.
+    """
+    if not value:
+        return None
+    isoformat = getattr(value, "isoformat", None)
+    return isoformat() if callable(isoformat) else str(value)
+
+
+def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
+    """The status-bar tag (design spec §2), appended on every route
+    :func:`_tail` covers, and separately by ``/review/frame``.
+
+    Always appended, even when no bar applies yet: the script stays inert
+    until ``status``/``expires_at``/a viewer-mode hold say otherwise, and it
+    can then show a bar without a reload when state changes (Task 12's
+    ``AgnesStatusBar.collapse`` also depends on the script being on every
+    such route).
+    """
+    pub = ctx.artifact
+    owner_id = pub.get("owner_user_id")
+    owner_name = "the owner"
+    owner_email: str | None = None
+    if owner_id:
+        from src.repositories import users_repo
+
+        row = users_repo().get_by_id(str(owner_id))
+        if row:
+            owner_name = str(row.get("name") or row.get("email") or "the owner")
+            if ctx.actor is not None:
+                owner_email = row.get("email")
+
+    from app.artifacts.access import at_least
+
+    may_finalize = ctx.actor is not None and at_least(ctx.level, "manage")
+
+    hold_state: str | None = None
+    hold_message: str | None = None
+    if (pub.get("data_mode") or "none") == "viewer" and ctx.actor is not None and ctx.actor.get("id"):
+        version_number = number if number is not None else pub.get("head_version")
+        if version_number is not None:
+            from src.artifacts.code_review import viewer_hold
+
+            hold = viewer_hold(pub, version_number)
+            if hold:
+                hold_state = hold["state"]
+                hold_message = hold["message"]
+
+    support_url: str | None = None
+    from app.instance_config import get_instance_support
+
+    if get_instance_support():
+        origin = main_origin()
+        if origin:
+            support_url = origin + "/"
+
+    tag = pages.status_bar_script_tag(
+        status=str(pub.get("status") or "draft"),
+        owner_name=owner_name,
+        owner_email=owner_email,
+        may_finalize=may_finalize,
+        detail_url=(main_origin() + "/artifacts/" + str(pub.get("id") or "")),
+        expires_at=_iso_expiry(pub.get("expires_at")),
+        hold_state=hold_state,
+        hold_message=hold_message,
+        support_url=support_url,
+    )
+    return ("\n" + tag).encode("utf-8")
+
+
 def _tail(ctx: ReaderContext, number: int | None = None) -> bytes | None:
     """Everything appended to a document response, in one place."""
-    parts = [part for part in (_menu_tail(ctx), _present_tail(ctx), _data_tail(ctx, number)) if part]
+    parts = [
+        part
+        for part in (_menu_tail(ctx), _present_tail(ctx), _status_tail(ctx, number), _data_tail(ctx, number))
+        if part
+    ]
     return b"".join(parts) if parts else None
 
 
@@ -1853,7 +1935,11 @@ def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _R
     )
     stream = _open_document(ctx, int(number), source="review")
     return _document_response(
-        stream, request=request, tail=tag.encode("utf-8"), frame=True, head=_ai_snippet(ctx, int(number))
+        stream,
+        request=request,
+        tail=tag.encode("utf-8") + _status_tail(ctx, int(number)),
+        frame=True,
+        head=_ai_snippet(ctx, int(number)),
     )
 
 
