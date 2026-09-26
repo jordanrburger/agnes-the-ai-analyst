@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 pytest.importorskip("mcp", reason="mcp package not installed")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -36,13 +38,12 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
     ``tests/db_pg/test_graph_read_pg.py::pg_env``), with the `facts` flag on
     — the MCP tools call `require_graph_enabled()` themselves, same as the
     REST router-level dependency."""
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))

@@ -581,6 +581,85 @@ def test_trash_restore_round_trip(svc):
     assert exc.value.code == "invalid_state"
 
 
+# -- expiry lifecycle (Task 10) ------------------------------------------
+
+
+def test_expiry_refused_on_draft(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], expires_at="2026-12-31")
+    assert exc.value.code == "expiry_requires_final" and exc.value.status == 422
+
+
+def test_final_and_expiry_in_one_request(svc):
+    from datetime import UTC
+
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    assert updated["status"] == "final"
+    assert updated["expires_at"].astimezone(UTC).isoformat() == "2027-01-01T00:00:00+00:00"
+
+
+def test_reopen_clears_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    reopened = svc.update_settings(actor=U1, artifact_id=pub["id"], status="draft")
+    assert reopened["status"] == "draft" and reopened["expires_at"] is None
+
+
+def test_trash_clears_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    trashed = svc.trash(actor=U1, artifact_id=pub["id"])
+    assert trashed["status"] == "trashed" and trashed["expires_at"] is None
+
+
+def test_restore_leaves_no_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    restored = svc.restore(actor=U1, artifact_id=pub["id"])
+    assert restored["status"] == "draft" and restored["expires_at"] is None
+
+
+def test_parse_expiry_date_only_is_next_day_utc():
+    from src.artifacts.service import parse_expiry
+
+    assert parse_expiry("2026-12-31").isoformat() == "2027-01-01T00:00:00+00:00"
+
+
+def test_explicit_none_clears_omitted_keeps(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    kept = svc.update_settings(actor=U1, artifact_id=pub["id"], title="Still final")
+    assert kept["expires_at"] is not None
+    cleared = svc.update_settings(actor=U1, artifact_id=pub["id"], expires_at=None)
+    assert cleared["expires_at"] is None
+    assert cleared["status"] == "final"
+
+
+# -- presentation mode (fix round 2) -------------------------------------
+
+
+def test_presentation_defaults_to_available(svc):
+    pub = _create(svc)
+    assert pub["presentation"] == "available"
+
+
+@pytest.mark.parametrize("mode", ["off", "available", "start"])
+def test_presentation_set_each_value(svc, mode):
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], presentation=mode)
+    assert updated["presentation"] == mode
+
+
+def test_presentation_invalid_value_is_422(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], presentation="weird")
+    assert exc.value.code == "invalid_presentation" and exc.value.status == 422
+
+
 def test_purge_deletes_the_rows_and_queues_every_blob_in_one_go(svc, store):
     pub = _create(svc, content={"markdown": "# one"})
     _submit(svc, pub)

@@ -2383,6 +2383,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/code-review/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Code Review Models
+         * @description ``{provider, default_model, current_model, models: [{id, label}],
+         *     source}`` — live from the provider where it can list its models,
+         *     otherwise (Vertex, or a failed listing) ``source: "curated"``.
+         */
+        get: operations["code_review_models_api_admin_artifacts_code_review_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/code-review/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Code Review Model
+         * @description One tiny real call with ``model`` (empty = the AI settings' model)
+         *     through the review's own client path. Always ``200``; ``ok`` and a
+         *     plain-language ``detail`` say how it went.
+         */
+        post: operations["test_code_review_model_api_admin_artifacts_code_review_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/gc": {
         parameters: {
             query?: never;
@@ -2503,7 +2547,17 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Transfer Ownership */
+        /**
+         * Transfer Ownership
+         * @description Hand an artifact to another user (spec §1 API, Ownership transfer).
+         *
+         *     Serialised with sharing on the artifact's reach lock, and the row is
+         *     re-read under it — so a share that was authorised against the old owner
+         *     and a transfer can never interleave. Grants survive; the new owner's own
+         *     direct grant is dropped (ownership supersedes it), the live-data audience
+         *     is re-validated for the new owner, and ``share_generation`` moves in the
+         *     same transaction so no data token minted under the old owner outlives it.
+         */
         post: operations["transfer_ownership_api_admin_artifacts__artifact_id__transfer_ownership_post"];
         delete?: never;
         options?: never;
@@ -11600,6 +11654,10 @@ export interface paths {
          *     otherwise). ``q`` searches title, owner name/email, the caller's own
          *     tags and the head version's summary and keywords; ``tag`` filters to one
          *     of the caller's tags, ``keyword`` to one keyword of the head version.
+         *     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
+         *     ORs an owner name/email substring in with other fields) — an unknown id,
+         *     or one whose artifacts are not visible to the caller, returns the same
+         *     empty page as any other filter that matches nothing, never a 404.
          *     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
          *     ``open_comments``, ``opens_total``/``opens_unique``
          *     (``null`` unless readership is on and the caller may see it),
@@ -11628,6 +11686,36 @@ export interface paths {
          *     a reader link points at — only when the caller may read it.
          */
         get: operations["resolve_share_id_api_artifacts_by_share__share_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search People
+         * @description Type-ahead search backing the "Add person" sharing picker (spec §1).
+         *
+         *     Any signed-in human. Gated on ``artifacts.enabled`` like
+         *     ``mint_embed_codes`` above (``404 artifacts_disabled`` when the feature
+         *     is off) rather than through ``_service`` — this route needs no artifact
+         *     service, only ``users_repo()``, which fails clean with the typed ``501``
+         *     on a DuckDB-backed instance on its own. ``q`` must be 2-64 characters
+         *     after trimming, else ``422 invalid_query``. ``limit`` defaults to and is
+         *     capped at 10. CLI and MCP callers add a person by email directly and
+         *     never need this endpoint — see the ``_EXEMPT`` entry in
+         *     ``tests/test_documentation_api_triple_surface.py``.
+         */
+        get: operations["search_people_api_artifacts_people_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -25826,6 +25914,8 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -25852,6 +25942,8 @@ export interface components {
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -25951,6 +26043,8 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -25973,6 +26067,8 @@ export interface components {
             meta_url?: string | null;
             /** My Tags */
             my_tags?: string[] | null;
+            /** New For Me */
+            new_for_me?: boolean | null;
             /** Next Version */
             next_version?: number | null;
             /** Open Comments */
@@ -25991,6 +26087,8 @@ export interface components {
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -26009,6 +26107,8 @@ export interface components {
             share_generation?: number | null;
             /** Share Id */
             share_id?: string | null;
+            /** Shared Directly */
+            shared_directly?: boolean | null;
             /**
              * Source Type
              * @description Set by some publish paths; absent otherwise.
@@ -26073,6 +26173,8 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Mode */
@@ -26093,6 +26195,8 @@ export interface components {
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -26141,6 +26245,20 @@ export interface components {
             owner_user_id: string;
             /** Versions */
             versions: number;
+        };
+        /** ArtifactPeopleSearchResponse */
+        ArtifactPeopleSearchResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactPersonMatch"][];
+        };
+        /** ArtifactPersonMatch */
+        ArtifactPersonMatch: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
         };
         /** ArtifactQueriesChange */
         ArtifactQueriesChange: {
@@ -27235,6 +27353,64 @@ export interface components {
             reason: string;
             /** Version */
             version?: number | null;
+        };
+        /** CodeReviewModelOption */
+        CodeReviewModelOption: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** CodeReviewModelTestBody */
+        CodeReviewModelTestBody: {
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+        };
+        /** CodeReviewModelTestResponse */
+        CodeReviewModelTestResponse: {
+            /** Detail */
+            detail: string;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /** Model */
+            model?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Provider */
+            provider?: string | null;
+            /**
+             * Reason
+             * @description short failure code; null when ok
+             */
+            reason?: string | null;
+        };
+        /** CodeReviewModelsResponse */
+        CodeReviewModelsResponse: {
+            /**
+             * Current Model
+             * @description the saved artifacts.code_review.model; empty = the default
+             */
+            current_model: string;
+            /**
+             * Default Model
+             * @description the model in the AI settings (used when empty)
+             */
+            default_model?: string | null;
+            /** Models */
+            models: components["schemas"]["CodeReviewModelOption"][];
+            /**
+             * Provider
+             * @description anthropic | openai_compat | vertex; null = none configured
+             */
+            provider?: string | null;
+            /**
+             * Source
+             * @description provider (listed live) | curated (derived from the code)
+             */
+            source: string;
         };
         /** CodeReviewRerun */
         CodeReviewRerun: {
@@ -31764,9 +31940,9 @@ export interface components {
             confirm_broad_share: boolean;
             /**
              * Group Ids
-             * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private.
+             * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private. Omitted: for an artifact, group sharing is left untouched (so a people-only request cannot revoke groups); for every other type, the same as empty.
              */
-            group_ids?: string[];
+            group_ids?: string[] | null;
             /**
              * Levels
              * @description Artifacts only: group_id -> "read"|"contribute"|"manage", or the role names "reader"|"commenter"|"editor" (case-insensitive; "read" shares the group without a finer grant). Ignored for every other resource type.
@@ -31774,6 +31950,11 @@ export interface components {
             levels?: {
                 [key: string]: string;
             } | null;
+            /**
+             * Users
+             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.
+             */
+            users?: components["schemas"]["ShareUser"][] | null;
         };
         /** SettingsUpdate */
         SettingsUpdate: {
@@ -31781,8 +31962,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Instance Audience */
             instance_audience?: ("everyone" | "shared") | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
             /** Readership Enabled */
@@ -31829,6 +32014,8 @@ export interface components {
             resource_id: string;
             /** Resource Type */
             resource_type: string;
+            /** Users */
+            users?: components["schemas"]["ShareUserOut"][] | null;
             /**
              * Visibility
              * @description private | shared | workspace
@@ -31843,6 +32030,27 @@ export interface components {
             is_everyone: boolean;
             /** Name */
             name: string;
+        };
+        /** ShareUser */
+        ShareUser: {
+            /** Email */
+            email: string;
+            /**
+             * Level
+             * @description "read"|"contribute"|"manage", or "reader"|"commenter"|"editor"
+             */
+            level: string;
+        };
+        /** ShareUserOut */
+        ShareUserOut: {
+            /** Email */
+            email?: string | null;
+            /** Level */
+            level: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
         };
         /**
          * SheetPreview
@@ -36768,6 +36976,100 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    code_review_models_api_admin_artifacts_code_review_models_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeReviewModelsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_code_review_model_api_admin_artifacts_code_review_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeReviewModelTestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeReviewModelTestResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -54153,6 +54455,7 @@ export interface operations {
                 q?: string | null;
                 tag?: string | null;
                 keyword?: string | null;
+                owner?: string | null;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
                 sort?: "updated" | "created" | "opens" | "title";
@@ -54270,6 +54573,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactByShareResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_people_api_artifacts_people_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPeopleSearchResponse"];
                 };
             };
             /** @description Not authenticated */

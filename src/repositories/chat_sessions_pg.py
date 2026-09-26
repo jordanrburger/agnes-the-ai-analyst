@@ -55,7 +55,7 @@ def _row_to_session(row) -> ChatSession:
         # "not a builder session", not raise.
         profile=row.get("profile"),
         profile_subject_id=row.get("profile_subject_id"),
-        # Migration 0167; `.get` for the same one-revision-behind reason.
+        # Migration 0168; `.get` for the same one-revision-behind reason.
         # NULL / absent = unknown depth, which the delegation guard refuses.
         delegation_depth=row.get("delegation_depth"),
     )
@@ -93,7 +93,7 @@ class ChatSessionPgRepository:
         and what it is building, so the rail can leave it out and the builder
         can find it again. The DuckDB sibling accepts and drops them.
 
-        ``delegation_depth`` (0167) is the depth-1 delegation guard's durable
+        ``delegation_depth`` (0168) is the depth-1 delegation guard's durable
         input: 1 for a delegate-target session, 0 otherwise. Written here, at
         creation, so every later rebuild of the session reads it back."""
         chat_id = session_id or _gen_id("chat")

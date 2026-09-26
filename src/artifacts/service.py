@@ -52,7 +52,7 @@ import logging
 import re
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
@@ -161,8 +161,17 @@ _SETTINGS_FIELDS = frozenset(
         "comments_open",
         "comments_visible",
         "readership_enabled",
+        "expires_at",
+        "presentation",
     }
 )
+
+#: ``presentation`` values a settings patch may set (fix round 2). ``off`` —
+#: no "Present" item in the reader menu (``#present`` still works); a mode
+#: change is never fatal to an entry already in flight. ``available`` is the
+#: default -- today's behaviour. ``start`` -- the reader head opens straight
+#: into presentation mode.
+_PRESENTATION_MODES = ("off", "available", "start")
 
 #: ``status`` values a settings patch may set. ``trashed`` is reachable only
 #: through :meth:`ArtifactsService.trash`, which also stamps
@@ -172,6 +181,8 @@ _SETTABLE_STATUSES = ("draft", "final")
 
 #: ``"<ds_id>@<n>"`` — an id (or slug) and an immutable version number.
 _DS_REF_RE = re.compile(r"^(?P<ref>[A-Za-z0-9_-]{1,64})@(?P<number>\d{1,9})$")
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _utc_day() -> str:
@@ -192,6 +203,33 @@ def _one_of(name: str, value: Any, allowed: tuple[str, ...]) -> str:
     if value not in allowed:
         raise InvalidContent(f"{name} must be one of {', '.join(allowed)}")
     return str(value)
+
+
+def parse_expiry(value: str) -> datetime:
+    """Parse a settings-patch ``expires_at`` value (spec §2, status bar).
+
+    A bare ``YYYY-MM-DD`` means "valid through that whole day (UTC)": the
+    status bar must read "Valid until <date>" all day and flip to "Expired"
+    only at the NEXT day's 00:00 UTC, so the stored instant is the start of
+    the day AFTER the one given. A full ISO datetime is taken as given,
+    normalized to UTC (a naive one is treated as already UTC).
+    """
+    text = value.strip()
+    # A well-shaped but impossible date (``2026-02-30``) raises ValueError,
+    # and the last representable day (``9999-12-31``) overflows on the +1 day
+    # boundary or the UTC shift — both are the caller's bad input, not a 500.
+    try:
+        if _ISO_DATE_RE.match(text):
+            day = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=UTC)
+            return day + timedelta(days=1)
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC)
+    except (ValueError, OverflowError):
+        raise ArtifactError(
+            "invalid_expiry", 422, f"expires_at must be a YYYY-MM-DD date or an ISO datetime, got {value!r}"
+        ) from None
 
 
 class ArtifactsService:
@@ -737,6 +775,21 @@ class ArtifactsService:
                 patch[name] = bool(value)
             elif name == "readership_enabled":
                 patch["readership_enabled"] = bool(value)
+            elif name == "presentation":
+                if value not in _PRESENTATION_MODES:
+                    raise ArtifactError(
+                        "invalid_presentation",
+                        422,
+                        f"presentation must be one of {', '.join(_PRESENTATION_MODES)}, got {value!r}",
+                    )
+                patch["presentation"] = str(value)
+            elif name == "expires_at":
+                # ``null`` clears; the validation that it may only be set on
+                # a ``final`` artifact happens row-locked in
+                # :meth:`_write_settings`, where the resulting status (this
+                # patch's own ``status``, if any, else the stored one) is
+                # known for certain.
+                patch["expires_at"] = parse_expiry(value) if value is not None else None
         if "instance_audience" not in patch:
             return self._decorated(self._write_settings(artifact_id, patch, bump=False))
         # A change of reach: same per-artifact lock as sharing and the data
@@ -759,6 +812,7 @@ class ArtifactsService:
         if not audience_covers(
             artifact,
             self.share_group_ids(str(artifact["id"])),
+            grant_user_ids=self.share_user_ids(str(artifact["id"])),
             visibility=visibility,
             instance_audience=instance_audience,
         ):
@@ -772,7 +826,33 @@ class ArtifactsService:
     def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
-        reach dies with the write rather than when it expires."""
+        reach dies with the write rather than when it expires.
+
+        When the patch touches ``status`` or ``expires_at`` (spec §2), the
+        row is locked ``FOR UPDATE`` first and the pair is validated against
+        the RESULTING status (this patch's own ``status``, if any, else the
+        stored one): ``expires_at`` may be non-null only on a ``final``
+        artifact (``422 expiry_requires_final``), and any move away from
+        ``final`` clears it, whatever the caller asked for — reopening to
+        draft included.
+        """
+        if "status" in patch or "expires_at" in patch:
+            with self.repo.engine.begin() as conn:
+                current = self.repo.get_in(conn, artifact_id, for_update=True)
+                resulting_status = patch.get("status", current.get("status") if current else None)
+                if patch.get("expires_at") is not None and resulting_status != "final":
+                    raise ArtifactError(
+                        "expiry_requires_final",
+                        422,
+                        "expires_at can only be set on a final artifact",
+                        hint='set status to "final" in the same request, or clear expires_at',
+                    )
+                if resulting_status != "final":
+                    patch["expires_at"] = None
+                self.repo.update_settings_in(conn, artifact_id, **patch)
+                if bump:
+                    self.repo.bump_share_generation(conn, artifact_id)
+            return self._require(artifact_id)
         if not bump:
             return self.repo.update_settings(artifact_id, **patch)
         with self.repo.engine.begin() as conn:
@@ -901,6 +981,7 @@ class ArtifactsService:
         if not audience_covers(
             artifact,
             self.share_group_ids(artifact_id),
+            grant_user_ids=self.share_user_ids(artifact_id),
             identity_user_id=identity_user_id,
             data_mode="shared",
         ):
@@ -928,6 +1009,15 @@ class ArtifactsService:
         }
         groups.update(row["group_id"] for row in self.repo.grants_for(artifact_id) if row.get("group_id"))
         return sorted(groups)
+
+    def share_user_ids(self, artifact_id: str) -> list[str]:
+        """Every user this artifact is currently shared with directly.
+
+        Sits next to :meth:`share_group_ids` — the direct-grant counterpart
+        the audience rule (:mod:`src.artifacts.audience`) checks alongside
+        it.
+        """
+        return sorted(self.repo.share_user_ids(artifact_id))
 
     def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
@@ -1014,12 +1104,14 @@ class ArtifactsService:
         The model keeps ONE status column (spec §5), so trashing a ``final``
         artifact overwrites that status and restoring cannot infer it
         back; a restored artifact is re-finalised with
-        :meth:`update_settings`.
+        :meth:`update_settings`. It comes back with no expiry either (spec
+        §2): ``final``-only ``expires_at`` cannot survive a status that is
+        no longer ``final``, and finalizing again sets it fresh.
         """
         artifact = self._require(artifact_id)
         if artifact["status"] != "trashed":
             raise InvalidState("this artifact is not in the bin")
-        return self._decorated(self.repo.update_settings(artifact_id, status="draft", trashed_at=None))
+        return self._decorated(self.repo.update_settings(artifact_id, status="draft", trashed_at=None, expires_at=None))
 
     def purge(self, *, actor: Any, artifact_id: str) -> None:
         """Destroy it: rows now, blobs through the deletion outbox.

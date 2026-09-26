@@ -171,8 +171,30 @@ def test_reader_menu_tag_is_one_script_with_its_data_attributes():
     tag = pages.reader_menu_script_tag(SHARE)
     assert tag == (
         '<script src="/_static/reader-menu.js" data-share="sharE1" data-readership="0"'
-        ' data-signed-in="0" data-view-as="0" data-may-comment="0"></script>'
+        ' data-signed-in="0" data-view-as="0" data-may-comment="0"'
+        ' data-presentation="available"></script>'
     )
+
+
+def test_present_tag_is_two_scripts_slide_model_then_present():
+    tag = pages.present_script_tag(SHARE)
+    model_pos = tag.find('<script src="/_static/slide-model.js"')
+    present_pos = tag.find('<script src="/_static/present.js"')
+    assert model_pos != -1
+    assert present_pos != -1
+    assert model_pos < present_pos
+    assert f'data-share="{SHARE}"' in tag
+    assert 'data-presentation="available"' in tag
+
+
+def test_present_tag_carries_the_presentation_mode():
+    tag = pages.present_script_tag(SHARE, presentation="start")
+    assert 'data-presentation="start"' in tag
+
+
+def test_reader_menu_tag_carries_the_presentation_mode():
+    tag = pages.reader_menu_script_tag(SHARE, presentation="off")
+    assert 'data-presentation="off"' in tag
 
 
 def test_reader_menu_tag_discloses_readership_when_enabled():
@@ -218,6 +240,445 @@ def test_menu_css_and_the_reader_menu_js_copy_are_identical():
     js = (STATIC / "reader-menu.js").read_text()
     embedded = js.split("var CSS = `", 1)[1].split("`", 1)[0]
     assert embedded.strip() == css.strip(), "menu.css and reader-menu.js's CSS constant have drifted"
+
+
+def test_present_css_byte_identical():
+    """The duplication is deliberate (a content document's CSP forbids a
+    stylesheet ``<link>``) and this is what keeps it from drifting.
+
+    If this fails: copy ``present.css`` into the ``CSS`` template literal in
+    ``present.js`` verbatim, or change both.
+    """
+    css = (STATIC / "present.css").read_text()
+    js = (STATIC / "present.js").read_text()
+    embedded = js.split("var CSS = `", 1)[1].split("`", 1)[0]
+    assert embedded.strip() == css.strip(), "present.css and present.js's CSS constant have drifted"
+
+
+def test_menu_has_present_item():
+    js = _code(STATIC / "reader-menu.js")
+    assert "agnes:present" in js
+    assert "Present" in js
+    assert "data-agnes-chrome" in js
+
+
+def test_status_bar_tag_draft_attrs_name_owner():
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name="Ada Lovelace",
+        owner_email="ada@example.com",
+        may_finalize=True,
+        detail_url="https://agnes.example.com/artifacts/pub_1",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert tag.startswith('<script src="/_static/status-bar.js"')
+    assert 'data-status="draft"' in tag
+    assert 'data-owner-name="Ada Lovelace"' in tag
+    assert 'data-owner-email="ada@example.com"' in tag
+    assert 'data-may-finalize="1"' in tag
+    assert 'data-detail-url="https://agnes.example.com/artifacts/pub_1"' in tag
+    assert "data-expires-at" not in tag
+    assert "data-hold-state" not in tag
+
+
+def test_status_bar_tag_final_without_expiry_tag_present_but_inert():
+    tag = pages.status_bar_script_tag(
+        status="final",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="https://agnes.example.com/artifacts/pub_1",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert 'data-status="final"' in tag
+    assert "data-expires-at" not in tag
+
+
+def test_status_bar_tag_held_attrs():
+    tag = pages.status_bar_script_tag(
+        status="final",
+        owner_name="Ada Lovelace",
+        owner_email="ada@example.com",
+        may_finalize=False,
+        detail_url="https://agnes.example.com/artifacts/pub_1",
+        expires_at="2027-01-01T00:00:00+00:00",
+        hold_state="pending",
+        hold_message="Live data appears after the automatic security check of this version.",
+        support_url="https://agnes.example.com/",
+    )
+    assert 'data-expires-at="2027-01-01T00:00:00+00:00"' in tag
+    assert 'data-hold-state="pending"' in tag
+    assert 'data-hold-message="Live data appears after the automatic security check of this version."' in tag
+    assert 'data-support-url="https://agnes.example.com/"' in tag
+
+
+def test_status_bar_tag_anonymous_gets_no_owner_email_no_finalize():
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name="the owner",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert "data-owner-email" not in tag
+    assert 'data-may-finalize="0"' in tag
+    assert "data-detail-url" not in tag
+
+
+def test_status_bar_tag_escapes_attributes():
+    nasty = '"><script>alert(1)</script>'
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name=nasty,
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at=None,
+        hold_state=None,
+        hold_message=nasty,
+        support_url=None,
+    )
+    assert "<script>alert(1)" not in tag
+    assert "&lt;script&gt;" in tag
+
+
+def test_status_bar_css_byte_identical():
+    """Mirrors the ``menu.css`` / ``present.css`` pins above.
+
+    If this fails: copy ``status-bar.css`` into the ``CSS`` template literal
+    in ``status-bar.js`` verbatim, or change both.
+    """
+    css = (STATIC / "status-bar.css").read_text()
+    js = (STATIC / "status-bar.js").read_text()
+    embedded = js.split("var CSS = `", 1)[1].split("`", 1)[0]
+    assert embedded.strip() == css.strip(), "status-bar.css and status-bar.js's CSS constant have drifted"
+
+
+def test_present_js_skips_never_rendered_tags_when_building_slide_descriptors():
+    """A trailing ``<hr>`` followed by an appended ``<script>`` (or a
+    ``<style>``/``<template>``/``<noscript>`` anywhere in the document) must
+    not read as one more slide-model node — those elements never render
+    content (final-review finding B4). Not expressible through the DOM-free
+    ``slide-model.js`` node harness (it consumes descriptors, not a live
+    DOM), so pinned here as a grep on the DOM-walking code that builds them."""
+    js = _code(STATIC / "present.js")
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*script:\s*true", js)
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*style:\s*true", js)
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*template:\s*true", js)
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*noscript:\s*true", js)
+    assert "if (SKIP_TAGS[tag0]) { return; }" in js
+
+
+def test_read_notice_button_is_marked_as_agnes_chrome():
+    """The readership disclosure button must be excluded from the
+    presenter's slide-model walk (``isChromeNode`` gates on
+    ``data-agnes-chrome``), same as the reader menu and status bars
+    (final-review finding B4)."""
+    js = (STATIC / "read-notice.js").read_text()
+    assert 'note.setAttribute("data-agnes-chrome", "");' in js
+
+
+def test_present_js_reenters_on_hashchange():
+    """Setting ``#present``/``#present=N`` on an already-open page must
+    (re-)enter presentation mode, not just at initial load (final-review
+    finding B10)."""
+    js = _code(STATIC / "present.js")
+    assert re.search(r'addEventListener\("hashchange",\s*tryHashEntry\)', js)
+
+
+def test_present_js_keeps_the_documents_history_state():
+    """Every URL change the presenter makes (slide change, exit) passes the
+    current ``history.state`` through, so a document that stores its own
+    state there does not lose it to presentation mode (PR #2961 review)."""
+    js = _code(STATIC / "present.js")
+    calls = re.findall(r"history\.replaceState\(([^,]+),", js)
+    assert calls, "present.js no longer changes the URL — update this test"
+    assert all(arg.strip() == "history.state" for arg in calls), calls
+    assert "pushState" not in js
+
+
+def test_present_js_auto_starts_only_at_initial_load():
+    """``presentation="start"`` (fix round 2, spec §3 Entry) enters on load
+    exactly like ``#present``, but only the initial-load check -- never the
+    ``hashchange`` listener -- may act on it, so leaving the presentation
+    (which clears the hash via ``replaceState``, not a ``hashchange``) does
+    not re-enter until the page is reloaded."""
+    js = _code(STATIC / "present.js")
+    assert "data-presentation" in js
+    assert 'presentationMode === "start"' in js
+    initial = js.split("function tryInitialEntry() {", 1)[1].split("\n  }", 1)[0]
+    assert 'presentationMode === "start"' in initial
+    hash_only = js.split("function tryHashEntry() {", 1)[1].split("\n  }", 1)[0]
+    assert "presentationMode" not in hash_only
+
+
+def test_menu_present_item_absent_when_presentation_is_off():
+    js = _code(STATIC / "reader-menu.js")
+    assert "data-presentation" in js
+    assert "presentationOff" in js
+    guarded = js.split("if (!presentationOff) {", 1)[1]
+    assert 'var presentBtn = el("button"' in guarded.split("\n  }", 1)[0]
+
+
+def test_status_badge_moves_to_the_top_right_corner_while_presenting():
+    """The collapsed status badge is the forced "Draft/Expired" signal
+    (spec §2) and must stay visible even during a presentation, but it used
+    to sit at the same bottom-left corner the presenter toolbar overlays. It
+    now moves to a small badge in the top-right corner while
+    ``html.agnes-presenting`` is set, clear of both the toolbar and the
+    reader-menu button (which hides outright, see the test below) — a real
+    demo-deck regression (v3)."""
+    status_css = (STATIC / "status-bar.css").read_text()
+    rule = re.search(r"html\.agnes-presenting\s+\.pubstatus-badge\s*\{([^}]*)\}", status_css)
+    assert rule, "expected a presenting rule for .pubstatus-badge"
+    body = rule.group(1)
+    assert re.search(r"top:\s*\.6rem", body)
+    assert re.search(r"right:\s*\.6rem", body)
+    assert "bottom: auto" in body
+    assert "left: auto" in body
+    assert re.search(r"font-size:\s*\.62rem", body)
+
+
+def test_reader_menu_button_and_panel_hide_while_presenting():
+    """The reader-menu "?" button (and its panel) used to be lifted above
+    the presenter toolbar, but the toolbar's own controls already cover that
+    corner and offer their own way out — so the menu button and panel simply
+    hide while ``html.agnes-presenting`` is set (pure CSS, so both return on
+    exit with no JS bookkeeping) rather than staying reachable over slide
+    content (a real demo-deck regression, v3)."""
+    menu_css = (STATIC / "menu.css").read_text()
+    assert re.search(r"html\.agnes-presenting\s+\.pubmenu-btn\s*\{\s*display:\s*none;\s*\}", menu_css)
+    assert re.search(r"html\.agnes-presenting\s+\.pubmenu\s*\{\s*display:\s*none;\s*\}", menu_css)
+
+
+def test_present_toolbar_overlays_rather_than_reserving_body_padding():
+    """A slide sized to exactly fill the viewport (e.g. every panel at
+    ``min-height: 100vh``) must render full-bleed: the toolbar now overlays
+    the slide instead of reserving space via a bottom body padding, which
+    used to force every full-viewport slide into an unwanted, top-left
+    anchored scale-down (a real demo-deck regression, v3)."""
+    css = (STATIC / "present.css").read_text()
+    assert "padding-bottom" not in css
+
+
+def test_present_fit_scales_against_the_full_viewport_and_centers():
+    """``fitElements`` used to reserve ``chromeEl.offsetHeight`` out of the
+    available height (so the toolbar shrank every slide that would otherwise
+    fit) and always anchored the scaled result at its own top-left corner,
+    leaving a blank strip at the bottom/right of a full-bleed slide (v3).
+    The fix fits against the whole viewport in both dimensions and computes a
+    shared translate that centers the scaled union instead."""
+    js = _code(STATIC / "present.js")
+    assert "chromeEl.offsetHeight" not in js
+    assert "window.innerHeight" in js
+    assert "window.innerWidth" in js
+    assert "--agnes-present-tx" in js
+    assert "--agnes-present-ty" in js
+
+
+def test_present_toolbar_auto_hides_and_reappears_on_activity():
+    """The toolbar auto-hides after ~2.5s of inactivity and reappears on
+    pointer movement, a key press, or focus landing on one of its own
+    controls — but never while it (or its open slide list) holds focus, and
+    never while the slide list is open (v3, real demo-deck regression)."""
+    js = _code(STATIC / "present.js")
+    assert re.search(r"HIDE_DELAY_MS\s*=\s*2500", js)
+    assert 'addEventListener("mousemove", onPointerActivity)' in js
+    assert 'addEventListener("pointermove", onPointerActivity)' in js
+    assert 'addEventListener("focusin", onChromeFocusIn)' in js
+    assert "function chromeHasFocus" in js
+    assert "if (chromeHasFocus()) { return; }" in js
+    assert "if (listEl && !listEl.hidden) { return; }" in js
+
+
+def test_present_keydown_shows_toolbar_before_the_tab_trap_runs():
+    """A hidden toolbar must still be reachable by Tab: any key press shows
+    it again before ``trapTab`` looks for focusable controls, so an
+    auto-hidden toolbar never strands keyboard focus (v3)."""
+    js = _code(STATIC / "present.js")
+    keydown = js.split("function onKeydown(ev) {", 1)[1].split("\n  }", 1)[0]
+    assert "showToolbar();" in keydown.split('if (ev.key === "Tab")')[0]
+
+
+def test_status_bar_static_file_registered():
+    from app.api.artifacts_reader import _STATIC_FILES
+
+    assert _STATIC_FILES["status-bar.js"] == ("artifacts/status-bar.js", "application/javascript; charset=utf-8")
+    assert _STATIC_FILES["status-bar.css"] == ("artifacts/status-bar.css", "text/css; charset=utf-8")
+
+
+def test_status_bar_root_carries_agnes_chrome_and_the_window_global():
+    js = _code(STATIC / "status-bar.js")
+    assert "data-agnes-chrome" in js
+    assert "window.AgnesStatusBar" in js
+    assert "collapse:" in js
+    assert "refresh:" in js
+
+
+def test_status_bar_restores_the_original_body_padding_rather_than_clearing_it():
+    """A fixed stack never appears without SOME height, so the naive form
+    (``body.style.paddingTop = height + "px"`` / ``""`` when empty) always
+    overrides whatever padding the author's own document declared. The fix
+    keeps the author's original inline value (or removes the property if
+    there was none) once no bar is showing, and adds the bar's height on top
+    of the author's own COMPUTED padding rather than replacing it."""
+    js = _code(STATIC / "status-bar.js")
+    assert "originalPaddingTopInline" in js
+    assert "basePaddingTop" in js
+    assert "removeProperty" in js
+    assert 'bodyEl.style.paddingTop = ""' not in js
+
+
+def test_status_bar_expiry_date_reads_in_utc_off_by_the_exclusive_instant():
+    """``expires_at`` is the EXCLUSIVE boundary (a date-only expiry of the
+    26th is stored as the 27th 00:00:00Z); showing that instant directly, or
+    in local time, both misdate the "Valid until"/"Expired on" day for a
+    reader east of UTC."""
+    js = _code(STATIC / "status-bar.js")
+    assert 'timeZone: "UTC"' in js
+    assert "deadline.getTime() - 1" in js
+
+
+def test_status_bar_mailto_is_percent_encoded_but_keeps_the_at_sign():
+    js = _code(STATIC / "status-bar.js")
+    assert "encodeURIComponent(address)" in js
+    assert '.replace(/%40/g, "@")' in js
+
+
+def test_status_bar_tag_carries_expiry_warning_days_and_draft_mode():
+    tag = pages.status_bar_script_tag(
+        status="final",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at="2027-01-01T00:00:00+00:00",
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+        expiry_warning_days=7,
+        draft_mode="full",
+    )
+    assert 'data-expiry-warning-days="7"' in tag
+    assert 'data-draft-mode="full"' in tag
+
+
+def test_status_bar_tag_expiry_warning_days_and_draft_mode_default():
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert 'data-expiry-warning-days="14"' in tag
+    assert 'data-draft-mode="badge"' in tag
+
+
+def test_reader_menu_tag_carries_status_and_expires_at_when_present():
+    tag = pages.reader_menu_script_tag(SHARE, status="final", expires_at="2027-01-01T00:00:00+00:00")
+    assert 'data-status="final"' in tag
+    assert 'data-expires-at="2027-01-01T00:00:00+00:00"' in tag
+
+
+def test_reader_menu_tag_default_still_matches_the_exact_string():
+    """Guards the default-args exact-string test above: omitted `status` /
+    `expires_at` must add NOTHING to the tag."""
+    tag = pages.reader_menu_script_tag(SHARE)
+    assert "data-status" not in tag
+    assert "data-expires-at" not in tag
+
+
+def test_status_bar_pure_rule_is_exported_before_touching_the_dom():
+    """`AgnesStatusBarRules.classify` (the "which bars apply at time T" rule,
+    tests/test_artifacts_status_bar_rules.py) must be assigned to the global
+    BEFORE the script reads `document.currentScript` -- otherwise loading the
+    file in a document-less runtime (node) would throw instead of just
+    exporting the rule and returning."""
+    js = _code(STATIC / "status-bar.js")
+    export_pos = js.find("globalThis.AgnesStatusBarRules")
+    doc_pos = js.find("document.currentScript")
+    assert export_pos != -1 and doc_pos != -1
+    assert export_pos < doc_pos
+
+
+def test_status_bar_draft_badge_is_an_accessible_toggle_button():
+    js = _code(STATIC / "status-bar.js")
+    assert 'pubstatus-draft-toggle", "Draft")' in js
+    assert 'draftToggle.setAttribute("aria-expanded", "false")' in js
+    assert 'draftToggle.setAttribute("aria-label", "Draft — show details")' in js
+    assert 'draftToggle.addEventListener("click"' in js
+
+
+def test_status_bar_reacts_to_the_tab_becoming_visible_again():
+    js = _code(STATIC / "status-bar.js")
+    assert 'addEventListener("visibilitychange"' in js
+    assert "!document.hidden" in js
+
+
+def test_status_bar_has_a_polite_live_region_for_later_changes():
+    js = _code(STATIC / "status-bar.js")
+    assert 'aria-live", "polite"' in js
+    assert "function announce(" in js
+
+
+def test_reader_menu_about_row_shows_valid_until_for_a_final_artifact_with_expiry():
+    """The ONE place an artifact's expiry date is shown outside the status
+    bar's own warning/expired window (design 2026-09-25 §2)."""
+    js = _code(STATIC / "reader-menu.js")
+    assert 'pubStatus === "final" && expiresAt' in js
+    assert '" Valid until "' in js
+    assert 'timeZone: "UTC"' in js
+    assert "deadline.getTime() - 1" in js
+
+
+def test_status_bar_held_bar_stays_visible_while_collapsed_and_presenting():
+    """Fix round 1: a viewer-mode hold is a security condition, not merely
+    informational, so ``collapse(true)`` (entering presentation mode) must
+    NOT fold it into the corner text badge the way draft/expiry do -- it
+    stays a full bar, placed above the collapsible draft/expiry group, and
+    is never touched by the code that hides that group."""
+    js = _code(STATIC / "status-bar.js")
+    # The held bar is created OUTSIDE the collapsible group and inserted
+    # BEFORE it (i.e. above it), not appended into it like draft/expiry.
+    assert "stack.insertBefore(heldBar, collapsibleGroup)" in js
+    # `collapse`/`updateBadge` only ever toggle the collapsible group's
+    # display, never the held bar's.
+    assert "collapsibleGroup.style.display = collapsed && !badgeOpen" in js
+    assert "heldBar.style.display" not in js
+    assert "heldBar.hidden = " in js  # still hidden/shown by its OWN state
+    # The corner text badge itself never mentions "Data held" anymore.
+    badge_text_fn = js.split("function badgeText() {", 1)[1].split("\n  }", 1)[0]
+    assert "Data held" not in badge_text_fn
+    # resize() must account for the held bar's height even while collapsed
+    # (the presenter's body padding logic), so it may not special-case
+    # `collapsed` to zero out the stack height.
+    assert "collapsed ? 0 : stack.getBoundingClientRect().height" not in js
+    assert "stack.getBoundingClientRect().height" in js
+
+
+def test_status_bar_css_has_a_print_rule_for_a_plain_text_summary():
+    css = (STATIC / "status-bar.css").read_text()
+    assert "@media print" in css
+    assert ".pubstatus-print-line" in css
+    # Interactive controls are pointless on paper.
+    rule = css.split("@media print", 1)[1]
+    assert ".pubstatus-badge" in rule
+    assert ".pubstatus-draft-toggle" in rule
 
 
 def test_review_helper_posts_only_to_its_data_origin():
@@ -288,7 +749,7 @@ def test_reader_menu_js_builds_its_dom_without_parsing_markup():
     assert "/api/" not in js  # the menu calls nothing
 
 
-def test_the_six_artifact_assets_exist_and_are_the_static_allowlist():
+def test_the_artifact_assets_exist_and_are_the_static_allowlist():
     from app.api.artifacts_reader import _STATIC_FILES
 
     ours = {name for name, (rel, _ct) in _STATIC_FILES.items() if rel.startswith("artifacts/")}
@@ -303,6 +764,11 @@ def test_the_six_artifact_assets_exist_and_are_the_static_allowlist():
         "review.js",
         "review.css",
         "menu.css",
+        "present.js",
+        "slide-model.js",
+        "present.css",
+        "status-bar.js",
+        "status-bar.css",
     }
     for relative, _ct in _STATIC_FILES.values():
         assert (Path("app/web/static") / relative).is_file(), relative
@@ -390,6 +856,44 @@ def test_download_redirects_to_a_presigned_url(reader_client):
     assert response.headers["location"].startswith("https://signed.example/")
 
 
+def test_present_tag_on_head_and_version_only(reader_client, reader_state):
+    """The presenter script is appended to the head document and to a live
+    version page, never to ``/raw``, ``?raw=1`` or ``/review/frame`` (spec
+    §3 route matrix)."""
+    head = reader_client.get(f"/p/{SHARE}")
+    assert "/_static/present.js" in head.text
+
+    version = reader_client.get(f"/p/{SHARE}/v/1")
+    assert "/_static/present.js" in version.text
+
+    raw_version = reader_client.get(f"/p/{SHARE}/v/1?raw=1")
+    assert "/_static/present.js" not in raw_version.text
+
+    raw = reader_client.get(f"/p/{SHARE}/raw")
+    assert "/_static/present.js" not in raw.text
+
+    frame = reader_client.get(f"/p/{SHARE}/review/frame")
+    assert "/_static/present.js" not in frame.text
+
+
+def test_presentation_off_hides_the_menu_present_item_but_keeps_present_js(reader_client, reader_state):
+    """Fix round 2 (spec §3 Entry): ``off`` drops the reader-menu "Present"
+    row, but ``present.js`` still loads — the ``#present`` fragment must
+    keep working even with the menu item gone."""
+    reader_state["repo"].artifact["presentation"] = "off"
+    response = reader_client.get(f"/p/{SHARE}")
+    assert "/_static/present.js" in response.text
+    assert 'data-presentation="off"' in response.text
+
+
+def test_presentation_start_marks_the_present_tag_and_menu(reader_client, reader_state):
+    reader_state["repo"].artifact["presentation"] = "start"
+    response = reader_client.get(f"/p/{SHARE}")
+    text = response.text
+    present_tag = text[text.find('src="/_static/present.js"') - 40 :]
+    assert 'data-presentation="start"' in present_tag
+
+
 def test_a_reserved_version_is_not_readable(reader_client, reader_state):
     """Only a live version is served; an upload still in flight is a 404."""
     reader_state["repo"].versions.append(_fx.make_version(2, state="reserved"))
@@ -399,3 +903,218 @@ def test_a_reserved_version_is_not_readable(reader_client, reader_state):
     listed = reader_client.get(f"/p/{SHARE}/versions").json()["versions"]
     assert [row["number"] for row in listed] == [1]
     assert reader_client.get(f"/p/{SHARE}/source").status_code == 200
+
+
+def test_mark_user_grant_seen_skips_an_admin_view_as_open(monkeypatch):
+    """``ctx.read_only`` means an admin "view as" open, not the grantee's
+    own read — it must never clear the grantee's "New" badge on the
+    grantee's behalf (final-review finding B5)."""
+    from app.api.artifacts_reader import _mark_user_grant_seen
+    from app.artifacts.reader_auth import ReaderContext
+
+    # _mark_user_grant_seen swallows any exception from the repo call (a
+    # repo failure must never fail the document response), so a plain call
+    # counter -- not an exception -- is what proves the repo was never
+    # reached.
+    calls = []
+
+    class _FakeRepo:
+        def mark_user_grant_seen(self, artifact_id, user_id):
+            calls.append((artifact_id, user_id))
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _FakeRepo())
+    ctx = ReaderContext(
+        artifact={"id": "pub_1"},
+        actor={"id": "grantee1", "level": "read"},
+        level="read",
+        read_only=True,
+    )
+    _mark_user_grant_seen(ctx)
+    assert calls == []
+
+
+def test_present_js_explicit_path_hides_bare_sibling_text():
+    """Rule "explicit": a bare text node that is a sibling somewhere along the
+    path from the slide mark to the content root (``<body>Introduction<section
+    class="slide">A</section>...``) cannot be hidden by CSS, so it used to
+    stay visible on every slide (PR #2961 review). ``showExplicitPath`` wraps
+    each non-whitespace sibling text node in ``<span data-agnes-slide-text>``
+    and hides it like an element; ``unwrapBareDepthZeroText`` unwraps every
+    such span on exit, so the DOM is restored."""
+    js = _code(STATIC / "present.js")
+    body = js.split("function showExplicitPath(markEl) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "parent.childNodes" in body
+    assert "nodeType === 3" in body
+    assert "wrapTextNode(" in body
+    wrap = js.split("function wrapTextNode(textNode) {", 1)[1].split("\n  }\n", 1)[0]
+    assert 'setAttribute("data-agnes-slide-text", "")' in wrap
+    # whitespace-only text is left alone (it renders nothing)
+    assert re.search(r"/\\S/\.test\(", body)
+
+
+def test_present_js_exit_restores_the_original_hash():
+    """Entering from ``/p/abc#methodology`` and exiting must leave the reader
+    at ``#methodology``, not at a bare URL (PR #2961 review) — unless the
+    original hash was itself a ``#present`` fragment."""
+    js = _code(STATIC / "present.js")
+    enter_body = js.split("function enter(startAt) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "originalHash = window.location.hash" in enter_body
+    exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "HASH_RE.test(originalHash)" in exit_body
+    assert re.search(r"window\.location\.search \+ restoredHash", exit_body)
+
+
+def test_present_js_content_root_uses_the_model_and_descends_wrappers():
+    """``<main><article>…</article></main>`` used to count two candidates
+    and fall back to ``<body>`` — one slide (PR #2961 review, round 2). The
+    choice now goes through the DOM-free ``pickRootTag`` (article, then
+    main, then body) and then descends through single container wrappers
+    via ``singleContainerChild`` — both unit-tested in
+    tests/test_artifacts_slide_model.py."""
+    js = _code(STATIC / "present.js")
+    body = js.split("function pickContentRoot() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "AgnesSlideModel.pickRootTag(" in body
+    assert "AgnesSlideModel.singleContainerChild(" in body
+    assert "isChromeNode(" in body
+    assert re.search(r"while\s*\(", body)
+
+
+def test_present_js_exit_removes_only_what_the_presenter_added():
+    """Exit used to overwrite ``<html class>`` and each scaled element's
+    ``style`` with entry-time snapshots, discarding whatever the author's
+    own script changed while presenting (PR #2961 review, round 2). It now
+    strips only the presenter's own class tokens (``classAttrWithout``) and
+    CSS custom properties (``removeProperty``), restoring the exact original
+    string only when nothing else changed."""
+    js = _code(STATIC / "present.js")
+    exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "AgnesSlideModel.classAttrWithout(" in exit_body
+    assert 'setAttribute("class", htmlOriginalClass)' not in exit_body
+    fit = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
+    for prop in ("--agnes-present-scale", "--agnes-present-tx", "--agnes-present-ty"):
+        assert f'removeProperty("{prop}")' in fit
+    # the snapshot is put back only when the author left the style alone
+    assert "t.cssText" in fit
+    apply = js.split("function applyHtmlClasses(scrolling) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "htmlOriginalClass" not in apply
+
+
+def test_status_badge_text_delegates_to_the_rule_with_the_latest_expiry():
+    """The collapsed badge's text comes from the DOM-free
+    ``AgnesStatusBarRules.badgeLabel`` (node-tested in
+    tests/test_artifacts_status_bar_rules.py), fed the latest expiry
+    classification — so the pre-expiry warning survives presenting
+    (PR #2961 review, round 2)."""
+    js = _code(STATIC / "status-bar.js")
+    body = js.split("function badgeText() {", 1)[1].split("\n  }", 1)[0]
+    assert "badgeLabel(status, lastExpiryResult)" in body
+    assert "lastExpiryResult = result;" in js
+
+
+def test_present_fit_anchors_an_overflowing_slide_to_the_top():
+    """A slide that still overflows at the scale floor is anchored to the top
+    (and scrolls), never centered — a centered overflow has a negative
+    vertical offset, which puts its top out of reach (PR #2961 review,
+    round 3). Horizontal centering is kept."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "var targetTop = height * scale > availableHeight ? 0 :" in fit
+    assert "var targetLeft = width * scale > availableWidth ? 0 :" in fit
+
+
+def test_status_expiry_render_recomputes_the_body_padding():
+    """The expiry timer can show, restyle or hide the warning bar long after
+    load; ``renderExpiry`` re-measures the stack itself so the bar never
+    overlaps the document until a window resize (PR #2961 review, round 3)."""
+    js = _code(STATIC / "status-bar.js")
+    body = js.split("function renderExpiry() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "resize();" in body
+
+
+def test_present_fit_overrides_an_author_inline_transform_and_restores_it():
+    """An author's inline ``transform`` (or ``transform-origin``) on a slide
+    element beats the presenter's ``[data-agnes-slide-scale]`` stylesheet
+    rule, so an oversized slide stayed unscaled and, since nothing reported
+    it, unscrollable (PR #2961 review, round 4). ``fitElements`` now writes
+    its own transform inline with ``!important`` on such an element,
+    remembering the author's value; ``restoreFit`` puts that value back only
+    while the inline value is still the one the presenter wrote, so a live
+    author change made during the presentation survives."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "OVERRIDABLE_PROPS" in fit
+    assert "getPropertyValue(prop)" in fit
+    assert "writeTransform(entry, 0, 0, 1);" in fit
+    write = js.split("function writeTransform(entry, tx, ty, scale) {", 1)[1].split("\n  }\n", 1)[0]
+    assert 'el.style.setProperty(o.prop, own[o.prop], "important");' in write
+    assert "o.own = el.style.getPropertyValue(o.prop);" in write
+    restore = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "getPropertyValue(o.prop) === o.own" in restore
+    assert "setProperty(o.prop, o.authorValue, o.authorPriority)" in restore
+    assert re.search(r'OVERRIDABLE_PROPS\s*=\s*\["transform",\s*"transform-origin"\]', js)
+
+
+def test_present_fit_scrolls_when_the_scale_did_not_take_effect():
+    """If scaling cannot be applied for any reason (an author animation,
+    a stylesheet the presenter cannot outrank), the slide is re-measured after
+    the scale is written and scrolling is enabled instead of leaving the
+    content clipped (PR #2961 review, round 4)."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert fit.rstrip().endswith("return unionOverflows(elsArray);")
+    assert "function unionOverflows(elsArray) {" in js
+
+
+def test_present_show_applies_layout_before_measuring_the_slide():
+    """On first entry ``show()`` used to fit the slide BEFORE the
+    ``agnes-presenting`` class landed, so the hidden siblings (collapsed only
+    by that class) still took space and the page was still scrolled: the
+    slide was measured at its old position, then moved, keeping a stale
+    offset -- measured in Chromium at top -1200px (PR #2961 review, round 5).
+    The hidden markers, the class and the scroll reset now come first, and
+    the fit runs after them, through the same ``refitCurrent`` a resize uses."""
+    js = _code(STATIC / "present.js")
+    show = js.split("function show(i) {", 1)[1].split("\n  }\n", 1)[0]
+    order = [
+        show.index("showExplicitPath("),
+        show.index("applyHtmlClasses(false);"),
+        show.index("window.scrollTo(0, 0);"),
+        show.index("refitCurrent();"),
+    ]
+    assert order == sorted(order)
+    assert "fitElements(" not in show
+    refit = js.split("function refitCurrent() {", 1)[1].split("\n  }\n", 1)[0]
+    assert refit.index("applyHtmlClasses(false);") < refit.index("fitElements(")
+
+
+def test_present_fit_scales_the_union_as_one_picture():
+    """Every kept element scales about its OWN top-left corner, so a single
+    shared translate left the gaps between stacked elements unscaled: a
+    heading-rule slide fitted at 0.58 rendered 820px tall in a 600px
+    viewport (PR #2961 review, round 5). Each element now gets its own
+    translate ``t_i = T - s*U - (1 - s)*o_i``, measured from its layout box
+    with the presenter's identity transform applied."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "var tx = targetLeft - scale * box.left - (1 - scale) * origins[i].left;" in fit
+    assert "var ty = targetTop - scale * box.top - (1 - scale) * origins[i].top;" in fit
+    assert fit.index("writeTransform(entry, 0, 0, 1);") < fit.index("var origins =")
+
+
+def test_present_overflow_checks_position_not_just_size():
+    """A slide that fits in size but sits partly off-screen (an offset
+    layout, an author ``translate``) is clipped all the same, so the
+    overflow check tests every edge against the viewport, and a union that
+    overflows that way is fitted rather than left alone (PR #2961 review,
+    round 5)."""
+    js = _code(STATIC / "present.js")
+    over = js.split("function unionOverflows(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    for edge in (
+        "box.top < -1",
+        "box.left < -1",
+        "box.bottom > window.innerHeight + 1",
+        "box.right > window.innerWidth + 1",
+    ):
+        assert edge in over
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "if (!unionOverflows(elsArray)) { return false; }" in fit

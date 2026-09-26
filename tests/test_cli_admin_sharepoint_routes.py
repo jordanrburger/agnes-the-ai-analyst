@@ -32,9 +32,9 @@ from urllib.parse import urlsplit
 import pytest
 from fastapi import FastAPI
 from starlette.routing import Match, Route
-from typer.testing import CliRunner
 
 from cli.main import app as cli_app
+from tests._cli import CliRunner
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI_FILE = ROOT / "cli" / "commands" / "admin_sharepoint.py"

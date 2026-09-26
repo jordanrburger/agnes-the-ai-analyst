@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -24,13 +26,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     from src.repositories.ontology_drafts_pg import OntologyDraftsPgRepository
 

@@ -45,7 +45,7 @@ import uuid
 from typing import Dict, List
 
 import pytest
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 from cli.main import app as cli_app
 from src.db import get_system_db

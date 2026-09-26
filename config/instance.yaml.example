@@ -2569,6 +2569,15 @@ studio:
 #     rerun_limit: 3                  # an Editor's re-runs of a failed check, per version per window
 #     rerun_window_seconds: 86400
 #     error_cooldown_seconds: 600     # no Editor re-run this soon after a failed check
+#   status_bars:
+#     # The reader-host status bars (design 2026-09-25 §2). Both keys are
+#     # also editable in /admin/server-config, read per request (no restart).
+#     expiry_warning_days: 14         # calendar days (UTC) before a final artifact's expiry
+#                                      # the muted "Expires on {date}" bar starts showing;
+#                                      # 0 disables the pre-expiry warning only (the Expired
+#                                      # bar still shows once the deadline is reached)
+#     draft: badge                    # badge (default, a small persistent toggle) | full
+#                                      # (the always-expanded bar)
 #   object_store:
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts

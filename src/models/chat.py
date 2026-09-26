@@ -102,8 +102,8 @@ class ChatSession(Base):
     # is already inside one user's rows, which idx_chat_sessions_user covers.
     profile: Mapped[str | None] = mapped_column(String, nullable=True)
     profile_subject_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    # 0167: the depth-1 delegation guard's durable input — 1 for a session
-    # created as a delegate target, 0 otherwise. NULL = unknown (a pre-0167
+    # 0168: the depth-1 delegation guard's durable input — 1 for a session
+    # created as a delegate target, 0 otherwise. NULL = unknown (a pre-0168
     # agent-API row that could be a delegate child), which the guard refuses.
     delegation_depth: Mapped[int | None] = mapped_column(Integer, server_default=text("0"), nullable=True)
 

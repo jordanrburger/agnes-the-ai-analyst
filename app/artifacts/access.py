@@ -117,6 +117,12 @@ def _level_for_groups(artifact_id: str, group_ids: list[str]) -> str | None:
     return artifacts_repo().level_for_groups(artifact_id, group_ids)
 
 
+def _level_for_user(artifact_id: str, user_id: str) -> str | None:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo().user_level(artifact_id, user_id)
+
+
 def restricted_principal_scope(user: Any) -> tuple[list[str], str | None] | None:
     """For a restricted principal, ``(artifact ids in its intersection,
     its agent id or None)``; ``None`` for a person.
@@ -166,13 +172,19 @@ def effective_level(user: Any, artifact: dict) -> str | None:
         return "owner"
     groups = _group_ids(uid)
     granted = _level_for_groups(artifact["id"], groups)
-    if granted:
+    if not granted and _read_grant_matches(artifact["id"], groups):
+        granted = "read"
+    if not granted and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
+        granted = "read"
+    if granted == "manage":
+        # A direct grant is capped at GRANTABLE_LEVELS (read/contribute/
+        # manage), the same ceiling as a group grant — it can never beat an
+        # already-"manage" result, so skip the query.
         return granted
-    if _read_grant_matches(artifact["id"], groups):
-        return "read"
-    if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
-        return "read"
-    return None
+    user_granted = _level_for_user(artifact["id"], uid)
+    if _rank(user_granted) > _rank(granted):
+        return user_granted
+    return granted
 
 
 def may_comment(level: str | None, artifact: dict) -> bool:
@@ -193,20 +205,21 @@ def may_see_all_comments(level: str | None, artifact: dict) -> bool:
     return at_least(level, "manage") or bool(artifact.get("comments_visible", True))
 
 
-def audience_ok(artifact: dict, group_ids: list[str] | None = None) -> bool:
+def audience_ok(artifact: dict, group_ids: list[str] | None = None, user_ids: list[str] | None = None) -> bool:
     """Whether the artifact's backing account may still serve this sharing.
 
     Thin alias of :func:`src.artifacts.audience.audience_covers`, the one
     definition of the rule: the artifact's EFFECTIVE audience — its grant
-    groups (``group_ids``, or the current grants when omitted) plus the
-    ``Everyone`` group when ``instance``/``everyone`` or ``public``
-    visibility opens it to every account — must fit inside the ``shared``
-    backing account's ``artifact_audience``. ``viewer`` and ``none`` modes
-    have no account to answer for and always pass.
+    groups (``group_ids``, or the current grants when omitted) plus its
+    directly-granted people (``user_ids``, or the current direct grants when
+    omitted) plus the ``Everyone`` group when ``instance``/``everyone`` or
+    ``public`` visibility opens it to every account — must fit inside the
+    ``shared`` backing account's ``artifact_audience``. ``viewer`` and
+    ``none`` modes have no account to answer for and always pass.
     """
     from src.artifacts.audience import audience_covers
 
-    return audience_covers(artifact, group_ids)
+    return audience_covers(artifact, group_ids, grant_user_ids=user_ids)
 
 
 def require_artifact_level(required: str):

@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.commands.statusline import statusline_app
 from cli.lib.private_list import add_private
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

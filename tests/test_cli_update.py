@@ -6,10 +6,10 @@ import json
 from contextlib import contextmanager
 
 import typer
-from typer.testing import CliRunner
 
 import cli.commands.update as upd
 from cli.commands.update import update_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

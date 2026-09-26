@@ -6943,6 +6943,7 @@ def register_foundation_tools(
         tag: str | None = None,
         offset: int = 0,
         keyword: str | None = None,
+        owner: str | None = None,
         sort: Literal["updated", "created", "opens", "title"] = "updated",
         has_live_data: bool | None = None,
     ) -> dict:
@@ -6965,6 +6966,9 @@ def register_foundation_tools(
                     against the returned ``total``.
             keyword: Only artifacts whose current version carries this
                     keyword.
+            owner:  Only artifacts owned by exactly this user id
+                    (``owner_user_id`` from a row) — unlike ``q``, an exact
+                    match, not a substring search of the owner's name/email.
             sort:   ``"updated"`` (default, newest change first),
                     ``"created"``, ``"opens"`` (most-read first) or ``"title"``.
             has_live_data: ``True`` for only artifacts that carry live-data
@@ -6992,6 +6996,8 @@ def register_foundation_tools(
             params["tag"] = tag
         if keyword:
             params["keyword"] = keyword
+        if owner:
+            params["owner"] = owner
         if sort != "updated":
             params["sort"] = sort
         if has_live_data is not None:
@@ -7351,18 +7357,20 @@ def register_foundation_tools(
     @tool(read_only=False, idempotent=True, title="Update Artifact Sharing")
     async def artifact_share(
         artifact_id: str,
-        group_id: str,
+        group_id: str | None = None,
         level: Literal["read", "contribute", "manage", "reader", "commenter", "editor"] = "read",
+        users: list[str] | None = None,
     ) -> dict:
-        """Give a group a role on an artifact — Reader, Commenter or Editor; owner or Admin only.
+        """Give a group and/or specific people a role on an artifact — Reader, Commenter or Editor; owner or Admin only.
 
-        ADDS one group to the artifact's audience; existing grants on
-        other groups are preserved. Call again with a different ``level``
-        for the SAME group to change its role. Reader (``"read"``) reads;
-        Commenter (``"contribute"``) also comments, even while the
-        artifact's "anyone who can open it may comment" setting is off;
-        Editor (``"manage"``) also publishes versions, changes settings and
-        moderates comments. The role names are accepted as aliases.
+        ADDS one group and/or the listed people to the artifact's audience;
+        existing grants on other groups or people are preserved. Call again
+        with a different ``level`` for the SAME group or the SAME email to
+        change its role. Reader (``"read"``) reads; Commenter
+        (``"contribute"``) also comments, even while the artifact's "anyone
+        who can open it may comment" setting is off; Editor (``"manage"``)
+        also publishes versions, changes settings and moderates comments.
+        The role names are accepted as aliases.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
@@ -7371,10 +7379,15 @@ def register_foundation_tools(
                              Share dialog, or an id you already have.
             level:          ``"read"``/``"reader"`` (default) |
                              ``"contribute"``/``"commenter"`` |
-                             ``"manage"``/``"editor"``.
+                             ``"manage"``/``"editor"`` — applies to
+                             ``group_id`` and every email in ``users``.
+            users:          Emails to grant direct access to, at ``level``.
+                             Each must resolve to an active human user.
+                             At least one of ``group_id``/``users`` is
+                             required.
 
         Returns ``{"resource_type", "resource_id", "visibility",
-        "group_ids", "pending_group_ids", "levels"}``. Mirrors
+        "group_ids", "pending_group_ids", "levels", "users"}``. Mirrors
         ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
         from app.artifacts.access import normalize_level
@@ -7382,24 +7395,43 @@ def register_foundation_tools(
         stored = normalize_level(level)
         if stored is None:
             raise ValueError("level must be one of read/contribute/manage or reader/commenter/editor")
+        if not group_id and not users:
+            raise ValueError("group_id or users is required")
         artifact_id = await _artifact_id(artifact_id)
-        available = await _fetch_share_groups()
-        resolved = _resolve_share_group_ids([group_id], available)[0]
+        resolved_group: str | None = None
+        if group_id:
+            available = await _fetch_share_groups()
+            resolved_group = _resolve_share_group_ids([group_id], available)[0]
         async with httpx.AsyncClient() as c:
             sr = await c.get(
                 f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
             )
             _raise_for_status_with_detail(sr)
             state = sr.json()
-            group_ids = list(dict.fromkeys([*(state.get("group_ids") or []), resolved]))
-            levels = dict(state.get("levels") or {})
-            if stored == "read":
-                levels.pop(resolved, None)
-            else:
-                levels[resolved] = stored
+            body: dict[str, Any] = {}
+            if resolved_group is not None:
+                group_ids = list(dict.fromkeys([*(state.get("group_ids") or []), resolved_group]))
+                levels = dict(state.get("levels") or {})
+                if stored == "read":
+                    levels.pop(resolved_group, None)
+                else:
+                    levels[resolved_group] = stored
+                body["group_ids"] = group_ids
+                body["levels"] = levels
+            if users:
+                # Keyed case-insensitively: re-granting the same person via
+                # a different email case must overwrite their one entry,
+                # never add a second one.
+                existing = {u["email"].lower(): u["email"] for u in (state.get("users") or []) if u.get("email")}
+                levels_by_email = {u["email"].lower(): u["level"] for u in (state.get("users") or []) if u.get("email")}
+                for email in users:
+                    key = email.lower()
+                    existing[key] = key
+                    levels_by_email[key] = stored
+                body["users"] = [{"email": email, "level": levels_by_email[key]} for key, email in existing.items()]
             r = await c.put(
                 f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}",
-                json={"group_ids": group_ids, "levels": levels},
+                json=body,
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -8004,6 +8036,8 @@ def register_foundation_tools(
         comments_visible: bool | None = None,
         reader_menu: bool | None = None,
         readership_enabled: bool | None = None,
+        presentation: str | None = None,
+        expires_at: str | None = None,
     ) -> dict:
         """Change an artifact's settings — People & access and Lifecycle on the detail page; Editors.
 
@@ -8029,6 +8063,16 @@ def register_foundation_tools(
                                    Editors see all.
             reader_menu:          Show the reader-host menu on the page.
             readership_enabled:   Record who opens the artifact (``artifact_reads``).
+            presentation:         ``"off"`` (no "Present" item in the reader menu; the
+                                   ``#present`` link still works) | ``"available"``
+                                   (today's behaviour, the default) | ``"start"``
+                                   (the reader head opens straight into presentation
+                                   mode).
+            expires_at:           ``YYYY-MM-DD`` (or a full ISO datetime) for the
+                                   status bar's "Valid until" date, or the literal
+                                   string ``"none"`` to clear it. Only settable
+                                   when the artifact is (or is becoming, via
+                                   ``status="final"`` in the same call) final.
 
         Returns the updated artifact row. Mirrors ``PATCH /api/artifacts/{id}``
         (+ ``PUT .../visibility``) and ``agnes artifact settings``.
@@ -8044,9 +8088,14 @@ def register_foundation_tools(
                 "comments_visible": comments_visible,
                 "reader_menu": reader_menu,
                 "readership_enabled": readership_enabled,
+                "presentation": presentation,
             }.items()
             if v is not None
         }
+        if expires_at is not None:
+            # "none" clears (sent as explicit JSON null); anything else is
+            # passed through for the server to parse.
+            fields["expires_at"] = None if expires_at.strip().lower() == "none" else expires_at
         result: dict | None = None
         if visibility is not None:
             result = await _artifact_call(
@@ -8060,50 +8109,67 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="Get Artifact Sharing")
     async def artifact_share_get(artifact_id: str) -> dict:
-        """Show which groups an artifact is shared with, and at what level — owner or Admin only.
+        """Show which groups and people an artifact is shared with, and at what level — owner or Admin only.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
 
         Returns ``{"visibility", "group_ids", "groups": [{"id", "name"}],
         "levels": {<group id>: "contribute"|"manage"}, "pending_group_ids",
-        "available_groups"}`` — ``contribute`` is the Commenter role, ``manage``
-        the Editor role; a group absent from ``levels`` is a Reader.
-        Mirrors ``GET /api/sharing/artifact/{id}`` and ``agnes artifact share``
-        (no flags).
+        "available_groups", "users": [{"user_id", "email", "name",
+        "level"}]}`` — ``contribute`` is the Commenter role, ``manage``
+        the Editor role; a group or person absent from ``levels``/``users``
+        is a Reader. Mirrors ``GET /api/sharing/artifact/{id}`` and
+        ``agnes artifact share`` (no flags).
         """
         artifact_id = await _artifact_id(artifact_id)
         state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
         available = await _fetch_share_groups()
-        return {**_share_state_dict(state, available), "levels": dict(state.get("levels") or {})}
+        return {
+            **_share_state_dict(state, available),
+            "levels": dict(state.get("levels") or {}),
+            "users": state.get("users") or [],
+        }
 
     @tool(read_only=False, idempotent=True, title="Remove Artifact Sharing")
-    async def artifact_unshare(artifact_id: str, group_id: str) -> dict:
-        """Stop sharing an artifact with one group — owner or Admin only.
+    async def artifact_unshare(artifact_id: str, group_id: str | None = None, users: list[str] | None = None) -> dict:
+        """Stop sharing an artifact with one group and/or specific people — owner or Admin only.
 
-        Removes the group and any Commenter/Editor role it held; every
-        other grant stays. The counterpart of ``artifact_share``.
+        Removes the group (and any Commenter/Editor role it held) and/or
+        the listed people's direct grants; every other grant stays. The
+        counterpart of ``artifact_share``.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
             group_id:       A group id or name (case-insensitive), or ``"everyone"``.
+            users:          Emails whose direct grant should be removed.
+                             At least one of ``group_id``/``users`` is required.
 
         Returns the new sharing state. Mirrors ``PUT /api/sharing/artifact/{id}``
-        and ``agnes artifact share --remove``.
+        and ``agnes artifact share --remove``/``--remove-user``.
         """
+        if not group_id and not users:
+            raise ValueError("group_id or users is required")
         artifact_id = await _artifact_id(artifact_id)
-        resolved = group_id
-        if group_id != "everyone":
+        resolved: str | None = None
+        if group_id is not None and group_id != "everyone":
             available = await _fetch_share_groups()
             resolved = _resolve_share_group_ids([group_id], available)[0]
+        elif group_id == "everyone":
+            resolved = group_id
         state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
-        group_ids = [g for g in (state.get("group_ids") or []) if g != resolved]
-        levels = {g: lv for g, lv in (state.get("levels") or {}).items() if g != resolved}
-        return await _artifact_call(
-            "put",
-            f"/api/sharing/artifact/{_path_segment(artifact_id)}",
-            json={"group_ids": group_ids, "levels": levels},
-        )
+        body: dict[str, Any] = {}
+        if group_id is not None:
+            body["group_ids"] = [g for g in (state.get("group_ids") or []) if g != resolved]
+            body["levels"] = {g: lv for g, lv in (state.get("levels") or {}).items() if g != resolved}
+        if users:
+            remove_set = {email.lower() for email in users}
+            body["users"] = [
+                {"email": u["email"], "level": u["level"]}
+                for u in (state.get("users") or [])
+                if u.get("email") and u["email"].lower() not in remove_set
+            ]
+        return await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Password")
     async def artifact_password(artifact_id: str, password: str | None = None, clear: bool = False) -> dict:

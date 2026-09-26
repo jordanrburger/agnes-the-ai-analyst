@@ -295,11 +295,18 @@ class TestAdminConfigureSSRF:
         """A public URL should pass SSRF validation (connection test may still fail)."""
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/configure",
-            json={"data_source": "keboola", "keboola_token": "tok", "keboola_url": "https://connection.keboola.com"},
-            headers=_auth(token),
-        )
+        # A 200 writes KEBOOLA_STORAGE_TOKEN / KEBOOLA_STACK_URL straight into
+        # os.environ; patch.dict restores the process env when the block exits.
+        with patch.dict("os.environ"):
+            resp = c.post(
+                "/api/admin/configure",
+                json={
+                    "data_source": "keboola",
+                    "keboola_token": "tok",
+                    "keboola_url": "https://connection.keboola.com",
+                },
+                headers=_auth(token),
+            )
         # Should NOT be 400 with SSRF message — may be 400 from failed connection test, or 200
         if resp.status_code == 400:
             assert "private" not in resp.json()["detail"].lower()

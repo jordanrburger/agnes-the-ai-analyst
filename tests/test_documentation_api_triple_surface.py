@@ -1123,6 +1123,22 @@ _EXEMPT: dict[str, str] = {
     "/api/chat/uploads/{upload_id}/attach": (
         "composer picker action, not an independent analyst/agent task — see the TEAG-212 comment above"
     ),
+    # People search (spec 2026-09-25 artifact people sharing, Task 5): backs
+    # the "Add person" type-ahead on the artifact sharing panel — one
+    # keystroke-driven picker query, web UI only. CLI and MCP callers that
+    # want to grant a person already have the address in hand (`agnes
+    # artifact share add <email>` / the corresponding MCP tool take an email
+    # directly) and have no use for a name/email substring type-ahead; a
+    # scriptable "find a user by partial name" task does not exist on either
+    # surface today. Same reasoning as `/api/admin/groups/member-search`
+    # above, narrower in scope (people who could be granted an artifact,
+    # not every user in a group).
+    "/api/artifacts/people": (
+        "type-ahead behind the artifact sharing panel's 'Add person' picker, web UI "
+        "only — CLI/MCP grant flows take an email directly and have no scriptable use "
+        "for a name/email substring search. Same reasoning as "
+        "/api/admin/groups/member-search above."
+    ),
     # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
     # else: two aggregate reads whose only consumer is that page's own fetch,
@@ -1498,6 +1514,20 @@ _EXEMPT: dict[str, str] = {
         "blast-radius surface CONTRIBUTING.md's standing exemptions caution "
         "against). The on-demand suggestion itself is triple-surface: "
         "`agnes artifact summary --suggest` / MCP `artifact_suggest_summary`"
+    ),
+    "/api/admin/artifacts/code-review/models": (
+        "the option list of the security check's model picker on "
+        "/admin/server-config — instance configuration UI support, like the "
+        "grandfathered GET/POST /api/admin/server-config it feeds; the value "
+        "itself is set through that endpoint (and so through `agnes admin "
+        "config apply`), which runs the same model probe as a guard"
+    ),
+    "/api/admin/artifacts/code-review/test": (
+        "the 'Test model' button next to that picker: one admin-only test "
+        "call to a model before choosing it. Instance configuration, not an "
+        "analyst task, and deliberately no MCP tool (an agent spending model "
+        "calls to poke the provider is no affordance); the save path already "
+        "runs the same probe for every CLI/API caller"
     ),
     "/api/admin/server-config/overlay": (
         "raw editable-section-only instance.yaml overlay — the export "

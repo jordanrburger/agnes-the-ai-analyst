@@ -1927,7 +1927,8 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.share.update": AuditEvent(
         "artifact.share.update",
         "mutation",
-        "An artifact's group grants and/or contribute/manage levels were changed.",
+        "An artifact's group grants, contribute/manage levels and/or direct per-person grants were changed "
+        "(params: group_ids, removed, levels, user_ids, removed_user_ids — ids only, never emails).",
     ),
     "artifact.ownership.transfer": AuditEvent(
         "artifact.ownership.transfer", "mutation", "An artifact's ownership was transferred to another user."
@@ -1978,6 +1979,13 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin approved a version's viewer-mode live data despite the security review ('approve anyway'), "
         "or revoked an approval; the reason is stored on the version.",
+    ),
+    "artifact.code_review.model_probe": AuditEvent(
+        "artifact.code_review.model_probe",
+        "mutation",
+        "An admin's test call to the model the artifact security check would use (the 'Test model' button, "
+        "or the check a save of a new model runs first); records the model, provider, outcome and reason, "
+        "and a failed check on save means the model was not saved.",
     ),
     "artifact.unlock": AuditEvent(
         "artifact.unlock",

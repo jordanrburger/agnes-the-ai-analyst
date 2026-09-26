@@ -129,6 +129,15 @@ class Artifact(Base):
     #: the snapshots servable — the audience rule guards who may read them.
     data_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     public_snapshot_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    # -- migration 0167 -- status-bar expiry: non-null only while status is
+    # 'final' (enforced by ArtifactService, not here); cleared on every
+    # transition away from 'final'.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # -- migration 0167 (fix round 2) -- per-artifact presentation-mode
+    # setting: 'off' (no reader-menu Present item; #present still works),
+    # 'available' (today's behaviour, the default), 'start' (the reader head
+    # opens straight into presentation mode).
+    presentation: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'available'"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -139,6 +148,7 @@ class Artifact(Base):
     __table_args__ = (
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
+        CheckConstraint("presentation IN ('off', 'available', 'start')", name="ck_artifacts_presentation"),
     )
 
 
@@ -222,6 +232,39 @@ class ArtifactGrant(Base):
     assigned_by: Mapped[str | None] = mapped_column(String, nullable=True)
     assigned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
+class ArtifactUserGrant(Base):
+    """A direct, per-user sharing grant (migration ``0167``, spec §1 Data).
+
+    Unlike :class:`ArtifactGrant`, which only carries the levels above plain
+    read for a GROUP (plain read is an ordinary ``resource_grants`` row so
+    ``/admin/access`` keeps working), a direct user grant needs no matching
+    ``resource_grants`` row: all three stored levels (``read`` /
+    ``contribute`` / ``manage``) live in this one table.
+
+    ``seen_at`` (fix round 1), not ``assigned_at``, drives the "New" badge:
+    it is NULL for a brand-new grant, set the first time the grantee opens
+    the artifact through a reader route (independent of the
+    ``readership_enabled`` switch — see ``app/api/artifacts_reader.py``'s
+    ``_record_read``), and left untouched by a level change.
+    """
+
+    __tablename__ = "artifact_user_grants"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    level: Mapped[str] = mapped_column(String, nullable=False)
+    assigned_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_artifact_user_grants_user", "user_id"),
+        CheckConstraint("level IN ('read', 'contribute', 'manage')", name="ck_artifact_user_grants_level"),
     )
 
 

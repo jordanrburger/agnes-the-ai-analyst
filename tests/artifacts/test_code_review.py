@@ -715,3 +715,27 @@ def test_no_review_model_keeps_the_default(monkeypatch):
     monkeypatch.setattr("app.instance_config.load_instance_config", lambda: {})
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert cr._extractor({"model": None})._model == DEFAULT_MODEL
+
+
+def test_the_read_only_gate_never_requests_a_review(env):
+    """``schedule=False`` (PR review round 4): a document GET renders the
+    hold for the status bar but must not mutate review state, so it answers
+    the same hold without queueing a never-reviewed version."""
+    svc, jobs, _ = env
+    pub = _create(svc, content={"html": SAFE})
+    svc.repo.set_data_settings(pub["id"], data_mode="viewer")  # bypasses the service hook
+    pub = svc.repo.get(pub["id"])
+    hold = cr.viewer_hold(pub, 1, repo=svc.repo, schedule=False)
+    assert hold["error"] == "code_review_pending"
+    assert not [k for k, _p, _key in jobs.enqueued if k == cr.JOB_KIND]
+    assert svc.repo.get_version(pub["id"], 1).get("code_review_state") is None
+
+
+def test_the_read_only_gate_does_not_re_request_a_stale_approval(env, monkeypatch):
+    svc, _jobs, _notes = env
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    monkeypatch.setattr(cr, "POLICY_VERSION", "2099-01-01.1")
+    monkeypatch.setattr(cr, "request_review", lambda *a, **k: pytest.fail("a read-only gate queued a review"))
+    assert cr.viewer_hold(pub, 1, repo=svc.repo, schedule=False)["error"] == "code_review_pending"

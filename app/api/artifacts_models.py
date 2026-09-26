@@ -97,6 +97,8 @@ class ArtifactOut(ArtifactReaderUrls):
     has_password: bool | None = None
     status: str | None = None
     trashed_at: Stamp | None = None
+    expires_at: Stamp | None = None
+    presentation: str | None = None
     head_mode: str | None = None
     head_version: int | None = None
     next_version: int | None = None
@@ -140,6 +142,8 @@ class ArtifactListItem(ArtifactDetail):
     my_tags: list[str] | None = None
     i_watch: bool | None = None
     webhook_count: int | None = None
+    shared_directly: bool | None = None
+    new_for_me: bool | None = None
 
 
 class ArtifactListResponse(_Out):
@@ -162,6 +166,16 @@ class ArtifactTagsResponse(_Out):
 class ArtifactTagsUpdateResponse(_Out):
     artifact_id: str
     tags: list[str]
+
+
+class ArtifactPersonMatch(_Out):
+    user_id: str
+    email: str
+    name: str | None = None
+
+
+class ArtifactPeopleSearchResponse(_Out):
+    data: list[ArtifactPersonMatch]
 
 
 class ArtifactByShareResponse(_Out):
@@ -582,6 +596,28 @@ class SummariesSettingsResponse(_Out):
     llm_enabled: bool
     locked_by_env: str | None = None
     model: SummariesModelInfo
+
+
+class CodeReviewModelOption(_Out):
+    id: str
+    label: str
+
+
+class CodeReviewModelsResponse(_Out):
+    provider: str | None = Field(default=None, description="anthropic | openai_compat | vertex; null = none configured")
+    default_model: str | None = Field(default=None, description="the model in the AI settings (used when empty)")
+    current_model: str = Field(description="the saved artifacts.code_review.model; empty = the default")
+    models: list[CodeReviewModelOption]
+    source: str = Field(description="provider (listed live) | curated (derived from the code)")
+
+
+class CodeReviewModelTestResponse(_Out):
+    ok: bool
+    provider: str | None = None
+    model: str | None = None
+    latency_ms: int | None = None
+    reason: str | None = Field(default=None, description="short failure code; null when ok")
+    detail: str
 
 
 class ArtifactsGcResponse(_Out):

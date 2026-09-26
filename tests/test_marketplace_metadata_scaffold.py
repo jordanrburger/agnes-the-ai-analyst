@@ -481,9 +481,8 @@ def test_comparable_view_detects_out_of_sync_then_in_sync(tmp_path):
 
 
 def test_cli_dry_run_json_prints_document_and_writes_nothing(tmp_path):
-    from typer.testing import CliRunner
-
     from cli.commands.marketplace import marketplace_app
+    from tests._cli import CliRunner
 
     _make_dept_howto(tmp_path)
     result = CliRunner().invoke(
@@ -498,9 +497,8 @@ def test_cli_dry_run_json_prints_document_and_writes_nothing(tmp_path):
 
 
 def test_cli_write_then_check_roundtrip(tmp_path):
-    from typer.testing import CliRunner
-
     from cli.commands.marketplace import marketplace_app
+    from tests._cli import CliRunner
 
     runner = CliRunner()
     _make_dept_howto(tmp_path)

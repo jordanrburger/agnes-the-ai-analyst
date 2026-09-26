@@ -75,6 +75,15 @@
 .pubmenu-btn:hover { opacity: .9; }
 .pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
 
+/* Presenting (spec §3): the presenter toolbar's own controls (including its
+   Exit button) cover this corner, and the toolbar itself already offers a
+   "Present" exit path — so the reader-menu button (and its panel, in case
+   it was already open) simply hides while 'html.agnes-presenting' is set,
+   rather than being lifted above the toolbar. Pure CSS, so it returns on
+   exit with no JS bookkeeping. */
+html.agnes-presenting .pubmenu-btn { display: none; }
+html.agnes-presenting .pubmenu { display: none; }
+
 .pubmenu {
   position: fixed;
   right: 1rem;
@@ -189,7 +198,31 @@
      (Reader role with comments closed, a Final artifact and a read-only
      view-as session all may not). */
   var mayComment = script.getAttribute("data-may-comment") === "1";
+  /* Fix round 2 (spec §3 Entry): 'off' drops the "Present" row below --
+     the `#present` URL fragment still works, this is only the menu offer. */
+  var presentationOff = script.getAttribute("data-presentation") === "off";
+  var pubStatus = script.getAttribute("data-status") || "";
+  var expiresAt = script.getAttribute("data-expires-at") || "";
   if (!share) { return; }
+
+  /* "Valid until {date}" (status bars design 2026-09-25 §2): the ONE place
+     an artifact's expiry date is always shown, regardless of the status
+     bar's own warning/expired window -- the bar itself stays silent outside
+     the last N days, so a reader who wants to know earlier looks here. */
+  function formatExpiryDate(iso) {
+    var deadline = new Date(iso);
+    if (isNaN(deadline.getTime())) { return ""; }
+    /* Same exclusive-instant handling as status-bar.js: `expires_at` is the
+       moment AFTER the last valid day, so the calendar day shown is one
+       instant earlier, read in UTC. */
+    var shown = new Date(deadline.getTime() - 1);
+    return shown.toLocaleDateString(undefined, {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      timeZone: "UTC"
+    });
+  }
 
   /* Built with createElement/textContent throughout rather than innerHTML:
      the share id arrives from the URL, and this script runs in a document
@@ -216,11 +249,16 @@
   btn.setAttribute("aria-controls", "pubmenu-panel");
   btn.setAttribute("aria-label", LABEL);
   btn.title = LABEL;
+  /* Agnes-injected chrome, not the author's document — the presenter
+     (present.js) excludes any node carrying this attribute when it builds
+     its slide model, so the menu button/panel never become slide content. */
+  btn.setAttribute("data-agnes-chrome", "");
 
   var panel = el("div", "pubmenu");
   panel.id = "pubmenu-panel";
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", LABEL);
+  panel.setAttribute("data-agnes-chrome", "");
   panel.hidden = true;
   panel.appendChild(el("h2", null, LABEL));
 
@@ -341,6 +379,25 @@
       "else or for reuse."
   );
 
+  /* Presentation mode (design spec §3): present.js listens for this event
+     rather than a link, since entering fills the window in place — there is
+     nothing to navigate to. Omitted entirely when the artifact's
+     presentation setting is 'off' -- the `#present` fragment still enters,
+     this is only the menu's own offer. */
+  if (!presentationOff) {
+    var presentBtn = el("button", null, "Present");
+    presentBtn.type = "button";
+    presentBtn.addEventListener("click", function () {
+      setOpen(false);
+      document.dispatchEvent(new CustomEvent("agnes:present"));
+    });
+    item(
+      presentBtn,
+      "Shows this document as slides. Mark slides explicitly with a " +
+        "`slide` class, or let Agnes split on headings or horizontal rules."
+    );
+  }
+
   var copy = el("button", "pubmenu-copy", "Copy link");
   copy.type = "button";
   var field = document.createElement("input");
@@ -364,6 +421,12 @@
       "already have.";
   if (readershipOn) {
     aboutNote += " Reads are recorded.";
+  }
+  if (pubStatus === "final" && expiresAt) {
+    var expiryDate = formatExpiryDate(expiresAt);
+    if (expiryDate) {
+      aboutNote += " Valid until " + expiryDate + ".";
+    }
   }
   item(
     link("/llms.txt", "About artifacts"),

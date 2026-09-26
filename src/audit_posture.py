@@ -879,6 +879,9 @@ POSTURE: dict[str, str] = {
     # because the `artifacts` section is not editable as a whole; the handler
     # writes the same row a server-config save does (with the diff).
     "PUT /api/admin/artifacts/summaries": "instance_config.update",
+    # The security check's model picker: one real test call through the
+    # review's client path. The handler writes its own row (outcome + reason).
+    "POST /api/admin/artifacts/code-review/test": "artifact.code_review.model_probe",
     # Wave 2 Task 5 (spec §3): readership + change webhooks.
     "POST /api/artifacts/{artifact_id}/webhooks": "artifact.webhook.create",
     "DELETE /api/artifacts/{artifact_id}/webhooks/{webhook_id}": "artifact.webhook.delete",
@@ -1879,6 +1882,7 @@ READ_POSTURE: dict[str, str] = {
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
     "GET /api/artifacts": "artifact.read",
     "GET /api/artifacts/tags": "exempt:self",
+    "GET /api/artifacts/people": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions/{number}": "artifact.read",
@@ -1905,6 +1909,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/artifacts/usage": "artifact.usage",
     # The switch's state + the configured provider/model name (never a key).
     "GET /api/admin/artifacts/summaries": "exempt:ui_support",
+    # The model picker's options: provider name and model ids, never a key.
+    "GET /api/admin/artifacts/code-review/models": "exempt:ui_support",
     # No cataloged read action exists for design systems (only their four
     # mutations do -- src.audit_events.CATALOG); the catalogue is readable
     # by every signed-in user (spec section 12) with nothing sensitive in a
@@ -1966,6 +1972,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/skill": "exempt:static",
     "GET /_pub/agent": "exempt:static",
     "GET /_pub/_static/{name}": "exempt:static",
+    "GET /_pub/_static/fonts/{path:path}": "exempt:static",
     # The one reader-host GET that is NOT a read: redeeming the handoff code
     # mints a 12-hour viewer session, so it declares the auth action and the
     # handler writes that row itself (with the host, never the code or the

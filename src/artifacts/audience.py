@@ -97,6 +97,7 @@ def audience_covers(
     artifact: dict,
     grant_group_ids: Iterable[str] | None = None,
     *,
+    grant_user_ids: Iterable[str] | None = None,
     identity_user_id: str | None = None,
     data_mode: str | None = None,
     visibility: str | None = None,
@@ -107,6 +108,11 @@ def audience_covers(
     Only ``shared`` mode has an account to answer for; ``viewer`` runs as the
     reader and ``none`` has no data. The keyword overrides describe a state
     about to be written (a settings change) rather than the stored one.
+
+    ``grant_user_ids`` follows the same "prospective set" convention as
+    ``grant_group_ids``: ``None`` means the artifact's current direct
+    (per-user) grants, ``[]`` means none, and a list is the set a caller is
+    about to write.
     """
     mode = data_mode if data_mode is not None else (artifact.get("data_mode") or "none")
     if mode != "shared":
@@ -121,9 +127,11 @@ def audience_covers(
         return False
     if not owner_covered(artifact, audience):
         return False
-    return not uncovered_groups(
+    if uncovered_groups(
         artifact, audience, grant_group_ids, visibility=visibility, instance_audience=instance_audience
-    )
+    ):
+        return False
+    return not uncovered_users(artifact, audience, grant_user_ids)
 
 
 def owner_covered(artifact: dict, allowed_group_ids: Iterable[str]) -> bool:
@@ -187,6 +195,41 @@ def uncovered_groups(
         return set()
     reach = effective_audience(artifact, grant_group_ids, visibility=visibility, instance_audience=instance_audience)
     return reach - allowed
+
+
+def uncovered_users(
+    artifact: dict,
+    allowed_group_ids: Iterable[str],
+    grant_user_ids: Iterable[str] | None = None,
+) -> list[str]:
+    """The directly-granted user ids the account's allowed groups do not
+    cover — empty when every direct grantee is reachable.
+
+    ``grant_user_ids`` defaults to the artifact's stored direct grants
+    (:meth:`src.repositories.artifacts_pg.ArtifactsPgRepository.share_user_ids`);
+    the sharing PUT passes the prospective set it is about to write instead,
+    same convention as :func:`uncovered_groups`. A user is covered when the
+    allowed list names ``Everyone``, intersects the user's OWN groups (never
+    a session's cached claims — :func:`_member_group_ids`), or the user is an
+    Admin — the same three ways :func:`owner_covered` covers the owner.
+    """
+    allowed = {str(g) for g in allowed_group_ids}
+    if everyone_group_id() in allowed:
+        return []
+    if grant_user_ids is None:
+        from src.repositories import artifacts_repo
+
+        grant_user_ids = artifacts_repo().share_user_ids(str(artifact["id"]))
+    uncovered: list[str] = []
+    for uid in grant_user_ids:
+        uid = str(uid)
+        groups = _member_group_ids(uid)
+        if allowed & groups:
+            continue
+        if _is_admin(groups):
+            continue
+        uncovered.append(uid)
+    return uncovered
 
 
 def require_audience(artifact: dict, *, status_code: int = 409) -> None:

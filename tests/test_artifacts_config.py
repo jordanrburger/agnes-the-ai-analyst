@@ -49,6 +49,8 @@ def test_artifacts_config_defaults(monkeypatch):
         "code_review_rerun_limit": 3,
         "code_review_rerun_window_seconds": 86_400,
         "code_review_error_cooldown_seconds": 600,
+        "status_bars_expiry_warning_days": 14,
+        "status_bars_draft_mode": "badge",
     }
 
 

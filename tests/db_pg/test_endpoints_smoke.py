@@ -4515,6 +4515,11 @@ KNOWN_UNTESTED = {
     # tests/db_pg/test_artifacts_list_api_pg.py; not duplicated here.
     "GET /api/artifacts/tags",
     "PUT /api/artifacts/{artifact_id}/tags",
+    # People search (spec 2026-09-25 Task 5) — PG-only; the repo query,
+    # the 422/401/429 gates and the DuckDB 501 fail-clean are all covered
+    # end to end by tests/db_pg/test_artifacts_people_search_pg.py; not
+    # duplicated here.
+    "GET /api/artifacts/people",
     # Link resolution — PG-only; needs a created artifact. Covered by
     # tests/db_pg/test_artifacts_api_pg.py.
     "GET /api/artifacts/by-share/{share_id}",
@@ -4945,6 +4950,10 @@ KNOWN_UNTESTED = {
     # covered by tests/test_artifacts_summaries_admin.py.
     "GET /api/admin/artifacts/summaries",
     "PUT /api/admin/artifacts/summaries",
+    # Security-check model picker: instance config + a model call,
+    # backend-independent; covered by tests/test_artifacts_code_review_model_picker.py.
+    "GET /api/admin/artifacts/code-review/models",
+    "POST /api/admin/artifacts/code-review/test",
     "GET /api/design-systems",
     "POST /api/design-systems",
     "GET /api/design-systems/{ref}",

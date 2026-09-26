@@ -6,7 +6,6 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
 from cli.query_hints import (
@@ -16,6 +15,7 @@ from cli.query_hints import (
     remote_table_hint,
     unregistered_table_hint,
 )
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
