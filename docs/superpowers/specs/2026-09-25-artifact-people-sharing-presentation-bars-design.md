@@ -41,7 +41,7 @@ route-matrix and DOM-model sections below.
 |---|---|
 | Scope of per-user grants | Artifacts only |
 | Finding a person | Type-ahead on name and email; any signed-in user may search |
-| Telling the person | Email when SMTP is configured, plus Telegram/Slack when the user has linked them; a "New" badge in *Shared with me* until first open |
+| Telling the person | Email when SMTP is configured, plus Telegram or Slack when the user has linked them (Telegram preferred when both are linked, so one message, not two); a "New" badge in *Shared with me* until first open |
 | Draft bar | Shown on every `draft` artifact, names the owner, cannot be dismissed |
 | Expiry | Only a `final` artifact may carry `expires_at`; every transition away from `final` clears it |
 | At expiry | Content stays readable; the bar turns red: "Expired on …, the content may be out of date" |
@@ -62,7 +62,8 @@ Following A3, there is no DuckDB step.
 | `user_id` | FK `users.id` ON DELETE CASCADE | PK part |
 | `level` | `read` / `contribute` / `manage` | CHECK constraint |
 | `assigned_by` | user id | |
-| `assigned_at` | timestamptz | drives the "New" badge |
+| `assigned_at` | timestamptz | when the grant was made |
+| `seen_at` | timestamptz, nullable | set when the grantee opens the reader route; drives the "New" badge (not `artifact_reads`, which stays opt-in) |
 
 All three levels live in the one table; a user grant needs no `resource_grants` row.
 The migration is registered in:
@@ -94,7 +95,7 @@ Every place that derives sharing state on its own is updated explicitly:
 
 | Place | Change |
 |---|---|
-| `artifacts_pg.py::list_view` (`reachable`, `_EDITS`, open counts) | include direct grants; project `shared_directly` and `new_for_me` (a direct grant with no `artifact_reads` row by this user since `assigned_at`) |
+| `artifacts_pg.py::list_view` (`reachable`, `_EDITS`, open counts) | include direct grants; project `shared_directly` and `new_for_me` (a direct grant whose own `seen_at` is still null) |
 | `app/web/router.py` list grouping (~:15078–15107) | a "Shared with you directly" bucket instead of falling through to Everyone; a "New" badge |
 | `app/services/library_sharing.py` visibility, as used by `app/api/sharing.py` GET/PUT responses and the list badge | artifact-aware: an artifact with direct grants only is "shared", never "private" |
 | `app/web/router.py::_artifact_shared_with` | list people as well as groups |
@@ -117,9 +118,12 @@ A user is covered when the account's allowed audience includes Everyone,
 intersects the user's groups, or the user is an admin (the `owner_covered` rule).
 The sharing PUT validates the complete resulting audience (retained plus new groups
 and people) before any write. So adding an uncovered person is refused with
-`409 audience_exceeded`, and the body names the people as well as the groups. Removing
-an uncovered person is always allowed. `ArtifactService.share_user_ids` sits next to
-`share_group_ids`.
+`409 audience_exceeded`, and the body names the people as well as the groups. A
+pure removal — the prospective `users` is a subset of the stored grants and
+`group_ids` is untouched — is exempt from the guard entirely: it can only shrink
+access, so it is always allowed even if it leaves someone else uncovered (that
+state may already exist and this call never widens it). `ArtifactService.share_user_ids`
+sits next to `share_group_ids`.
 
 ### API
 
@@ -176,8 +180,10 @@ When a committed PUT adds a user or raises their level, a post-commit
 step re-checks that the recipient is still active and still holds the grant, then sends:
 
 - **Email**, when SMTP is configured, through `send_smtp_email`.
-- **Telegram / Slack**, when the user has linked them, through the existing
-  `watch_delivery.send_telegram` / `send_slack` helpers.
+- **Telegram or Slack**, when the user has linked them, through the existing
+  `watch_delivery.send_telegram` / `send_slack` helpers — Telegram takes
+  priority when both are linked, mirroring watch delivery's single-channel
+  pattern, so a dual-linked person gets one message, not two.
 
 Content:
 - It carries the artifact title, the sharer's name, the role and the reader link built
@@ -188,14 +194,19 @@ Content:
 
 Removal or lowering sends nothing. A failed send is logged and never fails the share.
 
-The "New" badge in *Shared with me* needs no sending at all. It clears on the
-first read (`artifact_reads`).
+The "New" badge in *Shared with me* needs no sending at all. It clears the
+first time the grantee opens the reader route (`seen_at` on their own
+`artifact_user_grants` row) — regardless of whether they opt in to being
+counted as a reader, so it stays decoupled from opt-in readership tracking.
 
 ### Surfaces
 
 - **Web.** The *People & access* panel (`artifact_detail.html`, `artifacts.js`):
   - an "Add person" type-ahead;
-  - people listed with a role select and remove, next to groups;
+  - people listed with a role select and remove, next to groups, visible
+    only to the owner/Admin — unlike the group list, which every viewer
+    sees read-only, naming an individual is a step further than naming a
+    group;
   - the PUT sends only the side that changed.
 - **CLI.** `agnes artifact share <id> --user <email> [--level …]` and
   `--remove-user <email>`, both repeatable. The existing `--group` and
@@ -229,7 +240,9 @@ so omitted and null are distinct. Other fields keep today's behaviour.
 **Surfaces:**
 - settings API, `GET` artifact and `/p/{s}/meta`;
 - CLI `agnes artifact settings <id> --expires YYYY-MM-DD|none`;
-- MCP settings tool, where `expires_at` is null to clear;
+- MCP settings tool, where `expires_at` is the string `"none"` to clear
+  (the tool-call framework cannot tell an omitted argument from JSON
+  `null`, so it mirrors the CLI/API `--expires none` convention instead);
 - detail page, next to the status control;
 - the repository's selected columns and response models are updated.
 

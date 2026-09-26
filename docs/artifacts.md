@@ -268,6 +268,45 @@ are the audience the audience rule below checks (`409 audience_exceeded`).
 The page explains both refusals in plain words; a refused request leaves the
 sharing exactly as it was.
 
+**Sharing with individual people.** Alongside groups, the owner (or an
+Admin) can grant a Reader, Commenter or Editor role directly to named
+people — a **People with access** table right below **Groups with
+access**, visible only to the owner/Admin (unlike the group list, which
+every viewer sees read-only: naming an individual is a step further than
+naming a group). An **Add person** field does a type-ahead search
+(`GET /api/artifacts/people?q=&limit=`, open to any signed-in user, 2-64
+character query, active human accounts only, rate-limited); a person just
+added starts as Reader until the role is changed and saved. `PUT
+/api/sharing/artifact/{id}` carries the desired direct grants as `users:
+[{email, level}]`; for artifacts its `group_ids` becomes optional — omitted
+leaves groups untouched, `[]` clears them — so a people-only save can never
+revoke groups by accident, and the two also compose: a request can change
+both in one call. An email that is not an active human user answers `422
+unknown_user`; service accounts are refused. Adding a person the live-data
+audience does not cover is refused the same way an ungranted group is
+(`409 audience_exceeded`, naming the person); removing a person is always
+allowed even if it leaves someone else uncovered — that state already
+exists and this call only shrinks access. Groups, group levels, direct
+grants and the data-token invalidation commit together in one transaction.
+
+Adding someone directly, or raising their existing role, emails them (when
+SMTP is configured) with the artifact title, the new role and the reader
+link, and messages their linked Telegram or Slack — Telegram takes
+priority when both are linked, so a dual-linked person gets one message,
+not two. Removing or lowering access sends nothing, and a delivery failure
+never fails the share. Nothing sent ever carries a password, data token,
+query result, review finding or document content. Until a person opens the
+artifact for the first time, it shows a "New" badge for them in *Shared
+with me* — a marker on their own grant, so it is unaffected by opt-in
+readership tracking and clears the moment they visit, whether or not they
+opt in to being counted as a reader.
+
+CLI: `agnes artifact share <id> --user alice@example.com --level commenter`
+and `--remove-user alice@example.com` (both repeatable), alongside the
+existing `--group`/`--remove`. MCP: `artifact_share`/`artifact_unshare`
+take a `users` argument of emails, and `artifact_share_get` returns the
+direct grants.
+
 ## Live data
 
 Wave 2 (spec §2). An artifact's `data_mode` (`none` default, `shared`, or
@@ -1240,12 +1279,50 @@ comments, no content updates, for everyone including the owner (the owner
 can reopen it to `draft`). Settings that don't touch content — sharing,
 password, rotation, trash — stay allowed on a `final` artifact.
 
+**Expiry.** A `final` artifact may carry `expires_at`; a `draft` may not
+(`422 expiry_requires_final`), and every transition away from `final` —
+reopen to draft, trash, restore — clears it. `expires_at` is exclusive: a
+date-only input means the end of that UTC day (next-day 00:00:00Z), so an
+expiry set to "today" still reads "Valid until" through the rest of today
+and turns "Expired" exactly at tomorrow's UTC midnight, not at local
+midnight. A past value is accepted and simply shows as already expired.
+Set or clear it with `agnes artifact settings <id> --expires
+YYYY-MM-DD|none` (a full ISO datetime also works), through the settings
+API (`expires_at: null` clears it — the one settings field where an
+explicit JSON `null` means "clear", distinct from an omitted field), or
+through the MCP settings tool, which clears it with the string `"none"`
+(the tool-call framework cannot distinguish an omitted argument from a
+JSON `null`, so it mirrors the CLI convention instead).
+
 **Trash, restore, purge.** Trashing is soft: reader URLs 404, and a
 an Editor can restore it. Purge (owner/Admin only) destroys the rows and
 enqueues every blob key for deletion in the SAME transaction — a purge can
 only be called on an already-trashed artifact (`trash it first, then
 purge`). The blob-delete outbox is what the GC worker drains (see
 [Operations](#operations)).
+
+## Status bars
+
+Every reader-host document page (`/p/{share}`, `/v/{n}`, `/review/frame`;
+never `/raw` or a version embed) carries a small stack of bars, appended
+after the document like the reader menu — a script that stays inert until
+there is something to show, so a state change on an already-open page
+(an expiry deadline passing, a held version getting approved) can show or
+change a bar without a reload:
+
+| Bar | When | Says | Action |
+|---|---|---|---|
+| Draft | `status=draft` | "Draft · by {owner}" | Editors and above: "Mark as final" |
+| Valid until | `final` with a future `expires_at` | "Valid until {date}" | none |
+| Expired | `final` with a past `expires_at` | "Expired on {date} · the content may be out of date" | none |
+| Data held | viewer-mode live data and the rendered version is held | why, plus the hold's own detail | "Contact the author" (mailto), and "Agnes support" when `instance.support` is configured |
+
+The owner's email on the "Contact the author" link, and the held bar
+itself, only ever appear to a signed-in reader — an anonymous public-link
+visitor has no viewer-mode data of their own to hold, and is not shown the
+owner's address. In presentation mode the whole stack collapses to a
+corner badge (e.g. "Draft · Expired"), tapped to reveal the full bars; see
+[Presenting](#presenting).
 
 ## Presenting
 
