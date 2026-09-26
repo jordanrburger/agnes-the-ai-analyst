@@ -895,12 +895,14 @@ has one notifications section, and what it is depends on who you are there:
 
 Each event checkbox says what it means: *New version* (a new version was
 published), *Comment* (someone commented — on a passage or on the whole
-document — or a comment's status changed), *Read* (someone opened it).
+document — or a comment's status changed), *Read* (someone opened it),
+*Expiry* (the scheduled [expiry reminder](#expiry-reminders); URL webhooks
+only).
 
 URL webhooks are wave 2 (spec §3), manage-only, up to
 `artifacts.limits.max_webhooks_per_artifact` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
-non-empty subset of `read`/`version`/`comment`) validates the
+non-empty subset of `read`/`version`/`comment`/`expiry`) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
 resolved address must be public) and returns the signing **secret once**.
@@ -1301,6 +1303,33 @@ enqueues every blob key for deletion in the SAME transaction — a purge can
 only be called on an already-trashed artifact (`trash it first, then
 purge`). The blob-delete outbox is what the GC worker drains (see
 [Operations](#operations)).
+
+### Expiry reminders
+
+A `final` artifact with `expires_at` reminds its owner before the deadline
+and once it passes. The lead time, *Also remind editors* and *Send to agent*
+sit in the Lifecycle panel (`agnes artifact settings --remind-days
+N|off|default --remind-editors --remind-agent <slug>|none`, MCP
+`artifact_settings`); `artifacts.expiry_reminders.default_days` (default 14)
+and `.enforce` are the instance-wide default in `/admin/server-config`.
+
+The worker kind `artifacts-expiry-reminders` runs every 15 minutes (Postgres
+only; a no-op while `artifacts.enabled` is off). A reminder is *expiring*
+from `expires_at - days` and *expired* from `expires_at`; after downtime past
+the deadline only *expired* is sent. Each phase fires once per
+`expiry_revision` (the outbox `artifact_expiry_notices`); changing the
+expiry, the lead time or leaving `final` moves the revision, and a pending
+reminder for the old one is dropped, never sent.
+
+It goes to the owner — plus every Editor (`manage`, direct or through a
+group) with *Also remind editors* — by email and Telegram (else Slack):
+"“{title}” expires on {date}" / "… expired on {date}" and a **Review expiry**
+link to `/artifacts/{id}#lifecycle`. URL webhooks subscribed to `expiry` get
+the usual body with `kinds: ["expiry.expiring"|"expiry.expired"]` plus
+`expires_at` and `expiry_revision`. The chosen agent gets one run as the
+owner, through the same path as a watch agent, only while the owner may
+still run it. A failed channel never blocks the others. Only the title
+leaves; watchers are not notified.
 
 ## Status bars
 

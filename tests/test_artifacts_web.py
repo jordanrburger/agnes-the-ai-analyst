@@ -1229,8 +1229,10 @@ def test_owner_webhooks_offer_every_event_each_explained(web_client, owner_heade
     pub = _make_pub(fake_service, "Travel policy")
     body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
     events = body.split('id="pd-webhook-events"', 1)[1].split("</fieldset>", 1)[0]
-    for value in ("version", "comment", "read"):
+    for value in ("version", "comment", "read", "expiry"):
         assert f'value="{value}"' in events, value
+    # Expiry reminders are opt-in for a URL webhook (spec 2026-09-26 §1).
+    assert '<input type="checkbox" value="expiry">' in events and "Expiry" in events
     for gone in ("feedback", "proposal"):
         assert f'value="{gone}"' not in events, gone
     assert "Someone commented — on a passage or on the whole document." in events

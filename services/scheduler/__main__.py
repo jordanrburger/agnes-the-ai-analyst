@@ -581,6 +581,24 @@ def _next_action_mining_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no next-action-mining row")
         return None
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
+
+
+def _artifacts_expiry_reminders_schedule() -> "str | None":
+    """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
+    ``None`` (omitted, same discipline as :func:`_next_action_mining_schedule`).
+    A fixed cadence: it bounds how late a reminder may be, and is not an
+    operator knob."""
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifacts-expiry-reminders row")
+        return None
+    return "every 15m"
+
+
 def _session_topics_schedule() -> "str | None":
     """``every Nh``/``every Nm`` row for the ``session-topics-assign`` job
     (design 2026-09-16), or ``None`` when clustering is off.
@@ -861,6 +879,13 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "session-topics-assign": {
         "kind": "session-topics-assign",
         "idempotency_key": "session-topics-assign",
+    },
+    # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
+    # notice outbox is a Postgres-only table; the handler also no-ops while
+    # `artifacts.enabled` is off, which it reads live on every tick.
+    "artifacts-expiry-reminders": {
+        "kind": "artifacts-expiry-reminders",
+        "idempotency_key": "artifacts-expiry-reminders",
     },
 }
 
@@ -1368,6 +1393,21 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-topics-assign"],
+            )
+        )
+
+    # Artifact expiry reminders (spec 2026-09-26 §1) — Postgres only, see
+    # `_artifacts_expiry_reminders_schedule`.
+    expiry_sched = _artifacts_expiry_reminders_schedule()
+    if expiry_sched is not None:
+        jobs.append(
+            (
+                "artifacts-expiry-reminders",
+                expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-expiry-reminders"],
             )
         )
 

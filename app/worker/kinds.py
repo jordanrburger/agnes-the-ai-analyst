@@ -2128,6 +2128,13 @@ def dispatch_job(job: dict) -> dict | None:
     return result
 
 
+def _run_artifacts_expiry_reminders(payload: dict) -> dict:
+    """``artifacts-expiry-reminders`` — see ``app.worker.kinds_artifact_expiry``."""
+    from app.worker.kinds_artifact_expiry import run_expiry_reminders
+
+    return run_expiry_reminders(payload)
+
+
 def _run_support_sync(payload: dict) -> dict | None:
     """Retry half of the outbound support mirror.
 
@@ -2415,6 +2422,19 @@ def register_all_kinds() -> None:
             # the same artifact overlapping.
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-expiry-reminders",
+            handler=_run_artifacts_expiry_reminders,
+            lane=LIGHT_LANE,
+            # A scan query plus a bounded batch of sends (email, chat, job
+            # enqueues) — the same cost class as the other artifacts sweeps.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            # No retry: the next 15-minute tick picks up whatever is still
+            # pending, and a notice is claimed once whatever happens here.
+            retry_in_seconds=None,
         )
     )
     register_kind(

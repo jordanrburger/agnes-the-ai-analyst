@@ -121,7 +121,11 @@ READ_WINDOW_SECONDS = 900
 #: The closed vocabulary of change-webhook events (spec §3). A webhook's
 #: ``events`` is a non-empty subset of this tuple; ``read`` is for owner
 #: webhooks only (a reader's watch takes ``version`` and ``comment``).
-WEBHOOK_EVENTS = ("read", "version", "comment")
+#: ``expiry`` is an owner-webhook kind too: the scheduled expiry reminder
+#: (``app.worker.kinds_artifact_expiry``) sends ``kinds:
+#: ["expiry.expiring"|"expiry.expired"]``; it never goes through
+#: :meth:`ArtifactsService.notify_changed`.
+WEBHOOK_EVENTS = ("read", "version", "comment", "expiry")
 
 #: A document comment: one long Markdown contribution to one version. The
 #: body bound is in BYTES (UTF-8) — it is what the row costs — and is far

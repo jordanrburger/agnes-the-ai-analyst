@@ -2264,6 +2264,9 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-blob-delete": "job.run",
     "artifacts-reserved-expire": "job.run",
     "artifacts-reconcile": "job.run",
+    # Expiry reminders (spec 2026-09-26 §1): content-free sends to the owner
+    # (and Editors), URL webhooks and the chosen agent; no row of its own.
+    "artifacts-expiry-reminders": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,

@@ -6,8 +6,16 @@
   artifact settings --remind-days/--remind-editors/--remind-agent`, or the
   `artifact_settings` MCP tool. An admin can set the instance-wide default
   lead time and enforce it for every artifact in `/admin/server-config`
-  (`artifacts.expiry_reminders.*`). The reminders themselves — the scheduled
-  send — ship in follow-up work; this only wires up the settings.
+  (`artifacts.expiry_reminders.*`).
+- Artifacts: expiry reminders are sent. Every 15 minutes a final artifact
+  nearing (or past) its `expires_at` reminds its owner — and, when asked, its
+  Editors — by email and Telegram/Slack, with a "Review expiry" link; URL
+  webhooks can subscribe to the new `expiry` event (`kinds:
+  ["expiry.expiring"|"expiry.expired"]`, the detail page's "Expiry"
+  checkbox, `agnes artifact webhook add --events …,expiry`, MCP
+  `artifact_webhook_add`), and the chosen agent gets one run as the owner.
+  Each reminder goes out once per expiry; changing the expiry drops a
+  pending one.
 
 ### Internal
 - Added the schema for artifact expiry reminders and workspace usage

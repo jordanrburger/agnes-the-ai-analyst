@@ -104,6 +104,7 @@ class TestRegisterAllKinds:
         "artifacts-blob-delete",
         "artifacts-reserved-expire",
         "artifacts-reconcile",
+        "artifacts-expiry-reminders",
         "artifacts-refresh",
         "session-facets",
         "next-action-mining",

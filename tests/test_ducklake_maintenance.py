@@ -148,6 +148,7 @@ class TestRegistration:
             "artifacts-blob-delete",
             "artifacts-reserved-expire",
             "artifacts-reconcile",
+            "artifacts-expiry-reminders",
             "artifacts-refresh",
             "artifact-webhook-deliver",
             "artifact-watch-deliver",

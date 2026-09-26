@@ -7521,7 +7521,7 @@ def register_foundation_tools(
     async def artifact_webhook_add(
         artifact_id: str,
         url: str,
-        events: list[Literal["read", "version", "comment"]] | None = None,
+        events: list[Literal["read", "version", "comment", "expiry"]] | None = None,
     ) -> dict:
         """Register a webhook that fires ``artifact.changed`` on this artifact — owner or manager only.
 
@@ -7534,8 +7534,9 @@ def register_foundation_tools(
             artifact_id: The artifact's id, share id, or reader link.
             url:            The receiver URL Agnes will POST deliveries to.
             events:         Which change kinds to subscribe to. Defaults to
-                             all three: ``read``, ``version``, ``comment``
-                             (a comment of either kind, or a change to one).
+                             ``read``, ``version``, ``comment`` (a comment of
+                             either kind, or a change to one); ``expiry``
+                             (opt-in) adds the scheduled expiry reminder.
 
         Returns ``{"id", "url", "events", "secret", ...}``. Mirrors
         ``POST /api/artifacts/{id}/webhooks`` and

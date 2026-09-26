@@ -1340,7 +1340,7 @@ def webhook_add(
     events: str = typer.Option(
         "read,version,comment",
         "--events",
-        help="Comma-separated subset of read,version,comment",
+        help="Comma-separated subset of read,version,comment,expiry (expiry: the scheduled expiry reminder)",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

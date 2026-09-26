@@ -3794,9 +3794,10 @@ one read per reader per artifact per 15 minutes on `GET /p/{share_id}`,
 `{summary: {readers, anonymous, last_read_at, by_version}, recent: [...]}`.
 
 A change webhook (`GET`/`POST`/`DELETE …/webhooks[/{id}]`, manage, ≤5 per
-artifact) fires on a subset of `read`/`version`/`comment`/`proposal`/`feedback`
-events — a version submitted or promoted, a comment or reply, a proposal,
-feedback sent or resolved, or a recorded read. `POST` validates the URL through the same
+artifact) fires on a subset of `read`/`version`/`comment`/`expiry`
+events — a version submitted or promoted, a comment or reply, a recorded
+read, or the scheduled expiry reminder (`kinds: ["expiry.expiring"|"expiry.expired"]`
+plus `expires_at` and `expiry_revision`). `POST` validates the URL through the same
 resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
 resolved address must be public) and returns the signing **secret once** —

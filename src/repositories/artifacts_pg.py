@@ -1638,6 +1638,59 @@ class ArtifactsPgRepository:
             {"err": error, "delivered": delivered, "id": notice_id},
         )
 
+    def expiry_reminder_candidates(self, *, horizon: datetime) -> list[dict[str, Any]]:
+        """Final artifacts with an ``expires_at`` at or before ``horizon``
+        whose CURRENT revision has not yet claimed its ``expired`` notice —
+        what the reminder scan considers. The effective lead time (instance
+        default, enforcement) is resolved by the caller, not here; an
+        artifact fully reminded for its revision drops out of the scan."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT a.id, a.expires_at, a.expiry_revision, a.expiry_reminder_days FROM artifacts a "
+                        "WHERE a.status = 'final' AND a.expires_at IS NOT NULL AND a.expires_at <= :horizon "
+                        "AND NOT EXISTS (SELECT 1 FROM artifact_expiry_notices n WHERE n.artifact_id = a.id "
+                        "AND n.expiry_revision = a.expiry_revision AND n.phase = 'expired') "
+                        "ORDER BY a.expires_at, a.id"
+                    ),
+                    {"horizon": horizon},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def expiry_reminder_recipients(self, artifact_id: str, *, include_editors: bool) -> list[dict[str, Any]]:
+        """Who an expiry reminder goes to, resolved NOW: the owner, plus —
+        when ``include_editors`` — every user holding ``manage`` directly
+        or through a group. Active users only, each once, owner first."""
+        editors = (
+            "UNION SELECT g.user_id, 1 FROM artifact_user_grants g "
+            "WHERE g.artifact_id = :pid AND g.level = 'manage' "
+            "UNION SELECT m.user_id, 1 FROM artifact_grants ag "
+            "JOIN user_group_members m ON m.group_id = ag.group_id "
+            "WHERE ag.artifact_id = :pid AND ag.level = 'manage' "
+            if include_editors
+            else ""
+        )
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT u.id, u.email, u.name, MIN(r.rank) AS rank FROM ("
+                        "SELECT owner_user_id AS user_id, 0 AS rank FROM artifacts WHERE id = :pid "
+                        f"{editors}"
+                        ") r JOIN users u ON u.id = r.user_id WHERE u.active IS NOT FALSE "
+                        "GROUP BY u.id, u.email, u.name ORDER BY MIN(r.rank), u.id"
+                    ),
+                    {"pid": artifact_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [{"id": r["id"], "email": r["email"], "name": r["name"]} for r in rows]
+
     # -- usage-telemetry outbox (migration 0168) -------------------------
     def append_usage_event(
         self,

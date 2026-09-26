@@ -141,6 +141,18 @@ def test_create_webhook_refuses_an_event_outside_the_vocabulary():
         svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["bogus"])
 
 
+def test_create_webhook_accepts_the_expiry_event():
+    """Expiry reminders (spec 2026-09-26 §1) reach URL webhooks subscribed
+    to ``expiry``."""
+    svc = _service(_pub())
+
+    row = svc.create_webhook(
+        actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["expiry", "version"]
+    )
+
+    assert row["events"] == ["expiry", "version"]
+
+
 def test_create_webhook_requires_at_least_one_event():
     svc = _service(_pub())
 
