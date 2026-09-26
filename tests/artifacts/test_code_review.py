@@ -535,6 +535,10 @@ U2 = {"id": "u2", "level": "manage"}
 def test_an_unapproved_caller_cannot_switch_to_viewer(env, groups):
     svc, _jobs, _ = env
     pub = _create(svc, content={"html": SAFE})
+    # A real Editor grant: the data-settings write re-derives the caller's
+    # level under the reach lock rather than trusting the actor's "manage".
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "manage"}, actor_id="u1")
     with pytest.raises(ArtifactError) as exc:
         svc.set_data_settings(actor=U2, artifact_id=pub["id"], data_mode="viewer")
     assert exc.value.code == "viewer_data_author_not_approved" and exc.value.status == 403
@@ -704,7 +708,7 @@ def test_the_review_model_overrides_an_ai_block(monkeypatch):
 def test_the_review_model_applies_with_env_only_credentials(monkeypatch):
     # No `ai:` block: the factory falls back to env credentials, and the
     # override must still win over the factory's default model.
-    monkeypatch.setattr("app.instance_config.load_instance_config", lambda: {})
+    monkeypatch.setattr("app.instance_config.load_instance_config", dict)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert cr._extractor({"model": "claude-opus-5-5"})._model == "claude-opus-5-5"
 
@@ -712,6 +716,6 @@ def test_the_review_model_applies_with_env_only_credentials(monkeypatch):
 def test_no_review_model_keeps_the_default(monkeypatch):
     from connectors.llm.factory import DEFAULT_MODEL
 
-    monkeypatch.setattr("app.instance_config.load_instance_config", lambda: {})
+    monkeypatch.setattr("app.instance_config.load_instance_config", dict)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert cr._extractor({"model": None})._model == DEFAULT_MODEL
