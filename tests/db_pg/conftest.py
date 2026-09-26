@@ -128,6 +128,36 @@ def _worker_database_name(worker_id: str) -> str | None:
     return None if worker_id == "master" else f"agnes_{worker_id}"
 
 
+#: Lock-table slots per connection on the test server (Postgres default: 64).
+_TEST_MAX_LOCKS_PER_TRANSACTION = 1024
+
+
+def _configure_new_pgdata() -> None:
+    """Give every pgserver data dir this run creates a larger lock table.
+
+    - A per-test ``DROP SCHEMA public CASCADE`` / ``alembic upgrade head`` locks
+      every object in the schema; several workers doing it at once on the shared
+      server exhaust the default table (``out of shared memory``).
+    - Runs inside pgserver's interprocess lock, between ``initdb`` and the first
+      start, and only for a data dir it just initialised.
+    """
+    from pixeltable_pgserver.postgres_server import PostgresServer
+
+    if getattr(PostgresServer.ensure_pgdata_inited, "_agnes_configured", False):
+        return
+    original = PostgresServer.ensure_pgdata_inited
+
+    def ensure_pgdata_inited(self) -> None:
+        fresh = not (self.pgdata / "PG_VERSION").exists()
+        original(self)
+        if fresh:
+            with open(self.pgdata / "postgresql.conf", "a", encoding="utf-8") as conf:
+                conf.write(f"\nmax_locks_per_transaction = {_TEST_MAX_LOCKS_PER_TRANSACTION}\n")
+
+    ensure_pgdata_inited._agnes_configured = True
+    PostgresServer.ensure_pgdata_inited = ensure_pgdata_inited
+
+
 def _start_dedicated_pgserver() -> Iterator[str]:
     """A private, throwaway Postgres for one fixture — the pre-sharing behavior.
 
@@ -147,6 +177,7 @@ def _start_dedicated_pgserver() -> Iterator[str]:
 
     tmpdir = tempfile.mkdtemp(prefix="agnes-pgserver-")
     server = None
+    _configure_new_pgdata()
     try:
         server = pgserver.get_server(tmpdir, cleanup_mode="stop")
         (Path(tmpdir) / OWNER_SENTINEL).write_text(str(os.getpid()), encoding="utf-8")
@@ -200,6 +231,7 @@ def _start_pgserver(testrun_uid: str, worker_id: str) -> Iterator[str]:
     pgdata.mkdir(parents=True, exist_ok=True)
 
     server = None
+    _configure_new_pgdata()
     try:
         # Idempotent + interprocess-locked: the first worker to arrive runs
         # initdb and starts the postmaster, the rest attach to it.
@@ -445,23 +477,14 @@ def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
     yield request.param
 
 
-@pytest.fixture
-def seeded_app_both(state_backend, tmp_path, monkeypatch):
-    """Backend-parametrized TestClient with seeded admin + analyst users.
-
-    Drop-in for tests that want to verify endpoint behaviour identically
-    against DuckDB and Postgres. Returns the same dict shape as the
-    legacy ``seeded_app`` fixture (client + token strings + env), with
-    one extra key ``backend`` for diagnostic assertions.
-    """
+def _seed_both(state_backend, tmp_path, monkeypatch) -> dict:
+    """Per-test env + seed for the ``seeded_app_both`` fixtures: admin + analyst users and tokens."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
     for sub in ("extracts", "analytics", "state", "notifications"):
         (tmp_path / sub).mkdir(exist_ok=True)
 
     from app.auth.jwt import create_access_token
-    from app.main import create_app
-    from fastapi.testclient import TestClient
     from src.repositories import users_repo, user_group_members_repo
 
     if state_backend == "duckdb":
@@ -489,28 +512,83 @@ def seeded_app_both(state_backend, tmp_path, monkeypatch):
             admin_gid = conn_.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")).scalar()
 
     user_group_members_repo().add_member("admin1", admin_gid, source="system_seed")
-
-    app = create_app()
-    # ``state_backend`` above ALWAYS reloads ``src.repositories`` (even for
-    # the "duckdb" param — the fixture's docstring parametrization runs it
-    # unconditionally), which rebinds ``RequiresPostgresBackend`` to a NEW
-    # class object; ``app.main`` registered its 501-translation handler
-    # against the pre-reload one, so a genuinely PG-only repository raised
-    # here would miss the handler and surface as a raw 500 instead of the
-    # typed 501. Same repair as ``_parity_sweep_util.build_seeded_client``
-    # applies here for the same reason — see that function's docstring.
-    from tests.db_pg._parity_sweep_util import _reregister_requires_pg_handler
-
-    _reregister_requires_pg_handler(app)
-    client = TestClient(app)
-
     return {
-        "client": client,
         "admin_token": create_access_token("admin1", "admin@test.com"),
         "analyst_token": create_access_token("analyst1", "analyst@test.com"),
         "backend": state_backend,
         "data_dir": tmp_path,
     }
+
+
+def _client_for(app, client_cls=None):
+    """A TestClient on ``app`` with app/main's typed-501 handler re-bound.
+
+    - ``state_backend`` reloads ``src.repositories``; the re-bind keeps the
+      typed 501 should that reload ever mint a new ``RequiresPostgresBackend``
+      (see ``tests/_backend_pin.py``).
+    """
+    from fastapi.testclient import TestClient
+
+    from tests.db_pg._parity_sweep_util import _reregister_requires_pg_handler
+
+    _reregister_requires_pg_handler(app)
+    return (client_cls or TestClient)(app)
+
+
+def _shared_app_client_cls():
+    from fastapi.testclient import TestClient
+
+    class SharedAppClient(TestClient):
+        """TestClient for the session-shared app that refuses to run its lifespan.
+
+        - The streamable MCP session manager starts once per app instance, so a
+          second lifespan on the shared app would run without it.
+        - Tests that need the lifespan take ``seeded_app_both_fresh``.
+        """
+
+        def __enter__(self):
+            raise RuntimeError(
+                "seeded_app_both's client wraps the session-shared app; entering it runs the "
+                "ASGI lifespan, which may run once per app. Use seeded_app_both_fresh."
+            )
+
+    return SharedAppClient
+
+
+@pytest.fixture
+def seeded_app_both(state_backend, tmp_path, monkeypatch, _shared_seeded_app):
+    """Backend-parametrized TestClient with seeded admin + analyst users.
+
+    Drop-in for tests that want to verify endpoint behaviour identically
+    against DuckDB and Postgres. Returns the same dict shape as the
+    legacy ``seeded_app`` fixture (client + token strings + env), with
+    one extra key ``backend`` for diagnostic assertions.
+
+    - The app is the session-shared one (``_shared_seeded_app``); the backend,
+      DATA_DIR, seed and TestClient are per test.
+    - The client cannot be entered as a context manager (no lifespan), and the
+      ``/uploads`` mount points at the DATA_DIR of whichever test built the app
+      (``tests/test_shared_app_uploads_binding.py``); use ``seeded_app_both_fresh``
+      for either.
+    - Teardown restores ``app.state`` and clears ``dependency_overrides``, as
+      ``seeded_app`` does.
+    """
+    result = _seed_both(state_backend, tmp_path, monkeypatch)
+    app, pristine_state = _shared_seeded_app
+    yield {"client": _client_for(app, _shared_app_client_cls()), **result}
+
+    app.state._state.clear()
+    app.state._state.update(pristine_state)
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def seeded_app_both_fresh(state_backend, tmp_path, monkeypatch):
+    """``seeded_app_both`` on its own fresh ``create_app()``, for tests that run the ASGI lifespan."""
+    result = _seed_both(state_backend, tmp_path, monkeypatch)
+    from app.main import create_app
+
+    return {"client": _client_for(create_app()), **result}
 
 
 # ---------------------------------------------------------------------------
