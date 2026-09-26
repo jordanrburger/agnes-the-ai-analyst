@@ -93,7 +93,9 @@ def transfer_ownership(
                 },
             )
         with repo.engine.begin() as conn:
-            repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner)
+            # The expiry-reminder agent runs AS the owner — the old owner's
+            # agent must never run for the new one, so the choice is cleared.
+            repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner, expiry_reminder_agent_id=None)
             repo.remove_user_grant(conn, artifact_id, new_owner)
             repo.bump_share_generation(conn, artifact_id)
     updated = repo.get(artifact_id)

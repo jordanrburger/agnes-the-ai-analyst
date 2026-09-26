@@ -29,6 +29,13 @@ docker compose -f $F up -d --build
 .venv/bin/python tests/e2e/artifacts/demo/seed.py
 ```
 
+Stack mohl mezitím někdo resetovat (`down -v`, přestavba pro jiný test).
+Pak v seznamu Artifacts chybí demo artefakty (*Test 01*–*Test 16*, návod
+„Artifacts — user test guide“) i dříve publikované ukázky. Stačí znovu
+spustit `seed.py` výše: je idempotentní, chybějící doplní a existující
+nezduplikuje. Kontrola: http://localhost:8010/artifacts ukazuje *Test 10 —
+Company knowledge (Final)*.
+
 Stack obsahuje službu `otlp-sink`: malý přijímač, který uloží každý POST a
 vrátí ho na http://localhost:4318/received. Agnes normálně posílá jen na
 veřejnou `https` adresu. Testovací stack proto pro jediný host `otlp-sink`
@@ -81,8 +88,10 @@ docker compose -f $F exec -T app /opt/venv/bin/python -c \
 ```
 
 Lokálně není nastavený e-mail (SMTP), Telegram/Slack ani chat pro agenty.
-Tyto kanály proto doručit nejdou. Scénář u nich ověřuje jen to, že se o
-doručení Agnes pokusila a selhání zapsala. Webhook ověříte celý.
+Chybějící kanál není chyba: Agnes ho přeskočí, nic nezaloguje a připomínku
+nepovažuje za selhanou. Scénář proto u těchto kanálů ověřuje, komu by
+připomínka šla (příjemci) a že záznam v `artifact_expiry_notices` nemá
+chybu. Webhook ověříte celý.
 
 ---
 
@@ -92,10 +101,14 @@ doručení Agnes pokusila a selhání zapsala. Webhook ověříte celý.
 Artifacts a v ní artefakt *Test 10 — Company knowledge (Final)*. Rozbalte
 panel **Lifecycle**.
 
-- Očekáváno: pole *Remind before expiry (days)* je prázdné, v nápovědě stojí
-  „Default (14)“. Pod ním je zaškrtávátko *Also remind editors* (vypnuté) a
-  pole *Send to agent*. Dole je věta „Expiry marks the content as out of
-  date; it does not remove access or stop live data.“
+- Očekáváno: vedle sebe jsou *Status* a *Valid until* (obě pole na stejné
+  výšce), pod nimi *Remind before expiry (days)* a *Send to agent*. Pole
+  s počtem dní je prázdné a šedě v něm stojí „Default (14)“; pod ním je
+  nápověda „0 turns reminders off; leave blank for the instance default.“
+  Pole *Send to agent* je prázdné s šedým „Agent slug (optional)“. Pod
+  nimi je zaškrtávátko *Also remind editors* (vypnuté) a věta „Expiry
+  marks the content as out of date; it does not remove access or stop live
+  data.“
 
 **A2. Změna.** Vyplňte 7 a klikněte na **Save**. Obnovte stránku.
 
@@ -104,19 +117,19 @@ panel **Lifecycle**.
 **A3. Vypnutí a návrat k výchozí hodnotě.** Zadejte 0 a uložte. Pak pole
 vymažte a uložte znovu.
 
-- Očekáváno: s hodnotou 0 jsou připomínky vypnuté. Po vymazání je v poli
-  opět „Default (14)“. Hodnota mimo 0–365 (třeba 400) se neuloží a
+- Očekáváno: s hodnotou 0 jsou připomínky vypnuté (po obnovení pole
+  ukazuje 0). Po vymazání je v poli opět šedé „Default (14)“. Hodnota mimo 0–365 (třeba 400) se neuloží a
   zobrazí se chyba.
 
 **A4. Admin vynutí jednotnou lhůtu.** Otevřete
-http://localhost:8010/admin/server-config a sekci **Artifacts security check
-& usage telemetry**. Nastavte `expiry_reminders.default_days` = 10 a
+http://localhost:8010/admin/server-config a sekci **Artifacts: security check,
+expiry reminders & usage telemetry**. Nastavte `expiry_reminders.default_days` = 10 a
 `expiry_reminders.enforce` = true, pak uložte. Vraťte se k *Test 10* do
 panelu Lifecycle.
 
-- Očekáváno: pole s počtem dní je zašedlé a ukazuje „Default (10)“ s
-  vysvětlením „An admin enforces one reminder lead time for every
-  artifact.“ *Also remind editors* a *Send to agent* jdou dál měnit.
+- Očekáváno: pole s počtem dní je zašedlé (nejde upravit), šedě v něm
+  stojí „Default (10)“ a nápověda pod ním zní „An admin enforces one
+  reminder lead time for every artifact.“ *Also remind editors* a *Send to agent* jdou dál měnit.
 - Kontrola přes API:
   `curl -s -X PATCH http://localhost:8010/api/artifacts/<id> -H 'content-type: application/json' -d '{"expiry_reminder_days": 3}'`
   vrátí `409` s `expiry_reminder_enforced`.
@@ -150,31 +163,44 @@ připomínek (0.3).
 `bob@example.com` jako **Editor**. V Lifecycle zaškrtněte *Also remind
 editors*, změňte datum (tím vznikne nová připomínka) a spusťte úlohu.
 
-- Očekáváno: SMTP lokálně chybí, takže výstup úlohy ukáže dvě hlášky
-  `artifact-notify: email failed for <user id>`: jednu pro vlastníka a
-  jednu pro Boba. Webhook přijde jako v B1. V produkci by oba dostali
-  e-mail „“Test 10 …” expires on …“ s odkazem **Review expiry**.
-- Bez zaškrtnutí přijde jen jedna hláška, pro vlastníka.
+- Očekáváno: výstup úlohy obsahuje `delivered: 1` a webhook přijde jako
+  v B1. SMTP lokálně chybí, takže e-mail se vůbec nezkouší a ve výstupu ani
+  v logu **není** žádná hláška o e-mailu. V produkci by vlastník i Bob
+  dostali e-mail „“Test 10 …” expires on …“ s odkazem **Review expiry**
+  (vede na panel Lifecycle).
+- Záznam připomínky je bez chyby (`last_error` je prázdné):
+  `docker compose -f $F exec -T postgres psql -U agnes -d agnes -c "select phase, expiry_revision, delivered_at, last_error from artifact_expiry_notices order by created_at"`
+- Komu by připomínka šla (`<id>` je id artefaktu *Test 10* z adresy
+  detailu):
+  `docker compose -f $F exec -T app /opt/venv/bin/python -c "from src.repositories import artifacts_repo; print([u['email'] for u in artifacts_repo().expiry_reminder_recipients('<id>', include_editors=True)])"`
+  Očekáváno: vlastník a `bob@example.com`. S `include_editors=False`
+  (odpovídá nezaškrtnutému *Also remind editors*) jen vlastník.
 
 **B3. Připomínka agentovi.** Na http://localhost:8010/agents vytvořte
 agenta, třeba se slugem `expiry-helper`. V Lifecycle vyplňte *Send to agent*
 = `expiry-helper`, uložte, změňte datum a spusťte úlohu.
 
-- Očekáváno: slug agenta, kterého neexistuje nebo ho vlastník nesmí
-  spustit, uložit nejde (`invalid_reminder_agent`). U existujícího agenta
-  úloha lokálně zapíše „agent run not started … chat is turned off“, protože
-  chat tu není zapnutý. Selhání agenta nezablokuje webhook ani e-mail.
-  S chatem by agent dostal jeden běh s jednořádkovým shrnutím.
-- Stav připomínek lze ověřit i v databázi:
-  `docker compose -f $F exec -T postgres psql -U agnes -d agnes -c "select phase, expiry_revision, delivered_at, last_error from artifact_expiry_notices order by created_at"`
-  (například `last_error = failed: email,agent`).
+- Očekáváno: slug agenta, který neexistuje nebo ho vlastník nesmí spustit,
+  uložit nejde (`invalid_reminder_agent`). Po uložení a obnovení stránky
+  pole ukazuje slug `expiry-helper` (ne interní id agenta).
+- Lokálně není zapnutý chat, takže agent se spustit nemůže. To je stejně
+  jako u SMTP chybějící kanál, ne chyba: úloha doručí webhook, záznam
+  v `artifact_expiry_notices` má `last_error` prázdné a v logu není hláška
+  o agentovi. S chatem by agent dostal jeden běh (jako vlastník artefaktu)
+  s jednořádkovým shrnutím a odkazem na Lifecycle.
+- `last_error = failed: agent` se objeví jen tehdy, když běh agenta
+  opravdu selže na instanci, kde agenti běžet mohou, například agenta
+  mezitím někdo smazal nebo vlastník ztratil přístup k chatu. Lokálně bez
+  chatu to nenastane. Selhání agenta nikdy nezablokuje webhook ani e-mail.
+- Předání vlastnictví (admin, panel *Transfer ownership (Admin)* v detailu) volbu agenta
+  vymaže: agent předchozího vlastníka nikdy neběží za nového.
 
 ---
 
 ## C. Nastavení telemetrie
 
 **C1. Konfigurace.** Na http://localhost:8010/admin/server-config v sekci
-**Artifacts security check & usage telemetry** nastavte:
+**Artifacts: security check, expiry reminders & usage telemetry** nastavte:
 
 | Pole | Hodnota |
 |---|---|

@@ -310,6 +310,46 @@ def test_api_expiry_reminder_settings_round_trip(state_backend, seeded_app_both)
     assert cleared_agent.json()["expiry_reminder_agent_id"] is None
 
 
+def test_api_expiry_reminder_recipients_are_manager_only(state_backend, seeded_app_both):
+    """The reminder agent and the "remind editors" flag are the managers'
+    business: a Reader sees neither, on the detail or in the list."""
+    _skip_unless_pg(state_backend)
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="agt_reminder2", owner_user_id="analyst1", name="Reminder Bot", slug="reminder-bot2")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader_tok = _auth(_other_user(state_backend))
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+    assert (
+        c.patch(
+            base, json={"expiry_remind_editors": True, "expiry_reminder_agent_id": "reminder-bot2"}, headers=tok
+        ).status_code
+        == 200
+    )
+    shared = c.put(
+        f"/api/sharing/artifact/{pub['id']}",
+        json={"users": [{"email": "other@test.com", "level": "read"}]},
+        headers=tok,
+    )
+    assert shared.status_code == 200, shared.text
+
+    owner_view = c.get(base, headers=tok).json()
+    assert owner_view["expiry_reminder_agent_id"] == "agt_reminder2"
+    assert owner_view["expiry_remind_editors"] is True
+
+    reader_view = c.get(base, headers=reader_tok)
+    assert reader_view.status_code == 200, reader_view.text
+    assert "expiry_reminder_agent_id" not in reader_view.json()
+    assert "expiry_remind_editors" not in reader_view.json()
+
+    rows = c.get("/api/artifacts?view=shared", headers=reader_tok).json()["data"]
+    (row,) = [r for r in rows if r["id"] == pub["id"]]
+    assert "expiry_reminder_agent_id" not in row and "expiry_remind_editors" not in row
+    (own_row,) = [r for r in c.get("/api/artifacts?view=mine", headers=tok).json()["data"] if r["id"] == pub["id"]]
+    assert own_row["expiry_reminder_agent_id"] == "agt_reminder2"
+
+
 def test_api_expiry_reminder_days_out_of_range_is_422(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])

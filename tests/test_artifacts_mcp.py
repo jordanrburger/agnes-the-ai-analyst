@@ -1260,6 +1260,19 @@ def test_settings_remind_days_sets_a_number():
     assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": 5}
 
 
+def test_settings_remind_days_accepts_a_json_integer():
+    # An MCP client sends a number as a JSON integer, not a string.
+    result, client = _call("artifact_settings", REF, expiry_reminder_days=7, responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": 7}
+
+
+def test_settings_remind_days_schema_accepts_integer_and_string():
+    import typing
+
+    hint = typing.get_type_hints(_import_mod().artifact_settings)["expiry_reminder_days"]
+    assert set(typing.get_args(hint)) == {int, str, type(None)}
+
+
 def test_settings_remind_days_off_is_zero_and_default_is_null():
     result, client = _call("artifact_settings", REF, expiry_reminder_days="off", responses={"patch": {"id": "P1"}})
     assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": 0}

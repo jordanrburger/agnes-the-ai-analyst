@@ -149,6 +149,9 @@ services:
       # to an ephemeral per-process key, and a vault secret (the telemetry
       # auth headers) saved by the server would be unreadable to a worker
       # kind run with `docker compose exec app python ...`.
+      # THROWAWAY TEST KEY — public in this repo, protects nothing but this
+      # disposable e2e stack's own test secrets. Never use it (or copy this
+      # line) anywhere else: any real instance generates its own key.
       AGNES_VAULT_KEY: "o1s0a0qGCle2se1z73azXinmOoKbmEHrgoGkwALO8lY="
       AGNES_E2E_OTLP_SINK_HOST: otlp-sink
       DATABASE_URL: postgresql+psycopg://agnes:agnes-e2e-artifacts@postgres:5432/agnes

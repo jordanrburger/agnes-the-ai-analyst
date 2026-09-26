@@ -332,6 +332,18 @@ def test_agent_the_owner_may_no_longer_run_is_skipped(repo, svc, sent, agent_env
     assert "agent" in (notice["last_error"] or "")
 
 
+def test_agents_turned_off_on_the_instance_is_not_a_failure(repo, svc, sent, agent_env, monkeypatch):
+    # Agent profiles / chat off = the channel is deliberately absent here
+    # (WatchDeliveryError(skip=True)); the notice must not read as failed.
+    monkeypatch.setattr("src.artifacts.watches.agent_profiles_enabled", lambda: False)
+    repo.update_settings("p1", expiry_reminder_agent_id="agt_1")
+    _, result = _run(repo, svc, DEADLINE - timedelta(days=1))
+    assert result["delivered"] == 1
+    assert [k for k, _p, _key in sent["jobs"].enqueued if k == "agent_response"] == []
+    (notice,) = _notices(repo)
+    assert notice["last_error"] is None
+
+
 def test_no_agent_chosen_starts_no_run(repo, svc, sent, agent_env):
     _run(repo, svc, DEADLINE - timedelta(days=1))
     assert [k for k, _p, _key in sent["jobs"].enqueued if k == "agent_response"] == []

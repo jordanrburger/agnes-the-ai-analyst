@@ -521,6 +521,7 @@ class ArtifactsPgRepository:
                    (SELECT COUNT(*) FROM artifact_comment_threads t
                      WHERE t.artifact_id = p.id AND t.status = 'open'
                        AND (p.comments_visible OR t.author_user_id = :uid OR {_EDITS})) AS open_comments,
+                   {_EDITS} AS caller_edits,
                    CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_total END AS opens_total,
                    CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_unique END AS opens_unique,
                    ARRAY(
@@ -557,6 +558,7 @@ class ArtifactsPgRepository:
             row["shared_directly"] = bool(row.get("shared_directly"))
             row["new_for_me"] = bool(row.get("new_for_me"))
             row["has_user_grants"] = bool(row.get("has_user_grants"))
+            row["caller_edits"] = bool(row.get("caller_edits"))
             for key in ("opens_total", "opens_unique"):
                 if row[key] is not None:
                     row[key] = int(row[key])
@@ -1606,9 +1608,10 @@ class ArtifactsPgRepository:
         return bool(result.rowcount)
 
     def pending_expiry_notices(self, limit: int = 100) -> list[dict[str, Any]]:
-        """Notices claimed but not yet delivered, oldest first — including
-        one that already failed once, since a failed send is retried, not
-        abandoned."""
+        """Notices written by the scan but not yet taken for delivery
+        (``delivered_at`` NULL), oldest first. Delivery is at-most-once: a
+        notice leaves this list the moment :meth:`claim_expiry_notice` takes
+        it, so a failed send is recorded in ``last_error``, never retried."""
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -1639,10 +1642,12 @@ class ArtifactsPgRepository:
         return row is not None
 
     def mark_expiry_notice(self, conn: Connection, notice_id: str, *, delivered: bool, error: str | None) -> None:
-        """Record one delivery attempt. ``last_error`` moves on both a
-        success (cleared) and a failure (recorded); ``delivered_at`` moves
-        only on success, which is what keeps a failed notice in
-        :meth:`pending_expiry_notices`."""
+        """Record the outcome of the one delivery attempt. ``last_error`` is
+        cleared on success and holds the failed channels otherwise. The claim
+        already stamped ``delivered_at``; ``delivered=True`` only refreshes it
+        to the completion time, and ``delivered=False`` leaves it as is — it
+        never returns a notice to :meth:`pending_expiry_notices`
+        (at-most-once)."""
         conn.execute(
             sa.text(
                 "UPDATE artifact_expiry_notices "
@@ -2071,29 +2076,31 @@ class ArtifactsPgRepository:
         ``clear_error=True`` together, which is what makes a passing test
         the one thing (besides a config save, Task 5) that resumes a
         paused flush."""
-        sets: list[str] = []
-        params: dict[str, Any] = {"id": self._USAGE_TELEMETRY_STATE_ID}
+        # column -> bind value; an upsert (not a bare UPDATE) so a missing
+        # singleton row is recreated rather than the write silently dropped.
+        values: dict[str, Any] = {}
         if last_success_at is not None:
-            sets.append("last_success_at = :last_success_at")
-            params["last_success_at"] = last_success_at
+            values["last_success_at"] = last_success_at
         if clear_error:
-            sets.append("last_error = NULL")
+            values["last_error"] = None
         elif last_error is not None:
-            sets.append("last_error = :last_error")
-            params["last_error"] = last_error
+            values["last_error"] = last_error
         if paused is not None:
-            sets.append("paused = :paused")
-            params["paused"] = paused
+            values["paused"] = paused
         if consecutive_exhausted_batches is not None:
-            sets.append("consecutive_exhausted_batches = :batches")
-            params["batches"] = consecutive_exhausted_batches
-        if not sets:
+            values["consecutive_exhausted_batches"] = consecutive_exhausted_batches
+        if not values:
             return self.usage_telemetry_state()
-        sets.append("updated_at = current_timestamp")
+        cols = ", ".join(["id", *values])
+        binds = ", ".join([":id", *(f":{c}" for c in values)])
+        sets = ", ".join([*(f"{c} = EXCLUDED.{c}" for c in values), "updated_at = current_timestamp"])
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text(f"UPDATE artifact_usage_telemetry_state SET {', '.join(sets)} WHERE id = :id"),
-                params,
+                sa.text(
+                    f"INSERT INTO artifact_usage_telemetry_state ({cols}) VALUES ({binds}) "
+                    f"ON CONFLICT (id) DO UPDATE SET {sets}"
+                ),
+                {"id": self._USAGE_TELEMETRY_STATE_ID, **values},
             )
         return self.usage_telemetry_state()
 

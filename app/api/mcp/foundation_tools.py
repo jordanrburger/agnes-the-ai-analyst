@@ -8033,7 +8033,7 @@ def register_foundation_tools(
         readership_enabled: bool | None = None,
         presentation: str | None = None,
         expires_at: str | None = None,
-        expiry_reminder_days: str | None = None,
+        expiry_reminder_days: int | str | None = None,
         expiry_remind_editors: bool | None = None,
         expiry_reminder_agent_id: str | None = None,
     ) -> dict:
@@ -8072,7 +8072,8 @@ def register_foundation_tools(
                                    when the artifact is (or is becoming, via
                                    ``status="final"`` in the same call) final.
             expiry_reminder_days: A number (0-365, 0 = off) for the expiry-reminder
-                                   lead time, or ``"default"`` to use the instance
+                                   lead time (integer or numeric string), ``"off"``
+                                   (same as 0), or ``"default"`` to use the instance
                                    default. Refused with a 409 while an admin
                                    enforces one lead time for every artifact.
             expiry_remind_editors: Also remind Editors, not just the owner.
@@ -8103,7 +8104,11 @@ def register_foundation_tools(
             # "none" clears (sent as explicit JSON null); anything else is
             # passed through for the server to parse.
             fields["expires_at"] = None if expires_at.strip().lower() == "none" else expires_at
-        if expiry_reminder_days is not None:
+        if isinstance(expiry_reminder_days, bool):
+            raise ValueError("expiry_reminder_days must be a number, 'off', or 'default'")
+        if isinstance(expiry_reminder_days, int):
+            fields["expiry_reminder_days"] = expiry_reminder_days
+        elif expiry_reminder_days is not None:
             low = expiry_reminder_days.strip().lower()
             if low == "default":
                 fields["expiry_reminder_days"] = None

@@ -795,6 +795,10 @@
         expiresInput.disabled = statusSelect.value !== "final";
       });
     }
+    // The agent field shows the agent's slug while the row stores its id, so
+    // it is sent only when edited — same reasoning as the date above.
+    const remindAgentInput = $("pd-remind-agent");
+    const remindAgentInitial = remindAgentInput ? remindAgentInput.value.trim() : "";
     const saveSettingsBtn = $("pd-save-settings");
     if (saveSettingsBtn) saveSettingsBtn.addEventListener("click", async function () {
       setBusy(saveSettingsBtn, true, "Saving…");
@@ -820,10 +824,9 @@
         }
         const remindEditorsBox = $("pd-remind-editors");
         if (remindEditorsBox) body.expiry_remind_editors = remindEditorsBox.checked;
-        const remindAgentInput = $("pd-remind-agent");
         if (remindAgentInput) {
           const raw = remindAgentInput.value.trim();
-          body.expiry_reminder_agent_id = raw === "" ? null : raw;
+          if (raw !== remindAgentInitial) body.expiry_reminder_agent_id = raw === "" ? null : raw;
         }
         const res = await patchJSON(base, body);
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the status")); return; }

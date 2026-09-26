@@ -208,6 +208,8 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
     Claimed BEFORE anything is sent (``delivered_at`` stamped), so two
     overlapping ticks cannot both send it; the outcome is recorded after.
     """
+    from src.artifacts.watches import WatchDeliveryError
+
     if not repo.claim_expiry_notice(notice["id"]):
         return "skipped"
     artifact = repo.get(notice["artifact_id"])
@@ -241,6 +243,12 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
             if owner is None:
                 raise RuntimeError("the owner is not an active user")
             _run_agent(notice, artifact, owner, headline, link)
+        except WatchDeliveryError as exc:
+            # ``skip`` = agents are deliberately unavailable on this instance
+            # (agent profiles / chat off) — an absent channel, not a failure.
+            if not exc.skip:
+                logger.warning("artifacts-expiry-reminders: agent run not started for %s", artifact["id"], exc_info=True)
+                failed.append("agent")
         except Exception:
             logger.warning("artifacts-expiry-reminders: agent run not started for %s", artifact["id"], exc_info=True)
             failed.append("agent")

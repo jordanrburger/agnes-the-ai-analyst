@@ -2,7 +2,7 @@
 
 Four new columns on ``artifacts`` give an owner control over an expiry
 reminder: ``expiry_reminder_days`` (how long before ``expires_at`` to warn,
-NULL means off), ``expiry_remind_editors`` (reach every Editor, not just the
+NULL = the instance default, 0 = off), ``expiry_remind_editors`` (reach every Editor, not just the
 owner), ``expiry_reminder_agent_id`` (an optional agent to notify instead of
 or alongside a person) and ``expiry_revision`` — a monotonic counter bumped
 by ``ArtifactService`` whenever something that changes WHEN the reminder is

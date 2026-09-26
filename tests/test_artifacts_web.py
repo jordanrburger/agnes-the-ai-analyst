@@ -1444,6 +1444,45 @@ def test_lifecycle_panel_has_the_reminder_controls_and_anchor(web_client, owner_
     assert "disabled" not in remind_days_field
 
 
+def test_lifecycle_agent_field_shows_the_agent_slug(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """The stored reference is the agent's internal id; the field shows the
+    slug a person typed (the API accepts either), falling back to the id
+    when the agent can't be resolved."""
+    pub = _make_pub(fake_service, "Agent doc")
+    fake_repo.update_settings(pub["id"], expiry_reminder_agent_id="agt_internal1")
+
+    class _Agents:
+        def get_by_id(self, agent_id):
+            return {"id": agent_id, "slug": "reminder-bot"} if agent_id == "agt_internal1" else None
+
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: _Agents())
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    field = lifecycle.split('id="pd-remind-agent"', 1)[1].split(">", 1)[0]
+    assert 'value="reminder-bot"' in field
+    assert "agt_internal1" not in field
+
+    fake_repo.update_settings(pub["id"], expiry_reminder_agent_id="agt_unknown")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    field = text.split('id="pd-remind-agent"', 1)[1].split(">", 1)[0]
+    assert 'value="agt_unknown"' in field
+
+
+def test_lifecycle_rows_stack_the_status_select_label_like_its_neighbours(
+    web_client, owner_headers, fake_service
+):
+    """Lifecycle reuses the drawer's two-column row; in a page card the
+    select's label must stack above it like the date field beside it, or
+    the Status control sits lower than Valid until."""
+    pub = _make_pub(fake_service, "Grid doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    assert lifecycle.count('class="ds-drawer__row"') == 2 and "pd-grid2" not in text
+    assert ".detail-section .ds-drawer__row .ds-drawer__select { display: block; }" in text
+    assert ".detail-section .ds-drawer__row .ds-drawer__select > label { display: block; margin-bottom: 5px; }" in text
+    assert ".detail-section .ds-drawer__row .ds-drawer__select > .fbar-select { display: flex; width: 100%; }" in text
+
+
 def test_lifecycle_reminder_days_disabled_when_enforced(web_client, owner_headers, fake_service, fake_config):
     fake_config["expiry_reminders_enforce"] = True
     fake_config["expiry_reminders_default_days"] = 21
@@ -1678,6 +1717,19 @@ def test_expiry_date_input_distinguishes_midnight_boundary_from_timed_expiry(sto
     from app.web.router import _expiry_date_input
 
     assert _expiry_date_input(stored) == shown
+
+
+def test_lifecycle_save_sends_the_agent_only_when_the_field_changed():
+    """The field shows the agent's slug while the row stores its id; re-
+    sending an untouched field would re-resolve (and could fail) on every
+    save, so it is compared against its value at page load."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    assert 'const remindAgentInitial = remindAgentInput ? remindAgentInput.value.trim() : "";' in js
+    save = js[js.index('saveSettingsBtn.addEventListener("click"') :]
+    save = save[: save.index("\n    });") + 8]
+    assert "raw !== remindAgentInitial" in save
 
 
 def test_lifecycle_save_sends_expires_at_only_when_the_date_changed():

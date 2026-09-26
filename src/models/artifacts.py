@@ -139,7 +139,7 @@ class Artifact(Base):
     # opens straight into presentation mode).
     presentation: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'available'"))
     # -- migration 0168 -- expiry-reminder settings. ``expiry_reminder_days``
-    # NULL means the reminder is off; ``expiry_revision`` is bumped by
+    # NULL means the instance default applies, 0 turns the reminder off; ``expiry_revision`` is bumped by
     # ArtifactService whenever ``expires_at`` or ``expiry_reminder_days``
     # moves, which is what makes a stale ``artifact_expiry_notices`` row for
     # the OLD revision moot rather than a duplicate to suppress.

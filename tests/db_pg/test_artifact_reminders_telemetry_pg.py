@@ -390,3 +390,14 @@ def test_set_usage_telemetry_state_updates_only_given_fields(repo):
     # untouched by this call
     assert state["consecutive_exhausted_batches"] == 3
     assert abs(state["last_success_at"] - now) < timedelta(seconds=1)
+
+
+def test_set_usage_telemetry_state_recreates_a_missing_singleton_row(repo):
+    # A missing row (deleted by hand, restored backup) must not silently
+    # drop state — the write is an upsert, not an UPDATE of nothing.
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM artifact_usage_telemetry_state"))
+    state = repo.set_usage_telemetry_state(last_error="boom", paused=True)
+    assert state["last_error"] == "boom"
+    assert state["paused"] is True
+    assert state["consecutive_exhausted_batches"] == 0

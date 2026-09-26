@@ -276,6 +276,17 @@ def _normalized_keyword_or_400(keyword: str) -> str | None:
     return normalized[0] if normalized else None
 
 
+#: Artifact fields only a manager (owner / Editor / admin) sees: who an expiry
+#: reminder goes to is the managers' business, not a Reader's. Dropped (not
+#: nulled) so the response omits them rather than reading as "unset".
+_MANAGER_ONLY_FIELDS = ("expiry_reminder_agent_id", "expiry_remind_editors")
+
+
+def _drop_manager_only(row: dict) -> None:
+    for key in _MANAGER_ONLY_FIELDS:
+        row.pop(key, None)
+
+
 def _principal_row(principal: Any, row: dict) -> dict:
     """A list row as a restricted principal may see it (review round 2, R1).
 
@@ -291,6 +302,7 @@ def _principal_row(principal: Any, row: dict) -> dict:
         out["open_comments"] = 0
     if not pub_access.at_least(level, "manage"):
         out["opens_total"] = out["opens_unique"] = None
+        _drop_manager_only(out)
     out["my_tags"] = []
     out["via_group_ids"] = []
     out["i_watch"] = False
@@ -367,6 +379,12 @@ def list_artifacts(
         offset=offset,
         **narrowed,
     )
+    for row in rows:
+        # ``caller_edits`` is the PERSON's Editor-or-better on the row (the
+        # repository's ``_EDITS``); a restricted principal is narrowed again
+        # by its own level in ``_principal_row``.
+        if not row.pop("caller_edits", True):
+            _drop_manager_only(row)
     if scope is not None:
         rows = [_principal_row(user, row) for row in rows]
     return {
@@ -505,8 +523,11 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
 # ---------------------------------------------------------------------------
 @router.get("/{artifact_id}", response_model=ArtifactDetail, response_model_exclude_unset=True)
 def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
-    _user, pub, _level = ctx
-    return {**svc._decorated(pub), **svc.head_summary(pub)}
+    _user, pub, level = ctx
+    out = {**svc._decorated(pub), **svc.head_summary(pub)}
+    if not pub_access.at_least(level, "manage"):
+        _drop_manager_only(out)
+    return out
 
 
 @router.patch("/{artifact_id}", response_model=ArtifactOut, response_model_exclude_unset=True)
