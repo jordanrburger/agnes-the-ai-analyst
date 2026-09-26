@@ -8077,9 +8077,11 @@ def register_foundation_tools(
                                    default. Refused with a 409 while an admin
                                    enforces one lead time for every artifact.
             expiry_remind_editors: Also remind Editors, not just the owner.
-            expiry_reminder_agent_id: Slug (or id) of an agent you may run, to
-                                   receive the reminder digest, or ``"none"`` to
-                                   clear it.
+            expiry_reminder_agent_id: Slug (or id) of an agent the owner may
+                                   run, to receive the reminder digest, or
+                                   ``"none"`` to clear it. Owner or admin only
+                                   (it runs as the owner): an Editor gets
+                                   ``403 agent_owner_only``.
 
         Returns the updated artifact row. Mirrors ``PATCH /api/artifacts/{id}``
         (+ ``PUT .../visibility``) and ``agnes artifact settings``.

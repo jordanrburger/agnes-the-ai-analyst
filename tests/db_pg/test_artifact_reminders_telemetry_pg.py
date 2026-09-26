@@ -222,14 +222,16 @@ READ = "agnes.artifact.read"
 REFRESH = "agnes.artifact.data_refresh"
 
 
-def _read(repo, when, *, user=None, pid="p1"):
+def _read(repo, when, *, user=None, pid="p1", kind=None):
+    kind = kind or ("user" if user else "anonymous")
+    attrs = {"_user": user, "agnes.read.kind": kind} if user else {"agnes.read.kind": kind}
     return repo.append_usage_event(
         None,
         event_name=READ,
         artifact_id=pid,
         data_mode="none",
         occurred_at=when,
-        attributes={"_user": user} if user else {},
+        attributes=attrs,
     )
 
 
@@ -239,6 +241,7 @@ def test_usage_counts_for_day_breaks_down_per_artifact(repo):
     _read(repo, at, user="u1")
     _read(repo, at + timedelta(minutes=20), user="u1")
     _read(repo, at, user=None)
+    _read(repo, at, kind="agent")  # an agent read: neither a user nor anonymous
     _read(repo, day_start - timedelta(seconds=1), user="u1")  # the day before: not counted
     _read(repo, day_start + timedelta(days=1), user="u1")  # the day after: not counted
     repo.append_usage_event(
@@ -263,9 +266,10 @@ def test_usage_counts_for_day_breaks_down_per_artifact(repo):
     assert len(rows) == 1
     row = rows[0]
     assert row["artifact_id"] == "p1"
-    assert row["opens"] == 3
+    assert row["opens"] == 4
     assert row["unique_users"] == 1
     assert row["anonymous_opens"] == 1
+    assert row["agent_opens"] == 1
     assert row["data_refreshes"] == 1
     assert row["comments"] == 2
     assert row["versions"] == 0

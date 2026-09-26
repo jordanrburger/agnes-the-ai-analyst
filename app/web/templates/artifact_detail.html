@@ -813,8 +813,12 @@
                if pub.expiry_reminder_enforced else
                '0 turns reminders off; leave blank for the instance default.'),
          attrs=('disabled' if pub.expiry_reminder_enforced else '')) }}
+    {# The agent runs as the owner, so only the owner (or an admin) picks it
+       (`403 agent_owner_only` otherwise); an Editor sees it, disabled. #}
     {{ ds.drawer_field(id='pd-remind-agent', label='Send to agent', type='text',
-         value=remind_agent_ref, placeholder='Agent slug (optional)') }}
+         value=remind_agent_ref, placeholder='Agent slug (optional)',
+         hint=(none if can_owner else 'Only the owner can choose the agent — it runs as the owner.'),
+         attrs=('' if can_owner else 'disabled')) }}
   </div>
   {{ ds.drawer_checkbox(id='pd-remind-editors', label='Also remind editors',
        checked=pub.expiry_remind_editors) }}

@@ -407,6 +407,16 @@ ANONYMOUS_READER_KEY = "anon"
 #: the outbox and are stripped before a record leaves the instance.
 _INTERNAL_PREFIX = "_"
 
+#: Attributes that identify a person. Added at emit time only while
+#: ``include_identity`` is on, and removed again at SEND time when it has been
+#: turned off since — a record queued before the switch never leaves with them.
+_IDENTITY_PREFIX = "user."
+_IDENTITY_KEYS = frozenset({"agnes.usage.users", "agnes.sharing.added_user_emails"})
+
+
+def _is_identity_key(key: str) -> bool:
+    return key.startswith(_IDENTITY_PREFIX) or key in _IDENTITY_KEYS
+
 
 def _telemetry_config() -> dict[str, Any]:
     """``artifacts.usage_telemetry`` — read fresh on every call."""
@@ -597,8 +607,11 @@ RETRY_WINDOW = timedelta(hours=24)
 #: ``[0.5, 1.0)`` so a fleet of instances does not retry in lockstep.
 BACKOFF_BASE_S = 60
 BACKOFF_MAX_S = 3600
-#: Consecutive exhausted batches before the flush pauses itself.
+#: Consecutive failed sends (flush ticks whose batch did not go through)
+#: before the flush pauses itself.
 PAUSE_AFTER_EXHAUSTED = 5
+#: While paused, one batch is retried this often; a success resumes delivery.
+PAUSED_PROBE_INTERVAL_S = 3600
 #: Outbox retention, enforced by the daily job.
 RETENTION_DAYS = 30
 #: ``last_error`` a dropped event carries.
@@ -631,13 +644,21 @@ def _utc(value: Any) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def record_from_event(event: dict[str, Any], *, observed: datetime) -> dict[str, Any]:
+def record_from_event(
+    event: dict[str, Any], *, observed: datetime, include_identity: bool = True
+) -> dict[str, Any]:
     """One outbox row -> one :func:`build_otlp_payload` record. Internal
-    ``_``-prefixed attributes never leave; ``event.name`` comes first and the
-    rest are sorted, so the encoding does not depend on JSONB key order."""
+    ``_``-prefixed attributes never leave; with ``include_identity`` off (the
+    CURRENT setting, read at send time) neither do the identity attributes a
+    record picked up while it was on. ``event.name`` comes first and the rest
+    are sorted, so the encoding does not depend on JSONB key order."""
     raw = dict(event.get("attributes") or {})
     name = str(raw.pop("event.name", None) or event["event_name"])
-    public = {k: v for k, v in raw.items() if not str(k).startswith(_INTERNAL_PREFIX)}
+    public = {
+        k: v
+        for k, v in raw.items()
+        if not str(k).startswith(_INTERNAL_PREFIX) and (include_identity or not _is_identity_key(str(k)))
+    }
     attrs = {"event.name": name, **dict(sorted(public.items()))}
     return {
         "timestamp": _utc(event["occurred_at"]),
@@ -652,7 +673,7 @@ def _backoff_seconds(attempts: int, rand: float) -> float:
 
 
 def resume() -> None:
-    """Un-pause the flush and reset its exhausted-batch count — on an admin
+    """Un-pause the flush and reset its failed-send count — on an admin
     config save or a passing "Send test". Best-effort."""
     try:
         if _use_pg():
@@ -669,12 +690,14 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
     cannot send the same rows. Events older than :data:`RETRY_WINDOW` are
     dropped before sending (``sent_at`` set, ``last_error`` =
     :data:`DROPPED`) — a week-old backlog is not delivered after a resume.
-    A failed send defers the rest with exponential backoff and jitter. A
-    failed send in a tick that also dropped expired events is an
-    "exhausted" batch; :data:`PAUSE_AFTER_EXHAUSTED` of them in a row pause
-    the flush — shown on the admin page — until a config save or a passing
-    test calls :func:`resume`. Any successful send resets the count. There
-    is no admin-alert channel to notify beyond that page.
+    A failed send defers the batch with exponential backoff and jitter and
+    counts one consecutive failure; :data:`PAUSE_AFTER_EXHAUSTED` in a row
+    pause the flush — shown on the admin page. A paused flush retries ONE
+    batch every :data:`PAUSED_PROBE_INTERVAL_S` and resumes when it goes
+    through; a config save or a passing test (:func:`resume`) resumes it at
+    once. Any successful send resets the count. Identity attributes are
+    stripped at send time when ``include_identity`` is now off. There is no
+    admin-alert channel to notify beyond the admin page.
     """
     cfg = _telemetry_config()
     if not cfg.get("enabled"):
@@ -683,11 +706,14 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
         return {"status": "skipped", "reason": "requires_postgres_backend"}
     repo = _repo()
     state = repo.usage_telemetry_state()
-    if state.get("paused"):
-        return {"status": "skipped", "reason": "paused"}
-    if not str(cfg.get("endpoint") or "").strip():
-        return {"status": "skipped", "reason": "endpoint_not_configured"}
     now = now or datetime.now(UTC)
+    has_endpoint = bool(str(cfg.get("endpoint") or "").strip())
+    if state.get("paused") and not (
+        has_endpoint and repo.claim_usage_telemetry_probe(now=now, interval_s=PAUSED_PROBE_INTERVAL_S)
+    ):
+        return {"status": "skipped", "reason": "paused"}
+    if not has_endpoint:
+        return {"status": "skipped", "reason": "endpoint_not_configured"}
     claimed = repo.claim_usage_events(limit=FLUSH_BATCH, now=now, lease_s=CLAIM_LEASE_S)
     expired = [e["id"] for e in claimed if _utc(e["occurred_at"]) <= now - RETRY_WINDOW]
     if expired:
@@ -698,12 +724,17 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
         if expired:
             out["dropped"] = len(expired)
         return out
-    payload = build_otlp_payload([record_from_event(e, observed=now) for e in batch], resource_attributes())
+    identity = bool(cfg.get("include_identity"))
+    payload = build_otlp_payload(
+        [record_from_event(e, observed=now, include_identity=identity) for e in batch], resource_attributes()
+    )
     result = send_batch(payload)
     ids = [e["id"] for e in batch]
     if result["ok"]:
         repo.mark_usage_events_sent(ids)
-        repo.set_usage_telemetry_state(last_success_at=now, clear_error=True, consecutive_exhausted_batches=0)
+        repo.set_usage_telemetry_state(
+            last_success_at=now, clear_error=True, consecutive_exhausted_batches=0, paused=False
+        )
         out = {"status": "ok", "sent": len(ids)}
         if expired:
             out["dropped"] = len(expired)
@@ -711,10 +742,10 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
     error = str(result.get("error") or "delivery failed")
     attempts = max(int(e.get("attempts") or 0) for e in batch)
     repo.defer_usage_events(ids, error=error, next_at=now + timedelta(seconds=_backoff_seconds(attempts, rand())))
-    exhausted = int(state.get("consecutive_exhausted_batches") or 0) + (1 if expired else 0)
-    paused = exhausted >= PAUSE_AFTER_EXHAUSTED
+    failures = int(state.get("consecutive_exhausted_batches") or 0) + 1
+    paused = failures >= PAUSE_AFTER_EXHAUSTED
     repo.set_usage_telemetry_state(
-        last_error=error, consecutive_exhausted_batches=exhausted, paused=True if paused else None
+        last_error=error, consecutive_exhausted_batches=failures, paused=True if paused else None
     )
     return {"status": "failed", "deferred": len(ids), "dropped": len(expired), "paused": paused}
 
@@ -732,8 +763,9 @@ def daily_event_id(artifact_id: str, day: date) -> str:
 
 def run_daily(*, now: datetime | None = None) -> dict[str, Any]:
     """Queue one ``agnes.artifact.usage.daily`` record per artifact with any
-    activity on the previous UTC day (in scope), and prune sent outbox rows
-    older than :data:`RETENTION_DAYS`. Always on while telemetry is enabled,
+    activity on the previous UTC day (in scope) — at most one per (artifact,
+    day), however often it runs — and prune outbox rows older than
+    :data:`RETENTION_DAYS`. Always on while telemetry is enabled,
     whatever the ``events`` toggle."""
     cfg = _telemetry_config()
     if not cfg.get("enabled"):
@@ -760,20 +792,22 @@ def run_daily(*, now: datetime | None = None) -> dict[str, Any]:
             "agnes.usage.opens": row["opens"],
             "agnes.usage.unique_users": row["unique_users"],
             "agnes.usage.anonymous_opens": row["anonymous_opens"],
+            "agnes.usage.agent_opens": row["agent_opens"],
             "agnes.usage.data_refreshes": row["data_refreshes"],
             "agnes.usage.comments": row["comments"],
             "agnes.usage.versions": row["versions"],
         }
         if identity:
             attrs["agnes.usage.users"] = list(row.get("user_emails") or [])
-        repo.append_usage_event(
-            None,
+        # Once per (artifact, day): a re-run for the same day finds the
+        # record it queued the first time and adds nothing.
+        if repo.append_usage_event_once(
             event_name=EVENT_DAILY,
             artifact_id=row["artifact_id"],
             data_mode=data_mode,
             occurred_at=now,
             attributes=attrs,
-        )
-        queued += 1
+        ):
+            queued += 1
     pruned = repo.prune_usage_events(before=now - timedelta(days=RETENTION_DAYS))
     return {"status": "ok", "day": day.isoformat(), "queued": queued, "pruned": pruned}

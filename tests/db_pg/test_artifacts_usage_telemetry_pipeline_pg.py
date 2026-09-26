@@ -444,7 +444,7 @@ def _fixture_day(repo):
             artifact_id=pid,
             data_mode="none" if pid == "static1" else "shared",
             occurred_at=at,
-            attributes={"_user": user} if user else {},
+            attributes={"_user": user, "agnes.read.kind": "user"} if user else {"agnes.read.kind": "anonymous"},
         )
 
     read("static1", day + timedelta(hours=1), "u1")
@@ -647,3 +647,130 @@ def test_claimed_rows_are_not_handed_to_a_concurrent_flush(repo, cfg):
     assert repo.claim_usage_events(limit=10, now=now, lease_s=300) == []
     # The lease lapses: an unfinished claim becomes due again.
     assert len(repo.claim_usage_events(limit=10, now=now + timedelta(seconds=301), lease_s=300)) == 3
+
+
+# -- review round 1 (PR #2972) --------------------------------------------------
+
+
+def _sent_keys(sink) -> set[str]:
+    return {
+        a["key"]
+        for p in sink.payloads
+        for r in p["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
+        for a in r["attributes"]
+    }
+
+
+def test_daily_rerun_for_the_same_day_queues_nothing_new(repo, cfg):
+    """Devin 4112546188: a re-run for the same day must not append a second
+    summary — one record per (artifact, day)."""
+    from src.artifacts import usage_telemetry as ut
+
+    day = _fixture_day(repo)
+    first = ut.run_daily(now=day + timedelta(days=1, minutes=15))
+    again = ut.run_daily(now=day + timedelta(days=1, hours=3))
+    assert first["queued"] == 2 and again["queued"] == 0
+    daily = [e for e in _events(repo) if e["event_name"] == ut.EVENT_DAILY]
+    assert sorted(e["artifact_id"] for e in daily) == ["live1", "static1"]
+
+
+def test_daily_counts_agent_reads_apart_from_anonymous_ones(repo, cfg):
+    """Devin 4112546223: an agent read carries no ``_user`` but is not
+    anonymous."""
+    from src.artifacts import usage_telemetry as ut
+
+    day = _fixture_day(repo)
+    repo.append_usage_event(
+        None,
+        event_name=ut.EVENT_READ,
+        artifact_id="static1",
+        data_mode="none",
+        occurred_at=day + timedelta(hours=8),
+        attributes={"agnes.read.kind": "agent"},
+    )
+    ut.run_daily(now=day + timedelta(days=1, minutes=15))
+    s = _daily(repo)["static1"]
+    assert s["agnes.usage.opens"] == 5
+    assert s["agnes.usage.anonymous_opens"] == 1
+    assert s["agnes.usage.agent_opens"] == 1
+    assert _daily(repo)["live1"]["agnes.usage.agent_opens"] == 0
+
+
+def test_every_failed_tick_counts_toward_the_pause(repo, cfg, monkeypatch):
+    """Devin 4112546347: fresh failures (nothing past the retry window) must
+    advance the counter too, or a dead receiver is retried forever."""
+    from src.artifacts import usage_telemetry as ut
+
+    monkeypatch.setattr(f"{UT}.send_batch", _Sink(ok=False))
+    now = datetime.now(UTC)
+    for i in range(ut.PAUSE_AFTER_EXHAUSTED):
+        _queue(repo, 1, at=now + timedelta(hours=2 * i))
+        out = ut.flush(now=now + timedelta(hours=2 * i))
+        assert out["status"] == "failed" and out["dropped"] == 0
+        assert out["paused"] is (i == ut.PAUSE_AFTER_EXHAUSTED - 1)
+    state = repo.usage_telemetry_state()
+    assert state["paused"] is True and state["consecutive_exhausted_batches"] == ut.PAUSE_AFTER_EXHAUSTED
+
+
+def test_a_paused_flush_probes_one_batch_an_hour_and_resumes_on_success(repo, cfg, monkeypatch):
+    from src.artifacts import usage_telemetry as ut
+
+    sink = _Sink(ok=False)
+    monkeypatch.setattr(f"{UT}.send_batch", sink)
+    now = datetime.now(UTC)
+    repo.set_usage_telemetry_state(paused=True, consecutive_exhausted_batches=ut.PAUSE_AFTER_EXHAUSTED)
+    _queue(repo, 1, at=now)
+    # Within the hour: nothing is tried.
+    assert ut.flush(now=now + timedelta(minutes=30))["reason"] == "paused"
+    assert sink.payloads == []
+    # An hour on: one probe, which fails and keeps the flush paused.
+    out = ut.flush(now=now + timedelta(minutes=61))
+    assert out["status"] == "failed" and out["paused"] is True
+    assert len(sink.payloads) == 1
+    # A second tick right after is not another probe.
+    assert ut.flush(now=now + timedelta(minutes=62))["reason"] == "paused"
+    assert len(sink.payloads) == 1
+    # The next hour's probe succeeds and resumes delivery.
+    sink.ok = True
+    out = ut.flush(now=now + timedelta(minutes=125))
+    assert out["status"] == "ok" and out["sent"] == 1
+    state = repo.usage_telemetry_state()
+    assert state["paused"] is False and state["consecutive_exhausted_batches"] == 0
+
+
+def test_identity_turned_off_is_stripped_from_queued_records(repo, cfg, monkeypatch):
+    """Devin 4112546563: records queued while identity was on must not leave
+    with it once an admin turns it off."""
+    from src.artifacts import usage_telemetry as ut
+
+    sink = _Sink()
+    monkeypatch.setattr(f"{UT}.send_batch", sink)
+    cfg["include_identity"] = True
+    ut.emit(ut.EVENT_COMMENT, _art(repo), actor={"id": "u1"}, attributes={"agnes.comment.action": "create"})
+    ut.emit(
+        ut.EVENT_SHARING,
+        _art(repo),
+        actor={"id": "u1"},
+        attributes={"agnes.sharing.added_user_emails": ["bob@example.com"]},
+    )
+    day = _fixture_day(repo)
+    ut.run_daily(now=day + timedelta(days=1, minutes=15))
+    assert any("user.email" in e["attributes"] for e in _events(repo))
+    cfg["include_identity"] = False
+    while ut.flush(now=datetime.now(UTC)).get("sent"):
+        pass
+    keys = _sent_keys(sink)
+    assert "agnes.artifact.id" in keys
+    assert not {k for k in keys if k.startswith("user.")}
+    assert "agnes.usage.users" not in keys and "agnes.sharing.added_user_emails" not in keys
+
+
+def test_identity_still_on_is_kept_at_flush(repo, cfg, monkeypatch):
+    from src.artifacts import usage_telemetry as ut
+
+    sink = _Sink()
+    monkeypatch.setattr(f"{UT}.send_batch", sink)
+    cfg["include_identity"] = True
+    ut.emit(ut.EVENT_COMMENT, _art(repo), actor={"id": "u1"})
+    ut.flush(now=datetime.now(UTC))
+    assert "user.email" in _sent_keys(sink)

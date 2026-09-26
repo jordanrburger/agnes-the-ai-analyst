@@ -958,7 +958,8 @@ def settings(
     remind_agent: str | None = typer.Option(
         None,
         "--remind-agent",
-        help="SLUG (or id) of an agent you may run, to receive the reminder digest, or 'none' to clear",
+        help="SLUG (or id) of an agent the owner may run, to receive the reminder digest, or 'none' to clear "
+        "(owner or admin only: the agent runs as the owner)",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

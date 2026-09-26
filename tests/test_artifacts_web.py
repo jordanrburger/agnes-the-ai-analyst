@@ -1468,9 +1468,7 @@ def test_lifecycle_agent_field_shows_the_agent_slug(web_client, owner_headers, f
     assert 'value="agt_unknown"' in field
 
 
-def test_lifecycle_rows_stack_the_status_select_label_like_its_neighbours(
-    web_client, owner_headers, fake_service
-):
+def test_lifecycle_rows_stack_the_status_select_label_like_its_neighbours(web_client, owner_headers, fake_service):
     """Lifecycle reuses the drawer's two-column row; in a page card the
     select's label must stack above it like the date field beside it, or
     the Status control sits lower than Valid until."""
@@ -1481,6 +1479,20 @@ def test_lifecycle_rows_stack_the_status_select_label_like_its_neighbours(
     assert ".detail-section .ds-drawer__row .ds-drawer__select { display: block; }" in text
     assert ".detail-section .ds-drawer__row .ds-drawer__select > label { display: block; margin-bottom: 5px; }" in text
     assert ".detail-section .ds-drawer__row .ds-drawer__select > .fbar-select { display: flex; width: 100%; }" in text
+
+
+def test_lifecycle_agent_field_is_owner_only(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """The reminder agent runs as the owner, so an Editor sees the field
+    disabled with the reason; the owner can edit it (PR #2972 review)."""
+    pub = _make_pub(fake_service, "Agent owner doc")
+    owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    owner_field = owner_text.split('id="pd-remind-agent"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" not in owner_field and "Only the owner" not in owner_field
+    _as_level(monkeypatch, fake_repo, "manage")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    field = text.split('id="pd-remind-agent"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" in field
+    assert "Only the owner can choose the agent" in field
 
 
 def test_lifecycle_reminder_days_disabled_when_enforced(web_client, owner_headers, fake_service, fake_config):
@@ -1739,7 +1751,7 @@ def test_lifecycle_save_sends_expires_at_only_when_the_date_changed():
     from pathlib import Path
 
     js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    assert "const expiresInitial = expiresInput ? expiresInput.value : \"\";" in js
+    assert 'const expiresInitial = expiresInput ? expiresInput.value : "";' in js
     save = js[js.index('saveSettingsBtn.addEventListener("click"') :]
     save = save[: save.index("\n    });") + 8]
     assert "expiresInput.value !== expiresInitial" in save

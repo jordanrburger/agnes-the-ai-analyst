@@ -471,3 +471,78 @@ def test_each_delivered_phase_emits_one_lifecycle_event(repo, svc, sent, monkeyp
         repo.bump_expiry_revision(conn, "p1")
     deliver_pending(repo, svc, now=DEADLINE + timedelta(minutes=2))
     assert len(emitted) == 2
+
+
+# -- review round 1 (PR #2972) -----------------------------------------------
+
+
+def _add_editors(repo, *uids):
+    with repo.engine.begin() as conn:
+        for uid in uids:
+            conn.execute(
+                sa.text("INSERT INTO artifact_user_grants (artifact_id, user_id, level) VALUES ('p1', :u, 'manage')"),
+                {"u": uid},
+            )
+    repo.update_settings("p1", expiry_remind_editors=True)
+
+
+def test_one_failed_email_still_emails_every_later_recipient(repo, svc, sent, monkeypatch):
+    """Devin 4112546153: a failed send to one recipient must not stop the
+    email to the recipients after them; the notice records ``email``."""
+    _add_editors(repo, "ed1", "ed2")
+    tried: list[str] = []
+
+    def _smtp(to, subject, text, html):
+        tried.append(to)
+        if to == "owner@example.com":  # the first recipient
+            raise RuntimeError("mailbox full")
+        sent["email"].append({"to": to})
+
+    monkeypatch.setattr("app.auth._common.send_smtp_email", _smtp)
+    _run(repo, svc, DEADLINE - timedelta(days=1))
+    assert sorted(tried) == ["ed1@example.com", "ed2@example.com", "owner@example.com"]
+    assert sorted(m["to"] for m in sent["email"]) == ["ed1@example.com", "ed2@example.com"]
+    assert sorted(u for u, _ in sent["telegram"]) == ["ed1", "ed2", "owner"]
+    (notice,) = _notices(repo)
+    assert "email" in notice["last_error"] and "chat" not in notice["last_error"]
+
+
+def test_a_raising_email_transport_still_reaches_every_recipient(repo, svc, sent, monkeypatch):
+    """Same rule when the transport itself raises instead of returning
+    ``False``: the loop must not abort on the first recipient."""
+    _add_editors(repo, "ed1", "ed2")
+    tried: list[str] = []
+
+    def _send(user, subject, text, html):
+        tried.append(user["id"])
+        if user["id"] == "owner":
+            raise RuntimeError("transport bug")
+        return True
+
+    monkeypatch.setattr("src.artifacts.share_notify.send_user_email", _send)
+    _run(repo, svc, DEADLINE - timedelta(days=1))
+    assert sorted(tried) == ["ed1", "ed2", "owner"]
+    assert sorted(u for u, _ in sent["telegram"]) == ["ed1", "ed2", "owner"]
+    (notice,) = _notices(repo)
+    assert notice["last_error"] == "failed: email"
+
+
+def test_default_lead_time_change_does_not_drop_a_queued_expiring_notice(repo, svc, sent):
+    """Devin 4112546275: an admin shortening the instance default after the
+    ``expiring`` notice was claimed must not silently drop it — the revision
+    did not move, so no replacement would ever be claimed."""
+    from app.worker.kinds_artifact_expiry import deliver_pending, scan
+
+    now = DEADLINE - timedelta(days=10)
+    assert scan(repo, svc, now=now) == 1  # inside the 14-day default window
+    svc.config["expiry_reminders_default_days"] = 3  # now outside it
+    assert deliver_pending(repo, svc, now=now) == {"delivered": 1, "stale": 0, "skipped": 0}
+    assert sent["email"]
+
+
+def test_an_expiring_notice_past_its_deadline_is_still_stale(repo, svc, sent):
+    from app.worker.kinds_artifact_expiry import deliver_pending, scan
+
+    scan(repo, svc, now=DEADLINE - timedelta(days=1))
+    assert deliver_pending(repo, svc, now=DEADLINE + timedelta(minutes=1))["stale"] == 1
+    assert sent["email"] == []

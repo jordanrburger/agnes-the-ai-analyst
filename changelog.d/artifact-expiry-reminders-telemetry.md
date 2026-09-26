@@ -1,8 +1,9 @@
 ### Added
 - Artifacts: an owner (or Editor) can set an expiry-reminder lead time on a
   final artifact — days before `expires_at` (0 to turn reminders off, or the
-  instance default), whether Editors are also reminded, and an agent to
-  receive the digest — from the detail page's Lifecycle panel, `agnes
+  instance default) and whether Editors are also reminded; the owner (or an
+  admin) can also choose an agent to receive the digest, which runs as the
+  owner — from the detail page's Lifecycle panel, `agnes
   artifact settings --remind-days/--remind-editors/--remind-agent`, or the
   `artifact_settings` MCP tool. An admin can set the instance-wide default
   lead time and enforce it for every artifact in `/admin/server-config`
@@ -29,12 +30,15 @@
   comments, sharing changes, status/expiry changes and expiry reminders, and
   completed live-data refreshes each queue one `agnes.artifact.*` OTLP log
   record, and a daily `agnes.artifact.usage.daily` summary per active
-  artifact goes out at 00:15 UTC. Records carry counts and ids only — never
+  artifact goes out at 00:15 UTC (once per artifact and day, with agent
+  opens counted apart from anonymous ones). Records carry counts and ids only — never
   content, comment text, query data or links; with identity on, the
-  signed-in person's id/email/name (never for anonymous readers or agents).
-  Delivery retries with backoff for 24 hours (older events are dropped,
-  never sent late), pauses after repeated failures (resumed by saving the
-  config or a passing test), and the local outbox keeps events 30 days.
+  signed-in person's id/email/name (never for anonymous readers or agents),
+  removed again at send time from queued records once identity is turned
+  off. Delivery retries with backoff for 24 hours (older events are dropped,
+  never sent late), pauses after five failed sends in a row (retrying one
+  batch an hour, and resumed at once by saving the config or a passing
+  test), and the local outbox keeps events 30 days.
 
 ### Internal
 - Added the schema for artifact expiry reminders and workspace usage

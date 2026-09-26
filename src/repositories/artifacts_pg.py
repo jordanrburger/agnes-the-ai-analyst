@@ -1761,6 +1761,50 @@ class ArtifactsPgRepository:
                 own.execute(statement, params)
         return event_id
 
+    def append_usage_event_once(
+        self,
+        *,
+        event_name: str,
+        artifact_id: str,
+        data_mode: str | None,
+        occurred_at: datetime,
+        attributes: dict[str, Any],
+    ) -> str | None:
+        """Queue an event unless one with the same ``event_name``,
+        ``artifact_id`` and ``agnes.event.id`` is already in the outbox;
+        returns the new id, or ``None`` when it was already there.
+
+        The daily summary's event id is deterministic per (artifact, day), so
+        this is what makes a re-run of the daily job for the same day a
+        no-op. The check and the insert run under a transaction-scoped
+        advisory lock on that id, so two overlapping runs cannot both insert.
+        """
+        dedupe_id = str(attributes.get("agnes.event.id") or "")
+        if not dedupe_id:
+            raise ValueError("append_usage_event_once needs an agnes.event.id")
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                {"k": f"artifact_usage_event_once:{dedupe_id}"},
+            )
+            exists = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM artifact_usage_events WHERE artifact_id = :pid AND event_name = :name "
+                    "AND attributes->>'agnes.event.id' = :eid LIMIT 1"
+                ),
+                {"pid": artifact_id, "name": event_name, "eid": dedupe_id},
+            ).first()
+            if exists is not None:
+                return None
+            return self.append_usage_event(
+                conn,
+                event_name=event_name,
+                artifact_id=artifact_id,
+                data_mode=data_mode,
+                occurred_at=occurred_at,
+                attributes=attributes,
+            )
+
     def due_usage_events(self, *, limit: int = 200, now: datetime) -> list[dict[str, Any]]:
         """Unsent events whose retry backoff (if any) has elapsed, oldest
         ``occurred_at`` first."""
@@ -1924,8 +1968,9 @@ class ArtifactsPgRepository:
         a connection outside UTC would count the wrong day.
 
         Reads and data refreshes come from the outbox (``_user`` is the
-        internal reader id a signed-in read carries; an anonymous read has
-        none); comments (new threads and replies) and published versions
+        internal reader id a signed-in read carries; ``agnes.read.kind``
+        splits the rest into ``anonymous`` and ``agent`` reads, neither of
+        which carries one); comments (new threads and replies) and published versions
         come from their own tables. ``user_emails`` is always returned; the
         caller decides whether identity may leave the instance.
         """
@@ -1949,8 +1994,12 @@ class ArtifactsPgRepository:
                                    COUNT(*) FILTER (WHERE event_name = :read) AS opens,
                                    COUNT(DISTINCT attributes->>'_user') FILTER (WHERE event_name = :read)
                                        AS unique_users,
-                                   COUNT(*) FILTER (WHERE event_name = :read AND attributes->>'_user' IS NULL)
-                                       AS anonymous_opens,
+                                   COUNT(*) FILTER (
+                                       WHERE event_name = :read AND attributes->>'agnes.read.kind' = 'anonymous'
+                                   ) AS anonymous_opens,
+                                   COUNT(*) FILTER (
+                                       WHERE event_name = :read AND attributes->>'agnes.read.kind' = 'agent'
+                                   ) AS agent_opens,
                                    COUNT(*) FILTER (WHERE event_name = :refresh) AS data_refreshes,
                                    MAX(data_mode) AS event_data_mode,
                                    ARRAY_AGG(DISTINCT attributes->>'_user')
@@ -1983,6 +2032,7 @@ class ArtifactsPgRepository:
                                COALESCE(ev.opens, 0) AS opens,
                                COALESCE(ev.unique_users, 0) AS unique_users,
                                COALESCE(ev.anonymous_opens, 0) AS anonymous_opens,
+                               COALESCE(ev.agent_opens, 0) AS agent_opens,
                                COALESCE(ev.data_refreshes, 0) AS data_refreshes,
                                COALESCE(cm.comments, 0) AS comments,
                                COALESCE(vs.versions, 0) AS versions,
@@ -2001,7 +2051,7 @@ class ArtifactsPgRepository:
                 .mappings()
                 .all()
             )
-        counts = ("opens", "unique_users", "anonymous_opens", "data_refreshes", "comments", "versions")
+        counts = ("opens", "unique_users", "anonymous_opens", "agent_opens", "data_refreshes", "comments", "versions")
         return [
             {
                 "artifact_id": r["artifact_id"],
@@ -2093,7 +2143,15 @@ class ArtifactsPgRepository:
             return self.usage_telemetry_state()
         cols = ", ".join(["id", *values])
         binds = ", ".join([":id", *(f":{c}" for c in values)])
-        sets = ", ".join([*(f"{c} = EXCLUDED.{c}" for c in values), "updated_at = current_timestamp"])
+        # Never moved backwards: a paused flush's hourly probe
+        # (``claim_usage_telemetry_probe``) stamps it, and the probe's own
+        # outcome written here must not re-open the hour it just used.
+        sets = ", ".join(
+            [
+                *(f"{c} = EXCLUDED.{c}" for c in values),
+                "updated_at = GREATEST(artifact_usage_telemetry_state.updated_at, current_timestamp)",
+            ]
+        )
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -2103,6 +2161,22 @@ class ArtifactsPgRepository:
                 {"id": self._USAGE_TELEMETRY_STATE_ID, **values},
             )
         return self.usage_telemetry_state()
+
+    def claim_usage_telemetry_probe(self, *, now: datetime, interval_s: int) -> bool:
+        """Claim the one retry a PAUSED flush makes per ``interval_s``:
+        ``True`` (and ``updated_at`` stamped to ``now``) when the flush is
+        paused and the row has not been written for ``interval_s``; ``False``
+        otherwise. A conditional UPDATE, so overlapping flushes claim it at
+        most once per interval."""
+        with self._engine.begin() as conn:
+            claimed = conn.execute(
+                sa.text(
+                    "UPDATE artifact_usage_telemetry_state SET updated_at = :now "
+                    "WHERE id = :id AND paused AND updated_at <= :due"
+                ),
+                {"id": self._USAGE_TELEMETRY_STATE_ID, "now": now, "due": now - timedelta(seconds=interval_s)},
+            ).rowcount
+        return bool(claimed)
 
     # -- helpers --------------------------------------------------------
     def _one(self, where: str, value: str) -> dict[str, Any] | None:

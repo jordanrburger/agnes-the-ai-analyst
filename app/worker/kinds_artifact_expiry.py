@@ -14,10 +14,12 @@ Run every 15 minutes by the scheduler. One tick does two things:
 2. **Deliver** each pending notice. It is claimed first (``delivered_at``
    stamped by a conditional UPDATE), so overlapping ticks send it at most
    once. The artifact is then re-read: a notice
-   whose revision moved on (the expiry or lead time changed), whose artifact
-   is no longer ``final``, whose reminder is now off — or an ``expiring``
-   notice whose deadline has since passed — is dropped (``delivered_at`` set,
-   ``last_error='stale'``), never sent. Otherwise it goes to:
+   whose revision moved on (the expiry or the artifact's own lead time
+   changed), whose artifact is no longer ``final``, whose reminder is now
+   off — or an ``expiring`` notice whose deadline has since passed — is
+   dropped (``delivered_at`` set, ``last_error='stale'``), never sent. An
+   admin changing the instance default lead time does not move the revision
+   and never drops a queued notice. Otherwise it goes to:
 
    - the owner, plus every Editor (``manage``, direct or through a group)
      when ``expiry_remind_editors`` — resolved now, so a revoked Editor is not
@@ -110,11 +112,20 @@ def scan(repo: Any, svc: Any, *, now: datetime | None = None) -> int:
 
 
 def _is_stale(notice: dict, artifact: dict | None, svc: Any, now: datetime) -> bool:
+    """Whether a claimed notice must be dropped instead of sent.
+
+    A lead-time change alone never makes a queued notice stale: an artifact's
+    own lead-time change already moves the revision, and an admin changing
+    the instance default does not — dropping the notice then would leave no
+    replacement (same revision, phase already claimed), so the owner would
+    never hear about the deadline (PR #2972 review)."""
     if artifact is None or artifact.get("status") != "final" or artifact.get("expires_at") is None:
         return True
     if int(artifact.get("expiry_revision") or 0) != int(notice["expiry_revision"]):
         return True
-    return phase_for(artifact["expires_at"], svc.effective_reminder_days(artifact), now) != notice["phase"]
+    if svc.effective_reminder_days(artifact) <= 0:
+        return True
+    return notice["phase"] == "expiring" and now >= _utc(artifact["expires_at"])
 
 
 def _review_link(artifact_id: str) -> str:
@@ -136,25 +147,33 @@ def _send_people(recipients: list[dict], headline: str, link: str) -> list[str]:
     for anyone (``email``, ``chat``). A missing address or an unlinked chat
     is not a failure — and neither is SMTP simply not being configured on
     this instance: that's a deliberate absence of the channel, not a send
-    that broke. Both transports never raise and log their own."""
+    that broke.
+
+    Every recipient is tried on every channel whatever happened to the ones
+    before: a send that fails — or a transport that raises despite its
+    never-raise contract — counts as that channel failing and moves on."""
     from app.auth._common import smtp_configured
-    from src.artifacts.share_notify import send_user_chat, send_user_email
+    from src.artifacts import share_notify
 
     text = f"{headline}\nReview expiry: {link}"
     body = f'<p>{html.escape(headline)}</p><p><a href="{html.escape(link)}">Review expiry</a></p>'
     email_available = smtp_configured()
-    failed: list[str] = []
+    email_failed = chat_failed = False
     for user in recipients:
-        if (
-            email_available
-            and user.get("email")
-            and not send_user_email(user, headline, text, body)
-            and "email" not in failed
-        ):
-            failed.append("email")
-        if send_user_chat(user["id"], text) == "failed" and "chat" not in failed:
-            failed.append("chat")
-    return failed
+        if email_available and user.get("email"):
+            try:
+                ok = share_notify.send_user_email(user, headline, text, body)
+            except Exception:
+                logger.warning("artifacts-expiry-reminders: email to %s raised", user.get("id"), exc_info=True)
+                ok = False
+            email_failed = email_failed or not ok
+        try:
+            chat = share_notify.send_user_chat(user["id"], text)
+        except Exception:
+            logger.warning("artifacts-expiry-reminders: chat to %s raised", user.get("id"), exc_info=True)
+            chat = "failed"
+        chat_failed = chat_failed or chat == "failed"
+    return [name for name, bad in (("email", email_failed), ("chat", chat_failed)) if bad]
 
 
 def _send_webhooks(svc: Any, artifact: dict, phase: str) -> None:
@@ -247,7 +266,9 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
             # ``skip`` = agents are deliberately unavailable on this instance
             # (agent profiles / chat off) — an absent channel, not a failure.
             if not exc.skip:
-                logger.warning("artifacts-expiry-reminders: agent run not started for %s", artifact["id"], exc_info=True)
+                logger.warning(
+                    "artifacts-expiry-reminders: agent run not started for %s", artifact["id"], exc_info=True
+                )
                 failed.append("agent")
         except Exception:
             logger.warning("artifacts-expiry-reminders: agent run not started for %s", artifact["id"], exc_info=True)

@@ -1324,7 +1324,7 @@ and `.enforce` are the instance-wide default in `/admin/server-config`.
 |---|---|---|
 | *Remind before expiry* (`expiry_reminder_days`) | `1`-`365` days, `0` off, `null`/`default` the instance default | Editors and the owner; locked while `enforce` is on (`409 expiry_reminder_enforced`) |
 | *Also remind editors* (`expiry_remind_editors`) | on/off, default off | Editors and the owner, even while enforced |
-| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | Editors and the owner, even while enforced; re-checked when the reminder is sent |
+| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
 
 With `enforce` on every final artifact uses `default_days`, whatever it
 stored. Expiry marks the content as out of date; it does not remove access
@@ -1336,8 +1336,11 @@ only; a no-op while `artifacts.enabled` is off). A reminder is *expiring*
 from `expires_at - days` and *expired* from `expires_at`; after downtime past
 the deadline only *expired* is sent. Each phase fires once per
 `expiry_revision` (the outbox `artifact_expiry_notices`); changing the
-expiry, the lead time or leaving `final` moves the revision, and a pending
-reminder for the old one is dropped, never sent.
+expiry, the artifact's own lead time or leaving `final` moves the revision,
+and a pending reminder for the old one is dropped, never sent — as is one
+whose reminder is now off, or an *expiring* one whose deadline has passed.
+An admin changing the instance default lead time moves no revision and
+never drops a reminder already queued.
 
 It goes to the owner — plus every Editor (`manage`, direct or through a
 group) with *Also remind editors* — by email and Telegram (else Slack):
@@ -1349,7 +1352,8 @@ the usual body with `kinds: ["expiry.expiring"|"expiry.expired"]` plus
 owner, through the same path as a watch agent, only while the owner may
 still run it; its answer lands in the owner's session history. A failed
 channel never blocks the others and is not retried (a retry would re-send
-the channels that worked); a missing address or an unlinked chat is not a
+the channels that worked); every recipient is tried on every channel, so
+one failed email does not stop the next recipient's. A missing address or an unlinked chat is not a
 failure. Email needs SMTP and chat needs a linked Telegram or Slack
 account — without them only webhooks and the agent are reached. Only the
 title leaves; watchers are not notified. With workspace usage telemetry on,
@@ -2025,7 +2029,7 @@ resource is `service.name=agnes`, `service.version`,
 | `agnes.artifact.sharing` | a sharing change committed | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
 | `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
 | `agnes.artifact.data_refresh` | a completed live-data refresh | `agnes.data.mode` = `shared`/`viewer`, `agnes.data.ok` |
-| `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact with any activity | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails) |
+| `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact with any activity | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.agent_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails). One record per artifact and day, however often the job runs |
 
 Never sent: document content or titles, comment text, query SQL or rows,
 error texts, share links, passwords or secrets.
@@ -2037,8 +2041,11 @@ shared-session or data-app credential never does — its reads are
 public-link read never does: anonymous visitors get no identity and no
 substitute for one (no IP, cookie or hash), so all anonymous opens of one
 artifact inside 15 minutes count once — `agnes.usage.anonymous_opens` counts
-those windows, not people. Turning identity on sends personal data to the
-collector; check that your collector and its retention allow it.
+those windows, not people, and agent reads are counted apart in
+`agnes.usage.agent_opens`. Turning identity on sends personal data to the
+collector; check that your collector and its retention allow it. Turning it
+off applies to records already queued too: `user.*`, `agnes.usage.users` and
+`agnes.sharing.added_user_emails` are removed at send time.
 
 **Pipeline.** Events are written to the Postgres outbox
 `artifact_usage_events` (in the triggering write's transaction where there
@@ -2048,11 +2055,12 @@ is one; reads best-effort). A failing outbox never fails the request.
   up to 100 records (so two flushes never send the same rows), drops any
   event older than 24 hours instead of sending it, and backs off
   exponentially with jitter (1 minute doubling, capped at an hour) while the
-  collector fails. Five failed sends in a row that also had to drop expired
-  events pause delivery; saving the usage-telemetry config or a passing
-  **Send test** resumes it.
+  collector fails. Five failed sends in a row pause delivery; while paused
+  it retries one batch an hour and resumes when that goes through, and
+  saving the usage-telemetry config or a passing **Send test** resumes it at
+  once.
 - `artifacts-usage-daily` runs at 00:15 UTC: one daily record per artifact
-  active on the previous UTC day (opens and refreshes from the outbox;
+  active on the previous UTC day (a re-run for the same day adds none) (opens and refreshes from the outbox;
   comments and published versions from their own tables), and prunes
   every outbox row older than 30 days, delivered or not.
 

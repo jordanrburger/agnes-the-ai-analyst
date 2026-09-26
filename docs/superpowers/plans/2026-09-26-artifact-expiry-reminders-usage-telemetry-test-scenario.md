@@ -134,6 +134,10 @@ panelu Lifecycle.
   `curl -s -X PATCH http://localhost:8010/api/artifacts/<id> -H 'content-type: application/json' -d '{"expiry_reminder_days": 3}'`
   vrátí `409` s `expiry_reminder_enforced`.
 - Nakonec vraťte `enforce` = false a `default_days` = 14.
+- Změna výchozí lhůty adminem nikdy nezahodí připomínku, která už čeká na
+  odeslání (revize se nemění, náhradní připomínka by nevznikla). Zahodí ji
+  jen změna data, vlastní lhůty artefaktu, odchod z Final, vypnutí
+  připomínky (0) nebo — u *expiring* — už uplynulý termín.
 
 ---
 
@@ -194,6 +198,11 @@ agenta, třeba se slugem `expiry-helper`. V Lifecycle vyplňte *Send to agent*
   chatu to nenastane. Selhání agenta nikdy nezablokuje webhook ani e-mail.
 - Předání vlastnictví (admin, panel *Transfer ownership (Admin)* v detailu) volbu agenta
   vymaže: agent předchozího vlastníka nikdy neběží za nového.
+- Agenta smí vybrat nebo změnit jen vlastník (nebo admin), protože agent
+  běží jako vlastník. Přihlaste se jako `bob@example.com` (Editor z B2):
+  pole *Send to agent* je zašedlé s nápovědou „Only the owner can choose the
+  agent — it runs as the owner.“ Přes API vrátí pokus Editora o změnu
+  `403` s `agent_owner_only`; ostatní pole Lifecycle Editor ukládat může.
 
 ---
 
@@ -285,6 +294,10 @@ curl -s -X POST http://localhost:8010/api/artifacts/<id>/versions \
   *Test 04 — Password-protected public link* (heslo `partner-2027`).
   Očekáváno: `agnes.artifact.read` s `agnes.read.kind = anonymous` a nikdy
   bez ohledu na nastavení identity s `user.*`.
+- Identita se vypnutím odebere i ze záznamů, které už čekají ve frontě:
+  přidejte komentář se zapnutou identitou, vypněte ji **před** flushem a
+  flush spusťte. Očekáváno: odeslaný záznam nemá `user.*` (ani
+  `agnes.usage.users` či `agnes.sharing.added_user_emails`).
 - Vraťte `include_identity` = true.
 
 **D6. Rozsah (scope).** Nastavte `scope` = live a uložte. Přidejte komentář
@@ -317,11 +330,12 @@ curl -s -X DELETE http://localhost:4318/received
 - Očekáváno: výstup úlohy má `queued` ≥ 1 a `day` je včerejší datum. V sinku
   je `agnes.artifact.usage.daily` pro daný artefakt s `agnes.usage.day`,
   `agnes.usage.opens`, `agnes.usage.unique_users`,
-  `agnes.usage.anonymous_opens`, `agnes.usage.data_refreshes`,
+  `agnes.usage.anonymous_opens`, `agnes.usage.agent_opens` (čtení agentem,
+  nepočítá se mezi anonymní), `agnes.usage.data_refreshes`,
   `agnes.usage.comments`, `agnes.usage.versions` a se zapnutou identitou
   i `agnes.usage.users` (e-maily).
-- Druhé spuštění denní úlohy pošle stejné `agnes.event.id`, takže si ho
-  příjemce odfiltruje jako duplicitu.
+- Druhé spuštění denní úlohy pro stejný den už nic nepřidá (`queued: 0`),
+  souhrn je jeden na artefakt a den.
 
 ---
 
@@ -338,20 +352,15 @@ curl -s -X PUT http://localhost:4318/mode -d '{"fail": true}'
   `last error: the receiver answered HTTP 503` a backlog > 0. Události se
   neztratí, zkusí se znovu později (s rostoucím odstupem).
 
-**F2. Pozastavení.** Doručování se pozastaví po pěti neúspěšných pokusech
-za sebou, při kterých zároveň propadly události starší než 24 hodin. Tento
-skript to nasimuluje (`<id>` je libovolný artefakt):
+**F2. Pozastavení.** Doručování se pozastaví po pěti neúspěšných odesláních
+za sebou. Tento skript to nasimuluje (`<id>` je libovolný artefakt):
 
 ```bash
 for i in 1 2 3 4 5; do
   curl -s -o /dev/null -X POST http://localhost:8010/api/artifacts/<id>/comments \
     -H 'content-type: application/json' -d '{"body": "nový"}'
-  curl -s -o /dev/null -X POST http://localhost:8010/api/artifacts/<id>/comments \
-    -H 'content-type: application/json' -d '{"body": "starý"}'
   docker compose -f $F exec -T postgres psql -U agnes -d agnes -qtAc \
-    "UPDATE artifact_usage_events SET next_attempt_at = now() WHERE sent_at IS NULL;
-     UPDATE artifact_usage_events SET occurred_at = now() - interval '25 hours'
-       WHERE id = (SELECT id FROM artifact_usage_events WHERE sent_at IS NULL ORDER BY occurred_at LIMIT 1);"
+    "UPDATE artifact_usage_events SET next_attempt_at = now() WHERE sent_at IS NULL;"
   docker compose -f $F exec -T app /opt/venv/bin/python -c \
     "from src.artifacts.usage_telemetry import flush; print(flush())"
 done
@@ -360,6 +369,12 @@ done
 - Očekáváno: poslední řádek má `'paused': True`. Status v kartě ukazuje
   červený štítek `paused`. Další flush vrátí `reason: paused` a nic
   neposílá.
+- Pozastavené doručování samo zkusí jednu dávku jednou za hodinu; když
+  projde, doručování se obnoví. Nasimulujete to posunem času posledního
+  zápisu stavu:
+  `docker compose -f $F exec -T postgres psql -U agnes -d agnes -qtAc "UPDATE artifact_usage_telemetry_state SET updated_at = now() - interval '61 minutes'"`
+  a flushem se sinkem vráceným do normálu (F3 první řádek). Očekáváno:
+  `status: ok`, štítek `paused` zmizí.
 
 **F3. Obnovení.** Vraťte sink do normálu, v kartě klikněte na **Send test**
 (nebo znovu uložte nastavení telemetrie) a pošlete zbytek:

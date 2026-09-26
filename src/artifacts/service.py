@@ -860,9 +860,33 @@ class ArtifactsService:
             elif name == "expiry_remind_editors":
                 patch["expiry_remind_editors"] = bool(value)
             elif name == "expiry_reminder_agent_id":
-                patch["expiry_reminder_agent_id"] = (
-                    None if value is None else self._resolve_reminder_agent(artifact.get("owner_user_id"), value)
-                )
+                from app.artifacts.access import at_least
+
+                # The agent runs as the OWNER, so choosing it is the owner's
+                # call (or an admin's): an Editor must not be able to start
+                # runs under someone else's identity. Re-sending the stored
+                # value is not a change and stays open to Editors; any other
+                # Editor write — including one naming an agent that does not
+                # resolve, so the answer never probes the owner's agents — is
+                # a 403.
+                owner_level = at_least(self._level(actor, artifact), "owner")
+                unresolved = False
+                try:
+                    agent_id = (
+                        None if value is None else self._resolve_reminder_agent(artifact.get("owner_user_id"), value)
+                    )
+                except ArtifactError:
+                    if owner_level:
+                        raise
+                    agent_id, unresolved = None, True
+                if not owner_level and (unresolved or agent_id != artifact.get("expiry_reminder_agent_id")):
+                    raise ArtifactError(
+                        "agent_owner_only",
+                        403,
+                        "only the artifact's owner can choose the agent that receives its expiry reminders",
+                        hint="ask the owner to set it; the agent runs under the owner's identity",
+                    )
+                patch["expiry_reminder_agent_id"] = agent_id
         if "instance_audience" not in patch:
             return self._decorated(self._write_settings(artifact_id, patch, bump=False))
         # A change of reach: same per-artifact lock as sharing and the data
