@@ -479,7 +479,10 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
 
 
 def _guard_artifact_audience(
-    resource_id: str, group_ids: list[str] | None, user_grants: dict[str, str] | None = None
+    resource_id: str,
+    group_ids: list[str] | None,
+    user_grants: dict[str, str] | None = None,
+    shareable: set[str] | None = None,
 ) -> None:
     """Refuse a share that would hand an artifact's ``shared``-mode backing
     account's authority to a group outside its audience (Task 4, spec §2.1).
@@ -533,7 +536,15 @@ def _guard_artifact_audience(
         stored_groups = {_norm(g) for g in service().share_group_ids(resource_id)}
         if any(_norm(g) not in stored_groups for g in requested):
             user_ids = list(user_grants) if user_grants is not None else None
-            if not audience_ok(artifact, requested, user_ids):
+            # The full resulting audience also holds every stored group the
+            # caller may not share into (an Admin's share): the write
+            # preserves it, so leaving it out let an owner widen an artifact
+            # whose stored sharing the account already does not cover.
+            prospective = list(requested)
+            if shareable is not None:
+                kept = {_norm(g) for g in shareable} | {_norm(g) for g in requested}
+                prospective += sorted(g for g in stored_groups if g not in kept)
+            if not audience_ok(artifact, prospective, user_ids):
                 _raise_audience_exceeded(_uncovered_people(artifact, user_ids))
             return
     if user_grants is None:
@@ -667,6 +678,7 @@ def _validate_and_write_artifact_shares(
     groups_touched = payload.group_ids is not None or artifact_levels is not None
     group_ids: list[str] | None = None
     audience_groups: list[str] | None = None
+    shareable: set[str] | None = None
     if groups_touched:
         shareable = shareable_group_ids(user["id"], is_admin=admin)
         base = (
@@ -694,7 +706,7 @@ def _validate_and_write_artifact_shares(
         audience_groups = list(dict.fromkeys([*group_ids, *(artifact_levels or {})]))
         if {g for g in audience_groups if g} - shareable:
             raise HTTPException(status_code=403, detail="group_not_shareable")
-    _guard_artifact_audience(resource_id, audience_groups, user_grants)
+    _guard_artifact_audience(resource_id, audience_groups, user_grants, shareable)
 
     result: dict | None = None
     diff: GrantDiff | None = None
