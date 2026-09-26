@@ -954,6 +954,10 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
     # -- app.api.support -------------------------------------------------------
     "POST /api/support/changes": "issue.external_changes_applied",
+    # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
+    "PUT /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.set",
+    "DELETE /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.clear",
+    "POST /api/admin/artifacts/usage-telemetry/test": "artifact.usage_telemetry.test",
 }
 
 
@@ -1991,6 +1995,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
+    # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
+    "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
+    "GET /api/admin/artifacts/usage-telemetry/status": "artifact.usage_telemetry.status.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 

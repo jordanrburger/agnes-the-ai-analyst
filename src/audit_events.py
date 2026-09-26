@@ -271,15 +271,23 @@ CATALOG: dict[str, AuditEvent] = {
     # unrenamed and unremoved, so historical audit_log rows written under
     # them remain a KNOWN action; LEGACY_ALIASES resolves them to these
     # names for read-side classification. Writers emit only `graph.*`.
-    "graph.correction.delete": AuditEvent("graph.correction.delete", "mutation", "A node-graph correction was deleted."),
-    "graph.correction.upsert": AuditEvent("graph.correction.upsert", "mutation", "A node-graph correction was created/updated."),
+    "graph.correction.delete": AuditEvent(
+        "graph.correction.delete", "mutation", "A node-graph correction was deleted."
+    ),
+    "graph.correction.upsert": AuditEvent(
+        "graph.correction.upsert", "mutation", "A node-graph correction was created/updated."
+    ),
     "graph.merge": AuditEvent("graph.merge", "mutation", "Two graph nodes were merged."),
     "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
-    "graph.stats.rebuild": AuditEvent("graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."),
+    "graph.stats.rebuild": AuditEvent(
+        "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
+    ),
     "graph.search": AuditEvent("graph.search", "read", "The node graph was searched by type/attribute filters."),
     "graph.neighbors": AuditEvent("graph.neighbors", "read", "The node graph was traversed from one subject."),
     "graph.claims": AuditEvent("graph.claims", "read", "A node/edge subject's readable evidence was read."),
-    "graph.edges": AuditEvent("graph.edges", "read", "The node graph's edges of one relationship type were listed with both endpoints."),
+    "graph.edges": AuditEvent(
+        "graph.edges", "read", "The node graph's edges of one relationship type were listed with both endpoints."
+    ),
     "graph.ingest": AuditEvent("graph.ingest", "mutation", "A node-graph producer batch was ingested."),
     "facts.correction.delete": AuditEvent(
         "facts.correction.delete", "mutation", "A fact-graph correction was deleted."
@@ -2092,6 +2100,34 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.comment.status",
         "mutation",
         "A comment's status changed — addressed in a version, dismissed, withdrawn by its author, or reopened.",
+    ),
+    # Workspace usage telemetry (design 2026-09-26 §2, Task 4): the OTLP
+    # collector's auth headers (a vault secret), the admin "Send test", and
+    # the delivery-health status read.
+    "artifact.usage_telemetry.headers.set": AuditEvent(
+        "artifact.usage_telemetry.headers.set",
+        "mutation",
+        "The workspace usage-telemetry OTLP auth headers were set/rotated in the vault.",
+    ),
+    "artifact.usage_telemetry.headers.clear": AuditEvent(
+        "artifact.usage_telemetry.headers.clear",
+        "mutation",
+        "The workspace usage-telemetry OTLP auth headers were cleared from the vault.",
+    ),
+    "artifact.usage_telemetry.headers.read": AuditEvent(
+        "artifact.usage_telemetry.headers.read",
+        "read",
+        "The workspace usage-telemetry OTLP auth headers' presence was read (never a value).",
+    ),
+    "artifact.usage_telemetry.test": AuditEvent(
+        "artifact.usage_telemetry.test",
+        "mutation",
+        "An admin sent one synthetic usage-telemetry record to the configured OTLP endpoint (an outbound request).",
+    ),
+    "artifact.usage_telemetry.status.read": AuditEvent(
+        "artifact.usage_telemetry.status.read",
+        "read",
+        "An admin read the workspace usage-telemetry delivery status (backlog, last success/error, paused).",
     ),
 }
 

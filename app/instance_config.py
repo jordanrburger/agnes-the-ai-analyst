@@ -3186,6 +3186,11 @@ def artifacts_config() -> dict:
     _draft_mode = _status_bars_raw.get("draft")
     if _draft_mode not in ("badge", "full"):
         _draft_mode = "badge"
+    _telemetry_raw = raw.get("usage_telemetry") if isinstance(raw.get("usage_telemetry"), dict) else {}
+    _telemetry_endpoint = str(_telemetry_raw.get("endpoint") or "").strip()
+    _telemetry_scope = _telemetry_raw.get("scope")
+    if _telemetry_scope not in ("all", "live", "static"):
+        _telemetry_scope = "all"
     cfg = {
         "enabled": bool(raw.get("enabled", False)),
         "host": str(raw.get("host") or "").strip().lower().rstrip("."),
@@ -3229,6 +3234,18 @@ def artifacts_config() -> dict:
         # persistent badge (default) or the always-expanded full bar.
         "status_bars_expiry_warning_days": _expiry_warning_days,
         "status_bars_draft_mode": _draft_mode,
+        # Workspace usage telemetry (OTLP/HTTP logs, design
+        # 2026-09-26 §2). The auth headers are a vault secret
+        # (``artifacts/usage_telemetry_headers``), never here. Read per
+        # send (``src/artifacts/usage_telemetry.py``), so a save applies to
+        # the next send without a restart.
+        "usage_telemetry": {
+            "enabled": coerce_flag_value(_telemetry_raw.get("enabled"), default=False),
+            "endpoint": _telemetry_endpoint,
+            "scope": _telemetry_scope,
+            "include_identity": coerce_flag_value(_telemetry_raw.get("include_identity"), default=False),
+            "events": coerce_flag_value(_telemetry_raw.get("events"), default=True),
+        },
     }
     env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
     if env_code_review is not None:
