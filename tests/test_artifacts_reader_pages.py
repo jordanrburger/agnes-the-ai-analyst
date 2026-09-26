@@ -1007,9 +1007,8 @@ def test_present_fit_anchors_an_overflowing_slide_to_the_top():
     round 3). Horizontal centering is kept."""
     js = _code(STATIC / "present.js")
     fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "height * scale > availableHeight" in fit
-    assert "? -minTop" in fit
-    assert "var tx = (availableWidth - width * scale) / 2 - minLeft;" in fit
+    assert "var targetTop = height * scale > availableHeight ? 0 :" in fit
+    assert "var targetLeft = width * scale > availableWidth ? 0 :" in fit
 
 
 def test_status_expiry_render_recomputes_the_body_padding():
@@ -1034,7 +1033,10 @@ def test_present_fit_overrides_an_author_inline_transform_and_restores_it():
     fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
     assert "OVERRIDABLE_PROPS" in fit
     assert "getPropertyValue(prop)" in fit
-    assert 'setProperty(prop, value, "important")' in fit
+    assert "writeTransform(entry, 0, 0, 1);" in fit
+    write = js.split("function writeTransform(entry, tx, ty, scale) {", 1)[1].split("\n  }\n", 1)[0]
+    assert 'el.style.setProperty(o.prop, own[o.prop], "important");' in write
+    assert "o.own = el.style.getPropertyValue(o.prop);" in write
     restore = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
     assert "getPropertyValue(o.prop) === o.own" in restore
     assert "setProperty(o.prop, o.authorValue, o.authorPriority)" in restore
@@ -1048,5 +1050,60 @@ def test_present_fit_scrolls_when_the_scale_did_not_take_effect():
     content clipped (PR #2961 review, round 4)."""
     js = _code(STATIC / "present.js")
     fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "return scale <= MIN_SCALE || unionOverflows(elsArray);" in fit
+    assert fit.rstrip().endswith("return unionOverflows(elsArray);")
     assert "function unionOverflows(elsArray) {" in js
+
+
+def test_present_show_applies_layout_before_measuring_the_slide():
+    """On first entry ``show()`` used to fit the slide BEFORE the
+    ``agnes-presenting`` class landed, so the hidden siblings (collapsed only
+    by that class) still took space and the page was still scrolled: the
+    slide was measured at its old position, then moved, keeping a stale
+    offset -- measured in Chromium at top -1200px (PR #2961 review, round 5).
+    The hidden markers, the class and the scroll reset now come first, and
+    the fit runs after them, through the same ``refitCurrent`` a resize uses."""
+    js = _code(STATIC / "present.js")
+    show = js.split("function show(i) {", 1)[1].split("\n  }\n", 1)[0]
+    order = [
+        show.index("showExplicitPath("),
+        show.index("applyHtmlClasses(false);"),
+        show.index("window.scrollTo(0, 0);"),
+        show.index("refitCurrent();"),
+    ]
+    assert order == sorted(order)
+    assert "fitElements(" not in show
+    refit = js.split("function refitCurrent() {", 1)[1].split("\n  }\n", 1)[0]
+    assert refit.index("applyHtmlClasses(false);") < refit.index("fitElements(")
+
+
+def test_present_fit_scales_the_union_as_one_picture():
+    """Every kept element scales about its OWN top-left corner, so a single
+    shared translate left the gaps between stacked elements unscaled: a
+    heading-rule slide fitted at 0.58 rendered 820px tall in a 600px
+    viewport (PR #2961 review, round 5). Each element now gets its own
+    translate ``t_i = T - s*U - (1 - s)*o_i``, measured from its layout box
+    with the presenter's identity transform applied."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "var tx = targetLeft - scale * box.left - (1 - scale) * origins[i].left;" in fit
+    assert "var ty = targetTop - scale * box.top - (1 - scale) * origins[i].top;" in fit
+    assert fit.index("writeTransform(entry, 0, 0, 1);") < fit.index("var origins =")
+
+
+def test_present_overflow_checks_position_not_just_size():
+    """A slide that fits in size but sits partly off-screen (an offset
+    layout, an author ``translate``) is clipped all the same, so the
+    overflow check tests every edge against the viewport, and a union that
+    overflows that way is fitted rather than left alone (PR #2961 review,
+    round 5)."""
+    js = _code(STATIC / "present.js")
+    over = js.split("function unionOverflows(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    for edge in (
+        "box.top < -1",
+        "box.left < -1",
+        "box.bottom > window.innerHeight + 1",
+        "box.right > window.innerWidth + 1",
+    ):
+        assert edge in over
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "if (!unionOverflows(elsArray)) { return false; }" in fit

@@ -454,97 +454,137 @@ html.agnes-presenting.agnes-present-scroll body {
     fittedTracked = [];
   }
 
-  /* Scales the UNION of `elsArray`'s boxes down to fit the FULL viewport —
-     the toolbar overlays the slide rather than reserving space (see
-     present.css), so nothing here is subtracted for it. Applies the same
-     scale factor to every element via the `--agnes-present-scale` custom
-     property (see present.css) rather than writing `transform` and
-     clobbering an author's own inline one, and — when a scale is needed —
-     a single shared `--agnes-present-tx`/`-ty` translate that re-centers
-     the whole union horizontally and vertically, so a scaled-down slide
-     never sits pinned to its top-left corner. An element that carries its
-     own inline `transform`/`transform-origin` would cancel that rule, so on
-     such an element alone the presenter's transform is written inline
-     (`!important`) and the author's value restored on exit. Returns whether
-     the content still overflows — at the scale floor, or because the scale
-     did not take effect — which `show()` uses to allow scrolling instead of
-     clipping. */
-  /* The union of `elsArray`'s bounding boxes, as the browser renders them
-     right now (transforms included). */
+  /* The union of `elsArray`'s bounding boxes as the browser renders them
+     right now (transforms included), in DOCUMENT coordinates — the
+     viewport rect plus the current scroll offset — so a measurement taken
+     while a scrolling slide is scrolled still describes the same layout
+     `show()` lays out at scroll (0, 0). */
   function unionRect(elsArray) {
     var box = { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity };
+    var sx = window.scrollX || 0;
+    var sy = window.scrollY || 0;
     elsArray.forEach(function (el) {
       var rect = el.getBoundingClientRect();
-      if (rect.top < box.top) { box.top = rect.top; }
-      if (rect.bottom > box.bottom) { box.bottom = rect.bottom; }
-      if (rect.left < box.left) { box.left = rect.left; }
-      if (rect.right > box.right) { box.right = rect.right; }
+      if (rect.top + sy < box.top) { box.top = rect.top + sy; }
+      if (rect.bottom + sy > box.bottom) { box.bottom = rect.bottom + sy; }
+      if (rect.left + sx < box.left) { box.left = rect.left + sx; }
+      if (rect.right + sx > box.right) { box.right = rect.right + sx; }
     });
     return box;
   }
 
-  /* Whether the union, as actually rendered, still exceeds the viewport —
-     the check behind "never clip": whatever kept the scale from taking
-     effect, the slide then scrolls instead. One pixel of slack absorbs
-     sub-pixel rounding. */
+  /* Whether the union, as actually rendered, lies anywhere outside the
+     viewport at scroll (0, 0) — its POSITION, not just its size: a box that
+     fits but starts at x=100 of an 800px-wide 1600px-wide layout, or that an
+     author's own `translate` pushes off an edge, is clipped just the same.
+     This is the check behind "never clip": whatever kept the fit from
+     taking effect, the slide then scrolls instead. One pixel of slack
+     absorbs sub-pixel rounding. */
   function unionOverflows(elsArray) {
     var box = unionRect(elsArray);
-    return box.bottom - box.top > window.innerHeight + 1 || box.right - box.left > window.innerWidth + 1;
+    return box.top < -1 || box.left < -1 ||
+      box.bottom > window.innerHeight + 1 || box.right > window.innerWidth + 1;
   }
 
   /* Inline properties that outrank the `[data-agnes-slide-scale]` rule: an
      author's inline value for either would silently cancel the scale. */
   var OVERRIDABLE_PROPS = ["transform", "transform-origin"];
 
+  function transformValue(tx, ty, scale) {
+    return "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
+  }
+
+  /* Writes the presenter's transform onto one tracked element: the three
+     custom properties the `[data-agnes-slide-scale]` rule reads, plus — on
+     an element whose author inline `transform`/`transform-origin` would
+     cancel that rule — the same values inline, `!important`. The serialized
+     value is read back rather than assumed, so `restoreFit`'s comparison
+     matches the browser's own normalisation. */
+  function writeTransform(entry, tx, ty, scale) {
+    var el = entry.el;
+    var own = { "transform": transformValue(tx, ty, scale), "transform-origin": "top left" };
+    el.style.setProperty("--agnes-present-scale", String(scale));
+    el.style.setProperty("--agnes-present-tx", tx + "px");
+    el.style.setProperty("--agnes-present-ty", ty + "px");
+    entry.overrides.forEach(function (o) {
+      el.style.setProperty(o.prop, own[o.prop], "important");
+      o.own = el.style.getPropertyValue(o.prop);
+    });
+  }
+
+  /* Fits the current slide — the UNION of `elsArray`'s boxes — into the
+     FULL viewport (the toolbar overlays the slide rather than reserving
+     space, see present.css). Must run with the presenting classes and the
+     hidden markers already applied and the document at scroll (0, 0):
+     `show()` guarantees that order, since measuring before hidden siblings
+     collapse gives a box the slide leaves the moment the class lands.
+
+     A union that is already inside the viewport, at its natural size and
+     position, is left alone. Anything else — too big, OR merely positioned
+     off an edge — is transformed:
+
+       1. Every element first gets an identity transform (overriding an
+          author inline one), and its LAYOUT box is measured: the
+          transform-origin is the element's own top-left, so the geometry
+          below needs the untransformed position.
+       2. One scale `s` for the whole union (floored at MIN_SCALE) and one
+          target corner T that centers the scaled union (top-anchored on an
+          axis where it still exceeds the viewport — centering there would
+          push its start out of reach).
+       3. Each element is scaled about ITS OWN top-left `o`, so for the
+          union to scale as one rigid picture (gaps included) about the
+          union's corner `U`, element i needs its own translate:
+            t_i = T - s*U - (1 - s)*o_i
+          (a point p renders at o_i + t_i + s*(p - o_i), which for p = U is
+          exactly T). A single shared translate would leave the gaps between
+          stacked elements unscaled.
+
+     Returns whether the rendered union still lies outside the viewport,
+     which `show()` turns into scrolling instead of clipping. */
   function fitElements(elsArray) {
     restoreFit();
     if (!elsArray.length) { return false; }
-    var box = unionRect(elsArray);
-    var minTop = box.top;
-    var minLeft = box.left;
-    var height = box.bottom - box.top;
-    var width = box.right - box.left;
-    var availableHeight = window.innerHeight;
-    var availableWidth = window.innerWidth;
-    if (height <= 0 || width <= 0 || (height <= availableHeight && width <= availableWidth)) { return false; }
-    var scale = Math.max(MIN_SCALE, Math.min(1, availableHeight / height, availableWidth / width));
-    /* Translate is computed once for the whole union — in the UNSCALED
-       pixel space each element's own `transform-origin: top left` leaves
-       its corner in place, so the same shift centers every kept element
-       together rather than each individually. */
-    var tx = (availableWidth - width * scale) / 2 - minLeft;
-    /* A slide that still overflows at the scale floor is anchored to the
-       top instead: centering it would give a negative offset and push its
-       top out of reach, while `show()` turns scrolling on for it. */
-    var ty = height * scale > availableHeight ? -minTop : (availableHeight - height * scale) / 2 - minTop;
-    var own = { "transform": "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")", "transform-origin": "top left" };
+    if (!unionOverflows(elsArray)) { return false; }
     elsArray.forEach(function (el) {
       var entry = { el: el, style: el.getAttribute("style"), cssText: el.style.cssText, overrides: [] };
       fittedTracked.push(entry);
       el.setAttribute("data-agnes-slide-scale", "");
-      el.style.setProperty("--agnes-present-scale", String(scale));
-      el.style.setProperty("--agnes-present-tx", tx + "px");
-      el.style.setProperty("--agnes-present-ty", ty + "px");
       /* An author inline value beats the stylesheet rule, so the
-         presenter's own goes inline too, `!important`, remembering the
-         author's for `restoreFit`. The serialized value is read back rather
-         than assumed, so the restore-time comparison matches the browser's
-         own normalisation. */
+         presenter's own goes inline too, remembering the author's for
+         `restoreFit`. */
       OVERRIDABLE_PROPS.forEach(function (prop) {
         var authorValue = el.style.getPropertyValue(prop);
         if (!authorValue) { return; }
-        var authorPriority = el.style.getPropertyPriority(prop);
-        var value = own[prop];
-        el.style.setProperty(prop, value, "important");
         entry.overrides.push({
           prop: prop,
           authorValue: authorValue,
-          authorPriority: authorPriority,
-          own: el.style.getPropertyValue(prop)
+          authorPriority: el.style.getPropertyPriority(prop),
+          own: null
         });
       });
+      writeTransform(entry, 0, 0, 1);
     });
-    return scale <= MIN_SCALE || unionOverflows(elsArray);
+    var sx = window.scrollX || 0;
+    var sy = window.scrollY || 0;
+    var origins = fittedTracked.map(function (t) {
+      var r = t.el.getBoundingClientRect();
+      return { left: r.left + sx, top: r.top + sy };
+    });
+    var box = unionRect(elsArray);
+    var height = box.bottom - box.top;
+    var width = box.right - box.left;
+    var availableHeight = window.innerHeight;
+    var availableWidth = window.innerWidth;
+    if (height <= 0 || width <= 0) { restoreFit(); return false; }
+    var scale = Math.max(MIN_SCALE, Math.min(1, availableHeight / height, availableWidth / width));
+    var targetLeft = width * scale > availableWidth ? 0 : (availableWidth - width * scale) / 2;
+    var targetTop = height * scale > availableHeight ? 0 : (availableHeight - height * scale) / 2;
+    fittedTracked.forEach(function (t, i) {
+      var tx = targetLeft - scale * box.left - (1 - scale) * origins[i].left;
+      var ty = targetTop - scale * box.top - (1 - scale) * origins[i].top;
+      writeTransform(t, tx, ty, scale);
+    });
+    return unionOverflows(elsArray);
   }
 
   /* Sets `<html>`'s presentation classes on top of whatever is there right
@@ -563,21 +603,22 @@ html.agnes-presenting.agnes-present-scroll body {
     if (!detection || !detection.slides.length) { return; }
     current = Math.max(0, Math.min(i, detection.slides.length - 1));
     clearHidden();
+    restoreFit();
     var slide = detection.slides[current];
-    var needsScroll = detection.rule === "single";
     if (detection.rule === "explicit") {
       showExplicitPath(elements[slide.nodeIndexes[0]]);
-      needsScroll = fitElements(keptElementsFor(slide)) || needsScroll;
     } else if (detection.rule !== "single") {
       showDepthZeroRange(slide);
-      needsScroll = fitElements(keptElementsFor(slide)) || needsScroll;
-    } else {
-      restoreFit();
     }
-    applyHtmlClasses(needsScroll);
+    /* Layout first, measurement second: the presenting class is what
+       collapses the hidden siblings (`display: none`), so the slide only
+       reaches its presented position once it is on — and at scroll (0, 0).
+       `fitElements` (via `refitCurrent`) measures after both. */
+    applyHtmlClasses(false);
+    window.scrollTo(0, 0);
+    refitCurrent();
     renderChrome();
     history.replaceState(null, "", "#present=" + (current + 1));
-    window.scrollTo(0, 0);
     window.dispatchEvent(new Event("resize"));
   }
 
@@ -587,11 +628,11 @@ html.agnes-presenting.agnes-present-scroll body {
   function refitCurrent() {
     if (!active || !detection) { return; }
     var slide = detection.slides[current];
-    var needsScroll = detection.rule === "single";
-    if (detection.rule !== "single") {
-      needsScroll = fitElements(keptElementsFor(slide)) || needsScroll;
-    }
-    applyHtmlClasses(needsScroll);
+    if (detection.rule === "single") { applyHtmlClasses(true); return; }
+    /* The scroll class is dropped before measuring, so a scrollbar left by
+       the previous fit does not narrow the viewport being fitted to. */
+    applyHtmlClasses(false);
+    applyHtmlClasses(fitElements(keptElementsFor(slide)));
   }
 
   function onWindowResize() {
