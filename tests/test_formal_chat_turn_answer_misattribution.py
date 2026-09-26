@@ -40,7 +40,7 @@ from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
 from src.db import _ensure_schema
-from tests.chat_fakes import FakeProvider, _wait_until
+from tests.chat_fakes import FakeProvider, FakeWS, _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -146,3 +146,31 @@ def test_a_post_never_ends_with_the_previous_turns_answer(tmp_path, monkeypatch)
     assert "ANSWER TO A" not in answers, (
         f"POST B (question B) ended with turn A's answer: answers={answers}, terminal={finished}"
     )
+
+
+def test_the_finishing_turns_done_is_labelled_with_that_turn_not_the_one_queued_behind_it(tmp_path):
+    """The ``done`` that ends turn A is broadcast BEFORE the manager advances
+    to the queued turn B, so it carries A's id: B's stream must not end on it,
+    and A's (if still open) must."""
+    mgr, provider = _manager(tmp_path)
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.API)
+        ws = FakeWS()
+        await mgr.attach(s.id, ws)
+        await mgr.send_user_message(s.id, "question A", sender_email="u@x")
+        turn_a = mgr.current_turn_id(s.id)
+        await mgr.send_user_message(s.id, "question B", sender_email="u@x")
+        turn_b = mgr.current_turn_id(s.id)
+        handle = provider.spawned[0]
+        handle.emit({"type": "assistant_message", "content": "ANSWER TO A", "tokens_in": 1, "tokens_out": 1})
+        handle.emit({"type": "done"})
+        await _wait_until(lambda: handle.pump_parked and any(f.get("type") == "done" for f in ws.sent))
+        labels = [(f["type"], f.get("turn_id")) for f in ws.sent if f.get("type") in ("assistant_message", "done")]
+        undone = list(mgr._live[s.id].turns_undone)
+        await mgr.kill(s.id, reason="test_done")
+        return turn_a, turn_b, labels, undone
+
+    turn_a, turn_b, labels, undone = asyncio.run(_run())
+    assert labels == [("assistant_message", turn_a), ("done", turn_a)], labels
+    assert undone == [turn_b]

@@ -1387,8 +1387,10 @@ class ChatManager:
                         # written exactly once, so it is still the unique key
                         # it has always been; the fallback covers a frame
                         # arriving with no delivered turn behind it (a
-                        # post-restart replay).
-                        "turn_uuid": live.turn_id or str(uuid4()),
+                        # post-restart replay). The EXECUTING turn's id, like the
+                        # assistant row: with a message queued behind this
+                        # turn, the last delivered id belongs to that one.
+                        "turn_uuid": _executing_turn_id(live) or str(uuid4()),
                         "model": frame.get("model"),
                         "input_tokens": int(frame.get("tokens_in") or 0),
                         "output_tokens": int(frame.get("tokens_out") or 0),
