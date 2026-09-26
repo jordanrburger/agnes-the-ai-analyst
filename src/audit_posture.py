@@ -1967,6 +1967,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/skill": "exempt:static",
     "GET /_pub/agent": "exempt:static",
     "GET /_pub/_static/{name}": "exempt:static",
+    "GET /_pub/_static/fonts/{path:path}": "exempt:static",
     # The one reader-host GET that is NOT a read: redeeming the handoff code
     # mints a 12-hour viewer session, so it declares the auth action and the
     # handler writes that row itself (with the host, never the code or the

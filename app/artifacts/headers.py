@@ -113,6 +113,10 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
         # host; naming the origin (rather than `'self'`, inert under
         # `sandbox`) keeps every other destination unreachable.
         .replace("connect-src 'none'", f"connect-src {asset_origin}")
+        # The bundled design-system fonts (`/_static/fonts/*.woff2`) load
+        # from this same host; `data:` stays for an author's own inlined
+        # font.
+        .replace("font-src data:", f"font-src data: {asset_origin}")
     )
 
 

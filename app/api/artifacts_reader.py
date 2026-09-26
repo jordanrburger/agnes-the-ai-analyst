@@ -131,6 +131,16 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
 
 _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
 
+#: The bundled design-system fonts directory and the name pattern served out
+#: of it: the generated ``fonts.css`` stylesheet, plus ``<family>/<file>.woff2``
+#: -- lowercase, hyphenated names only, matching how the fonts were vendored.
+#: An allowlist by PATTERN rather than a hand-listed dict, because there are
+#: 30+ files across 9 families and a new family should not need a code
+#: change here; still realpath-contained below so a name that matches the
+#: pattern cannot escape the directory.
+_FONTS_ROOT = _STATIC_ROOT / "artifacts" / "fonts"
+_FONT_WOFF2_RE = re.compile(r"^[a-z0-9-]+/[a-z0-9-]+\.woff2$")
+
 #: ``{a}..{b}`` — the diff spec, as one path segment so a reader can type it.
 _DIFF_RE = re.compile(r"^(?P<a>\d{1,9})\.\.(?P<b>\d{1,9})$")
 
@@ -1214,6 +1224,45 @@ def static_asset(name: str) -> Response:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     response = FileResponse(path, media_type=media_type)
     apply_static_headers(response)
+    return response
+
+
+@router.get("/_static/fonts/{path:path}", dependencies=[Depends(_require_host_scope)])
+def static_font_asset(path: str) -> Response:
+    """Serve the bundled design-system font stylesheet and its woff2 files.
+
+    Two shapes are allowed: exactly ``fonts.css``, and ``family/file.woff2``
+    matching :data:`_FONT_WOFF2_RE`. Either way the candidate path is
+    resolved and checked against the real (symlink-free) fonts directory
+    before it is served -- pattern-matching the *name* is not by itself a
+    containment proof.
+
+    ``Access-Control-Allow-Origin: *`` is set on the woff2 files (and is
+    harmless on the stylesheet): the document that references them is
+    ``sandbox``ed without ``allow-same-origin``, so its origin is opaque
+    (``null``) and a font fetch from it is a cross-origin request no
+    same-origin response header can satisfy.
+    """
+    if path == "fonts.css":
+        candidate = _FONTS_ROOT / "fonts.css"
+        media_type = "text/css; charset=utf-8"
+    elif _FONT_WOFF2_RE.match(path):
+        candidate = _FONTS_ROOT / path
+        media_type = "font/woff2"
+    else:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    try:
+        resolved = candidate.resolve(strict=True)
+        fonts_root = _FONTS_ROOT.resolve(strict=True)
+    except OSError:
+        raise HTTPException(status_code=404, detail={"error": "not_found"}) from None
+    if fonts_root != resolved and fonts_root not in resolved.parents:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    if not resolved.is_file():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    response = FileResponse(resolved, media_type=media_type)
+    apply_static_headers(response)
+    response.headers["access-control-allow-origin"] = "*"
     return response
 
 
