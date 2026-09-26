@@ -17,6 +17,16 @@
  * by the same tag pair `pages.present_script_tag` emits (slide-model.js
  * first). This file is the DOM half: it builds the node descriptors the
  * model consumes, then hides/shows real elements per its verdict.
+ *
+ * RESTORING THE AUTHOR'S DOM. Every attribute this script adds to an
+ * AUTHOR element (as opposed to its own chrome, which it simply removes)
+ * is tracked before it is written, and restored verbatim — `setAttribute`
+ * back to the exact original string, or `removeAttribute` when the
+ * attribute was absent — rather than assuming the element started empty.
+ * `<html>`'s own `class` attribute gets the same treatment: `exit()` and
+ * every `show()` reapply this presentation's classes onto whatever the
+ * page's OWN script may have set in between, instead of leaving a stray
+ * `class=""` or dropping an author toggle.
  */
 (function () {
   "use strict";
@@ -51,9 +61,21 @@ html.agnes-presenting body {
   padding-bottom: 3.4rem;
 }
 
+/* Rule "single" always scrolls (there is nothing to hide/scale), and any
+   other rule adds this class back when even the scale floor does not make
+   the current slide fit — see present.js's 'fitElements'. */
+html.agnes-presenting.agnes-present-scroll body {
+  overflow: auto;
+}
+
 [data-agnes-slide-text] { display: inline; }
 
-.agnes-present-current {
+/* The scale factor lives in a custom property, set per element by
+   present.js via 'style.setProperty', rather than writing 'transform'
+   directly — an author's own inline 'transform' on the same element is
+   never overwritten, only this rule's contribution to the cascade is. */
+[data-agnes-slide-scale] {
+  transform: scale(var(--agnes-present-scale, 1));
   transform-origin: top left;
 }
 
@@ -151,6 +173,8 @@ html.agnes-presenting body {
   if (!script) { return; }
 
   var HEADING_RE = /^h[1-6]$/;
+  var MIN_SCALE = 0.3;
+  var RESIZE_DEBOUNCE_MS = 150;
 
   var active = false;
   var styleEl = null;
@@ -167,6 +191,9 @@ html.agnes-presenting body {
   var contentRoot = null;
   var savedScrollY = 0;
   var restoreFocus = null;
+  var htmlOriginalClass = null; // <html>'s `class` attribute before entry (null = absent)
+  var fittedTracked = [];       // [{el, style}] — elements fitCurrentSlide touched, for exact restore
+  var resizeTimer = null;
 
   function isChromeNode(node) {
     return !!(node && node.nodeType === 1 && node.hasAttribute && node.hasAttribute("data-agnes-chrome"));
@@ -303,17 +330,71 @@ html.agnes-presenting body {
     });
   }
 
-  function fitCurrentSlide(el) {
-    if (!el || el.nodeType !== 1) { return; }
-    el.classList.remove("agnes-present-current");
-    el.style.transform = "";
-    var rect = el.getBoundingClientRect();
-    var available = window.innerHeight - (chromeEl ? chromeEl.offsetHeight : 0) - 16;
-    if (rect.height > available && rect.height > 0) {
-      var scale = Math.max(0.3, available / rect.height);
-      el.classList.add("agnes-present-current");
-      el.style.transform = "scale(" + scale + ")";
+  /* The depth-0 elements a slide actually shows, in the same order
+     `fitElements` should measure together — one element for "explicit"
+     (the mark itself), every kept depth-0 element for "hr"/"heading", none
+     for "single" (nothing is hidden or scaled). */
+  function keptElementsFor(slide) {
+    if (detection.rule === "explicit") {
+      var markEl = elements[slide.nodeIndexes[0]];
+      return markEl ? [markEl] : [];
     }
+    if (detection.rule === "single") { return []; }
+    return slide.nodeIndexes
+      .filter(function (idx) { return descriptors[idx] && descriptors[idx].depth === 0; })
+      .map(function (idx) { return elements[idx]; })
+      .filter(function (el) { return el && el.nodeType === 1; });
+  }
+
+  /* Undoes every `style` attribute change `fitElements` made, restoring the
+     exact original attribute (or its absence) rather than clearing
+     specific properties — safe even if the author's own script touched
+     `style` on the same element while it was scaled. */
+  function restoreFit() {
+    fittedTracked.forEach(function (t) {
+      if (t.style === null) { t.el.removeAttribute("style"); } else { t.el.setAttribute("style", t.style); }
+      t.el.removeAttribute("data-agnes-slide-scale");
+    });
+    fittedTracked = [];
+  }
+
+  /* Scales the UNION of `elsArray`'s boxes down to fit the viewport (above
+     the chrome), applying the same factor to each element individually via
+     the `--agnes-present-scale` custom property (see present.css) rather
+     than writing `transform` and clobbering an author's own inline one.
+     Returns whether the content still overflows at the scale floor, which
+     `show()` uses to allow scrolling instead of clipping. */
+  function fitElements(elsArray) {
+    restoreFit();
+    if (!elsArray.length) { return false; }
+    var minTop = Infinity;
+    var maxBottom = -Infinity;
+    elsArray.forEach(function (el) {
+      var rect = el.getBoundingClientRect();
+      if (rect.top < minTop) { minTop = rect.top; }
+      if (rect.bottom > maxBottom) { maxBottom = rect.bottom; }
+    });
+    var height = maxBottom - minTop;
+    var available = window.innerHeight - (chromeEl ? chromeEl.offsetHeight : 0) - 16;
+    if (height <= 0 || height <= available) { return false; }
+    var scale = Math.max(MIN_SCALE, available / height);
+    elsArray.forEach(function (el) {
+      fittedTracked.push({ el: el, style: el.getAttribute("style") });
+      el.setAttribute("data-agnes-slide-scale", "");
+      el.style.setProperty("--agnes-present-scale", String(scale));
+    });
+    return scale <= MIN_SCALE;
+  }
+
+  /* Reapplies `<html>`'s presentation classes on top of whatever is there
+     right now — not additive `classList.add`, so a class an author's own
+     script happens to toggle on `<html>` while presenting is never
+     silently kept or dropped by us. */
+  function applyHtmlClasses(scrolling) {
+    var base = htmlOriginalClass ? htmlOriginalClass.split(/\s+/).filter(Boolean) : [];
+    var classes = base.concat(["agnes-presenting"]);
+    if (scrolling) { classes.push("agnes-present-scroll"); }
+    document.documentElement.setAttribute("class", classes.join(" "));
   }
 
   function show(i) {
@@ -321,22 +402,42 @@ html.agnes-presenting body {
     current = Math.max(0, Math.min(i, detection.slides.length - 1));
     clearHidden();
     var slide = detection.slides[current];
+    var needsScroll = detection.rule === "single";
     if (detection.rule === "explicit") {
-      var markIdx = slide.nodeIndexes[0];
-      showExplicitPath(elements[markIdx]);
-      fitCurrentSlide(elements[markIdx]);
-    } else if (detection.rule === "single") {
-      // nothing hidden; nothing to fit
-    } else {
+      showExplicitPath(elements[slide.nodeIndexes[0]]);
+      needsScroll = fitElements(keptElementsFor(slide)) || needsScroll;
+    } else if (detection.rule !== "single") {
       showDepthZeroRange(slide);
-      var firstIdx = slide.nodeIndexes.filter(function (idx) {
-        return descriptors[idx] && descriptors[idx].depth === 0;
-      })[0];
-      fitCurrentSlide(elements[firstIdx]);
+      needsScroll = fitElements(keptElementsFor(slide)) || needsScroll;
+    } else {
+      restoreFit();
     }
+    applyHtmlClasses(needsScroll);
     renderChrome();
     history.replaceState(null, "", "#present=" + (current + 1));
+    window.scrollTo(0, 0);
     window.dispatchEvent(new Event("resize"));
+  }
+
+  /* The debounced `resize` handler: re-fits the CURRENT slide only — no
+     re-detection, no `resize` re-dispatch (which would loop back into this
+     same listener). */
+  function refitCurrent() {
+    if (!active || !detection) { return; }
+    var slide = detection.slides[current];
+    var needsScroll = detection.rule === "single";
+    if (detection.rule !== "single") {
+      needsScroll = fitElements(keptElementsFor(slide)) || needsScroll;
+    }
+    applyHtmlClasses(needsScroll);
+  }
+
+  function onWindowResize() {
+    if (resizeTimer) { window.clearTimeout(resizeTimer); }
+    resizeTimer = window.setTimeout(function () {
+      resizeTimer = null;
+      refitCurrent();
+    }, RESIZE_DEBOUNCE_MS);
   }
 
   function next() { show(current + 1); }
@@ -358,13 +459,15 @@ html.agnes-presenting body {
     return node;
   }
 
+  var prevBtn = null;
+
   function buildChrome() {
     chromeEl = el("div", "agnes-present-chrome");
     chromeEl.setAttribute("data-agnes-chrome", "");
     chromeEl.setAttribute("role", "toolbar");
     chromeEl.setAttribute("aria-label", "Presentation controls");
 
-    var prevBtn = el("button", null, "Prev");
+    prevBtn = el("button", null, "Prev");
     prevBtn.type = "button";
     prevBtn.addEventListener("click", prev);
 
@@ -384,7 +487,7 @@ html.agnes-presenting body {
 
     fsBtn = el("button", null, "Full screen");
     fsBtn.type = "button";
-    fsBtn.addEventListener("click", requestFullscreenNow);
+    fsBtn.addEventListener("click", toggleFullscreen);
     if (!document.fullscreenEnabled) { fsBtn.hidden = true; }
 
     var exitBtn = el("button", null, "Exit");
@@ -428,15 +531,28 @@ html.agnes-presenting body {
     listBtn = null;
     fsBtn = null;
     counterEl = null;
+    prevBtn = null;
   }
 
-  function requestFullscreenNow() {
+  /* Toggles full screen rather than only ever requesting it, and never
+     hides the button on success — only when the API is unsupported or a
+     request is refused, so a reader who exits full screen with Esc/F11
+     still has a button to get back in. `onFullscreenChange` keeps its
+     label in sync either way. */
+  function toggleFullscreen() {
+    if (document.fullscreenElement) {
+      document.exitFullscreen();
+      return;
+    }
     if (!document.documentElement.requestFullscreen) { fsBtn.hidden = true; return; }
-    document.documentElement.requestFullscreen().then(function () {
-      fsBtn.hidden = true;
-    }, function () {
-      fsBtn.hidden = true;
+    document.documentElement.requestFullscreen().catch(function () {
+      if (fsBtn) { fsBtn.hidden = true; }
     });
+  }
+
+  function onFullscreenChange() {
+    if (!fsBtn) { return; }
+    fsBtn.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
   }
 
   function menuPanel() {
@@ -446,6 +562,41 @@ html.agnes-presenting body {
   function menuIsOpen() {
     var panel = menuPanel();
     return !!(panel && !panel.hidden);
+  }
+
+  function isTypingTarget(target) {
+    if (!target) { return false; }
+    var tag = target.tagName ? target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") { return true; }
+    return !!target.isContentEditable;
+  }
+
+  /* Every focusable control in the chrome, and in the slide list when it is
+     open — `onKeydown`'s Tab trap cycles within exactly this set. */
+  function focusableChromeElements() {
+    var roots = [];
+    if (chromeEl) { roots.push(chromeEl); }
+    if (listEl && !listEl.hidden) { roots.push(listEl); }
+    var out = [];
+    roots.forEach(function (root) {
+      var found = root.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+      for (var i = 0; i < found.length; i++) {
+        if (!found[i].hidden && !found[i].disabled) { out.push(found[i]); }
+      }
+    });
+    return out;
+  }
+
+  function trapTab(ev) {
+    var focusables = focusableChromeElements();
+    if (!focusables.length) { return; }
+    var idx = focusables.indexOf(document.activeElement);
+    if (ev.shiftKey) {
+      if (idx <= 0) { ev.preventDefault(); focusables[focusables.length - 1].focus(); }
+    } else if (idx === -1 || idx === focusables.length - 1) {
+      ev.preventDefault();
+      focusables[0].focus();
+    }
   }
 
   function onKeydown(ev) {
@@ -460,6 +611,9 @@ html.agnes-presenting body {
       return;
     }
     if (menuIsOpen()) { return; }
+    if (ev.key === "Tab") { trapTab(ev); return; }
+    if (isTypingTarget(ev.target)) { return; }
+    if (ev.key === " " && ev.target && ev.target.tagName === "BUTTON") { return; } // let the button activate
     if (ev.key === "ArrowRight" || ev.key === " " || ev.key === "PageDown") { ev.preventDefault(); next(); return; }
     if (ev.key === "ArrowLeft" || ev.key === "PageUp") { ev.preventDefault(); prev(); return; }
     if (ev.key === "Home") { ev.preventDefault(); show(0); return; }
@@ -485,8 +639,8 @@ html.agnes-presenting body {
     }
 
     savedScrollY = window.scrollY;
+    htmlOriginalClass = document.documentElement.getAttribute("class");
     active = true;
-    document.documentElement.classList.add("agnes-presenting");
     restoreFocus = document.activeElement;
 
     buildChrome();
@@ -496,18 +650,25 @@ html.agnes-presenting body {
 
     var startIndex = typeof startAt === "number" && !isNaN(startAt) ? startAt - 1 : 0;
     show(startIndex);
+    if (prevBtn && prevBtn.focus) { prevBtn.focus(); }
     document.addEventListener("keydown", onKeydown, true);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    window.addEventListener("resize", onWindowResize);
   }
 
   function exit() {
     if (!active) { return; }
     active = false;
     document.removeEventListener("keydown", onKeydown, true);
+    document.removeEventListener("fullscreenchange", onFullscreenChange);
+    window.removeEventListener("resize", onWindowResize);
+    if (resizeTimer) { window.clearTimeout(resizeTimer); resizeTimer = null; }
     if (document.fullscreenElement) { document.exitFullscreen(); }
     clearHidden();
+    restoreFit();
     unwrapBareDepthZeroText();
     destroyChrome();
-    document.documentElement.classList.remove("agnes-presenting");
+    if (htmlOriginalClass === null) { document.documentElement.removeAttribute("class"); } else { document.documentElement.setAttribute("class", htmlOriginalClass); }
     history.replaceState(null, "", window.location.pathname + window.location.search);
     window.scrollTo(0, savedScrollY);
     if (window.AgnesStatusBar && typeof window.AgnesStatusBar.collapse === "function") {
@@ -518,6 +679,7 @@ html.agnes-presenting body {
     elements = null;
     detection = null;
     depthZeroIndexes = null;
+    htmlOriginalClass = null;
     current = 0;
     window.dispatchEvent(new Event("resize"));
   }
@@ -534,8 +696,17 @@ html.agnes-presenting body {
   });
 
   var HASH_RE = /^#present(?:=(\d+))?$/;
-  var match = HASH_RE.exec(window.location.hash);
-  if (match) {
-    enter(match[1] ? parseInt(match[1], 10) : undefined);
+
+  /* Deferred to `load`: entering at parse time would build the slide model
+     before an author's own scripts (Mermaid, charts) have rendered their
+     content, and a slide would be measured/hidden on stale DOM. */
+  function tryHashEntry() {
+    var match = HASH_RE.exec(window.location.hash);
+    if (match) { enter(match[1] ? parseInt(match[1], 10) : undefined); }
+  }
+  if (document.readyState === "complete") {
+    tryHashEntry();
+  } else {
+    window.addEventListener("load", tryHashEntry);
   }
 })();

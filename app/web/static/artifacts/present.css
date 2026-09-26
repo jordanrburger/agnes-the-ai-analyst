@@ -26,9 +26,21 @@ html.agnes-presenting body {
   padding-bottom: 3.4rem;
 }
 
+/* Rule "single" always scrolls (there is nothing to hide/scale), and any
+   other rule adds this class back when even the scale floor does not make
+   the current slide fit — see present.js's 'fitElements'. */
+html.agnes-presenting.agnes-present-scroll body {
+  overflow: auto;
+}
+
 [data-agnes-slide-text] { display: inline; }
 
-.agnes-present-current {
+/* The scale factor lives in a custom property, set per element by
+   present.js via 'style.setProperty', rather than writing 'transform'
+   directly — an author's own inline 'transform' on the same element is
+   never overwritten, only this rule's contribution to the cascade is. */
+[data-agnes-slide-scale] {
+  transform: scale(var(--agnes-present-scale, 1));
   transform-origin: top left;
 }
 
