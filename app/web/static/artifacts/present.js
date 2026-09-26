@@ -219,13 +219,81 @@ html.agnes-presenting.agnes-present-scroll body {
   // content by buildDescriptors below.
   var SKIP_TAGS = { script: true, style: true, template: true, noscript: true };
 
+  /* An element has no content of its own when every child is Agnes chrome,
+     a never-rendered tag, or whitespace-only text — used below to let an
+     empty sibling (`<header></header>`) stay out of the way of narrowing
+     without blocking it, unlike a sibling that actually renders something
+     (`<header>Overview</header>`). */
+  function isEmptyOfContent(el) {
+    var kids = el.childNodes;
+    for (var i = 0; i < kids.length; i++) {
+      var n = kids[i];
+      if (n.nodeType === 1) {
+        if (isChromeNode(n) || SKIP_TAGS[n.tagName.toLowerCase()]) { continue; }
+        return false;
+      } else if (n.nodeType === 3) {
+        if (n.nodeValue && /\S/.test(n.nodeValue)) { return false; }
+      }
+    }
+    return true;
+  }
+
+  function describeChildNodes(parent) {
+    var kids = parent.childNodes;
+    var described = [];
+    for (var k = 0; k < kids.length; k++) {
+      var n = kids[k];
+      if (n.nodeType === 1) {
+        described.push({
+          kind: "element",
+          tag: n.tagName.toLowerCase(),
+          chrome: isChromeNode(n),
+          empty: isEmptyOfContent(n),
+          text: null
+        });
+      } else if (n.nodeType === 3) {
+        described.push({ kind: "text", tag: null, chrome: false, empty: false, text: n.nodeValue });
+      } else {
+        described.push({ kind: "other", tag: null, chrome: true, empty: true, text: null });
+      }
+    }
+    return { kids: kids, described: described };
+  }
+
+  /* True when narrowing to `candidate` drops nothing: at every level
+     between it and `document.body`, every sibling along the way carries no
+     content of its own (`AgnesSlideModel.siblingsAreContentFree`). A
+     candidate with a meaningful sibling anywhere on that path — e.g.
+     `<header>Overview</header>` beside the `<article>` — fails this check,
+     so the wider root is kept instead of silently dropping the header. */
+  function pathKeepsAllContent(candidate) {
+    var node = candidate;
+    while (node && node !== document.body) {
+      var parent = node.parentNode;
+      if (!parent) { return false; }
+      var level = describeChildNodes(parent);
+      var index = -1;
+      for (var i = 0; i < level.kids.length; i++) {
+        if (level.kids[i] === node) { index = i; break; }
+      }
+      if (index < 0 || !window.AgnesSlideModel.siblingsAreContentFree(level.described, index)) {
+        return false;
+      }
+      node = parent;
+    }
+    return true;
+  }
+
   /* The element whose children become the slide walk's depth 0. The
      choice itself is DOM-free (`AgnesSlideModel.pickRootTag`: a single
      `article`, else a single `main`, else `<body>` — so `<main><article>`
-     picks the article instead of counting two candidates), and so is the
-     descent that follows (`singleContainerChild`): through every generic
-     wrapper that is the current root's only meaningful child, so
-     `<body><div class="page"><div>…headings…` still splits on headings. */
+     picks the article instead of counting two candidates) as long as
+     narrowing to it does not drop a meaningful sibling anywhere between it
+     and `<body>` (`pathKeepsAllContent`, falling back from `article` to
+     `main` to `<body>` itself when it does); and so is the descent that
+     follows (`singleContainerChild`): through every generic wrapper that is
+     the current root's only meaningful child, so `<body><div class="page">
+     <div>…headings…` still splits on headings. */
   function pickContentRoot() {
     function nonChrome(tag) {
       var found = document.getElementsByTagName(tag);
@@ -238,7 +306,14 @@ html.agnes-presenting.agnes-present-scroll body {
     var articles = nonChrome("article");
     var mains = nonChrome("main");
     var tag = window.AgnesSlideModel.pickRootTag({ article: articles.length, main: mains.length });
-    var root = tag === "article" ? articles[0] : tag === "main" ? mains[0] : document.body;
+    var candidate = tag === "article" ? articles[0] : tag === "main" ? mains[0] : null;
+    var root = null;
+    if (candidate && pathKeepsAllContent(candidate)) {
+      root = candidate;
+    } else if (tag === "article" && mains.length === 1 && pathKeepsAllContent(mains[0])) {
+      root = mains[0];
+    }
+    if (!root) { root = document.body; }
     while (root) {
       var kids = root.childNodes;
       var described = [];

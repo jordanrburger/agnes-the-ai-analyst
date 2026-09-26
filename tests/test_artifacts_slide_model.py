@@ -164,8 +164,32 @@ def test_content_root_falls_back_to_main_then_body():
     assert run_model("M.pickRootTag(c)", c={"article": 0, "main": 0}) == "body"
 
 
-def child(kind="element", tag=None, chrome=False, is_slide=False, text=None):
-    return {"kind": kind, "tag": tag, "chrome": chrome, "isSlide": is_slide, "text": text}
+# --- narrowing must not drop a sibling's content (PR #2961 review, round 7) -
+
+
+def child(kind="element", tag=None, chrome=False, is_slide=False, text=None, empty=False):
+    return {"kind": kind, "tag": tag, "chrome": chrome, "isSlide": is_slide, "text": text, "empty": empty}
+
+
+def test_siblings_are_content_free_blocks_on_a_meaningful_sibling():
+    """``<header>Overview</header><article>…</article>`` — narrowing to the
+    article would silently drop the header's content, so the check fails."""
+    kids = [child(tag="header", empty=False), child(tag="article")]
+    assert run_model("M.siblingsAreContentFree(k, 1)", k=kids) is False
+
+
+def test_siblings_are_content_free_allows_chrome_or_whitespace_only_siblings():
+    """An empty header, Agnes chrome, a never-rendered tag, and whitespace
+    text beside the candidate all carry no content of their own, so
+    narrowing to the article is safe."""
+    kids = [
+        child(tag="header", empty=True),
+        child(tag="div", chrome=True),
+        child(tag="script"),
+        child(kind="text", text="   "),
+        child(tag="article"),
+    ]
+    assert run_model("M.siblingsAreContentFree(k, 4)", k=kids) is True
 
 
 def test_descends_through_a_single_container_wrapper():

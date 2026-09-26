@@ -175,6 +175,33 @@
   var CONTAINER_TAGS = { div: true, section: true, main: true, article: true };
   var NEVER_RENDERED = { script: true, style: true, template: true, noscript: true };
 
+  /* True when a child descriptor `{kind, tag, chrome, empty, text}` carries
+     content of its own: a non-whitespace text node, or an element that is
+     neither Agnes chrome, a never-rendered tag, nor empty (no rendered
+     content of its own — see `empty` below). */
+  function isContentChild(c) {
+    if (c.kind === "text") { return !!(c.text && /\S/.test(c.text)); }
+    if (c.kind !== "element") { return false; }
+    if (c.chrome || NEVER_RENDERED[c.tag]) { return false; }
+    return !c.empty;
+  }
+
+  /* Given a level's children descriptors and the index of the one child
+     that leads toward a candidate content root (an `<article>`/`<main>`
+     picked by `pickRootTag`, or a wrapper `singleContainerChild` is about
+     to descend into), true when every OTHER child at this level carries no
+     content of its own. Narrowing to `targetIndex` is safe exactly when
+     this holds at every level between the document root and the
+     candidate — a sibling like `<header>Overview</header>` blocks it, an
+     empty or chrome-only one does not. */
+  function siblingsAreContentFree(children, targetIndex) {
+    for (var i = 0; i < children.length; i++) {
+      if (i === targetIndex) { continue; }
+      if (isContentChild(children[i])) { return false; }
+    }
+    return true;
+  }
+
   /* Given the current root's child nodes as `{kind, tag, chrome, isSlide,
      text}`, returns the index of the one child the walk should descend
      into — a generic wrapper `<div>`/`<section>`/`<main>`/`<article>` that
@@ -217,6 +244,7 @@
     detect: detect,
     pickRootTag: pickRootTag,
     singleContainerChild: singleContainerChild,
+    siblingsAreContentFree: siblingsAreContentFree,
     classAttrWithout: classAttrWithout
   };
 })(typeof window !== "undefined" ? window : globalThis);
