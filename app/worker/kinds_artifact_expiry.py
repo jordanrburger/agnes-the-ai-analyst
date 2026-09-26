@@ -33,7 +33,8 @@ Run every 15 minutes by the scheduler. One tick does two things:
    A failed channel is logged and never blocks the others; it is recorded
    in ``last_error`` (``email``, ``chat``, ``webhooks``, ``agent``), never
    retried — a retry would re-send the channels that worked. A missing
-   address or an unlinked chat is not a failure.
+   address, an unlinked chat, or SMTP simply not being configured on this
+   instance is not a failure.
 
 Content-free except the title: no document content, no comment, no data.
 Watchers are not notified.
@@ -133,14 +134,23 @@ def _headline(title: str, phase: str, date: str) -> str:
 def _send_people(recipients: list[dict], headline: str, link: str) -> list[str]:
     """Email and chat to each recipient; returns the channels that failed
     for anyone (``email``, ``chat``). A missing address or an unlinked chat
-    is not a failure. Both transports never raise and log their own."""
+    is not a failure — and neither is SMTP simply not being configured on
+    this instance: that's a deliberate absence of the channel, not a send
+    that broke. Both transports never raise and log their own."""
+    from app.auth._common import smtp_configured
     from src.artifacts.share_notify import send_user_chat, send_user_email
 
     text = f"{headline}\nReview expiry: {link}"
     body = f'<p>{html.escape(headline)}</p><p><a href="{html.escape(link)}">Review expiry</a></p>'
+    email_available = smtp_configured()
     failed: list[str] = []
     for user in recipients:
-        if user.get("email") and not send_user_email(user, headline, text, body) and "email" not in failed:
+        if (
+            email_available
+            and user.get("email")
+            and not send_user_email(user, headline, text, body)
+            and "email" not in failed
+        ):
             failed.append("email")
         if send_user_chat(user["id"], text) == "failed" and "chat" not in failed:
             failed.append("chat")

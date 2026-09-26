@@ -848,8 +848,8 @@ const SECTION_META = {
     help: "Mirrors issue reports to an external support tracker. Non-secret settings only; the two shared secrets are set in the Support mirror secrets card below, never here. A field an AGNES_SUPPORT_* variable sets renders read-only.",
   },
   artifacts: {
-    title: "Artifacts security check & usage telemetry",
-    help: "code_review.model: the model that checks each version of an artifact before per-reader live data (\"Each reader sees their own\") reaches its script. usage_telemetry: workspace usage telemetry sent to one OTLP/HTTP collector for the whole workspace — the auth headers and \"Send test\" are in the bespoke card below. Only these leaves are editable here; turning Artifacts on, its reader host and its storage are set by the deployment.",
+    title: "Artifacts: security check, expiry reminders & usage telemetry",
+    help: "code_review.model: the model that checks each version of an artifact before per-reader live data (\"Each reader sees their own\") reaches its script. expiry_reminders: the default lead time before a Final artifact's expiry and whether an admin enforces it for every artifact. usage_telemetry: workspace usage telemetry sent to one OTLP/HTTP collector for the whole workspace — the auth headers and \"Send test\" are in the bespoke card below. Only these leaves are editable here; turning Artifacts on, its reader host and its storage are set by the deployment.",
   },
   mcp: {
     title: "MCP access",

@@ -8,9 +8,9 @@ function, so these tests never touch a database or a network.
 from __future__ import annotations
 
 import pytest
-from src.artifacts.share_notify import notify_new_grantees
 
 from src.artifacts.grants import GrantDiff
+from src.artifacts.share_notify import notify_new_grantees
 
 ARTIFACT = {"id": "art1", "title": "Q3 <Plan>", "share_id": "sid1"}
 SHARER = {"id": "owner1", "name": "Alice Owner", "email": "alice@test.com"}
@@ -41,7 +41,10 @@ class _FakeReaderService:
 @pytest.fixture(autouse=True)
 def _wire(monkeypatch):
     """Default: two active grantees (bob, carol) both still at their diff
-    level, a working reader-url service, and recording fake senders."""
+    level, a working reader-url service, and recording fake senders. SMTP is
+    "configured" (send_user_email checks ``smtp_configured()`` before
+    attempting a send) — the not-configured case gets its own test."""
+    monkeypatch.setenv("SMTP_HOST", "smtp.test.invalid")
     levels = {"bob1": "read", "carol1": "manage"}
     users = {
         "bob1": {"id": "bob1", "email": "bob@test.com", "name": "Bob", "active": True},
@@ -123,6 +126,23 @@ def test_no_smtp_still_sends_telegram(_wire, monkeypatch):
         raise RuntimeError("SMTP_HOST is not configured")
 
     monkeypatch.setattr("app.auth._common.send_smtp_email", _raise)
+    diff = GrantDiff(added=[("bob1", "read")])
+    notify_new_grantees(ARTIFACT, diff, sharer=SHARER)
+    assert sent["emails"] == []
+    assert sent["telegram"] == [("bob1", sent["telegram"][0][1])]
+
+
+def test_smtp_not_configured_skips_email_without_calling_send(_wire, monkeypatch):
+    """SMTP simply not being set up is not attempted, let alone logged as a
+    failure — distinct from ``test_no_smtp_still_sends_telegram`` above,
+    which simulates a configured relay whose send call raises."""
+    sent, *_ = _wire
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+
+    def _fail_if_called(*_a, **_k):
+        raise AssertionError("send_smtp_email must not be called when SMTP isn't configured")
+
+    monkeypatch.setattr("app.auth._common.send_smtp_email", _fail_if_called)
     diff = GrantDiff(added=[("bob1", "read")])
     notify_new_grantees(ARTIFACT, diff, sharer=SHARER)
     assert sent["emails"] == []

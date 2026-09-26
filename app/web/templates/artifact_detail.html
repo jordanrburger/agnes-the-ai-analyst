@@ -71,6 +71,12 @@
   .pd-form-row .ds-drawer__select > .fbar-select { display: flex; }
   .pd-form-row .ds-drawer__checkbox-field { flex: 0 0 auto; align-self: center; }
   .pd-form-row .btn { flex: 0 0 auto; }
+  /* A settings panel with more than one line of fields: two even columns
+     per row rather than the flex-wrap strip above (which reflows raggedly
+     once a row holds an odd mix of field widths). Used by Lifecycle, whose
+     Status/Valid-until and Remind/Send-to-agent pairs need to line up. */
+  .pd-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 14px; }
+  .pd-form-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
   .pd-note { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-muted); }
   .pd-comments__scope { margin: 0 0 10px; padding: 8px 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-comments__scope[hidden] { display: none; }
@@ -779,7 +785,7 @@
      are in People & access; presentation and the reader menu live in
      For readers — one place for everything about what readers see. #}
   <p class="pd-note">Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge.</p>
-  <div class="pd-form-row">
+  <div class="pd-grid2">
     {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
          {'value': 'draft', 'label': 'Draft'}, {'value': 'final', 'label': 'Final'}]) }}
     {# Expiry (spec §2, status bar): only meaningful on a final artifact, so
@@ -788,14 +794,13 @@
     {{ ds.drawer_field(id='pd-expires', label='Valid until', type='date',
          value=(pub.expires_at | expiry_date_input),
          attrs=('' if pub.status == 'final' else 'disabled')) }}
-    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
   </div>
   {# Expiry-reminder settings (migration 0168, spec §1 Settings): the day
      count is disabled with an explanation while an admin enforces one lead
      time for every artifact; the editor checkbox and agent stay editable
      either way. `#lifecycle` (js/detail_sections.js `openHashTarget`) opens
      this panel and js/artifacts.js focuses `pd-expires` on it. #}
-  <div class="pd-form-row">
+  <div class="pd-grid2">
     {{ ds.drawer_field(id='pd-remind-days', label='Remind before expiry (days)', type='number',
          value=(pub.expiry_reminder_days if pub.expiry_reminder_days is not none else ''),
          placeholder='Default (' ~ pub.effective_expiry_reminder_days ~ ')',
@@ -803,11 +808,11 @@
                if pub.expiry_reminder_enforced else
                '0 turns reminders off; leave blank for the instance default.'),
          attrs=('disabled' if pub.expiry_reminder_enforced else '')) }}
-    {{ ds.drawer_checkbox(id='pd-remind-editors', label='Also remind editors',
-         checked=pub.expiry_remind_editors) }}
     {{ ds.drawer_field(id='pd-remind-agent', label='Send to agent', type='text',
          value=(pub.expiry_reminder_agent_id or ''), placeholder='agent slug (optional)') }}
   </div>
+  {{ ds.drawer_checkbox(id='pd-remind-editors', label='Also remind editors',
+       checked=pub.expiry_remind_editors) }}
   <p class="pd-note" id="lifecycle">Expiry marks the content as out of date; it does not remove
     access or stop live data.</p>
   {# A teaser, not a feature: nothing here writes anything. The link opens the
@@ -816,6 +821,9 @@
   <p class="pd-note pd-lifecycle__soon" id="pd-library-teaser">Coming soon: add a Final artifact to the Library as company
     knowledge, so agents and colleagues can find and reuse it.
     <a href="#" id="pd-library-teaser-link" hidden>Tell us what you would need →</a></p>
+  <div class="pd-form-actions">
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
+  </div>
 {{ detail.section_close() }}
 {% endif %}
 

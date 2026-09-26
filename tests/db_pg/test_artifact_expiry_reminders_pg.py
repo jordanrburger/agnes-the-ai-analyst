@@ -88,7 +88,10 @@ def svc(repo):
 
 @pytest.fixture
 def sent(monkeypatch):
-    """Capture every outbound message; the jobs queue is a fake."""
+    """Capture every outbound message; the jobs queue is a fake. SMTP is
+    "configured" for these tests (``smtp_configured()`` is a real env-var
+    check, not mocked) — the not-configured case has its own test below."""
+    monkeypatch.setenv("SMTP_HOST", "smtp.test.invalid")
     out: dict[str, list] = {"email": [], "telegram": [], "slack": []}
     jobs = _FakeJobs()
     out["jobs"] = jobs
@@ -382,6 +385,22 @@ def test_failed_email_and_chat_are_recorded(repo, svc, sent, monkeypatch):
     (notice,) = _notices(repo)
     assert notice["delivered_at"] is not None
     assert "email" in notice["last_error"] and "chat" in notice["last_error"]
+
+
+def test_smtp_not_configured_is_not_a_failure(repo, svc, sent, monkeypatch):
+    """SMTP simply not being set up on this instance must not be recorded
+    as ``failed: email`` — only a configured relay whose send fails does."""
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+
+    def _fail_if_called(*_a, **_k):
+        raise AssertionError("send_smtp_email must not be called when SMTP isn't configured")
+
+    monkeypatch.setattr("app.auth._common.send_smtp_email", _fail_if_called)
+    _run(repo, svc, DEADLINE - timedelta(days=1))
+    (notice,) = _notices(repo)
+    assert notice["delivered_at"] is not None
+    assert sent["email"] == []
+    assert notice["last_error"] is None or "email" not in notice["last_error"]
 
 
 def test_unlinked_chat_is_not_a_failure(repo, svc, sent, monkeypatch):

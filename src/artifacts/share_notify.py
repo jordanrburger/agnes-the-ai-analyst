@@ -61,7 +61,13 @@ def _email_html(sharer_name: str, title: str, role: str, url: str | None) -> str
 
 def send_user_email(user: dict, subject: str, text: str, html_body: str) -> bool:
     """One email to ``user`` through the instance's SMTP relay. ``False`` when
-    the user has no address or the send failed (logged). Never raises.
+    the user has no address, SMTP isn't configured on this instance, or the
+    send failed (logged). Never raises.
+
+    "Not configured" is not "failed" — a caller that reports per-channel
+    failure (the expiry reminders' ``last_error``) checks
+    ``app.auth._common.smtp_configured()`` itself before deciding whether a
+    ``False`` here counts against ``email``.
 
     Shared with the expiry reminders (``app.worker.kinds_artifact_expiry``):
     the transport is common, the recipient rules and copy are each caller's.
@@ -70,8 +76,10 @@ def send_user_email(user: dict, subject: str, text: str, html_body: str) -> bool
     email = user.get("email")
     if not email:
         return False
-    from app.auth._common import send_smtp_email
+    from app.auth._common import send_smtp_email, smtp_configured
 
+    if not smtp_configured():
+        return False
     try:
         send_smtp_email(email, subject, text, html_body)
     except Exception:
