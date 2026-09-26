@@ -19,7 +19,6 @@ import re
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 from app.chat import auto_title
@@ -29,7 +28,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -505,8 +504,7 @@ class TestNoCredentialWarning:
 
 @pytest.fixture
 def repo() -> ChatRepository:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return ChatRepository(conn)
 
 
@@ -644,8 +642,7 @@ class _FakeHandle:
 
 
 def _make_manager(tmp_path: Path) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()

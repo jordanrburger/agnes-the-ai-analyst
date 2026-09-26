@@ -12,17 +12,15 @@ rather than KeyError.
 
 from __future__ import annotations
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from src.repositories.data_packages import DataPackagesRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def repo():
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return DataPackagesRepository(conn)
 
 
