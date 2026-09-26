@@ -2121,7 +2121,11 @@ Both are Postgres-only and do nothing while telemetry is off — except the
 never leaves outbox rows behind. Delivery is
 at-least-once and unordered. With `events: false`, opens, refreshes, new
 comments and replies, and publications are still recorded locally for the
-daily summary but not sent on their own.
+daily summary but not sent on their own — and an individual record queued
+while `events` was still on is not sent either: the flush takes it out of
+the queue unsent (`last_error` = "not sent: the live event stream is off")
+and leaves the row in the outbox, where the daily summary still counts it.
+Daily summary records are always delivered.
 
 **Limits.** At most 100 records per OTLP request; an event is retried for 24
 hours, then dropped; outbox rows are kept 30 days; **Send test** allows 20

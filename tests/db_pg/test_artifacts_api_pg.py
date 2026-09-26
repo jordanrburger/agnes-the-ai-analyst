@@ -350,6 +350,53 @@ def test_api_expiry_reminder_recipients_are_manager_only(state_backend, seeded_a
     assert own_row["expiry_reminder_agent_id"] == "agt_reminder2"
 
 
+def test_api_expiry_reminder_recipients_same_on_list_and_detail_for_every_role(state_backend, seeded_app_both):
+    """Devin 4113353046: list and detail agree for every role — owner, a
+    direct Editor and an Admin see both manager-only fields; a Reader sees
+    neither. (Restricted principals are pinned in
+    ``tests/test_artifacts_principal_gate.py``.)"""
+    _skip_unless_pg(state_backend)
+    from app.auth.jwt import create_access_token
+    from src.repositories import agents_repo, users_repo
+
+    agents_repo().create(id="agt_reminder3", owner_user_id="analyst1", name="Reminder Bot", slug="reminder-bot3")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader_tok = _auth(_other_user(state_backend))
+    users_repo().create(id="editor1", email="editor@test.com", name="Editor")
+    editor_tok = _auth(create_access_token("editor1", "editor@test.com"))
+    admin_tok = _auth(seeded_app_both["admin_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Y"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+    patched = c.patch(
+        base, json={"expiry_remind_editors": True, "expiry_reminder_agent_id": "reminder-bot3"}, headers=tok
+    )
+    assert patched.status_code == 200, patched.text
+    shared = c.put(
+        f"/api/sharing/artifact/{pub['id']}",
+        json={"users": [{"email": "other@test.com", "level": "read"}, {"email": "editor@test.com", "level": "manage"}]},
+        headers=tok,
+    )
+    assert shared.status_code == 200, shared.text
+
+    for who, headers, view, sees in (
+        ("owner", tok, "mine", True),
+        ("editor", editor_tok, "shared", True),
+        ("admin", admin_tok, "instance", True),
+        ("reader", reader_tok, "shared", False),
+    ):
+        detail = c.get(base, headers=headers)
+        assert detail.status_code == 200, (who, detail.text)
+        rows = c.get(f"/api/artifacts?view={view}", headers=headers).json()["data"]
+        (row,) = [r for r in rows if r["id"] == pub["id"]]
+        for body in (detail.json(), row):
+            assert ("expiry_reminder_agent_id" in body) is sees, who
+            assert ("expiry_remind_editors" in body) is sees, who
+            assert "caller_edits" not in body, who
+            if sees:
+                assert body["expiry_reminder_agent_id"] == "agt_reminder3", who
+                assert body["expiry_remind_editors"] is True, who
+
+
 def test_api_expiry_reminder_agent_is_owner_only(state_backend, seeded_app_both):
     """Devin 4112546592: the reminder agent runs as the OWNER, so only the
     owner (or an admin) may choose or change it — an Editor gets

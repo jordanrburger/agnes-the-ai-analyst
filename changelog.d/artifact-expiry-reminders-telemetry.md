@@ -44,7 +44,8 @@
   never sent late), pauses after five failed sends in a row (retrying one
   batch an hour, and resumed at once by saving the config or a passing
   test), and the local outbox keeps events 30 days (pruned daily even
-  while telemetry is off). Records a collector rejects through an OTLP
+  while telemetry is off). Turning the live event stream off also stops
+  records already queued (the daily summary still counts them). Records a collector rejects through an OTLP
   partial success are not retried (per the OTLP spec); they are counted and
   the collector's reason is shown as the last error.
 - Artifacts: an expiry that is not at midnight UTC now shows with its time

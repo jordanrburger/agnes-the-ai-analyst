@@ -389,8 +389,10 @@ def list_artifacts(
     for row in rows:
         # ``caller_edits`` is the PERSON's Editor-or-better on the row (the
         # repository's ``_EDITS``); a restricted principal is narrowed again
-        # by its own level in ``_principal_row``.
-        if not row.pop("caller_edits", True):
+        # by its own level in ``_principal_row`` — the same manage-or-better
+        # rule the detail applies to its ``effective_level``. A row that does
+        # not say fails CLOSED: the fields are dropped, never shown by default.
+        if not row.pop("caller_edits", False):
             _drop_manager_only(row)
     if scope is not None:
         rows = [_principal_row(user, row) for row in rows]

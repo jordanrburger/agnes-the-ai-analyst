@@ -406,6 +406,52 @@ def test_flush_partial_success_marks_sent_and_records_rejections(repo, cfg, monk
     assert state["last_error"] is None and state["rejected_records"] == 4
 
 
+def test_flush_with_events_off_withholds_queued_live_events_but_sends_daily(repo, cfg, monkeypatch):
+    """Turning ``events`` off stops what is ALREADY queued too: a live event
+    queued while it was on is taken out of the queue unsent (it stays in the
+    outbox, so the daily summary still counts it), while a daily summary
+    record is still delivered."""
+    from src.artifacts import usage_telemetry as ut
+
+    sink = _Sink()
+    monkeypatch.setattr(f"{UT}.send_batch", sink)
+    now = datetime.now(UTC)
+    yesterday = now - timedelta(days=1)
+    live = repo.append_usage_event(
+        None,
+        event_name=ut.EVENT_READ,
+        artifact_id="static1",
+        data_mode="none",
+        occurred_at=yesterday,
+        attributes={"event.name": ut.EVENT_READ, "agnes.read.kind": "anonymous"},
+    )
+    daily = repo.append_usage_event(
+        None,
+        event_name=ut.EVENT_DAILY,
+        artifact_id="static1",
+        data_mode="none",
+        occurred_at=now - timedelta(minutes=1),
+        attributes={"event.name": ut.EVENT_DAILY},
+    )
+    cfg["events"] = False
+    out = ut.flush(now=now)
+    assert out["sent"] == 1 and out["withheld"] == 1
+    (payload,) = sink.payloads
+    names = [
+        a["value"]["stringValue"]
+        for r in payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
+        for a in r["attributes"]
+        if a["key"] == "event.name"
+    ]
+    assert names == [ut.EVENT_DAILY]
+    rows = {e["id"]: e for e in _events(repo)}
+    assert rows[live]["sent_at"] is not None and rows[live]["last_error"] == ut.WITHHELD
+    assert rows[daily]["sent_at"] is not None and rows[daily]["last_error"] is None
+    # Still in the outbox, so the daily aggregation counts it.
+    (counts,) = [c for c in repo.usage_counts_for_day(yesterday.date()) if c["artifact_id"] == "static1"]
+    assert counts["opens"] == 1
+
+
 def test_flush_failure_defers_with_backoff_and_jitter(repo, cfg, monkeypatch):
     from src.artifacts import usage_telemetry as ut
 

@@ -689,6 +689,9 @@ PAUSED_PROBE_INTERVAL_S = 3600
 RETENTION_DAYS = 30
 #: ``last_error`` a dropped event carries.
 DROPPED = "dropped after 24 h of failed delivery"
+#: ``last_error`` a queued live event carries when the flush takes it out of
+#: the queue unsent because ``events`` was turned off after it was queued.
+WITHHELD = "not sent: the live event stream is off"
 #: How long a flush holds its claim on a batch (well above one send's
 #: timeout); a claim whose worker died becomes due again after it.
 CLAIM_LEASE_S = 300
@@ -801,6 +804,16 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
     if not has_endpoint:
         return {"status": "skipped", "reason": "endpoint_not_configured"}
     claimed = repo.claim_usage_events(limit=FLUSH_BATCH, now=now, lease_s=CLAIM_LEASE_S)
+    # ``events: false`` must also stop what was queued while it was still on:
+    # every individual record is taken out of the queue unsent. The rows stay
+    # in the outbox (until the 30-day prune), which is all the daily summary
+    # counts from — only its own records are still delivered.
+    withheld: list[str] = []
+    if not cfg.get("events", True):
+        withheld = [e["id"] for e in claimed if e["event_name"] != EVENT_DAILY]
+        if withheld:
+            repo.drop_usage_events(withheld, error=WITHHELD)
+            claimed = [e for e in claimed if e["event_name"] == EVENT_DAILY]
     expired = [e["id"] for e in claimed if _utc(e["occurred_at"]) <= now - RETRY_WINDOW]
     if expired:
         repo.drop_usage_events(expired, error=DROPPED)
@@ -809,6 +822,8 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
         out: dict[str, Any] = {"status": "ok", "sent": 0}
         if expired:
             out["dropped"] = len(expired)
+        if withheld:
+            out["withheld"] = len(withheld)
         return out
     identity = bool(cfg.get("include_identity"))
     payload = build_otlp_payload(
@@ -839,6 +854,8 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
             out["rejected"] = rejected
         if expired:
             out["dropped"] = len(expired)
+        if withheld:
+            out["withheld"] = len(withheld)
         return out
     error = str(result.get("error") or "delivery failed")
     attempts = max(int(e.get("attempts") or 0) for e in batch)

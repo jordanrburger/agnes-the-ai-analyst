@@ -325,6 +325,11 @@ k *Test 13* (bez živých dat) a k *Test 01 — Finance dashboard* (živá data)
 přidejte komentář a publikujte verzi. Očekáváno: flush nepošle nic, všechno
 se ale započítá do denního souhrnu (E1). Vraťte `events` = true.
 
+- Už čekající události: se zapnutým `events` přidejte komentář, **před**
+  flushem přepněte `events` = false a flush spusťte. Očekáváno: flush
+  komentář nepošle (vrátí `withheld: 1`), denní souhrn ho ale započítá.
+  Vraťte `events` = true.
+
 ---
 
 ## E. Denní souhrn
