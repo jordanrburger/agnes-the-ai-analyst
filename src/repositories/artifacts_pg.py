@@ -81,6 +81,7 @@ _SETTINGS_WHITELIST = frozenset(
         "password_hash",
         "trashed_at",
         "owner_user_id",
+        "expires_at",
         # Wave 2 Task 5: readership is toggled through the generic settings
         # PATCH (spec §3), unlike the other wave-2 columns in
         # ``_DATA_SETTINGS_WHITELIST`` above — it carries no extra

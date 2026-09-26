@@ -7948,6 +7948,7 @@ def register_foundation_tools(
         comments_visible: bool | None = None,
         reader_menu: bool | None = None,
         readership_enabled: bool | None = None,
+        expires_at: str | None = None,
     ) -> dict:
         """Change an artifact's settings — People & access and Lifecycle on the detail page; Editors.
 
@@ -7973,6 +7974,11 @@ def register_foundation_tools(
                                    Editors see all.
             reader_menu:          Show the reader-host menu on the page.
             readership_enabled:   Record who opens the artifact (``artifact_reads``).
+            expires_at:           ``YYYY-MM-DD`` (or a full ISO datetime) for the
+                                   status bar's "Valid until" date, or the literal
+                                   string ``"none"`` to clear it. Only settable
+                                   when the artifact is (or is becoming, via
+                                   ``status="final"`` in the same call) final.
 
         Returns the updated artifact row. Mirrors ``PATCH /api/artifacts/{id}``
         (+ ``PUT .../visibility``) and ``agnes artifact settings``.
@@ -7991,6 +7997,10 @@ def register_foundation_tools(
             }.items()
             if v is not None
         }
+        if expires_at is not None:
+            # "none" clears (sent as explicit JSON null); anything else is
+            # passed through for the server to parse.
+            fields["expires_at"] = None if expires_at.strip().lower() == "none" else expires_at
         result: dict | None = None
         if visibility is not None:
             result = await _artifact_call(

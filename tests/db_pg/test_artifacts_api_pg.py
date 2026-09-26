@@ -193,6 +193,28 @@ def test_trash_restore_purge_cycle(state_backend, seeded_app_both):
     assert c.get(f"/api/artifacts/{pub['id']}", headers=tok).status_code == 404
 
 
+def test_api_null_clears_omitted_keeps(state_backend, seeded_app_both):
+    """Task 10: PATCH ``expires_at: null`` clears it, an omitted key keeps it."""
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    refused = c.patch(base, json={"expires_at": "2026-12-31"}, headers=tok)
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "expiry_requires_final"
+
+    finalized = c.patch(base, json={"status": "final", "expires_at": "2026-12-31"}, headers=tok)
+    assert finalized.status_code == 200 and finalized.json()["status"] == "final"
+    assert finalized.json()["expires_at"] is not None
+
+    kept = c.patch(base, json={"title": "Still final"}, headers=tok)
+    assert kept.status_code == 200 and kept.json()["expires_at"] is not None
+
+    cleared = c.patch(base, json={"expires_at": None}, headers=tok)
+    assert cleared.status_code == 200
+    assert cleared.json()["expires_at"] is None and cleared.json()["status"] == "final"
+
+
 def test_admin_usage_and_transfer_ownership(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]

@@ -683,6 +683,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "comments_visible": bool(pub.get("comments_visible", True)),
         "design_system": pub.get("design_system_ref"),
         "protected": password_active(pub),
+        "expires_at": str(pub["expires_at"]) if pub.get("expires_at") else None,
         "updated_at": str(pub.get("updated_at") or ""),
         "your_level": ctx.level,
         "your_role": role_name(ctx.level) if ctx.actor is not None else None,

@@ -882,6 +882,12 @@ def settings(
     readership: bool | None = typer.Option(
         None, "--readership/--no-readership", help="Record who opens the artifact (see `artifact reads`)"
     ),
+    expires: str | None = typer.Option(
+        None,
+        "--expires",
+        help="YYYY-MM-DD (or a full ISO datetime) to set the status-bar expiry, or 'none' to clear. "
+        "Only settable on a final artifact (set --status final in the same call, if needed).",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show or change an artifact's settings (People & access and Lifecycle on the detail page).
@@ -910,6 +916,10 @@ def settings(
         )
         if v is not None
     }
+    if expires is not None:
+        # 'none' clears (sent as explicit JSON null); any other value is
+        # passed through for the server to parse (YYYY-MM-DD or full ISO).
+        fields["expires_at"] = None if expires.strip().lower() == "none" else expires
     row: dict | None = None
     if visibility is not None:
         resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": visibility})
@@ -939,6 +949,7 @@ def settings(
         "reader_menu",
         "readership_enabled",
         "has_password",
+        "expires_at",
     ):
         if key in row:
             typer.echo(f"{key}={row[key]}")
