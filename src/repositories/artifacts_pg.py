@@ -433,6 +433,14 @@ class ArtifactsPgRepository:
                 where += " OR (p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
                 params["principal_agent_id"] = principal_agent_id
             where += ")"
+        # A trashed artifact is listed for its owner and Admins only — the
+        # same rule `app.artifacts.access.effective_level` applies to every
+        # read (PR #2969 decision 4). For a restricted principal "owner"
+        # means an artifact that very agent published.
+        trash_owner = "FALSE" if principal_ids is not None else own
+        if principal_ids is not None and principal_agent_id:
+            trash_owner = f"({own} AND p.created_by_agent_id = :principal_agent_id)"
+        where += f" AND (p.status <> 'trashed' OR :is_admin OR {trash_owner})"
         if status:
             where += " AND p.status = :status"
             params["status"] = status

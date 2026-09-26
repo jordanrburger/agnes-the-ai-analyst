@@ -14986,7 +14986,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     the repository for ONE decorated page of rows (`list_view`), so there is
     no per-row query for comments, opens or tags.
     """
-    from app.artifacts.access import _group_ids, at_least, effective_level
+    from app.artifacts.access import _group_ids
     from app.instance_config import artifacts_config
 
     cfg = artifacts_config()
@@ -15118,18 +15118,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         # "shared with 2 groups" where the badge itself says "Specific groups".
         decorated["share_group_count"] = len(set(granted) - {EVERYONE_TARGET_ID})
         decorated["can_share"] = decorated["is_mine"] or is_admin
-        # Trash rows carry their own Restore button for whoever may restore
-        # (an Editor — the same `manage` gate as `POST …/restore`). Resolved
-        # only for trashed rows, so the ordinary list pays nothing for it.
-        decorated["can_restore"] = False
-        if row.get("status") == "trashed":
-            if decorated["is_mine"] or is_admin:
-                decorated["can_restore"] = True
-            else:
-                try:
-                    decorated["can_restore"] = at_least(effective_level(user, row), "manage")
-                except Exception:  # noqa: BLE001 — a failed lookup just omits the button
-                    decorated["can_restore"] = False
+        # Trash rows carry their own Restore button. A trashed artifact is
+        # listed for its owner and Admins only (`list_view`, PR #2969
+        # decision 4), and those are exactly who may restore it.
+        decorated["can_restore"] = row.get("status") == "trashed" and (decorated["is_mine"] or is_admin)
         artifacts.append(decorated)
 
     # "Shared with me" is grouped — by the group it reached the caller

@@ -149,7 +149,13 @@ def _artifact_levels(resource_id: str, *, conn: Any = None) -> dict[str, str]:
 
 
 def _apply_artifact_levels(
-    resource_id: str, levels: dict[str, str], *, actor_id: str, is_admin: bool, conn: Any = None
+    resource_id: str,
+    levels: dict[str, str],
+    *,
+    actor_id: str,
+    is_admin: bool,
+    conn: Any = None,
+    also_manage: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, str]:
     """Reconcile ``artifact_grants`` to match *levels* (group_id ->
     level). Groups already granted a level that are absent from *levels* are
@@ -159,7 +165,10 @@ def _apply_artifact_levels(
     admin gave it Manage; the owner is not a member) is left exactly as it
     is, just as ``set_shares`` leaves that group's grant — the caller could
     not have sent it, so its absence from *levels* is not a request to
-    clear it. Raises ``ValueError("invalid_level")`` for an
+    clear it. ``also_manage`` is the exception: foreign groups this request
+    names (the artifact owner keeping, lowering or removing one, PR #2969
+    decision 2) are reconciled like shareable ones — the caller has already
+    refused raising one. Raises ``ValueError("invalid_level")`` for an
     out-of-vocabulary level.
 
     ``conn`` writes (and re-reads) in the caller's transaction — the sharing
@@ -171,7 +180,7 @@ def _apply_artifact_levels(
             raise ValueError("invalid_level")
     # Same containment as ``set_shares`` enforces for ``group_ids`` (review
     # NB-1): a level can only be handed to a group the caller may share into.
-    shareable = shareable_group_ids(actor_id, is_admin=is_admin)
+    shareable = shareable_group_ids(actor_id, is_admin=is_admin) | set(also_manage)
     outside = set(levels) - shareable
     if outside:
         raise ValueError("group_not_shareable")
@@ -319,6 +328,16 @@ class SetSharesRequest(BaseModel):
             'Artifacts only: group_id -> "read"|"contribute"|"manage", or the role names '
             '"reader"|"commenter"|"editor" (case-insensitive; "read" shares the group without a finer '
             "grant). Ignored for every other resource type."
+        ),
+    )
+    remove_group_ids: list[str] | None = Field(
+        default=None,
+        description=(
+            "Artifacts only: groups to stop sharing with, on both grant layers (plain read and "
+            "Commenter/Editor). Unlike an omission from group_ids, this also removes a group "
+            "outside the caller's own groups that an Admin or a previous owner added — an owner "
+            "may always take access away. A group may not be both here and in group_ids/levels "
+            "(422 conflicting_group). Ignored for every other resource type."
         ),
     )
     # Data-app sharing guardrail (issue #2554) — see `_guard_data_app_broad_
@@ -495,6 +514,7 @@ def _guard_artifact_audience(
     group_ids: list[str] | None,
     user_grants: dict[str, str] | None = None,
     shareable: set[str] | None = None,
+    removed: set[str] | None = None,
 ) -> None:
     """Refuse a share that would hand an artifact's ``shared``-mode backing
     account's authority to a group outside its audience (Task 4, spec §2.1).
@@ -564,9 +584,12 @@ def _guard_artifact_audience(
             prospective = list(requested)
             if shareable is not None:
                 kept = {_norm(g) for g in shareable} | {_norm(g) for g in requested}
-                prospective += sorted(g for g in stored_groups if g not in kept)
+                gone = {_norm(g) for g in removed or ()}
+                prospective += sorted(g for g in stored_groups if g not in kept and g not in gone)
             if not audience_ok(artifact, prospective, user_ids):
-                _raise_audience_exceeded(_uncovered_people(artifact, user_ids))
+                from src.artifacts.audience import audience_gap
+
+                _raise_audience_exceeded(audience_gap(artifact, prospective, grant_user_ids=user_ids))
             return
     if user_grants is None:
         return
@@ -574,22 +597,20 @@ def _guard_artifact_audience(
     widened = [uid for uid, level in user_grants.items() if uid not in stored or not at_least(stored[uid], level)]
     uncovered = _uncovered_people(artifact, widened) if widened else []
     if uncovered:
-        _raise_audience_exceeded(uncovered)
+        # Only the people this request adds or raises are judged, so only
+        # they are named — a stored group it leaves alone is not the reason.
+        _raise_audience_exceeded({"uncovered_groups": [], "uncovered_people": uncovered, "owner_uncovered": False})
 
 
-def _raise_audience_exceeded(uncovered_people: list[dict[str, Any]]) -> None:
-    raise HTTPException(
-        status_code=409,
-        detail={
-            "error": "audience_exceeded",
-            "uncovered_people": uncovered_people,
-            "hint": (
-                "this artifact runs its data under a service account whose artifact "
-                "audience does not cover one or more of these groups or people — narrow "
-                "the sharing, or ask an admin to widen the account's artifact audience"
-            ),
-        },
-    )
+def _raise_audience_exceeded(gap: dict[str, Any]) -> None:
+    """``409 audience_exceeded`` naming who the account does not cover
+    (``uncovered_groups`` / ``uncovered_people`` / ``owner_uncovered``) with
+    the three ways out in ``hint`` (PR #2969 decision 1). The sharing PUT is
+    owner-or-Admin only, so people are named."""
+    from src.artifacts.audience import audience_exceeded
+
+    exc = audience_exceeded("this share would reach people the artifact's live-data account may not serve", gap)
+    raise HTTPException(status_code=exc.status, detail=exc.as_dict())
 
 
 def _uncovered_people(artifact: dict, user_ids: list[str] | None) -> list[dict[str, Any]]:
@@ -683,8 +704,11 @@ def _validate_and_write_artifact_shares(
     ``group_ids`` omitted (``None``) with no ``levels`` leaves group sharing
     untouched; omitted WITH ``levels`` keeps the current groups the caller
     may share into and applies the levels on top. ``users`` omitted leaves
-    the direct grants untouched.
+    the direct grants untouched. ``remove_group_ids`` removes the named
+    groups on both layers, a foreign group (outside the caller's
+    shareable set) included.
     """
+    from app.artifacts.access import at_least
     from src.repositories import artifacts_repo
 
     repo = artifacts_repo()
@@ -704,28 +728,46 @@ def _validate_and_write_artifact_shares(
         if payload.users is not None
         else None
     )
-    groups_touched = payload.group_ids is not None or artifact_levels is not None
+    removes = {g for g in payload.remove_group_ids or [] if g}
+    if removes & {*(payload.group_ids or []), *(artifact_levels or {}), *read_groups}:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "conflicting_group",
+                "message": "a group cannot be both removed and kept in one request",
+                "group_ids": sorted(removes & {*(payload.group_ids or []), *(artifact_levels or {}), *read_groups}),
+            },
+        )
+    groups_touched = payload.group_ids is not None or artifact_levels is not None or bool(removes)
     group_ids: list[str] | None = None
     audience_groups: list[str] | None = None
     shareable: set[str] | None = None
+    # Foreign groups — outside the caller's shareable set, already granted
+    # here (an Admin's or a previous owner's share) — that this request
+    # names. The owner may keep, lower or remove those (PR #2969 decision
+    # 2: taking access away is never refused); ADDING one or RAISING its
+    # role stays refused. A foreign group the request does not name is
+    # preserved exactly as before.
+    also_manage: set[str] = set()
     if groups_touched:
         shareable = shareable_group_ids(user["id"], is_admin=admin)
-        base = (
-            payload.group_ids
-            if payload.group_ids is not None
-            else sorted(current_share_group_ids("artifact", resource_id) & shareable)
-        )
+        stored_read = current_share_group_ids("artifact", resource_id)
+        stored_levels = _artifact_levels(resource_id)
+        stored_any = stored_read | set(stored_levels)
+        base = payload.group_ids if payload.group_ids is not None else sorted((stored_read & shareable) - removes)
         group_ids = list(dict.fromkeys([*base, *read_groups]))
-        if artifact_levels is None and payload.group_ids is not None:
+        named = {*group_ids, *(artifact_levels or {}), *removes}
+        also_manage = (named & stored_any) - shareable
+        if artifact_levels is None and (payload.group_ids is not None or removes):
             # `group_ids` alone is the desired end state for groups: a group
             # left out loses its Commenter/Editor level as well, or a
             # "removed" group kept Editor access through `artifact_grants`
             # (PR #2961 review). Kept groups keep their level; a level on a
-            # group outside the caller's shareable set is left untouched by
+            # foreign group the request does not name is left untouched by
             # `_apply_artifact_levels`, as before.
-            kept = set(group_ids)
+            kept = set(group_ids) if payload.group_ids is not None else set(stored_levels) - removes
             artifact_levels = {
-                g: level for g, level in _artifact_levels(resource_id).items() if g in kept and g in shareable
+                g: level for g, level in stored_levels.items() if g in kept and (g in shareable or g in also_manage)
             }
         # Validate EVERYTHING before the first write (ninth review). A
         # `contribute`/`manage` level alone gives read access
@@ -733,9 +775,14 @@ def _validate_and_write_artifact_shares(
         # shareable-set check and the audience the backing account must
         # cover — not just `group_ids`.
         audience_groups = list(dict.fromkeys([*group_ids, *(artifact_levels or {})]))
-        if {g for g in audience_groups if g} - shareable:
+        if {g for g in audience_groups if g} - shareable - stored_any:
             raise HTTPException(status_code=403, detail="group_not_shareable")
-    _guard_artifact_audience(resource_id, audience_groups, user_grants, shareable)
+        for g in also_manage:
+            wanted = (artifact_levels or {}).get(g) or ("read" if g in group_ids else None)
+            held = stored_levels.get(g) or ("read" if g in stored_read else None)
+            if wanted is not None and not at_least(held, wanted):
+                raise HTTPException(status_code=403, detail="group_not_shareable")
+    _guard_artifact_audience(resource_id, audience_groups, user_grants, shareable, removes)
 
     result: dict | None = None
     diff: GrantDiff | None = None
@@ -752,9 +799,17 @@ def _validate_and_write_artifact_shares(
                     actor_id=user["id"],
                     is_admin=admin,
                     conn=conn,
+                    also_manage=also_manage,
                 )
             if artifact_levels is not None:
-                _apply_artifact_levels(resource_id, artifact_levels, actor_id=user["id"], is_admin=admin, conn=conn)
+                _apply_artifact_levels(
+                    resource_id,
+                    artifact_levels,
+                    actor_id=user["id"],
+                    is_admin=admin,
+                    conn=conn,
+                    also_manage=also_manage,
+                )
             if user_grants is not None:
                 diff = repo.replace_user_grants(conn, resource_id, user_grants, actor_id=user["id"])
             repo.bump_share_generation(conn, resource_id)

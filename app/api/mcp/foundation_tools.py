@@ -8131,7 +8131,8 @@ def register_foundation_tools(
 
         Removes the group (and any Commenter/Editor role it held) and/or
         the listed people's direct grants; every other grant stays. The
-        counterpart of ``artifact_share``.
+        owner may remove any group, also one an Admin or a previous owner
+        added (pass its id). The counterpart of ``artifact_share``.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
@@ -8145,17 +8146,24 @@ def register_foundation_tools(
         if not group_id and not users:
             raise ValueError("group_id or users is required")
         artifact_id = await _artifact_id(artifact_id)
+        state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
         resolved: str | None = None
+        stored = {*(state.get("group_ids") or []), *(state.get("levels") or {})}
         if group_id is not None and group_id != "everyone":
-            available = await _fetch_share_groups()
-            resolved = _resolve_share_group_ids([group_id], available)[0]
+            if group_id in stored:
+                # An id already shared with — also one outside the caller's
+                # own groups (an Admin's share), which the owner may remove.
+                resolved = group_id
+            else:
+                available = await _fetch_share_groups()
+                resolved = _resolve_share_group_ids([group_id], available)[0]
         elif group_id == "everyone":
             resolved = group_id
-        state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
         body: dict[str, Any] = {}
         if group_id is not None:
             body["group_ids"] = [g for g in (state.get("group_ids") or []) if g != resolved]
             body["levels"] = {g: lv for g, lv in (state.get("levels") or {}).items() if g != resolved}
+            body["remove_group_ids"] = [resolved]
         if users:
             remove_set = {email.lower() for email in users}
             body["users"] = [

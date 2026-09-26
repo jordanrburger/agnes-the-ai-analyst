@@ -84,14 +84,15 @@ def transfer_ownership(
             raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
         remaining = [uid for uid in repo.share_user_ids(artifact_id) if uid != new_owner]
         if not audience_covers({**pub, "owner_user_id": new_owner}, grant_user_ids=remaining):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "audience_exceeded",
-                    "message": "the artifact's backing account does not cover the new owner",
-                    "hint": "ask an admin to widen the account's artifact audience, or switch the data mode first",
-                },
+            from src.artifacts.audience import audience_exceeded, audience_gap
+
+            gap = audience_gap(pub, grant_user_ids=remaining, owner_user_id=new_owner)
+            exc = audience_exceeded(
+                "the artifact's backing account does not cover everyone it would reach under the new owner",
+                gap,
+                first_option="pick a new owner the account covers, or remove the grants named here",
             )
+            raise HTTPException(status_code=exc.status, detail=exc.as_dict())
         with repo.engine.begin() as conn:
             repo.update_settings_in(conn, artifact_id, owner_user_id=new_owner)
             repo.remove_user_grant(conn, artifact_id, new_owner)

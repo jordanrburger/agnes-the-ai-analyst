@@ -1,3 +1,30 @@
+### Changed
+- **An artifact's owner can now remove any group from its sharing.** A group
+  an Admin or a previous owner added — one the owner is not a member of — used
+  to be locked on the artifact's page; its row now has a working Remove, and
+  `PUT /api/sharing/artifact/{id}` takes `remove_group_ids` to drop it on both
+  grant layers (`agnes artifact share --remove`, MCP `artifact_unshare`).
+  Taking access away is never refused, also not by the live-data audience
+  rule. Adding a group, or raising a foreign group's role, stays limited to
+  the groups the caller may share into.
+- **"Not covered by the live-data account" refusals now say who and what to
+  do.** A `409 audience_exceeded` from sharing, the link setting, the data
+  settings or an ownership transfer names the groups (and, to the owner or an
+  Admin, the people) the service account does not cover, and its hint lists
+  the ways out: remove those grants, ask an admin to widen the account's
+  artifact audience, or switch live data to per-reader mode. Narrowing the
+  link while existing sharing is uncovered stays refused, now with that
+  explanation shown on the artifact's page instead of a generic error.
+- **A trashed artifact is visible only to its owner and Admins.** Everyone
+  else — Editors included — gets 404 from every artifact endpoint and no
+  longer sees it in lists or among their watches; only the owner or an Admin
+  can restore it.
+- **Artifacts can no longer be granted through the generic admin grant
+  API.** `POST /api/admin/grants` / `agnes admin grant create` with
+  `resource_type=artifact` answers `422 use_artifact_sharing` pointing to
+  `PUT /api/sharing/artifact/{id}` / `agnes artifact share`, and the access
+  page no longer offers artifacts. Existing grant rows keep working.
+
 ### Fixed
 - **Giving "everyone" a Commenter or Editor role on an artifact is now a clear
   refusal instead of a server error.** `everyone` is a sharing scope, not a
@@ -36,4 +63,6 @@
   backing account's audience, checked for unauthorised writes, token
   freshness, the live-data audience rule and lost updates, with dedicated
   configs pinning the pre-fix re-authorisation bug and the accepted
-  concurrency limits.
+  concurrency limits; the generic-admin-grant config now checks clean, and
+  an owner's removal of a group outside their own is checked never to be
+  refused.

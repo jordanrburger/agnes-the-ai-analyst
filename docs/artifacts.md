@@ -214,7 +214,8 @@ instance-wide, regardless of what an individual artifact's owner sets.
 | transfer ownership | – | – | – | – | – | yes |
 
 \* Editors can change non-content settings (the two comment toggles, reader
-menu, title, draft/final) and trash/restore; only the owner (or Admin) can
+menu, title, draft/final) and trash; only the owner (or Admin) can restore
+(a trashed artifact is invisible to everyone else), and only they can
 share, make the link public, set a password, rotate the link, or purge.
 (Through the API an Editor may still switch `instance_audience` between
 everyone signed in and the shared groups; the page leaves the whole link
@@ -257,17 +258,40 @@ through `instance_audience` on that PATCH plus `PUT
 case-insensitive; `read` just shares the group, anything else is `422
 invalid_level`). The server reconciles `artifact_grants` to exactly that
 end state, so removing a group also clears any Commenter/Editor role it
-held. The group picker offers the groups the caller may share into; a group
-shared by an Admin that the caller cannot share into is shown locked and
-preserved untouched — an owner can never revoke an Admin's grant from here.
-The same sharing endpoint also sits behind the sharing badge on the
-`/artifacts` list and the CLI/MCP. The whole request is validated before
-anything is written: every group in `group_ids` AND in `levels` must be one
-the caller may share into (`403 group_not_shareable`), and — because a
-Commenter/Editor role alone already lets the group read — both sets together
-are the audience the audience rule below checks (`409 audience_exceeded`).
-The page explains both refusals in plain words; a refused request leaves the
-sharing exactly as it was.
+held. The group picker offers the groups the caller may share into.
+
+**Removing is always allowed; adding is limited.** A group the caller cannot
+share into — one an Admin or a previous owner added, that the owner is not a
+member of — is *foreign*. The owner may always take it away: its row on the
+page keeps a live **Remove** (its role select is fixed — only an Admin can
+change it), and the save sends it as `remove_group_ids: [...]`, which removes
+the group on both layers (plain read and Commenter/Editor). A foreign group a
+request does not name is preserved untouched, so a client that only knows
+the caller's own groups (the sharing badge on the `/artifacts` list) can
+never revoke it by accident; one it sends back in `group_ids`/`levels` (the
+CLI and MCP tools send the full stored set) is kept, and may be lowered but
+never raised (`403 group_not_shareable`). A group both removed and kept in
+one request is `422 conflicting_group`. The same sharing endpoint also sits
+behind the sharing badge on the `/artifacts` list and the CLI/MCP
+(`agnes artifact share --remove G`, MCP `artifact_unshare`, both of which
+send `remove_group_ids`). The whole request is validated before anything is
+written: every group ADDED in `group_ids` or `levels` must be one the caller
+may share into (`403 group_not_shareable`), and — because a Commenter/Editor
+role alone already lets the group read — both sets together are the audience
+the audience rule below checks (`409 audience_exceeded`). Removal and
+narrowing are never refused by the audience rule. The page explains both
+refusals in plain words; a refused request leaves the sharing exactly as it
+was.
+
+**Artifacts are not granted through the admin grant API.** `POST
+/api/admin/grants` (and `agnes admin grant create`) refuses
+`resource_type=artifact` with `422 use_artifact_sharing` naming `PUT
+/api/sharing/artifact/{id}` and `agnes artifact share`, and `/admin/access`
+no longer offers the type. The sharing API is the one writer: it takes the
+artifact's reach lock, checks the live-data audience and bumps
+`share_generation`, none of which a generic grant did. Artifact rows already
+in `resource_grants` keep granting read and stay listable and revocable
+there.
 
 **Sharing with individual people.** Alongside groups, the owner (or an
 Admin) can grant a Reader, Commenter or Editor role directly to named
@@ -697,6 +721,23 @@ data the same way; the `artifacts-refresh` job re-checks the rule too before
 it runs anything. `viewer` mode and `none` have nothing to check — a
 `viewer` refresh runs as the reader themselves, never a service account.
 
+**What an `audience_exceeded` refusal says.** Every refusal a person can act
+on — the sharing PUT, `PUT …/data-settings`, `PATCH` of `instance_audience`,
+`PUT …/visibility`, and an Admin's ownership transfer — carries who is not
+covered: `uncovered_groups` (`[{group_id, name}]`; `Everyone` when a public or
+instance-wide link is what reaches past the account), `uncovered_people`
+(`[{user_id, name}]`, never an email — named to the owner and Admins only; an
+Editor gets `uncovered_people_count` instead, the same rule as the detail
+page's People list) and `owner_uncovered`. Its `hint` names them and lists
+the three ways out: remove those grants, ask an admin to widen the service
+account's artifact audience, or switch live data to per-reader (`viewer`)
+mode. The link setting is judged on the RESULTING audience, so narrowing it
+(public → signed-in, everyone → the people and groups above) is still
+refused while stored sharing is uncovered — the refusal then says the
+artifact is *already* shared too widely rather than that the change would
+widen it. The detail page shows that text in place of a generic error. The
+live-data refusals a reader's own data call gets stay generic.
+
 ## The artifacts list
 
 `/artifacts` (and `GET /api/artifacts`, `agnes artifact list`, MCP
@@ -729,7 +770,8 @@ Search (`q`) matches the title, the owner's name or email, the caller's
 own tags and the head version's [summary and keywords](#summaries-and-keywords),
 as a literal case-insensitive substring over the whole set, not just the
 visible page. Filters: status (draft / final / trash — trashed artifacts
-only show under the trash filter on the page), *has live data*, one of the
+only show under the trash filter on the page, and only to their owner and
+Admins), *has live data*, one of the
 caller's tags, and one keyword of the head version (`keyword`, exact). Sort by updated, created, opens or title;
 pages of 50 (200 when grouped).
 
@@ -1303,7 +1345,12 @@ through the MCP settings tool, which clears it with the string `"none"`
 JSON `null`, so it mirrors the CLI convention instead).
 
 **Trash, restore, purge.** Trashing is soft: reader URLs 404, and a
-an Editor can restore it. Purge (owner/Admin only) destroys the rows and
+trashed artifact is invisible to everyone but its owner and Admins — every
+main-origin route (the artifact, its versions, comments, watches, data,
+settings) answers 404 to anyone else, lists leave it out (a watch on it
+disappears from *My watches* too), and only the owner or an Admin sees it
+under the trash filter and can restore it (an Editor may trash but, like
+every other grantee, then no longer sees it). Purge (owner/Admin only) destroys the rows and
 enqueues every blob key for deletion in the SAME transaction — a purge can
 only be called on an already-trashed artifact (`trash it first, then
 purge`). The blob-delete outbox is what the GC worker drains (see

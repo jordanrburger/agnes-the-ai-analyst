@@ -6,7 +6,8 @@
 (* post-commit "you were given access" notification, and an admin          *)
 (* narrowing the backing account's artifact audience.                      *)
 (*                                                                         *)
-(* One artifact. Direct grantees Users = {R, C, M, B}; groups G1, G2;      *)
+(* One artifact. Direct grantees Users = {R, C, M, B}; groups G1, G2, and *)
+(* G3, which owner A is NOT a member of (only an admin can add it);        *)
 (* `pub` stands for every "reaches everyone" setting (visibility=public,   *)
 (* or instance + instance_audience=everyone). The backing service account  *)
 (* covers `aud` (targets: users, groups, "EVERYONE"). Owner A at start.    *)
@@ -55,7 +56,13 @@
 (*     the data route then serves under the row verify read -> Serve       *)
 (*   users_repo artifact_audience edit (admin, no artifact lock) proc nar  *)
 (*   app/api/access.py create_grant, resource_type=artifact  proc ag       *)
-(*     (generic admin grant: no reach lock, no audience check, no bump)    *)
+(*     refused (422 use_artifact_sharing) since PR #2969 decision 3; it    *)
+(*     used to write a grant with no reach lock, no audience check and no  *)
+(*     bump. Modelled as an attempt that changes nothing.                  *)
+(*   Owner A may remove G3 (rmG3) though it is outside A's shareable set,  *)
+(*   but not add it (addG3): PR #2969 decision 2, the `also_manage` path   *)
+(*   of _validate_and_write_artifact_shares. RemovalNeverRefused checks    *)
+(*   that a write by the current owner that only narrows is never refused. *)
 (*                                                                         *)
 (* Each Python step between DB round trips is one TLA+ step. A lock step   *)
 (* and the transaction it guards commit before the lock's own transaction *)
@@ -76,8 +83,8 @@
 (* Accepted limits, each pinned by an EXPECT cfg: the notification's       *)
 (* re-check-then-send window (__notify_toctou), one in-flight data request *)
 (* after a revoke (__in_flight), last-writer-wins on the desired-state PUT *)
-(* (__client_view), narrowing an account's audience (__narrow_audience),   *)
-(* the generic admin grant API (__admin_grant). Not modelled: losing Admin *)
+(* (__client_view), narrowing an account's audience (__narrow_audience).  *)
+(* __admin_grant now checks clean: the path is closed. Not modelled: losing Admin *)
 (* membership mid-request (both the PUT and the transfer decide it before  *)
 (* the lock) and group-membership changes (identity layer; every data call *)
 (* re-derives the reader's level).                                          *)
@@ -97,13 +104,19 @@ Users  == {"R", "C", "M", "B"}
 Levels == {"none", "read", "manage"}
 Rank(l) == CASE l = "none" -> 0 [] l = "read" -> 1 [] l = "manage" -> 2
 UserOps  == {"addR", "addC", "rmR", "rmM"}
-GroupOps == {"addG2", "setG1"}
+GroupOps == {"addG2", "setG1", "addG3", "rmG3"}
+\* A write that only takes access away: no group, person or level added.
+\* (A users PUT built from a stale list can re-add someone — not a removal.)
+Narrows(n, s) == n.groups \subseteq s.groups /\ \A u \in Users : Rank(n.ug[u]) <= Rank(s.ug[u])
 Target(o) == CASE o = "addR" -> "R" [] o = "addC" -> "C" [] o = "rmR" -> "R" [] o = "rmM" -> "M"
 Lvl(o)    == IF o \in {"addR", "addC"} THEN "read" ELSE "none"
 Actor(p)  == CASE p = "pA" -> "A" [] p = "pB" -> "B" [] p = "pD" -> "admin"
 Ops(p)    == CASE p = "pA" -> OpsA [] p = "pB" -> OpsB [] p = "pD" -> OpsD
 PutProcs  == {"pA", "pB", "pD"}
 Owns(p, s) == Actor(p) = "admin" \/ s.owner = Actor(p)
+\* PR #2969 decision 2: only an admin may ADD G3 (A is not a member); anyone
+\* who owns the artifact may keep or remove it.
+ShareOK(p, o, s) == ~(o = "addG3" /\ Actor(p) # "admin" /\ "G3" \notin s.groups)
 
 VARIABLES
   st,        \* committed artifact state [owner, ug, groups, pub, mode]
@@ -117,10 +130,11 @@ VARIABLES
   plan,      \* state computed under the lock, written at Commit
   tok, tokC, \* reader's token generation / commits when minted
   snap,      \* the row verify read (what the data route serves under)
-  badWrite, badNotify, staleServe
+  badWrite, badNotify, staleServe,
+  refusedRemoval  \* ghost: the current owner's removal was refused
 
 vars == <<st, aud, gen, commits, shadow, lock, pc, op, sent, plan, tok, tokC,
-          snap, badWrite, badNotify, staleServe>>
+          snap, badWrite, badNotify, staleServe, refusedRemoval>>
 
 Reach(s) == {s.owner} \cup {u \in Users : s.ug[u] # "none"} \cup s.groups
             \cup (IF s.pub THEN {"EVERYONE"} ELSE {})
@@ -141,6 +155,7 @@ Init ==
   /\ plan = [p \in Procs |-> S0]
   /\ tok = 0 /\ tokC = 0 /\ snap = S0
   /\ badWrite = FALSE /\ badNotify = FALSE /\ staleServe = FALSE
+  /\ refusedRemoval = FALSE
 
 Go(p, from, to) == pc[p] = from /\ pc' = [pc EXCEPT ![p] = to]
 
@@ -152,10 +167,11 @@ Apply(p, o, s) ==
          [s EXCEPT !.ug = [u \in Users |-> IF u = s.owner THEN "none" ELSE sent[p][u]]]
     [] o = "addG2" -> [s EXCEPT !.groups = @ \cup {"G2"}]
     [] o = "setG1" -> [s EXCEPT !.groups = {"G1"}]
+    [] o = "addG3" -> [s EXCEPT !.groups = @ \cup {"G3"}]
+    [] o = "rmG3"  -> [s EXCEPT !.groups = @ \ {"G3"}]
     [] o = "xfer"  -> [s EXCEPT !.owner = "B", !.ug["B"] = "none"]
     [] o = "public" -> [s EXCEPT !.pub = TRUE]
     [] o = "shared" -> [s EXCEPT !.mode = "shared"]
-    [] o = "adminG2" -> [s EXCEPT !.groups = @ \cup {"G2"}]
 
 \* The shadow's serial semantics: the same, except that with UsersAsIntent a
 \* users PUT means only the one change its author made in the dialog.
@@ -174,12 +190,12 @@ PutAuth(p) ==
                                       ELSE st.ug]
   /\ pc' = [pc EXCEPT ![p] = IF Owns(p, st) THEN "lock" ELSE "done"]
   /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, plan, tok, tokC, snap,
-                 badWrite, badNotify, staleServe>>
+                 badWrite, badNotify, staleServe, refusedRemoval>>
 
 Acquire(p) ==
   /\ Go(p, "lock", "check") /\ lock = "none" /\ lock' = p
   /\ UNCHANGED <<st, aud, gen, commits, shadow, op, sent, plan, tok, tokC,
-                 snap, badWrite, badNotify, staleServe>>
+                 snap, badWrite, badNotify, staleServe, refusedRemoval>>
 
 Refuse(p) ==
   /\ pc' = [pc EXCEPT ![p] = "done"] /\ lock' = "none"
@@ -194,10 +210,12 @@ PutCheck(p) ==
                     THEN st.mode # "shared" \/ \A u \in widened : Cov(aud, u)
                     ELSE IF new.groups \subseteq st.groups THEN TRUE
                          ELSE Covers(aud, new)
-     IN IF Owns(p, st) /\ okAud
+     IN IF Owns(p, st) /\ okAud /\ ShareOK(p, o, st)
           THEN /\ plan' = [plan EXCEPT ![p] = new]
                /\ pc' = [pc EXCEPT ![p] = "commit"] /\ UNCHANGED lock
-          ELSE Refuse(p)
+               /\ UNCHANGED refusedRemoval
+          ELSE /\ Refuse(p)
+               /\ refusedRemoval' = (refusedRemoval \/ (Owns(p, st) /\ Narrows(new, st)))
   /\ UNCHANGED <<st, aud, gen, commits, shadow, op, sent, tok, tokC, snap,
                  badWrite, badNotify, staleServe>>
 
@@ -230,26 +248,26 @@ Commit(p) ==
   /\ pc' = [pc EXCEPT ![p] = IF op[p] \in {"addR", "addC"} /\ st.ug[Target(op[p])] = "none"
                                    /\ Target(op[p]) # st.owner
                               THEN "recheck" ELSE "done"]
-  /\ UNCHANGED <<aud, op, sent, plan, tok, tokC, snap, badNotify, staleServe>>
+  /\ UNCHANGED <<aud, op, sent, plan, tok, tokC, snap, badNotify, staleServe, refusedRemoval>>
 
 \* share_notify._notify_one: re-read the grant, then send (two round trips)
 Recheck(p) ==
   /\ pc[p] = "recheck"
   /\ pc' = [pc EXCEPT ![p] = IF st.ug[Target(op[p])] = Lvl(op[p]) THEN "send" ELSE "done"]
   /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
-                 snap, badWrite, badNotify, staleServe>>
+                 snap, badWrite, badNotify, staleServe, refusedRemoval>>
 
 Send(p) ==
   /\ Go(p, "send", "done")
   /\ badNotify' = (badNotify \/ st.ug[Target(op[p])] = "none")
   /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
-                 snap, badWrite, staleServe>>
+                 snap, badWrite, staleServe, refusedRemoval>>
 
 (* ---- admin transfer A -> B (x) ---------------------------------------- *)
 XStart ==
   /\ "x" \in Procs /\ Go("x", "start", "lock") /\ op' = [op EXCEPT !["x"] = "xfer"]
   /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, sent, plan, tok, tokC,
-                 snap, badWrite, badNotify, staleServe>>
+                 snap, badWrite, badNotify, staleServe, refusedRemoval>>
 
 XCheck ==
   /\ "x" \in Procs /\ pc["x"] = "check"
@@ -259,7 +277,7 @@ XCheck ==
               /\ pc' = [pc EXCEPT !["x"] = "commit"] /\ UNCHANGED lock
          ELSE Refuse("x")
   /\ UNCHANGED <<st, aud, gen, commits, shadow, op, sent, tok, tokC, snap,
-                 badWrite, badNotify, staleServe>>
+                 badWrite, badNotify, staleServe, refusedRemoval>>
 
 (* ---- reach-changing settings writes (sA: visibility, sM: data mode) ---- *)
 SOp(p) == IF p = "sA" THEN "public" ELSE "shared"
@@ -269,7 +287,7 @@ SAuth(p) ==
   /\ op' = [op EXCEPT ![p] = SOp(p)]
   /\ pc' = [pc EXCEPT ![p] = IF Authorised(p, st) THEN "lock" ELSE "done"]
   /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, sent, plan, tok, tokC,
-                 snap, badWrite, badNotify, staleServe>>
+                 snap, badWrite, badNotify, staleServe, refusedRemoval>>
 
 SCheck(p) ==
   /\ p \in {"sA", "sM"} /\ pc[p] = "check"
@@ -279,7 +297,7 @@ SCheck(p) ==
               /\ pc' = [pc EXCEPT ![p] = "commit"] /\ UNCHANGED lock
          ELSE Refuse(p)
   /\ UNCHANGED <<st, aud, gen, commits, shadow, op, sent, tok, tokC, snap,
-                 badWrite, badNotify, staleServe>>
+                 badWrite, badNotify, staleServe, refusedRemoval>>
 
 (* ---- reader R with a data token (rd) ---------------------------------- *)
 Mint ==
@@ -287,14 +305,14 @@ Mint ==
   /\ CanRead(st) /\ st.mode # "none"
   /\ tok' = gen /\ tokC' = commits
   /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, snap,
-                 badWrite, badNotify, staleServe>>
+                 badWrite, badNotify, staleServe, refusedRemoval>>
 
 \* a reader who cannot open it (or no live data) never gets a token
 NoToken ==
   /\ "rd" \in Procs /\ Go("rd", "start", "done")
   /\ ~(CanRead(st) /\ st.mode # "none")
   /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
-                 snap, badWrite, badNotify, staleServe>>
+                 snap, badWrite, badNotify, staleServe, refusedRemoval>>
 
 Verify ==
   /\ "rd" \in Procs /\ pc["rd"] = "use"
@@ -302,28 +320,29 @@ Verify ==
                                 THEN "serve" ELSE "done"]
   /\ snap' = st
   /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
-                 badWrite, badNotify, staleServe>>
+                 badWrite, badNotify, staleServe, refusedRemoval>>
 
 Serve ==
   /\ "rd" \in Procs /\ Go("rd", "serve", "done")
   /\ staleServe' = (staleServe \/ snap # st)
   /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
-                 snap, badWrite, badNotify>>
+                 snap, badWrite, badNotify, refusedRemoval>>
 
 (* ---- admin actions outside the artifact lock -------------------------- *)
 NarrowAud ==
   /\ "nar" \in Procs /\ Go("nar", "start", "done")
   /\ aud' = aud \ {"R", "G1"}
   /\ UNCHANGED <<st, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
-                 snap, badWrite, badNotify, staleServe>>
+                 snap, badWrite, badNotify, staleServe, refusedRemoval>>
 
+\* POST /api/admin/grants with resource_type=artifact: refused (422
+\* use_artifact_sharing, PR #2969 decision 3) — it writes nothing. It used
+\* to add a group with no lock, audience check or bump (the accepted
+\* AudienceHolds / TokenFresh violation __admin_grant pinned before).
 AdminGrant ==
   /\ "ag" \in Procs /\ Go("ag", "start", "done")
-  /\ st' = [st EXCEPT !.groups = @ \cup {"G2"}]
-  /\ shadow' = Serial("ag", "adminG2", shadow)
-  /\ commits' = commits + 1        \* a reach change with no generation bump
-  /\ UNCHANGED <<aud, gen, lock, op, sent, plan, tok, tokC, snap, badWrite,
-                 badNotify, staleServe>>
+  /\ UNCHANGED <<st, aud, gen, commits, shadow, lock, op, sent, plan, tok, tokC,
+                 snap, badWrite, badNotify, staleServe, refusedRemoval>>
 
 Next ==
   \/ \E p \in Procs :
@@ -358,4 +377,8 @@ NoLostUpdate == st = shadow
 
 \* the data route serves under the row it just validated
 ServeFresh == ~staleServe
+
+\* (6) the current owner taking access away is never refused — not by the
+\*     audience rule, not for a group outside the owner's own (PR #2969)
+RemovalNeverRefused == ~refusedRemoval
 =============================================================================

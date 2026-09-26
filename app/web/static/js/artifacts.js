@@ -897,6 +897,10 @@
       const LEVEL_LABELS = { read: "Reader", contribute: "Commenter", manage: "Editor" };
       let groupsDirty = false;
       let targets = [];
+      // Foreign groups (outside the caller's own) the owner removed in this
+      // session — sent as `remove_group_ids`, since an omitted foreign group
+      // is preserved server-side.
+      const removedForeign = new Set();
       let peopleDirty = false;
       let peopleResults = [];  // last `/api/artifacts/people` response
 
@@ -919,7 +923,11 @@
         const sel = tr.querySelector("[data-access-level]");
         if (sel) sel.addEventListener("change", onGroupsChanged);
         const rm = tr.querySelector("[data-access-remove]");
-        if (rm) rm.addEventListener("click", function () { tr.remove(); onGroupsChanged(); });
+        if (rm) rm.addEventListener("click", function () {
+          if (tr.dataset.accessLocked === "true") removedForeign.add(tr.dataset.accessGroup);
+          tr.remove();
+          onGroupsChanged();
+        });
       }
       groupRows().forEach(wireRow);
 
@@ -935,14 +943,17 @@
         });
       }
 
-      // A group the caller cannot share into (an admin shared it) is kept
-      // as it is — the sharing API preserves it — so its row is read-only.
+      // A group the caller cannot share into (an admin or a previous owner
+      // shared it): its role is fixed — only an admin can change it — but
+      // the owner may always remove it (PR #2969 decision 2), so its Remove
+      // button stays live and the save sends `remove_group_ids`.
       function lockForeignRows(shareable) {
         groupRows().forEach(function (tr) {
           if (shareable.has(tr.dataset.accessGroup)) return;
           tr.dataset.accessLocked = "true";
-          tr.querySelectorAll("select, button").forEach(function (c) { c.disabled = true; });
-          tr.cells[0].appendChild(el("span", "pd-access__locked", "Shared by an admin — only an admin can change it."));
+          tr.querySelectorAll("select").forEach(function (c) { c.disabled = true; });
+          tr.cells[0].appendChild(el("span", "pd-access__locked",
+            "Shared by an admin or a previous owner — you can remove it; only an admin can change its role."));
         });
       }
 
@@ -1037,13 +1048,18 @@
         const detail = body && body.detail;
         const code = typeof detail === "string" ? detail : (detail && detail.error) || "";
         if (code === "audience_exceeded") {
-          const uncovered = detail && typeof detail === "object" ? detail.uncovered_people : null;
-          const names = Array.isArray(uncovered)
-            ? uncovered.map(function (p) { return p && (p.name || p.user_id); }).filter(Boolean)
-            : [];
-          return "The technical account that fetches this artifact's live data may not serve everyone this change "
-            + "would let in" + (names.length ? " — not covered: " + names.join(", ") : "") + "."
-            + " Keep the narrower setting, or ask an admin to widen that account's artifact audience.";
+          // The server names who is not covered and the three ways out
+          // (`hint`, PR #2969 decision 1) — shown as it is, not a generic
+          // "Request failed".
+          const d = detail && typeof detail === "object" ? detail : {};
+          const lead = d.message ? d.message.charAt(0).toUpperCase() + d.message.slice(1) + "." : "";
+          if (d.hint) return (lead ? lead + " " : "") + d.hint;
+          const who = [];
+          (Array.isArray(d.uncovered_groups) ? d.uncovered_groups : []).forEach(function (g) { if (g && g.name) who.push(g.name); });
+          (Array.isArray(d.uncovered_people) ? d.uncovered_people : []).forEach(function (p) { if (p) who.push(p.name || p.user_id); });
+          return (lead ? lead + " " : "") + "The technical account that fetches this artifact's live data may not serve "
+            + (who.length ? who.join(", ") : "everyone it reaches") + ". Remove those grants, ask an admin to widen "
+            + "that account's artifact audience, or switch live data to per-reader (viewer) mode.";
         }
         if (code === "group_not_shareable") {
           return "You can only share with groups you belong to. Remove that group, or ask an admin to share it.";
@@ -1068,7 +1084,9 @@
           const sel = tr.querySelector("[data-access-level]");
           if (sel && sel.value !== "read") levels[id] = sel.value;
         });
-        return { group_ids: ids, levels: levels };
+        const payload = { group_ids: ids, levels: levels };
+        if (removedForeign.size) payload.remove_group_ids = Array.from(removedForeign);
+        return payload;
       }
 
       // -- people (Task 8: direct, per-person grants) --------------------

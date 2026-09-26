@@ -17,7 +17,7 @@ harness compares:
 
 The walk is a seeded random sequence of operations (sharing PUT variants,
 ownership transfer, trash/restore, visibility, instance audience, data mode,
-the backing account's audience). A divergence is shrunk (delta debugging over
+the backing account's audience, the generic admin grant API). A divergence is shrunk (delta debugging over
 the op list) to a minimal sequence and printed.
 
 Every step is observed over HTTP (about 15 requests), so the CI default is
@@ -94,11 +94,14 @@ class Model:
 
     # -- who may do what ------------------------------------------------
     def level(self, user: str) -> str | None:
-        """Effective level of a signed-in, non-admin person (docs §Visibility)."""
+        """Effective level of a signed-in, non-admin person (docs §Visibility).
+        A trashed artifact is visible to its owner and Admins only."""
         if user == ADMIN:
             return "admin"
         if user == self.owner:
             return "owner"
+        if self.trashed:
+            return None
         mine = groups_of(user)
         best = max((self.levels[g] for g in mine if g in self.levels), key=RANK.get, default=None)
         if best is None and (mine & self.read or EVERYONE in self.read):
@@ -154,7 +157,7 @@ class Model:
             return Refusal(403, "insufficient_level")
         return None
 
-    def share(self, caller: str, group_ids, levels, users) -> Refusal | None:
+    def share(self, caller: str, group_ids, levels, users, removes=None) -> Refusal | None:
         if caller not in (self.owner, ADMIN):
             return Refusal(404, "resource_not_found")
         norm_levels = None
@@ -180,25 +183,42 @@ class Model:
                     continue
                 if RANK[lv] > RANK[new_users.get(uid)]:
                     new_users[uid] = lv
+        removes = set(removes or [])
+        if removes & (set(group_ids or []) | set(norm_levels or {})):
+            return Refusal(422, "conflicting_group")
         allowed = self.shareable(caller)
-        requested = set(group_ids or []) | set(norm_levels or {})
-        if requested - allowed:
-            return Refusal(403, "group_not_shareable")
-        # The documented end state. Groups outside the caller's shareable set
-        # (shared by an Admin) are preserved untouched on both layers.
+        before = set(self.read) | set(self.levels)
+        # The documented end state. A group outside the caller's shareable
+        # set (an Admin's or a previous owner's share) is preserved untouched
+        # on both layers unless the request NAMES it: then the owner may keep
+        # it, lower its role or remove it — never add one or raise its role.
         read, lv_map = set(self.read), dict(self.levels)
-        if group_ids is not None:
-            read = {g for g in read if g not in allowed} | set(group_ids)
-            if norm_levels is None:  # group_ids alone: a group left out loses its role too
-                lv_map = {g: v for g, v in lv_map.items() if g not in allowed or g in group_ids}
-        if norm_levels is not None:
-            read |= {g for g, v in norm_levels.items() if v == "read"}
-            lv_map = {g: v for g, v in lv_map.items() if g not in allowed}
-            lv_map.update({g: v for g, v in norm_levels.items() if v != "read"})
+        requested: set = set()
+        touched = group_ids is not None or norm_levels is not None or bool(removes)
+        if touched:
+            read_groups = {g for g, v in (norm_levels or {}).items() if v == "read"}
+            base = set(group_ids) if group_ids is not None else (set(self.read) & allowed) - removes
+            gids = base | read_groups
+            finer = {g: v for g, v in norm_levels.items() if v != "read"} if norm_levels is not None else None
+            also = ((gids | set(finer or {}) | removes) & before) - allowed
+            if finer is None and (group_ids is not None or removes):
+                kept = gids if group_ids is not None else set(self.levels) - removes
+                finer = {g: v for g, v in self.levels.items() if g in kept and (g in allowed or g in also)}
+            requested = gids | set(finer or {})
+            if requested - allowed - before:
+                return Refusal(403, "group_not_shareable")
+            for g in also:
+                wanted = (finer or {}).get(g) or ("read" if g in gids else None)
+                held = self.levels.get(g) or ("read" if g in self.read else None)
+                if wanted is not None and RANK[held] < RANK[wanted]:
+                    return Refusal(403, "group_not_shareable")
+            read = (read - allowed - also) | gids
+            if finer is not None:
+                lv_map = {g: v for g, v in lv_map.items() if g not in finer and g not in allowed and g not in also}
+                lv_map.update(finer)
         final_users = new_users if new_users is not None else dict(self.users)
         # The audience rule judges only what the request widens.
         if self.data_mode == "shared":
-            before = set(self.read) | set(self.levels)
             if requested - before:
                 if not self.covered(read=frozenset(read), levels=lv_map, users=final_users):
                     return Refusal(409, "audience_exceeded")
@@ -269,6 +289,11 @@ class Model:
         self.account_audience = frozenset(groups)
         return None
 
+    def admin_grant(self) -> Refusal | None:
+        """The generic admin grant API refuses artifacts: sharing has one
+        writer, the sharing API (PR #2969 decision 3)."""
+        return Refusal(422, "use_artifact_sharing")
+
 
 # ---------------------------------------------------------------------------
 # op generation (symbolic: "owner"/"other" resolve at run time, so a shrunk
@@ -285,8 +310,8 @@ def _subset(rng: random.Random, items, p: float = 0.4) -> list:
 
 def gen_op(rng: random.Random) -> dict:
     kind = rng.choices(
-        ["share", "transfer", "trash", "restore", "visibility", "audience", "data_mode", "account"],
-        weights=[10, 3, 1, 1, 2, 2, 2, 5],
+        ["share", "transfer", "trash", "restore", "visibility", "audience", "data_mode", "account", "admin_grant"],
+        weights=[10, 3, 1, 1, 2, 2, 2, 5, 1],
     )[0]
     who = rng.choice(["owner", "owner", "admin", "other"])
     if kind == "share":
@@ -303,6 +328,12 @@ def gen_op(rng: random.Random) -> dict:
             op["levels"] = {g: rng.choice(_LEVEL_CHOICES) for g in groups}
             if rng.random() < 0.02:
                 op["levels"][rng.choice((G1, G2))] = "owner"
+        if rng.random() < 0.25:
+            # Mostly groups the request does not otherwise name; now and then
+            # a conflicting one (422).
+            named = set(op.get("group_ids") or []) | set(op.get("levels") or {})
+            pool = _GROUP_CHOICES if rng.random() < 0.1 else [g for g in _GROUP_CHOICES if g not in named]
+            op["remove"] = _subset(rng, pool, 0.5) or [rng.choice(_GROUP_CHOICES)]
         if rng.random() < 0.5:
             people = _subset(rng, list(EMAILS.values()), 0.35)
             op["users"] = [[e, rng.choice(_LEVEL_CHOICES)] for e in people]
@@ -311,6 +342,8 @@ def gen_op(rng: random.Random) -> dict:
         return op
     if kind == "transfer":
         return {"op": "transfer", "to": rng.choice(PEOPLE)}
+    if kind == "admin_grant":
+        return {"op": "admin_grant", "group": rng.choice((G1, G2, G3))}
     if kind in ("trash", "restore"):
         return {"op": kind, "caller": who}
     if kind == "visibility":
@@ -430,8 +463,10 @@ class Walk:
                 body["levels"] = {w.real_group(g): v for g, v in op["levels"].items()}
             if "users" in op:
                 body["users"] = [{"email": e, "level": lv} for e, lv in op["users"]]
+            if "remove" in op:
+                body["remove_group_ids"] = [w.real_group(g) for g in op["remove"]]
             users = [tuple(u) for u in op["users"]] if "users" in op else None
-            expected = m.share(caller, op.get("group_ids"), op.get("levels"), users)
+            expected = m.share(caller, op.get("group_ids"), op.get("levels"), users, op.get("remove"))
             method, url = "PUT", f"/api/sharing/artifact/{pid}"
         elif kind == "transfer":
             caller, tok = ADMIN, w.tokens[ADMIN]
@@ -458,6 +493,11 @@ class Walk:
             if op["value"] == "shared":
                 body["data_identity_user_id"] = w.account_id
             method, url = "PUT", f"/api/artifacts/{pid}/data-settings"
+        elif kind == "admin_grant":
+            caller, tok = ADMIN, w.tokens[ADMIN]
+            expected = m.admin_grant()
+            body = {"group_id": w.real_group(op["group"]), "resource_type": "artifact", "resource_id": pid}
+            method, url = "POST", "/api/admin/grants"
         elif kind == "account":
             caller, tok = ADMIN, w.tokens[ADMIN]
             expected = m.set_account_audience(op["groups"])
@@ -694,8 +734,8 @@ SCENARIOS: dict[str, list[dict]] = {
         {"op": "share", "caller": "owner", "levels": {G2: "contribute"}},
         {"op": "share", "caller": "owner", "group_ids": [G1]},
     ],
-    # The owner cannot remove, re-level or re-grant a group an Admin shared
-    # that the owner is not in.
+    # A group an Admin shared that the owner is not in survives an owner PUT
+    # that does not name it; re-leveling it upward is refused.
     "an_admin_grant_survives_the_owner": [
         {"op": "share", "caller": "admin", "group_ids": [G3], "levels": {G3: "manage"}},
         {"op": "share", "caller": "owner", "group_ids": [], "levels": {}},
@@ -734,9 +774,9 @@ SCENARIOS: dict[str, list[dict]] = {
         {"op": "account", "groups": [G2, G3]},
         {"op": "share", "caller": "owner", "group_ids": [G3]},
     ],
-    # AMBIGUOUS (see the report): a link change is checked against the full
-    # audience even when it narrows (public -> instance), unlike a sharing
-    # PUT. The model follows the code here.
+    # Decided (PR #2969 decision 1): a link change is checked against the
+    # full audience even when it narrows (public -> instance), unlike a
+    # sharing PUT — refused, with the uncovered groups named.
     "a_narrowing_link_change_is_still_checked": [
         {"op": "account", "groups": [G1, G2, EVERYONE_GROUP]},
         {"op": "data_mode", "caller": "owner", "value": "shared"},
@@ -745,13 +785,28 @@ SCENARIOS: dict[str, list[dict]] = {
         {"op": "account", "groups": [G1]},
         {"op": "visibility", "caller": "owner", "value": "instance"},
     ],
-    # Trashed: the reader host answers 404, the API keeps the level, and
-    # settings refuse until restored.
+    # PR #2969 decision 2: the owner may remove any group grant — also one
+    # an Admin added outside the owner's groups, with a role, and while the
+    # account's audience no longer covers it — but may not raise its role.
+    "the_owner_removes_an_admin_group": [
+        *_shared(G1, G2, G3),
+        {"op": "share", "caller": "admin", "group_ids": [G3], "levels": {G3: "contribute"}},
+        {"op": "share", "caller": "owner", "group_ids": [G3], "levels": {G3: "manage"}},
+        {"op": "account", "groups": [G1]},
+        {"op": "share", "caller": "owner", "remove": [G3]},
+        {"op": "share", "caller": "owner", "group_ids": [G3]},
+    ],
+    # PR #2969 decision 3: artifacts are not granted through the admin API.
+    "the_admin_grant_api_refuses_an_artifact": [{"op": "admin_grant", "group": G3}],
+    # Trashed (PR #2969 decision 4): gone for everyone but the owner and
+    # Admins — reader host and API alike — and settings refuse until
+    # restored; an Editor cannot restore what they can no longer see.
     "trash_and_restore": [
         {"op": "share", "caller": "owner", "users": [["bob@test.com", "manage"]], "group_ids": [G2]},
         {"op": "visibility", "caller": "owner", "value": "public"},
         {"op": "trash", "caller": "other"},
         {"op": "audience", "caller": "owner", "value": "everyone"},
+        {"op": "restore", "caller": "other"},
         {"op": "restore", "caller": "owner"},
         {"op": "audience", "caller": "owner", "value": "everyone"},
     ],

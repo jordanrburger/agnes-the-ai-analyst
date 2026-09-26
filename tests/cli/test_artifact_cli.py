@@ -397,6 +397,20 @@ def test_cli_remove_user(runner, api):
     assert api.calls[-1][2]["json"] == {"users": []}
 
 
+def test_cli_remove_group_sends_remove_group_ids(runner, api):
+    """``--remove G`` names the group explicitly, so a group an Admin added
+    outside the caller's own groups is removed, not preserved (PR #2969)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": ["g1", "g9"], "levels": {"g9": "manage"}, "users": []}),
+    )
+    api.route("PUT", "/api/sharing/artifact/p1", httpx.Response(200, json={"group_ids": ["g1"], "levels": {}}))
+    result = runner.invoke(app, ["artifact", "share", "p1", "--remove", "g9"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"group_ids": ["g1"], "levels": {}, "remove_group_ids": ["g9"]}
+
+
 def test_cli_remove_user_is_case_insensitive(runner, api):
     """The existing grant is stored as ``a@x.com``; ``--remove-user
     Bob@x.com``-style case must still find it (final-review finding B6)."""

@@ -50,7 +50,7 @@ Share control on ``/agents`` is the natural next step.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -380,8 +380,17 @@ def set_shares(
     actor_id: str,
     is_admin: bool = False,
     conn: Any = None,
+    also_manage: Collection[str] = (),
 ) -> dict[str, Any]:
     """Replace the caller-controllable grants on a resource.
+
+    ``also_manage`` widens the caller-controllable set by groups OUTSIDE
+    the shareable set that already hold a grant here — the artifact owner's
+    right to keep or remove a group an Admin or a previous owner added
+    (PR #2969 decision 2). Such a group left out of ``group_ids`` is then
+    removed. The CALLER guarantees each is already granted on some layer
+    (the artifact sharing PUT checks both), so this never lets a group in
+    that had no access. Empty for every other resource type.
 
     ``group_ids`` is the desired end state *within the caller's shareable
     set*. Grants to groups outside that set (e.g. one an admin made) are left
@@ -429,14 +438,13 @@ def set_shares(
     """
     from src.repositories import RequiresPostgresBackend, resource_grants_repo
 
-    allowed = shareable_group_ids(actor_id, is_admin=is_admin)
+    grants_repo = resource_grants_repo()
+    existing = current_share_group_ids(resource_type, resource_id)
+    allowed = shareable_group_ids(actor_id, is_admin=is_admin) | set(also_manage)
     requested = {g for g in group_ids if g}
     forbidden = requested - allowed
     if forbidden:
         raise ValueError("group_not_shareable")
-
-    grants_repo = resource_grants_repo()
-    existing = current_share_group_ids(resource_type, resource_id)
 
     # Only touch the intersection with `allowed`; everything else is preserved.
     to_add = requested - existing
