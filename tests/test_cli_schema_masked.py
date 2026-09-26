@@ -5,9 +5,8 @@ whatever ``GET /api/v2/schema`` returned.
 
 from unittest.mock import patch
 
-from typer.testing import CliRunner
-
 from cli.main import app
+from tests._cli import CliRunner
 
 _SCHEMA_PAYLOAD = {
     "table_id": "invoices",

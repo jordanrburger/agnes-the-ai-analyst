@@ -1,7 +1,7 @@
 """`agnes admin register-table --query-mode materialized --query @file.sql`
 sends source_query in the payload; existing local/remote paths still work
 unchanged."""
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 from unittest.mock import MagicMock
 
 from cli.main import app
