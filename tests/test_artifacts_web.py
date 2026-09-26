@@ -857,6 +857,120 @@ def test_list_page_owner_filter_and_q_clear_each_other_on_the_owner_link(web_cli
 
 
 # ---------------------------------------------------------------------------
+# Owner typeahead — the scoped owner set, the no-JS fallback, the chip label
+# ---------------------------------------------------------------------------
+
+_RENAT = {"owner_user_id": "u-renat", "owner_name": "Renat Mašek", "owner_email": "renat.masek@example.com"}
+_ROSA = {"owner_user_id": "u-rosa", "owner_name": "Rosa Nováková", "owner_email": "rosa@example.com"}
+
+
+@pytest.fixture
+def owner_set(fake_repo, monkeypatch):
+    """Pin the scoped owner set and record how the page asked for it."""
+    calls: list[dict] = []
+    owners = [_RENAT, _ROSA]
+
+    def fake_owners(user_id, **kwargs):
+        calls.append(kwargs)
+        return list(owners), False
+
+    monkeypatch.setattr(fake_repo, "list_view_owners", fake_owners, raising=False)
+    return {"calls": calls, "owners": owners}
+
+
+def test_list_page_embeds_the_scoped_owner_set_for_the_typeahead(web_client, owner_headers, fake_service, owner_set):
+    _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts?view=all&status=draft&q=owned&owner=u-renat", headers=owner_headers).text
+    # The owner set is asked for with the page's structured filters but
+    # WITHOUT q/owner/paging — so neither a zero-result search nor an owner
+    # filter already in place can block switching to another owner.
+    kwargs = owner_set["calls"][-1]
+    assert kwargs["view"] == "all" and kwargs["status"] == "draft"
+    assert not {"q", "owner", "offset"} & set(kwargs)
+    assert '<script type="application/json" id="art-owner-options">' in text
+    assert '"id": "u-renat"' in text and '"email": "renat.masek@example.com"' in text
+    # The select URL keeps view/status, drops q and offset, carries the placeholder.
+    assert 'data-owner-url="/artifacts?view=all&amp;owner=__OWNER__&amp;status=draft"' in text
+    # The search box is a WAI-ARIA combobox bound to a listbox.
+    assert 'role="combobox"' in text and 'aria-controls="art-owner-suggest"' in text
+    assert 'id="art-owner-suggest" role="listbox"' in text
+    assert "Search artifacts or owners" in text
+    assert "js/artifacts_owner_suggest.js" in text
+
+
+def test_list_page_owner_set_json_is_html_safe(web_client, owner_headers, fake_service, owner_set):
+    owner_set["owners"].append({"owner_user_id": "u-evil", "owner_name": "</script><b>x", "owner_email": None})
+    _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert "</script><b>x" not in text
+    assert "\\u003c/script\\u003e\\u003cb\\u003ex" in text
+
+
+def test_list_page_q_offers_owner_links_without_reinterpreting_q(web_client, owner_headers, fake_service, owner_set):
+    _make_pub(fake_service, "Owned doc")
+    # "rena" matches no artifact here, yet the owner link is still offered
+    # (zero-result page) — and the search itself is NOT turned into an owner filter.
+    text = web_client.get("/artifacts?q=rena", headers=owner_headers).text
+    assert "No artifacts match these filters." in text
+    assert "Show only artifacts owned by" in text
+    assert 'href="/artifacts?view=all&amp;owner=u-renat"' in text
+    assert "owner=u-rosa" not in text
+    assert 'fbar-chip__label">Search: rena' in text
+
+
+def test_list_page_owner_links_match_accent_and_case_insensitive_word_prefix(
+    web_client, owner_headers, fake_service, owner_set
+):
+    _make_pub(fake_service, "Owned doc")
+    for q in ("MASEK", "mašek", "renat ma", "renat.m"):
+        text = web_client.get(f"/artifacts?q={q}", headers=owner_headers).text
+        assert 'href="/artifacts?view=all&amp;owner=u-renat"' in text, q
+    # A mid-word substring is not a word prefix, and a domain part is not a name.
+    for q in ("enat", "example"):
+        text = web_client.get(f"/artifacts?q={q}", headers=owner_headers).text
+        assert "Show only artifacts owned by" not in text, q
+
+
+def test_list_page_owner_links_are_capped_at_three(web_client, owner_headers, fake_service, owner_set):
+    owner_set["owners"][:] = [
+        {"owner_user_id": f"u-r{i}", "owner_name": f"Rena {i}", "owner_email": None} for i in range(5)
+    ]
+    _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts?q=rena", headers=owner_headers).text
+    assert text.count("Show only artifacts owned by") == 3
+
+
+def test_list_page_owner_chip_label_comes_from_the_scoped_owner_set(
+    web_client, owner_headers, fake_service, owner_set
+):
+    _make_pub(fake_service, "Owned doc")
+    # No row of u-renat is on the page, but the owner is in the visible set.
+    text = web_client.get("/artifacts?owner=u-renat", headers=owner_headers).text
+    assert 'fbar-chip__label">Owner: Renat Mašek<' in text
+    unknown = web_client.get("/artifacts?owner=u-nobody", headers=owner_headers).text
+    assert 'fbar-chip__label">Owner: Owner filter<' in unknown
+
+
+def test_list_page_owner_cell_shows_the_full_name(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    _make_pub(fake_service, "Owned doc", actor_id="someone-else")
+    real = fake_repo.list_view
+
+    def named(*args, **kwargs):
+        rows, total = real(*args, **kwargs)
+        return [{**r, "owner_name": "Renat Mašek Longsurname"} for r in rows], total
+
+    monkeypatch.setattr(fake_repo, "list_view", named)
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert ">Renat Mašek Longsurname</a></td>" in text
+    import re
+
+    rule = re.search(r"\.art-owner \{([^}]*)\}", text)
+    assert rule, "expected the .art-owner rule"
+    assert "ellipsis" not in rule.group(1) and "nowrap" not in rule.group(1)
+    assert re.search(r"\.art-col-owner\s*\{ width: 160px; \}", text)
+
+
+# ---------------------------------------------------------------------------
 # Comments panel — passage and document comments in one list
 # ---------------------------------------------------------------------------
 def test_comments_panel_for_an_editor(web_client, owner_headers, fake_service):
@@ -1011,7 +1125,8 @@ def test_list_row_shows_the_head_summary_as_one_muted_line(web_client, owner_hea
         "Revenue by region &amp; the &#34;board&#34; view.</p>"
     ) in r.text
     assert ".art-summary {" in r.text and "text-overflow: ellipsis" in r.text
-    assert "Search title, summary, keywords, owner or your tags" in r.text
+    assert 'placeholder="Search artifacts or owners"' in r.text
+    assert 'title="Searches title, summary, keywords, owner or your tags"' in r.text
 
 
 def test_list_row_without_a_summary_has_no_summary_line(web_client, owner_headers, fake_service):
@@ -1697,3 +1812,47 @@ def test_lifecycle_save_sends_expires_at_only_when_the_date_changed():
     save = save[: save.index("\n    });") + 8]
     assert "expiresInput.value !== expiresInitial" in save
     assert "body.expires_at = expiresInput.value || null;" in save
+
+
+def test_owner_matcher_is_the_same_in_python_and_in_the_typeahead_js():
+    """The no-JS fallback links (`_owner_matches`) and the typeahead
+    (`artifacts_owner_suggest.js`) must agree on what a word-prefix match is."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    from app.web.router import _owner_matches
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    cases = [
+        ("rena", "Renat Mašek", "renat.masek@example.com"),
+        ("MASEK", "Renat Mašek", "renat.masek@example.com"),
+        ("renat ma", "Renat Mašek", "renat.masek@example.com"),
+        ("renat.m", "Renat Mašek", ""),
+        ("renat.m", "Renat Mašek", "renat.masek@example.com"),
+        ("enat", "Renat Mašek", "renat.masek@example.com"),
+        ("example", "Renat Mašek", "renat.masek@example.com"),
+        ("nov", "Rosa Nováková", "rosa@example.com"),
+        ("", "Rosa Nováková", "rosa@example.com"),
+        ("ro zz", "Rosa Nováková", "rosa@example.com"),
+        ("strasse", "Hans Straße", ""),
+        ("STRASSE", "Hans Straße", ""),
+        ("ali", "Alı Yılmaz", ""),
+        ("yil", "Alı Yılmaz", ""),
+        ("strasse", "Hans Straẞe", ""),
+        ("straß", "Hans Strasse", ""),
+    ]
+    js = Path("app/web/static/js/artifacts_owner_suggest.js").resolve()
+    script = (
+        f"const m = require({json.dumps(str(js))}).matches;"
+        f"const cases = {json.dumps(cases)};"
+        "console.log(JSON.stringify(cases.map(([q, n, e]) => m(q, n, e))));"
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    assert json.loads(out.stdout) == [_owner_matches(q, n, e) for q, n, e in cases]
+    assert [_owner_matches(q, n, e) for q, n, e in cases] == [
+        True, True, True, True, True, False, False, True, False, False, True, True, True, True, True, True,
+    ]  # fmt: skip

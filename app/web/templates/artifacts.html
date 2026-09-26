@@ -112,7 +112,7 @@
   .art-table thead th, .art-table tbody td { vertical-align: middle; }
   /* Reach is sized for its longest pill, "Signed-in · Specific groups"
      plus the caret; Activity wraps to a second line rather than widening. */
-  .art-col-owner    { width: 100px; }
+  .art-col-owner    { width: 160px; }
   .art-col-reach    { width: 226px; }
   .art-col-opens    { width: 100px; }
   .art-col-updated  { width: 96px; }
@@ -138,10 +138,23 @@
   .art-tag-add:hover, .art-tag-add:focus-visible { color: var(--ds-primary); border-color: var(--ds-primary); opacity: 1; }
   .art-tag-input { width: 140px; height: 22px; padding: 0 8px; font: inherit; font-size: 12px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-primary); border-radius: var(--ds-radius-pill); }
   .art-tag-input:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
-  .art-owner { font-size: 13px; color: var(--ds-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* The owner's full name wraps onto a second line rather than being cut
+     to "Renat Ma…"; `anywhere` breaks an email-only label with no spaces. */
+  .art-owner { font-size: 13px; line-height: 1.35; color: var(--ds-text-secondary); overflow-wrap: anywhere; }
   .art-owner--me { color: var(--ds-text-primary); font-weight: var(--font-medium); }
   .art-owner__link { color: inherit; text-decoration: none; }
   .art-owner__link:hover, .art-owner__link:focus-visible { color: var(--ds-primary); text-decoration: underline; }
+  /* Owner typeahead under the search box (js/artifacts_owner_suggest.js). */
+  .art-owner-suggest { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 30; margin: 0; padding: 4px; list-style: none; max-height: 320px; overflow-y: auto; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); box-shadow: var(--ds-shadow-md); }
+  .art-owner-suggest[hidden] { display: none; }
+  .art-owner-suggest__opt { display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; border-radius: var(--ds-radius-btn); cursor: pointer; }
+  .art-owner-suggest__opt.is-active, .art-owner-suggest__opt:hover { background: color-mix(in srgb, var(--ds-primary) 10%, transparent); }
+  .art-owner-suggest__name { font-size: 13.5px; color: var(--ds-text-primary); }
+  .art-owner-suggest__email { font-size: 12px; color: var(--ds-text-muted); overflow-wrap: anywhere; }
+  .art-owner-suggest__note { padding: 6px 10px; font-size: 12px; color: var(--ds-text-muted); }
+  /* No-JS fallback: a submitted search that also names owners. */
+  .art-owner-hint { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -6px 0 14px; font-size: 13px; color: var(--ds-text-secondary); }
+  .art-owner-hint a { color: var(--ds-primary); }
   /* Reach: the link's own axis (public link / signed-in) and the sharing
      badge, read as ONE pill. The sharing badge inside stays the shared
      component — it is the share control and the share dialog re-renders it
@@ -537,10 +550,19 @@
     {% if live %}<input type="hidden" name="live" value="1">{% endif %}
     {% if watching %}<input type="hidden" name="watching" value="1">{% endif %}
     {% if grouped and group_by == 'owner' %}<input type="hidden" name="group" value="owner">{% endif %}
-    <label class="fbar__search">
+    {#- A div, not a label: the suggestion listbox below is not phrasing
+        content, and the input carries its own aria-label. #}
+    <div class="fbar__search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input type="search" name="q" value="{{ q }}" placeholder="Search title, summary, keywords, owner or your tags" aria-label="Search artifacts" autocomplete="off">
-    </label>
+      {#- A WAI-ARIA combobox: js/artifacts_owner_suggest.js offers owners
+          from the scoped owner set (`#art-owner-options`) as the person
+          types. Enter without an active suggestion still submits the
+          normal text search. #}
+      <input type="search" name="q" value="{{ q }}" placeholder="Search artifacts or owners" aria-label="Search artifacts or owners" title="Searches title, summary, keywords, owner or your tags" autocomplete="off"
+             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="art-owner-suggest"
+             data-owner-suggest data-owner-url="{{ owner_url_template }}"{% if owner_options_truncated %} data-owner-truncated{% endif %}>
+      <ul id="art-owner-suggest" role="listbox" aria-label="Owners" class="art-owner-suggest" hidden></ul>
+    </div>
     <div class="fbar-seg" role="group" aria-label="Status">
       <a class="fbar-seg__btn{{ ' is-active' if not status }}" href="{{ list_url(status=None, offset=None) }}">Any status</a>
       <a class="fbar-seg__btn{{ ' is-active' if status == 'draft' }}" href="{{ list_url(status='draft', offset=None) }}">Draft</a>
@@ -556,6 +578,10 @@
       </select>
     </span>
   </form>
+  {#- The owners of what this view could list (no `q`/`owner`/paging),
+      only names/emails the rows' owner tooltips already show. `tojson`
+      escapes `<`, `>`, `&` and `'`, so a name cannot close this element. #}
+  <script type="application/json" id="art-owner-options">{{ owner_options | tojson }}</script>
 
   {% if filters_active %}
   <div class="fbar-chips" aria-label="Active filters">
@@ -568,6 +594,11 @@
     {% if watching %}<span class="fbar-chip"><span class="fbar-chip__label">Watching</span><a class="fbar-chip__x" href="{{ list_url(watching=None, offset=None) }}" aria-label="Clear watching filter">&times;</a></span>{% endif %}
     <a class="fbar-chips__clear" href="{{ list_url(q=None, tag=None, keyword=None, owner=None, status=None, live=None, watching=None, offset=None) }}">Clear all</a>
   </div>
+  {% endif %}
+  {#- No-JS fallback of the owner typeahead: explicit links, never a silent
+      reinterpretation of the search as an owner filter. #}
+  {% if owner_suggestions %}
+  <p class="art-owner-hint">{% for o in owner_suggestions %}<a href="{{ o.url }}" title="{{ o.email }}">Show only artifacts owned by {{ o.name }}</a>{% endfor %}</p>
   {% endif %}
 
   <div class="art-layout">
@@ -715,5 +746,6 @@
 <script src="{{ static_url('js/artifacts.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
 <script src="{{ static_url('js/artifacts_list.js') }}" defer></script>
+<script src="{{ static_url('js/artifacts_owner_suggest.js') }}" defer></script>
 <script src="{{ static_url('js/artifacts_landing.js') }}" defer></script>
 {% endblock %}
