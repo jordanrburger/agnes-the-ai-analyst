@@ -384,12 +384,29 @@ _BODIES: dict[str, str] = {
     EVENT_DAILY: "artifact daily usage",
 }
 
-#: Events the daily summary counts from the outbox. While the live event
-#: stream is off (``events: false``) these are still recorded — already
-#: marked sent, never delivered on their own — because the daily summary
-#: stays on and has no other source for them. Every other event is simply
-#: not written.
-_DAILY_SOURCE_EVENTS = frozenset({EVENT_READ, EVENT_DATA_REFRESH})
+#: Events the daily summary counts from the outbox, with the action (if any)
+#: that makes one count. While the live event stream is off
+#: (``events: false``) these are still recorded — already marked sent, never
+#: delivered on their own — because the daily summary stays on and counts
+#: only the outbox (each event carries the data mode it happened under,
+#: which the summary groups by). Every other event is simply not written.
+_DAILY_SOURCE_EVENTS: dict[str, tuple[str, frozenset[str]] | None] = {
+    EVENT_READ: None,
+    EVENT_DATA_REFRESH: None,
+    EVENT_COMMENT: ("agnes.comment.action", frozenset({"create", "reply"})),
+    EVENT_VERSION: ("agnes.version.action", frozenset({"publish"})),
+}
+
+
+def _counts_toward_daily(event_name: str, attributes: dict[str, Any] | None) -> bool:
+    if event_name not in _DAILY_SOURCE_EVENTS:
+        return False
+    rule = _DAILY_SOURCE_EVENTS[event_name]
+    if rule is None:
+        return True
+    key, actions = rule
+    return str((attributes or {}).get(key)) in actions
+
 
 #: Same window as readership (``src.artifacts.service.READ_WINDOW_SECONDS``),
 #: applied to every artifact while telemetry is on, whatever its
@@ -524,7 +541,7 @@ def emit(
         if not cfg.get("enabled") or not _use_pg():
             return None
         record_only = not cfg.get("events", True)
-        if record_only and event_name not in _DAILY_SOURCE_EVENTS:
+        if record_only and not _counts_toward_daily(event_name, attributes):
             return None
         row = _artifact_row(artifact)
         if row is None:
@@ -644,9 +661,7 @@ def _utc(value: Any) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def record_from_event(
-    event: dict[str, Any], *, observed: datetime, include_identity: bool = True
-) -> dict[str, Any]:
+def record_from_event(event: dict[str, Any], *, observed: datetime, include_identity: bool = True) -> dict[str, Any]:
     """One outbox row -> one :func:`build_otlp_payload` record. Internal
     ``_``-prefixed attributes never leave; with ``include_identity`` off (the
     CURRENT setting, read at send time) neither do the identity attributes a
@@ -666,6 +681,17 @@ def record_from_event(
         "body": _BODIES.get(name, name),
         "attributes": attrs,
     }
+
+
+def _strip_identity(payload: dict[str, Any]) -> None:
+    """Remove every identity attribute from an already-built OTLP payload,
+    in place."""
+    for resource_logs in payload.get("resourceLogs") or []:
+        for scope_logs in resource_logs.get("scopeLogs") or []:
+            for record in scope_logs.get("logRecords") or []:
+                record["attributes"] = [
+                    a for a in record.get("attributes") or [] if not _is_identity_key(str(a.get("key")))
+                ]
 
 
 def _backoff_seconds(attempts: int, rand: float) -> float:
@@ -728,6 +754,12 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
     payload = build_otlp_payload(
         [record_from_event(e, observed=now, include_identity=identity) for e in batch], resource_attributes()
     )
+    # Re-read the opt-out immediately before the send: an admin who turns
+    # identity off while this batch was being built must win. A request
+    # already on the wire cannot be recalled — this closes the window up to
+    # the send, not after it.
+    if identity and not _telemetry_config().get("include_identity"):
+        _strip_identity(payload)
     result = send_batch(payload)
     ids = [e["id"] for e in batch]
     if result["ok"]:
@@ -742,11 +774,10 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
     error = str(result.get("error") or "delivery failed")
     attempts = max(int(e.get("attempts") or 0) for e in batch)
     repo.defer_usage_events(ids, error=error, next_at=now + timedelta(seconds=_backoff_seconds(attempts, rand())))
-    failures = int(state.get("consecutive_exhausted_batches") or 0) + 1
-    paused = failures >= PAUSE_AFTER_EXHAUSTED
-    repo.set_usage_telemetry_state(
-        last_error=error, consecutive_exhausted_batches=failures, paused=True if paused else None
-    )
+    # Incremented in SQL, never from the ``state`` read above: a concurrent
+    # flush may have failed since, and a read-then-write would lose its count.
+    stored = repo.record_usage_telemetry_failure(error=error, pause_after=PAUSE_AFTER_EXHAUSTED)
+    paused = bool(stored.get("paused"))
     return {"status": "failed", "deferred": len(ids), "dropped": len(expired), "paused": paused}
 
 
@@ -755,18 +786,22 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
 # ---------------------------------------------------------------------------
 
 
-def daily_event_id(artifact_id: str, day: date) -> str:
-    """Stable per (artifact, day): a re-run of the daily job produces the
-    same ``agnes.event.id``, which is what receivers dedupe on."""
-    return str(uuid5(NAMESPACE_URL, f"agnes:artifact-usage-daily:{artifact_id}:{day.isoformat()}"))
+def daily_event_id(artifact_id: str, day: date, data_mode: str) -> str:
+    """Stable per (artifact, day, event-time data mode): a re-run of the
+    daily job produces the same ``agnes.event.id``, which is what receivers
+    dedupe on."""
+    return str(uuid5(NAMESPACE_URL, f"agnes:artifact-usage-daily:{artifact_id}:{day.isoformat()}:{data_mode}"))
 
 
 def run_daily(*, now: datetime | None = None) -> dict[str, Any]:
-    """Queue one ``agnes.artifact.usage.daily`` record per artifact with any
-    activity on the previous UTC day (in scope) — at most one per (artifact,
-    day), however often it runs — and prune outbox rows older than
-    :data:`RETENTION_DAYS`. Always on while telemetry is enabled,
-    whatever the ``events`` toggle."""
+    """Queue one ``agnes.artifact.usage.daily`` record per artifact per data
+    mode it had activity under on the previous UTC day (in scope) — at most
+    one per (artifact, day, mode), however often it runs — and prune outbox
+    rows older than :data:`RETENTION_DAYS`. An artifact that switched between
+    live and static during the day yields one record per mode, each counting
+    only what happened under that mode, and the scope filter applies to each
+    record's own mode. Always on while telemetry is enabled, whatever the
+    ``events`` toggle."""
     cfg = _telemetry_config()
     if not cfg.get("enabled"):
         return {"status": "skipped", "reason": "disabled"}
@@ -783,7 +818,7 @@ def run_daily(*, now: datetime | None = None) -> dict[str, Any]:
             continue
         attrs: dict[str, Any] = {
             "event.name": EVENT_DAILY,
-            "agnes.event.id": daily_event_id(row["artifact_id"], day),
+            "agnes.event.id": daily_event_id(row["artifact_id"], day, data_mode),
             "agnes.artifact.id": row["artifact_id"],
             "agnes.artifact.data_mode": data_mode,
             "agnes.artifact.live_data": data_mode != "none",
@@ -799,7 +834,7 @@ def run_daily(*, now: datetime | None = None) -> dict[str, Any]:
         }
         if identity:
             attrs["agnes.usage.users"] = list(row.get("user_emails") or [])
-        # Once per (artifact, day): a re-run for the same day finds the
+        # Once per (artifact, day, mode): a re-run for the same day finds the
         # record it queued the first time and adds nothing.
         if repo.append_usage_event_once(
             event_name=EVENT_DAILY,

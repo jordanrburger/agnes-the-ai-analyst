@@ -162,6 +162,10 @@ připomínek (0.3).
   Očekáváno: přijde nový `expiry.expiring` s vyšším `expiry_revision`.
 - Nastavte **Valid until** na včerejšek a spusťte úlohu. Očekáváno: přijde
   `"kinds": ["expiry.expired"]`.
+- Webhook, který už čeká ve frontě, se těsně před odesláním znovu ověří:
+  když se mezitím změní datum, artefakt přestane být `final` nebo se
+  připomínka vypne, doručení se zahodí (v logu workeru „is stale — dropped“)
+  a do sinku nic nepřijde.
 
 **B2. Připomínka i editorům.** V sekci *People & access* přidejte
 `bob@example.com` jako **Editor**. V Lifecycle zaškrtněte *Also remind
@@ -308,9 +312,9 @@ k *Test 13* (bez živých dat) a k *Test 01 — Finance dashboard* (živá data)
 - Nastavte `scope` = static. Očekáváno: opak, přijde jen *Test 13*.
 - Vraťte `scope` = all.
 
-**D7. Jen denní souhrn.** Nastavte `events` = false a otevřete artefakt.
-Očekáváno: flush nepošle nic, otevření se ale započítá do denního souhrnu
-(E1). Vraťte `events` = true.
+**D7. Jen denní souhrn.** Nastavte `events` = false, otevřete artefakt,
+přidejte komentář a publikujte verzi. Očekáváno: flush nepošle nic, všechno
+se ale započítá do denního souhrnu (E1). Vraťte `events` = true.
 
 ---
 
@@ -334,8 +338,13 @@ curl -s -X DELETE http://localhost:4318/received
   nepočítá se mezi anonymní), `agnes.usage.data_refreshes`,
   `agnes.usage.comments`, `agnes.usage.versions` a se zapnutou identitou
   i `agnes.usage.users` (e-maily).
+- Verze se počítá i tehdy, když ji mezitím smažete — souhrn čte záznam
+  o publikaci, ne existující verze.
+- Pokud artefakt během dne přepnul mezi live a static, přijdou dva souhrny
+  (jeden pro každý `agnes.artifact.data_mode`), každý jen s aktivitou
+  v daném režimu; `scope` se uplatní na každý zvlášť.
 - Druhé spuštění denní úlohy pro stejný den už nic nepřidá (`queued: 0`),
-  souhrn je jeden na artefakt a den.
+  souhrn je jeden na artefakt, den a režim.
 
 ---
 

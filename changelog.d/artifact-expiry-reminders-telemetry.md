@@ -16,7 +16,7 @@
   checkbox, `agnes artifact webhook add --events …,expiry`, MCP
   `artifact_webhook_add`), and the chosen agent gets one run as the owner.
   Each reminder goes out once per expiry; changing the expiry drops a
-  pending one.
+  pending one, including an expiry webhook delivery already queued.
 - Admins can configure workspace usage telemetry for Artifacts
   (`/admin/server-config` → artifacts section): an OTLP/HTTP logs endpoint,
   scope (`all`/`live`/`static`), identity inclusion and the live-event
@@ -30,8 +30,9 @@
   comments, sharing changes, status/expiry changes and expiry reminders, and
   completed live-data refreshes each queue one `agnes.artifact.*` OTLP log
   record, and a daily `agnes.artifact.usage.daily` summary per active
-  artifact goes out at 00:15 UTC (once per artifact and day, with agent
-  opens counted apart from anonymous ones). Records carry counts and ids only — never
+  artifact goes out at 00:15 UTC (once per artifact, day and the data mode
+  the activity happened under, with agent opens counted apart from
+  anonymous ones). Records carry counts and ids only — never
   content, comment text, query data or links; with identity on, the
   signed-in person's id/email/name (never for anonymous readers or agents),
   removed again at send time from queued records once identity is turned

@@ -461,14 +461,14 @@ def _fixture_day(repo):
         occurred_at=day + timedelta(hours=6),
         attributes={},
     )
-    with repo.engine.begin() as conn:
-        conn.execute(
-            sa.text(
-                "INSERT INTO artifact_comment_threads (id, artifact_id, version_number, body, created_at) "
-                "VALUES ('t1', 'static1', 1, 'x', :at)"
-            ),
-            {"at": day + timedelta(hours=7)},
-        )
+    repo.append_usage_event(
+        None,
+        event_name="agnes.artifact.comment",
+        artifact_id="static1",
+        data_mode="none",
+        occurred_at=day + timedelta(hours=7),
+        attributes={"agnes.comment.action": "create"},
+    )
     return day
 
 
@@ -490,7 +490,7 @@ def test_daily_aggregate_over_fixture_events(repo, cfg):
     assert "agnes.usage.users" not in s  # identity off
     lv = daily["live1"]
     assert (lv["agnes.usage.opens"], lv["agnes.usage.anonymous_opens"], lv["agnes.usage.data_refreshes"]) == (1, 1, 1)
-    assert s["agnes.event.id"] == ut.daily_event_id("static1", day.date())
+    assert s["agnes.event.id"] == ut.daily_event_id("static1", day.date(), "none")
 
 
 def test_daily_with_identity_lists_user_emails_and_honours_scope(repo, cfg):
@@ -774,3 +774,112 @@ def test_identity_still_on_is_kept_at_flush(repo, cfg, monkeypatch):
     ut.emit(ut.EVENT_COMMENT, _art(repo), actor={"id": "u1"})
     ut.flush(now=datetime.now(UTC))
     assert "user.email" in _sent_keys(sink)
+
+
+# -- Devin review round 2 -----------------------------------------------------
+
+
+def _outbox(repo, name, pid, mode, at, attrs):
+    return repo.append_usage_event(
+        None, event_name=name, artifact_id=pid, data_mode=mode, occurred_at=at, attributes=attrs
+    )
+
+
+def test_daily_counts_a_publication_whose_version_was_deleted_since(repo, cfg):
+    """Devin 4113011359: versions are counted from the publish events, so a
+    version deleted before the daily job still counts for the day it was
+    published. Deletes and head moves are not publications."""
+    from src.artifacts import usage_telemetry as ut
+
+    day = datetime(2026, 9, 25, tzinfo=UTC)
+    at = day + timedelta(hours=10)
+    _outbox(repo, ut.EVENT_VERSION, "static1", "none", at, {"agnes.version.action": "publish"})
+    _outbox(repo, ut.EVENT_VERSION, "static1", "none", at, {"agnes.version.action": "delete"})
+    _outbox(repo, ut.EVENT_VERSION, "static1", "none", at, {"agnes.version.action": "head.pin"})
+    _outbox(repo, ut.EVENT_COMMENT, "static1", "none", at, {"agnes.comment.action": "reply"})
+    _outbox(repo, ut.EVENT_COMMENT, "static1", "none", at, {"agnes.comment.action": "status.addressed"})
+    (row,) = repo.usage_counts_for_day(day.date())
+    assert (row["versions"], row["comments"]) == (1, 1)
+
+
+def test_events_off_still_records_publications_and_new_comments(repo, cfg):
+    from src.artifacts import usage_telemetry as ut
+
+    cfg["events"] = False
+    assert ut.emit(ut.EVENT_VERSION, _art(repo), attributes={"agnes.version.action": "publish"}) is not None
+    assert ut.emit(ut.EVENT_COMMENT, _art(repo), attributes={"agnes.comment.action": "create"}) is not None
+    assert ut.emit(ut.EVENT_COMMENT, _art(repo), attributes={"agnes.comment.action": "reply"}) is not None
+    assert ut.emit(ut.EVENT_VERSION, _art(repo), attributes={"agnes.version.action": "delete"}) is None
+    assert ut.emit(ut.EVENT_COMMENT, _art(repo), attributes={"agnes.comment.action": "status.open"}) is None
+    assert repo.due_usage_events(limit=10, now=datetime.now(UTC) + timedelta(minutes=1)) == []
+
+
+def test_daily_is_one_record_per_event_time_data_mode(repo, cfg):
+    """Devin 4113011417: activity is aggregated by the data mode it happened
+    under, not the artifact's current one; scope applies per record and the
+    event id is per (artifact, day, mode)."""
+    from src.artifacts import usage_telemetry as ut
+
+    day = datetime(2026, 9, 25, tzinfo=UTC)
+    # static1 is "none" now, but was live ("shared") for part of the day.
+    _outbox(repo, ut.EVENT_READ, "static1", "shared", day + timedelta(hours=1), {"agnes.read.kind": "anonymous"})
+    _outbox(repo, ut.EVENT_READ, "static1", "shared", day + timedelta(hours=2), {"agnes.read.kind": "anonymous"})
+    _outbox(repo, ut.EVENT_READ, "static1", "none", day + timedelta(hours=3), {"agnes.read.kind": "anonymous"})
+    cfg["scope"] = "live"
+    ut.run_daily(now=day + timedelta(days=1, minutes=15))
+    daily = [e["attributes"] for e in _events(repo) if e["event_name"] == ut.EVENT_DAILY]
+    assert [(d["agnes.artifact.data_mode"], d["agnes.usage.opens"]) for d in daily] == [("shared", 2)]
+    assert daily[0]["agnes.artifact.live_data"] is True
+    assert daily[0]["agnes.event.id"] == ut.daily_event_id("static1", day.date(), "shared")
+    cfg["scope"] = "all"
+    out = ut.run_daily(now=day + timedelta(days=1, minutes=20))
+    assert out["queued"] == 1  # the "shared" record is not queued twice
+    daily = [e["attributes"] for e in _events(repo) if e["event_name"] == ut.EVENT_DAILY]
+    assert sorted((d["agnes.artifact.data_mode"], d["agnes.usage.opens"]) for d in daily) == [
+        ("none", 1),
+        ("shared", 2),
+    ]
+    assert ut.daily_event_id("static1", day.date(), "none") != ut.daily_event_id("static1", day.date(), "shared")
+
+
+def test_a_failed_send_increments_the_counter_atomically(repo, cfg, monkeypatch):
+    """Devin 4113011505: two flushes that read the same count must both
+    advance it. A stale snapshot of the state (another flush failed after we
+    read it) must not overwrite the stored count — the increment happens in
+    SQL and the pause decision uses the value it returns."""
+    from src.artifacts import usage_telemetry as ut
+
+    monkeypatch.setattr(f"{UT}.send_batch", _Sink(ok=False))
+    stale = repo.usage_telemetry_state()  # count 0, as a concurrent flush saw it
+    repo.set_usage_telemetry_state(consecutive_exhausted_batches=ut.PAUSE_AFTER_EXHAUSTED - 1)
+    monkeypatch.setattr(repo, "usage_telemetry_state", lambda: dict(stale))
+    now = datetime.now(UTC)
+    _queue(repo, 1, at=now)
+    out = ut.flush(now=now)
+    assert out["status"] == "failed" and out["paused"] is True
+    monkeypatch.undo()
+    state = repo.usage_telemetry_state()
+    assert state["consecutive_exhausted_batches"] == ut.PAUSE_AFTER_EXHAUSTED and state["paused"] is True
+
+
+def test_identity_turned_off_between_build_and_send_is_stripped(repo, cfg, monkeypatch):
+    """Devin 4113011565: the setting is re-read immediately before the send,
+    so an opt-out that lands while the batch is being built still wins."""
+    from src.artifacts import usage_telemetry as ut
+
+    sink = _Sink()
+    monkeypatch.setattr(f"{UT}.send_batch", sink)
+    cfg["include_identity"] = True
+    ut.emit(ut.EVENT_COMMENT, _art(repo), actor={"id": "u1"})
+    real_build = ut.build_otlp_payload
+
+    def build_then_opt_out(records, resource):
+        payload = real_build(records, resource)
+        cfg["include_identity"] = False  # the admin saves the opt-out now
+        return payload
+
+    monkeypatch.setattr(f"{UT}.build_otlp_payload", build_then_opt_out)
+    assert ut.flush(now=datetime.now(UTC))["sent"] == 1
+    keys = _sent_keys(sink)
+    assert "agnes.artifact.id" in keys
+    assert not {k for k in keys if k.startswith("user.")}

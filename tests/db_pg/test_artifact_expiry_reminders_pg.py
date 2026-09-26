@@ -546,3 +546,68 @@ def test_an_expiring_notice_past_its_deadline_is_still_stale(repo, svc, sent):
     scan(repo, svc, now=DEADLINE - timedelta(days=1))
     assert deliver_pending(repo, svc, now=DEADLINE + timedelta(minutes=1))["stale"] == 1
     assert sent["email"] == []
+
+
+# -- Devin review round 2: a queued expiry webhook re-checks the artifact ----
+
+
+class _FakeArtifactWebhooksRepo:
+    def get(self, webhook_id: str) -> dict:
+        return {"id": webhook_id, "url": "https://hook.example.com/x", "signing_key": "k", "active": True}
+
+    def record_success(self, _webhook_id: str) -> None:
+        pass
+
+    def record_failure(self, _webhook_id: str) -> int:
+        return 1
+
+
+@pytest.fixture
+def queued_expiry_hook(repo, svc, sent, monkeypatch):
+    """One ``expiry.expiring`` webhook job queued by a real tick, plus a
+    worker wired to a fake transport that records what it would POST."""
+    svc._webhooks = _FakeWebhooks([{"id": "awh_1", "artifact_id": "p1", "events": ["expiry"], "active": True}])
+    _run(repo, svc, DEADLINE - timedelta(days=1))
+    (payload,) = [p for k, p, _key in sent["jobs"].enqueued if k == "artifact-webhook-deliver"]
+    posted: list[dict] = []
+    monkeypatch.setattr("src.repositories.artifact_webhooks_repo", lambda: _FakeArtifactWebhooksRepo())
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    monkeypatch.setattr("app.chat.webhook_delivery.validate_and_resolve", lambda _url: "93.184.216.34")
+    monkeypatch.setattr(
+        "app.chat.webhook_delivery._post_to_pinned_ip", lambda _u, _k, _ip, body: posted.append(body) or True
+    )
+    return payload, posted
+
+
+def test_expiry_webhook_job_carries_what_it_was_queued_for(queued_expiry_hook):
+    payload, _posted = queued_expiry_hook
+    assert payload["expiry"] == {"artifact_id": "p1", "expiry_revision": 0, "phase": "expiring"}
+
+
+def test_expiry_webhook_still_current_is_delivered(queued_expiry_hook):
+    from app.worker.kinds import _run_artifact_webhook_deliver
+
+    payload, posted = queued_expiry_hook
+    _run_artifact_webhook_deliver(payload)
+    assert [b["kinds"] for b in posted] == [["expiry.expiring"]]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE artifacts SET expiry_revision = expiry_revision + 1",  # the expiry moved
+        "UPDATE artifacts SET status = 'draft'",  # no longer final
+        "UPDATE artifacts SET expiry_reminder_days = 0",  # reminders off
+        "UPDATE artifacts SET expires_at = now() - interval '1 hour'",  # the deadline passed
+    ],
+)
+def test_expiry_webhook_whose_settings_changed_since_is_dropped(repo, queued_expiry_hook, change):
+    """Devin 4113011614: an ``expiry.*`` delivery queued before the artifact's
+    expiry settings changed is dropped at delivery time, never sent."""
+    from app.worker.kinds import _run_artifact_webhook_deliver
+
+    payload, posted = queued_expiry_hook
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text(change + " WHERE id = 'p1'"))
+    _run_artifact_webhook_deliver(payload)
+    assert posted == []

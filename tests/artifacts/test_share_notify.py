@@ -174,3 +174,27 @@ def test_none_diff_is_a_noop(_wire):
     sent, *_ = _wire
     notify_new_grantees(ARTIFACT, None, sharer=SHARER)
     assert sent == {"emails": [], "telegram": [], "slack": []}
+
+
+def test_send_user_chat_failed_when_links_cannot_be_read(monkeypatch):
+    """Devin 4113011463: a failed send whose link lookup then raises is
+    ``failed`` — ``not_linked`` is only for a confirmed absence of links."""
+    from src.artifacts import share_notify, watches
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("app.artifacts.watch_delivery.send_telegram", _boom)
+    monkeypatch.setattr("app.artifacts.watch_delivery.send_slack", _boom)
+    monkeypatch.setattr(watches, "telegram_chat_id", _boom)
+    assert share_notify.send_user_chat("bob1", "hi") == "failed"
+
+
+def test_send_user_chat_not_linked_when_no_link_exists(monkeypatch):
+    from src.artifacts import share_notify, watches
+
+    monkeypatch.setattr("app.artifacts.watch_delivery.send_telegram", lambda *_a: False)
+    monkeypatch.setattr("app.artifacts.watch_delivery.send_slack", lambda *_a: False)
+    monkeypatch.setattr(watches, "telegram_chat_id", lambda _u: None)
+    monkeypatch.setattr(watches, "slack_user_id", lambda _u: None)
+    assert share_notify.send_user_chat("bob1", "hi") == "not_linked"

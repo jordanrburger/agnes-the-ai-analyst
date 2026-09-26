@@ -244,22 +244,15 @@ def test_usage_counts_for_day_breaks_down_per_artifact(repo):
     _read(repo, at, kind="agent")  # an agent read: neither a user nor anonymous
     _read(repo, day_start - timedelta(seconds=1), user="u1")  # the day before: not counted
     _read(repo, day_start + timedelta(days=1), user="u1")  # the day after: not counted
-    repo.append_usage_event(
-        None, event_name=REFRESH, artifact_id="p1", data_mode="shared", occurred_at=at, attributes={}
-    )
-    with repo.engine.begin() as conn:
-        conn.execute(
-            sa.text(
-                "INSERT INTO artifact_comment_threads (id, artifact_id, version_number, body, created_at) "
-                "VALUES ('t1', 'p1', 1, 'x', :at)"
-            ),
-            {"at": at},
-        )
-        conn.execute(
-            sa.text(
-                "INSERT INTO artifact_comment_replies (id, thread_id, body, created_at) VALUES ('r1', 't1', 'y', :at)"
-            ),
-            {"at": at},
+    repo.append_usage_event(None, event_name=REFRESH, artifact_id="p1", data_mode="none", occurred_at=at, attributes={})
+    for action in ("create", "reply"):
+        repo.append_usage_event(
+            None,
+            event_name="agnes.artifact.comment",
+            artifact_id="p1",
+            data_mode="none",
+            occurred_at=at,
+            attributes={"agnes.comment.action": action},
         )
 
     rows = repo.usage_counts_for_day(day_start.date())

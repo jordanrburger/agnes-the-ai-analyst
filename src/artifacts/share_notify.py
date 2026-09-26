@@ -88,8 +88,9 @@ def send_user_email(user: dict, subject: str, text: str, html_body: str) -> bool
     return True
 
 
-def _chat_linked(user_id: str) -> bool:
-    """Whether the user has a Telegram or Slack link a message could reach."""
+def _chat_linked(user_id: str) -> bool | None:
+    """Whether the user has a Telegram or Slack link a message could reach;
+    ``None`` when the links could not be read (unknown, not absent)."""
     from src.artifacts import watches as w
 
     try:
@@ -97,7 +98,7 @@ def _chat_linked(user_id: str) -> bool:
         slack = bool(w.slack_user_id(user_id)) and bool(w.slack_token())
     except Exception:
         logger.warning("artifact-notify: could not read chat links for %s", user_id, exc_info=True)
-        return False
+        return None
     return telegram or slack
 
 
@@ -115,7 +116,10 @@ def send_user_chat(user_id: str, text: str) -> str:
                 return "sent"
         except Exception:
             logger.warning("artifact-notify: chat delivery failed for %s", user_id, exc_info=True)
-    return "failed" if _chat_linked(user_id) else "not_linked"
+    # ``not_linked`` only for a CONFIRMED absence of links: when the lookup
+    # itself fails we cannot tell, and a message that did not arrive is a
+    # failure until proven otherwise.
+    return "not_linked" if _chat_linked(user_id) is False else "failed"
 
 
 def _send_email(user: dict, *, sharer_name: str, title: str, role: str, url: str | None) -> None:

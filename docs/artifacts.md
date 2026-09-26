@@ -1348,7 +1348,10 @@ group) with *Also remind editors* — by email and Telegram (else Slack):
 link to `/artifacts/{id}#lifecycle`. URL webhooks subscribed to `expiry` get
 the usual body with `kinds: ["expiry.expiring"|"expiry.expired"]` plus
 `expires_at` and `expiry_revision` — tick *Expiry* in the webhook form, or
-`agnes artifact webhook add <id> --url … --events …,expiry`. The chosen agent gets one run as the
+`agnes artifact webhook add <id> --url … --events …,expiry`. A queued expiry
+delivery re-checks the artifact just before it is sent and is dropped (logged)
+under the same rules as a pending reminder — revision moved, no longer
+`final`, reminder off, or an *expiring* one past its deadline. The chosen agent gets one run as the
 owner, through the same path as a watch agent, only while the owner may
 still run it; its answer lands in the owner's session history. A failed
 channel never blocks the others and is not retried (a retry would re-send
@@ -2029,7 +2032,7 @@ resource is `service.name=agnes`, `service.version`,
 | `agnes.artifact.sharing` | a sharing change committed | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
 | `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
 | `agnes.artifact.data_refresh` | a completed live-data refresh | `agnes.data.mode` = `shared`/`viewer`, `agnes.data.ok` |
-| `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact with any activity | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.agent_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails). One record per artifact and day, however often the job runs |
+| `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact and per data mode it had activity under (an artifact switched between live and static that day gets one record per mode; `agnes.artifact.data_mode` is the mode the activity happened under, and scope applies to it) | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.agent_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails). One record per artifact, day and mode, however often the job runs; its `agnes.event.id` is derived from all three |
 
 Never sent: document content or titles, comment text, query SQL or rows,
 error texts, share links, passwords or secrets.
@@ -2045,7 +2048,9 @@ those windows, not people, and agent reads are counted apart in
 `agnes.usage.agent_opens`. Turning identity on sends personal data to the
 collector; check that your collector and its retention allow it. Turning it
 off applies to records already queued too: `user.*`, `agnes.usage.users` and
-`agnes.sharing.added_user_emails` are removed at send time.
+`agnes.sharing.added_user_emails` are removed at send time — the setting is
+re-read immediately before each request. A request already on the wire when
+the opt-out is saved cannot be recalled.
 
 **Pipeline.** Events are written to the Postgres outbox
 `artifact_usage_events` (in the triggering write's transaction where there
@@ -2055,18 +2060,22 @@ is one; reads best-effort). A failing outbox never fails the request.
   up to 100 records (so two flushes never send the same rows), drops any
   event older than 24 hours instead of sending it, and backs off
   exponentially with jitter (1 minute doubling, capped at an hour) while the
-  collector fails. Five failed sends in a row pause delivery; while paused
+  collector fails. Five failed sends in a row (counted atomically, so
+  concurrent flushes cannot lose a failure) pause delivery; while paused
   it retries one batch an hour and resumes when that goes through, and
   saving the usage-telemetry config or a passing **Send test** resumes it at
   once.
 - `artifacts-usage-daily` runs at 00:15 UTC: one daily record per artifact
-  active on the previous UTC day (a re-run for the same day adds none) (opens and refreshes from the outbox;
-  comments and published versions from their own tables), and prunes
+  and data mode active on the previous UTC day (a re-run for the same day adds
+  none), counted entirely from the outbox — opens, refreshes, new comments and
+  replies, and publications (a version deleted since still counts for the day
+  it was published) — and prunes
   every outbox row older than 30 days, delivered or not.
 
 Both are Postgres-only and do nothing while telemetry is off. Delivery is
-at-least-once and unordered. With `events: false`, opens and refreshes are
-still recorded locally for the daily summary but not sent on their own.
+at-least-once and unordered. With `events: false`, opens, refreshes, new
+comments and replies, and publications are still recorded locally for the
+daily summary but not sent on their own.
 
 **Limits.** At most 100 records per OTLP request; an event is retried for 24
 hours, then dropped; outbox rows are kept 30 days; **Send test** allows 20

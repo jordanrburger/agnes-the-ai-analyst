@@ -1432,6 +1432,20 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     if webhook is None or not webhook.get("active", True):
         logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
         return
+    # An expiry reminder's delivery carries what it was queued for; if the
+    # artifact's expiry settings changed since, it is dropped, never sent.
+    expiry = payload.get("expiry")
+    if expiry:
+        from app.worker.kinds_artifact_expiry import expiry_webhook_is_stale
+
+        if expiry_webhook_is_stale(expiry):
+            logger.info(
+                "artifact-webhook-deliver %s: expiry %s for artifact %s is stale — dropped",
+                webhook_id,
+                expiry.get("phase"),
+                expiry.get("artifact_id"),
+            )
+            return
 
     from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve, webhook_max_failures
 
@@ -1560,7 +1574,7 @@ def _run_artifacts_reconcile(payload: dict) -> dict:
     from src.artifacts.gc import reconcile
     from src.artifacts.queries import MAX_QUERIES
     from src.artifacts.store import artifacts_object_store
-    from src.repositories import design_systems_repo, artifacts_repo
+    from src.repositories import artifacts_repo, design_systems_repo
 
     grace = _artifacts_grace_seconds(payload)
     result = reconcile(

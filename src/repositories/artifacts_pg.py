@@ -1961,18 +1961,22 @@ class ArtifactsPgRepository:
 
     def usage_counts_for_day(self, day: Any) -> list[dict[str, Any]]:
         """The daily usage-telemetry rollup for one UTC calendar day: one row
-        per artifact with any activity that day.
+        per (artifact, event-time ``data_mode``) with any activity that day.
 
         The day is an explicit ``[00:00Z, next 00:00Z)`` range, never
         ``occurred_at::date`` — that cast follows the SESSION time zone, so
         a connection outside UTC would count the wrong day.
 
-        Reads and data refreshes come from the outbox (``_user`` is the
-        internal reader id a signed-in read carries; ``agnes.read.kind``
-        splits the rest into ``anonymous`` and ``agent`` reads, neither of
-        which carries one); comments (new threads and replies) and published versions
-        come from their own tables. ``user_emails`` is always returned; the
-        caller decides whether identity may leave the instance.
+        Everything is counted from the outbox, grouped by the ``data_mode``
+        each event was recorded under — never the artifact's CURRENT mode, so
+        a mode change after the fact neither moves nor drops activity that
+        already happened. ``_user`` is the internal reader id a signed-in
+        read carries; ``agnes.read.kind`` splits the rest into ``anonymous``
+        and ``agent`` reads. Comments are the ``create``/``reply`` comment
+        events and versions the ``publish`` version events — a publication
+        still counts after its version row is deleted. ``user_emails`` is
+        always returned; the caller decides whether identity may leave the
+        instance.
         """
         start = datetime(day.year, day.month, day.day, tzinfo=UTC)
         params = {
@@ -1980,6 +1984,8 @@ class ArtifactsPgRepository:
             "end": start + timedelta(days=1),
             "read": "agnes.artifact.read",
             "refresh": "agnes.artifact.data_refresh",
+            "comment": "agnes.artifact.comment",
+            "version": "agnes.artifact.version",
             # The summary's own records are not activity: counting them would
             # keep every artifact that was ever active "active" forever.
             "daily": "agnes.artifact.usage.daily",
@@ -1991,6 +1997,7 @@ class ArtifactsPgRepository:
                         """
                         WITH ev AS (
                             SELECT artifact_id,
+                                   COALESCE(data_mode, 'none') AS data_mode,
                                    COUNT(*) FILTER (WHERE event_name = :read) AS opens,
                                    COUNT(DISTINCT attributes->>'_user') FILTER (WHERE event_name = :read)
                                        AS unique_users,
@@ -2001,49 +2008,29 @@ class ArtifactsPgRepository:
                                        WHERE event_name = :read AND attributes->>'agnes.read.kind' = 'agent'
                                    ) AS agent_opens,
                                    COUNT(*) FILTER (WHERE event_name = :refresh) AS data_refreshes,
-                                   MAX(data_mode) AS event_data_mode,
+                                   COUNT(*) FILTER (
+                                       WHERE event_name = :comment
+                                         AND attributes->>'agnes.comment.action' IN ('create', 'reply')
+                                   ) AS comments,
+                                   COUNT(*) FILTER (
+                                       WHERE event_name = :version AND attributes->>'agnes.version.action' = 'publish'
+                                   ) AS versions,
                                    ARRAY_AGG(DISTINCT attributes->>'_user')
                                        FILTER (WHERE event_name = :read AND attributes->>'_user' IS NOT NULL)
                                        AS user_ids
                               FROM artifact_usage_events
                              WHERE occurred_at >= :start AND occurred_at < :end AND artifact_id IS NOT NULL
                                AND event_name <> :daily
-                             GROUP BY artifact_id
-                        ), cm AS (
-                            SELECT artifact_id, COUNT(*) AS comments FROM (
-                                SELECT artifact_id FROM artifact_comment_threads
-                                 WHERE created_at >= :start AND created_at < :end
-                                UNION ALL
-                                SELECT t.artifact_id FROM artifact_comment_replies r
-                                  JOIN artifact_comment_threads t ON t.id = r.thread_id
-                                 WHERE r.created_at >= :start AND r.created_at < :end
-                            ) c GROUP BY artifact_id
-                        ), vs AS (
-                            SELECT artifact_id, COUNT(*) AS versions FROM artifact_versions
-                             WHERE state = 'live' AND finalized_at >= :start AND finalized_at < :end
-                             GROUP BY artifact_id
-                        ), ids AS (
-                            SELECT artifact_id FROM ev UNION SELECT artifact_id FROM cm
-                            UNION SELECT artifact_id FROM vs
+                             GROUP BY artifact_id, COALESCE(data_mode, 'none')
                         )
-                        SELECT ids.artifact_id,
-                               COALESCE(a.data_mode, ev.event_data_mode) AS data_mode,
-                               a.status,
-                               COALESCE(ev.opens, 0) AS opens,
-                               COALESCE(ev.unique_users, 0) AS unique_users,
-                               COALESCE(ev.anonymous_opens, 0) AS anonymous_opens,
-                               COALESCE(ev.agent_opens, 0) AS agent_opens,
-                               COALESCE(ev.data_refreshes, 0) AS data_refreshes,
-                               COALESCE(cm.comments, 0) AS comments,
-                               COALESCE(vs.versions, 0) AS versions,
+                        SELECT ev.artifact_id, ev.data_mode, a.status,
+                               ev.opens, ev.unique_users, ev.anonymous_opens, ev.agent_opens,
+                               ev.data_refreshes, ev.comments, ev.versions,
                                ARRAY(SELECT u.email FROM users u WHERE u.id = ANY(ev.user_ids) ORDER BY u.email)
                                    AS user_emails
-                          FROM ids
-                          LEFT JOIN ev ON ev.artifact_id = ids.artifact_id
-                          LEFT JOIN cm ON cm.artifact_id = ids.artifact_id
-                          LEFT JOIN vs ON vs.artifact_id = ids.artifact_id
-                          LEFT JOIN artifacts a ON a.id = ids.artifact_id
-                         ORDER BY ids.artifact_id
+                          FROM ev
+                          LEFT JOIN artifacts a ON a.id = ev.artifact_id
+                         ORDER BY ev.artifact_id, ev.data_mode
                         """
                     ),
                     params,
@@ -2161,6 +2148,41 @@ class ArtifactsPgRepository:
                 {"id": self._USAGE_TELEMETRY_STATE_ID, **values},
             )
         return self.usage_telemetry_state()
+
+    def record_usage_telemetry_failure(self, *, error: str, pause_after: int) -> dict[str, Any]:
+        """Count one failed send, atomically: the increment happens in SQL
+        (never read-then-write), so concurrent flushes that fail together
+        each advance the count, and the flush pauses once it reaches
+        ``pause_after``. Returns ``{consecutive_exhausted_batches, paused}``
+        as stored — the caller decides from THIS value, not a snapshot it
+        read earlier."""
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_usage_telemetry_state "
+                        "(id, last_error, consecutive_exhausted_batches, paused) "
+                        "VALUES (:id, :error, 1, :pause_now) "
+                        "ON CONFLICT (id) DO UPDATE SET "
+                        "last_error = EXCLUDED.last_error, "
+                        "consecutive_exhausted_batches = "
+                        "artifact_usage_telemetry_state.consecutive_exhausted_batches + 1, "
+                        "paused = artifact_usage_telemetry_state.paused "
+                        "OR artifact_usage_telemetry_state.consecutive_exhausted_batches + 1 >= :pause_after, "
+                        "updated_at = GREATEST(artifact_usage_telemetry_state.updated_at, current_timestamp) "
+                        "RETURNING consecutive_exhausted_batches, paused"
+                    ),
+                    {
+                        "id": self._USAGE_TELEMETRY_STATE_ID,
+                        "error": error,
+                        "pause_now": pause_after <= 1,
+                        "pause_after": pause_after,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+        return dict(row)
 
     def claim_usage_telemetry_probe(self, *, now: datetime, interval_s: int) -> bool:
         """Claim the one retry a PAUSED flush makes per ``interval_s``:

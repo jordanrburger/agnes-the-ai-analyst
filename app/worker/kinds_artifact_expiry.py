@@ -27,7 +27,10 @@ Run every 15 minutes by the scheduler. One tick does two things:
      notifier's transports;
    - every active URL webhook of the artifact subscribed to ``expiry``: the
      usual ``artifact.changed`` body with ``kinds: ["expiry.<phase>"]`` plus
-     ``expires_at`` and ``expiry_revision``;
+     ``expires_at`` and ``expiry_revision``. The job also carries
+     ``expiry`` (artifact id, revision, phase), and the delivery worker
+     drops it by the same staleness rule if the artifact changed since
+     (``expiry_webhook_is_stale``);
    - the agent the owner chose, as ONE run under the owner's identity through
      the artifact-watch agent path, which re-checks that the owner may still
      run it.
@@ -197,7 +200,29 @@ def _send_webhooks(svc: Any, artifact: dict, phase: str) -> None:
             "expires_at": _utc(artifact["expires_at"]).isoformat(),
             "expiry_revision": int(artifact.get("expiry_revision") or 0),
         }
-        jobs.enqueue("artifact-webhook-deliver", {"webhook_id": hook["id"], "body": body})
+        # ``expiry`` is what the delivery worker re-checks before it POSTs
+        # (``expiry_webhook_is_stale``): a job queued before the settings
+        # changed must not go out afterwards.
+        expiry = {
+            "artifact_id": artifact["id"],
+            "expiry_revision": int(artifact.get("expiry_revision") or 0),
+            "phase": phase,
+        }
+        jobs.enqueue("artifact-webhook-deliver", {"webhook_id": hook["id"], "body": body, "expiry": expiry})
+
+
+def expiry_webhook_is_stale(expiry: dict, *, now: datetime | None = None) -> bool:
+    """Whether a queued ``expiry.*`` webhook delivery must be dropped: the
+    artifact is re-read at delivery time and judged by the same rule as a
+    claimed notice (``_is_stale``) — revision moved, no longer ``final``,
+    reminder now off, or an ``expiring`` delivery whose deadline has
+    passed."""
+    from src.artifacts.service import service
+
+    svc = service()
+    artifact = svc.repo.get(str(expiry.get("artifact_id") or ""))
+    notice = {"expiry_revision": int(expiry.get("expiry_revision") or 0), "phase": expiry.get("phase")}
+    return _is_stale(notice, artifact, svc, now or datetime.now(UTC))
 
 
 def _run_agent(notice: dict, artifact: dict, owner: dict, headline: str, link: str) -> None:
