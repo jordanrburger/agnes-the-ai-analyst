@@ -2,9 +2,11 @@
 
 Every library below is vendored on the Agnes server and served ONLY from
 `/_static/<file>` — nothing is fetched from a CDN, because the reader host's
-CSP is `script-src 'self' 'unsafe-inline'` (no `https:`) and `connect-src
-'none'`. A `<script src="https://…">` or a runtime `fetch()`/`XMLHttpRequest`
-call is silently blocked; there is no way around it and no reason to try. See
+CSP is `script-src 'self' 'unsafe-inline'` (no `https:`) and `connect-src`
+admits only the reader host itself (for the live-data routes the vendored
+helper calls). A `<script src="https://…">` or a `fetch()`/`XMLHttpRequest`
+to any other host is silently blocked; there is no way around it and no
+reason to try. See
 `app/web/static/vendor/LICENSES.md` for exact versions, sizes and the
 per-library `eval`/`Worker`/network scan.
 
@@ -89,7 +91,7 @@ choropleth map (paired with the offline world topology below).
 ### World choropleth (offline — no runtime map fetch)
 
 `world-countries-110m.js` vendors the 1:110m country topology as a global
-(`window.AGNES_WORLD_110M`, TopoJSON) precisely because `connect-src 'none'`
+(`window.AGNES_WORLD_110M`, TopoJSON) precisely because `connect-src` refuses every other host
 would refuse ECharts' normal `fetch('/countries.json')` map-loading pattern.
 Convert it once with `topojson-client` and register it:
 
@@ -157,8 +159,9 @@ interactive for a plain HTML table.
 </script>
 ```
 
-Never set `ajaxURL` or a remote-filter/sort/pagination mode (blocked by
-`connect-src 'none'` and pointless offline anyway), and never enable a
+Never set `ajaxURL` or a remote-filter/sort/pagination mode (`connect-src`
+refuses every host but the reader host, and Tabulator has nothing to call
+there), and never enable a
 persistence module — there is no storage in the sandbox.
 
 ## Three.js — 3D visuals
@@ -174,10 +177,21 @@ DRACO/KTX2 decoders, no Worker.
 <script src="/_static/three.iife.min.js"></script>
 <script>
   const canvas = document.getElementById('scene');
+  canvas.style.cssText = 'width:100%;height:360px;display:block';
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(50, canvas.clientWidth / canvas.clientHeight, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
   camera.position.set(4, 4, 6);
+  // The drawing buffer defaults to 300x150: size it to the laid-out canvas,
+  // and again whenever the layout changes.
+  function resize() {
+    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+    camera.aspect = canvas.clientWidth / canvas.clientHeight;
+    camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(canvas);
+  resize();
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
   const values = [42, 55, 61, 70];
   values.forEach((v, i) => {
@@ -231,6 +245,10 @@ where Mermaid's flowchart syntax is too constrained.
 <div id="cy" style="width:100%;height:400px" role="img" aria-label="Service dependency graph"></div>
 <script src="/_static/cytoscape.min.js"></script>
 <script>
+  // Cytoscape parses colours itself and does not understand `var(...)`:
+  // resolve the design-system tokens to concrete values first.
+  const css = getComputedStyle(document.documentElement);
+  const token = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
   cytoscape({
     container: document.getElementById('cy'),
     elements: [
@@ -238,8 +256,8 @@ where Mermaid's flowchart syntax is too constrained.
       { data: { id: 'e1', source: 'api', target: 'db' } },
     ],
     style: [
-      { selector: 'node', style: { 'background-color': 'var(--ds-chart-1, #4f46e5)', label: 'data(id)' } },
-      { selector: 'edge', style: { 'line-color': 'var(--ds-border, #999)' } },
+      { selector: 'node', style: { 'background-color': token('--ds-chart-1', '#4f46e5'), label: 'data(id)' } },
+      { selector: 'edge', style: { 'line-color': token('--ds-border', '#999') } },
     ],
     layout: { name: 'breadthfirst' },
   });
@@ -256,7 +274,8 @@ Respect `prefers-reduced-motion` — skip entirely when it's set.
 <script src="/_static/anime.umd.min.js"></script>
 <script>
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    anime({ targets: '#reveal', opacity: [0, 1], translateY: [12, 0], duration: 400, easing: 'easeOutQuad' });
+    // anime.js v4: the global is a namespace object, not a function.
+    anime.animate('#reveal', { opacity: [0, 1], translateY: [12, 0], duration: 400, ease: 'outQuad' });
   }
 </script>
 ```

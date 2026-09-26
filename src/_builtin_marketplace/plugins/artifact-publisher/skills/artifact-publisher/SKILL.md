@@ -694,7 +694,8 @@ HTML unlock form instead.
   non-system font) as `data:` URIs rather than linking to external hosts.
 - **No external CDN — the reader host's CSP forbids it.** `script-src 'self'
   'unsafe-inline'` has no `https:`, so a `<script src="https://...">` never
-  loads, and `connect-src 'none'` blocks a runtime `fetch()`/`XMLHttpRequest`
+  loads, and `connect-src` admits only the reader host (the live-data routes),
+  so a `fetch()`/`XMLHttpRequest` to any other host is blocked
   just as completely. The only scripts an artifact can load are Agnes's own,
   from `/_static/<name>`.
 - **Visualizations** — pick the tool by what you're showing: Chart.js

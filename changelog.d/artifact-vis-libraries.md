@@ -17,3 +17,8 @@
   `references/visualizations.md` with a recipe per library and documents
   that an applied design system's Google Fonts link does not load in a
   published artifact.
+
+### Changed
+- **Artifacts `/_static/` assets are cached for a day instead of an
+  immutable year**, so a release that upgrades a vendored library reaches
+  readers promptly under its unchanged file name.

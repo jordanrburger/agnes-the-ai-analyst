@@ -275,14 +275,20 @@ def apply_chrome_headers(response: Response) -> None:
 
 
 def apply_static_headers(response: Response) -> None:
-    """Immutable caching for ``/_static/`` — the one reader-host asset class
-    that is Agnes's own bytes and therefore safe (and worth) caching.
+    """Caching for ``/_static/`` — the one reader-host asset class that is
+    Agnes's own bytes and therefore safe (and worth) caching.
 
     ``public`` deliberately: these files hold no reader-specific anything, and
     a shared cache in front of the host should keep them.
+
+    A day, not a year and not ``immutable``: the names are stable
+    (``chart.umd.min.js`` is what artifacts and the skill reference), so a
+    release that upgrades a vendored library changes the bytes behind the
+    SAME URL. An immutable year would keep readers on the old library; a day
+    bounds that, and ``FileResponse``'s validators make the refetch cheap.
     """
     h = response.headers
-    h["cache-control"] = "public, max-age=31536000, immutable"
+    h["cache-control"] = "public, max-age=86400"
     h["x-content-type-options"] = "nosniff"
     h["referrer-policy"] = "no-referrer"
     h["x-robots-tag"] = ROBOTS
