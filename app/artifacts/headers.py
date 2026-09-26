@@ -285,7 +285,9 @@ def apply_static_headers(response: Response) -> None:
     (``chart.umd.min.js`` is what artifacts and the skill reference), so a
     release that upgrades a vendored library changes the bytes behind the
     SAME URL. An immutable year would keep readers on the old library; a day
-    bounds that, and ``FileResponse``'s validators make the refetch cheap.
+    bounds that. The route answers no conditional request (no ``304``), so a
+    daily refetch is a full download of a few hundred KB compressed — an
+    accepted cost for a reader who returns after a day.
     """
     h = response.headers
     h["cache-control"] = "public, max-age=86400"

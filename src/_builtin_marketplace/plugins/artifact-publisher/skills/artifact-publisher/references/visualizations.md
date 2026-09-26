@@ -91,8 +91,10 @@ choropleth map (paired with the offline world topology below).
 ### World choropleth (offline — no runtime map fetch)
 
 `world-countries-110m.js` vendors the 1:110m country topology as a global
-(`window.AGNES_WORLD_110M`, TopoJSON) precisely because `connect-src` refuses every other host
-would refuse ECharts' normal `fetch('/countries.json')` map-loading pattern.
+(`window.AGNES_WORLD_110M`, TopoJSON) because an artifact cannot fetch map
+files: `connect-src` refuses every host but the reader host, and the reader
+host serves no map JSON, so ECharts' usual `fetch('/countries.json')`
+map-loading pattern has nothing to load.
 Convert it once with `topojson-client` and register it:
 
 ```html
