@@ -734,8 +734,12 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
     state = repo.usage_telemetry_state()
     now = now or datetime.now(UTC)
     has_endpoint = bool(str(cfg.get("endpoint") or "").strip())
+    # A paused tick with nothing due must not spend the hourly probe: the
+    # first event queued after it would otherwise wait up to another hour.
     if state.get("paused") and not (
-        has_endpoint and repo.claim_usage_telemetry_probe(now=now, interval_s=PAUSED_PROBE_INTERVAL_S)
+        has_endpoint
+        and repo.has_due_usage_events(now=now)
+        and repo.claim_usage_telemetry_probe(now=now, interval_s=PAUSED_PROBE_INTERVAL_S)
     ):
         return {"status": "skipped", "reason": "paused"}
     if not has_endpoint:
@@ -801,13 +805,19 @@ def run_daily(*, now: datetime | None = None) -> dict[str, Any]:
     live and static during the day yields one record per mode, each counting
     only what happened under that mode, and the scope filter applies to each
     record's own mode. Always on while telemetry is enabled, whatever the
-    ``events`` toggle."""
-    cfg = _telemetry_config()
-    if not cfg.get("enabled"):
-        return {"status": "skipped", "reason": "disabled"}
+    ``events`` toggle.
+
+    The retention prune runs even while telemetry is disabled — it is the
+    only thing that bounds the outbox, and turning telemetry off must not
+    leave rows (identity attributes included) behind forever. Nothing else
+    runs then."""
     if not _use_pg():
         return {"status": "skipped", "reason": "requires_postgres_backend"}
     now = now or datetime.now(UTC)
+    cfg = _telemetry_config()
+    if not cfg.get("enabled"):
+        pruned = _repo().prune_usage_events(before=now - timedelta(days=RETENTION_DAYS))
+        return {"status": "skipped", "reason": "disabled", "pruned": pruned}
     day = (now.astimezone(UTC) - timedelta(days=1)).date()
     repo = _repo()
     identity = bool(cfg.get("include_identity"))

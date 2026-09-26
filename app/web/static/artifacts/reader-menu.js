@@ -212,16 +212,16 @@ html.agnes-presenting .pubmenu { display: none; }
   function formatExpiryDate(iso) {
     var deadline = new Date(iso);
     if (isNaN(deadline.getTime())) { return ""; }
-    /* Same exclusive-instant handling as status-bar.js: `expires_at` is the
-       moment AFTER the last valid day, so the calendar day shown is one
-       instant earlier, read in UTC. */
-    var shown = new Date(deadline.getTime() - 1);
-    return shown.toLocaleDateString(undefined, {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-      timeZone: "UTC"
-    });
+    /* Same rule as status-bar.js `formatExpiry`: `expires_at` is exclusive;
+       at exactly 00:00:00Z the day shown is the one before (the date-only
+       form), any other instant is shown with its UTC time. */
+    var opts = { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" };
+    if (deadline.getTime() % 86400000 === 0) {
+      return new Date(deadline.getTime() - 1).toLocaleDateString(undefined, opts);
+    }
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+    return deadline.toLocaleDateString(undefined, opts) + ", " +
+      pad(deadline.getUTCHours()) + ":" + pad(deadline.getUTCMinutes()) + " UTC";
   }
 
   /* Built with createElement/textContent throughout rather than innerHTML:

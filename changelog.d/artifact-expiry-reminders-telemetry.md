@@ -39,7 +39,11 @@
   off. Delivery retries with backoff for 24 hours (older events are dropped,
   never sent late), pauses after five failed sends in a row (retrying one
   batch an hour, and resumed at once by saving the config or a passing
-  test), and the local outbox keeps events 30 days.
+  test), and the local outbox keeps events 30 days (pruned daily even
+  while telemetry is off).
+- Artifacts: an expiry that is not at midnight UTC now shows with its time
+  ("10 October 2026, 15:00 UTC") in the status bar, the reader menu and
+  expiry reminders; a midnight-UTC expiry still reads as the last valid day.
 
 ### Internal
 - Added the schema for artifact expiry reminders and workspace usage

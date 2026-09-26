@@ -1854,6 +1854,19 @@ class ArtifactsPgRepository:
             )
         return sorted((_json_row(r) for r in rows), key=lambda r: (r["occurred_at"], r["id"]))
 
+    def has_due_usage_events(self, *, now: datetime) -> bool:
+        """Whether any unsent event is due for delivery at ``now`` — the
+        same predicate :meth:`claim_usage_events` claims by, without claiming."""
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM artifact_usage_events "
+                    "WHERE sent_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= :now) LIMIT 1"
+                ),
+                {"now": now},
+            ).first()
+        return row is not None
+
     def mark_usage_events_sent(self, ids: Collection[str]) -> None:
         ids = list(ids)
         if not ids:
@@ -1922,7 +1935,10 @@ class ArtifactsPgRepository:
         record_only: bool = False,
     ) -> str | None:
         """Queue one read event unless the same reader of the same artifact
-        already has one within ``window_s``; returns the new id or ``None``.
+        already has one within ``window_s`` under the same ``data_mode``;
+        returns the new id or ``None``. The mode is part of the key because
+        the daily rollup counts reads per event-time mode: a mode change
+        inside the window must not swallow the first open under the new one.
 
         ``attributes`` may be a zero-argument callable: it is called only
         once the window check passed, so a duplicate read (the common case
@@ -1937,15 +1953,20 @@ class ArtifactsPgRepository:
         """
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext('usage-read:' || CAST(:pid AS TEXT) || ':' || :rk))"),
-                {"pid": artifact_id, "rk": reader_key},
+                sa.text(
+                    "SELECT pg_advisory_xact_lock(hashtext('usage-read:' || CAST(:pid AS TEXT) || ':' || :rk "
+                    "|| ':' || COALESCE(CAST(:mode AS TEXT), '')))"
+                ),
+                {"pid": artifact_id, "rk": reader_key, "mode": data_mode},
             )
             seen = conn.execute(
                 sa.text(
                     "SELECT 1 FROM artifact_usage_events WHERE artifact_id = :pid AND event_name = :name "
-                    "AND attributes->>'_reader' = :rk AND occurred_at > :since LIMIT 1"
+                    "AND attributes->>'_reader' = :rk AND data_mode IS NOT DISTINCT FROM CAST(:mode AS TEXT) "
+                    "AND occurred_at > :since LIMIT 1"
                 ),
                 {
+                    "mode": data_mode,
                     "pid": artifact_id,
                     "name": event_name,
                     "rk": reader_key,

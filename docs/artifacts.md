@@ -1309,6 +1309,11 @@ date-only input means the end of that UTC day (next-day 00:00:00Z), so an
 expiry set to "today" still reads "Valid until" through the rest of today
 and turns "Expired" exactly at tomorrow's UTC midnight, not at local
 midnight. A past value is accepted and simply shows as already expired.
+The status bar, the reader menu and expiry reminders all read the stored
+instant the same way: exactly 00:00:00Z shows as the last valid day (the day
+before), any other instant shows with its UTC time ("10 October 2026, 15:00
+UTC"). An explicit datetime at midnight UTC is therefore read as the end of
+the previous day, exactly like the date picker's date-only value.
 Set or clear it with `agnes artifact settings <id> --expires
 YYYY-MM-DD|none` (a full ISO datetime also works), through the settings
 API (`expires_at: null` clears it — the one settings field where an
@@ -2088,7 +2093,9 @@ is one; reads best-effort). A failing outbox never fails the request.
   it was published) — and prunes
   every outbox row older than 30 days, delivered or not.
 
-Both are Postgres-only and do nothing while telemetry is off. Delivery is
+Both are Postgres-only and do nothing while telemetry is off — except the
+30-day prune, which the daily job keeps running so turning telemetry off
+never leaves outbox rows behind. Delivery is
 at-least-once and unordered. With `events: false`, opens, refreshes, new
 comments and replies, and publications are still recorded locally for the
 daily summary but not sent on their own.

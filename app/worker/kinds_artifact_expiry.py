@@ -89,10 +89,18 @@ def phase_for(expires_at: Any, days: int, now: datetime) -> str | None:
 
 
 def shown_date(expires_at: Any) -> str:
-    """The date a person reads — the last valid UTC day. ``expires_at`` is
-    exclusive (a date-only expiry is the next day's 00:00Z), so this matches
-    the reader's status bar."""
-    return (_utc(expires_at) - timedelta(microseconds=1)).date().isoformat()
+    """The expiry a person reads, by the same rule as the reader's status bar.
+
+    ``expires_at`` is the exclusive instant. At exactly 00:00:00Z it is read
+    as the date-only form (the next day's midnight), so the text is the last
+    valid UTC day (``2026-10-09``). Any other instant is shown as is, with its
+    time (``2026-10-10 15:00 UTC``). After storage the two cannot be told
+    apart, so an explicit midnight datetime reads as the end of the previous
+    day — which is also what it means."""
+    deadline = _utc(expires_at)
+    if deadline.time() == datetime.min.time():
+        return (deadline - timedelta(days=1)).date().isoformat()
+    return deadline.strftime("%Y-%m-%d %H:%M UTC")
 
 
 def scan(repo: Any, svc: Any, *, now: datetime | None = None) -> int:

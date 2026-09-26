@@ -180,6 +180,19 @@ def test_read_dedupe_per_artifact_and_reader(repo, cfg):
     assert len(_events(repo)) == 4
 
 
+def test_read_dedupe_is_per_data_mode(repo, cfg):
+    """Devin 4113178567: a data-mode change inside the window must not
+    swallow the first open under the new mode — the daily rollup counts
+    reads per event-time mode."""
+    from src.artifacts import usage_telemetry as ut
+
+    art = _art(repo)
+    assert ut.emit(ut.EVENT_READ, art, actor={"id": "u1"}) is not None
+    assert ut.emit(ut.EVENT_READ, {**art, "data_mode": "shared"}, actor={"id": "u1"}) is not None
+    assert ut.emit(ut.EVENT_READ, {**art, "data_mode": "shared"}, actor={"id": "u1"}) is None
+    assert sorted(e["data_mode"] for e in _events(repo)) == ["none", "shared"]
+
+
 def test_read_dedupe_ignores_readership_setting(repo, cfg):
     from src.artifacts import usage_telemetry as ut
 
@@ -519,7 +532,23 @@ def test_daily_skips_while_disabled(repo, cfg):
     from src.artifacts import usage_telemetry as ut
 
     cfg["enabled"] = False
-    assert ut.run_daily() == {"status": "skipped", "reason": "disabled"}
+    assert ut.run_daily() == {"status": "skipped", "reason": "disabled", "pruned": 0}
+
+
+def test_daily_still_prunes_while_disabled(repo, cfg):
+    """Devin 4113178631: turning telemetry off must not stop the 30-day
+    retention prune — it is the only thing that bounds the outbox. Nothing
+    else runs: no daily record is queued."""
+    from src.artifacts import usage_telemetry as ut
+
+    now = datetime(2026, 9, 26, 0, 15, tzinfo=UTC)
+    (old,) = _queue(repo, 1, at=now - timedelta(days=31))
+    (young,) = _queue(repo, 1, at=now - timedelta(days=1, hours=1))
+    cfg["enabled"] = False
+    assert ut.run_daily(now=now) == {"status": "skipped", "reason": "disabled", "pruned": 1}
+    events = _events(repo)
+    assert {e["id"] for e in events} == {young}
+    assert not [e for e in events if e["event_name"] == "agnes.artifact.usage.daily"]
 
 
 # -- fix round 1 --------------------------------------------------------------
@@ -736,6 +765,24 @@ def test_a_paused_flush_probes_one_batch_an_hour_and_resumes_on_success(repo, cf
     assert out["status"] == "ok" and out["sent"] == 1
     state = repo.usage_telemetry_state()
     assert state["paused"] is False and state["consecutive_exhausted_batches"] == 0
+
+
+def test_a_paused_flush_with_nothing_due_keeps_the_probe(repo, cfg, monkeypatch):
+    """Devin 4113178486: an idle paused tick must not burn the hourly probe,
+    or the first event queued after it waits up to another hour."""
+    from src.artifacts import usage_telemetry as ut
+
+    sink = _Sink(ok=True)
+    monkeypatch.setattr(f"{UT}.send_batch", sink)
+    now = datetime.now(UTC)
+    repo.set_usage_telemetry_state(paused=True, consecutive_exhausted_batches=ut.PAUSE_AFTER_EXHAUSTED)
+    # An hour on, nothing is due: skipped, and the probe slot is untouched.
+    assert ut.flush(now=now + timedelta(minutes=61))["reason"] == "paused"
+    _queue(repo, 1, at=now + timedelta(minutes=61))
+    # The next tick still has its probe: the event goes out and delivery resumes.
+    out = ut.flush(now=now + timedelta(minutes=62))
+    assert out["status"] == "ok" and out["sent"] == 1
+    assert repo.usage_telemetry_state()["paused"] is False
 
 
 def test_identity_turned_off_is_stripped_from_queued_records(repo, cfg, monkeypatch):
