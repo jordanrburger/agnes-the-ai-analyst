@@ -1024,6 +1024,10 @@
         if (code === "group_not_shareable") {
           return "You can only share with groups you belong to. Remove that group, or ask an admin to share it.";
         }
+        if (code === "unknown_user") {
+          const email = detail && typeof detail === "object" ? detail.email : "";
+          return "No Agnes account for " + (email || "that address") + ".";
+        }
         if (detail && typeof detail === "object" && detail.message) {
           return detail.message + (detail.hint ? " (" + detail.hint + ")" : "");
         }
@@ -1083,14 +1087,30 @@
       }
 
       let peopleDebounce = null;
+      // Clearing the debounce timer only stops a query that has not left
+      // yet — an already in-flight fetch for an earlier keystroke can still
+      // resolve after a later one, and out of order, so every response is
+      // tagged with the query it answers and dropped unless that query is
+      // still the input's current value.
       if (peopleAddInput) peopleAddInput.addEventListener("input", function () {
         const q = peopleAddInput.value.trim();
         if (peopleDebounce) window.clearTimeout(peopleDebounce);
-        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); return; }
+        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); clearErr(errEl); return; }
         peopleDebounce = window.setTimeout(function () {
           fetch("/api/artifacts/people?q=" + encodeURIComponent(q) + "&limit=10", { credentials: "same-origin" })
-            .then(function (r) { return r.ok ? r.json() : []; })
-            .then(function (list) { peopleResults = Array.isArray(list) ? list : []; refreshPeopleOptions(); })
+            .then(function (r) {
+              if (peopleAddInput.value.trim() !== q) return null;  // superseded by a later query
+              if (r.status === 429) {
+                showErr(errEl, "Too many searches, try again in a minute.");
+                return [];
+              }
+              return r.ok ? r.json() : [];
+            })
+            .then(function (list) {
+              if (list === null || peopleAddInput.value.trim() !== q) return;  // superseded meanwhile
+              peopleResults = Array.isArray(list) ? list : [];
+              refreshPeopleOptions();
+            })
             .catch(function () { /* the picker stays empty; typing again retries */ });
         }, 250);
       });

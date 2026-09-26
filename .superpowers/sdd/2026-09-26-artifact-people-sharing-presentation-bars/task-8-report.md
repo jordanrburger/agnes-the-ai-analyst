@@ -84,3 +84,26 @@ fragment-content churn across parallel tasks.
 3. CHANGELOG fragment intentionally deferred — confirm which task is
    expected to add it, or say if each task should add its own bullet under
    one shared fragment file instead.
+
+---
+
+### Fix round 1 (coordinator review)
+
+- **Out-of-order type-ahead race** — the debounce timer only stopped a
+  query that had not left yet; a slow earlier response could still resolve
+  after a later one and overwrite its results. Fixed by tagging each fetch
+  with the query it answers and dropping the response (before AND after
+  parsing the body) unless `peopleAddInput.value.trim()` still equals that
+  query at resolution time.
+- **`422 unknown_user`** — `refusal()` now renders "No Agnes account for
+  `<email>`." (via `textContent`, same as every other `refusal()` string)
+  instead of falling through to the generic "Request failed (HTTP 422)".
+- **`429 rate_limited` on the search itself** — the debounced fetch now
+  checks `r.status === 429` and shows "Too many searches, try again in a
+  minute." via `showErr(errEl, …)` instead of silently resolving to an
+  empty result list.
+- Controller ruling applied: the people list stays owner/admin-only, no
+  read-only view added for other viewers — no template change needed.
+
+Tests re-run: `pytest tests/test_artifacts_web.py -q` → 101 passed;
+`node --check app/web/static/js/artifacts.js` → OK.
