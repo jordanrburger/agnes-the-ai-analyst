@@ -42,9 +42,9 @@ html.agnes-presenting.agnes-present-scroll body {
 
 /* The scale factor and the centering offset each live in a custom
    property, set per element by present.js via 'style.setProperty', rather
-   than writing 'transform' directly — an author's own inline 'transform'
-   on the same element is never overwritten, only this rule's contribution
-   to the cascade is. The translate is expressed in the element's own,
+   than writing 'transform' directly. An element with the author's own
+   inline 'transform' outranks this rule, so there present.js writes the
+   same transform inline and restores the author's value on exit. The translate is expressed in the element's own,
    unscaled pixel space (it is applied outside the 'scale()' term), which is
    what lets present.js re-center a slide that had to be scaled down instead
    of leaving it pinned to its top-left corner. */

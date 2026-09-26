@@ -18,15 +18,14 @@
  * first). This file is the DOM half: it builds the node descriptors the
  * model consumes, then hides/shows real elements per its verdict.
  *
- * RESTORING THE AUTHOR'S DOM. Every attribute this script adds to an
- * AUTHOR element (as opposed to its own chrome, which it simply removes)
- * is tracked before it is written, and restored verbatim — `setAttribute`
- * back to the exact original string, or `removeAttribute` when the
- * attribute was absent — rather than assuming the element started empty.
- * `<html>`'s own `class` attribute gets the same treatment: `exit()` and
- * every `show()` reapply this presentation's classes onto whatever the
- * page's OWN script may have set in between, instead of leaving a stray
- * `class=""` or dropping an author toggle.
+ * RESTORING THE AUTHOR'S DOM. On exit this script removes only what it
+ * added to AUTHOR elements (its own chrome it simply deletes): its
+ * `data-agnes-*` attributes, its own `<html>` class tokens and the CSS
+ * custom properties it set inline — never overwriting an attribute with an
+ * entry-time snapshot, so whatever the page's OWN script changed while
+ * presenting survives. The entry-time string (or the attribute's absence)
+ * is put back only when nothing but the presenter's additions changed,
+ * which keeps an untouched document byte-identical after exit.
  */
 (function () {
   "use strict";
@@ -77,9 +76,9 @@ html.agnes-presenting.agnes-present-scroll body {
 
 /* The scale factor and the centering offset each live in a custom
    property, set per element by present.js via 'style.setProperty', rather
-   than writing 'transform' directly — an author's own inline 'transform'
-   on the same element is never overwritten, only this rule's contribution
-   to the cascade is. The translate is expressed in the element's own,
+   than writing 'transform' directly. An element with the author's own
+   inline 'transform' outranks this rule, so there present.js writes the
+   same transform inline and restores the author's value on exit. The translate is expressed in the element's own,
    unscaled pixel space (it is applied outside the 'scale()' term), which is
    what lets present.js re-center a slide that had to be scaled down instead
    of leaving it pinned to its top-left corner. */
@@ -207,7 +206,8 @@ html.agnes-presenting.agnes-present-scroll body {
   var savedScrollY = 0;
   var restoreFocus = null;
   var htmlOriginalClass = null; // <html>'s `class` attribute before entry (null = absent)
-  var fittedTracked = [];       // [{el, style}] — elements fitCurrentSlide touched, for exact restore
+  var originalHash = "";        // location.hash before entry, restored on exit unless it was #present
+  var fittedTracked = [];       // [{el, style, cssText, overrides}] — elements fitElements touched, for exact restore
   var resizeTimer = null;
   var hideTimer = null;
 
@@ -219,13 +219,125 @@ html.agnes-presenting.agnes-present-scroll body {
   // content by buildDescriptors below.
   var SKIP_TAGS = { script: true, style: true, template: true, noscript: true };
 
-  function pickContentRoot() {
-    var mains = document.querySelectorAll("main, article");
-    var candidates = [];
-    for (var i = 0; i < mains.length; i++) {
-      if (!isChromeNode(mains[i])) { candidates.push(mains[i]); }
+  /* An element has no content of its own when every child is Agnes chrome,
+     a never-rendered tag, or whitespace-only text — used below to let an
+     empty sibling (`<header></header>`) stay out of the way of narrowing
+     without blocking it, unlike a sibling that actually renders something
+     (`<header>Overview</header>`). */
+  function isEmptyOfContent(el) {
+    var kids = el.childNodes;
+    for (var i = 0; i < kids.length; i++) {
+      var n = kids[i];
+      if (n.nodeType === 1) {
+        if (isChromeNode(n) || SKIP_TAGS[n.tagName.toLowerCase()]) { continue; }
+        return false;
+      } else if (n.nodeType === 3) {
+        if (n.nodeValue && /\S/.test(n.nodeValue)) { return false; }
+      }
     }
-    return candidates.length === 1 ? candidates[0] : document.body;
+    return true;
+  }
+
+  function describeChildNodes(parent) {
+    var kids = parent.childNodes;
+    var described = [];
+    for (var k = 0; k < kids.length; k++) {
+      var n = kids[k];
+      if (n.nodeType === 1) {
+        described.push({
+          kind: "element",
+          tag: n.tagName.toLowerCase(),
+          chrome: isChromeNode(n),
+          empty: isEmptyOfContent(n),
+          text: null
+        });
+      } else if (n.nodeType === 3) {
+        described.push({ kind: "text", tag: null, chrome: false, empty: false, text: n.nodeValue });
+      } else {
+        described.push({ kind: "other", tag: null, chrome: true, empty: true, text: null });
+      }
+    }
+    return { kids: kids, described: described };
+  }
+
+  /* True when narrowing to `candidate` drops nothing: at every level
+     between it and `document.body`, every sibling along the way carries no
+     content of its own (`AgnesSlideModel.siblingsAreContentFree`). A
+     candidate with a meaningful sibling anywhere on that path — e.g.
+     `<header>Overview</header>` beside the `<article>` — fails this check,
+     so the wider root is kept instead of silently dropping the header. */
+  function pathKeepsAllContent(candidate) {
+    var node = candidate;
+    while (node && node !== document.body) {
+      var parent = node.parentNode;
+      if (!parent) { return false; }
+      var level = describeChildNodes(parent);
+      var index = -1;
+      for (var i = 0; i < level.kids.length; i++) {
+        if (level.kids[i] === node) { index = i; break; }
+      }
+      if (index < 0 || !window.AgnesSlideModel.siblingsAreContentFree(level.described, index)) {
+        return false;
+      }
+      node = parent;
+    }
+    return true;
+  }
+
+  /* The element whose children become the slide walk's depth 0. The
+     choice itself is DOM-free (`AgnesSlideModel.pickRootTag`: a single
+     `article`, else a single `main`, else `<body>` — so `<main><article>`
+     picks the article instead of counting two candidates) as long as
+     narrowing to it does not drop a meaningful sibling anywhere between it
+     and `<body>` (`pathKeepsAllContent`, falling back from `article` to
+     `main` to `<body>` itself when it does); and so is the descent that
+     follows (`singleContainerChild`): through every generic wrapper that is
+     the current root's only meaningful child, so `<body><div class="page">
+     <div>…headings…` still splits on headings. */
+  function pickContentRoot() {
+    function nonChrome(tag) {
+      var found = document.getElementsByTagName(tag);
+      var out = [];
+      for (var i = 0; i < found.length; i++) {
+        if (!isChromeNode(found[i])) { out.push(found[i]); }
+      }
+      return out;
+    }
+    var articles = nonChrome("article");
+    var mains = nonChrome("main");
+    var tag = window.AgnesSlideModel.pickRootTag({ article: articles.length, main: mains.length });
+    var candidate = tag === "article" ? articles[0] : tag === "main" ? mains[0] : null;
+    var root = null;
+    if (candidate && pathKeepsAllContent(candidate)) {
+      root = candidate;
+    } else if (tag === "article" && mains.length === 1 && pathKeepsAllContent(mains[0])) {
+      root = mains[0];
+    }
+    if (!root) { root = document.body; }
+    while (root) {
+      var kids = root.childNodes;
+      var described = [];
+      for (var k = 0; k < kids.length; k++) {
+        var n = kids[k];
+        if (n.nodeType === 1) {
+          described.push({
+            kind: "element",
+            tag: n.tagName.toLowerCase(),
+            chrome: isChromeNode(n),
+            isSlide: n.hasAttribute("data-slide") || !!(n.classList && n.classList.contains("slide")),
+            text: null
+          });
+        } else if (n.nodeType === 3) {
+          described.push({ kind: "text", tag: null, chrome: false, isSlide: false, text: n.nodeValue });
+        } else {
+          described.push({ kind: "other", tag: null, chrome: true, isSlide: false, text: null });
+        }
+      }
+      var next = window.AgnesSlideModel.singleContainerChild(described);
+      if (next < 0) { break; }
+      root = kids[next];
+    }
+    return root || document.body;
   }
 
   /* Builds the flat descriptor list `slide-model.js` consumes, alongside a
@@ -295,14 +407,21 @@ html.agnes-presenting.agnes-present-scroll body {
       if (d.depth === 0 && d.kind === "text") {
         var textNode = elements[i];
         if (textNode && textNode.nodeType === 3 && textNode.parentNode) {
-          var span = document.createElement("span");
-          span.setAttribute("data-agnes-slide-text", "");
-          textNode.parentNode.insertBefore(span, textNode);
-          span.appendChild(textNode);
-          elements[i] = span;
+          elements[i] = wrapTextNode(textNode);
         }
       }
     }
+  }
+
+  /* Wraps one bare text node in a hideable `<span data-agnes-slide-text>`
+     and returns the span. `unwrapBareDepthZeroText` removes every such span
+     on exit, whichever rule created it. */
+  function wrapTextNode(textNode) {
+    var span = document.createElement("span");
+    span.setAttribute("data-agnes-slide-text", "");
+    textNode.parentNode.insertBefore(span, textNode);
+    span.appendChild(textNode);
+    return span;
   }
 
   function unwrapBareDepthZeroText() {
@@ -326,14 +445,24 @@ html.agnes-presenting.agnes-present-scroll body {
      it. Ancestors themselves are never hidden, so wrappers and their
      styles survive; every other branch of the tree — including any other
      slide mark, wherever it sits — is covered because it is a descendant
-     of some sibling hidden along the way. */
+     of some sibling hidden along the way. A bare, non-whitespace text node
+     among those siblings (`<body>Intro<section class="slide">…`) cannot be
+     hidden by CSS, so it is wrapped in a `<span data-agnes-slide-text>`
+     first — the same wrapper the hr/heading rules use at depth 0, removed
+     again on exit. */
   function showExplicitPath(markEl) {
     var node = markEl;
     while (node && node !== contentRoot && node.parentNode) {
       var parent = node.parentNode;
-      var siblings = parent.children || [];
+      var siblings = parent.childNodes || [];
       for (var i = 0; i < siblings.length; i++) {
         var sib = siblings[i];
+        if (sib.nodeType === 3) {
+          if (!/\S/.test(sib.nodeValue || "")) { continue; }
+          sib = wrapTextNode(sib);
+        } else if (sib.nodeType !== 1) {
+          continue;
+        }
         if (isChromeNode(sib)) { continue; }
         if (sib === node) {
           sib.removeAttribute("data-agnes-slide-hidden");
@@ -373,95 +502,200 @@ html.agnes-presenting.agnes-present-scroll body {
       .filter(function (el) { return el && el.nodeType === 1; });
   }
 
-  /* Undoes every `style` attribute change `fitElements` made, restoring the
-     exact original attribute (or its absence) rather than clearing
-     specific properties — safe even if the author's own script touched
-     `style` on the same element while it was scaled. */
+  /* Undoes `fitElements`: removes only the three custom properties it set
+     (and its own marker attribute), so an inline style the author's own
+     script changed on the same element while it was scaled survives. When
+     what is left is exactly the entry-time declaration list, the entry-time
+     attribute string itself (or its absence) is put back, so an untouched
+     element leaves byte-identical. */
   function restoreFit() {
     fittedTracked.forEach(function (t) {
-      if (t.style === null) { t.el.removeAttribute("style"); } else { t.el.setAttribute("style", t.style); }
+      /* An author inline value the presenter overrode goes back only while
+         the inline value is still the presenter's own: one the author's
+         script changed during the presentation is theirs and stays. */
+      t.overrides.forEach(function (o) {
+        if (t.el.style.getPropertyValue(o.prop) === o.own && t.el.style.getPropertyPriority(o.prop) === "important") {
+          t.el.style.setProperty(o.prop, o.authorValue, o.authorPriority);
+        }
+      });
+      t.el.style.removeProperty("--agnes-present-scale");
+      t.el.style.removeProperty("--agnes-present-tx");
+      t.el.style.removeProperty("--agnes-present-ty");
+      if (t.el.style.cssText === t.cssText) {
+        if (t.style === null) { t.el.removeAttribute("style"); } else { t.el.setAttribute("style", t.style); }
+      }
       t.el.removeAttribute("data-agnes-slide-scale");
     });
     fittedTracked = [];
   }
 
-  /* Scales the UNION of `elsArray`'s boxes down to fit the FULL viewport —
-     the toolbar overlays the slide rather than reserving space (see
-     present.css), so nothing here is subtracted for it. Applies the same
-     scale factor to every element via the `--agnes-present-scale` custom
-     property (see present.css) rather than writing `transform` and
-     clobbering an author's own inline one, and — when a scale is needed —
-     a single shared `--agnes-present-tx`/`-ty` translate that re-centers
-     the whole union horizontally and vertically, so a scaled-down slide
-     never sits pinned to its top-left corner. Returns whether the content
-     still overflows at the scale floor, which `show()` uses to allow
-     scrolling instead of clipping. */
+  /* The union of `elsArray`'s bounding boxes as the browser renders them
+     right now (transforms included), in DOCUMENT coordinates — the
+     viewport rect plus the current scroll offset — so a measurement taken
+     while a scrolling slide is scrolled still describes the same layout
+     `show()` lays out at scroll (0, 0). */
+  function unionRect(elsArray) {
+    var box = { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity };
+    var sx = window.scrollX || 0;
+    var sy = window.scrollY || 0;
+    elsArray.forEach(function (el) {
+      var rect = el.getBoundingClientRect();
+      if (rect.top + sy < box.top) { box.top = rect.top + sy; }
+      if (rect.bottom + sy > box.bottom) { box.bottom = rect.bottom + sy; }
+      if (rect.left + sx < box.left) { box.left = rect.left + sx; }
+      if (rect.right + sx > box.right) { box.right = rect.right + sx; }
+    });
+    return box;
+  }
+
+  /* Whether the union, as actually rendered, lies anywhere outside the
+     viewport at scroll (0, 0) — its POSITION, not just its size: a box that
+     fits but starts at x=100 of an 800px-wide 1600px-wide layout, or that an
+     author's own `translate` pushes off an edge, is clipped just the same.
+     This is the check behind "never clip": whatever kept the fit from
+     taking effect, the slide then scrolls instead. One pixel of slack
+     absorbs sub-pixel rounding. */
+  function unionOverflows(elsArray) {
+    var box = unionRect(elsArray);
+    return box.top < -1 || box.left < -1 ||
+      box.bottom > window.innerHeight + 1 || box.right > window.innerWidth + 1;
+  }
+
+  /* Inline properties that outrank the `[data-agnes-slide-scale]` rule: an
+     author's inline value for either would silently cancel the scale. */
+  var OVERRIDABLE_PROPS = ["transform", "transform-origin"];
+
+  function transformValue(tx, ty, scale) {
+    return "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
+  }
+
+  /* Writes the presenter's transform onto one tracked element: the three
+     custom properties the `[data-agnes-slide-scale]` rule reads, plus — on
+     an element whose author inline `transform`/`transform-origin` would
+     cancel that rule — the same values inline, `!important`. The serialized
+     value is read back rather than assumed, so `restoreFit`'s comparison
+     matches the browser's own normalisation. */
+  function writeTransform(entry, tx, ty, scale) {
+    var el = entry.el;
+    var own = { "transform": transformValue(tx, ty, scale), "transform-origin": "top left" };
+    el.style.setProperty("--agnes-present-scale", String(scale));
+    el.style.setProperty("--agnes-present-tx", tx + "px");
+    el.style.setProperty("--agnes-present-ty", ty + "px");
+    entry.overrides.forEach(function (o) {
+      el.style.setProperty(o.prop, own[o.prop], "important");
+      o.own = el.style.getPropertyValue(o.prop);
+    });
+  }
+
+  /* Fits the current slide — the UNION of `elsArray`'s boxes — into the
+     FULL viewport (the toolbar overlays the slide rather than reserving
+     space, see present.css). Must run with the presenting classes and the
+     hidden markers already applied and the document at scroll (0, 0):
+     `show()` guarantees that order, since measuring before hidden siblings
+     collapse gives a box the slide leaves the moment the class lands.
+
+     A union that is already inside the viewport, at its natural size and
+     position, is left alone. Anything else — too big, OR merely positioned
+     off an edge — is transformed:
+
+       1. Every element first gets an identity transform (overriding an
+          author inline one), and its LAYOUT box is measured: the
+          transform-origin is the element's own top-left, so the geometry
+          below needs the untransformed position.
+       2. One scale `s` for the whole union (floored at MIN_SCALE) and one
+          target corner T that centers the scaled union (top-anchored on an
+          axis where it still exceeds the viewport — centering there would
+          push its start out of reach).
+       3. Each element is scaled about ITS OWN top-left `o`, so for the
+          union to scale as one rigid picture (gaps included) about the
+          union's corner `U`, element i needs its own translate:
+            t_i = T - s*U - (1 - s)*o_i
+          (a point p renders at o_i + t_i + s*(p - o_i), which for p = U is
+          exactly T). A single shared translate would leave the gaps between
+          stacked elements unscaled.
+
+     Returns whether the rendered union still lies outside the viewport,
+     which `show()` turns into scrolling instead of clipping. */
   function fitElements(elsArray) {
     restoreFit();
     if (!elsArray.length) { return false; }
-    var minTop = Infinity;
-    var maxBottom = -Infinity;
-    var minLeft = Infinity;
-    var maxRight = -Infinity;
+    if (!unionOverflows(elsArray)) { return false; }
     elsArray.forEach(function (el) {
-      var rect = el.getBoundingClientRect();
-      if (rect.top < minTop) { minTop = rect.top; }
-      if (rect.bottom > maxBottom) { maxBottom = rect.bottom; }
-      if (rect.left < minLeft) { minLeft = rect.left; }
-      if (rect.right > maxRight) { maxRight = rect.right; }
+      var entry = { el: el, style: el.getAttribute("style"), cssText: el.style.cssText, overrides: [] };
+      fittedTracked.push(entry);
+      el.setAttribute("data-agnes-slide-scale", "");
+      /* An author inline value beats the stylesheet rule, so the
+         presenter's own goes inline too, remembering the author's for
+         `restoreFit`. */
+      OVERRIDABLE_PROPS.forEach(function (prop) {
+        var authorValue = el.style.getPropertyValue(prop);
+        if (!authorValue) { return; }
+        entry.overrides.push({
+          prop: prop,
+          authorValue: authorValue,
+          authorPriority: el.style.getPropertyPriority(prop),
+          own: null
+        });
+      });
+      writeTransform(entry, 0, 0, 1);
     });
-    var height = maxBottom - minTop;
-    var width = maxRight - minLeft;
+    var sx = window.scrollX || 0;
+    var sy = window.scrollY || 0;
+    var origins = fittedTracked.map(function (t) {
+      var r = t.el.getBoundingClientRect();
+      return { left: r.left + sx, top: r.top + sy };
+    });
+    var box = unionRect(elsArray);
+    var height = box.bottom - box.top;
+    var width = box.right - box.left;
     var availableHeight = window.innerHeight;
     var availableWidth = window.innerWidth;
-    if (height <= 0 || width <= 0 || (height <= availableHeight && width <= availableWidth)) { return false; }
+    if (height <= 0 || width <= 0) { restoreFit(); return false; }
     var scale = Math.max(MIN_SCALE, Math.min(1, availableHeight / height, availableWidth / width));
-    /* Translate is computed once for the whole union — in the UNSCALED
-       pixel space each element's own `transform-origin: top left` leaves
-       its corner in place, so the same shift centers every kept element
-       together rather than each individually. */
-    var tx = (availableWidth - width * scale) / 2 - minLeft;
-    var ty = (availableHeight - height * scale) / 2 - minTop;
-    elsArray.forEach(function (el) {
-      fittedTracked.push({ el: el, style: el.getAttribute("style") });
-      el.setAttribute("data-agnes-slide-scale", "");
-      el.style.setProperty("--agnes-present-scale", String(scale));
-      el.style.setProperty("--agnes-present-tx", tx + "px");
-      el.style.setProperty("--agnes-present-ty", ty + "px");
+    var targetLeft = width * scale > availableWidth ? 0 : (availableWidth - width * scale) / 2;
+    var targetTop = height * scale > availableHeight ? 0 : (availableHeight - height * scale) / 2;
+    fittedTracked.forEach(function (t, i) {
+      var tx = targetLeft - scale * box.left - (1 - scale) * origins[i].left;
+      var ty = targetTop - scale * box.top - (1 - scale) * origins[i].top;
+      writeTransform(t, tx, ty, scale);
     });
-    return scale <= MIN_SCALE;
+    return unionOverflows(elsArray);
   }
 
-  /* Reapplies `<html>`'s presentation classes on top of whatever is there
-     right now — not additive `classList.add`, so a class an author's own
-     script happens to toggle on `<html>` while presenting is never
-     silently kept or dropped by us. */
+  /* Sets `<html>`'s presentation classes on top of whatever is there right
+     now, touching only the presenter's own tokens — a class the author's
+     own script toggles on `<html>` while presenting is left exactly as the
+     author set it. */
+  var OWN_HTML_CLASSES = ["agnes-presenting", "agnes-present-scroll"];
+
   function applyHtmlClasses(scrolling) {
-    var base = htmlOriginalClass ? htmlOriginalClass.split(/\s+/).filter(Boolean) : [];
-    var classes = base.concat(["agnes-presenting"]);
-    if (scrolling) { classes.push("agnes-present-scroll"); }
-    document.documentElement.setAttribute("class", classes.join(" "));
+    var list = document.documentElement.classList;
+    list.add("agnes-presenting");
+    if (scrolling) { list.add("agnes-present-scroll"); } else { list.remove("agnes-present-scroll"); }
   }
 
   function show(i) {
     if (!detection || !detection.slides.length) { return; }
     current = Math.max(0, Math.min(i, detection.slides.length - 1));
     clearHidden();
+    restoreFit();
     var slide = detection.slides[current];
-    var needsScroll = detection.rule === "single";
     if (detection.rule === "explicit") {
       showExplicitPath(elements[slide.nodeIndexes[0]]);
-      needsScroll = fitElements(keptElementsFor(slide)) || needsScroll;
     } else if (detection.rule !== "single") {
       showDepthZeroRange(slide);
-      needsScroll = fitElements(keptElementsFor(slide)) || needsScroll;
-    } else {
-      restoreFit();
     }
-    applyHtmlClasses(needsScroll);
-    renderChrome();
-    history.replaceState(null, "", "#present=" + (current + 1));
+    /* Layout first, measurement second: the presenting class is what
+       collapses the hidden siblings (`display: none`), so the slide only
+       reaches its presented position once it is on — and at scroll (0, 0).
+       `fitElements` (via `refitCurrent`) measures after both. */
+    applyHtmlClasses(false);
     window.scrollTo(0, 0);
+    refitCurrent();
+    renderChrome();
+    /* Pass the document's own `history.state` through — `null` would wipe
+       whatever the author's script stored there on every slide change. */
+    history.replaceState(history.state, "", "#present=" + (current + 1));
     window.dispatchEvent(new Event("resize"));
   }
 
@@ -471,11 +705,11 @@ html.agnes-presenting.agnes-present-scroll body {
   function refitCurrent() {
     if (!active || !detection) { return; }
     var slide = detection.slides[current];
-    var needsScroll = detection.rule === "single";
-    if (detection.rule !== "single") {
-      needsScroll = fitElements(keptElementsFor(slide)) || needsScroll;
-    }
-    applyHtmlClasses(needsScroll);
+    if (detection.rule === "single") { applyHtmlClasses(true); return; }
+    /* The scroll class is dropped before measuring, so a scrollbar left by
+       the previous fit does not narrow the viewport being fitted to. */
+    applyHtmlClasses(false);
+    applyHtmlClasses(fitElements(keptElementsFor(slide)));
   }
 
   function onWindowResize() {
@@ -732,6 +966,7 @@ html.agnes-presenting.agnes-present-scroll body {
     }
 
     savedScrollY = window.scrollY;
+    originalHash = window.location.hash;
     htmlOriginalClass = document.documentElement.getAttribute("class");
     active = true;
     restoreFocus = document.activeElement;
@@ -776,8 +1011,17 @@ html.agnes-presenting.agnes-present-scroll body {
     restoreFit();
     unwrapBareDepthZeroText();
     destroyChrome();
-    if (htmlOriginalClass === null) { document.documentElement.removeAttribute("class"); } else { document.documentElement.setAttribute("class", htmlOriginalClass); }
-    history.replaceState(null, "", window.location.pathname + window.location.search);
+    /* Strip only the presenter's own tokens; the entry-time string comes
+       back byte for byte only when the author changed nothing else. */
+    var htmlClass = window.AgnesSlideModel.classAttrWithout(
+      htmlOriginalClass, document.documentElement.getAttribute("class"), OWN_HTML_CLASSES);
+    if (htmlClass === null) { document.documentElement.removeAttribute("class"); } else { document.documentElement.setAttribute("class", htmlClass); }
+    /* Leave the reader where they came from: `/p/abc#methodology` comes back
+       to `#methodology`. A `#present[=N]` entry hash is dropped instead, or
+       the next `hashchange`/reload would re-enter the presentation. */
+    var restoredHash = originalHash && !HASH_RE.test(originalHash) ? originalHash : "";
+    history.replaceState(history.state, "", window.location.pathname + window.location.search + restoredHash);
+    originalHash = "";
     window.scrollTo(0, savedScrollY);
     if (window.AgnesStatusBar && typeof window.AgnesStatusBar.collapse === "function") {
       window.AgnesStatusBar.collapse(false);

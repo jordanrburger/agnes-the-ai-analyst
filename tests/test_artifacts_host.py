@@ -256,6 +256,55 @@ def test_status_bar_held_attrs_only_for_signed_in_viewer_mode(reader_client, rea
     assert "data-hold-message=" in signed_body
 
 
+def test_status_bar_hold_lookup_never_schedules_a_review(reader_client, reader_state, monkeypatch):
+    """Rendering the status tail is part of a document GET, and a GET never
+    mutates (PR review round 4): the hold lookup must be the read-only
+    variant, so it can never queue a code review."""
+    from app.artifacts import reader_auth
+    from src.artifacts.secrets import mint_viewer_cookie
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers(None))
+    reader_state["artifact"]["data_mode"] = "viewer"
+    calls: list[dict] = []
+
+    def fake_hold(*args, **kwargs) -> dict | None:
+        calls.append(kwargs)
+        return None  # no hold: the lookup itself is what is asserted
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", fake_hold)
+    monkeypatch.setattr(
+        "src.artifacts.code_review.request_review", lambda *a, **k: pytest.fail("a document GET queued a review")
+    )
+    monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "reader-1"})
+    reader_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie("reader-1", HOST), domain=HOST)
+    for path in (f"/p/{SHARE}", f"/p/{SHARE}/v/1"):
+        reader_client.get(path)
+    assert calls, "the status tail never looked the hold up"
+    assert all(kw.get("schedule") is False for kw in calls)
+
+
+def test_presentation_start_auto_starts_only_on_the_head_route(reader_client, reader_state, monkeypatch):
+    """``presentation="start"`` enters presentation mode on load, but only on
+    the head route ``/p/{s}`` (PR review round 4): a numbered version link
+    ``/v/{n}`` is read as a document, with the menu item and ``#present``
+    still available; ``off`` stays ``off`` everywhere."""
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers(None))
+    import re
+
+    def present_mode(body: str) -> str:
+        # Only present.js acts on "start"; the reader menu reads just "off".
+        match = re.search(r'src="/_static/present\.js"[^>]*data-presentation="([a-z]+)"', body)
+        assert match, "no present.js tag"
+        return match.group(1)
+
+    reader_state["artifact"]["presentation"] = "start"
+    assert present_mode(reader_client.get(f"/p/{SHARE}").text) == "start"
+    assert present_mode(reader_client.get(f"/p/{SHARE}/v/1").text) == "available"
+
+    reader_state["artifact"]["presentation"] = "off"
+    assert present_mode(reader_client.get(f"/p/{SHARE}/v/1").text) == "off"
+
+
 def test_status_bar_static_files_registered():
     from app.api.artifacts_reader import _STATIC_FILES
 

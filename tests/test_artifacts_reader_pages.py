@@ -396,6 +396,17 @@ def test_present_js_reenters_on_hashchange():
     assert re.search(r'addEventListener\("hashchange",\s*tryHashEntry\)', js)
 
 
+def test_present_js_keeps_the_documents_history_state():
+    """Every URL change the presenter makes (slide change, exit) passes the
+    current ``history.state`` through, so a document that stores its own
+    state there does not lose it to presentation mode (PR #2961 review)."""
+    js = _code(STATIC / "present.js")
+    calls = re.findall(r"history\.replaceState\(([^,]+),", js)
+    assert calls, "present.js no longer changes the URL — update this test"
+    assert all(arg.strip() == "history.state" for arg in calls), calls
+    assert "pushState" not in js
+
+
 def test_present_js_auto_starts_only_at_initial_load():
     """``presentation="start"`` (fix round 2, spec §3 Entry) enters on load
     exactly like ``#present``, but only the initial-load check -- never the
@@ -920,3 +931,190 @@ def test_mark_user_grant_seen_skips_an_admin_view_as_open(monkeypatch):
     )
     _mark_user_grant_seen(ctx)
     assert calls == []
+
+
+def test_present_js_explicit_path_hides_bare_sibling_text():
+    """Rule "explicit": a bare text node that is a sibling somewhere along the
+    path from the slide mark to the content root (``<body>Introduction<section
+    class="slide">A</section>...``) cannot be hidden by CSS, so it used to
+    stay visible on every slide (PR #2961 review). ``showExplicitPath`` wraps
+    each non-whitespace sibling text node in ``<span data-agnes-slide-text>``
+    and hides it like an element; ``unwrapBareDepthZeroText`` unwraps every
+    such span on exit, so the DOM is restored."""
+    js = _code(STATIC / "present.js")
+    body = js.split("function showExplicitPath(markEl) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "parent.childNodes" in body
+    assert "nodeType === 3" in body
+    assert "wrapTextNode(" in body
+    wrap = js.split("function wrapTextNode(textNode) {", 1)[1].split("\n  }\n", 1)[0]
+    assert 'setAttribute("data-agnes-slide-text", "")' in wrap
+    # whitespace-only text is left alone (it renders nothing)
+    assert re.search(r"/\\S/\.test\(", body)
+
+
+def test_present_js_exit_restores_the_original_hash():
+    """Entering from ``/p/abc#methodology`` and exiting must leave the reader
+    at ``#methodology``, not at a bare URL (PR #2961 review) — unless the
+    original hash was itself a ``#present`` fragment."""
+    js = _code(STATIC / "present.js")
+    enter_body = js.split("function enter(startAt) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "originalHash = window.location.hash" in enter_body
+    exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "HASH_RE.test(originalHash)" in exit_body
+    assert re.search(r"window\.location\.search \+ restoredHash", exit_body)
+
+
+def test_present_js_content_root_uses_the_model_and_descends_wrappers():
+    """``<main><article>…</article></main>`` used to count two candidates
+    and fall back to ``<body>`` — one slide (PR #2961 review, round 2). The
+    choice now goes through the DOM-free ``pickRootTag`` (article, then
+    main, then body) and then descends through single container wrappers
+    via ``singleContainerChild`` — both unit-tested in
+    tests/test_artifacts_slide_model.py."""
+    js = _code(STATIC / "present.js")
+    body = js.split("function pickContentRoot() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "AgnesSlideModel.pickRootTag(" in body
+    assert "AgnesSlideModel.singleContainerChild(" in body
+    assert "isChromeNode(" in body
+    assert re.search(r"while\s*\(", body)
+
+
+def test_present_js_exit_removes_only_what_the_presenter_added():
+    """Exit used to overwrite ``<html class>`` and each scaled element's
+    ``style`` with entry-time snapshots, discarding whatever the author's
+    own script changed while presenting (PR #2961 review, round 2). It now
+    strips only the presenter's own class tokens (``classAttrWithout``) and
+    CSS custom properties (``removeProperty``), restoring the exact original
+    string only when nothing else changed."""
+    js = _code(STATIC / "present.js")
+    exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "AgnesSlideModel.classAttrWithout(" in exit_body
+    assert 'setAttribute("class", htmlOriginalClass)' not in exit_body
+    fit = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
+    for prop in ("--agnes-present-scale", "--agnes-present-tx", "--agnes-present-ty"):
+        assert f'removeProperty("{prop}")' in fit
+    # the snapshot is put back only when the author left the style alone
+    assert "t.cssText" in fit
+    apply = js.split("function applyHtmlClasses(scrolling) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "htmlOriginalClass" not in apply
+
+
+def test_status_badge_text_delegates_to_the_rule_with_the_latest_expiry():
+    """The collapsed badge's text comes from the DOM-free
+    ``AgnesStatusBarRules.badgeLabel`` (node-tested in
+    tests/test_artifacts_status_bar_rules.py), fed the latest expiry
+    classification — so the pre-expiry warning survives presenting
+    (PR #2961 review, round 2)."""
+    js = _code(STATIC / "status-bar.js")
+    body = js.split("function badgeText() {", 1)[1].split("\n  }", 1)[0]
+    assert "badgeLabel(status, lastExpiryResult)" in body
+    assert "lastExpiryResult = result;" in js
+
+
+def test_present_fit_anchors_an_overflowing_slide_to_the_top():
+    """A slide that still overflows at the scale floor is anchored to the top
+    (and scrolls), never centered — a centered overflow has a negative
+    vertical offset, which puts its top out of reach (PR #2961 review,
+    round 3). Horizontal centering is kept."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "var targetTop = height * scale > availableHeight ? 0 :" in fit
+    assert "var targetLeft = width * scale > availableWidth ? 0 :" in fit
+
+
+def test_status_expiry_render_recomputes_the_body_padding():
+    """The expiry timer can show, restyle or hide the warning bar long after
+    load; ``renderExpiry`` re-measures the stack itself so the bar never
+    overlaps the document until a window resize (PR #2961 review, round 3)."""
+    js = _code(STATIC / "status-bar.js")
+    body = js.split("function renderExpiry() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "resize();" in body
+
+
+def test_present_fit_overrides_an_author_inline_transform_and_restores_it():
+    """An author's inline ``transform`` (or ``transform-origin``) on a slide
+    element beats the presenter's ``[data-agnes-slide-scale]`` stylesheet
+    rule, so an oversized slide stayed unscaled and, since nothing reported
+    it, unscrollable (PR #2961 review, round 4). ``fitElements`` now writes
+    its own transform inline with ``!important`` on such an element,
+    remembering the author's value; ``restoreFit`` puts that value back only
+    while the inline value is still the one the presenter wrote, so a live
+    author change made during the presentation survives."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "OVERRIDABLE_PROPS" in fit
+    assert "getPropertyValue(prop)" in fit
+    assert "writeTransform(entry, 0, 0, 1);" in fit
+    write = js.split("function writeTransform(entry, tx, ty, scale) {", 1)[1].split("\n  }\n", 1)[0]
+    assert 'el.style.setProperty(o.prop, own[o.prop], "important");' in write
+    assert "o.own = el.style.getPropertyValue(o.prop);" in write
+    restore = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "getPropertyValue(o.prop) === o.own" in restore
+    assert "setProperty(o.prop, o.authorValue, o.authorPriority)" in restore
+    assert re.search(r'OVERRIDABLE_PROPS\s*=\s*\["transform",\s*"transform-origin"\]', js)
+
+
+def test_present_fit_scrolls_when_the_scale_did_not_take_effect():
+    """If scaling cannot be applied for any reason (an author animation,
+    a stylesheet the presenter cannot outrank), the slide is re-measured after
+    the scale is written and scrolling is enabled instead of leaving the
+    content clipped (PR #2961 review, round 4)."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert fit.rstrip().endswith("return unionOverflows(elsArray);")
+    assert "function unionOverflows(elsArray) {" in js
+
+
+def test_present_show_applies_layout_before_measuring_the_slide():
+    """On first entry ``show()`` used to fit the slide BEFORE the
+    ``agnes-presenting`` class landed, so the hidden siblings (collapsed only
+    by that class) still took space and the page was still scrolled: the
+    slide was measured at its old position, then moved, keeping a stale
+    offset -- measured in Chromium at top -1200px (PR #2961 review, round 5).
+    The hidden markers, the class and the scroll reset now come first, and
+    the fit runs after them, through the same ``refitCurrent`` a resize uses."""
+    js = _code(STATIC / "present.js")
+    show = js.split("function show(i) {", 1)[1].split("\n  }\n", 1)[0]
+    order = [
+        show.index("showExplicitPath("),
+        show.index("applyHtmlClasses(false);"),
+        show.index("window.scrollTo(0, 0);"),
+        show.index("refitCurrent();"),
+    ]
+    assert order == sorted(order)
+    assert "fitElements(" not in show
+    refit = js.split("function refitCurrent() {", 1)[1].split("\n  }\n", 1)[0]
+    assert refit.index("applyHtmlClasses(false);") < refit.index("fitElements(")
+
+
+def test_present_fit_scales_the_union_as_one_picture():
+    """Every kept element scales about its OWN top-left corner, so a single
+    shared translate left the gaps between stacked elements unscaled: a
+    heading-rule slide fitted at 0.58 rendered 820px tall in a 600px
+    viewport (PR #2961 review, round 5). Each element now gets its own
+    translate ``t_i = T - s*U - (1 - s)*o_i``, measured from its layout box
+    with the presenter's identity transform applied."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "var tx = targetLeft - scale * box.left - (1 - scale) * origins[i].left;" in fit
+    assert "var ty = targetTop - scale * box.top - (1 - scale) * origins[i].top;" in fit
+    assert fit.index("writeTransform(entry, 0, 0, 1);") < fit.index("var origins =")
+
+
+def test_present_overflow_checks_position_not_just_size():
+    """A slide that fits in size but sits partly off-screen (an offset
+    layout, an author ``translate``) is clipped all the same, so the
+    overflow check tests every edge against the viewport, and a union that
+    overflows that way is fitted rather than left alone (PR #2961 review,
+    round 5)."""
+    js = _code(STATIC / "present.js")
+    over = js.split("function unionOverflows(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    for edge in (
+        "box.top < -1",
+        "box.left < -1",
+        "box.bottom > window.innerHeight + 1",
+        "box.right > window.innerWidth + 1",
+    ):
+        assert edge in over
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "if (!unionOverflows(elsArray)) { return false; }" in fit

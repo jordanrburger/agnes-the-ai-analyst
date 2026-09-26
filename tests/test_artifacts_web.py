@@ -1657,3 +1657,38 @@ def test_my_watches_is_reachable_from_the_list_and_the_user_menu(web_client, own
     _make_pub(fake_service, "Board pack")  # the filter bar renders once the list has rows
     body = web_client.get("/artifacts", headers=owner_headers).text
     assert body.count('href="/me/artifact-watches"') >= 2  # list toolbar + user menu
+
+
+# ---------------------------------------------------------------------------
+# Lifecycle "Valid until" — a timed expiry must survive an unrelated save
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        (None, ""),
+        # a date-only expiry is stored as the exclusive midnight AFTER the last valid day
+        ("2026-10-16T00:00:00+00:00", "2026-10-15"),
+        # a timed ISO expiry: the date of the instant itself, not the day before
+        ("2026-10-16T15:30:00+00:00", "2026-10-16"),
+        ("2026-10-16T00:00:01+00:00", "2026-10-16"),
+    ],
+)
+def test_expiry_date_input_distinguishes_midnight_boundary_from_timed_expiry(stored, shown):
+    from app.web.router import _expiry_date_input
+
+    assert _expiry_date_input(stored) == shown
+
+
+def test_lifecycle_save_sends_expires_at_only_when_the_date_changed():
+    """Re-sending the rendered date would rewrite a timed expiry to a
+    midnight boundary on every Lifecycle save (PR #2961 review), so the
+    field is compared against its value at page load."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    assert "const expiresInitial = expiresInput ? expiresInput.value : \"\";" in js
+    save = js[js.index('saveSettingsBtn.addEventListener("click"') :]
+    save = save[: save.index("\n    });") + 8]
+    assert "expiresInput.value !== expiresInitial" in save
+    assert "body.expires_at = expiresInput.value || null;" in save

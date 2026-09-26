@@ -787,6 +787,9 @@
     // reload.
     const statusSelect = $("pd-status");
     const expiresInput = $("pd-expires");
+    // The date as rendered: a timed expiry only round-trips when it is not
+    // re-sent, so the save below sends `expires_at` only when this changed.
+    const expiresInitial = expiresInput ? expiresInput.value : "";
     if (statusSelect && expiresInput) {
       statusSelect.addEventListener("change", function () {
         expiresInput.disabled = statusSelect.value !== "final";
@@ -798,9 +801,11 @@
       try {
         const status = $("pd-status").value;
         const body = { status: status };
-        if (expiresInput && status === "final") {
-          // An empty date field is an explicit clear; reopening to draft
-          // needs nothing here — the server clears expires_at itself.
+        if (expiresInput && status === "final" && expiresInput.value !== expiresInitial) {
+          // An emptied date field is an explicit clear; an untouched one is
+          // left out so a timed expiry is not rewritten to a day boundary.
+          // Reopening to draft needs nothing here — the server clears
+          // expires_at itself.
           body.expires_at = expiresInput.value || null;
         }
         // Expiry-reminder settings (migration 0168, spec §1 Settings): an

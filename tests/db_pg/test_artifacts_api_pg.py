@@ -224,7 +224,10 @@ def test_api_unparseable_expiry_is_422_not_500(state_backend, seeded_app_both):
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
     base = f"/api/artifacts/{pub['id']}"
 
-    for bad in ("2026/12/31", "tomorrow"):
+    # 2026-02-30 matches the YYYY-MM-DD shape but is no calendar day
+    # (ValueError); 9999-12-31 is one, but its next-day boundary overflows
+    # (OverflowError) — both used to escape as a 500 (PR #2961 review).
+    for bad in ("2026/12/31", "tomorrow", "2026-02-30", "9999-12-31", "9999-12-31T23:00:00-05:00"):
         r = c.patch(base, json={"status": "final", "expires_at": bad}, headers=tok)
         assert r.status_code == 422, r.text
         assert r.json()["detail"]["error"] == "invalid_expiry"

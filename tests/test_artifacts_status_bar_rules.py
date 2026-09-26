@@ -8,7 +8,7 @@ that, and covers the last day itself ("Expires today").
 
 from __future__ import annotations
 
-from tests._status_bar_rules_js import classify
+from tests._status_bar_rules_js import badge_label, classify
 
 EXPIRES_AT = "2027-01-15T00:00:00Z"  # last valid day: 2027-01-14
 
@@ -53,3 +53,26 @@ def test_a_zero_warning_window_disables_the_warning_but_not_the_expired_bar():
 def test_no_expiry_is_none():
     result = classify("2027-01-01T00:00:00Z", "", 14)
     assert result["phase"] == "none"
+
+
+# --- the collapsed presentation badge (PR #2961 review, round 2) -----------
+
+
+def test_badge_carries_the_pre_expiry_warning_while_presenting():
+    """Presenting collapses the expiry bar into the corner badge; the badge
+    used to show only "Expired", so a document in its warning window lost
+    the warning entirely while presented."""
+    soon = classify("2027-01-10T12:00:00Z", EXPIRES_AT, 14)
+    assert badge_label("final", soon) == "Expires soon"
+    today = classify("2027-01-14T08:00:00Z", EXPIRES_AT, 14)
+    assert badge_label("final", today) == "Expires today"
+    assert badge_label("draft", today) == "Draft · Expires today"
+
+
+def test_badge_is_silent_outside_the_warning_window():
+    ok = classify("2026-12-30T12:00:00Z", EXPIRES_AT, 14)
+    assert badge_label("final", ok) == ""
+    assert badge_label("final", None) == ""
+    assert badge_label("draft", None) == "Draft"
+    expired = classify("2027-01-15T00:00:00Z", EXPIRES_AT, 14)
+    assert badge_label("final", expired) == "Expired"

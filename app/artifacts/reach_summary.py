@@ -24,6 +24,13 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _MANAGE_LEVELS = ("manage", "owner", "admin")
+# Who may see individual grantees named — the same viewers the page shows its
+# owner-only People list to. Everyone else gets a count (PR #2961 review).
+_NAMES_PEOPLE_LEVELS = ("owner", "admin")
+
+
+def _people_count(n: int) -> str:
+    return f"{n} person shared directly" if n == 1 else f"{n} people shared directly"
 
 
 def _join(names: list[str]) -> str:
@@ -68,7 +75,11 @@ def compose_reach_summary(
     as its own list rather than folded into "Only people in: ..." so a
     person is always named as a person, never mistaken for a group name. A
     person with ``level == "manage"`` is named in the "can manage" detail
-    line alongside any managing groups."""
+    line alongside any managing groups.
+
+    People are NAMED only to the owner or an admin — the viewers the page
+    shows its People list to. Any other viewer (a Reader, an Editor) gets a
+    count ("2 people shared directly") in every sentence, never a name."""
     people = people or []
     uncovered_people_names = uncovered_people_names or []
     can_manage = viewer_level in _MANAGE_LEVELS
@@ -78,7 +89,9 @@ def compose_reach_summary(
 
     # -- who can open it ------------------------------------------------------
     groups = [g for g in shared_with if not g.get("is_everyone")]
+    names_people = viewer_level in _NAMES_PEOPLE_LEVELS
     person_names = [str(p["name"]) for p in people]
+    people_phrase = _and_join(person_names) if names_people else _people_count(len(people))
     if anonymous_possible:
         who = "Anyone with the link"
     elif is_public:
@@ -90,19 +103,22 @@ def compose_reach_summary(
             "Only people in: "
             + _and_join([str(g["name"]) for g in groups])
             + ", plus "
-            + _and_join(person_names)
-            + " (shared directly)"
+            + (people_phrase + " (shared directly)" if names_people else people_phrase)
         )
     elif groups:
         who = "Only people in: " + _join([str(g["name"]) for g in groups])
     elif person_names:
-        who = "Only " + _and_join(person_names)
+        who = "Only " + people_phrase
     else:
         who = "Only you" if viewer_is_owner else f"Only {owner_label}"
     if is_public and has_password:
         who += " — password required"
     managers = [str(g["name"]) for g in shared_with if g.get("level") == "manage"]
-    managers += [str(p["name"]) for p in people if p.get("level") == "manage"]
+    managing_people = [str(p["name"]) for p in people if p.get("level") == "manage"]
+    if names_people:
+        managers += managing_people
+    elif managing_people:
+        managers.append(_people_count(len(managing_people)))
     detail = "You own it" if viewer_is_owner else f"{owner_label} owns it"
     if managers:
         detail += f"; {_join(managers)} can manage"
@@ -160,13 +176,18 @@ def compose_reach_summary(
                     }
                 )
             if uncovered_people_names and account_audience_names is not None:
-                names = _join(uncovered_people_names)
                 # Same rule as the group check above, for people shared with
-                # directly rather than through a group.
+                # directly rather than through a group. A manager who is not
+                # the owner is still warned (never a false "OK"), by count.
+                subject = (
+                    f"{_join(uncovered_people_names)} can open this artifact directly"
+                    if names_people
+                    else f"{_people_count(len(uncovered_people_names))} can open this artifact"
+                )
                 checks.append(
                     {
                         "tone": "danger",
-                        "text": f"{names} can open this artifact directly but the account may not serve them — "
+                        "text": f"{subject} but the account may not serve them — "
                         "the numbers are blocked for every reader until this is fixed. "
                         "Narrow the sharing or ask an admin to widen the account's audience.",
                     }

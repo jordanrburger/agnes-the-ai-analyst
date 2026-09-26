@@ -177,20 +177,30 @@ def _apply_artifact_levels(
     return _artifact_levels(resource_id, **tx)
 
 
-def _resolve_share_users(users: list[ShareUser], owner_id: str | None) -> dict[str, str]:
+def _resolve_share_users(
+    users: list[ShareUser], owner_id: str | None, stored: dict[str, str] | None = None
+) -> dict[str, str]:
     """``users`` (email + level) -> ``{user_id: stored level}``.
 
-    Only an active HUMAN account can hold a direct grant: an unknown,
-    deactivated or service/system account answers ``422 unknown_user`` naming
-    the email (spec §1 Validation). The owner is dropped — ownership already
-    grants everything, so their row would be a no-op. The same person twice
-    keeps the stronger level. Runs only after ownership was authorised, so a
+    Only an active HUMAN account can be GRANTED: an unknown, deactivated or
+    service/system account answers ``422 unknown_user`` naming the email
+    (spec §1 Validation). The owner is dropped — ownership already grants
+    everything, so their row would be a no-op. The same person twice keeps
+    the stronger level. Runs only after ownership was authorised, so a
     stranger cannot probe which addresses exist.
+
+    ``stored`` is the artifact's current direct grants (``{user_id: level}``).
+    ``users`` is an end state, so removing one person resends everyone else;
+    a grantee deactivated since they were shared with must not make that
+    removal fail (PR #2961 review). A deactivated account already holding a
+    grant at the requested level or higher is therefore RETAINED (or
+    narrowed); only a person the request adds or raises must be active.
     """
-    from app.artifacts.access import normalize_level
+    from app.artifacts.access import at_least, normalize_level
     from src.repositories import users_repo
     from src.service_accounts import HUMAN_KIND
 
+    stored = stored or {}
     rank = {"read": 1, "contribute": 2, "manage": 3}
     out: dict[str, str] = {}
     for entry in users:
@@ -206,9 +216,11 @@ def _resolve_share_users(users: list[ShareUser], owner_id: str | None) -> dict[s
             )
         email = (entry.email or "").strip()
         row = users_repo().get_by_email_ci(email) if email else None
-        if row is None or row.get("active") is False or (row.get("kind") or HUMAN_KIND) != HUMAN_KIND:
+        if row is None or (row.get("kind") or HUMAN_KIND) != HUMAN_KIND:
             raise HTTPException(status_code=422, detail={"error": "unknown_user", "email": email})
         user_id = str(row["id"])
+        if row.get("active") is False and not (user_id in stored and at_least(stored[user_id], level)):
+            raise HTTPException(status_code=422, detail={"error": "unknown_user", "email": email})
         if owner_id is not None and user_id == str(owner_id):
             continue
         if rank.get(level, 0) > rank.get(out.get(user_id, ""), 0):
@@ -468,7 +480,9 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
         )
 
 
-def _guard_artifact_audience(resource_id: str, group_ids: list[str] | None, user_ids: list[str] | None = None) -> None:
+def _guard_artifact_audience(
+    resource_id: str, group_ids: list[str] | None, user_grants: dict[str, str] | None = None
+) -> None:
     """Refuse a share that would hand an artifact's ``shared``-mode backing
     account's authority to a group outside its audience (Task 4, spec §2.1).
 
@@ -480,47 +494,81 @@ def _guard_artifact_audience(resource_id: str, group_ids: list[str] | None, user
     group); the ``everyone`` sentinel is the ``Everyone`` group too, so it
     passes only for an account whose audience names ``Everyone``.
 
-    ``group_ids`` / ``user_ids`` follow the audience module's convention:
-    ``None`` is the stored state (that side is untouched by this request), a
-    list is the prospective end state. So adding an uncovered person is
-    refused, and removing one never is. The refusal names the uncovered
-    people (``uncovered_people``) so the dialog can say who.
+    ``group_ids`` / ``user_grants`` (``{user_id: level}``) follow the
+    audience module's convention: ``None`` is the stored state (that side is
+    untouched by this request), a value is the prospective end state. The
+    refusal names the uncovered people (``uncovered_people``) so the dialog
+    can say who.
 
-    A PURE removal is exempt outright, before ``audience_ok`` runs at all:
-    ``group_ids is None`` (the caller's own ``groups_touched`` check already
-    means groups AND levels are both untouched) and the requested
-    ``user_ids`` are a subset of what is already stored. Otherwise a
-    people-only un-share request would be blocked by an UNRELATED, already-
-    stored condition it never asked to change — the account's audience
-    narrowed after the artifact was first shared with a group, or with a
-    person, that this request does not touch at all. Narrowing the
-    audience is exactly what a removal does, never the reverse, so there is
-    nothing here to refuse.
+    The rule (PR #2961 review) — only what a request WIDENS is judged:
+
+    * A request that only NARROWS — removes groups or people, lowers a
+      level, adds nothing and raises no person — is never refused. The
+      account's audience may have narrowed after the stored sharing was
+      written; that must never trap an owner who is trying to take access
+      away.
+    * A request that ADDS a group (one not among the stored grant groups,
+      either layer) validates the full prospective audience, as a new
+      group widens who the account's data reaches.
+    * Otherwise, a request that adds or raises people validates only those
+      people: each must be covered. A stored group or person the request
+      leaves in place is pre-existing state it does not widen.
+
+    A group's level (Commenter/Editor) does not change who reaches the
+    artifact, so raising it on an already-shared group is not a widening.
     """
-    from app.artifacts.access import audience_ok
-    from src.repositories import artifacts_repo
+    from app.artifacts.access import at_least, audience_ok
+    from src.artifacts.audience import everyone_group_id
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import artifacts_repo, resource_grants_repo
 
     artifact = artifacts_repo().get(resource_id)
     if artifact is None:
         return  # 404 already raised by `_require_owned` before this runs
-    if group_ids is None and user_ids is not None:
-        stored_user_ids = {g["user_id"] for g in artifacts_repo().user_grants_for(resource_id)}
-        if set(user_ids) <= stored_user_ids:
-            return
+
+    def _norm(group_id: str) -> str:
+        return everyone_group_id() if group_id == EVERYONE_TARGET_ID else str(group_id)
+
     requested = [g for g in group_ids if g] if group_ids is not None else None
-    if not audience_ok(artifact, requested, user_ids):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "audience_exceeded",
-                "uncovered_people": _uncovered_people(artifact, user_ids),
-                "hint": (
-                    "this artifact runs its data under a service account whose artifact "
-                    "audience does not cover one or more of these groups or people — narrow "
-                    "the sharing, or ask an admin to widen the account's artifact audience"
-                ),
-            },
+    if requested is not None:
+        # Both grant layers, as `ArtifactsService.share_group_ids` reads them
+        # -- inlined rather than calling `service()`, which builds every
+        # artifact repo (comments, watches...) just to read two of them.
+        stored_groups = {
+            _norm(row["group_id"])
+            for row in resource_grants_repo().list_all(resource_type="artifact")
+            if row.get("resource_id") == resource_id and row.get("group_id")
+        }
+        stored_groups.update(
+            _norm(row["group_id"]) for row in artifacts_repo().grants_for(resource_id) if row.get("group_id")
         )
+        if any(_norm(g) not in stored_groups for g in requested):
+            user_ids = list(user_grants) if user_grants is not None else None
+            if not audience_ok(artifact, requested, user_ids):
+                _raise_audience_exceeded(_uncovered_people(artifact, user_ids))
+            return
+    if user_grants is None:
+        return
+    stored = {g["user_id"]: g["level"] for g in artifacts_repo().user_grants_for(resource_id)}
+    widened = [uid for uid, level in user_grants.items() if uid not in stored or not at_least(stored[uid], level)]
+    uncovered = _uncovered_people(artifact, widened) if widened else []
+    if uncovered:
+        _raise_audience_exceeded(uncovered)
+
+
+def _raise_audience_exceeded(uncovered_people: list[dict[str, Any]]) -> None:
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "error": "audience_exceeded",
+            "uncovered_people": uncovered_people,
+            "hint": (
+                "this artifact runs its data under a service account whose artifact "
+                "audience does not cover one or more of these groups or people — narrow "
+                "the sharing, or ask an admin to widen the account's artifact audience"
+            ),
+        },
+    )
 
 
 def _uncovered_people(artifact: dict, user_ids: list[str] | None) -> list[dict[str, Any]]:
@@ -626,7 +674,15 @@ def _validate_and_write_artifact_shares(
     if owner_id != user["id"] and not admin:
         raise HTTPException(status_code=404, detail="resource_not_found")
 
-    user_grants = _resolve_share_users(payload.users, owner_id) if payload.users is not None else None
+    user_grants = (
+        _resolve_share_users(
+            payload.users,
+            owner_id,
+            {g["user_id"]: g["level"] for g in repo.user_grants_for(resource_id)},
+        )
+        if payload.users is not None
+        else None
+    )
     groups_touched = payload.group_ids is not None or artifact_levels is not None
     group_ids: list[str] | None = None
     audience_groups: list[str] | None = None
@@ -638,6 +694,17 @@ def _validate_and_write_artifact_shares(
             else sorted(current_share_group_ids("artifact", resource_id) & shareable)
         )
         group_ids = list(dict.fromkeys([*base, *read_groups]))
+        if artifact_levels is None and payload.group_ids is not None:
+            # `group_ids` alone is the desired end state for groups: a group
+            # left out loses its Commenter/Editor level as well, or a
+            # "removed" group kept Editor access through `artifact_grants`
+            # (PR #2961 review). Kept groups keep their level; a level on a
+            # group outside the caller's shareable set is left untouched by
+            # `_apply_artifact_levels`, as before.
+            kept = set(group_ids)
+            artifact_levels = {
+                g: level for g, level in _artifact_levels(resource_id).items() if g in kept and g in shareable
+            }
         # Validate EVERYTHING before the first write (ninth review). A
         # `contribute`/`manage` level alone gives read access
         # (`effective_level`), so the groups it names are part of both the
@@ -646,7 +713,7 @@ def _validate_and_write_artifact_shares(
         audience_groups = list(dict.fromkeys([*group_ids, *(artifact_levels or {})]))
         if {g for g in audience_groups if g} - shareable:
             raise HTTPException(status_code=403, detail="group_not_shareable")
-    _guard_artifact_audience(resource_id, audience_groups, list(user_grants) if user_grants is not None else None)
+    _guard_artifact_audience(resource_id, audience_groups, user_grants)
 
     result: dict | None = None
     diff: GrantDiff | None = None

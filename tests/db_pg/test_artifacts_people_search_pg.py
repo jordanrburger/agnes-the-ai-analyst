@@ -76,6 +76,18 @@ def test_excludes_service_inactive_and_caller(pg_engine, repo):
     assert {m["user_id"] for m in matches} == {"u-active"}
 
 
+def test_returns_only_human_accounts_like_the_share_resolver(pg_engine, repo):
+    """The picker must offer exactly the accounts ``_resolve_share_users``
+    will accept as a grantee — human only. It used to exclude just the
+    service and system kinds, so any other non-human kind was offered and
+    then refused on save (PR #2961 review, round 2)."""
+    _mk_user(pg_engine, id="u-human", email="kind-match@example.com", name="Match")
+    _mk_user(pg_engine, id="u-bot", email="bot-match@example.com", name="Match", kind="bot")
+
+    matches = repo.search_people("match", exclude_user_id="caller", limit=10)
+    assert {m["user_id"] for m in matches} == {"u-human"}
+
+
 def test_cap_10(pg_engine, repo):
     for i in range(15):
         _mk_user(pg_engine, id=f"u-cap-{i}", email=f"cap{i}@example.com", name="Capped")

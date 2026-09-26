@@ -160,5 +160,91 @@
     return detectExplicit(nodes) || detectHr(nodes) || detectHeading(nodes) || detectSingle(nodes);
   }
 
-  global.AgnesSlideModel = { detect: detect };
+  /* --- DOM-free helpers present.js delegates to ------------------------- */
+
+  /* Which element the slide walk starts from, given how many `<article>`
+     and `<main>` elements (Agnes chrome excluded) the document has: a
+     single `article` wins even inside a single `main` (`<main><article>`
+     is the common shape), then a single `main`, else `<body>`. */
+  function pickRootTag(counts) {
+    if (counts.article === 1) { return "article"; }
+    if (counts.main === 1) { return "main"; }
+    return "body";
+  }
+
+  var CONTAINER_TAGS = { div: true, section: true, main: true, article: true };
+  var NEVER_RENDERED = { script: true, style: true, template: true, noscript: true };
+
+  /* True when a child descriptor `{kind, tag, chrome, empty, text}` carries
+     content of its own: a non-whitespace text node, or an element that is
+     neither Agnes chrome, a never-rendered tag, nor empty (no rendered
+     content of its own — see `empty` below). */
+  function isContentChild(c) {
+    if (c.kind === "text") { return !!(c.text && /\S/.test(c.text)); }
+    if (c.kind !== "element") { return false; }
+    if (c.chrome || NEVER_RENDERED[c.tag]) { return false; }
+    return !c.empty;
+  }
+
+  /* Given a level's children descriptors and the index of the one child
+     that leads toward a candidate content root (an `<article>`/`<main>`
+     picked by `pickRootTag`, or a wrapper `singleContainerChild` is about
+     to descend into), true when every OTHER child at this level carries no
+     content of its own. Narrowing to `targetIndex` is safe exactly when
+     this holds at every level between the document root and the
+     candidate — a sibling like `<header>Overview</header>` blocks it, an
+     empty or chrome-only one does not. */
+  function siblingsAreContentFree(children, targetIndex) {
+    for (var i = 0; i < children.length; i++) {
+      if (i === targetIndex) { continue; }
+      if (isContentChild(children[i])) { return false; }
+    }
+    return true;
+  }
+
+  /* Given the current root's child nodes as `{kind, tag, chrome, isSlide,
+     text}`, returns the index of the one child the walk should descend
+     into — a generic wrapper `<div>`/`<section>`/`<main>`/`<article>` that
+     is the root's ONLY meaningful child (Agnes chrome, never-rendered
+     elements and whitespace text ignored) — or -1 when the root is already
+     where the content starts. A lone explicit slide mark is not descended
+     into: it is one slide, not a wrapper to split. */
+  function singleContainerChild(children) {
+    var found = -1;
+    for (var i = 0; i < children.length; i++) {
+      var c = children[i];
+      if (c.kind === "text") {
+        if (c.text && /\S/.test(c.text)) { return -1; }
+        continue;
+      }
+      if (c.chrome || NEVER_RENDERED[c.tag]) { continue; }
+      if (found !== -1) { return -1; }
+      found = i;
+    }
+    if (found === -1) { return -1; }
+    var only = children[found];
+    return CONTAINER_TAGS[only.tag] && !only.isSlide ? found : -1;
+  }
+
+  /* The `class` attribute to leave on `<html>` on exit: the CURRENT value
+     minus only the presenter's own tokens, so a class the author's script
+     toggled while presenting survives. When what remains is exactly the
+     entry-time token list, the entry-time string itself (or its absence,
+     `null`) comes back, byte for byte. */
+  function classAttrWithout(original, current, ownTokens) {
+    var own = {};
+    ownTokens.forEach(function (t) { own[t] = true; });
+    var remaining = (current || "").split(/\s+/).filter(function (t) { return t && !own[t]; });
+    var before = (original || "").split(/\s+/).filter(Boolean);
+    if (remaining.join(" ") === before.join(" ")) { return original; }
+    return remaining.join(" ");
+  }
+
+  global.AgnesSlideModel = {
+    detect: detect,
+    pickRootTag: pickRootTag,
+    singleContainerChild: singleContainerChild,
+    siblingsAreContentFree: siblingsAreContentFree,
+    classAttrWithout: classAttrWithout
+  };
 })(typeof window !== "undefined" ? window : globalThis);

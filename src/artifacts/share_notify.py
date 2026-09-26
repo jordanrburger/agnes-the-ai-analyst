@@ -40,7 +40,7 @@ def _reader_url(artifact: dict) -> str | None:
 
 
 def _plain_text(sharer_name: str, title: str, role: str, url: str | None) -> str:
-    line = f'{sharer_name} shared "{title}" with you as {role}.'
+    line = f"{sharer_name} shared “{title}” with you as {role}."
     return f"{line}\n{url}" if url else line
 
 

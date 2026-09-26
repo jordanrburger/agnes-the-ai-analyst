@@ -88,3 +88,47 @@ class TestCli:
         (tmp_path / "durations.json").write_text("{}")
         with pytest.raises(SystemExit):
             main(["--splits", "8", "--group", "9", "--durations", "durations.json", "tests"])
+
+
+class TestShardFilesOption:
+    """``--shard-files`` (root ``conftest.py``) filters what pytest collects from directory arguments."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def _collect(self, tmp_path, listing: str, *args: str):
+        import subprocess
+        import sys
+
+        shard_list = tmp_path / "shard.txt"
+        shard_list.write_text(listing)
+        return subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "--collect-only",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "-p",
+                "no:randomly",
+                "--shard-files",
+                str(shard_list),
+                *args,
+            ],
+            cwd=self.ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_only_the_listed_files_are_collected_from_a_directory(self, tmp_path):
+        result = self._collect(tmp_path, "tests/test_shard_files.py\n", "tests/", "--ignore=tests/db_pg")
+        files = {line.split("::", 1)[0] for line in result.stdout.splitlines() if "::" in line}
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert files == {"tests/test_shard_files.py"}
+
+    def test_an_empty_list_is_a_usage_error_not_an_empty_run(self, tmp_path):
+        result = self._collect(tmp_path, "\n", "tests/test_shard_files.py")
+        assert result.returncode == 4, result.stdout + result.stderr
+        assert "lists no test files" in result.stdout + result.stderr
