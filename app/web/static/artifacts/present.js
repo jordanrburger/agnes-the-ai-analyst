@@ -199,6 +199,10 @@ html.agnes-presenting.agnes-present-scroll body {
     return !!(node && node.nodeType === 1 && node.hasAttribute && node.hasAttribute("data-agnes-chrome"));
   }
 
+  // Elements that never render content and must not be treated as slide
+  // content by buildDescriptors below.
+  var SKIP_TAGS = { script: true, style: true, template: true, noscript: true };
+
   function pickContentRoot() {
     var mains = document.querySelectorAll("main, article");
     var candidates = [];
@@ -220,8 +224,15 @@ html.agnes-presenting.agnes-present-scroll body {
     function walk(node, depth, parentIndex) {
       if (node.nodeType === 1) {
         if (isChromeNode(node)) { return; }
+        var tag0 = node.tagName.toLowerCase();
+        // Never-rendered elements are not "content": a trailing <script>
+        // or <style> appended after the document's real content (or a
+        // <template>/<noscript> anywhere in it) must not read as an extra
+        // slide-model node — e.g. a trailing <hr> followed by an appended
+        // <script> would otherwise look like one more section to split on.
+        if (SKIP_TAGS[tag0]) { return; }
         var idx = nodes.length;
-        var tag = node.tagName.toLowerCase();
+        var tag = tag0;
         var level = HEADING_RE.test(tag) ? parseInt(tag.slice(1), 10) : null;
         var isSlide = node.hasAttribute("data-slide") ||
           (node.classList && node.classList.contains("slide"));

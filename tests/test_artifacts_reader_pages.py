@@ -352,6 +352,30 @@ def test_status_bar_css_byte_identical():
     assert embedded.strip() == css.strip(), "status-bar.css and status-bar.js's CSS constant have drifted"
 
 
+def test_present_js_skips_never_rendered_tags_when_building_slide_descriptors():
+    """A trailing ``<hr>`` followed by an appended ``<script>`` (or a
+    ``<style>``/``<template>``/``<noscript>`` anywhere in the document) must
+    not read as one more slide-model node — those elements never render
+    content (final-review finding B4). Not expressible through the DOM-free
+    ``slide-model.js`` node harness (it consumes descriptors, not a live
+    DOM), so pinned here as a grep on the DOM-walking code that builds them."""
+    js = _code(STATIC / "present.js")
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*script:\s*true", js)
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*style:\s*true", js)
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*template:\s*true", js)
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*noscript:\s*true", js)
+    assert "if (SKIP_TAGS[tag0]) { return; }" in js
+
+
+def test_read_notice_button_is_marked_as_agnes_chrome():
+    """The readership disclosure button must be excluded from the
+    presenter's slide-model walk (``isChromeNode`` gates on
+    ``data-agnes-chrome``), same as the reader menu and status bars
+    (final-review finding B4)."""
+    js = (STATIC / "read-notice.js").read_text()
+    assert 'note.setAttribute("data-agnes-chrome", "");' in js
+
+
 def test_status_badge_and_menu_button_lift_above_the_presenter_toolbar():
     """The collapsed status badge (bottom-left) and the reader-menu button
     (bottom-right) both sit at the same z-index/edge as the presenter
