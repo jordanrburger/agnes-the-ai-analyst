@@ -66,6 +66,7 @@ class FakeArtifactsRepo:
         self._versions: dict[tuple[str, int], dict] = {}
         self._counters: dict[tuple[str, str, str], int] = {}
         self._grants: dict[tuple[str, str], str] = {}
+        self._user_grants: dict[tuple[str, str], dict] = {}
         self._next_id = 0
 
     def _new_id(self, prefix: str) -> str:
@@ -322,6 +323,18 @@ class FakeArtifactsRepo:
 
     def remove_grant(self, artifact_id: str, group_id: str) -> None:
         self._grants.pop((artifact_id, group_id), None)
+
+    # -- direct, per-user grants (migration 0167, Task 8's people panel) --
+    def user_grants_for(self, artifact_id: str) -> list[dict]:
+        return [
+            {"user_id": uid, "email": v["email"], "name": v["name"], "level": v["level"]}
+            for (pid, uid), v in self._user_grants.items()
+            if pid == artifact_id
+        ]
+
+    def set_user_grant(self, artifact_id: str, user_id: str, email: str, name: str | None, level: str) -> None:
+        """Test-only seeding helper — the fake has no `users` table to join."""
+        self._user_grants[(artifact_id, user_id)] = {"email": email, "name": name, "level": level}
 
     # -- blob-deletion outbox -------------------------------------------
     def enqueue_blob_deletions(self, conn, artifact_id, keys) -> None:

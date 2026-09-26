@@ -15333,6 +15333,13 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
+    # Direct, per-person grants (migration 0167) — the People & access
+    # panel's people list, owner-only like the group edit controls; a
+    # failure here should not break the rest of the page.
+    try:
+        shared_users = svc.repo.user_grants_for(pub["id"])
+    except Exception:
+        shared_users = []
     # People & access shows how many people each group holds — one count per
     # shared group, on this page only (list pages batch `shared_with` and
     # never pay for it). An unreadable count is simply not shown.
@@ -15403,6 +15410,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
                 else visibility_for("artifact", pub["id"])
             ),
             "shared_with": shared_with,
+            "shared_users": shared_users,
             "reach": reach,
             "data_settings": data_settings,
             "viewer_authors": viewer_authors,
