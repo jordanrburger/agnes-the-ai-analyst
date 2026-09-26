@@ -393,22 +393,26 @@ def _check_people_rate(user_id: str) -> None:
 @router.get("/people", response_model=ArtifactPeopleSearchResponse, response_model_exclude_unset=True)
 def search_people(
     q: str = Query(...),
-    limit: int = Query(default=10, ge=1),
+    limit: int = Query(default=10, ge=1, le=10),
     user: Any = Depends(get_current_user),
 ) -> dict:
     """Type-ahead search backing the "Add person" sharing picker (spec §1).
 
-    Any signed-in human — not gated by the artifacts feature (``_service``
-    is not a dependency here, only ``users_repo()``, which fails clean with
-    the typed ``501`` on a DuckDB-backed instance on its own). ``q`` must be
-    2-64 characters after trimming, else ``422 invalid_query``. ``limit``
-    defaults to and is capped at 10 regardless of what the caller asks for.
-    CLI and MCP callers add a person by email directly and never need this
-    endpoint — see the ``_EXEMPT`` entry in
+    Any signed-in human. Gated on ``artifacts.enabled`` like
+    ``mint_embed_codes`` above (``404 artifacts_disabled`` when the feature
+    is off) rather than through ``_service`` — this route needs no artifact
+    service, only ``users_repo()``, which fails clean with the typed ``501``
+    on a DuckDB-backed instance on its own. ``q`` must be 2-64 characters
+    after trimming, else ``422 invalid_query``. ``limit`` defaults to and is
+    capped at 10. CLI and MCP callers add a person by email directly and
+    never need this endpoint — see the ``_EXEMPT`` entry in
     ``tests/test_documentation_api_triple_surface.py``.
     """
+    from app import instance_config
     from src.repositories import users_repo
 
+    if not instance_config.artifacts_config().get("enabled"):
+        raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})
     uid = pub_access.require_person(user)
     query = q.strip()
     if len(query) < 2 or len(query) > 64:

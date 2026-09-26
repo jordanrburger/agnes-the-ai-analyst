@@ -11647,13 +11647,14 @@ export interface paths {
          * Search People
          * @description Type-ahead search backing the "Add person" sharing picker (spec §1).
          *
-         *     Any signed-in human — not gated by the artifacts feature (``_service``
-         *     is not a dependency here, only ``users_repo()``, which fails clean with
-         *     the typed ``501`` on a DuckDB-backed instance on its own). ``q`` must be
-         *     2-64 characters after trimming, else ``422 invalid_query``. ``limit``
-         *     defaults to and is capped at 10 regardless of what the caller asks for.
-         *     CLI and MCP callers add a person by email directly and never need this
-         *     endpoint — see the ``_EXEMPT`` entry in
+         *     Any signed-in human. Gated on ``artifacts.enabled`` like
+         *     ``mint_embed_codes`` above (``404 artifacts_disabled`` when the feature
+         *     is off) rather than through ``_service`` — this route needs no artifact
+         *     service, only ``users_repo()``, which fails clean with the typed ``501``
+         *     on a DuckDB-backed instance on its own. ``q`` must be 2-64 characters
+         *     after trimming, else ``422 invalid_query``. ``limit`` defaults to and is
+         *     capped at 10. CLI and MCP callers add a person by email directly and
+         *     never need this endpoint — see the ``_EXEMPT`` entry in
          *     ``tests/test_documentation_api_triple_surface.py``.
          */
         get: operations["search_people_api_artifacts_people_get"];

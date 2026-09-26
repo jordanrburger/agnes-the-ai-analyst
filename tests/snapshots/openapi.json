@@ -24029,7 +24029,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "0.101.0"
+    "version": "1.1.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -55137,7 +55137,7 @@
     },
     "/api/artifacts/people": {
       "get": {
-        "description": "Type-ahead search backing the \"Add person\" sharing picker (spec \u00a71).\n\nAny signed-in human \u2014 not gated by the artifacts feature (``_service``\nis not a dependency here, only ``users_repo()``, which fails clean with\nthe typed ``501`` on a DuckDB-backed instance on its own). ``q`` must be\n2-64 characters after trimming, else ``422 invalid_query``. ``limit``\ndefaults to and is capped at 10 regardless of what the caller asks for.\nCLI and MCP callers add a person by email directly and never need this\nendpoint \u2014 see the ``_EXEMPT`` entry in\n``tests/test_documentation_api_triple_surface.py``.",
+        "description": "Type-ahead search backing the \"Add person\" sharing picker (spec \u00a71).\n\nAny signed-in human. Gated on ``artifacts.enabled`` like\n``mint_embed_codes`` above (``404 artifacts_disabled`` when the feature\nis off) rather than through ``_service`` \u2014 this route needs no artifact\nservice, only ``users_repo()``, which fails clean with the typed ``501``\non a DuckDB-backed instance on its own. ``q`` must be 2-64 characters\nafter trimming, else ``422 invalid_query``. ``limit`` defaults to and is\ncapped at 10. CLI and MCP callers add a person by email directly and\nnever need this endpoint \u2014 see the ``_EXEMPT`` entry in\n``tests/test_documentation_api_triple_surface.py``.",
         "operationId": "search_people_api_artifacts_people_get",
         "parameters": [
           {
@@ -55155,6 +55155,7 @@
             "required": false,
             "schema": {
               "default": 10,
+              "maximum": 10,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
