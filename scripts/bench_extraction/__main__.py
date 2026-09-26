@@ -98,7 +98,13 @@ def _resolve_arms(models_arg: str, registry_path: Path, ontology_yaml: Path, sch
     unknown = [k for k in keys if k not in registry]
     if unknown:
         raise BenchError(f"unknown model(s) {unknown}; declared models: {sorted(registry)}")
-    return {key: build_arm(registry[key], schema=schema, ontology_yaml=ontology_yaml) for key in keys}
+    # One instance per declared extractor for the whole run, so a stage and its
+    # base -- `haiku` and `haiku+jev-gate` -- are scored on the same base output.
+    shared: dict[str, Arm] = {}
+    return {
+        key: build_arm(registry[key], schema=schema, ontology_yaml=ontology_yaml, registry=registry, shared=shared)
+        for key in keys
+    }
 
 
 def _run_over_corpus(arm: Arm, docs: list[Document]) -> list[ArmResult]:
@@ -125,6 +131,13 @@ def _run_over_corpus(arm: Arm, docs: list[Document]) -> list[ArmResult]:
             f"model {arm.name!r} failed on all {len(docs)} document(s) in this run; "
             "refusing to report that as a clean zero-result pass"
         )
+    # An arm that needs the whole corpus (e.g. adjudicating entity ids that
+    # different documents mention) may post-process every per-document result
+    # at once. It returns per-document results, so the per-document breakdown
+    # and the merged aggregate cannot disagree.
+    finalize = getattr(arm, "finalize", None)
+    if finalize is not None:
+        results = finalize(results, docs)
     return results
 
 
