@@ -208,6 +208,74 @@ def _msg_claim_key(chat_id: str, client_msg_id: str) -> str:
     return f"chat-msg-claim:{chat_id}:{client_msg_id}"
 
 
+# Bound on how many times claim_user_message's cleanup re-awaits the acquire
+# (or release) task after a repeat CancelledError before it gives up waiting
+# — only same-process repeat cancellation racks up iterations here (each one
+# needs the outer caller to cancel this coroutine again, and only while the
+# task is genuinely still pending), so this is a defensive ceiling against a
+# pathological run of them, not a count any real caller should approach.
+_CLAIM_CLEANUP_MAX_ATTEMPTS = 50
+
+
+class _Pending:
+    """Sentinel: the claim task has neither finished nor been cancelled yet
+    (see ``_resolve_claim_task_past_cancellation``) — distinct from ``False``
+    so a genuinely-still-running task is never mistaken for one that lost."""
+
+
+_PENDING = _Pending()
+
+
+def _resolve_claim_task_past_cancellation(
+    task: asyncio.Task, chat_id: str, client_msg_id: str | None
+) -> bool | _Pending:
+    """``task``'s outcome WITHOUT awaiting it.
+
+    ``claim_user_message``'s cleanup must never ``await`` a task that is
+    already done: ``Future.__await__`` returns or raises immediately for a
+    finished future rather than suspending, so a ``while True`` that keeps
+    re-awaiting one (because this coroutine keeps getting cancelled again)
+    would spin the event loop instead of yielding to it — exactly what
+    happens once a shutdown cancels ``task`` itself, not just this
+    coroutine's await of it (e.g. a loop-shutdown sweep cancelling every
+    task). This is the single place that inspects ``task`` before deciding
+    whether to await it again.
+
+    Returns ``_PENDING`` while genuinely still running (safe to re-await), the
+    real result once it finished normally, or ``False`` once it was cancelled
+    outright — but in the cancelled case ALSO fires a best-effort, un-awaited
+    release for ``(chat_id, client_msg_id)`` first: nothing will ever again
+    report whether the worker thread behind ``task`` went on to win the
+    lease anyway, so cleanup cannot simply treat "unknown" as "no claim to
+    worry about".
+    """
+    if not task.done():
+        return _PENDING
+    if task.cancelled():
+        _schedule_best_effort_late_release(chat_id, client_msg_id)
+        return False
+    try:
+        return bool(task.result())
+    except Exception:
+        return False
+
+
+def _schedule_best_effort_late_release(chat_id: str, client_msg_id: str | None) -> None:
+    """Fire a release of this claim without awaiting it — used once a claim
+    task's own cancellation means nothing will ever report whether its
+    worker thread went on to win the lease. Not a guarantee the orphan
+    window is closed (the real acquire may complete after this fires and
+    re-claim it, which this cannot undo), but it costs nothing and, unlike
+    an awaited retry, cannot block a shutdown that is already tearing down
+    every task.
+    """
+    task = asyncio.ensure_future(release_user_message_claim(chat_id, client_msg_id))
+    # release_user_message_claim already catches everything it can raise;
+    # this only guards the should-be-impossible case of something else
+    # slipping through, so asyncio never logs it as "never retrieved".
+    task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+
+
 def _agent_uses_git_broker(agent_id: object) -> bool:
     """Whether a native sandbox for ``agent_id`` gets the git broker leg (§D).
 
@@ -283,13 +351,25 @@ async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
     scheduled as its own task and shielded from this coroutine's
     cancellation so it can be awaited to its real outcome from the
     ``except`` handler, and a claim it did win is handed back before the
-    ``CancelledError`` is re-raised. Cleanup itself re-shields on every
-    further cancellation (a shutdown drain, or any caller, cancelling this
-    same await again) rather than giving up on the first repeat: ``shield``
-    only protects ``acquire``/the release call from being torn down, not this
-    coroutine's own await points from receiving another ``CancelledError``,
-    so a single non-looping ``try/except`` here would report a win as a loss
-    and skip the release it exists to perform.
+    ``CancelledError`` is re-raised.
+
+    Cleanup re-shields on a further ``CancelledError`` (a shutdown drain, or
+    any caller, cancelling this same await again) instead of giving up on the
+    first repeat — but ONLY while ``acquire`` itself is not yet done: a
+    finished (or cancelled) ``Future``/``Task`` raises or returns immediately
+    on ``await`` without ever suspending, so re-awaiting one in a bare
+    ``while True`` would spin the event loop instead of yielding to it —
+    exactly what happens if shutdown cancels ``acquire`` directly (e.g. a
+    loop-shutdown sweep cancelling every task), not just this coroutine's
+    await of it. ``acquire.done()`` is checked before every re-await so the
+    loop always terminates. A cancelled ``acquire`` cannot be waited on for
+    its real result any more (nothing will ever deliver one), but the
+    worker thread behind it may still complete and win the lease — so that
+    case fires a best-effort, un-awaited release attempt instead of treating
+    "unknown" as "no claim to worry about". The release side is bounded the
+    same way, and both loops additionally cap their retries so a pathological
+    run of repeat cancellations still terminates cleanup rather than spin
+    indefinitely.
     """
     if not client_msg_id:
         return True
@@ -304,31 +384,42 @@ async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
         )
         return await asyncio.shield(acquire)
     except asyncio.CancelledError:
-        # `acquire` keeps running on its worker thread no matter how many
-        # times THIS coroutine is cancelled — re-shielding only protects the
-        # task, not the await point above from a repeat `CancelledError`. So
-        # wait it out: keep re-awaiting the same (already-shielded) task
-        # until it actually finishes, ignoring any further cancellation in
-        # the meantime, before deciding whether there is a claim to hand
-        # back.
-        won = False
-        while True:
+        won = _resolve_claim_task_past_cancellation(acquire, chat_id, client_msg_id)
+        for _ in range(_CLAIM_CLEANUP_MAX_ATTEMPTS):
+            if not isinstance(won, _Pending):
+                break
             try:
                 won = await asyncio.shield(acquire)
                 break
             except asyncio.CancelledError:
-                continue
-            except Exception:
-                won = False
-                break
-        if won:
+                won = _resolve_claim_task_past_cancellation(acquire, chat_id, client_msg_id)
+        else:
+            # Bound exhausted with `acquire` still neither done nor
+            # resolvable — vanishingly unlikely (each iteration needs a
+            # fresh, real cancellation), but don't hold this claim's outcome
+            # a moment longer than that: same best-effort fallback as an
+            # outright-cancelled acquire.
+            won = False
+            _schedule_best_effort_late_release(chat_id, client_msg_id)
+        if won is True:
             release = asyncio.ensure_future(release_user_message_claim(chat_id, client_msg_id))
-            while True:
+            for _ in range(_CLAIM_CLEANUP_MAX_ATTEMPTS):
+                if release.done():
+                    if release.cancelled():
+                        # Same story as the acquire above: nothing will ever
+                        # report whether this release itself completed, so
+                        # fire another best-effort attempt rather than
+                        # leaving the claim held on the strength of one that
+                        # may never have run.
+                        _schedule_best_effort_late_release(chat_id, client_msg_id)
+                    break
                 try:
                     await asyncio.shield(release)
                     break
                 except asyncio.CancelledError:
                     continue
+            else:
+                _schedule_best_effort_late_release(chat_id, client_msg_id)
         raise
     except Exception:
         logger.warning(

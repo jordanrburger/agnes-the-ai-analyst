@@ -541,6 +541,81 @@ class TestUserMessageIdempotency:
 
         asyncio.run(_run())
 
+    def test_cancelling_the_acquire_task_itself_does_not_hang_cleanup(self, tmp_path, monkeypatch):
+        """Devin review on #2944: a shutdown sweep can cancel EVERY task, not
+        just this coroutine's await of the one it created for itself — e.g.
+        ``loop`` tearing down by cancelling ``asyncio.all_tasks()`` wholesale.
+        A cancelled (hence done) ``Task`` raises immediately when awaited,
+        without ever suspending, so a cleanup loop that keeps blindly
+        re-awaiting it (rather than checking ``.done()`` first) would spin
+        the event loop instead of yielding to it — the whole loop hangs, not
+        just this call. Run off the main thread with a hard wall-clock bound
+        so a regression fails this test fast instead of hanging the run."""
+        import asyncio
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import TimeoutError as FuturesTimeoutError
+
+        import app.chat.manager as mgr_mod
+        from app.coordination.factory import coordination, reset_coordination_for_tests
+
+        reset_coordination_for_tests()
+        backend = coordination()
+        real_acquire = backend.lease_acquire
+        in_acquire = threading.Event()
+        let_go = threading.Event()
+
+        def gated_acquire(name, holder_id, *, ttl_s):
+            in_acquire.set()
+            let_go.wait(5)
+            return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
+
+        # The eventual outcome once the acquire task is cancelled outright is
+        # inherently best-effort (documented on `claim_user_message`): the
+        # worker thread can still complete and win the lease AFTER cleanup's
+        # release attempt already ran and found nothing to release, so this
+        # test does not assert the final claim state (racy by design). What
+        # must hold unconditionally is that cleanup (a) never hangs and
+        # (b) still tries — recorded here via a call counter rather than by
+        # asserting the backend's state.
+        release_calls: list[tuple[str, str | None]] = []
+        real_release = mgr_mod.release_user_message_claim
+
+        async def _tracked_release(chat_id, client_msg_id):
+            release_calls.append((chat_id, client_msg_id))
+            await real_release(chat_id, client_msg_id)
+
+        monkeypatch.setattr(mgr_mod, "release_user_message_claim", _tracked_release)
+
+        async def _run():
+            outer = asyncio.ensure_future(mgr_mod.claim_user_message("chat_z", "submit-3"))
+            await asyncio.to_thread(in_acquire.wait, 5)
+            here = asyncio.current_task()
+            inner = [t for t in asyncio.all_tasks() if t is not outer and t is not here]
+            assert len(inner) == 1, f"expected exactly one inner acquire task, got {inner}"
+            acquire_task = inner[0]
+            outer.cancel()
+            acquire_task.cancel()  # the part a naive "await it again" loop can't survive
+            await asyncio.sleep(0.05)  # let both cancellations actually land
+            let_go.set()
+            with pytest.raises(asyncio.CancelledError):
+                await outer
+            assert release_calls, "cancelling the acquire task itself should still fire a best-effort release"
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(asyncio.run, _run())
+            try:
+                future.result(timeout=5)
+            except FuturesTimeoutError:
+                pytest.fail(
+                    "claim_user_message cleanup did not terminate within 5s — "
+                    "busy-loop regression on a cancelled acquire task"
+                )
+
+        reset_coordination_for_tests()
+
     def test_no_id_never_claims_anything(self, tmp_path, monkeypatch):
         """Slack, headless and the agent runtime pass no id — they must not
         start writing claims into the coordination backend."""
