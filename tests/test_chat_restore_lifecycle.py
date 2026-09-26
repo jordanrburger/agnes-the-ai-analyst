@@ -502,6 +502,45 @@ class TestUserMessageIdempotency:
 
         asyncio.run(_run())
 
+    def test_a_second_cancellation_during_cleanup_still_releases_a_won_claim(self, tmp_path, monkeypatch):
+        """Devin review on #2944: a shutdown drain (or any caller) can cancel
+        the same await point more than once. ``claim_user_message``'s cleanup
+        must not treat a SECOND ``CancelledError`` — landing while it is
+        already waiting for the worker thread's real acquire outcome — as
+        "the acquire lost"; that would skip the release and orphan the claim
+        exactly like the original bug, just one cancellation later."""
+        import asyncio
+        import threading
+
+        import app.chat.manager as mgr_mod
+        from app.coordination.factory import coordination
+
+        backend = coordination()
+        real_acquire = backend.lease_acquire
+        in_acquire = threading.Event()
+        let_go = threading.Event()
+
+        def gated_acquire(name, holder_id, *, ttl_s):
+            in_acquire.set()
+            let_go.wait(5)
+            return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
+
+        async def _run():
+            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_x", "submit-1"))
+            await asyncio.to_thread(in_acquire.wait, 5)
+            task.cancel()  # 1st cancellation: still inside the initial acquire await.
+            await asyncio.sleep(0.02)  # let it land in the cleanup branch's own await.
+            task.cancel()  # 2nd cancellation: while cleanup is re-awaiting the same task.
+            await asyncio.sleep(0.02)
+            let_go.set()  # only now does the worker thread's acquire actually finish.
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert not await mgr_mod.is_user_message_claimed("chat_x", "submit-1")
+
+        asyncio.run(_run())
+
     def test_no_id_never_claims_anything(self, tmp_path, monkeypatch):
         """Slack, headless and the agent runtime pass no id — they must not
         start writing claims into the coordination backend."""

@@ -283,7 +283,13 @@ async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
     scheduled as its own task and shielded from this coroutine's
     cancellation so it can be awaited to its real outcome from the
     ``except`` handler, and a claim it did win is handed back before the
-    ``CancelledError`` is re-raised.
+    ``CancelledError`` is re-raised. Cleanup itself re-shields on every
+    further cancellation (a shutdown drain, or any caller, cancelling this
+    same await again) rather than giving up on the first repeat: ``shield``
+    only protects ``acquire``/the release call from being torn down, not this
+    coroutine's own await points from receiving another ``CancelledError``,
+    so a single non-looping ``try/except`` here would report a win as a loss
+    and skip the release it exists to perform.
     """
     if not client_msg_id:
         return True
@@ -298,16 +304,31 @@ async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
         )
         return await asyncio.shield(acquire)
     except asyncio.CancelledError:
-        # Only this await was cancelled (shield's contract) — `acquire`
-        # keeps running on its worker thread. Wait for its real result
-        # (shielded again: we are cleaning up, not racing a fresh send) so an
-        # orphaned win is released instead of left for the claim's TTL.
-        try:
-            won = await asyncio.shield(acquire)
-        except BaseException:
-            won = False
+        # `acquire` keeps running on its worker thread no matter how many
+        # times THIS coroutine is cancelled — re-shielding only protects the
+        # task, not the await point above from a repeat `CancelledError`. So
+        # wait it out: keep re-awaiting the same (already-shielded) task
+        # until it actually finishes, ignoring any further cancellation in
+        # the meantime, before deciding whether there is a claim to hand
+        # back.
+        won = False
+        while True:
+            try:
+                won = await asyncio.shield(acquire)
+                break
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                won = False
+                break
         if won:
-            await release_user_message_claim(chat_id, client_msg_id)
+            release = asyncio.ensure_future(release_user_message_claim(chat_id, client_msg_id))
+            while True:
+                try:
+                    await asyncio.shield(release)
+                    break
+                except asyncio.CancelledError:
+                    continue
         raise
     except Exception:
         logger.warning(

@@ -1,7 +1,10 @@
 """Formal-model replay: an aborted submit orphans its client_msg_id claim.
 
 Counterexample from ``formal/chat_turn/SubmitClaim.tla`` (invariant
-``NoOrphanClaim``, config ``SubmitClaim_PgAbort.cfg``):
+``NoOrphanClaim``, config ``SubmitClaim_PgAbort.cfg``) — the model itself is
+part of a separate formal-verification pilot (issue #2856) and lands in its
+own follow-up PR rather than here; this file is the runnable replay of the
+counterexample it found, kept alongside the fix it drove:
 
 1. ``send_user_message(..., client_msg_id=X)`` awaits ``claim_user_message``,
    whose ``asyncio.to_thread(lease_acquire)`` takes the claim.
@@ -20,7 +23,9 @@ Counterexample from ``formal/chat_turn/SubmitClaim.tla`` (invariant
 Real code: ``ChatManager.send_user_message`` / ``poll_busy_claim`` and the
 in-memory coordination backend. The only instrumentation is a gate that
 holds the backend's real ``lease_acquire`` in its worker thread long enough
-to cancel the awaiting coroutine at exactly that point. FAILS on current code.
+to cancel the awaiting coroutine at exactly that point. Was RED on
+``origin/main`` before ``claim_user_message``'s cancellation handling below;
+now a regression guard for it.
 """
 
 from __future__ import annotations
