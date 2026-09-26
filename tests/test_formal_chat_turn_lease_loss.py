@@ -275,10 +275,23 @@ def test_a_lease_proven_lost_during_attach_sends_nothing(tmp_path, monkeypatch):
     _route_knobs(monkeypatch, agent_sessions, mgr, idle_s=30.0)
     monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.3)
     real_attach = mgr.attach
+    real_renew = agent_sessions._renew_turn_lease
+    proven_lost = asyncio.Event()
+
+    async def _recording_renew(lock_key, lock_holder):
+        outcome = await real_renew(lock_key, lock_holder)
+        if outcome == agent_sessions._RENEW_LOST:
+            proven_lost.set()
+        return outcome
+
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _recording_renew)
 
     async def _slow_attach(session_id, sink):
         await real_attach(session_id, sink)
-        await asyncio.sleep(0.6)  # the lease lapses and the renewer proves it
+        # The sandbox spawn outlasts the lease: it lapses and the renewer
+        # proves the loss before attach() returns.
+        await asyncio.wait_for(proven_lost.wait(), timeout=10)
+        await asyncio.sleep(0)  # let the renewer set lease_lost
 
     async def _run():
         session = await mgr.create_session(user_email="u@x", surface=Surface.API)

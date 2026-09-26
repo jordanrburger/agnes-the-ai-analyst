@@ -5532,6 +5532,7 @@ class ChatManager:
         this message.
         """
         await self._refresh_native_exec_profile(live)
+        queued_turn_id: str | None = None
         try:
             async with live._stdin_lock:
                 # Turn bookkeeping runs INSIDE the lock, immediately before
@@ -5574,11 +5575,23 @@ class ChatManager:
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
                 payload = json.dumps({"type": "user_msg", "text": text, "turn_id": live.turn_id}) + "\n"
+                # Queued BEFORE the write, still under the lock (so the queue
+                # order is the stdin order): `drain()` can yield under write
+                # back-pressure, and a runner that already started this turn
+                # must find it here — its `done` would otherwise pop nothing
+                # and leave this turn as a stale head, and its delegation
+                # would be followed by this call resetting the budget.
+                # Track C7: a turn gets its own one-delegation budget when it
+                # starts EXECUTING. Delivered behind a running turn, it is
+                # only queued — the running turn keeps the budget it already
+                # spent, and the ``done`` that lets this one run resets it
+                # (``_pump_frames``).
+                queued_turn_id = live.turn_id
+                if not live.turns_undone:
+                    live.delegated_this_turn = False
+                live.turns_undone.append(queued_turn_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
-                # Still under the lock, so the queue order is the stdin order.
-                runner_was_idle = not live.turns_undone
-                live.turns_undone.append(live.turn_id)
                 # A pending tool-call-budget stall is what this message most
                 # likely resumes (the "continue" the Slack/web nudge asked
                 # for) — cleared unconditionally rather than only when the
@@ -5610,6 +5623,9 @@ class ChatManager:
             # same way an ordinary answer-less turn end does (a "done" with
             # no assistant frame) so it is never left dangling and
             # unexported, then let the caller see the original failure.
+            # The runner never got it, so it owes no `done` for it either.
+            if queued_turn_id is not None and queued_turn_id in live.turns_undone:
+                live.turns_undone.remove(queued_turn_id)
             live.turn_error_kind = "delivery_failed"
             self._close_turn(live, {"type": "done"})
             raise
@@ -5624,12 +5640,6 @@ class ChatManager:
         # call here is what tells a rail row anywhere that this conversation
         # started working, no matter which surface sent the message.
         self._publish_status(live)
-        # Track C7: a turn gets its own one-delegation budget when it starts
-        # EXECUTING. Delivered behind a running turn, it is only queued — the
-        # running turn keeps the budget it already spent, and the ``done``
-        # that lets this one run resets it (``_pump_frames``).
-        if runner_was_idle:
-            live.delegated_this_turn = False
         # Auto-title: the FIRST user message is the trigger (TCRD-290). Every
         # path that delivers one funnels through here with the row already
         # persisted — send_user_message and produce_inbound_user_message both
