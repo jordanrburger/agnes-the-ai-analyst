@@ -940,9 +940,7 @@ def test_list_page_owner_links_are_capped_at_three(web_client, owner_headers, fa
     assert text.count("Show only artifacts owned by") == 3
 
 
-def test_list_page_owner_chip_label_comes_from_the_scoped_owner_set(
-    web_client, owner_headers, fake_service, owner_set
-):
+def test_list_page_owner_chip_label_comes_from_the_scoped_owner_set(web_client, owner_headers, fake_service, owner_set):
     _make_pub(fake_service, "Owned doc")
     # No row of u-renat is on the page, but the owner is in the visible set.
     text = web_client.get("/artifacts?owner=u-renat", headers=owner_headers).text
@@ -1679,6 +1677,26 @@ def test_access_panel_js_never_uses_innerhtml():
     assert "audience_exceeded" in panel and "group_not_shareable" in panel
 
 
+def test_save_sends_groups_and_people_in_one_put():
+    """A Save that changed both groups and people must not fire two
+    sequential PUTs to /api/sharing/artifact/<id> — a failed second request
+    would leave the first side's change applied and the other not. One PUT
+    carries group_ids/levels only if groups changed and users only if
+    people changed (review finding on PR #2961)."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    panel = js[js.index("(function accessPanel()") :]
+    panel = panel[: panel.index("\n    })();") + 10]
+    save = panel[panel.index('saveBtn.addEventListener("click"') :]
+    save = save[: save.index("\n      });") + 10]
+    # Only one PUT to the sharing endpoint inside the whole save handler.
+    assert save.count('putJSON("/api/sharing/artifact/') == 1
+    assert "groupsDirty || peopleDirty" in save
+    assert "if (groupsDirty) Object.assign(payload, sharePayload());" in save
+    assert "if (peopleDirty) Object.assign(payload, peoplePayload());" in save
+
+
 # ---------------------------------------------------------------------------
 # /artifacts — Watch from the list ("Shared with me", "All I can see")
 # ---------------------------------------------------------------------------
@@ -1807,7 +1825,7 @@ def test_lifecycle_save_sends_expires_at_only_when_the_date_changed():
     from pathlib import Path
 
     js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    assert "const expiresInitial = expiresInput ? expiresInput.value : \"\";" in js
+    assert 'const expiresInitial = expiresInput ? expiresInput.value : "";' in js
     save = js[js.index('saveSettingsBtn.addEventListener("click"') :]
     save = save[: save.index("\n    });") + 8]
     assert "expiresInput.value !== expiresInitial" in save

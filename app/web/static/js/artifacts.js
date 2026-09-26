@@ -1248,17 +1248,20 @@
             if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }
             saved.push("the comment settings");
           }
-          if (editGroups && groupsDirty) {
-            const res = await putJSON("/api/sharing/artifact/" + encodeURIComponent(pubId), sharePayload());
-            if (!res.ok) { fail("the groups", await refusal(res, "Request failed")); return; }
-            saved.push("the groups");
-          }
-          if (editGroups && peopleDirty) {
-            // Its own PUT, `users` only — a people change never touches
-            // `group_ids`, exactly as a group change never sends `users`.
-            const res = await putJSON("/api/sharing/artifact/" + encodeURIComponent(pubId), peoplePayload());
-            if (!res.ok) { fail("the people", await refusal(res, "Request failed")); return; }
-            saved.push("the people");
+          if (editGroups && (groupsDirty || peopleDirty)) {
+            // One PUT carrying only the sides that actually changed, so the
+            // API writes groups and people in a single transaction — a
+            // failed request never leaves one side saved and the other not.
+            const payload = {};
+            if (groupsDirty) Object.assign(payload, sharePayload());
+            if (peopleDirty) Object.assign(payload, peoplePayload());
+            const res = await putJSON("/api/sharing/artifact/" + encodeURIComponent(pubId), payload);
+            if (!res.ok) {
+              const what = groupsDirty && peopleDirty ? "the groups and people" : groupsDirty ? "the groups" : "the people";
+              fail(what, await refusal(res, "Request failed"));
+              return;
+            }
+            saved.push(groupsDirty && peopleDirty ? "the groups and people" : groupsDirty ? "the groups" : "the people");
           }
           const reach = currentReach();
           if (editGroups && reach !== initial.reach) {
