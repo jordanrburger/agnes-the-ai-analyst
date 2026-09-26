@@ -45,3 +45,8 @@
   `artifact_usage_telemetry_state`
   (migrations `0168_artifact_expiry_telemetry` and
   `0169_usage_telemetry_state`).
+- The Artifacts E2E stack gained an `otlp-sink` receiver and an end-to-end
+  test for expiry reminders and workspace usage telemetry
+  (`tests/e2e/artifacts/test_reminders_telemetry_e2e.py`, opt-in with
+  `AGNES_E2E_ARTIFACTS=1`). The sink is reachable only through a test-only
+  hook mounted into the E2E stack; the product's SSRF guard is unchanged.

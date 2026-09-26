@@ -2578,6 +2578,14 @@ studio:
 #                                      # bar still shows once the deadline is reached)
 #     draft: badge                    # badge (default, a small persistent toggle) | full
 #                                      # (the always-expanded bar)
+#   expiry_reminders:
+#     # Reminders to a final artifact's owner (and, when the owner asks, its
+#     # Editors, webhooks subscribed to `expiry` and one chosen agent) before
+#     # and at `expires_at` (docs/artifacts.md → "Expiry reminders"). Both
+#     # keys are also editable in /admin/server-config, read per run.
+#     default_days: 14                # lead time (1-365) for artifacts that keep the default
+#     enforce: false                  # true = every artifact uses default_days; owners
+#                                      # cannot change or turn off the lead time
 #   usage_telemetry:
 #     # Workspace usage telemetry: how artifacts are used, sent as OTLP/HTTP
 #     # JSON logs to one collector (docs/artifacts.md → "Workspace usage

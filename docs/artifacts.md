@@ -1320,6 +1320,17 @@ N|off|default --remind-editors --remind-agent <slug>|none`, MCP
 `artifact_settings`); `artifacts.expiry_reminders.default_days` (default 14)
 and `.enforce` are the instance-wide default in `/admin/server-config`.
 
+| Setting | Values | Who |
+|---|---|---|
+| *Remind before expiry* (`expiry_reminder_days`) | `1`-`365` days, `0` off, `null`/`default` the instance default | Editors and the owner; locked while `enforce` is on (`409 expiry_reminder_enforced`) |
+| *Also remind editors* (`expiry_remind_editors`) | on/off, default off | Editors and the owner, even while enforced |
+| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | Editors and the owner, even while enforced; re-checked when the reminder is sent |
+
+With `enforce` on every final artifact uses `default_days`, whatever it
+stored. Expiry marks the content as out of date; it does not remove access
+or stop live data, and the reader-host "Expires on" bar keeps its own window
+(`artifacts.status_bars.expiry_warning_days`).
+
 The worker kind `artifacts-expiry-reminders` runs every 15 minutes (Postgres
 only; a no-op while `artifacts.enabled` is off). A reminder is *expiring*
 from `expires_at - days` and *expired* from `expires_at`; after downtime past
@@ -1333,10 +1344,17 @@ group) with *Also remind editors* — by email and Telegram (else Slack):
 "“{title}” expires on {date}" / "… expired on {date}" and a **Review expiry**
 link to `/artifacts/{id}#lifecycle`. URL webhooks subscribed to `expiry` get
 the usual body with `kinds: ["expiry.expiring"|"expiry.expired"]` plus
-`expires_at` and `expiry_revision`. The chosen agent gets one run as the
+`expires_at` and `expiry_revision` — tick *Expiry* in the webhook form, or
+`agnes artifact webhook add <id> --url … --events …,expiry`. The chosen agent gets one run as the
 owner, through the same path as a watch agent, only while the owner may
-still run it. A failed channel never blocks the others. Only the title
-leaves; watchers are not notified.
+still run it; its answer lands in the owner's session history. A failed
+channel never blocks the others and is not retried (a retry would re-send
+the channels that worked); a missing address or an unlinked chat is not a
+failure. Email needs SMTP and chat needs a linked Telegram or Slack
+account — without them only webhooks and the agent are reached. Only the
+title leaves; watchers are not notified. With workspace usage telemetry on,
+each delivered reminder is also an `agnes.artifact.lifecycle` event
+(`expiry.expiring`/`expiry.expired`).
 
 ## Status bars
 
@@ -2041,6 +2059,14 @@ is one; reads best-effort). A failing outbox never fails the request.
 Both are Postgres-only and do nothing while telemetry is off. Delivery is
 at-least-once and unordered. With `events: false`, opens and refreshes are
 still recorded locally for the daily summary but not sent on their own.
+
+**Limits.** At most 100 records per OTLP request; an event is retried for 24
+hours, then dropped; outbox rows are kept 30 days; **Send test** allows 20
+per admin per hour and its record is
+`event.name=agnes.artifacts.usage_telemetry.test`. The endpoint's host is all
+the status view shows, never the full URL. There is no admin-alert channel:
+a paused delivery is visible only on `/admin/server-config` and in
+`agnes admin artifacts telemetry-status`.
 
 ## Limits and usage
 
