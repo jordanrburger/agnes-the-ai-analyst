@@ -14931,11 +14931,14 @@ _ARTIFACT_OWNER_FALLBACK_LINKS = 3
 
 def _fold_for_match(text: str) -> str:
     """Case- and accent-insensitive form ("Mašek" -> "masek") — mirrored by
-    `fold()` in `static/js/artifacts_owner_suggest.js`."""
+    `fold()` in `static/js/artifacts_owner_suggest.js`. Upper-then-lower
+    (not ``casefold()``) because JavaScript has no casefold: both languages
+    apply the same Unicode full case mapping this way ("ß" -> "ss",
+    dotless "ı" -> "i"), so the typeahead and these links always agree."""
     import unicodedata
 
     decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper().lower()
 
 
 def _owner_matches(query: str, name: str | None, email: str | None) -> bool:
