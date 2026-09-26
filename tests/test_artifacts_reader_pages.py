@@ -420,10 +420,10 @@ def test_menu_present_item_absent_when_presentation_is_off():
 
 
 def test_status_badge_moves_to_the_top_right_corner_while_presenting():
-    """The collapsed status badge is the forced "Draft/Expired/Data held"
-    signal (spec §2) and must stay visible even during a presentation, but it
-    used to sit at the same bottom-left corner the presenter toolbar
-    overlays. It now moves to a small badge in the top-right corner while
+    """The collapsed status badge is the forced "Draft/Expired" signal
+    (spec §2) and must stay visible even during a presentation, but it used
+    to sit at the same bottom-left corner the presenter toolbar overlays. It
+    now moves to a small badge in the top-right corner while
     ``html.agnes-presenting`` is set, clear of both the toolbar and the
     reader-menu button (which hides outright, see the test below) — a real
     demo-deck regression (v3)."""
@@ -542,6 +542,132 @@ def test_status_bar_mailto_is_percent_encoded_but_keeps_the_at_sign():
     js = _code(STATIC / "status-bar.js")
     assert "encodeURIComponent(address)" in js
     assert '.replace(/%40/g, "@")' in js
+
+
+def test_status_bar_tag_carries_expiry_warning_days_and_draft_mode():
+    tag = pages.status_bar_script_tag(
+        status="final",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at="2027-01-01T00:00:00+00:00",
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+        expiry_warning_days=7,
+        draft_mode="full",
+    )
+    assert 'data-expiry-warning-days="7"' in tag
+    assert 'data-draft-mode="full"' in tag
+
+
+def test_status_bar_tag_expiry_warning_days_and_draft_mode_default():
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert 'data-expiry-warning-days="14"' in tag
+    assert 'data-draft-mode="badge"' in tag
+
+
+def test_reader_menu_tag_carries_status_and_expires_at_when_present():
+    tag = pages.reader_menu_script_tag(SHARE, status="final", expires_at="2027-01-01T00:00:00+00:00")
+    assert 'data-status="final"' in tag
+    assert 'data-expires-at="2027-01-01T00:00:00+00:00"' in tag
+
+
+def test_reader_menu_tag_default_still_matches_the_exact_string():
+    """Guards the default-args exact-string test above: omitted `status` /
+    `expires_at` must add NOTHING to the tag."""
+    tag = pages.reader_menu_script_tag(SHARE)
+    assert "data-status" not in tag
+    assert "data-expires-at" not in tag
+
+
+def test_status_bar_pure_rule_is_exported_before_touching_the_dom():
+    """`AgnesStatusBarRules.classify` (the "which bars apply at time T" rule,
+    tests/test_artifacts_status_bar_rules.py) must be assigned to the global
+    BEFORE the script reads `document.currentScript` -- otherwise loading the
+    file in a document-less runtime (node) would throw instead of just
+    exporting the rule and returning."""
+    js = _code(STATIC / "status-bar.js")
+    export_pos = js.find("globalThis.AgnesStatusBarRules")
+    doc_pos = js.find("document.currentScript")
+    assert export_pos != -1 and doc_pos != -1
+    assert export_pos < doc_pos
+
+
+def test_status_bar_draft_badge_is_an_accessible_toggle_button():
+    js = _code(STATIC / "status-bar.js")
+    assert 'pubstatus-draft-toggle", "Draft")' in js
+    assert 'draftToggle.setAttribute("aria-expanded", "false")' in js
+    assert 'draftToggle.setAttribute("aria-label", "Draft — show details")' in js
+    assert 'draftToggle.addEventListener("click"' in js
+
+
+def test_status_bar_reacts_to_the_tab_becoming_visible_again():
+    js = _code(STATIC / "status-bar.js")
+    assert 'addEventListener("visibilitychange"' in js
+    assert "!document.hidden" in js
+
+
+def test_status_bar_has_a_polite_live_region_for_later_changes():
+    js = _code(STATIC / "status-bar.js")
+    assert 'aria-live", "polite"' in js
+    assert "function announce(" in js
+
+
+def test_reader_menu_about_row_shows_valid_until_for_a_final_artifact_with_expiry():
+    """The ONE place an artifact's expiry date is shown outside the status
+    bar's own warning/expired window (design 2026-09-25 §2)."""
+    js = _code(STATIC / "reader-menu.js")
+    assert 'pubStatus === "final" && expiresAt' in js
+    assert '" Valid until "' in js
+    assert 'timeZone: "UTC"' in js
+    assert "deadline.getTime() - 1" in js
+
+
+def test_status_bar_held_bar_stays_visible_while_collapsed_and_presenting():
+    """Fix round 1: a viewer-mode hold is a security condition, not merely
+    informational, so ``collapse(true)`` (entering presentation mode) must
+    NOT fold it into the corner text badge the way draft/expiry do -- it
+    stays a full bar, placed above the collapsible draft/expiry group, and
+    is never touched by the code that hides that group."""
+    js = _code(STATIC / "status-bar.js")
+    # The held bar is created OUTSIDE the collapsible group and inserted
+    # BEFORE it (i.e. above it), not appended into it like draft/expiry.
+    assert "stack.insertBefore(heldBar, collapsibleGroup)" in js
+    # `collapse`/`updateBadge` only ever toggle the collapsible group's
+    # display, never the held bar's.
+    assert "collapsibleGroup.style.display = collapsed && !badgeOpen" in js
+    assert "heldBar.style.display" not in js
+    assert "heldBar.hidden = " in js  # still hidden/shown by its OWN state
+    # The corner text badge itself never mentions "Data held" anymore.
+    badge_text_fn = js.split("function badgeText() {", 1)[1].split("\n  }", 1)[0]
+    assert "Data held" not in badge_text_fn
+    # resize() must account for the held bar's height even while collapsed
+    # (the presenter's body padding logic), so it may not special-case
+    # `collapsed` to zero out the stack height.
+    assert "collapsed ? 0 : stack.getBoundingClientRect().height" not in js
+    assert "stack.getBoundingClientRect().height" in js
+
+
+def test_status_bar_css_has_a_print_rule_for_a_plain_text_summary():
+    css = (STATIC / "status-bar.css").read_text()
+    assert "@media print" in css
+    assert ".pubstatus-print-line" in css
+    # Interactive controls are pointless on paper.
+    rule = css.split("@media print", 1)[1]
+    assert ".pubstatus-badge" in rule
+    assert ".pubstatus-draft-toggle" in rule
 
 
 def test_review_helper_posts_only_to_its_data_origin():

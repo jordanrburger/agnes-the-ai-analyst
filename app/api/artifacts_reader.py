@@ -1456,6 +1456,8 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
         view_as=ctx.read_only,
         may_comment=_may_comment_now(ctx),
         presentation=str(pub.get("presentation") or "available"),
+        status=str(pub.get("status") or "draft"),
+        expires_at=_iso_expiry(pub.get("expires_at")),
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -1702,6 +1704,9 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
     origin_for_detail = main_origin()
     detail_url = origin_for_detail + "/artifacts/" + str(pub.get("id") or "") if origin_for_detail else ""
 
+    from app.instance_config import artifacts_config
+
+    status_bars_cfg = artifacts_config()
     tag = pages.status_bar_script_tag(
         status=str(pub.get("status") or "draft"),
         owner_name=owner_name,
@@ -1712,6 +1717,8 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
         hold_state=hold_state,
         hold_message=hold_message,
         support_url=support_url,
+        expiry_warning_days=status_bars_cfg.get("status_bars_expiry_warning_days", 14),
+        draft_mode=status_bars_cfg.get("status_bars_draft_mode", "badge"),
     )
     return ("\n" + tag).encode("utf-8")
 

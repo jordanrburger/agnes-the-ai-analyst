@@ -275,14 +275,25 @@ Layout:
 
 | Bar | When | Copy (English, like the rest of the reader host) | Action |
 |---|---|---|---|
-| Draft | `status='draft'` | "Draft · by {owner name}" | Editors and above: "Mark as final" links to the detail page |
-| Valid until | `final`, `expires_at` in the future | "Valid until {date}" (muted) | none |
+| Draft | `status='draft'` | Default (`artifacts.status_bars.draft: badge`): a small persistent "Draft" badge (reserved space, top-left of the stack), expanded on click/Enter/Space to "Draft · by {owner name}". `draft: full`: the bar is always expanded. | Editors and above (either mode): "Mark as final" links to the detail page |
+| Expires soon | `final`, `expires_at` within `artifacts.status_bars.expiry_warning_days` (default 14 calendar days, UTC) of its last valid day, not yet reached | "Expires on {date}" (muted), or "Expires today" on the last valid day | none |
 | Expired | `final`, `expires_at` reached | "Expired on {date} · the content may be out of date" (danger) | none |
 | Data held | `data_mode='viewer'` and `viewer_hold()` holds the rendered version | why ("This document shows data under your own identity, so every version is checked first."), state from `HOLDS`/`AUTHOR_HOLD`, contacts | "Contact the author" (mailto owner) and, when `instance.support` is set, "Agnes support" (main-host home, where the Support panel lives) |
 
+A `final` artifact with an expiry OUTSIDE the warning window (or none at all)
+shows no bar for it — the date instead lives in the reader menu's About row
+("Valid until {date}"), the one place it is shown unconditionally, so a
+reader can always find it, not only in the last N days. Both
+`expiry_warning_days` (non-negative int; `0` disables the pre-expiry warning
+only, the Expired bar still shows) and `draft` (`badge` | `full`) are
+`artifacts.status_bars.*` — editable in `/admin/server-config`, read per
+request (no restart).
+
 **Staying correct on an open page:**
-- **Expiry.** The script schedules the switch from "Valid until" to "Expired" at the
-  deadline, so it happens without a reload.
+- **Expiry.** The script schedules the switch between "no bar" / "Expires on
+  {date}" / "Expired on {date}" at the window boundary and at the deadline, so
+  it happens without a reload, and recomputes again on `visibilitychange` when
+  a backgrounded tab becomes visible. Dates are always read in UTC.
 - **Held data.** When `agnes-artifact.js` is present, the script subscribes to its
   `onData` updates. The bar appears, changes or disappears as the manifest's `held`
   changes, for example pending → approved or approved → held. It handles the helper
@@ -290,6 +301,15 @@ Layout:
 
   Without live-data updates, the state is the one at page load. A reload is the refresh,
   which is acceptable for a bar that only explains.
+
+**Accessibility and print.** Initial statuses render as ordinary text; a
+LATER change (an expiry window crossed, a held state that changed) is
+announced through a polite `aria-live` region, without moving focus, and
+only once per distinct new state. A hidden `@media print` line carries a
+plain-text summary (draft/expiry/data held) so it still prints even when
+the on-screen version is collapsed to a badge; interactive controls
+(the corner badge, the draft toggle, mailto/support links) print as
+nothing.
 
 ## 3. Presentation mode
 
@@ -379,8 +399,12 @@ opaque-origin `sandbox allow-scripts` document is verified in the browser during
 build and recorded in the PR. When it is refused, the presenter fills the window
 and hides the "Full screen" button. The CSP and sandbox headers are not changed.
 
-**Status bars in presentation mode** collapse to a corner badge ("Draft",
-"Expired", "Data held"). Tapping it shows the full text.
+**Status bars in presentation mode:** the draft and expiry bars collapse to
+a corner text badge ("Draft", "Expired"), tapped to reveal the full text.
+"Data held" does NOT collapse — a viewer-mode hold is a security condition,
+not merely informational, so it stays a full bar, placed above the
+collapsible draft/expiry area, for as long as presentation mode is open;
+the body-padding logic accounts for its height either way.
 
 ### Authoring guidance
 

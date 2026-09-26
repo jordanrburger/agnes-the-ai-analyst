@@ -201,7 +201,28 @@ html.agnes-presenting .pubmenu { display: none; }
   /* Fix round 2 (spec §3 Entry): 'off' drops the "Present" row below --
      the `#present` URL fragment still works, this is only the menu offer. */
   var presentationOff = script.getAttribute("data-presentation") === "off";
+  var pubStatus = script.getAttribute("data-status") || "";
+  var expiresAt = script.getAttribute("data-expires-at") || "";
   if (!share) { return; }
+
+  /* "Valid until {date}" (status bars design 2026-09-25 §2): the ONE place
+     an artifact's expiry date is always shown, regardless of the status
+     bar's own warning/expired window -- the bar itself stays silent outside
+     the last N days, so a reader who wants to know earlier looks here. */
+  function formatExpiryDate(iso) {
+    var deadline = new Date(iso);
+    if (isNaN(deadline.getTime())) { return ""; }
+    /* Same exclusive-instant handling as status-bar.js: `expires_at` is the
+       moment AFTER the last valid day, so the calendar day shown is one
+       instant earlier, read in UTC. */
+    var shown = new Date(deadline.getTime() - 1);
+    return shown.toLocaleDateString(undefined, {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      timeZone: "UTC"
+    });
+  }
 
   /* Built with createElement/textContent throughout rather than innerHTML:
      the share id arrives from the URL, and this script runs in a document
@@ -400,6 +421,12 @@ html.agnes-presenting .pubmenu { display: none; }
       "already have.";
   if (readershipOn) {
     aboutNote += " Reads are recorded.";
+  }
+  if (pubStatus === "final" && expiresAt) {
+    var expiryDate = formatExpiryDate(expiresAt);
+    if (expiryDate) {
+      aboutNote += " Valid until " + expiryDate + ".";
+    }
   }
   item(
     link("/llms.txt", "About artifacts"),
