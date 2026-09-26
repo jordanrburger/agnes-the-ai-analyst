@@ -156,13 +156,13 @@ def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
     css = reader_client.get("/_static/fonts/fonts.css")
     assert css.status_code == 200
     assert css.headers["content-type"].startswith("text/css")
-    assert css.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert css.headers["cache-control"] == "public, max-age=86400"
     assert css.headers["access-control-allow-origin"] == "*"
 
     woff2 = reader_client.get("/_static/fonts/inter/inter-normal-400-800-latin.woff2")
     assert woff2.status_code == 200
     assert woff2.headers["content-type"] == "font/woff2"
-    assert woff2.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert woff2.headers["cache-control"] == "public, max-age=86400"
     assert woff2.headers["access-control-allow-origin"] == "*"
 
 

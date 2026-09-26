@@ -419,70 +419,27 @@ class ArtifactsPgRepository:
         see, only narrows it, exactly like ``view``/``status``/``tag``.
         Returns ``(rows, total)``.
         """
-        if view not in ("mine", "shared", "all", "instance"):
-            raise ValueError(f"unknown view: {view!r}")
         if sort not in _LIST_SORTS:
             raise ValueError(f"unknown sort: {sort!r}")
-        params: dict[str, Any] = {
-            "uid": user_id,
-            "groups": list(group_ids),
-            "is_admin": bool(is_admin),
-            "limit": max(1, min(int(limit), 1000)),
-            "offset": max(0, int(offset)),
-        }
-        own = "p.owner_user_id = :uid"
-        reachable = (
-            "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
-            "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
-            "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
-            "AND pg.group_id = ANY(:groups)) "
-            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') "
-            "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id "
-            "AND ug.user_id = :uid))"
+        where, params, personal = self._list_view_where(
+            user_id,
+            group_ids=group_ids,
+            view=view,
+            is_admin=is_admin,
+            tag=tag,
+            keyword=keyword,
+            status=status,
+            include_trashed=include_trashed,
+            has_live_data=has_live_data,
+            watching=watching,
+            principal_ids=principal_ids,
+            principal_agent_id=principal_agent_id,
         )
-        where = {
-            "mine": own,
-            "shared": f"(NOT ({own}) AND {reachable})",
-            "all": f"({own} OR {reachable})",
-            "instance": "TRUE",
-        }[view]
-        if principal_ids is not None:
-            # A restricted principal: never wider than its live intersection,
-            # plus the artifacts that very agent published for this user.
-            where += " AND (p.id = ANY(:principal_ids)"
-            params["principal_ids"] = list(principal_ids)
-            if principal_agent_id:
-                where += " OR (p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
-                params["principal_agent_id"] = principal_agent_id
-            where += ")"
-        if status:
-            where += " AND p.status = :status"
-            params["status"] = status
-        elif not include_trashed:
-            where += " AND p.status <> 'trashed'"
-        if has_live_data is not None:
-            where += " AND p.data_mode <> 'none'" if has_live_data else " AND p.data_mode = 'none'"
+        params["limit"] = max(1, min(int(limit), 1000))
+        params["offset"] = max(0, int(offset))
         if owner:
             where += " AND p.owner_user_id = :owner"
             params["owner"] = owner
-        # A restricted principal never sees the person's private tags, so
-        # they take no part in its filtering, search, total or projection —
-        # any of those would let it probe a label it cannot read.
-        personal = principal_ids is None
-        if tag:
-            if not personal:
-                where += " AND FALSE"
-            else:
-                where += (
-                    " AND EXISTS (SELECT 1 FROM artifact_user_tags ut WHERE ut.user_id = :uid "
-                    "AND ut.artifact_id = p.id AND ut.tag = :tag)"
-                )
-                params["tag"] = tag
-        if watching:
-            where += f" AND {_I_WATCH}"
-        if keyword:
-            where += " AND COALESCE(hv.keywords, '[]'::jsonb) @> CAST(:keyword AS jsonb)"
-            params["keyword"] = json.dumps([keyword])
         if q and q.strip():
             tag_match = (
                 "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
@@ -587,6 +544,154 @@ class ArtifactsPgRepository:
                     ).scalar_one()
                 )
         return out, total
+
+    def list_view_owners(
+        self,
+        user_id: str,
+        *,
+        group_ids: list[str],
+        view: str = "all",
+        is_admin: bool = False,
+        tag: str | None = None,
+        keyword: str | None = None,
+        status: str | None = None,
+        include_trashed: bool = True,
+        has_live_data: bool | None = None,
+        watching: bool = False,
+        principal_ids: Collection[str] | None = None,
+        principal_agent_id: str | None = None,
+        limit: int = 500,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """The distinct owners of the rows :meth:`list_view` would show.
+
+        Feeds the list page's owner typeahead: the SAME visibility predicate
+        and structured filters (view, principal restriction, status/trash,
+        live data, watching, tag, keyword) as :meth:`list_view`, so it never
+        names an owner whose artifacts the caller cannot read. It takes no
+        ``q``, ``owner`` or paging on purpose — a text search that matched
+        nothing, or an owner filter already in place, must not stop the
+        person switching to another owner. Each entry is ``owner_user_id``,
+        ``owner_name``, ``owner_email``, ordered by name; at most ``limit``
+        entries, and the flag says whether more were cut off. Returns
+        ``(owners, truncated)``.
+        """
+        where, params, _personal = self._list_view_where(
+            user_id,
+            group_ids=group_ids,
+            view=view,
+            is_admin=is_admin,
+            tag=tag,
+            keyword=keyword,
+            status=status,
+            include_trashed=include_trashed,
+            has_live_data=has_live_data,
+            watching=watching,
+            principal_ids=principal_ids,
+            principal_agent_id=principal_agent_id,
+        )
+        cap = max(1, min(int(limit), 1000))
+        params["limit"] = cap + 1
+        sql = f"""
+            SELECT p.owner_user_id, u.name AS owner_name, u.email AS owner_email
+              FROM artifacts p
+              LEFT JOIN users u ON u.id = p.owner_user_id
+              {_HEAD_VERSION_JOIN}
+             WHERE {where}
+             GROUP BY p.owner_user_id, u.name, u.email
+             ORDER BY lower(COALESCE(u.name, u.email, p.owner_user_id)), p.owner_user_id
+             LIMIT :limit
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        owners = [
+            {"owner_user_id": r["owner_user_id"], "owner_name": r["owner_name"], "owner_email": r["owner_email"]}
+            for r in rows[:cap]
+        ]
+        return owners, len(rows) > cap
+
+    @staticmethod
+    def _list_view_where(
+        user_id: str,
+        *,
+        group_ids: list[str],
+        view: str,
+        is_admin: bool,
+        tag: str | None,
+        keyword: str | None,
+        status: str | None,
+        include_trashed: bool,
+        has_live_data: bool | None,
+        watching: bool,
+        principal_ids: Collection[str] | None,
+        principal_agent_id: str | None,
+    ) -> tuple[str, dict[str, Any], bool]:
+        """The list's visibility predicate plus its structured filters.
+
+        Shared by :meth:`list_view` and :meth:`list_view_owners` so the
+        owner typeahead can never offer an owner the list itself would not
+        show. The SQL expects ``p`` (artifacts), ``u`` (users) and ``hv``
+        (``_HEAD_VERSION_JOIN``). Returns ``(where, params, personal)`` —
+        ``personal`` is false for a restricted principal, whose person's
+        private tags take no part in anything.
+        """
+        if view not in ("mine", "shared", "all", "instance"):
+            raise ValueError(f"unknown view: {view!r}")
+        params: dict[str, Any] = {
+            "uid": user_id,
+            "groups": list(group_ids),
+            "is_admin": bool(is_admin),
+        }
+        own = "p.owner_user_id = :uid"
+        reachable = (
+            "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
+            "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
+            "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
+            "AND pg.group_id = ANY(:groups)) "
+            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') "
+            "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id "
+            "AND ug.user_id = :uid))"
+        )
+        where = {
+            "mine": own,
+            "shared": f"(NOT ({own}) AND {reachable})",
+            "all": f"({own} OR {reachable})",
+            "instance": "TRUE",
+        }[view]
+        if principal_ids is not None:
+            # A restricted principal: never wider than its live intersection,
+            # plus the artifacts that very agent published for this user.
+            where += " AND (p.id = ANY(:principal_ids)"
+            params["principal_ids"] = list(principal_ids)
+            if principal_agent_id:
+                where += " OR (p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
+                params["principal_agent_id"] = principal_agent_id
+            where += ")"
+        if status:
+            where += " AND p.status = :status"
+            params["status"] = status
+        elif not include_trashed:
+            where += " AND p.status <> 'trashed'"
+        if has_live_data is not None:
+            where += " AND p.data_mode <> 'none'" if has_live_data else " AND p.data_mode = 'none'"
+        # A restricted principal never sees the person's private tags, so
+        # they take no part in its filtering, search, total or projection —
+        # any of those would let it probe a label it cannot read.
+        personal = principal_ids is None
+        if tag:
+            if not personal:
+                where += " AND FALSE"
+            else:
+                where += (
+                    " AND EXISTS (SELECT 1 FROM artifact_user_tags ut WHERE ut.user_id = :uid "
+                    "AND ut.artifact_id = p.id AND ut.tag = :tag)"
+                )
+                params["tag"] = tag
+        if watching:
+            where += f" AND {_I_WATCH}"
+        if keyword:
+            where += " AND COALESCE(hv.keywords, '[]'::jsonb) @> CAST(:keyword AS jsonb)"
+            params["keyword"] = json.dumps([keyword])
+        return where, params, personal
 
     def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:
         return self._list("TRUE", {}, status=status, q=q, limit=limit)

@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from app.api.artifacts_reader import _STATIC_FILES
+from app.api.artifacts_reader import _FONTS_ROOT, _STATIC_FILES
 from src.artifacts.designkit import starter_html, style_guide_html
 from src.artifacts.tokens import TokenLimits, validate_document
 
@@ -32,7 +32,7 @@ SKILL_FILES = [
 
 SCRIPT_SRC_RE = re.compile(r'<script[^>]*\bsrc="([^"]*)"')
 LINK_HREF_RE = re.compile(r'<link[^>]*\bhref="([^"]*)"')
-STATIC_REF_RE = re.compile(r"/_static/([A-Za-z0-9_.\-]+)")
+STATIC_REF_RE = re.compile(r"/_static/([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)*)")
 CDN_RE = re.compile(r"(?i)\b(?:https?:)?//(?:cdn\.|cdnjs\.|unpkg\.)")
 FENCED_CODE_RE = re.compile(r"```(?:html|js|javascript)\n(.*?)```", re.DOTALL)
 
@@ -60,7 +60,12 @@ def test_every_static_file_the_skill_names_is_in_the_allowlist():
         for m in STATIC_REF_RE.finditer(text):
             seen.add(m.group(1))
     assert seen, "expected at least one /_static/ reference across the skill files"
-    missing = seen - names
+    # ``/_static/fonts/...`` is served by its own route out of the bundled
+    # fonts directory, not the flat allowlist -- check the file exists there.
+    fonts = {n for n in seen if n.startswith("fonts/")}
+    missing_fonts = sorted(n for n in fonts if not (_FONTS_ROOT / n.removeprefix("fonts/")).is_file())
+    assert not missing_fonts, f"skill text names /_static/fonts/ files that are not bundled: {missing_fonts}"
+    missing = (seen - fonts) - names
     assert not missing, f"skill text names /_static/ files not in _STATIC_FILES: {sorted(missing)}"
 
 
