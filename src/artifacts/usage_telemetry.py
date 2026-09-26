@@ -460,7 +460,7 @@ def _actor_user_id(actor: Any) -> str | None:
         return None
 
 
-def _is_human(actor: Any) -> bool:
+def is_human(actor: Any) -> bool:
     """A signed-in person acting as themself — not an agent, co-session or
     data-app viewer principal (``ArtifactsService._restricted``'s rule)."""
     from app.auth.session_principal import PRINCIPAL_TYPES
@@ -498,8 +498,11 @@ def emit(
     scope filter and the ``events`` toggle; adds ``user.id``/``user.email``/
     ``user.full_name`` only when ``include_identity`` is on AND ``actor`` is
     a signed-in person. A read is deduplicated per ``(artifact, reader)``
-    over :data:`READ_DEDUPE_SECONDS`; an anonymous read never carries
-    identity.
+    over :data:`READ_DEDUPE_SECONDS` BEFORE any identity lookup; its kind is
+    ``user`` (a person), ``agent`` (an agent / co-session / data-app
+    principal — it resolves to a person, but is neither that person nor a
+    unique reader, so it carries no ``_user`` and no identity) or
+    ``anonymous`` (never any identity).
 
     With ``conn`` the event is written in the caller's transaction, under a
     SAVEPOINT, so it commits or rolls back with the triggering write while
@@ -529,12 +532,18 @@ def emit(
         }
         attrs.update({k: v for k, v in (attributes or {}).items() if v is not None})
         user_id = _actor_user_id(actor)
+        human = user_id is not None and is_human(actor)
+        identity = bool(human and cfg.get("include_identity"))
+        reader_key = ANONYMOUS_READER_KEY
         if event_name == EVENT_READ:
-            attrs["agnes.read.kind"] = "user" if user_id else "anonymous"
-            if user_id:
-                attrs["_user"] = user_id
-        if user_id and cfg.get("include_identity") and _is_human(actor):
-            attrs.update(_identity_attributes(user_id))
+            if human:
+                attrs["agnes.read.kind"], attrs["_user"], reader_key = "user", user_id, f"u:{user_id}"
+            elif user_id:
+                attrs["agnes.read.kind"], reader_key = "agent", f"p:{user_id}"
+            else:
+                attrs["agnes.read.kind"] = "anonymous"
+        elif identity:
+            attrs.update(_identity_attributes(str(user_id)))
         repo = _repo()
         common = {
             "event_name": event_name,
@@ -545,11 +554,10 @@ def emit(
             "record_only": record_only,
         }
         if event_name == EVENT_READ:
-            return repo.append_read_event_deduped(
-                reader_key=f"u:{user_id}" if user_id else ANONYMOUS_READER_KEY,
-                window_s=READ_DEDUPE_SECONDS,
-                **common,
-            )
+            if identity:
+                # Resolved only once the dedupe window check passed.
+                common["attributes"] = lambda: {**attrs, **_identity_attributes(str(user_id))}
+            return repo.append_read_event_deduped(reader_key=reader_key, window_s=READ_DEDUPE_SECONDS, **common)
         if conn is not None:
             with conn.begin_nested():
                 return repo.append_usage_event(conn, **common)
@@ -595,6 +603,9 @@ PAUSE_AFTER_EXHAUSTED = 5
 RETENTION_DAYS = 30
 #: ``last_error`` a dropped event carries.
 DROPPED = "dropped after 24 h of failed delivery"
+#: How long a flush holds its claim on a batch (well above one send's
+#: timeout); a claim whose worker died becomes due again after it.
+CLAIM_LEASE_S = 300
 
 
 def resource_attributes() -> dict[str, Any]:
@@ -654,13 +665,16 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
     """Send one batch of due events. Returns a summary; never raises for a
     failing receiver.
 
-    A failed batch is deferred with exponential backoff and jitter; events
-    that have been failing for :data:`RETRY_WINDOW` are dropped instead
-    (``sent_at`` set, ``last_error`` = :data:`DROPPED`) and make the batch
-    "exhausted". :data:`PAUSE_AFTER_EXHAUSTED` exhausted batches in a row
-    pause the flush — shown on the admin page — until a config save or a
-    passing test calls :func:`resume`. There is no admin-alert channel to
-    notify beyond that page.
+    The batch is CLAIMED (``claim_usage_events``), so a concurrent flush
+    cannot send the same rows. Events older than :data:`RETRY_WINDOW` are
+    dropped before sending (``sent_at`` set, ``last_error`` =
+    :data:`DROPPED`) — a week-old backlog is not delivered after a resume.
+    A failed send defers the rest with exponential backoff and jitter. A
+    failed send in a tick that also dropped expired events is an
+    "exhausted" batch; :data:`PAUSE_AFTER_EXHAUSTED` of them in a row pause
+    the flush — shown on the admin page — until a config save or a passing
+    test calls :func:`resume`. Any successful send resets the count. There
+    is no admin-alert channel to notify beyond that page.
     """
     cfg = _telemetry_config()
     if not cfg.get("enabled"):
@@ -674,32 +688,35 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
     if not str(cfg.get("endpoint") or "").strip():
         return {"status": "skipped", "reason": "endpoint_not_configured"}
     now = now or datetime.now(UTC)
-    batch = repo.due_usage_events(limit=FLUSH_BATCH, now=now)
+    claimed = repo.claim_usage_events(limit=FLUSH_BATCH, now=now, lease_s=CLAIM_LEASE_S)
+    expired = [e["id"] for e in claimed if _utc(e["occurred_at"]) <= now - RETRY_WINDOW]
+    if expired:
+        repo.drop_usage_events(expired, error=DROPPED)
+    batch = [e for e in claimed if e["id"] not in set(expired)]
     if not batch:
-        return {"status": "ok", "sent": 0}
+        out: dict[str, Any] = {"status": "ok", "sent": 0}
+        if expired:
+            out["dropped"] = len(expired)
+        return out
     payload = build_otlp_payload([record_from_event(e, observed=now) for e in batch], resource_attributes())
     result = send_batch(payload)
     ids = [e["id"] for e in batch]
     if result["ok"]:
         repo.mark_usage_events_sent(ids)
         repo.set_usage_telemetry_state(last_success_at=now, clear_error=True, consecutive_exhausted_batches=0)
-        return {"status": "ok", "sent": len(ids)}
+        out = {"status": "ok", "sent": len(ids)}
+        if expired:
+            out["dropped"] = len(expired)
+        return out
     error = str(result.get("error") or "delivery failed")
-    expired = {e["id"] for e in batch if _utc(e["occurred_at"]) <= now - RETRY_WINDOW}
-    retry = [e for e in batch if e["id"] not in expired]
-    if expired:
-        repo.drop_usage_events(sorted(expired), error=DROPPED)
-    if retry:
-        attempts = max(int(e.get("attempts") or 0) for e in retry)
-        repo.defer_usage_events(
-            [e["id"] for e in retry], error=error, next_at=now + timedelta(seconds=_backoff_seconds(attempts, rand()))
-        )
+    attempts = max(int(e.get("attempts") or 0) for e in batch)
+    repo.defer_usage_events(ids, error=error, next_at=now + timedelta(seconds=_backoff_seconds(attempts, rand())))
     exhausted = int(state.get("consecutive_exhausted_batches") or 0) + (1 if expired else 0)
     paused = exhausted >= PAUSE_AFTER_EXHAUSTED
     repo.set_usage_telemetry_state(
         last_error=error, consecutive_exhausted_batches=exhausted, paused=True if paused else None
     )
-    return {"status": "failed", "deferred": len(retry), "dropped": len(expired), "paused": paused}
+    return {"status": "failed", "deferred": len(ids), "dropped": len(expired), "paused": paused}
 
 
 # ---------------------------------------------------------------------------

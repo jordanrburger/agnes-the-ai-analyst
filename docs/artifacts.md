@@ -1994,7 +1994,7 @@ resource is `service.name=agnes`, `service.version`,
 
 | `event.name` | When | Extra attributes |
 |---|---|---|
-| `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting | `agnes.read.kind` = `user`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
+| `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
 | `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete` |
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
 | `agnes.artifact.sharing` | a sharing change committed | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
@@ -2007,7 +2007,8 @@ error texts, share links, passwords or secrets.
 
 **Identity.** With `include_identity` on, an event caused by a signed-in
 person carries `user.id`, `user.email` and `user.full_name`. An agent,
-shared-session or data-app credential never does, and an anonymous
+shared-session or data-app credential never does — its reads are
+`agnes.read.kind=agent` and never count as a unique user — and an anonymous
 public-link read never does: anonymous visitors get no identity and no
 substitute for one (no IP, cookie or hash), so all anonymous opens of one
 artifact inside 15 minutes count once — `agnes.usage.anonymous_opens` counts
@@ -2018,15 +2019,17 @@ collector; check that your collector and its retention allow it.
 `artifact_usage_events` (in the triggering write's transaction where there
 is one; reads best-effort). A failing outbox never fails the request.
 
-- `artifacts-usage-telemetry-flush` runs every minute: batches of up to 100
-  records, exponential backoff with jitter (1 minute doubling, capped at an
-  hour) while the collector fails. An event still failing after 24 hours is
-  dropped; five batches in a row that drop events pause delivery. Saving the
-  usage-telemetry config or a passing **Send test** resumes it.
+- `artifacts-usage-telemetry-flush` runs every minute: it claims a batch of
+  up to 100 records (so two flushes never send the same rows), drops any
+  event older than 24 hours instead of sending it, and backs off
+  exponentially with jitter (1 minute doubling, capped at an hour) while the
+  collector fails. Five failed sends in a row that also had to drop expired
+  events pause delivery; saving the usage-telemetry config or a passing
+  **Send test** resumes it.
 - `artifacts-usage-daily` runs at 00:15 UTC: one daily record per artifact
   active on the previous UTC day (opens and refreshes from the outbox;
   comments and published versions from their own tables), and prunes
-  delivered outbox rows older than 30 days.
+  every outbox row older than 30 days, delivered or not.
 
 Both are Postgres-only and do nothing while telemetry is off. Delivery is
 at-least-once and unordered. With `events: false`, opens and refreshes are

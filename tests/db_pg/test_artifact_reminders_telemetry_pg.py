@@ -198,34 +198,24 @@ def test_defer_usage_events_bumps_attempts_and_records_error(repo):
     assert row["next_attempt_at"] is not None
 
 
-def test_prune_usage_events_deletes_only_sent_before_cutoff(repo):
+def test_prune_usage_events_deletes_every_row_older_than_the_cutoff(repo):
+    """Sent or not: an outbox a paused flush never drains must not grow
+    forever, and an event past the retry window is never sent anyway."""
     now = datetime.now(UTC)
-    e1 = repo.append_usage_event(
-        None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    old_sent = repo.append_usage_event(
+        None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=now - timedelta(days=40), attributes=None
     )
-    e2 = repo.append_usage_event(
-        None, event_name="b", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    old_unsent = repo.append_usage_event(
+        None, event_name="b", artifact_id="p1", data_mode=None, occurred_at=now - timedelta(days=40), attributes=None
     )
-    repo.mark_usage_events_sent([e1, e2])
-
-    deleted = repo.prune_usage_events(before=now - timedelta(days=1))
-    assert deleted == 0
+    young = repo.append_usage_event(
+        None, event_name="c", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    )
+    repo.mark_usage_events_sent([old_sent])
+    assert repo.prune_usage_events(before=now - timedelta(days=30)) == 2
     with repo.engine.connect() as conn:
-        count = conn.execute(sa.text("SELECT count(*) FROM artifact_usage_events")).scalar()
-    assert count == 2
-
-    deleted = repo.prune_usage_events(before=now + timedelta(days=1))
-    assert deleted == 2
-    with repo.engine.connect() as conn:
-        count = conn.execute(sa.text("SELECT count(*) FROM artifact_usage_events")).scalar()
-    assert count == 0
-
-
-def test_prune_usage_events_never_deletes_unsent(repo):
-    now = datetime.now(UTC)
-    repo.append_usage_event(None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None)
-    deleted = repo.prune_usage_events(before=now + timedelta(days=365))
-    assert deleted == 0
+        ids = set(conn.execute(sa.text("SELECT id FROM artifact_usage_events")).scalars())
+    assert ids == {young} and old_unsent not in ids
 
 
 READ = "agnes.artifact.read"

@@ -387,14 +387,17 @@ def test_flush_drops_after_24h_and_pauses_after_five_exhausted_batches(repo, cfg
     monkeypatch.setattr(f"{UT}.send_batch", sink)
     now = datetime.now(UTC)
     for i in range(5):
+        # Each tick: one event past the retry window (dropped) plus a fresh
+        # one whose send fails -> an exhausted batch.
         _queue(repo, 1, at=now - timedelta(hours=25))
+        _queue(repo, 1, at=now + timedelta(seconds=i))
         out = ut.flush(now=now + timedelta(seconds=i))
-        assert out["dropped"] == 1
+        assert out["dropped"] == 1 and out["deferred"] == 1
         assert out["paused"] is (i == 4)
     state = repo.usage_telemetry_state()
     assert state["paused"] is True and state["consecutive_exhausted_batches"] == 5
-    dropped = _events(repo)
-    assert all(e["sent_at"] is not None and e["last_error"] == ut.DROPPED for e in dropped)
+    dropped = [e for e in _events(repo) if e["last_error"] == ut.DROPPED]
+    assert len(dropped) == 5 and all(e["sent_at"] is not None for e in dropped)
 
     # Paused: nothing is sent.
     _queue(repo, 1, at=now)
@@ -407,7 +410,8 @@ def test_flush_drops_after_24h_and_pauses_after_five_exhausted_batches(repo, cfg
     state = repo.usage_telemetry_state()
     assert state["paused"] is False and state["consecutive_exhausted_batches"] == 0
     sink.ok = True
-    assert ut.flush(now=now + timedelta(minutes=5)) == {"status": "ok", "sent": 1}
+    out = ut.flush(now=now + timedelta(minutes=5))
+    assert out["status"] == "ok" and out["sent"] >= 1
 
 
 def test_a_successful_batch_resets_the_exhausted_count(repo, cfg, monkeypatch):
@@ -417,6 +421,7 @@ def test_a_successful_batch_resets_the_exhausted_count(repo, cfg, monkeypatch):
     monkeypatch.setattr(f"{UT}.send_batch", sink)
     now = datetime.now(UTC)
     _queue(repo, 1, at=now - timedelta(hours=25))
+    _queue(repo, 1, at=now)
     ut.flush(now=now)
     assert repo.usage_telemetry_state()["consecutive_exhausted_batches"] == 1
     sink.ok = True
@@ -510,25 +515,135 @@ def test_daily_is_sent_even_with_the_event_stream_off(repo, cfg):
     assert {e["event_name"] for e in due} >= {"agnes.artifact.usage.daily"}
 
 
-def test_daily_prunes_sent_events_older_than_30_days(repo, cfg):
-    from src.artifacts import usage_telemetry as ut
-
-    now = datetime(2026, 9, 26, 0, 15, tzinfo=UTC)
-    (old,) = _queue(repo, 1, at=now - timedelta(days=40))
-    with repo.engine.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE artifact_usage_events SET sent_at = :at WHERE id = :id"),
-            {"at": now - timedelta(days=31), "id": old},
-        )
-    (recent,) = _queue(repo, 1, at=now - timedelta(days=40))  # unsent: kept
-    out = ut.run_daily(now=now)
-    assert out["pruned"] == 1
-    assert {e["id"] for e in _events(repo)} >= {recent}
-    assert old not in {e["id"] for e in _events(repo)}
-
-
 def test_daily_skips_while_disabled(repo, cfg):
     from src.artifacts import usage_telemetry as ut
 
     cfg["enabled"] = False
     assert ut.run_daily() == {"status": "skipped", "reason": "disabled"}
+
+
+# -- fix round 1 --------------------------------------------------------------
+
+
+def test_daily_records_do_not_keep_an_idle_artifact_active(repo, cfg):
+    """CRITICAL 1: the previous run's daily rows (written "now", i.e. on day
+    D+1) must not make an artifact that was idle on D+1 active again."""
+    from src.artifacts import usage_telemetry as ut
+
+    day = _fixture_day(repo)
+    ut.run_daily(now=day + timedelta(days=1, minutes=15))
+    assert set(_daily(repo)) == {"static1", "live1"}
+    out = ut.run_daily(now=day + timedelta(days=2, minutes=15))
+    assert out["queued"] == 0
+    days = [e["attributes"]["agnes.usage.day"] for e in _events(repo) if e["event_name"] == ut.EVENT_DAILY]
+    assert sorted(days) == ["2026-09-25", "2026-09-25"]
+
+
+def test_sharing_or_lifecycle_activity_alone_makes_an_artifact_active(repo, cfg):
+    from src.artifacts import usage_telemetry as ut
+
+    day = datetime(2026, 9, 25, tzinfo=UTC)
+    repo.append_usage_event(
+        None,
+        event_name=ut.EVENT_SHARING,
+        artifact_id="static1",
+        data_mode="none",
+        occurred_at=day + timedelta(hours=1),
+        attributes={},
+    )
+    ut.run_daily(now=day + timedelta(days=1, minutes=15))
+    assert set(_daily(repo)) == {"static1"}
+
+
+def test_a_principal_read_is_an_agent_read_with_no_identity(repo, cfg):
+    """IMPORTANT 2: an agent/co-session/data-app principal resolves to a
+    person, but its read is neither that person nor a unique user."""
+    from src.artifacts import usage_telemetry as ut
+
+    cfg["include_identity"] = True
+    agent = {"id": "u1", "principal": "agent", "agent_id": "a1"}
+    assert ut.emit(ut.EVENT_READ, _art(repo), actor=agent) is not None
+    assert ut.emit(ut.EVENT_READ, _art(repo), actor=agent) is None  # still deduped
+    (ev,) = _events(repo)
+    attrs = ev["attributes"]
+    assert attrs["agnes.read.kind"] == "agent"
+    assert "_user" not in attrs and not any(k.startswith("user.") for k in attrs)
+    (row,) = repo.usage_counts_for_day(ev["occurred_at"].astimezone(UTC).date())
+    assert row["unique_users"] == 0 and row["user_emails"] == [] and row["opens"] == 1
+
+
+def test_is_human():
+    from src.artifacts import usage_telemetry as ut
+
+    assert not ut.is_human({"id": "u1", "principal": "agent"})
+    assert ut.is_human({"id": "u1"})
+    assert not ut.is_human(None)
+
+
+def test_a_duplicate_read_skips_the_identity_lookup(repo, cfg, monkeypatch):
+    from src.artifacts import usage_telemetry as ut
+
+    cfg["include_identity"] = True
+    lookups: list[str] = []
+    monkeypatch.setattr(f"{UT}._lookup_user", lambda uid: lookups.append(uid) or USERS.get(uid))
+    ut.emit(ut.EVENT_READ, _art(repo), actor={"id": "u1"})
+    ut.emit(ut.EVENT_READ, _art(repo), actor={"id": "u1"})
+    ut.emit(ut.EVENT_READ, _art(repo), actor={"id": "u1"})
+    assert lookups == ["u1"]
+    assert _events(repo)[0]["attributes"]["user.email"] == "ann@example.com"
+
+
+def test_prune_removes_unsent_rows_older_than_30_days(repo, cfg):
+    """IMPORTANT 3: a paused flush must not let the outbox grow forever."""
+    from src.artifacts import usage_telemetry as ut
+
+    now = datetime(2026, 9, 26, 0, 15, tzinfo=UTC)
+    (old,) = _queue(repo, 1, at=now - timedelta(days=31))
+    (young,) = _queue(repo, 1, at=now - timedelta(days=29))
+    assert ut.run_daily(now=now)["pruned"] == 1
+    ids = {e["id"] for e in _events(repo)}
+    assert old not in ids and young in ids
+
+
+def test_events_past_the_retry_window_are_dropped_before_sending(repo, cfg, monkeypatch):
+    """IMPORTANT 3: after a resume, week-old events are not delivered."""
+    from src.artifacts import usage_telemetry as ut
+
+    sink = _Sink()
+    monkeypatch.setattr(f"{UT}.send_batch", sink)
+    now = datetime.now(UTC)
+    (stale,) = _queue(repo, 1, at=now - timedelta(days=7))
+    (fresh,) = _queue(repo, 1, at=now - timedelta(minutes=5))
+    out = ut.flush(now=now)
+    assert out == {"status": "ok", "sent": 1, "dropped": 1}
+    records = sink.payloads[0]["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
+    assert len(records) == 1
+    by_id = {e["id"]: e for e in _events(repo)}
+    assert by_id[stale]["last_error"] == ut.DROPPED and by_id[stale]["sent_at"] is not None
+    assert by_id[fresh]["last_error"] is None and by_id[fresh]["sent_at"] is not None
+    assert repo.usage_telemetry_state()["consecutive_exhausted_batches"] == 0
+
+
+def test_only_stale_events_due_sends_nothing(repo, cfg, monkeypatch):
+    from src.artifacts import usage_telemetry as ut
+
+    sink = _Sink()
+    monkeypatch.setattr(f"{UT}.send_batch", sink)
+    now = datetime.now(UTC)
+    _queue(repo, 2, at=now - timedelta(days=2))
+    assert ut.flush(now=now) == {"status": "ok", "sent": 0, "dropped": 2}
+    assert sink.payloads == []
+
+
+def test_claimed_rows_are_not_handed_to_a_concurrent_flush(repo, cfg):
+    """MINOR: a claim pushes next_attempt_at forward, so a second flush
+    running meanwhile cannot pick up (and double-send) the same rows."""
+    now = datetime.now(UTC)
+    _queue(repo, 3, at=now - timedelta(minutes=1))
+    first = repo.claim_usage_events(limit=2, now=now, lease_s=300)
+    second = repo.claim_usage_events(limit=10, now=now, lease_s=300)
+    assert len(first) == 2 and len(second) == 1
+    assert not {e["id"] for e in first} & {e["id"] for e in second}
+    assert repo.claim_usage_events(limit=10, now=now, lease_s=300) == []
+    # The lease lapses: an unfinished claim becomes due again.
+    assert len(repo.claim_usage_events(limit=10, now=now + timedelta(seconds=301), lease_s=300)) == 3

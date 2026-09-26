@@ -1365,6 +1365,15 @@ def test_a_completed_viewer_refresh_emits_one_event_as_the_viewer(svc, repos, li
     ]
 
 
+def test_a_failing_telemetry_hook_never_fails_the_refresh(svc, repos, live, monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("telemetry down")
+
+    pub = _artifact(svc, repos, mode="shared")
+    monkeypatch.setattr("src.artifacts.usage_telemetry.emit", boom)
+    assert live.refresh_shared(pub, actor_user_id="u1")["refreshed"] is True
+
+
 def test_a_failed_query_reports_ok_false_and_no_error_text(svc, repos, live, runner, emitted):
     pub = _artifact(svc, repos, mode="shared")
     runner.default = RuntimeError("warehouse said: secret detail")

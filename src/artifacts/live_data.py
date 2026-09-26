@@ -1042,15 +1042,18 @@ def _emit_refresh(artifact: dict, mode: str, results: dict[str, Any], *, actor: 
     """One ``agnes.artifact.data_refresh`` usage event for a completed run
     (spec §2): the mode and whether every query succeeded — never a query,
     a row or an error text. Never raises."""
-    from src.artifacts import usage_telemetry
+    try:
+        from src.artifacts import usage_telemetry
 
-    ok = all(not (r or {}).get("error") for r in results.values())
-    usage_telemetry.emit(
-        usage_telemetry.EVENT_DATA_REFRESH,
-        artifact,
-        actor=actor,
-        attributes={"agnes.data.mode": mode, "agnes.data.ok": ok},
-    )
+        ok = all(not (r or {}).get("error") for r in results.values())
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_DATA_REFRESH,
+            artifact,
+            actor=actor,
+            attributes={"agnes.data.mode": mode, "agnes.data.ok": ok},
+        )
+    except Exception:
+        log.warning("artifacts: usage telemetry for the refresh of %s failed", artifact.get("id"), exc_info=True)
 
 
 def shared_refresh_pending(live: Any, artifact: dict) -> str | None:

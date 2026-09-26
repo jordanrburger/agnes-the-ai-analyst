@@ -76,3 +76,23 @@ def test_emit_itself_never_raises_into_the_reader(monkeypatch):
 
     monkeypatch.setattr(ut, "_repo", boom)
     assert ut.emit(ut.EVENT_READ, {"id": "p1", "data_mode": "none"}, actor=None) is None
+
+
+@pytest.mark.parametrize(
+    ("sharer", "expect_emails"),
+    [({"id": "u1"}, True), ({"id": "u1", "principal": "agent", "agent_id": "a1"}, False)],
+)
+def test_sharing_added_emails_only_for_a_human_sharer(monkeypatch, sharer, expect_emails):
+    from app.api import sharing
+    from src.artifacts.grants import GrantDiff
+
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        "src.artifacts.usage_telemetry.emit", lambda name, artifact, **kw: calls.append(kw.get("attributes"))
+    )
+    monkeypatch.setattr("src.artifacts.usage_telemetry.identity_enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.usage_telemetry.added_user_emails", lambda ids: ["bob@example.com"])
+    diff = GrantDiff(added=[("bob1", "read")], raised=[], removed=[])
+    sharing._emit_share_telemetry("p1", {"group_ids": []}, [{"user_id": "bob1"}], diff, sharer)
+    (attrs,) = calls
+    assert ("agnes.sharing.added_user_emails" in attrs) is expect_emails

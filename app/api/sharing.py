@@ -697,7 +697,9 @@ def _emit_share_telemetry(
             "agnes.sharing.groups_count": len(result.get("group_ids") or []),
             "agnes.sharing.people_count": len(users or []),
         }
-        if diff is not None and diff.added and usage_telemetry.identity_enabled():
+        # Emails only for a person sharing as themself — an agent or
+        # shared-session credential never carries identity.
+        if diff is not None and diff.added and usage_telemetry.identity_enabled() and usage_telemetry.is_human(sharer):
             attributes["agnes.sharing.added_user_emails"] = usage_telemetry.added_user_emails(
                 [uid for uid, _level in diff.added]
             )

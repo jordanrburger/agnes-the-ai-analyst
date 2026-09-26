@@ -32,9 +32,9 @@
   artifact goes out at 00:15 UTC. Records carry counts and ids only — never
   content, comment text, query data or links; with identity on, the
   signed-in person's id/email/name (never for anonymous readers or agents).
-  Delivery retries with backoff for 24 hours, pauses after repeated failures
-  (resumed by saving the config or a passing test), and delivered events are
-  kept 30 days.
+  Delivery retries with backoff for 24 hours (older events are dropped,
+  never sent late), pauses after repeated failures (resumed by saving the
+  config or a passing test), and the local outbox keeps events 30 days.
 
 ### Internal
 - Added the schema for artifact expiry reminders and workspace usage

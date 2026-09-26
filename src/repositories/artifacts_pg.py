@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1755,6 +1755,30 @@ class ArtifactsPgRepository:
             )
         return [_json_row(r) for r in rows]
 
+    def claim_usage_events(self, *, limit: int, now: datetime, lease_s: int) -> list[dict[str, Any]]:
+        """Claim up to ``limit`` due events for one delivery attempt, oldest
+        first: in ONE statement the rows are locked (``SKIP LOCKED``) and
+        their ``next_attempt_at`` pushed ``lease_s`` ahead, so a concurrent
+        flush neither waits on nor re-sends them. The caller then marks them
+        sent, deferred or dropped; a claim whose worker died becomes due
+        again when the lease lapses."""
+        with self._engine.begin() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_usage_events SET next_attempt_at = :lease "
+                        "WHERE id IN (SELECT id FROM artifact_usage_events "
+                        "WHERE sent_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= :now) "
+                        "ORDER BY occurred_at, id LIMIT :limit FOR UPDATE SKIP LOCKED) "
+                        "RETURNING *"
+                    ),
+                    {"now": now, "lease": now + timedelta(seconds=int(lease_s)), "limit": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return sorted((_json_row(r) for r in rows), key=lambda r: (r["occurred_at"], r["id"]))
+
     def mark_usage_events_sent(self, ids: Collection[str]) -> None:
         ids = list(ids)
         if not ids:
@@ -1799,12 +1823,13 @@ class ArtifactsPgRepository:
             )
 
     def prune_usage_events(self, *, before: datetime) -> int:
-        """Delete already-sent events older than ``before``; an unsent event
-        is never pruned regardless of age — losing an event that was never
-        delivered would silently understate usage."""
+        """Delete every event that occurred before ``before``, sent or not.
+        An unsent event that old is past the flush's retry window and would
+        be dropped rather than delivered anyway, and keeping it would let a
+        paused flush grow the outbox without bound."""
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text("DELETE FROM artifact_usage_events WHERE sent_at IS NOT NULL AND sent_at < :before"),
+                sa.text("DELETE FROM artifact_usage_events WHERE occurred_at < :before"),
                 {"before": before},
             )
         return int(result.rowcount or 0)
@@ -1818,11 +1843,16 @@ class ArtifactsPgRepository:
         artifact_id: str,
         data_mode: str | None,
         occurred_at: datetime,
-        attributes: dict[str, Any] | None,
+        attributes: dict[str, Any] | Callable[[], dict[str, Any]] | None,
         record_only: bool = False,
     ) -> str | None:
         """Queue one read event unless the same reader of the same artifact
         already has one within ``window_s``; returns the new id or ``None``.
+
+        ``attributes`` may be a zero-argument callable: it is called only
+        once the window check passed, so a duplicate read (the common case
+        on the reader's hot path) never pays for building them (e.g. an
+        identity lookup).
 
         The reader key is stored in the internal ``_reader`` attribute (the
         flush strips every ``_``-prefixed key before sending). Serialised per
@@ -1830,7 +1860,6 @@ class ArtifactsPgRepository:
         way ``artifact_reads`` dedupes, so two concurrent opens cannot both
         pass the window check.
         """
-        attrs = {**(attributes or {}), "_reader": reader_key}
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("SELECT pg_advisory_xact_lock(hashtext('usage-read:' || CAST(:pid AS TEXT) || ':' || :rk))"),
@@ -1850,6 +1879,8 @@ class ArtifactsPgRepository:
             ).first()
             if seen is not None:
                 return None
+            resolved = attributes() if callable(attributes) else attributes
+            attrs = {**(resolved or {}), "_reader": reader_key}
             return self.append_usage_event(
                 conn,
                 event_name=event_name,
@@ -1880,6 +1911,9 @@ class ArtifactsPgRepository:
             "end": start + timedelta(days=1),
             "read": "agnes.artifact.read",
             "refresh": "agnes.artifact.data_refresh",
+            # The summary's own records are not activity: counting them would
+            # keep every artifact that was ever active "active" forever.
+            "daily": "agnes.artifact.usage.daily",
         }
         with self._engine.connect() as conn:
             rows = (
@@ -1900,6 +1934,7 @@ class ArtifactsPgRepository:
                                        AS user_ids
                               FROM artifact_usage_events
                              WHERE occurred_at >= :start AND occurred_at < :end AND artifact_id IS NOT NULL
+                               AND event_name <> :daily
                              GROUP BY artifact_id
                         ), cm AS (
                             SELECT artifact_id, COUNT(*) AS comments FROM (
