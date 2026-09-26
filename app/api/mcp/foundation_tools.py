@@ -6908,6 +6908,7 @@ def register_foundation_tools(
         tag: str | None = None,
         offset: int = 0,
         keyword: str | None = None,
+        owner: str | None = None,
         sort: Literal["updated", "created", "opens", "title"] = "updated",
         has_live_data: bool | None = None,
     ) -> dict:
@@ -6930,6 +6931,9 @@ def register_foundation_tools(
                     against the returned ``total``.
             keyword: Only artifacts whose current version carries this
                     keyword.
+            owner:  Only artifacts owned by exactly this user id
+                    (``owner_user_id`` from a row) — unlike ``q``, an exact
+                    match, not a substring search of the owner's name/email.
             sort:   ``"updated"`` (default, newest change first),
                     ``"created"``, ``"opens"`` (most-read first) or ``"title"``.
             has_live_data: ``True`` for only artifacts that carry live-data
@@ -6957,6 +6961,8 @@ def register_foundation_tools(
             params["tag"] = tag
         if keyword:
             params["keyword"] = keyword
+        if owner:
+            params["owner"] = owner
         if sort != "updated":
             params["sort"] = sort
         if has_live_data is not None:

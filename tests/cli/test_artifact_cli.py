@@ -977,6 +977,17 @@ def test_list_forwards_keyword_and_prints_the_summary_line(runner, api):
     assert "How to restart the stack." in result.output
 
 
+def test_list_forwards_owner(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts",
+        httpx.Response(200, json={"data": [{"id": "p1", "title": "Runbook", "status": "draft"}], "total": 1}),
+    )
+    result = runner.invoke(app, ["artifact", "list", "--owner", "u2"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["owner"] == "u2"
+
+
 # ---------------------------------------------------------------------------
 # wave 3 item 3: every Artifacts UI action in the CLI
 # ---------------------------------------------------------------------------

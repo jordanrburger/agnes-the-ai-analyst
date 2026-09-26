@@ -349,6 +349,11 @@ def list_artifacts(
     ),
     tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your tags"),
     keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this keyword"),
+    owner: str | None = typer.Option(
+        None,
+        "--owner",
+        help="Only artifacts owned by exactly this user id (see owner_user_id in --json output; not name or email)",
+    ),
     status: str | None = typer.Option(None, "--status", help="draft | final | trashed"),
     live: bool = typer.Option(False, "--live", help="Only artifacts that carry live-data queries"),
     sort: str = typer.Option("updated", "--sort", help="updated | created | opens | title"),
@@ -373,6 +378,8 @@ def list_artifacts(
         params["tag"] = tag
     if keyword:
         params["keyword"] = keyword
+    if owner:
+        params["owner"] = owner
     if status is not None:
         params["status"] = status
     if live:
@@ -386,8 +393,10 @@ def list_artifacts(
         typer.echo(json.dumps(rows, indent=2, default=str))
         return
     if not rows:
-        if query or tag or keyword or status or live:
-            typer.echo("No artifacts match. Drop the search term, --tag, --keyword, --status or --live to see more.")
+        if query or tag or keyword or owner or status or live:
+            typer.echo(
+                "No artifacts match. Drop the search term, --tag, --keyword, --owner, --status or --live to see more."
+            )
         elif view == "shared":
             typer.echo("Nothing shared with you yet.")
         else:

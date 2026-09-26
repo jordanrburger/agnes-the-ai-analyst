@@ -686,6 +686,19 @@ only show under the trash filter on the page), *has live data*, one of the
 caller's tags, and one keyword of the head version (`keyword`, exact). Sort by updated, created, opens or title;
 pages of 50 (200 when grouped).
 
+`owner` (`GET /api/artifacts?owner=<user_id>`, `agnes artifact list --owner
+<user_id>`, MCP `artifact_list(owner=…)`) is a separate, EXACT
+`owner_user_id` filter — not to be confused with `q`, which only ORs an
+owner name/email substring in with title, summary, keywords and tags and so
+cannot answer "everything owned by X". On the page, clicking an owner's name
+in the Owner column (including "You") sets this filter, clears any active
+`q` (an owner substring match would otherwise pull other owners' rows back
+in) and resets to page one, keeping every other active filter; a removable
+"Owner: <name>" chip appears next to the filter bar while it is active. An
+id that does not exist, or one whose artifacts are not visible to the
+caller, returns the same empty page as any other filter matching nothing —
+never a `404` or other existence signal.
+
 Each row carries the head version's summary as one muted line under the
 title (cut with an ellipsis, the full text on hover), its owner, reach
 (link visibility plus the sharing badge,
