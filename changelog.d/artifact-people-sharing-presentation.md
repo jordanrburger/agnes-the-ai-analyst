@@ -70,3 +70,10 @@
   straight into presentation mode. Set it with `agnes artifact settings <id>
   --presentation off|available|start`, the settings API, MCP
   `artifact_settings`, or the new "Presentation" select on the detail page.
+- **Bundled, self-hosted design-system fonts.** The reader host now serves
+  nine web font families (Archivo, Crimson Pro, IBM Plex Mono, IBM Plex
+  Sans, Inter, JetBrains Mono, Manrope, Nunito, Source Serif 4) at
+  `GET /_static/fonts/fonts.css`, so a design system or artifact can load
+  them with no request to a third-party font provider. The ten starter
+  design systems now reference the bundled stylesheet instead of
+  `fonts.googleapis.com`.

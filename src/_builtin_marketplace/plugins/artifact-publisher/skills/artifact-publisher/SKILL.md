@@ -650,7 +650,12 @@ curl -s -X POST "$AGNES/api/design-systems/acme-corporate/versions" -H "Authoriz
 Defaults (editable under `artifacts.limits.design_systems.*`): 20 design
 systems per owner, 50 versions per system (20 per UTC day), 5000 tokens,
 100 components, 12-colour palette, `fonts.googleapis.com` the only allowed
-font host.
+font host. Prefer the bundled, self-hosted fonts over an external provider
+when one of the nine vendored families fits (Archivo, Crimson Pro, IBM Plex
+Mono, IBM Plex Sans, Inter, JetBrains Mono, Manrope, Nunito, Source
+Serif 4): `"fonts": [ { "href": "/_static/fonts/fonts.css" } ]` always
+validates, no third-party request on open, no `font_hosts` entry needed —
+the ten starter design systems all use it.
 
 Every token needs a `$type`; supported: `color`, `dimension`, `fontFamily`,
 `fontWeight`, `number`, `duration`, `cubicBezier`, `shadow`, `border`,

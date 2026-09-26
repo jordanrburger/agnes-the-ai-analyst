@@ -1397,10 +1397,33 @@ component's HTML/CSS is validated to carry **no executable content** —
 components render inside author documents on the sandboxed reader host.
 Fonts are restricted to the configured allowlist
 (`artifacts.design_systems.font_hosts`, default
-`fonts.googleapis.com`). Limits: `artifacts.design_systems.*` in
+`fonts.googleapis.com`), except for one built-in exception: a
+`fonts[].href` of `/_static/fonts/fonts.css` — Agnes's own bundled,
+self-hosted stylesheet (see [Fonts](#fonts) below) — always validates,
+since it is Agnes's own byte on the reader host and not a third-party font
+provider. Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).
+
+### Fonts
+
+The reader host serves nine bundled, self-hosted font families under
+`GET /_static/fonts/fonts.css` (Archivo, Crimson Pro, IBM Plex Mono, IBM
+Plex Sans, Inter, JetBrains Mono, Manrope, Nunito, Source Serif 4 — each
+under the SIL Open Font License 1.1, with `OFL.txt` alongside its `.woff2`
+files) — no request to a third-party font provider on open, and no
+`font_hosts` entry required. An artifact or a design system's starter/style
+guide loads them with a plain stylesheet link:
+
+```html
+<link rel="stylesheet" href="/_static/fonts/fonts.css">
+```
+
+The ten starter design systems (see below) all reference it. An `href` under
+`/_static/fonts/` is served only when its name matches the vendored
+family/file shape and resolves inside the fonts directory — everything else
+is `404`.
 
 The `/artifacts/design-systems` page lists them as a card gallery, each
 card linking to its style guide on the reader host (`https://<artifacts
