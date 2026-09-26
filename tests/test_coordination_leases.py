@@ -159,6 +159,31 @@ class _SlowRenewBackend:
         self._inner.lease_release(name, holder_id)
 
 
+class _SlowThenSucceedsRenewBackend:
+    """Like ``_SlowRenewBackend``, but the blocked renew call SUCCEEDS once
+    it finally returns (extends the real lease) instead of raising — the
+    scenario where a renew already treated as a stop-worthy timeout still
+    lands on the backend afterward. Proves ``run_with_lease`` releases that
+    late-won lease rather than leaving every replica idle until it expires
+    on its own (#2943 review)."""
+
+    def __init__(self, block_s: float) -> None:
+        self._inner = _FlakyBackend()
+        self._block_s = block_s
+        self.slow = False
+
+    def lease_acquire(self, name: str, holder_id: str, *, ttl_s: int) -> bool:
+        return self._inner.lease_acquire(name, holder_id, ttl_s=ttl_s)
+
+    def lease_renew(self, name: str, holder_id: str, *, ttl_s: int) -> bool:
+        if self.slow:
+            time.sleep(self._block_s)
+        return self._inner.lease_renew(name, holder_id, ttl_s=ttl_s)
+
+    def lease_release(self, name: str, holder_id: str) -> None:
+        self._inner.lease_release(name, holder_id)
+
+
 def test_memory_mode_acquires_immediately_and_starts():
     """Default (memory) backend: the first acquire attempt always succeeds
     (nothing else in-process contends), so start() fires practically
@@ -405,6 +430,73 @@ def test_hung_renew_call_still_stops_before_ttl_elapses():
                 "the hung renew call was allowed to delay it past the lease's own expiry"
             )
             await _cancel_and_await(task)
+        finally:
+            leases_mod.coordination = orig_coordination
+
+    asyncio.run(_run())
+
+
+def test_late_successful_renew_after_stop_is_released_not_left_dangling():
+    """A renew already treated as a stop-worthy timeout can still land on
+    the backend afterward and succeed, extending the lease's TTL — without
+    reconciliation every replica would then sit idle until that extension
+    expires on its own. run_with_lease must release a late success so a
+    healthy replica can take over promptly (#2943 review)."""
+
+    async def _run() -> None:
+        import app.coordination.leases as leases_mod
+
+        # Tuned so the three moments stay well separated in wall time:
+        #   ttl_s=6, renew_interval=2, margin=2 -> stop_after_s=4.
+        #   First renew attempt starts at t=2 (after the initial sleep),
+        #   with `remaining = stop_after_s - 2 = 2` left of the margin; a
+        #   block_s of 2.5 exceeds that, so the wait_for times out right at
+        #   the deadline (t=4, elapsed==stop_after_s) -> stop().
+        #   The real call actually lands at t=2+2.5=4.5 (extending the
+        #   backend's expiry to 4.5+6=10.5 if nothing releases it) — a ~6s
+        #   gap from the expected prompt-release moment, comfortably more
+        #   than enough headroom for scheduling jitter without the test
+        #   accidentally passing via the lease's own natural expiry instead
+        #   of via reconciliation.
+        ttl_s = 6
+        block_s = 2.5
+        backend = _SlowThenSucceedsRenewBackend(block_s=block_s)
+        consumer = _FakeConsumer("late")
+
+        orig_coordination = leases_mod.coordination
+        leases_mod.coordination = lambda: backend  # type: ignore[assignment]
+        try:
+            task = asyncio.create_task(
+                run_with_lease("late-lease", "holder-late", ttl_s=ttl_s, start=consumer.start, stop=consumer.stop)
+            )
+            await _wait_until(lambda: consumer.events == ["start"])
+
+            backend.slow = True
+
+            deadline = time.monotonic() + ttl_s + 1
+            while time.monotonic() < deadline and "stop" not in consumer.events:
+                await asyncio.sleep(0.02)
+            assert "stop" in consumer.events, "consumer never stopped"
+
+            # Cancel this replica's own loop now so it stops competing to
+            # reacquire — isolates the assertion to "did the reconciliation
+            # release the late-succeeding renew", not "did this same
+            # replica race back to it first".
+            await _cancel_and_await(task)
+
+            # The blocked call is still in flight and lands ~block_s after
+            # it started (~2.5s from here). Poll for a fresh replica to
+            # acquire well before the lease's own natural expiry (~6s from
+            # here if reconciliation did nothing) so a pass can only mean
+            # reconciliation actually released it promptly.
+            deadline = time.monotonic() + block_s + 2.0
+            released = False
+            while time.monotonic() < deadline:
+                if backend.lease_acquire("late-lease", "someone-else", ttl_s=ttl_s):
+                    released = True
+                    break
+                await asyncio.sleep(0.05)
+            assert released, "late-succeeding renew left the lease stranded until its own extended ttl_s"
         finally:
             leases_mod.coordination = orig_coordination
 

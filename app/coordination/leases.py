@@ -57,6 +57,14 @@ logger = logging.getLogger(__name__)
 #: spin the renew loop into a busy-wait.
 _MIN_RENEW_INTERVAL_S = 0.05
 
+#: Defensive cap on how long :func:`_reconcile_late_renew` waits for a
+#: renew that outran the safety margin to actually finish. Independent of
+#: any particular ``ttl_s`` — this only guards against a backend
+#: implementation that never bounds its own calls (the whole reason
+#: :class:`CoordinationUnavailable` exists is that a well-behaved backend
+#: does); a real Redis client's socket timeout is a small fraction of this.
+_LATE_RENEW_RECONCILE_TIMEOUT_S = 60.0
+
 
 def default_holder_id() -> str:
     """``<hostname>:<pid>`` — stable per-process identity for lease
@@ -78,6 +86,55 @@ async def _invoke(fn: Callable[[], Awaitable[None] | None]) -> None:
     result = fn()
     if result is not None:
         await result
+
+
+def _reconcile_late_renew(
+    name: str,
+    holder_id: str,
+    renew_task: asyncio.Task[bool],
+) -> None:
+    """Fire-and-forget follow-up for a renew call whose ``asyncio.wait_for``
+    timed out against the safety margin.
+
+    Cancelling that ``wait_for`` wrapper does not stop the blocking backend
+    call already in flight in its own thread — a ``asyncio.to_thread``
+    executor future can't be interrupted once it has started running — so
+    `renew_task` (shielded from that cancellation) can still complete
+    *after* the caller has already called `stop()` and gone back to
+    believing it holds nothing. If it turns out that late call actually
+    succeeded, it extended the lease's TTL on the backend for a full extra
+    ``ttl_s`` with no replica running the singleton work in the meantime —
+    left alone, every replica would sit idle until that extension expires
+    on its own. Wait (bounded) for the real outcome off to the side and, if
+    it did succeed, best-effort release the lease right away so a healthy
+    replica isn't stuck waiting it out. Never touches the caller's `held`/
+    `last_ok` — by the time this is scheduled, that loop has already moved
+    on to polling for reacquisition and must stay there regardless of what
+    this late result turns out to be.
+    """
+
+    async def _await_then_release() -> None:
+        try:
+            renewed = await asyncio.wait_for(renew_task, timeout=_LATE_RENEW_RECONCILE_TIMEOUT_S)
+        except (TimeoutError, CoordinationUnavailable, asyncio.CancelledError):
+            return
+        except Exception:
+            logger.exception("lease %r: late renew reconciliation raised unexpectedly", name)
+            return
+        if not renewed:
+            return
+        logger.warning(
+            "lease %r: a renew already treated as a stop-worthy timeout landed late and "
+            "succeeded; releasing it now so another replica isn't stuck waiting out the "
+            "extended ttl_s",
+            name,
+        )
+        try:
+            await asyncio.to_thread(coordination().lease_release, name, holder_id)
+        except CoordinationUnavailable:
+            pass
+
+    asyncio.ensure_future(_await_then_release())
 
 
 async def run_with_lease(
@@ -134,13 +191,21 @@ async def run_with_lease(
     timeout, which can be a large fraction of ``ttl_s``) — a renew that
     is still hanging when the margin runs out is treated exactly like a
     `CoordinationUnavailable`, i.e. `stop()` is called right away rather
-    than after the socket eventually times out. The one gap this cannot
-    close: a *successful* acquire/renew is timestamped when its response
-    reaches this process, which is always at or after the moment the
-    backend actually started (or extended) the lease's own TTL — a
-    round-trip's worth of optimism baked into ``last_ok``. In practice
-    that is small next to the safety margin (both bounded by the same
-    backend call timeout) and is not itself compensated for here.
+    than after the socket eventually times out. Cancelling that
+    `wait_for` does not, and cannot, stop the underlying blocking call
+    already running in its own thread — so it can still land on the
+    backend *after* `stop()` has already run, extending the lease's TTL
+    for a full extra ``ttl_s`` with nobody actually doing the work. See
+    :func:`_reconcile_late_renew`, scheduled for exactly that call,
+    which best-effort releases the lease if it turns out to have
+    succeeded late, rather than leaving every replica idle until that
+    extension expires on its own. The one gap this cannot close: a
+    *successful* acquire/renew is timestamped when its response reaches
+    this process, which is always at or after the moment the backend
+    actually started (or extended) the lease's own TTL — a round-trip's
+    worth of optimism baked into ``last_ok``. In practice that is small
+    next to the safety margin (both bounded by the same backend call
+    timeout) and is not itself compensated for here.
 
     On cancellation (caller shutdown): call `stop()` if currently
     holding the lease, then best-effort `coordination().lease_release`
@@ -225,11 +290,16 @@ async def run_with_lease(
             # lease expiry. ``remaining`` is what's left of the safety
             # margin as of *now*; the call is not allowed to run longer.
             remaining = max((last_ok + stop_after_s) - time.monotonic(), 0.0) if last_ok is not None else 0.0
+            # A real asyncio.Task (not a bare coroutine), and shielded from
+            # the wait_for below: if the timeout fires, cancelling the
+            # shield wrapper must not cancel this task itself, or its
+            # eventual real result (see _reconcile_late_renew) would be
+            # lost rather than merely delayed.
+            renew_task: asyncio.Task[bool] = asyncio.ensure_future(
+                asyncio.to_thread(coordination().lease_renew, name, holder_id, ttl_s=ttl_s)
+            )
             try:
-                renewed = await asyncio.wait_for(
-                    asyncio.to_thread(coordination().lease_renew, name, holder_id, ttl_s=ttl_s),
-                    timeout=remaining,
-                )
+                renewed = await asyncio.wait_for(asyncio.shield(renew_task), timeout=remaining)
             except (TimeoutError, CoordinationUnavailable):
                 now = time.monotonic()
                 # last_ok is always set here (it's assigned right after
@@ -258,6 +328,12 @@ async def run_with_lease(
                 held = False
                 last_ok = None
                 await _invoke(stop)
+                if not renew_task.done():
+                    # Only reachable via the TimeoutError branch above (a
+                    # CoordinationUnavailable means the call already failed
+                    # and renew_task is done) — the call is still running
+                    # in the background and might yet succeed late.
+                    _reconcile_late_renew(name, holder_id, renew_task)
                 continue
 
             last_ok = time.monotonic()
