@@ -88,6 +88,21 @@ async def _delegation_reason(mgr: ChatManager, chat_id: str) -> str:
     )
 
 
+async def _process_exit(mgr: ChatManager) -> None:
+    """The old process is gone: its LiveSessions and their tasks vanish,
+    only the rows and the sandbox provider remain. Without this the first
+    manager's crash-respawn loop keeps answering for the same session while
+    the second one rebuilds it, and never lets the event loop close."""
+    tasks = []
+    for live in list(mgr._live.values()):
+        tasks += [*live.tasks, live.current_pump, live.current_wait, live.linger_task, live.inbound_task]
+    mgr._live.clear()
+    tasks = [t for t in tasks if t is not None and not t.done()]
+    for t in tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def test_a_delegate_child_stays_depth_one_after_its_live_session_is_rebuilt(tmp_path):
     repo, workdir_mgr, provider = _parts(tmp_path)
     mgr1 = _mgr(repo, workdir_mgr, provider)
@@ -99,6 +114,7 @@ def test_a_delegate_child_stays_depth_one_after_its_live_session_is_rebuilt(tmp_
         await mgr1.attach(child.id, FakeWS())
         depth_before = mgr1._live[child.id].delegation_depth
         refused_before = await _delegation_reason(mgr1, child.id)
+        await _process_exit(mgr1)
 
         # Process restart (deploy): a new ChatManager over the same rows and
         # sandbox provider. The caller keeps talking to the child session.
@@ -128,6 +144,7 @@ def _paused_child(tmp_path):
         child = await mgr1.create_session(user_email="u@x", surface=Surface.API, agent_id="agent-b", delegation_depth=1)
         await mgr1.attach(child.id, FakeWS())
         await mgr1._pause_live(mgr1._live[child.id])
+        await _process_exit(mgr1)
         return child
 
     return repo, workdir_mgr, provider, _make
@@ -201,3 +218,20 @@ def test_a_session_of_unknown_depth_rebuilt_by_a_new_process(tmp_path, surface, 
         assert reason == "depth_exceeded", reason
     else:
         assert reason.startswith("passed_guards"), reason
+
+
+def test_only_a_depth_the_fallback_would_get_wrong_is_kept_in_process(tmp_path):
+    """DuckDB keeps no column, so the manager remembers depths in-process —
+    but only an agent-API session at depth 0 needs it; every other session
+    resolves correctly without an entry, so none accumulates for it."""
+    repo, workdir_mgr, provider = _parts(tmp_path)
+    mgr = _mgr(repo, workdir_mgr, provider)
+
+    async def _run():
+        web = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        child = await mgr.create_session(user_email="u@x", surface=Surface.API, agent_id="a", delegation_depth=1)
+        agent_api = await mgr.create_session(user_email="u@x", surface=Surface.API, agent_id="a")
+        return agent_api.id
+
+    agent_api = asyncio.run(_run())
+    assert mgr._unpersisted_delegation_depth == {agent_api: 0}

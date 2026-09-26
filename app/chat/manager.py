@@ -1187,8 +1187,10 @@ class ChatManager:
         # backend, A3). The durable column is the source of truth; this is
         # only its in-process stand-in there, so a session this process did
         # not create has an UNKNOWN depth, which `_delegation_depth_of`
-        # resolves fail-closed for an agent-API session. One small entry per session created
-        # in the process's lifetime; DuckDB app-state is single-process.
+        # resolves fail-closed for an agent-API session. Only an entry the
+        # fallback would get wrong is kept (an agent-API session at depth 0),
+        # one small entry each for the process's lifetime; DuckDB app-state
+        # is single-process.
         self._unpersisted_delegation_depth: dict[str, int] = {}
         # #2268: in-flight turn-end artifact harvest per chat_id. One at a
         # time per session (a turn ending while the previous harvest still
@@ -1936,7 +1938,10 @@ class ChatManager:
             # rebuilt LiveSession reads it back (`_delegation_depth_of`).
             delegation_depth=delegation_depth,
         )
-        if created.delegation_depth is None:
+        # Record it in-process only where the backend cannot and the
+        # fail-closed fallback would get it wrong — in practice an agent-API
+        # session at depth 0 — so ordinary sessions add no entry.
+        if created.delegation_depth is None and self._delegation_depth_of(created) != delegation_depth:
             self._unpersisted_delegation_depth[created.id] = delegation_depth
         if profile is not None:
             self._session_profiles[created.id] = profile

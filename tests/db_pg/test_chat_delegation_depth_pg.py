@@ -12,11 +12,11 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import duckdb
 import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
+from src.duckdb_conn import _open_duckdb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -39,7 +39,7 @@ def chat_repo(pg_engine, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
     from app.chat.persistence import ChatRepository
 
-    repo = ChatRepository(duckdb.connect(":memory:"))
+    repo = ChatRepository(_open_duckdb(":memory:"))
     assert repo._sessions_pg is not None, "the repository fell back to DuckDB — this test proves nothing"
     return repo
 
