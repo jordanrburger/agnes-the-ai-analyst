@@ -4542,46 +4542,118 @@ class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
 
 
 class TestKnownTargetTotals:
-    """The planner's per-target size signal (#2954): a folder scope's own
-    collection count, plus its zones', keyed by the scope's single target."""
+    """The planner's per-target size signal (#2954): the cTags held by every
+    target the last persisted plan gave a scope, keyed by the scope's single
+    current target. Independent of collections, which scopes often share."""
 
-    class _Files:
-        def __init__(self, counts: Dict[str, Dict[str, Dict[str, int]]]) -> None:
+    class _Items:
+        def __init__(self, counts: Dict[str, int]) -> None:
             self.counts = counts
+            self.asked: List[str] = []
 
-        def top_folder_status_counts(self, collection_id: str) -> Dict[str, Dict[str, int]]:
-            return self.counts.get(collection_id, {})
+        def ctag_counts(self, connection_id: str, kinds) -> Dict[str, int]:
+            self.asked = sorted(kinds)
+            return {k: v for k, v in self.counts.items() if k in self.asked}
 
-    def test_folder_scopes_get_their_collection_and_zone_totals(self, monkeypatch):
-        files = self._Files(
+    def test_a_scope_sums_every_target_its_last_plan_gave_it(self, monkeypatch):
+        items = self._Items(
             {
-                "colA": {"": {"done": 3}, "Sub": {"done": 10, "failed": 2}},
-                "zoneA": {"Private": {"done": 5}},
-                "colB": {},
+                "crawl:drv:A": 7,  # scope A's remainder (its own root)
+                "crawl:drv:A1": 30,  # scope A's packed folder
+                "crawl:drv:B": 5,
+                "crawl:drv:Z": 999,  # not A's or B's
             }
         )
-        monkeypatch.setattr("src.repositories.corpus_files_repo", lambda: files)
-        monkeypatch.setattr(
-            crawler,
-            "active_zone_rows",
-            lambda _conn: [{"parent_scope_id": "b!drive1!folderA", "collection_id": "zoneA"}],
-        )
-        monkeypatch.setattr(crawler, "_scope_kind", lambda sid: "drive" if sid == "b!drive9" else "folder")
+        monkeypatch.setattr("src.repositories.sharepoint_crawl_items_repo", lambda: items)
+        monkeypatch.setattr(crawler, "_scope_kind", lambda sid: "drive" if sid == "drv" else "folder")
+        plan = {
+            "shards": [
+                {"scope_id": "sA", "targets": [{"state_key": "drv:A1"}]},
+                {"scope_id": "sA", "targets": [{"state_key": "drv:A"}]},
+                {"scope_id": "sX", "targets": [{"state_key": "drv:B", "scope_id": "sB"}, {"state_key": "drv:Z"}]},
+            ]
+        }
+        monkeypatch.setattr(crawler, "load_state", lambda cid, shard_key=None: {"shard_plan": plan})
         scopes = [
-            {"source_scope_id": "b!drive1!folderA", "collection_id": "colA"},
-            {"source_scope_id": "b!drive1!folderB", "collection_id": "colB"},
-            {"source_scope_id": "b!drive9", "collection_id": "colD"},
+            {"source_scope_id": "sA"},
+            {"source_scope_id": "sB"},
+            {"source_scope_id": "sC"},  # never crawled
+            {"source_scope_id": "drv"},  # whole drive: left to _known_folder_counts
         ]
         targets = {
-            "b!drive1!folderA": [crawler.DriveTarget("b!drive1", None, root_item_id="folderA")],
-            "b!drive1!folderB": [crawler.DriveTarget("b!drive1", None, root_item_id="folderB")],
-            "b!drive9": [crawler.DriveTarget("b!drive9", None)],
+            "sA": [crawler.DriveTarget("drv", None, root_item_id="A")],
+            "sB": [crawler.DriveTarget("drv", None, root_item_id="B")],
+            "sC": [crawler.DriveTarget("drv", None, root_item_id="C")],
+            "drv": [crawler.DriveTarget("drv", None)],
         }
 
-        totals = crawler._known_target_totals({"config": {}}, scopes, targets)
+        totals = crawler._known_target_totals("conn1", scopes, targets)
 
-        # colB is empty (no false 0); the drive scope is left to _known_folder_counts.
-        assert totals == {"b!drive1:folderA": 20}
+        assert totals == {"drv:A": 37, "drv:B": 5}
+        assert "crawl:drv" not in items.asked
+
+    def test_a_count_lookup_failure_yields_no_signal(self, monkeypatch):
+        class _Boom:
+            def ctag_counts(self, *_a, **_k):
+                raise RuntimeError("db down")
+
+        monkeypatch.setattr("src.repositories.sharepoint_crawl_items_repo", lambda: _Boom())
+        monkeypatch.setattr(crawler, "_scope_kind", lambda sid: "folder")
+        monkeypatch.setattr(crawler, "load_state", lambda cid, shard_key=None: {})
+        targets = {"sA": [crawler.DriveTarget("drv", None, root_item_id="A")]}
+
+        assert crawler._known_target_totals("conn1", [{"source_scope_id": "sA"}], targets) == {}
+
+
+class TestBundledShardSurvivesARemovedScope:
+    def test_a_removed_scope_is_skipped_and_its_bundle_mates_still_crawl(self, crawl_env, monkeypatch):
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        _install_runs_repo(monkeypatch)
+        connection = _connection([_drive_scope(drive_id="b!drive1")])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            assert "b!drive2" not in str(request.url), "the removed scope must not be crawled"
+            return httpx.Response(200, json={"value": [_file_item("itemA")], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+
+        _install_graph(monkeypatch, handler)
+        shard = {
+            "scope_id": "b!drive1",
+            "label": "bundle 1/1 (2 targets)",
+            "expected": 2,
+            "exclude_prefixes": [],
+            "targets": [
+                {"drive_id": "b!drive1", "root_item_id": None, "state_key": "b!drive1", "scope_id": "b!drive1"},
+                {"drive_id": "b!drive2", "root_item_id": None, "state_key": "b!drive2", "scope_id": "b!drive2"},
+            ],
+        }
+
+        report = crawler.run_shard_crawl(
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+        )
+
+        assert {row["stable_id"] for row in FakeIngestor.instances[-1].ingested} == {"graph:itemA"}
+        assert [e["scope_id"] for e in report["scope_errors"]] == ["b!drive2"]
+
+    def test_a_shard_whose_every_scope_was_removed_still_fails(self, crawl_env, monkeypatch):
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        _install_runs_repo(monkeypatch)
+        connection = _connection([_drive_scope(drive_id="b!drive1")])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        shard = {
+            "scope_id": "b!gone",
+            "label": "A",
+            "expected": 1,
+            "exclude_prefixes": [],
+            "targets": [{"drive_id": "b!gone", "root_item_id": None, "state_key": "b!gone"}],
+        }
+
+        with pytest.raises(crawler.CrawlError, match="no longer a confirmed scope"):
+            crawler.run_shard_crawl(
+                {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+            )
 
 
 class TestShardFactsTailSkippedWhenNothingIngested:

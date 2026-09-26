@@ -8291,57 +8291,70 @@ def _plan_is_current(plan: Any) -> bool:
 
 
 def _known_target_totals(
-    connection: Dict[str, Any],
+    connection_id: str,
     scopes: Sequence[Dict[str, Any]],
     targets_of_scope: Dict[str, List["DriveTarget"]],
 ) -> Dict[str, int]:
-    """``target.state_key -> documents already indexed`` for every folder
-    scope that resolves to exactly one delta target and whose collection
-    already holds documents — the planner's per-target size signal (#2954,
-    :func:`connectors.sharepoint.shard_plan.compute_shard_plan`'s
-    ``known_target_totals``). The count is the scope's own collection plus
-    its permission zones' collections, since zone content is routed there
-    instead. A whole-drive scope is left to :func:`_known_folder_counts`
-    (which also gives the per-folder split) and a site scope fanning out to
-    several drives has no single target to attach a total to. An empty,
-    never-crawled collection yields no entry, never a false ``0``.
+    """``target.state_key -> files the crawler already holds a cTag for``,
+    for every non-drive scope that resolves to exactly one delta target —
+    the planner's per-target size signal (#2954, :func:`connectors.
+    sharepoint.shard_plan.compute_shard_plan`'s ``known_target_totals``).
+
+    Counted from the crawler's OWN per-target state rather than from a
+    collection: scopes routinely share one collection (bulk-add's shared
+    collection option — a live 388-scope connection has exactly one), and a
+    stored path's relation to a scope's display breadcrumb is not reliable,
+    so neither a collection count nor a path-prefix count can attribute a
+    file to a scope. The connection's last persisted shard plan records
+    which targets belonged to each scope (a split scope's packed folders
+    and its remainder), and each target's ``crawl:<state_key>`` row holds
+    one cTag per file ingested under it — their sum is what the scope
+    holds, whatever collection the files landed in.
+
+    A scope with no persisted plan entry and no cTag in its own root row
+    (never sharded, or never crawled) yields no entry, never a false ``0``,
+    and falls back to the existing Graph sizing. A whole-drive scope is
+    left to :func:`_known_folder_counts`; a site scope fanning out to
+    several drives has no single target to attach a total to.
     """
-    from src.repositories import corpus_files_repo
+    from src.repositories import sharepoint_crawl_items_repo
 
-    out: Dict[str, int] = {}
-    try:
-        files_repo = corpus_files_repo()
-    except Exception:  # noqa: BLE001 — a cheap-signal lookup failing must never block planning
-        logger.debug(
-            "sharepoint shard planner: corpus_files_repo() unavailable — skipping target totals", exc_info=True
-        )
-        return out
+    persisted = (load_state(connection_id).get("shard_plan") or {}).get("shards") or []
+    planned_keys_of_scope: Dict[str, set] = {}
+    for shard in persisted:
+        shard_scope = str(shard.get("scope_id") or "")
+        for t in shard.get("targets") or ():
+            key = t.get("state_key")
+            if key:
+                planned_keys_of_scope.setdefault(str(t.get("scope_id") or shard_scope), set()).add(str(key))
 
-    zones = active_zone_rows(connection)
+    keys_of_target: Dict[str, set] = {}
     for scope in scopes:
         source_scope_id = str(scope.get("source_scope_id") or "")
         if _scope_kind(source_scope_id) == "drive":
             continue
         targets = targets_of_scope.get(source_scope_id) or []
-        if len(targets) != 1 or not scope.get("collection_id"):
+        if len(targets) != 1:
             continue
-        collection_ids = [str(scope["collection_id"])] + [
-            str(z["collection_id"])
-            for z in zones
-            if z.get("parent_scope_id") == source_scope_id and z.get("collection_id")
-        ]
-        total = 0
-        try:
-            for collection_id in collection_ids:
-                for status_counts in files_repo.top_folder_status_counts(collection_id).values():
-                    total += sum(status_counts.values())
-        except Exception:  # noqa: BLE001 — a cheap-signal lookup failing must never block planning
-            logger.debug(
-                "sharepoint shard planner: target-total lookup failed for scope %r", source_scope_id, exc_info=True
-            )
-            continue
+        keys_of_target[targets[0].state_key] = {targets[0].state_key} | planned_keys_of_scope.get(
+            source_scope_id, set()
+        )
+    if not keys_of_target:
+        return {}
+
+    try:
+        counts = sharepoint_crawl_items_repo().ctag_counts(
+            connection_id, [_crawl_state_kind(k) for keys in keys_of_target.values() for k in keys]
+        )
+    except Exception:  # noqa: BLE001 — a cheap-signal lookup failing must never block planning
+        logger.debug("sharepoint shard planner: cTag count lookup failed — skipping target totals", exc_info=True)
+        return {}
+
+    out: Dict[str, int] = {}
+    for state_key, keys in keys_of_target.items():
+        total = sum(counts.get(_crawl_state_kind(k), 0) for k in keys)
         if total > 0:
-            out[targets[0].state_key] = total
+            out[state_key] = total
     return out
 
 
@@ -8521,7 +8534,7 @@ async def _plan_or_run_inline(
         return await _inline()
 
     known_totals, known_folder_counts = _known_folder_counts(scopes)
-    known_target_totals = _known_target_totals(connection, scopes, targets_of_scope)
+    known_target_totals = _known_target_totals(connection_id, scopes, targets_of_scope)
 
     # The planner's ONLY checkpoint: `compute_shard_plan` is one long await
     # on Graph, and a run superseded (or stopped) while it enumerates would
@@ -9079,10 +9092,22 @@ async def _run_shard_crawl_async(
             scope_root_paths[sid] = str(t["scope_root_path"])
     confirmed = {str(s.get("source_scope_id")): s for s in _confirmed_scopes(connection)}
     missing = [sid for sid in scope_order if sid not in confirmed]
-    if missing:
+    if len(missing) == len(scope_order):
         raise CrawlError(
             f"sharepoint crawl: shard's scope {missing[0]!r} is no longer a confirmed scope on connection "
             f"{connection_id!r} — it may have been removed since this shard was planned"
+        )
+    # A bundle whose scope was removed since planning still crawls the
+    # scopes that remain; the removed one is reported, not fatal to its
+    # bundle-mates.
+    scope_errors: List[Dict[str, Any]] = [
+        {"scope_id": sid, "error": "no longer a confirmed scope on this connection — skipped"} for sid in missing
+    ]
+    for sid in missing:
+        logger.warning(
+            "sharepoint crawl: connection %s — bundled shard's scope %r is no longer confirmed; skipping it",
+            connection_id,
+            sid,
         )
 
     stop_watcher = _StopWatcher(connection_id, generation=_payload_run_generation(payload))
@@ -9114,6 +9139,7 @@ async def _run_shard_crawl_async(
             ],
         )
         for sid in scope_order
+        if sid in confirmed
     ]
     targets = [t for _scope, scope_drive_targets in scope_targets for t in scope_drive_targets]
     shard_key = ",".join(t.state_key for t in targets)
@@ -9128,7 +9154,6 @@ async def _run_shard_crawl_async(
     )
     recorder.start()
 
-    scope_errors: List[Dict[str, Any]] = []
     try:
         for scope, _targets in scope_targets:
             scope_id = str(scope.get("source_scope_id"))
@@ -9627,7 +9652,7 @@ async def preview_shard_plan(
         max_shards=_MAX_SHARDS,
         known_totals=known_totals,
         known_folder_counts=known_folder_counts,
-        known_target_totals=_known_target_totals(connection, scopes, targets_of_scope),
+        known_target_totals=_known_target_totals(str(connection["id"]), scopes, targets_of_scope),
     )
 
     if not plan["drives"]:
@@ -9665,7 +9690,10 @@ async def preview_shard_plan(
         shards_out.append(
             {
                 "drive_id": shard.get("drive_id") or str(shard["targets"][0].get("drive_id") or ""),
-                "index": shard.get("index") or position,
+                # Final position — the index `_enqueue_shard_plan` numbers
+                # jobs by, so a previewed index names the shard a re-run
+                # by index would actually run.
+                "index": position,
                 "label": shard["label"],
                 "signal": shard.get("signal") or SIGNAL_NONE,
                 "expected": shard.get("expected") or 0,

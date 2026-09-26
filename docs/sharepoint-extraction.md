@@ -194,24 +194,28 @@ spot-check shows pseudonyms, not names.
   nothing but a 429 storm — the report on that (now closed) planning row
   names `mode: "inline (planner fallback)"` and why.
 
-  **Folder scopes are sized from their own collection, and small shards
-  are bundled (#2954).** A folder scope used to be compared against its
+  **Folder scopes are sized from what the crawler already holds under
+  them, and small shards are bundled (#2954).** A folder scope used to be compared against its
   whole drive's total, so on a large drive holding hundreds of folder
   scopes none looked small: every one was split into packed folder shards
   plus a remainder. One such connection planned 996 shards for an
   incremental run of 982 changed documents, and at a few minutes of fixed
   cost per shard the run took most of a day. Now:
-  - A folder scope whose collection (plus its permission zones'
-    collections) already holds documents is planned from that count. If it
-    fits under `shard_target_docs`, it gets one whole-subtree shard, with
-    no listing or Search call.
+  - A folder scope is planned from the number of files the crawler already
+    holds a cTag for under it. That count is summed over every target the
+    last persisted plan gave the scope, so it works when many scopes share
+    one collection. If it fits under `shard_target_docs`, the scope gets
+    one whole-subtree shard, with no listing or Search call. A scope with
+    no crawl history falls back to the Graph sizing.
   - Every single-target shard with a sized estimate (a small scope's whole
     subtree, or a split scope's packed folder) is then packed with others
     into bundles of at most `shard_target_docs` expected documents and 25
     targets each. Each target keeps its own scope (collection, filter,
     exclusions) and its own crawl-state row, so bundling never moves a
     cursor.
-  - Remainder shards, and shards of unknown size, are never bundled.
+  - Remainder shards, and shards of unknown size, are never bundled. If a
+    scope is removed after planning, its bundle skips it (reported under
+    `scope_errors`) and still crawls the other scopes.
   - `shard_target_docs` is therefore also the lever for how many jobs an
     incremental run fans out to: raising it packs more small scopes into
     each job.

@@ -220,3 +220,36 @@ def test_has_ctag_matches_only_the_named_kinds_and_the_exact_ctag(pg_engine, mon
     assert repo.has_ctag("conn-a", ["crawl"], "graph:1", "c1") is False
     assert repo.has_ctag("conn-b", ["crawl:b!drive1"], "graph:1", "c1") is False
     assert repo.has_ctag("conn-a", [], "graph:1", "c1") is False
+
+
+# ---------------------------------------------------------------------------
+# ctag_counts — per-kind cTag totals, the shard planner's per-scope size signal
+# ---------------------------------------------------------------------------
+
+
+def test_ctag_counts_counts_only_ctags_per_requested_kind(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.apply_delta(
+        "conn1",
+        "crawl:drv:a",
+        ctags=_delta(set_entries={"s1": "c1", "s2": "c2"}),
+        failed=_delta(set_entries={"s3": {"n": 1}}),
+        empty=_EMPTY_DELTA,
+    )
+    repo.apply_delta(
+        "conn1", "crawl:drv:b", ctags=_delta(set_entries={"s4": "c4"}), failed=_EMPTY_DELTA, empty=_EMPTY_DELTA
+    )
+    repo.apply_delta(
+        "conn2", "crawl:drv:a", ctags=_delta(set_entries={"x": "c"}), failed=_EMPTY_DELTA, empty=_EMPTY_DELTA
+    )
+
+    counts = repo.ctag_counts("conn1", ["crawl:drv:a", "crawl:drv:b", "crawl:drv:none"])
+
+    # s3 carries only a failed entry, so it is not a cTag; conn2 never leaks in;
+    # a kind with no rows is simply absent.
+    assert counts == {"crawl:drv:a": 2, "crawl:drv:b": 1}
+
+
+def test_ctag_counts_with_no_kinds_is_empty_and_issues_no_query(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    assert repo.ctag_counts("conn1", []) == {}

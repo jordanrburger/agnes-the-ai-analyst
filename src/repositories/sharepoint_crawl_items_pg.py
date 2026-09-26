@@ -179,6 +179,28 @@ class SharepointCrawlItemsPgRepository:
             "empty_items_count": int(row["empty_items_count"] or 0),
         }
 
+    def ctag_counts(self, connection_id: str, kinds: Iterable[str]) -> Dict[str, int]:
+        """``{kind: number of files holding a cTag}`` for each of ``kinds``
+        that has any, in one grouped query, without decoding a row's JSON.
+        The shard planner's per-scope size signal (#2954): a scope's own
+        targets' ``crawl:<state_key>`` rows count what the crawler has
+        actually ingested under it, whatever collection the files landed
+        in and however their paths are shaped. A kind with no row is
+        absent, never ``0``."""
+        wanted = sorted({str(k) for k in kinds})
+        if not wanted:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT kind, count(*) AS n FROM sharepoint_crawl_items "
+                    "WHERE connection_id = :cid AND kind = ANY(:kinds) AND ctag IS NOT NULL "
+                    "GROUP BY kind"
+                ),
+                {"cid": connection_id, "kinds": wanted},
+            ).all()
+        return {str(kind): int(n) for kind, n in rows}
+
     def apply_delta(
         self,
         connection_id: str,

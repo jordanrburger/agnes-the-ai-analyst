@@ -582,8 +582,8 @@ async def compute_shard_plan(
     before finding #65 added this parameter).
 
     ``known_target_totals`` (``target.state_key -> documents``) is the same
-    cheap signal for ONE TARGET's own subtree — a folder scope's own
-    collection count. Consulted in Pass 2 before the drive-wide total: a
+    cheap signal for ONE TARGET's own subtree — the files the crawler
+    already holds a cTag for under that scope. Consulted in Pass 2 before the drive-wide total: a
     target known to fit under ``target_docs`` gets one whole-subtree shard
     with that count as its ``expected``, with no listing or counting call
     at all. Without it a folder scope on a large drive is only ever compared
