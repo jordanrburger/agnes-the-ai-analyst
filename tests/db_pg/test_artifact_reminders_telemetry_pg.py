@@ -1,0 +1,259 @@
+"""Expiry-reminder outbox and usage-telemetry outbox — repository contract.
+
+PG-side by necessity: every table here is Postgres-only (A3 PG-first
+ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"). Pattern follows
+``tests/db_pg/test_artifacts_pg.py``: a local fixture runs the Alembic
+ladder to head against ``pg_engine`` and hands back the repository instance
+directly.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
+
+
+def _upgrade(pg_engine) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+
+@pytest.fixture
+def repo(pg_engine):
+    _upgrade(pg_engine)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO users (id, email, created_at) VALUES ('u1', 'a@example.com', now())"),
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, created_at, updated_at) "
+                "VALUES ('p1', 'p1', 'u1', 'T', now(), now())"
+            )
+        )
+
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    return ArtifactsPgRepository(pg_engine)
+
+
+# -- expiry notices ---------------------------------------------------
+
+
+def test_insert_expiry_notice_returns_true_first_time(repo):
+    with repo.engine.begin() as conn:
+        inserted = repo.insert_expiry_notice(conn, "p1", 0, "expiring")
+    assert inserted is True
+
+
+def test_insert_expiry_notice_returns_false_on_conflict(repo):
+    with repo.engine.begin() as conn:
+        assert repo.insert_expiry_notice(conn, "p1", 0, "expiring") is True
+    with repo.engine.begin() as conn:
+        assert repo.insert_expiry_notice(conn, "p1", 0, "expiring") is False
+
+
+def test_insert_expiry_notice_distinct_revision_or_phase_both_succeed(repo):
+    with repo.engine.begin() as conn:
+        assert repo.insert_expiry_notice(conn, "p1", 0, "expiring") is True
+        assert repo.insert_expiry_notice(conn, "p1", 0, "expired") is True
+        assert repo.insert_expiry_notice(conn, "p1", 1, "expiring") is True
+
+
+def test_pending_expiry_notices_excludes_delivered(repo):
+    with repo.engine.begin() as conn:
+        repo.insert_expiry_notice(conn, "p1", 0, "expiring")
+        repo.insert_expiry_notice(conn, "p1", 0, "expired")
+    pending = repo.pending_expiry_notices(limit=10)
+    assert {n["phase"] for n in pending} == {"expiring", "expired"}
+
+    with repo.engine.begin() as conn:
+        row = conn.execute(sa.text("SELECT id FROM artifact_expiry_notices WHERE phase = 'expiring'")).mappings().one()
+        repo.mark_expiry_notice(conn, row["id"], delivered=True, error=None)
+
+    pending = repo.pending_expiry_notices(limit=10)
+    assert {n["phase"] for n in pending} == {"expired"}
+
+
+def test_mark_expiry_notice_records_error_without_marking_delivered(repo):
+    with repo.engine.begin() as conn:
+        repo.insert_expiry_notice(conn, "p1", 0, "expiring")
+        row = conn.execute(sa.text("SELECT id FROM artifact_expiry_notices WHERE phase = 'expiring'")).mappings().one()
+        notice_id = row["id"]
+    with repo.engine.begin() as conn:
+        repo.mark_expiry_notice(conn, notice_id, delivered=False, error="smtp timeout")
+
+    pending = repo.pending_expiry_notices(limit=10)
+    assert len(pending) == 1
+    assert pending[0]["last_error"] == "smtp timeout"
+    assert pending[0]["delivered_at"] is None
+
+
+def test_pending_expiry_notices_respects_limit(repo):
+    with repo.engine.begin() as conn:
+        repo.insert_expiry_notice(conn, "p1", 0, "expiring")
+        repo.insert_expiry_notice(conn, "p1", 0, "expired")
+    assert len(repo.pending_expiry_notices(limit=1)) == 1
+
+
+# -- usage events -------------------------------------------------------
+
+
+def test_append_usage_event_returns_id_and_persists(repo):
+    now = datetime.now(UTC)
+    event_id = repo.append_usage_event(
+        None,
+        event_name="artifact.opened",
+        artifact_id="p1",
+        data_mode="none",
+        occurred_at=now,
+        attributes={"role": "reader"},
+    )
+    assert event_id
+    with repo.engine.connect() as conn:
+        row = (
+            conn.execute(
+                sa.text(
+                    "SELECT event_name, artifact_id, data_mode, attributes FROM artifact_usage_events WHERE id = :id"
+                ),
+                {"id": event_id},
+            )
+            .mappings()
+            .one()
+        )
+    assert row["event_name"] == "artifact.opened"
+    assert row["artifact_id"] == "p1"
+    assert row["data_mode"] == "none"
+    assert dict(row["attributes"]) == {"role": "reader"}
+
+
+def test_append_usage_event_in_caller_transaction(repo):
+    now = datetime.now(UTC)
+    with repo.engine.begin() as conn:
+        event_id = repo.append_usage_event(
+            conn,
+            event_name="artifact.commented",
+            artifact_id="p1",
+            data_mode=None,
+            occurred_at=now,
+            attributes=None,
+        )
+    assert repo.usage_counts_for_day(now.date()) == [{"event_name": "artifact.commented", "count": 1}]
+    assert event_id
+
+
+def test_due_usage_events_excludes_sent_and_deferred(repo):
+    now = datetime.now(UTC)
+    e1 = repo.append_usage_event(
+        None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    )
+    e2 = repo.append_usage_event(
+        None, event_name="b", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    )
+
+    due = repo.due_usage_events(limit=10, now=now)
+    assert {e["id"] for e in due} == {e1, e2}
+
+    repo.mark_usage_events_sent([e1])
+    due = repo.due_usage_events(limit=10, now=now)
+    assert {e["id"] for e in due} == {e2}
+
+    repo.defer_usage_events([e2], error="sink unreachable", next_at=now + timedelta(minutes=5))
+    due = repo.due_usage_events(limit=10, now=now)
+    assert due == []
+
+    due_later = repo.due_usage_events(limit=10, now=now + timedelta(minutes=10))
+    assert {e["id"] for e in due_later} == {e2}
+
+
+def test_defer_usage_events_bumps_attempts_and_records_error(repo):
+    now = datetime.now(UTC)
+    e1 = repo.append_usage_event(
+        None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    )
+    repo.defer_usage_events([e1], error="boom", next_at=now + timedelta(minutes=1))
+    with repo.engine.connect() as conn:
+        row = (
+            conn.execute(
+                sa.text("SELECT attempts, last_error, next_attempt_at FROM artifact_usage_events WHERE id = :id"),
+                {"id": e1},
+            )
+            .mappings()
+            .one()
+        )
+    assert row["attempts"] == 1
+    assert row["last_error"] == "boom"
+    assert row["next_attempt_at"] is not None
+
+
+def test_prune_usage_events_deletes_only_sent_before_cutoff(repo):
+    now = datetime.now(UTC)
+    e1 = repo.append_usage_event(
+        None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    )
+    e2 = repo.append_usage_event(
+        None, event_name="b", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    )
+    repo.mark_usage_events_sent([e1, e2])
+
+    deleted = repo.prune_usage_events(before=now - timedelta(days=1))
+    assert deleted == 0
+    with repo.engine.connect() as conn:
+        count = conn.execute(sa.text("SELECT count(*) FROM artifact_usage_events")).scalar()
+    assert count == 2
+
+    deleted = repo.prune_usage_events(before=now + timedelta(days=1))
+    assert deleted == 2
+    with repo.engine.connect() as conn:
+        count = conn.execute(sa.text("SELECT count(*) FROM artifact_usage_events")).scalar()
+    assert count == 0
+
+
+def test_prune_usage_events_never_deletes_unsent(repo):
+    now = datetime.now(UTC)
+    repo.append_usage_event(None, event_name="a", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None)
+    deleted = repo.prune_usage_events(before=now + timedelta(days=365))
+    assert deleted == 0
+
+
+def test_usage_counts_for_day_groups_by_event_name(repo):
+    day = datetime.now(UTC)
+    repo.append_usage_event(
+        None, event_name="artifact.opened", artifact_id="p1", data_mode=None, occurred_at=day, attributes=None
+    )
+    repo.append_usage_event(
+        None, event_name="artifact.opened", artifact_id="p1", data_mode=None, occurred_at=day, attributes=None
+    )
+    repo.append_usage_event(
+        None, event_name="artifact.commented", artifact_id="p1", data_mode=None, occurred_at=day, attributes=None
+    )
+    other_day = day - timedelta(days=2)
+    repo.append_usage_event(
+        None, event_name="artifact.opened", artifact_id="p1", data_mode=None, occurred_at=other_day, attributes=None
+    )
+
+    counts = {row["event_name"]: row["count"] for row in repo.usage_counts_for_day(day.date())}
+    assert counts == {"artifact.opened": 2, "artifact.commented": 1}
+
+
+def test_usage_events_survive_artifact_delete(repo):
+    """No FK on artifact_id — an event outlives the artifact it names."""
+    now = datetime.now(UTC)
+    event_id = repo.append_usage_event(
+        None, event_name="artifact.opened", artifact_id="p1", data_mode=None, occurred_at=now, attributes=None
+    )
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM artifacts WHERE id = 'p1'"))
+        count = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_usage_events WHERE id = :id"), {"id": event_id}
+        ).scalar()
+    assert count == 1

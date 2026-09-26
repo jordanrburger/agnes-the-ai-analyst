@@ -138,6 +138,15 @@ class Artifact(Base):
     # 'available' (today's behaviour, the default), 'start' (the reader head
     # opens straight into presentation mode).
     presentation: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'available'"))
+    # -- migration 0168 -- expiry-reminder settings. ``expiry_reminder_days``
+    # NULL means the reminder is off; ``expiry_revision`` is bumped by
+    # ArtifactService whenever ``expires_at`` or ``expiry_reminder_days``
+    # moves, which is what makes a stale ``artifact_expiry_notices`` row for
+    # the OLD revision moot rather than a duplicate to suppress.
+    expiry_reminder_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expiry_remind_editors: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    expiry_reminder_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    expiry_revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -149,6 +158,10 @@ class Artifact(Base):
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
         CheckConstraint("presentation IN ('off', 'available', 'start')", name="ck_artifacts_presentation"),
+        CheckConstraint(
+            "expiry_reminder_days IS NULL OR (expiry_reminder_days >= 0 AND expiry_reminder_days <= 365)",
+            name="ck_artifacts_expiry_reminder_days",
+        ),
     )
 
 
@@ -582,4 +595,68 @@ class ArtifactWatch(Base):
         UniqueConstraint("artifact_id", "channel_id", name="uq_artifact_watches_pub_channel"),
         Index("ix_artifact_watches_pub", "artifact_id"),
         Index("ix_artifact_watches_user", "user_id"),
+    )
+
+
+#: Phase of an expiry reminder (migration ``0168``): ``expiring`` fires
+#: ``expiry_reminder_days`` before ``expires_at``, ``expired`` fires once the
+#: artifact has actually expired.
+EXPIRY_NOTICE_PHASES: tuple[str, ...] = ("expiring", "expired")
+
+
+class ArtifactExpiryNotice(Base):
+    """One committed-to-send expiry reminder (migration ``0168``).
+
+    Keyed ``(artifact_id, expiry_revision, phase)`` — the UNIQUE constraint
+    is the idempotency gate a worker inserts through
+    (``ArtifactsPgRepository.insert_expiry_notice``): a conflict means this
+    exact reminder is already claimed, not an error. Cascades with its
+    artifact — a deleted artifact's reminder history is moot.
+    """
+
+    __tablename__ = "artifact_expiry_notices"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    expiry_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    phase: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "artifact_id", "expiry_revision", "phase", name="uq_artifact_expiry_notices_artifact_rev_phase"
+        ),
+        CheckConstraint("phase IN ('expiring', 'expired')", name="ck_artifact_expiry_notices_phase"),
+    )
+
+
+class ArtifactUsageEvent(Base):
+    """One workspace-usage telemetry event, durably queued (migration ``0168``).
+
+    ``artifact_id`` carries NO foreign key on purpose: an event must outlive
+    the artifact it names, so deleting an artifact never cascades into
+    erasing what its usage already showed. The delivery worker resolves it
+    best-effort against the live ``artifacts`` table when it exists.
+    """
+
+    __tablename__ = "artifact_usage_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    event_name: Mapped[str] = mapped_column(String, nullable=False)
+    artifact_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    data_mode: Mapped[str | None] = mapped_column(String, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attributes: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("ix_artifact_usage_events_sent_next", "sent_at", "next_attempt_at"),
+        Index("ix_artifact_usage_events_artifact_occurred", "artifact_id", "occurred_at"),
     )

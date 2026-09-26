@@ -33,8 +33,10 @@ from src.models.artifacts import (
     ArtifactCommentThread,
     ArtifactCounter,
     ArtifactDataSnapshot,
+    ArtifactExpiryNotice,
     ArtifactGrant,
     ArtifactRead,
+    ArtifactUsageEvent,
     ArtifactUserGrant,
     ArtifactUserTag,
     ArtifactVersion,
@@ -56,14 +58,14 @@ from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
+from src.models.facts_llm_cache import FactsLlmCache
+from src.models.graph import Claim, Correction, Edge, IngestRun, Node, NodeAlias, NodeAliasSource
 from src.models.graph_collection_stats import (
     EdgeCollectionMembership,
-    NodeCollectionMembership,
     GraphCollectionStats,
+    NodeCollectionMembership,
     NodeCollectionTypeCounts,
 )
-from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
-from src.models.facts_llm_cache import FactsLlmCache
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
@@ -179,8 +181,10 @@ __all__ = [
     "ArtifactCommentThread",
     "ArtifactCounter",
     "ArtifactDataSnapshot",
+    "ArtifactExpiryNotice",
     "ArtifactGrant",
     "ArtifactRead",
+    "ArtifactUsageEvent",
     "ArtifactUserGrant",
     "ArtifactUserTag",
     "ArtifactVersion",
@@ -215,15 +219,10 @@ __all__ = [
     "ExportWatermark",
     "ExtractionCondition",
     "ExtractionRun",
-    "Node",
-    "NodeAlias",
-    "NodeAliasSource",
-    "NodeCollectionMembership",
-    "GraphCollectionStats",
-    "NodeCollectionTypeCounts",
     "FactsLlmCache",
     "FileCorpus",
     "GlossaryTerm",
+    "GraphCollectionStats",
     "IdempotencyKey",
     "IngestRun",
     "InstanceTemplate",
@@ -254,6 +253,11 @@ __all__ = [
     "MemoryDomainSuggestion",
     "MetricDefinition",
     "NewsTemplate",
+    "Node",
+    "NodeAlias",
+    "NodeAliasSource",
+    "NodeCollectionMembership",
+    "NodeCollectionTypeCounts",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",

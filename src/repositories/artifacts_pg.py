@@ -38,7 +38,8 @@ _PUB_COLS = (
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
     "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
-    "presentation, created_at, updated_at"
+    "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
+    "created_at, updated_at"
 )
 
 #: The data settings that decide WHICH authority produces an artifact's live
@@ -89,6 +90,13 @@ _SETTINGS_WHITELIST = frozenset(
         # authority precondition (no audience check like `data_mode="shared"`
         # does), so there is no separate-route reason to keep it out of here.
         "readership_enabled",
+        # Expiry-reminder settings (migration 0168). ``expiry_revision`` is
+        # deliberately absent: it is bumped by the service itself whenever
+        # ``expires_at`` or ``expiry_reminder_days`` moves, never set directly
+        # by a settings write.
+        "expiry_reminder_days",
+        "expiry_remind_editors",
+        "expiry_reminder_agent_id",
     }
 )
 
@@ -190,6 +198,16 @@ def _keywords(value: Any) -> list[str]:
 
 def _json(value: Any) -> str | None:
     return json.dumps(value) if value is not None else None
+
+
+def _json_row(mapping: Any) -> dict[str, Any]:
+    """A usage-event row with ``attributes`` decoded (the driver may hand it
+    back as text)."""
+    row = dict(mapping)
+    attrs = row.get("attributes")
+    if isinstance(attrs, str):
+        row["attributes"] = json.loads(attrs)
+    return row
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:
@@ -1546,6 +1564,166 @@ class ArtifactsPgRepository:
                 ),
                 {"err": error, "done": done, "id": deletion_id},
             )
+
+    # -- expiry-reminder outbox (migration 0168) ------------------------
+    def insert_expiry_notice(self, conn: Connection, artifact_id: str, revision: int, phase: str) -> bool:
+        """Claim one (artifact, revision, phase) reminder; ``False`` on
+        conflict — the idempotency gate a reminder pass inserts through
+        before it sends anything, so a worker that races itself (or reruns
+        after a crash) sends the same reminder at most once."""
+        result = conn.execute(
+            sa.text(
+                "INSERT INTO artifact_expiry_notices (id, artifact_id, expiry_revision, phase) "
+                "VALUES (:id, :pid, :rev, :phase) "
+                "ON CONFLICT (artifact_id, expiry_revision, phase) DO NOTHING"
+            ),
+            {"id": f"aen_{uuid4().hex[:16]}", "pid": artifact_id, "rev": revision, "phase": phase},
+        )
+        return bool(result.rowcount)
+
+    def pending_expiry_notices(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Notices claimed but not yet delivered, oldest first — including
+        one that already failed once, since a failed send is retried, not
+        abandoned."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_expiry_notices WHERE delivered_at IS NULL "
+                        "ORDER BY created_at, id LIMIT :limit"
+                    ),
+                    {"limit": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def mark_expiry_notice(self, conn: Connection, notice_id: str, *, delivered: bool, error: str | None) -> None:
+        """Record one delivery attempt. ``last_error`` moves on both a
+        success (cleared) and a failure (recorded); ``delivered_at`` moves
+        only on success, which is what keeps a failed notice in
+        :meth:`pending_expiry_notices`."""
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_expiry_notices "
+                "SET last_error = :err, "
+                "    delivered_at = CASE WHEN :delivered THEN current_timestamp ELSE delivered_at END "
+                "WHERE id = :id"
+            ),
+            {"err": error, "delivered": delivered, "id": notice_id},
+        )
+
+    # -- usage-telemetry outbox (migration 0168) -------------------------
+    def append_usage_event(
+        self,
+        conn: Connection | None,
+        *,
+        event_name: str,
+        artifact_id: str | None,
+        data_mode: str | None,
+        occurred_at: datetime,
+        attributes: dict[str, Any] | None,
+    ) -> str:
+        """Queue one usage-telemetry event; returns its id.
+
+        ``conn`` writes in the caller's transaction when the event is
+        recorded alongside another write (e.g. the read that produced it);
+        otherwise this opens its own — the request path must never block on
+        the telemetry sink, only on this one durable insert.
+        """
+        event_id = f"aue_{uuid4().hex[:16]}"
+        statement = sa.text(
+            "INSERT INTO artifact_usage_events "
+            "(id, event_name, artifact_id, data_mode, occurred_at, attributes) "
+            "VALUES (:id, :name, :pid, :mode, :occurred, CAST(:attrs AS jsonb))"
+        )
+        params = {
+            "id": event_id,
+            "name": event_name,
+            "pid": artifact_id,
+            "mode": data_mode,
+            "occurred": occurred_at,
+            "attrs": _json(attributes),
+        }
+        if conn is not None:
+            conn.execute(statement, params)
+        else:
+            with self._engine.begin() as own:
+                own.execute(statement, params)
+        return event_id
+
+    def due_usage_events(self, *, limit: int = 200, now: datetime) -> list[dict[str, Any]]:
+        """Unsent events whose retry backoff (if any) has elapsed, oldest
+        ``occurred_at`` first."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_usage_events "
+                        "WHERE sent_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= :now) "
+                        "ORDER BY occurred_at, id LIMIT :limit"
+                    ),
+                    {"now": now, "limit": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return [_json_row(r) for r in rows]
+
+    def mark_usage_events_sent(self, ids: Collection[str]) -> None:
+        ids = list(ids)
+        if not ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_usage_events SET sent_at = current_timestamp WHERE id = ANY(:ids)"),
+                {"ids": ids},
+            )
+
+    def defer_usage_events(self, ids: Collection[str], *, error: str, next_at: datetime) -> None:
+        """Bump the retry counter and push the next attempt out, for every
+        id in ``ids`` — one failed delivery batch, recorded together."""
+        ids = list(ids)
+        if not ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_usage_events "
+                    "SET attempts = attempts + 1, last_error = :err, next_attempt_at = :next "
+                    "WHERE id = ANY(:ids)"
+                ),
+                {"err": error, "next": next_at, "ids": ids},
+            )
+
+    def prune_usage_events(self, *, before: datetime) -> int:
+        """Delete already-sent events older than ``before``; an unsent event
+        is never pruned regardless of age — losing an event that was never
+        delivered would silently understate usage."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("DELETE FROM artifact_usage_events WHERE sent_at IS NOT NULL AND sent_at < :before"),
+                {"before": before},
+            )
+        return int(result.rowcount or 0)
+
+    def usage_counts_for_day(self, day: Any) -> list[dict[str, Any]]:
+        """Per-event-name counts for one calendar day (``occurred_at``'s
+        date, server-side), used by the daily usage-telemetry rollup."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT event_name, COUNT(*) AS count FROM artifact_usage_events "
+                        "WHERE occurred_at::date = :day GROUP BY event_name ORDER BY event_name"
+                    ),
+                    {"day": day},
+                )
+                .mappings()
+                .all()
+            )
+        return [{"event_name": r["event_name"], "count": int(r["count"])} for r in rows]
 
     # -- helpers --------------------------------------------------------
     def _one(self, where: str, value: str) -> dict[str, Any] | None:
