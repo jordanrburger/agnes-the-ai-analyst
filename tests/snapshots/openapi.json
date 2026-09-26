@@ -20759,6 +20759,11 @@
           "paused": {
             "title": "Paused",
             "type": "boolean"
+          },
+          "rejected_records": {
+            "default": 0,
+            "title": "Rejected Records",
+            "type": "integer"
           }
         },
         "required": [
@@ -24110,11 +24115,18 @@
       "WebhookCreate": {
         "properties": {
           "events": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Events",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
           },
           "url": {
             "title": "Url",
@@ -24122,8 +24134,7 @@
           }
         },
         "required": [
-          "url",
-          "events"
+          "url"
         ],
         "title": "WebhookCreate",
         "type": "object"

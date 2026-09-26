@@ -234,7 +234,8 @@ class SettingsUpdate(BaseModel):
 
 class WebhookCreate(BaseModel):
     url: str
-    events: list[str]
+    #: Omitted = read, version and comment; ``expiry`` is opt-in only.
+    events: list[str] | None = None
 
 
 class VisibilityUpdate(BaseModel):

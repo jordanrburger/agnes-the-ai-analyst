@@ -32777,6 +32777,11 @@ export interface components {
             oldest_pending_at: string | null;
             /** Paused */
             paused: boolean;
+            /**
+             * Rejected Records
+             * @default 0
+             */
+            rejected_records: number;
         };
         /** TelemetryTestResult */
         TelemetryTestResult: {
@@ -33716,7 +33721,7 @@ export interface components {
         /** WebhookCreate */
         WebhookCreate: {
             /** Events */
-            events: string[];
+            events?: string[] | null;
             /** Url */
             url: string;
         };

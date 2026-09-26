@@ -25,7 +25,10 @@ def emitted(monkeypatch):
 
 def _ctx(actor):
     return SimpleNamespace(
-        artifact_id="p1", artifact={"id": "p1", "readership_enabled": False, "data_mode": "none"}, actor=actor
+        artifact_id="p1",
+        artifact={"id": "p1", "readership_enabled": False, "data_mode": "none"},
+        actor=actor,
+        read_only=False,
     )
 
 
@@ -96,3 +99,32 @@ def test_sharing_added_emails_only_for_a_human_sharer(monkeypatch, sharer, expec
     sharing._emit_share_telemetry("p1", {"group_ids": []}, [{"user_id": "bob1"}], diff, sharer)
     (attrs,) = calls
     assert ("agnes.sharing.added_user_emails" in attrs) is expect_emails
+
+
+def test_a_view_as_open_emits_no_read_event(emitted, monkeypatch):
+    """An admin viewing AS someone (``read_only``) is not that person
+    reading: no read event, so the impersonated user's identity is never
+    exported and their read never counted."""
+    from app.api import artifacts_reader
+
+    monkeypatch.setattr(artifacts_reader, "_service", lambda: SimpleNamespace(record_read=lambda **_k: False))
+    ctx = _ctx({"id": "u2", "email": "viewed-as@example.com"})
+    ctx.read_only = True
+    artifacts_reader._record_read(ctx, 1)
+    assert emitted == []
+
+
+def test_a_sharing_put_that_changed_nothing_emits_nothing(monkeypatch):
+    from app.api import sharing
+    from src.artifacts.grants import GrantDiff
+
+    calls: list = []
+    monkeypatch.setattr("src.artifacts.usage_telemetry.emit", lambda *a, **kw: calls.append(a))
+    result = {"group_ids": ["g1"], "added": [], "removed": [], "levels_changed": False}
+    sharing._emit_share_telemetry("p1", result, [{"user_id": "bob1"}], GrantDiff(), {"id": "u1"})
+    sharing._emit_share_telemetry("p1", result, None, None, {"id": "u1"})
+    assert calls == []
+    sharing._emit_share_telemetry("p1", {**result, "levels_changed": True}, None, None, {"id": "u1"})
+    sharing._emit_share_telemetry("p1", result, None, GrantDiff(lowered=[("bob1", "read")]), {"id": "u1"})
+    sharing._emit_share_telemetry("p1", {**result, "removed": ["g2"]}, None, None, {"id": "u1"})
+    assert len(calls) == 3

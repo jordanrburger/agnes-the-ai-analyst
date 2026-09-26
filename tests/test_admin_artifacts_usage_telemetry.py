@@ -38,6 +38,7 @@ class _FakeArtifactsRepo:
             "last_error": None,
             "paused": False,
             "consecutive_exhausted_batches": 0,
+            "rejected_records": 0,
         }
         self.counters: dict[tuple[str, str], int] = {}
 
@@ -68,6 +69,11 @@ class _FakeArtifactsRepo:
         return dict(self.backlog)
 
     def usage_telemetry_state(self):
+        return dict(self.state)
+
+    def record_usage_telemetry_rejected(self, *, count, error):
+        self.state["rejected_records"] = self.state.get("rejected_records", 0) + count
+        self.state["last_error"] = error
         return dict(self.state)
 
     def set_usage_telemetry_state(self, **fields):
@@ -262,6 +268,19 @@ def test_status_reports_endpoint_host_backlog_and_state(seeded_app, fake_repo, m
     assert body["paused"] is True
 
 
+def test_status_reports_cumulative_rejected_records(seeded_app, fake_repo, monkeypatch):
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_config",
+        lambda: {"usage_telemetry": {"enabled": True, "endpoint": "https://collector.example.com/v1/logs"}},
+    )
+    fake_repo.state["rejected_records"] = 7
+    r = seeded_app["client"].get(
+        "/api/admin/artifacts/usage-telemetry/status", headers=_auth(seeded_app["admin_token"])
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["rejected_records"] == 7
+
+
 # ---------------------------------------------------------------------------
 # Send test — fake repo + fake sender
 # ---------------------------------------------------------------------------
@@ -287,6 +306,28 @@ def test_test_success_clears_error_and_unpauses(seeded_app, fake_repo, monkeypat
     assert body == {"status_code": 202, "ok": True, "error": None, "duration_ms": 12}
     assert fake_repo.state["last_error"] is None
     assert fake_repo.state["paused"] is False
+    assert fake_repo.state["last_success_at"] is not None
+
+
+def test_test_partial_success_records_rejection_and_keeps_it_as_last_error(seeded_app, fake_repo, monkeypatch):
+    monkeypatch.setattr(
+        "src.artifacts.usage_telemetry.send_batch",
+        lambda payload: {
+            "status_code": 200,
+            "ok": True,
+            "error": None,
+            "duration_ms": 3,
+            "rejected_records": 1,
+            "rejection_error": "the collector rejected 1 record(s): bad attr",
+        },
+    )
+    r = seeded_app["client"].post("/api/admin/artifacts/usage-telemetry/test", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["error"] == "the collector rejected 1 record(s): bad attr"
+    assert fake_repo.state["rejected_records"] == 1
+    assert fake_repo.state["last_error"] == "the collector rejected 1 record(s): bad attr"
     assert fake_repo.state["last_success_at"] is not None
 
 

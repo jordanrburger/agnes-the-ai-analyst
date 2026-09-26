@@ -128,6 +128,12 @@ READ_WINDOW_SECONDS = 900
 #: :meth:`ArtifactsService.notify_changed`.
 WEBHOOK_EVENTS = ("read", "version", "comment", "expiry")
 
+#: What a webhook created without an explicit ``events`` list subscribes to:
+#: every kind EXCEPT ``expiry``, which is opt-in only (spec 2026-09-26 §1).
+#: The CLI (``agnes artifact webhook add``) and the MCP tool
+#: (``artifact_webhook_add``) default to the same list.
+DEFAULT_WEBHOOK_EVENTS = ("read", "version", "comment")
+
 #: A document comment: one long Markdown contribution to one version. The
 #: body bound is in BYTES (UTF-8) — it is what the row costs — and is far
 #: above a passage comment's because a whole suggested text is the point.
@@ -888,14 +894,14 @@ class ArtifactsService:
                     )
                 patch["expiry_reminder_agent_id"] = agent_id
         if "instance_audience" not in patch:
-            return self._decorated(self._write_settings(artifact_id, patch, bump=False))
+            return self._decorated(self._write_settings(artifact_id, patch, bump=False, actor=actor))
         # A change of reach: same per-artifact lock as sharing and the data
         # settings, re-reading the row the rule is checked against.
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
             self._require_reach_covered(artifact, instance_audience=patch["instance_audience"])
             widened = patch["instance_audience"] != artifact.get("instance_audience")
-            written = self._write_settings(artifact_id, patch, bump=widened)
+            written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
         return self._decorated(written)
 
     def _require_reach_covered(
@@ -920,7 +926,7 @@ class ArtifactsService:
                 hint="keep the narrower setting, or ask an admin to add Everyone to the account's artifact audience",
             )
 
-    def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool) -> dict:
+    def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool, actor: Any = None) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
         reach dies with the write rather than when it expires.
@@ -941,6 +947,10 @@ class ArtifactsService:
         same value never bumps it — a reminder pass keys its outbox on
         ``(artifact_id, expiry_revision, phase)``, and a revision that moves
         on a no-op write would let a stale reminder re-fire forever.
+
+        ``actor`` is the authenticated caller, passed to the lifecycle usage
+        event so it carries identity exactly as every other hook does (only
+        for a signed-in person, only with ``include_identity`` on).
         """
         if "status" in patch or "expires_at" in patch or "expiry_reminder_days" in patch:
             with self.repo.engine.begin() as conn:
@@ -973,6 +983,7 @@ class ArtifactsService:
                     usage_telemetry.emit(
                         usage_telemetry.EVENT_LIFECYCLE,
                         {**current, **patch, "id": artifact_id},
+                        actor=actor,
                         attributes={"agnes.lifecycle.action": action},
                         conn=conn,
                     )
@@ -1166,7 +1177,7 @@ class ArtifactsService:
             artifact = self._require(artifact_id)
             self._require_reach_covered(artifact, visibility=visibility)
             changed = visibility != artifact.get("visibility")
-            written = self._write_settings(artifact_id, {"visibility": visibility}, bump=changed)
+            written = self._write_settings(artifact_id, {"visibility": visibility}, bump=changed, actor=actor)
         return self._decorated(written)
 
     def set_password(self, *, actor: Any, artifact_id: str, password: str | None) -> dict:
@@ -1219,7 +1230,9 @@ class ArtifactsService:
         return self._decorated(
             # Bump share_generation with the status: a data token minted
             # before trashing must stay dead after a restore.
-            self._write_settings(artifact_id, {"status": "trashed", "trashed_at": datetime.now(UTC)}, bump=True)
+            self._write_settings(
+                artifact_id, {"status": "trashed", "trashed_at": datetime.now(UTC)}, bump=True, actor=actor
+            )
         )
 
     def restore(self, *, actor: Any, artifact_id: str) -> dict:
@@ -1758,9 +1771,10 @@ class ArtifactsService:
     # change webhooks (wave 2 Task 5, spec §3)
     # ------------------------------------------------------------------
 
-    def create_webhook(self, *, actor: Any, artifact_id: str, url: str, events: list[str]) -> dict:
+    def create_webhook(self, *, actor: Any, artifact_id: str, url: str, events: list[str] | None = None) -> dict:
         """Register one change webhook. Returns ``secret`` — shown here and
-        never again.
+        never again. ``events`` omitted (``None``) subscribes to
+        :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry``, which is opt-in.
 
         ``secret`` IS the signing key: every delivery carries
         ``x-agnes-signature: sha256=<hex HMAC-SHA256(secret, raw body)>``, so a
@@ -1772,6 +1786,8 @@ class ArtifactsService:
         self._require(artifact_id)
         if not isinstance(url, str) or not url.strip():
             raise InvalidContent("url must be a non-empty string")
+        if events is None:
+            events = list(DEFAULT_WEBHOOK_EVENTS)
         if not events or not isinstance(events, list) or any(e not in WEBHOOK_EVENTS for e in events):
             raise InvalidContent(f"events must be a non-empty subset of {', '.join(WEBHOOK_EVENTS)}")
         try:

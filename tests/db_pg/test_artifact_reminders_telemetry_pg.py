@@ -371,6 +371,7 @@ def test_usage_telemetry_state_defaults(repo):
         "last_error": None,
         "paused": False,
         "consecutive_exhausted_batches": 0,
+        "rejected_records": 0,
     }
 
 

@@ -2214,8 +2214,8 @@ class ArtifactsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT last_success_at, last_error, paused, consecutive_exhausted_batches "
-                        "FROM artifact_usage_telemetry_state WHERE id = :id"
+                        "SELECT last_success_at, last_error, paused, consecutive_exhausted_batches, "
+                        "rejected_records FROM artifact_usage_telemetry_state WHERE id = :id"
                     ),
                     {"id": self._USAGE_TELEMETRY_STATE_ID},
                 )
@@ -2228,6 +2228,7 @@ class ArtifactsPgRepository:
                 "last_error": None,
                 "paused": False,
                 "consecutive_exhausted_batches": 0,
+                "rejected_records": 0,
             }
         return dict(row)
 
@@ -2279,6 +2280,25 @@ class ArtifactsPgRepository:
                     f"ON CONFLICT (id) DO UPDATE SET {sets}"
                 ),
                 {"id": self._USAGE_TELEMETRY_STATE_ID, **values},
+            )
+        return self.usage_telemetry_state()
+
+    def record_usage_telemetry_rejected(self, *, count: int, error: str) -> dict[str, Any]:
+        """Add ``count`` records the collector rejected through an OTLP
+        ``partialSuccess`` to the cumulative total and keep its message as
+        ``last_error``. Incremented in SQL, like the failure count, so two
+        concurrent flushes never lose one another's rejections."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_usage_telemetry_state (id, last_error, rejected_records) "
+                    "VALUES (:id, :error, :count) "
+                    "ON CONFLICT (id) DO UPDATE SET "
+                    "last_error = EXCLUDED.last_error, "
+                    "rejected_records = artifact_usage_telemetry_state.rejected_records + EXCLUDED.rejected_records, "
+                    "updated_at = GREATEST(artifact_usage_telemetry_state.updated_at, current_timestamp)"
+                ),
+                {"id": self._USAGE_TELEMETRY_STATE_ID, "error": error, "count": int(count)},
             )
         return self.usage_telemetry_state()
 

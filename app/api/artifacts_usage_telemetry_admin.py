@@ -71,6 +71,9 @@ class TelemetryStatus(BaseModel):
     last_success_at: datetime | None
     last_error: str | None
     paused: bool
+    #: Cumulative records the collector rejected via OTLP ``partialSuccess``
+    #: (delivered, never retried: the OTLP spec forbids it).
+    rejected_records: int = 0
 
 
 @router.get("/headers", response_model=TelemetryHeadersStatus)
@@ -168,7 +171,16 @@ def send_telemetry_test(user: dict = Depends(require_admin), repo: Any = Depends
         )
 
     result = send_batch(_synthetic_payload())
-    if result["ok"]:
+    rejected = int(result.pop("rejected_records", 0) or 0)
+    rejection_error = result.pop("rejection_error", None)
+    if result["ok"] and rejected:
+        # Delivered, but the collector refused the record (OTLP
+        # partialSuccess): not a failure to retry, yet not a clean pass
+        # either; the collector's reason is the answer the admin needs.
+        repo.record_usage_telemetry_rejected(count=rejected, error=rejection_error)
+        repo.set_usage_telemetry_state(last_success_at=datetime.now(UTC), paused=False, consecutive_exhausted_batches=0)
+        result["error"] = rejection_error
+    elif result["ok"]:
         repo.set_usage_telemetry_state(
             last_success_at=datetime.now(UTC), clear_error=True, paused=False, consecutive_exhausted_batches=0
         )
@@ -210,4 +222,5 @@ def telemetry_status(user: dict = Depends(require_admin), repo: Any = Depends(_r
         "last_success_at": state["last_success_at"],
         "last_error": state["last_error"],
         "paused": state["paused"],
+        "rejected_records": int(state.get("rejected_records") or 0),
     }

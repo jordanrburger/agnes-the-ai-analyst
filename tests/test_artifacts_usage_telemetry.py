@@ -8,6 +8,7 @@ exercised.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -142,7 +143,7 @@ def test_send_batch_success(monkeypatch):
         seen["url"] = url
         seen["headers"] = headers
         seen["payload"] = payload
-        return 202
+        return 202, b""
 
     monkeypatch.setattr(ut, "_post_otlp", _fake_post)
     result = ut.send_batch({"resourceLogs": []})
@@ -152,11 +153,46 @@ def test_send_batch_success(monkeypatch):
 
 def test_send_batch_non_2xx_is_not_ok(monkeypatch):
     monkeypatch.setattr(ut, "_resolve_send_target", lambda: ("https://collector.example.com/v1/logs", {}))
-    monkeypatch.setattr(ut, "_post_otlp", lambda *a: 503)
+    monkeypatch.setattr(ut, "_post_otlp", lambda *a: (503, b""))
     result = ut.send_batch({"resourceLogs": []})
     assert result["ok"] is False
     assert result["status_code"] == 503
     assert "503" in result["error"]
+
+
+def test_partial_success_parsing_tolerates_empty_and_non_json():
+    assert ut.parse_partial_success(b"") == (0, None)
+    assert ut.parse_partial_success(b"not json") == (0, None)
+    assert ut.parse_partial_success(b"[1, 2]") == (0, None)
+    assert ut.parse_partial_success(b"{}") == (0, None)
+    assert ut.parse_partial_success(b'{"partialSuccess": {}}') == (0, None)
+    # OTLP/JSON encodes int64 as a string; both shapes are accepted.
+    body = b'{"partialSuccess": {"rejectedLogRecords": "3", "errorMessage": "bad attr"}}'
+    assert ut.parse_partial_success(body) == (3, "bad attr")
+    assert ut.parse_partial_success(b'{"partialSuccess": {"rejectedLogRecords": 2}}') == (2, None)
+    assert ut.parse_partial_success(b'{"partialSuccess": {"rejectedLogRecords": "x"}}') == (0, None)
+
+
+def test_send_batch_reports_otlp_partial_success(monkeypatch):
+    """A 2xx with ``partialSuccess.rejectedLogRecords`` > 0 is still a
+    delivered batch (the OTLP spec forbids retrying rejected records), but
+    the rejection is reported: message truncated, control characters and
+    any configured header value scrubbed."""
+    monkeypatch.setattr(
+        ut, "_resolve_send_target", lambda: ("https://collector.example.com/v1/logs", {"Authorization": "sekret-tok"})
+    )
+    msg = "rejected: token sekret-tok invalid\r\n" + "x" * 1000
+    body = json.dumps({"partialSuccess": {"rejectedLogRecords": "4", "errorMessage": msg}}).encode()
+    monkeypatch.setattr(ut, "_post_otlp", lambda *a: (200, body))
+    result = ut.send_batch({"resourceLogs": []})
+    assert result["ok"] is True
+    assert result["error"] is None
+    assert result["rejected_records"] == 4
+    err = result["rejection_error"]
+    assert "sekret-tok" not in err
+    assert "\r" not in err and "\n" not in err
+    assert len(err) <= ut.MAX_REJECTION_MESSAGE_CHARS + 60
+    assert err.startswith("the collector rejected 4 record(s)")
 
 
 def test_send_batch_transport_error_never_raises(monkeypatch):

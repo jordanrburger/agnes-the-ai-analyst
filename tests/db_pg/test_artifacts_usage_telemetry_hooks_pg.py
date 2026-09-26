@@ -140,6 +140,9 @@ def test_lifecycle_hooks_status_expiry_trash_restore(env):
         "status.draft",
     ]
     assert len(_events()) == 4
+    # Every lifecycle event names the human who caused it (identity on) —
+    # the settings path included, not only restore.
+    assert all(e["attributes"].get("user.email") for e in _events())
 
 
 def test_sharing_put_emits_counts_and_added_emails(env):
@@ -167,6 +170,29 @@ def test_sharing_put_emits_counts_and_added_emails(env):
     (ev,) = _events()
     assert "agnes.sharing.added_user_emails" not in ev["attributes"]
     assert not any(k.startswith("user.") for k in ev["attributes"])
+
+
+def test_sharing_put_that_changes_nothing_emits_nothing(env):
+    from src.repositories import users_repo
+
+    c, tok = env["c"], env["tok"]
+    users_repo().create(id="bob2", email="bob2@test.com", name="Bob")
+    pub = c.post("/api/artifacts", json={"markdown": "# N"}, headers=tok).json()
+    body = {"users": [{"email": "bob2@test.com", "level": "read"}]}
+    assert c.put(f"/api/sharing/artifact/{pub['id']}", json=body, headers=tok).status_code == 200
+    _clear()
+    # The same PUT again: nothing added, removed or re-levelled.
+    r = c.put(f"/api/sharing/artifact/{pub['id']}", json=body, headers=tok)
+    assert r.status_code == 200, r.text
+    assert _events("agnes.artifact.sharing") == []
+    # A level change IS a change.
+    r = c.put(
+        f"/api/sharing/artifact/{pub['id']}",
+        json={"users": [{"email": "bob2@test.com", "level": "contribute"}]},
+        headers=tok,
+    )
+    assert r.status_code == 200, r.text
+    assert len(_events("agnes.artifact.sharing")) == 1
 
 
 def test_a_failing_outbox_never_breaks_the_request(env, monkeypatch):

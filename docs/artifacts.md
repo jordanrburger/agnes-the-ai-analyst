@@ -935,7 +935,9 @@ only).
 URL webhooks are wave 2 (spec §3), manage-only, up to
 `artifacts.limits.max_webhooks_per_artifact` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
-non-empty subset of `read`/`version`/`comment`/`expiry`) validates the
+non-empty subset of `read`/`version`/`comment`/`expiry`; omitted, it is
+`read`/`version`/`comment` — `expiry` is opt-in only, in the API, the CLI
+and the MCP tool alike) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
 resolved address must be public) and returns the signing **secret once**.
@@ -2049,7 +2051,8 @@ The collector's auth headers (`k1=v1,k2=v2`, like
 `agnes admin artifacts telemetry-headers set|clear`. **Send test**
 (`agnes admin artifacts telemetry-test`) sends one synthetic record, and the
 status panel (`agnes admin artifacts telemetry-status`) shows the backlog,
-the last success and error, and whether delivery is paused.
+the last success and error, whether delivery is paused, and how many
+records the collector has rejected in total.
 
 **Records.** Each record carries `event.name`, `agnes.event.id` (a UUID,
 stable across retries — receivers dedupe on it), `agnes.artifact.id`,
@@ -2060,10 +2063,10 @@ resource is `service.name=agnes`, `service.version`,
 
 | `event.name` | When | Extra attributes |
 |---|---|---|
-| `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
+| `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting; never for an admin's view-as open (that is not the viewed-as person reading) | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
 | `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete` |
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
-| `agnes.artifact.sharing` | a sharing change committed | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
+| `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
 | `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
 | `agnes.artifact.data_refresh` | a completed live-data refresh | `agnes.data.mode` = `shared`/`viewer`, `agnes.data.ok` |
 | `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact and per data mode it had activity under (an artifact switched between live and static that day gets one record per mode; `agnes.artifact.data_mode` is the mode the activity happened under, and scope applies to it) | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.agent_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails). One record per artifact, day and mode, however often the job runs; its `agnes.event.id` is derived from all three |
@@ -2072,7 +2075,8 @@ Never sent: document content or titles, comment text, query SQL or rows,
 error texts, share links, passwords or secrets.
 
 **Identity.** With `include_identity` on, an event caused by a signed-in
-person carries `user.id`, `user.email` and `user.full_name`. An agent,
+person carries `user.id`, `user.email` and `user.full_name` — lifecycle
+events from a settings change included. An agent,
 shared-session or data-app credential never does — its reads are
 `agnes.read.kind=agent` and never count as a unique user — and an anonymous
 public-link read never does: anonymous visitors get no identity and no
@@ -2098,7 +2102,13 @@ is one; reads best-effort). A failing outbox never fails the request.
   concurrent flushes cannot lose a failure) pause delivery; while paused
   it retries one batch an hour and resumes when that goes through, and
   saving the usage-telemetry config or a passing **Send test** resumes it at
-  once.
+  once. A 2xx answer whose OTLP `partialSuccess.rejectedLogRecords` is above
+  zero still counts as delivered — the OTLP specification says rejected
+  records must not be retried, since a resend would be rejected again — but
+  the count is added to the cumulative *rejected by collector* figure and
+  the collector's `errorMessage` (control characters removed, any configured
+  header value redacted, truncated to 300 characters) becomes the last
+  error, shown on the status panel until a clean send clears it.
 - `artifacts-usage-daily` runs at 00:15 UTC: one daily record per artifact
   and data mode active on the previous UTC day (a re-run for the same day adds
   none), counted entirely from the outbox — opens, refreshes, new comments and

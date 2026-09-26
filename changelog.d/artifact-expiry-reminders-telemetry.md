@@ -14,7 +14,9 @@
   webhooks can subscribe to the new `expiry` event (`kinds:
   ["expiry.expiring"|"expiry.expired"]`, the detail page's "Expiry"
   checkbox, `agnes artifact webhook add --events …,expiry`, MCP
-  `artifact_webhook_add`), and the chosen agent gets one run as the owner.
+  `artifact_webhook_add`; never subscribed by default, a webhook created
+  without `events` gets read/version/comment), and the chosen agent gets one
+  run as the owner.
   Each reminder goes out once per expiry; changing the expiry drops a
   pending one, including an expiry webhook delivery already queued.
 - Admins can configure workspace usage telemetry for Artifacts
@@ -24,10 +26,12 @@
   (`agnes admin artifacts telemetry-headers set|clear|status`), a "Send
   test" action (`agnes admin artifacts telemetry-test`) and a delivery-health
   status view (`agnes admin artifacts telemetry-status`) showing backlog,
-  last success/error and whether delivery is paused.
+  last success/error, whether delivery is paused and how many records the
+  collector has rejected.
 - Artifacts workspace usage telemetry is sent. While enabled, opens (deduped
-  per person per 15 minutes), version publishes/head changes/deletes,
-  comments, sharing changes, status/expiry changes and expiry reminders, and
+  per person per 15 minutes; never an admin's view-as open), version
+  publishes/head changes/deletes, comments, sharing changes that changed
+  something, status/expiry changes and expiry reminders, and
   completed live-data refreshes each queue one `agnes.artifact.*` OTLP log
   record, and a daily `agnes.artifact.usage.daily` summary per active
   artifact goes out at 00:15 UTC (once per artifact, day and the data mode
@@ -40,7 +44,9 @@
   never sent late), pauses after five failed sends in a row (retrying one
   batch an hour, and resumed at once by saving the config or a passing
   test), and the local outbox keeps events 30 days (pruned daily even
-  while telemetry is off).
+  while telemetry is off). Records a collector rejects through an OTLP
+  partial success are not retried (per the OTLP spec); they are counted and
+  the collector's reason is shown as the last error.
 - Artifacts: an expiry that is not at midnight UTC now shows with its time
   ("10 October 2026, 15:00 UTC") in the status bar, the reader menu and
   expiry reminders; a midnight-UTC expiry still reads as the last valid day.

@@ -371,6 +371,41 @@ def test_flush_skips_while_disabled_on_duckdb_or_without_endpoint(repo, cfg, mon
     assert sink.payloads == []
 
 
+def test_flush_partial_success_marks_sent_and_records_rejections(repo, cfg, monkeypatch):
+    """OTLP partialSuccess: rejected records must not be retried (spec), so
+    the batch is marked sent, but the count accumulates and the collector's
+    message is kept as ``last_error`` for /status and the admin card."""
+    from src.artifacts import usage_telemetry as ut
+
+    def _partial(payload: dict) -> dict:
+        return {
+            "status_code": 200,
+            "ok": True,
+            "error": None,
+            "duration_ms": 1,
+            "rejected_records": 2,
+            "rejection_error": "the collector rejected 2 record(s): bad attr",
+        }
+
+    monkeypatch.setattr(f"{UT}.send_batch", _partial)
+    now = datetime.now(UTC)
+    _queue(repo, 3, at=now - timedelta(minutes=1))
+    assert ut.flush(now=now) == {"status": "ok", "sent": 3, "rejected": 2}
+    assert all(e["sent_at"] is not None for e in _events(repo))
+    _queue(repo, 1, at=now - timedelta(minutes=1))
+    ut.flush(now=now)
+    state = repo.usage_telemetry_state()
+    assert state["rejected_records"] == 4
+    assert state["last_error"] == "the collector rejected 2 record(s): bad attr"
+    assert state["last_success_at"] is not None and state["paused"] is False
+    # A clean batch afterwards clears the error but keeps the cumulative count.
+    monkeypatch.setattr(f"{UT}.send_batch", _Sink())
+    _queue(repo, 1, at=now - timedelta(minutes=1))
+    ut.flush(now=now)
+    state = repo.usage_telemetry_state()
+    assert state["last_error"] is None and state["rejected_records"] == 4
+
+
 def test_flush_failure_defers_with_backoff_and_jitter(repo, cfg, monkeypatch):
     from src.artifacts import usage_telemetry as ut
 

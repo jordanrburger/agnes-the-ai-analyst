@@ -4,7 +4,8 @@ A single-row singleton (``id = 'default'``) recording what the
 ``artifacts-usage-telemetry-flush`` worker (Task 5) and the admin "Send
 test" endpoint (Task 4) both need to answer ``GET /api/admin/artifacts/
 usage-telemetry/status`` honestly: the last successful send, the last
-error, and whether delivery is currently paused. No existing non-secret
+error, whether delivery is currently paused, and the cumulative count of
+records the collector rejected through an OTLP ``partialSuccess``. No existing non-secret
 key-value store fits a single named, singleton, non-secret operational
 counter like this one — ``system_secrets`` is for Fernet-encrypted
 credentials (wrong shape and wrong trust boundary), and every existing
@@ -52,6 +53,7 @@ def upgrade() -> None:
             sa.Column("last_error", sa.Text(), nullable=True),
             sa.Column("paused", sa.Boolean(), nullable=False, server_default=sa.text("false")),
             sa.Column("consecutive_exhausted_batches", sa.Integer(), nullable=False, server_default=sa.text("0")),
+            sa.Column("rejected_records", sa.BigInteger(), nullable=False, server_default=sa.text("0")),
             sa.Column(
                 "updated_at",
                 sa.DateTime(timezone=True),
@@ -60,6 +62,12 @@ def upgrade() -> None:
             ),
         )
         op.execute(sa.text(f"INSERT INTO {_TABLE} (id) VALUES (:id)").bindparams(id=_SINGLETON_ID))
+    elif "rejected_records" not in {c["name"] for c in insp.get_columns(_TABLE)}:
+        # A pre-release database that ran this revision before the column
+        # existed (the feature has not shipped; the revision was amended).
+        op.add_column(
+            _TABLE, sa.Column("rejected_records", sa.BigInteger(), nullable=False, server_default=sa.text("0"))
+        )
 
 
 def downgrade() -> None:

@@ -717,6 +717,9 @@ def _validate_and_write_artifact_shares(
 
     result: dict | None = None
     diff: GrantDiff | None = None
+    # Read under the reach lock, so the before/after comparison below sees
+    # only this request's write: whether the PUT changed a group's level.
+    levels_before = _artifact_levels(resource_id) if artifact_levels is not None else None
     try:
         # One transaction: the group read grants, the group levels, the
         # direct grants and the share-generation bump commit or roll back
@@ -748,7 +751,17 @@ def _validate_and_write_artifact_shares(
     }
     if result is None:
         result = {"added": [], "removed": [], "pending_group_ids": [], "queued_group_ids": []}
+    committed["levels_changed"] = levels_before is not None and _artifact_levels(resource_id) != levels_before
     return {**result, **committed}, diff
+
+
+def _share_changed(result: dict, diff: GrantDiff | None) -> bool:
+    """Did a committed artifact PUT change anything: a group granted or
+    revoked, a group level changed, or a direct grant added, removed,
+    raised or lowered. A re-sent identical PUT changes nothing."""
+    if result.get("added") or result.get("removed") or result.get("levels_changed"):
+        return True
+    return diff is not None and bool(diff.added or diff.raised or diff.lowered or diff.removed)
 
 
 def _emit_share_telemetry(
@@ -756,8 +769,12 @@ def _emit_share_telemetry(
 ) -> None:
     """One ``agnes.artifact.sharing`` usage event for a committed artifact
     share (spec 2026-09-26 §2): counts only, plus — with identity on — the
-    emails of the people this request added. Never raises."""
+    emails of the people this request added. Only when the PUT actually
+    changed the sharing (:func:`_share_changed`); an idempotent re-send is
+    not sharing activity. Never raises."""
     try:
+        if not _share_changed(result, diff):
+            return
         from src.artifacts import usage_telemetry
 
         attributes: dict = {

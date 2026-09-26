@@ -57,10 +57,14 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-#: Cap on how much of the collector's response body we bother reading — see
-#: ``app.chat.webhook_delivery``'s identical cap for the identical reason
-#: (only the status code is ever used).
+#: Cap on how much of the collector's response body we read. The body is
+#: only ever parsed for an OTLP ``partialSuccess`` (see
+#: :func:`parse_partial_success`), which is small; anything larger is
+#: truncated and then simply fails to parse as JSON.
 _MAX_RESPONSE_BYTES_READ = 8 * 1024
+
+#: Longest collector ``errorMessage`` kept in the telemetry state.
+MAX_REJECTION_MESSAGE_CHARS = 300
 
 #: The vault row auth headers for a send are read from.
 VAULT_HEADERS_KEY = "artifacts/usage_telemetry_headers"
@@ -282,7 +286,7 @@ def send_batch(payload: dict[str, Any]) -> dict[str, Any]:
                 "duration_ms": int((time.monotonic() - started) * 1000),
             }
         endpoint, headers = target
-        status_code = _post_otlp(endpoint, headers, payload)
+        status_code, body = _post_otlp(endpoint, headers, payload)
     except InvalidHeaders as exc:
         duration_ms = int((time.monotonic() - started) * 1000)
         return {"status_code": None, "ok": False, "error": str(exc), "duration_ms": duration_ms}
@@ -295,15 +299,65 @@ def send_batch(payload: dict[str, Any]) -> dict[str, Any]:
     duration_ms = int((time.monotonic() - started) * 1000)
     ok = 200 <= status_code < 300
     error = None if ok else f"the receiver answered HTTP {status_code}"
-    return {"status_code": status_code, "ok": ok, "error": error, "duration_ms": duration_ms}
+    result: dict[str, Any] = {"status_code": status_code, "ok": ok, "error": error, "duration_ms": duration_ms}
+    if ok:
+        # OTLP partial success: the request was accepted but some records
+        # were not. Still ``ok`` (the OTLP spec says rejected records MUST
+        # NOT be retried) but reported, so the admin can see why.
+        rejected, message = parse_partial_success(body)
+        if rejected:
+            result["rejected_records"] = rejected
+            result["rejection_error"] = _rejection_error(rejected, message, headers)
+    return result
 
 
-def _post_otlp(url: str, headers: dict[str, str], payload: dict[str, Any]) -> int:
+def parse_partial_success(body: bytes) -> tuple[int, str | None]:
+    """``(rejected_log_records, error_message)`` from an OTLP/HTTP 2xx
+    response body. An empty, non-JSON or unexpected body is ``(0, None)``;
+    a collector need not send one. OTLP/JSON encodes the int64 count as a
+    string; a plain number is accepted too."""
+    try:
+        doc = json.loads(body.decode("utf-8")) if body else None
+    except (UnicodeDecodeError, ValueError):
+        return 0, None
+    partial = doc.get("partialSuccess") if isinstance(doc, dict) else None
+    if not isinstance(partial, dict):
+        return 0, None
+    try:
+        rejected = int(partial.get("rejectedLogRecords") or 0)
+    except (TypeError, ValueError):
+        return 0, None
+    if rejected <= 0:
+        return 0, None
+    message = partial.get("errorMessage")
+    return rejected, (str(message) if message else None)
+
+
+def _rejection_error(rejected: int, message: str | None, headers: dict[str, str]) -> str:
+    """The fixed-prefix, bounded ``last_error`` text for a partial success.
+    The collector's message is untrusted: control characters are removed,
+    any configured header value it echoes is scrubbed (auth header material
+    is never stored), and it is truncated."""
+    text = f"the collector rejected {rejected} record(s)"
+    if not message:
+        return text
+    clean = _CONTROL_CHARS_RE.sub(" ", message)
+    for value in headers.values():
+        if len(value) >= 4:
+            clean = clean.replace(value, "[redacted]")
+    if len(clean) > MAX_REJECTION_MESSAGE_CHARS:
+        clean = clean[:MAX_REJECTION_MESSAGE_CHARS] + "…"
+    return f"{text}: {clean}"
+
+
+def _post_otlp(url: str, headers: dict[str, str], payload: dict[str, Any]) -> tuple[int, bytes]:
     """Resolve-and-pin ``url`` (module docstring C10 — see
     ``app.chat.webhook_delivery``) and POST ``payload`` with ``headers``
     added on top of ``Content-Type``/``Host``. No redirects, a bounded
     response read, the timeout ``app.chat.webhook_delivery._delivery_
     timeout_s()`` resolves (no separate usage-telemetry timeout setting).
+    Returns ``(status_code, body_prefix)``: at most
+    :data:`_MAX_RESPONSE_BYTES_READ` bytes of the body.
     Raises ``ValueError`` when the URL is refused (bad scheme,
     private/forbidden address); raises :class:`InvalidHeaders` (never the
     library's own exception text — see module docstring) when ``headers``
@@ -347,7 +401,9 @@ def _post_otlp(url: str, headers: dict[str, str], payload: dict[str, Any]) -> in
         ):
             status = resp.status_code
             read = 0
+            chunks: list[bytes] = []
             for chunk in resp.iter_bytes():
+                chunks.append(chunk)
                 read += len(chunk)
                 if read >= _MAX_RESPONSE_BYTES_READ:
                     break
@@ -358,7 +414,7 @@ def _post_otlp(url: str, headers: dict[str, str], payload: dict[str, Any]) -> in
         # `validate_headers` above did not anticipate. Their exception text
         # quotes the offending header verbatim — never let it propagate.
         raise InvalidHeaders() from None
-    return status
+    return status, b"".join(chunks)[:_MAX_RESPONSE_BYTES_READ]
 
 
 # ---------------------------------------------------------------------------
@@ -768,10 +824,19 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
     ids = [e["id"] for e in batch]
     if result["ok"]:
         repo.mark_usage_events_sent(ids)
+        rejected = int(result.get("rejected_records") or 0)
+        if rejected:
+            # OTLP partialSuccess: the batch is delivered and the rejected
+            # records are NOT retried (the OTLP spec forbids it; a resend
+            # would be rejected again). Count them and keep the collector's
+            # reason as ``last_error`` instead of clearing it.
+            repo.record_usage_telemetry_rejected(count=rejected, error=str(result.get("rejection_error") or ""))
         repo.set_usage_telemetry_state(
-            last_success_at=now, clear_error=True, consecutive_exhausted_batches=0, paused=False
+            last_success_at=now, clear_error=not rejected, consecutive_exhausted_batches=0, paused=False
         )
         out = {"status": "ok", "sent": len(ids)}
+        if rejected:
+            out["rejected"] = rejected
         if expired:
             out["dropped"] = len(expired)
         return out

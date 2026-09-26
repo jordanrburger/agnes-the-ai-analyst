@@ -2913,6 +2913,7 @@ async function usageTelemetryStatusLoad() {
       + " · backlog: " + (s.backlog ?? 0)
       + (s.oldest_pending_at ? " (oldest " + escHtml(s.oldest_pending_at) + ")" : "")
       + " · last success: " + escHtml(s.last_success_at || "never")
+      + (s.rejected_records ? " · rejected by collector: " + escHtml(String(s.rejected_records)) : "")
       + (s.last_error ? " · last error: " + escHtml(s.last_error) : "");
   } catch (e) {
     el.className = "";

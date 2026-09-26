@@ -153,6 +153,19 @@ def test_create_webhook_accepts_the_expiry_event():
     assert row["events"] == ["expiry", "version"]
 
 
+def test_create_webhook_without_events_never_subscribes_to_expiry():
+    """Expiry reminders are opt-in: omitting ``events`` subscribes to every
+    kind except ``expiry``."""
+    from src.artifacts.service import DEFAULT_WEBHOOK_EVENTS
+
+    svc = _service(_pub())
+
+    row = svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=None)
+
+    assert row["events"] == ["read", "version", "comment"]
+    assert "expiry" not in DEFAULT_WEBHOOK_EVENTS
+
+
 def test_create_webhook_requires_at_least_one_event():
     svc = _service(_pub())
 

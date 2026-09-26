@@ -289,6 +289,9 @@ curl -s -X POST http://localhost:8010/api/artifacts/<id>/versions \
 - Očekáváno: `agnes.artifact.sharing` s `agnes.sharing.people_count` a
   `agnes.sharing.groups_count`. Se zapnutou identitou obsahuje i
   `agnes.sharing.added_user_emails = ["alice@example.com"]`.
+- Uložte *People & access* znovu beze změny. Očekáváno: žádná nová
+  událost `agnes.artifact.sharing` (nic se nezměnilo). Změna úrovně
+  (Reader → Commenter) událost pošle.
 
 **D5. Bez identity a anonymní čtenář.** V server-config nastavte
 `include_identity` = false a uložte. Přidejte komentář.
@@ -303,6 +306,12 @@ curl -s -X POST http://localhost:8010/api/artifacts/<id>/versions \
   flush spusťte. Očekáváno: odeslaný záznam nemá `user.*` (ani
   `agnes.usage.users` či `agnes.sharing.added_user_emails`).
 - Vraťte `include_identity` = true.
+- Změna stavu v Lifecycle (např. *Final*) pošle `agnes.artifact.lifecycle`
+  s `user.email` toho, kdo ji udělal.
+- Pohled „jako někdo“ (admin view-as): admin v hlavní aplikaci přepne
+  zobrazení na `alice@example.com` a otevře artefakt na čtecím hostu.
+  Očekáváno: flush **nepošle** žádné `agnes.artifact.read` — admin není
+  Alice, jeho otevření se nepočítá a identita Alice se neexportuje.
 
 **D6. Rozsah (scope).** Nastavte `scope` = live a uložte. Přidejte komentář
 k *Test 13* (bez živých dat) a k *Test 01 — Finance dashboard* (živá data).
@@ -399,6 +408,22 @@ docker compose -f $F exec -T postgres psql -U agnes -d agnes -qtAc \
 - Očekáváno: po Send test zmizí `paused` i chyba. Flush odešle čekající
   události a backlog klesne na 0. Příkaz `UPDATE` jen přeskočí čekání na
   další pokus, v produkci by události odešly samy.
+
+**F4. Kolektor část záznamů odmítne (OTLP partialSuccess).** Přepněte sink
+tak, aby odpovídal 200, ale hlásil 2 odmítnuté záznamy, přidejte komentář
+a spusťte flush:
+
+```bash
+curl -s -X PUT http://localhost:4318/mode -d '{"reject": 2}'
+# přidat komentář, pak flush z 0.3
+```
+
+- Očekáváno: flush vrátí `status: ok` s `rejected: 2`; události se
+  **neposílají znovu** (specifikace OTLP opakování odmítnutých záznamů
+  zakazuje — kolektor by je odmítl zas). Karta v server-config ukáže
+  `rejected by collector: 2` a `last error: the collector rejected 2
+  record(s): sink rejects on request`. Další flush se sinkem v normálu
+  (`{"reject": 0}`) chybu smaže, počet odmítnutých zůstane (je souhrnný).
 
 ---
 

@@ -650,7 +650,7 @@ class TestArtifactReadsTool:
 
 
 class TestArtifactWebhookAddTool:
-    def test_defaults_to_all_events(self):
+    def test_defaults_exclude_the_opt_in_expiry_event(self):
         mod = _import_mod()
         data = {"id": "wh1", "secret": "s3cr3t"}
 
@@ -666,6 +666,7 @@ class TestArtifactWebhookAddTool:
             "url": "https://receiver.example.com/hook",
             "events": ["read", "version", "comment"],
         }
+        assert "expiry" not in posted["events"]
 
     def test_never_returns_the_signing_key(self):
         mod = _import_mod()
