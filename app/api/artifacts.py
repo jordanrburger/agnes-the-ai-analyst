@@ -202,9 +202,17 @@ class SettingsUpdate(BaseModel):
     comments_open: bool | None = None
     comments_visible: bool | None = None
     readership_enabled: bool | None = None
+    # Only settable field where ``null`` and "omitted" differ (spec §2): an
+    # explicit ``expires_at: null`` clears the status-bar expiry, an omitted
+    # key leaves it untouched. Every other field already treats ``null`` as
+    # "not sent" here, so only this one needs ``model_fields_set``.
+    expires_at: str | None = None
 
     def fields(self) -> dict:
-        return {k: v for k, v in self.model_dump().items() if v is not None}
+        result = {k: v for k, v in self.model_dump().items() if v is not None}
+        if "expires_at" in self.model_fields_set and self.expires_at is None:
+            result["expires_at"] = None
+        return result
 
 
 class WebhookCreate(BaseModel):

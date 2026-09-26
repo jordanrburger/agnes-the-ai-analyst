@@ -97,6 +97,7 @@ class ArtifactOut(ArtifactReaderUrls):
     has_password: bool | None = None
     status: str | None = None
     trashed_at: Stamp | None = None
+    expires_at: Stamp | None = None
     head_mode: str | None = None
     head_version: int | None = None
     next_version: int | None = None

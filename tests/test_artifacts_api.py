@@ -101,6 +101,7 @@ class FakeArtifactsRepo:
             "password_epoch": 0,
             "status": "draft",
             "trashed_at": None,
+            "expires_at": None,
             "head_mode": "latest",
             "head_version": None,
             "next_version": 1,
@@ -161,6 +162,11 @@ class FakeArtifactsRepo:
             for r in rows
         ]
         return decorated[offset : offset + limit], len(decorated)
+
+    def get_in(self, conn, artifact_id: str, *, for_update: bool = False) -> dict | None:
+        """:meth:`get`, in the caller's (fake) transaction — no real locking,
+        an in-memory stand-in has nothing else to race with."""
+        return self.get(artifact_id)
 
     def update_settings(self, artifact_id: str, **fields) -> dict:
         row = self._pubs[artifact_id]

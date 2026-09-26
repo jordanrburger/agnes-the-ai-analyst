@@ -1053,6 +1053,22 @@ def test_settings_rejects_an_unknown_status(runner, api):
     assert result.exit_code == 2
 
 
+def test_settings_expires_sets_the_date(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "status": "final"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--status", "final", "--expires", "2026-12-31"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"status": "final", "expires_at": "2026-12-31"}
+
+
+def test_cli_expires_none_clears(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "expires_at": None}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--expires", "none"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"expires_at": None}
+
+
 def test_links_prints_every_reader_url(runner, api):
     api.route(
         "GET",

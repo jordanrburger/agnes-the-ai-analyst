@@ -159,11 +159,24 @@ def test_meta_and_versions_report_the_real_rows(client, published):
     assert meta["head_version"] == 2
     assert meta["protected"] is False
     assert meta["title"] == "Quarterly report"
+    assert meta["expires_at"] is None
 
     versions = client.get(f"/p/{share}/versions").json()
     assert [row["number"] for row in versions["versions"]] == [2, 1]
     assert versions["versions"][0]["is_head"] is True
     assert versions["versions"][0]["note"] == "added a paragraph"
+
+
+def test_meta_exposes_expires_at(client, published):
+    """Task 10: the status bar's expiry, when the artifact is final."""
+    from datetime import UTC, datetime
+
+    svc, artifact_id = published["service"], published["artifact"]["id"]
+    svc.update_settings(actor={"id": OWNER}, artifact_id=artifact_id, status="final", expires_at="2026-12-31")
+    share = published["artifact"]["share_id"]
+    meta = client.get(f"/p/{share}/meta").json()
+    assert meta["status"] == "final"
+    assert datetime.fromisoformat(meta["expires_at"]).astimezone(UTC).isoformat() == "2027-01-01T00:00:00+00:00"
 
 
 def test_diff_and_source_and_export_come_from_the_service(client, published):

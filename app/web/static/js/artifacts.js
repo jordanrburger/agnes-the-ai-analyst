@@ -781,13 +781,29 @@
       );
     });
 
-    // Lifecycle — Draft / Final only. Who can open the link, comments and
-    // the reader menu are in People & access (accessPanel below).
+    // Lifecycle — Draft / Final only, plus the status bar's expiry (spec
+    // §2): "Valid until", settable only on a final artifact, so the date
+    // input tracks the status select live rather than only after a save +
+    // reload.
+    const statusSelect = $("pd-status");
+    const expiresInput = $("pd-expires");
+    if (statusSelect && expiresInput) {
+      statusSelect.addEventListener("change", function () {
+        expiresInput.disabled = statusSelect.value !== "final";
+      });
+    }
     const saveSettingsBtn = $("pd-save-settings");
     if (saveSettingsBtn) saveSettingsBtn.addEventListener("click", async function () {
       setBusy(saveSettingsBtn, true, "Saving…");
       try {
-        const res = await patchJSON(base, { status: $("pd-status").value });
+        const status = $("pd-status").value;
+        const body = { status: status };
+        if (expiresInput && status === "final") {
+          // An empty date field is an explicit clear; reopening to draft
+          // needs nothing here — the server clears expires_at itself.
+          body.expires_at = expiresInput.value || null;
+        }
+        const res = await patchJSON(base, body);
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the status")); return; }
         toast("success", "Status saved");
         await reload();

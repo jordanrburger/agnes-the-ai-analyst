@@ -755,6 +755,12 @@
   <div class="pd-form-row">
     {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
          {'value': 'draft', 'label': 'Draft'}, {'value': 'final', 'label': 'Final'}]) }}
+    {# Expiry (spec §2, status bar): only meaningful on a final artifact, so
+       it starts disabled and js/artifacts.js flips it live with the status
+       select. #}
+    {{ ds.drawer_field(id='pd-expires', label='Valid until', type='date',
+         value=(pub.expires_at | expiry_date_input),
+         attrs=('' if pub.status == 'final' else 'disabled')) }}
     {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
   </div>
   {# A teaser, not a feature: nothing here writes anything. The link opens the

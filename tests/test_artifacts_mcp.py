@@ -1174,6 +1174,26 @@ def test_settings_without_changes_reads_the_artifact():
     assert result["status"] == "draft"
 
 
+def test_settings_expires_sets_the_date():
+    result, client = _call(
+        "artifact_settings",
+        REF,
+        status="final",
+        expires_at="2026-12-31",
+        responses={"patch": {"id": "P1", "status": "final"}},
+    )
+    assert client.patch.call_args[1]["json"] == {"status": "final", "expires_at": "2026-12-31"}
+    assert result == {"id": "P1", "status": "final"}
+
+
+def test_mcp_expires_null_clears():
+    result, client = _call(
+        "artifact_settings", REF, expires_at="none", responses={"patch": {"id": "P1", "expires_at": None}}
+    )
+    assert client.patch.call_args[1]["json"] == {"expires_at": None}
+    assert result == {"id": "P1", "expires_at": None}
+
+
 def test_share_get_resolves_group_names():
     state = {"visibility": "shared", "group_ids": ["g1"], "levels": {"g1": "manage"}}
     groups = [{"id": "g1", "name": "Finance", "is_everyone": False}]
