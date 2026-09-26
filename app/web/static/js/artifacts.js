@@ -1104,11 +1104,12 @@
                 showErr(errEl, "Too many searches, try again in a minute.");
                 return [];
               }
-              return r.ok ? r.json() : [];
+              return r.ok ? r.json() : { data: [] };
             })
-            .then(function (list) {
-              if (list === null || peopleAddInput.value.trim() !== q) return;  // superseded meanwhile
-              peopleResults = Array.isArray(list) ? list : [];
+            .then(function (body) {
+              if (body === null || peopleAddInput.value.trim() !== q) return;  // superseded meanwhile
+              const list = body && Array.isArray(body.data) ? body.data : [];
+              peopleResults = list;
               refreshPeopleOptions();
             })
             .catch(function () { /* the picker stays empty; typing again retries */ });

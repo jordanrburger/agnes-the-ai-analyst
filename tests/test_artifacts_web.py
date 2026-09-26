@@ -1467,6 +1467,20 @@ def test_detail_page_has_people_section(web_client, owner_headers, viewer_header
     assert 'id="pd-people-list"' not in reader_text
 
 
+def test_people_picker_js_reads_the_data_envelope():
+    """``GET /api/artifacts/people`` answers ``{"data": [...]}`` (see
+    ``ArtifactPeopleSearchResponse``); the picker must unwrap that envelope,
+    not treat the body itself as the array, or the picker never finds
+    anyone (final-review finding B1)."""
+    import re
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text()
+    assert "/api/artifacts/people?q=" in js
+    assert "body.data" in js
+    assert re.search(r"peopleResults\s*=\s*list", js)
+
+
 def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Card doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
