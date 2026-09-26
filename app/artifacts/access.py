@@ -176,6 +176,11 @@ def effective_level(user: Any, artifact: dict) -> str | None:
         granted = "read"
     if not granted and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
         granted = "read"
+    if granted == "manage":
+        # A direct grant is capped at GRANTABLE_LEVELS (read/contribute/
+        # manage), the same ceiling as a group grant — it can never beat an
+        # already-"manage" result, so skip the query.
+        return granted
     user_granted = _level_for_user(artifact["id"], uid)
     if _rank(user_granted) > _rank(granted):
         return user_granted

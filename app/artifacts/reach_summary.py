@@ -30,6 +30,13 @@ def _join(names: list[str]) -> str:
     return ", ".join(names)
 
 
+def _and_join(names: list[str]) -> str:
+    """Natural-language join: ``"A"`` / ``"A and B"`` / ``"A, B and C"``."""
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def compose_reach_summary(
     *,
     visibility: str,
@@ -57,9 +64,11 @@ def compose_reach_summary(
     its audience are the managers' business).
 
     ``people`` is the artifact's direct (per-user) grants, resolved to
-    ``{"name": ...}`` next to ``shared_with``'s groups — kept as its own list
-    rather than folded into "Only people in: ..." so a person is always
-    named as a person, never mistaken for a group name."""
+    ``{"name": ..., "level": ...}`` next to ``shared_with``'s groups — kept
+    as its own list rather than folded into "Only people in: ..." so a
+    person is always named as a person, never mistaken for a group name. A
+    person with ``level == "manage"`` is named in the "can manage" detail
+    line alongside any managing groups."""
     people = people or []
     uncovered_people_names = uncovered_people_names or []
     can_manage = viewer_level in _MANAGE_LEVELS
@@ -76,19 +85,24 @@ def compose_reach_summary(
         who = f"{signed_in_all} (public links are turned off on this instance)"
     elif instance_audience == "everyone" or any(g.get("is_everyone") for g in shared_with):
         who = signed_in_all
+    elif groups and person_names:
+        who = (
+            "Only people in: "
+            + _and_join([str(g["name"]) for g in groups])
+            + ", plus "
+            + _and_join(person_names)
+            + " (shared directly)"
+        )
+    elif groups:
+        who = "Only people in: " + _join([str(g["name"]) for g in groups])
+    elif person_names:
+        who = "Only " + _and_join(person_names)
     else:
-        parts = []
-        if groups:
-            parts.append("people in: " + _join([str(g["name"]) for g in groups]))
-        if person_names:
-            parts.append(_join(person_names))
-        if parts:
-            who = "Only " + " and ".join(parts)
-        else:
-            who = "Only you" if viewer_is_owner else f"Only {owner_label}"
+        who = "Only you" if viewer_is_owner else f"Only {owner_label}"
     if is_public and has_password:
         who += " — password required"
     managers = [str(g["name"]) for g in shared_with if g.get("level") == "manage"]
+    managers += [str(p["name"]) for p in people if p.get("level") == "manage"]
     detail = "You own it" if viewer_is_owner else f"{owner_label} owns it"
     if managers:
         detail += f"; {_join(managers)} can manage"

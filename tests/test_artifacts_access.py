@@ -58,6 +58,23 @@ def test_group_manage_beats_direct_read(monkeypatch):
     assert access.effective_level({"id": "x"}, _pub()) == "manage"
 
 
+def test_group_manage_skips_the_direct_grant_query(monkeypatch):
+    """A group grant already at the ceiling (``manage``) short-circuits — no
+    direct-grant lookup needed since it could never beat ``manage``."""
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(access, "_group_ids", lambda uid: ["g1"])
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: "manage")
+
+    def _spy(pid, uid):
+        calls.append((pid, uid))
+        return "manage"
+
+    monkeypatch.setattr(access, "_level_for_user", _spy)
+    assert access.effective_level({"id": "x"}, _pub()) == "manage"
+    assert calls == []
+
+
 def test_removed_direct_grant_revokes(monkeypatch):
     monkeypatch.setattr(access, "_group_ids", lambda uid: [])
     monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)

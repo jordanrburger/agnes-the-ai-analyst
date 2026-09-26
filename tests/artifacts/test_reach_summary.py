@@ -115,6 +115,13 @@ def test_owner_and_managers_are_named():
     assert _summary("private", "none", viewer_is_owner=False)["who"]["text"] == "Only Alice"
 
 
+def test_a_person_granted_manage_directly_is_named_in_the_detail_line():
+    s = _summary("groups", "none", people=[{"user_id": "u1", "name": "Carol", "level": "manage"}])
+    assert s["who"]["detail"] == "You own it; Leadership, Carol can manage."
+    reader_only = _summary("groups", "none", people=[{"user_id": "u1", "name": "Carol", "level": "read"}])
+    assert reader_only["who"]["detail"] == "You own it; Leadership can manage."
+
+
 def test_an_everyone_grant_reads_as_the_whole_instance():
     s = _summary("groups", "none", shared_with=[{"name": "Everyone", "level": "read", "is_everyone": True}])
     assert s["who"]["text"] == f"Everyone signed in to {INSTANCE}"
@@ -237,14 +244,23 @@ def test_reach_summary_names_people_separately():
     """A person shared with directly is named as a person, never folded into
     "Only people in: ..." — that phrasing is reserved for GROUP names."""
     s = _summary("private", "none", people=[{"user_id": "u1", "name": "Alice"}], viewer_is_owner=False)
-    assert "Alice" in s["who"]["text"]
-    assert "Only people in: Alice" not in s["who"]["text"]
+    assert s["who"]["text"] == "Only Alice"
+    two = _summary(
+        "private",
+        "none",
+        people=[{"user_id": "u1", "name": "Alice"}, {"user_id": "u2", "name": "Bob"}],
+        viewer_is_owner=False,
+    )
+    assert two["who"]["text"] == "Only Alice and Bob"
 
 
 def test_reach_summary_combines_groups_and_people():
-    s = _summary("groups", "none", people=[{"user_id": "u1", "name": "Bob"}])
-    assert "Finance, Leadership" in s["who"]["text"]
-    assert "Bob" in s["who"]["text"]
+    s = _summary(
+        "groups",
+        "none",
+        people=[{"user_id": "u1", "name": "Bob"}, {"user_id": "u2", "name": "Alice"}],
+    )
+    assert s["who"]["text"] == "Only people in: Finance and Leadership, plus Bob and Alice (shared directly)"
 
 
 def test_reach_summary_reports_uncovered_people():

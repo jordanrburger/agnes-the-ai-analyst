@@ -759,6 +759,7 @@ class ArtifactsService:
         if not audience_covers(
             artifact,
             self.share_group_ids(str(artifact["id"])),
+            grant_user_ids=self.share_user_ids(str(artifact["id"])),
             visibility=visibility,
             instance_audience=instance_audience,
         ):
@@ -901,6 +902,7 @@ class ArtifactsService:
         if not audience_covers(
             artifact,
             self.share_group_ids(artifact_id),
+            grant_user_ids=self.share_user_ids(artifact_id),
             identity_user_id=identity_user_id,
             data_mode="shared",
         ):
