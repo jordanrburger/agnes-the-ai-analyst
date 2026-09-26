@@ -210,7 +210,12 @@ def parse_expiry(value: str) -> datetime:
     if _ISO_DATE_RE.match(text):
         day = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=UTC)
         return day + timedelta(days=1)
-    dt = datetime.fromisoformat(text)
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        raise ArtifactError(
+            "invalid_expiry", 422, f"expires_at must be a YYYY-MM-DD date or an ISO datetime, got {value!r}"
+        ) from None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)

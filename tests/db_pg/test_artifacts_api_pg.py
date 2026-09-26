@@ -215,6 +215,21 @@ def test_api_null_clears_omitted_keeps(state_backend, seeded_app_both):
     assert cleared.json()["expires_at"] is None and cleared.json()["status"] == "final"
 
 
+def test_api_unparseable_expiry_is_422_not_500(state_backend, seeded_app_both):
+    """An expiry string ``parse_expiry`` cannot parse (e.g. ``2026/12/31``,
+    ``tomorrow``) must be a typed 422, not an unhandled 500 from a bare
+    ``ValueError`` (final-review finding B3)."""
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    for bad in ("2026/12/31", "tomorrow"):
+        r = c.patch(base, json={"status": "final", "expires_at": bad}, headers=tok)
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["error"] == "invalid_expiry"
+
+
 def test_admin_usage_and_transfer_ownership(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]
