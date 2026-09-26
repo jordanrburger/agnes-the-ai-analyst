@@ -75,6 +75,13 @@
 .pubmenu-btn:hover { opacity: .9; }
 .pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
 
+/* Presenting (spec §3): the presenter toolbar's Exit button lives at the
+   toolbar's right edge, directly under this button's fixed bottom-right
+   corner. Lift both the button and its menu clear of the toolbar's height
+   while 'html.agnes-presenting' is set. */
+html.agnes-presenting .pubmenu-btn { bottom: 4rem; }
+html.agnes-presenting .pubmenu { bottom: 7.2rem; }
+
 .pubmenu {
   position: fixed;
   right: 1rem;

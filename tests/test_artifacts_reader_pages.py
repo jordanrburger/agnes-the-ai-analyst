@@ -352,6 +352,19 @@ def test_status_bar_css_byte_identical():
     assert embedded.strip() == css.strip(), "status-bar.css and status-bar.js's CSS constant have drifted"
 
 
+def test_status_badge_and_menu_button_lift_above_the_presenter_toolbar():
+    """The collapsed status badge (bottom-left) and the reader-menu button
+    (bottom-right) both sit at the same z-index/edge as the presenter
+    toolbar's full-width bar (bottom, spec §3), so entering presentation mode
+    used to bury the badge under the toolbar and the toolbar's Exit button
+    under the menu button (final-review finding B2). Both must move clear of
+    the toolbar while ``html.agnes-presenting`` is set."""
+    status_css = (STATIC / "status-bar.css").read_text()
+    menu_css = (STATIC / "menu.css").read_text()
+    assert re.search(r"html\.agnes-presenting\s+\.pubstatus-badge\s*\{[^}]*bottom:\s*4rem", status_css)
+    assert re.search(r"html\.agnes-presenting\s+\.pubmenu-btn\s*\{[^}]*bottom:\s*4rem", menu_css)
+
+
 def test_status_bar_static_file_registered():
     from app.api.artifacts_reader import _STATIC_FILES
 

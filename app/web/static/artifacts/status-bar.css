@@ -91,6 +91,12 @@
 }
 .pubstatus-badge[hidden] { display: none; }
 
+/* Presenting (spec §3): the presenter toolbar is a full-width bar pinned
+   to the SAME bottom edge at the SAME z-index, so the badge would sit
+   underneath it. Lift the badge clear of the toolbar's height while
+   'html.agnes-presenting' is set. */
+html.agnes-presenting .pubstatus-badge { bottom: 4rem; }
+
 @media (prefers-color-scheme: dark) {
   .pubstatus-stack { border-color: #22303f; }
   .pubstatus-bar { border-bottom-color: #22303f; }
