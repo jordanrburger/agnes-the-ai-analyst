@@ -504,11 +504,62 @@ class TestUserMessageIdempotency:
 
     def test_a_second_cancellation_during_cleanup_still_releases_a_won_claim(self, tmp_path, monkeypatch):
         """Devin review on #2944: a shutdown drain (or any caller) can cancel
-        the same await point more than once. ``claim_user_message``'s cleanup
-        must not treat a SECOND ``CancelledError`` — landing while it is
-        already waiting for the worker thread's real acquire outcome — as
-        "the acquire lost"; that would skip the release and orphan the claim
-        exactly like the original bug, just one cancellation later."""
+        the same call more than once. With the lock-handshake design
+        (``_ClaimAcquireState``) the SECOND cancellation lands on an already
+        -cancelled task and is a no-op — nothing here re-awaits anything — but
+        the claim must still end up released once the worker thread, still
+        running in the background, actually finishes and sees this call
+        marked ``abandoned``."""
+        import asyncio
+        import threading
+
+        import app.chat.manager as mgr_mod
+        from app.coordination.factory import coordination
+
+        backend = coordination()
+        real_acquire = backend.lease_acquire
+        real_release = backend.lease_release
+        in_acquire = threading.Event()
+        let_go = threading.Event()
+        released = threading.Event()
+
+        def gated_acquire(name, holder_id, *, ttl_s):
+            in_acquire.set()
+            let_go.wait(5)
+            return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+        def tracked_release(name, holder_id):
+            real_release(name, holder_id)
+            released.set()
+
+        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
+        monkeypatch.setattr(backend, "lease_release", tracked_release)
+
+        async def _run():
+            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_x", "submit-1"))
+            await asyncio.to_thread(in_acquire.wait, 5)
+            task.cancel()  # 1st cancellation: still inside the acquire await.
+            await asyncio.sleep(0.02)
+            task.cancel()  # 2nd, redundant cancellation of an already-finished task.
+            await asyncio.sleep(0.02)
+            let_go.set()  # only now does the worker thread's acquire actually run.
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            # The worker thread does its own release once it sees `abandoned`
+            # — wait for that release to actually happen rather than racing it.
+            await asyncio.to_thread(released.wait, 5)
+            assert not await mgr_mod.is_user_message_claimed("chat_x", "submit-1")
+
+        asyncio.run(_run())
+
+    def test_repeated_cancellation_of_the_same_call_never_hangs_cleanup(self, tmp_path, monkeypatch):
+        """Devin review on #2944: a shutdown sweep can cancel the same call
+        repeatedly (there is no separate "acquire task" any more for it to
+        cancel independently — the lock handshake replaced that design
+        entirely, which is precisely what removes the risk the original
+        finding described: a cleanup loop re-awaiting an already-done
+        Future/Task without ever suspending). This is a regression guard
+        against ever reintroducing such a loop."""
         import asyncio
         import threading
 
@@ -528,93 +579,63 @@ class TestUserMessageIdempotency:
         monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
 
         async def _run():
-            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_x", "submit-1"))
+            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_z", "submit-3"))
             await asyncio.to_thread(in_acquire.wait, 5)
-            task.cancel()  # 1st cancellation: still inside the initial acquire await.
-            await asyncio.sleep(0.02)  # let it land in the cleanup branch's own await.
-            task.cancel()  # 2nd cancellation: while cleanup is re-awaiting the same task.
-            await asyncio.sleep(0.02)
-            let_go.set()  # only now does the worker thread's acquire actually finish.
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            assert not await mgr_mod.is_user_message_claimed("chat_x", "submit-1")
-
-        asyncio.run(_run())
-
-    def test_cancelling_the_acquire_task_itself_does_not_hang_cleanup(self, tmp_path, monkeypatch):
-        """Devin review on #2944: a shutdown sweep can cancel EVERY task, not
-        just this coroutine's await of the one it created for itself — e.g.
-        ``loop`` tearing down by cancelling ``asyncio.all_tasks()`` wholesale.
-        A cancelled (hence done) ``Task`` raises immediately when awaited,
-        without ever suspending, so a cleanup loop that keeps blindly
-        re-awaiting it (rather than checking ``.done()`` first) would spin
-        the event loop instead of yielding to it — the whole loop hangs, not
-        just this call. Run off the main thread with a hard wall-clock bound
-        so a regression fails this test fast instead of hanging the run."""
-        import asyncio
-        import threading
-        from concurrent.futures import ThreadPoolExecutor
-        from concurrent.futures import TimeoutError as FuturesTimeoutError
-
-        import app.chat.manager as mgr_mod
-        from app.coordination.factory import coordination, reset_coordination_for_tests
-
-        reset_coordination_for_tests()
-        backend = coordination()
-        real_acquire = backend.lease_acquire
-        in_acquire = threading.Event()
-        let_go = threading.Event()
-
-        def gated_acquire(name, holder_id, *, ttl_s):
-            in_acquire.set()
-            let_go.wait(5)
-            return real_acquire(name, holder_id, ttl_s=ttl_s)
-
-        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
-
-        # The eventual outcome once the acquire task is cancelled outright is
-        # inherently best-effort (documented on `claim_user_message`): the
-        # worker thread can still complete and win the lease AFTER cleanup's
-        # release attempt already ran and found nothing to release, so this
-        # test does not assert the final claim state (racy by design). What
-        # must hold unconditionally is that cleanup (a) never hangs and
-        # (b) still tries — recorded here via a call counter rather than by
-        # asserting the backend's state.
-        release_calls: list[tuple[str, str | None]] = []
-        real_release = mgr_mod.release_user_message_claim
-
-        async def _tracked_release(chat_id, client_msg_id):
-            release_calls.append((chat_id, client_msg_id))
-            await real_release(chat_id, client_msg_id)
-
-        monkeypatch.setattr(mgr_mod, "release_user_message_claim", _tracked_release)
-
-        async def _run():
-            outer = asyncio.ensure_future(mgr_mod.claim_user_message("chat_z", "submit-3"))
-            await asyncio.to_thread(in_acquire.wait, 5)
-            here = asyncio.current_task()
-            inner = [t for t in asyncio.all_tasks() if t is not outer and t is not here]
-            assert len(inner) == 1, f"expected exactly one inner acquire task, got {inner}"
-            acquire_task = inner[0]
-            outer.cancel()
-            acquire_task.cancel()  # the part a naive "await it again" loop can't survive
-            await asyncio.sleep(0.05)  # let both cancellations actually land
+            for _ in range(5):
+                task.cancel()
+                await asyncio.sleep(0.01)
             let_go.set()
             with pytest.raises(asyncio.CancelledError):
-                await outer
-            assert release_calls, "cancelling the acquire task itself should still fire a best-effort release"
+                await task
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(asyncio.run, _run())
-            try:
-                future.result(timeout=5)
-            except FuturesTimeoutError:
-                pytest.fail(
-                    "claim_user_message cleanup did not terminate within 5s — "
-                    "busy-loop regression on a cancelled acquire task"
-                )
+        asyncio.run(asyncio.wait_for(_run(), timeout=5))
 
-        reset_coordination_for_tests()
+    def test_the_worker_releases_a_claim_won_after_the_caller_gave_up(self, tmp_path, monkeypatch):
+        """Devin review on #2944 (the ordering the shield/loop design still
+        got wrong): the caller is cancelled WHILE the worker thread is
+        blocked before it ever calls ``lease_acquire`` — only afterward is
+        the worker allowed to proceed and actually win the lease. The old
+        best-effort release fired immediately on cancellation, before the
+        worker had won anything, so a lease won afterward stayed orphaned.
+        The lock handshake instead has the WORKER release it, and only after
+        the real acquire — so the release can never run before the win it is
+        releasing."""
+        import asyncio
+        import threading
+
+        import app.chat.manager as mgr_mod
+        from app.coordination.factory import coordination
+
+        backend = coordination()
+        real_acquire = backend.lease_acquire
+        real_release = backend.lease_release
+        in_acquire = threading.Event()
+        let_go = threading.Event()
+        released = threading.Event()
+
+        def gated_acquire(name, holder_id, *, ttl_s):
+            in_acquire.set()  # the worker has reached the gate...
+            let_go.wait(5)  # ...and blocks here, BEFORE calling the real acquire.
+            return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+        def tracked_release(name, holder_id):
+            real_release(name, holder_id)
+            released.set()
+
+        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
+        monkeypatch.setattr(backend, "lease_release", tracked_release)
+
+        async def _run():
+            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_order", "submit-4"))
+            await asyncio.to_thread(in_acquire.wait, 5)
+            task.cancel()  # the caller gives up FIRST...
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            let_go.set()  # ...only now does the worker proceed and win the lease.
+            await asyncio.to_thread(released.wait, 5)
+            assert not await mgr_mod.is_user_message_claimed("chat_order", "submit-4")
+
+        asyncio.run(_run())
 
     def test_no_id_never_claims_anything(self, tmp_path, monkeypatch):
         """Slack, headless and the agent runtime pass no id — they must not
