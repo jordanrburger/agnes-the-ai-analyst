@@ -9,7 +9,6 @@ import re as _re
 import shutil as _shutil
 import sys
 import time as _time
-import weakref
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -214,7 +213,8 @@ if _TEMPLATE_ENABLED:
 
     _orig_try_open_system_db = _src_db._try_open_system_db
     _orig_ensure_schema = _src_db._ensure_schema
-    _fresh_template_copies: weakref.WeakSet = weakref.WeakSet()
+    # id -> connection, for connections opened on a fresh template copy and not yet past `_ensure_schema`.
+    _fresh_template_copies: dict[int, duckdb.DuckDBPyConnection] = {}
 
     def _try_open_system_db_from_template(db_path: str):
         """Seed a missing `system.duckdb` from the template and open it; open anything else normally.
@@ -238,14 +238,14 @@ if _TEMPLATE_ENABLED:
                     pass
                 else:
                     conn = _open_duckdb(db_path)
-                    _fresh_template_copies.add(conn)
+                    _fresh_template_copies[id(conn)] = conn
                     return conn
         return _orig_try_open_system_db(db_path)
 
     def _ensure_schema_unless_fresh_template_copy(conn, *args, **kwargs):
         """`src.db._ensure_schema`, a no-op once for a connection opened on a fresh template copy."""
-        if conn in _fresh_template_copies:
-            _fresh_template_copies.discard(conn)
+        if _fresh_template_copies.get(id(conn)) is conn:
+            del _fresh_template_copies[id(conn)]
             return None
         return _orig_ensure_schema(conn, *args, **kwargs)
 
