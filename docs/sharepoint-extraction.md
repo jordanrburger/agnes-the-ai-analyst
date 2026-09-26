@@ -253,6 +253,12 @@ spot-check shows pseudonyms, not names.
   `{mode: "inline"|"sharded", target_docs, signal, shards: [{drive_id,
   index, label, signal, expected, targets_count}], loose_root_files}` —
   `expected` is a live count, always shown "≈", never exact.
+  - `index` numbers the shards of that FRESH plan. It matches the
+    persisted plan's numbering only when the next trigger re-plans
+    (`force_replan`, `resync`, or a changed scope set).
+  - To re-run a shard of the plan a run actually used (`POST …/extract
+    {"shards": [i]}`), take its index from that run's
+    `GET …/extraction/status` shard list, not from a preview.
 
   **Per-site operator controls fan out to every shard unchanged:**
   - `resync` drops every shard's cursor AND the persisted plan itself, so

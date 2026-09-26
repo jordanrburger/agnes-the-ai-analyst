@@ -4623,6 +4623,8 @@ class TestAdoptRetiredTargetState:
             {
                 "delta_links": {"b!drive1:sub": "https://graph/sub?t=old"},
                 "ctags": {"graph:packed": "c1", "graph:rem": "OLD"},
+                "failed_items": {"graph:broken": {"state_key": "b!drive1:sub", "item": {"id": "broken"}}},
+                "empty_items": {"graph:scan": {"state_key": "b!drive1:sub", "item": {"id": "scan"}}},
             },
             shard_key="b!drive1:sub",
         )
@@ -4642,6 +4644,10 @@ class TestAdoptRetiredTargetState:
         root = crawler.load_state("conn1", shard_key="b!drive1:scopeRoot")
         assert dict(root["ctags"]) == {"graph:rem": "c0", "graph:packed": "c1"}  # never overwrites its own
         assert root["delta_links"] == {"b!drive1:scopeRoot": "https://graph/root?t=keep"}
+        # Retry entries are re-keyed to the new target, or replay (which
+        # matches on `state_key`) would never pick them up.
+        assert root["failed_items"]["graph:broken"]["state_key"] == "b!drive1:scopeRoot"
+        assert root["empty_items"]["graph:scan"]["state_key"] == "b!drive1:scopeRoot"
 
     def test_a_scope_still_split_is_left_alone(self, crawl_env, monkeypatch):
         store = FakeStateStore()

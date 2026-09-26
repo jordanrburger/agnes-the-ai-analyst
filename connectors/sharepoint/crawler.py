@@ -8380,7 +8380,8 @@ def _adopt_retired_target_state(
     deletion of a formerly packed file would leave it indexed. Merging the
     retired rows' ``ctags``/``failed_items``/``empty_items`` into the new
     target's row (never overwriting an entry it already has) closes that,
-    and leaves its delta cursor untouched. The retired rows are left in
+    and leaves its delta cursor untouched. A copied retry entry is re-keyed
+    to the new target, since replay only picks up entries naming it. The retired rows are left in
     place: no plan names them any more, and nothing reads them.
 
     Only a scope whose new plan is exactly one target is handled — which
@@ -8405,9 +8406,15 @@ def _adopt_retired_target_state(
                 for field_name in _ITEM_TABLE_FIELDS:
                     into = new_state.setdefault(field_name, {})
                     for stable_id, value in (old_state.get(field_name) or {}).items():
-                        if stable_id not in into:
-                            into[stable_id] = value
-                            adopted += 1
+                        if stable_id in into:
+                            continue
+                        if isinstance(value, dict) and value.get("state_key"):
+                            # A retry entry names the target that replays it
+                            # (`_retry_failed_items`/`_retry_empty_items` match
+                            # on it) — it now belongs to the new target.
+                            value = {**value, "state_key": new_key}
+                        into[stable_id] = value
+                        adopted += 1
             if adopted:
                 save_state(connection_id, new_state, shard_key=new_key)
                 logger.info(
