@@ -3186,6 +3186,17 @@ def artifacts_config() -> dict:
     _draft_mode = _status_bars_raw.get("draft")
     if _draft_mode not in ("badge", "full"):
         _draft_mode = "badge"
+    # Expiry-reminder settings (migration 0168, spec §1 Settings): the
+    # instance-wide default lead time and whether it is enforced on every
+    # artifact. Read by `ArtifactsService.effective_reminder_days` per call,
+    # not cached, so an admin save applies to the next request.
+    _expiry_reminders_raw = raw.get("expiry_reminders") if isinstance(raw.get("expiry_reminders"), dict) else {}
+    try:
+        _expiry_reminders_default_days = int(_expiry_reminders_raw.get("default_days"))
+        if not (1 <= _expiry_reminders_default_days <= 365):
+            _expiry_reminders_default_days = 14
+    except (TypeError, ValueError):
+        _expiry_reminders_default_days = 14
     cfg = {
         "enabled": bool(raw.get("enabled", False)),
         "host": str(raw.get("host") or "").strip().lower().rstrip("."),
@@ -3229,6 +3240,12 @@ def artifacts_config() -> dict:
         # persistent badge (default) or the always-expanded full bar.
         "status_bars_expiry_warning_days": _expiry_warning_days,
         "status_bars_draft_mode": _draft_mode,
+        # Expiry-reminder settings (migration 0168, spec §1 Settings):
+        # instance-wide default lead time (1-365 days) and whether it
+        # overrides every artifact's own `expiry_reminder_days`. Read per
+        # call by `ArtifactsService.effective_reminder_days`.
+        "expiry_reminders_default_days": _expiry_reminders_default_days,
+        "expiry_reminders_enforce": coerce_flag_value(_expiry_reminders_raw.get("enforce"), default=False),
     }
     env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
     if env_code_review is not None:

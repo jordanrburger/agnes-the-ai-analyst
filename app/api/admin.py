@@ -944,8 +944,14 @@ _ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS: frozenset[str] = frozenset({"model"})
 #: (`_status_tail`) — no restart needed for either.
 _ARTIFACTS_EDITABLE_STATUS_BARS_KEYS: frozenset[str] = frozenset({"expiry_warning_days", "draft"})
 
+#: The expiry-reminder settings (migration 0168, spec §1 Settings): the
+#: instance-wide default lead time and whether it overrides every artifact's
+#: own reminder days. Read per call in `ArtifactsService.effective_reminder_days`
+#: via `artifacts_config()` — no restart needed for either.
+_ARTIFACTS_EDITABLE_EXPIRY_REMINDERS_KEYS: frozenset[str] = frozenset({"default_days", "enforce"})
+
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
-_ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset({"code_review", "status_bars"})
+_ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset({"code_review", "status_bars", "expiry_reminders"})
 
 
 def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -972,9 +978,9 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(
             status_code=422,
             detail=(
-                f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model and "
-                "artifacts.status_bars.* are editable at runtime. The rest of artifacts is set in "
-                "instance.yaml or by the deployment."
+                f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
+                "artifacts.status_bars.* and artifacts.expiry_reminders.* are editable at runtime. The "
+                "rest of artifacts is set in instance.yaml or by the deployment."
             ),
         )
     if "code_review" in patch:
@@ -1030,6 +1036,28 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     status_code=422,
                     detail='artifacts.status_bars.draft must be "badge" or "full"',
                 )
+    if "expiry_reminders" in patch:
+        expiry_reminders = patch["expiry_reminders"]
+        # Same null-replaces-the-subtree hazard as code_review/status_bars above.
+        if not isinstance(expiry_reminders, dict):
+            raise HTTPException(status_code=422, detail="artifacts.expiry_reminders must be an object")
+        extra = sorted(k for k in expiry_reminders if k not in _ARTIFACTS_EDITABLE_EXPIRY_REMINDERS_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.expiry_reminders.{extra[0]} cannot be changed here; only default_days and enforce are."
+                ),
+            )
+        if "default_days" in expiry_reminders:
+            default_days = expiry_reminders["default_days"]
+            if isinstance(default_days, bool) or not isinstance(default_days, int) or not (1 <= default_days <= 365):
+                raise HTTPException(
+                    status_code=422,
+                    detail="artifacts.expiry_reminders.default_days must be an integer between 1 and 365",
+                )
+        if "enforce" in expiry_reminders and not isinstance(expiry_reminders["enforce"], bool):
+            raise HTTPException(status_code=422, detail="artifacts.expiry_reminders.enforce must be a boolean")
 
 
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1724,9 +1752,10 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 #: every entry to both conditions.
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     "artifacts": (
-        "only artifacts.code_review.model (the security check's model) and "
-        "artifacts.status_bars.* (the reader-host status bars); the artifacts switch "
-        "stays locked and _validate_artifacts_section refuses everything else"
+        "only artifacts.code_review.model (the security check's model), "
+        "artifacts.status_bars.* (the reader-host status bars) and "
+        "artifacts.expiry_reminders.* (the expiry-reminder default and enforcement); "
+        "the artifacts switch stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
 
@@ -1740,6 +1769,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("code_review", "model"),
         ("status_bars", "expiry_warning_days"),
         ("status_bars", "draft"),
+        ("expiry_reminders", "default_days"),
+        ("expiry_reminders", "enforce"),
     ),
 }
 
@@ -1903,7 +1934,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
-    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()) and status_bars.* (read per reader-host request in _status_tail), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail) and expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
@@ -2342,6 +2373,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         '"badge" (default): a draft artifact shows a small persistent "Draft" '
                         'badge that expands on click/Enter/Space. "full": the always-expanded '
                         "bar (the earlier look). Read per request, so a save applies immediately."
+                    ),
+                },
+            },
+        },
+        "expiry_reminders": {
+            "kind": "object",
+            "hint": ("The scheduler's expiry-reminder pass (spec §1 Settings): default lead time and enforcement."),
+            "fields": {
+                "default_days": {
+                    "kind": "int",
+                    "default": 14,
+                    "hint": (
+                        "How many days before expires_at a final artifact's owner (and, if opted "
+                        "in, its Editors) are reminded, when the artifact itself has no explicit "
+                        "expiry_reminder_days. 1-365. Read per call, so a save applies immediately."
+                    ),
+                },
+                "enforce": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "When on, every artifact uses this default regardless of its own "
+                        "expiry_reminder_days; a settings write that changes the day count then "
+                        "answers 409 expiry_reminder_enforced (the editor checkbox and agent stay "
+                        "editable). Read per call, so a save applies immediately."
                     ),
                 },
             },

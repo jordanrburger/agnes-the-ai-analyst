@@ -1423,6 +1423,37 @@ def test_lifecycle_panel_keeps_only_draft_final_and_a_library_teaser(web_client,
     assert "Contributors+" not in text and "Accept versions" not in text
 
 
+def test_lifecycle_panel_has_the_reminder_controls_and_anchor(web_client, owner_headers, fake_service):
+    """Expiry-reminder settings (migration 0168, spec §1 Settings): the
+    remind-days field, the editor checkbox, the agent field, the "Expiry
+    marks…" sentence, and the `#lifecycle` anchor."""
+    pub = _make_pub(fake_service, "Reminder doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-remind-days"' in lifecycle
+    assert 'id="pd-remind-editors"' in lifecycle
+    assert 'id="pd-remind-agent"' in lifecycle
+    assert "checked" not in lifecycle.split('id="pd-remind-editors"', 1)[1].split(">", 1)[0]
+    assert 'id="lifecycle"' in lifecycle
+    assert "Expiry marks the content as out of date; it does not remove" in lifecycle
+    assert "does not remove" in lifecycle and "access or stop live data" in lifecycle
+    # Not enforced by default: the field is not disabled.
+    remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" not in remind_days_field
+
+
+def test_lifecycle_reminder_days_disabled_when_enforced(web_client, owner_headers, fake_service, fake_config):
+    fake_config["expiry_reminders_enforce"] = True
+    fake_config["expiry_reminders_default_days"] = 21
+    pub = _make_pub(fake_service, "Enforced doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" in remind_days_field
+    assert "An admin enforces one reminder lead time" in remind_days_field
+    assert "Default (21)" in remind_days_field
+
+
 def test_for_readers_panel_has_presentation_and_reader_menu(web_client, owner_headers, fake_service):
     """Presentation (fix round 2, spec §3 Entry) and the reader menu are
     both about what a reader sees, not lifecycle or access control, so they

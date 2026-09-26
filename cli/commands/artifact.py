@@ -945,6 +945,21 @@ def settings(
         help="YYYY-MM-DD (or a full ISO datetime) to set the status-bar expiry, or 'none' to clear. "
         "Only settable on a final artifact (set --status final in the same call, if needed).",
     ),
+    remind_days: str | None = typer.Option(
+        None,
+        "--remind-days",
+        help="N (0-365, 0 = off) for the expiry-reminder lead time, or 'default' to use the "
+        "instance default. Refused with a 409 while an admin enforces one lead time for "
+        "every artifact.",
+    ),
+    remind_editors: bool | None = typer.Option(
+        None, "--remind-editors/--no-remind-editors", help="Also remind Editors, not just the owner"
+    ),
+    remind_agent: str | None = typer.Option(
+        None,
+        "--remind-agent",
+        help="SLUG (or id) of an agent you may run, to receive the reminder digest, or 'none' to clear",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show or change an artifact's settings (People & access and Lifecycle on the detail page).
@@ -975,10 +990,30 @@ def settings(
         )
         if v is not None
     }
+    if remind_editors is not None:
+        fields["expiry_remind_editors"] = remind_editors
     if expires is not None:
         # 'none' clears (sent as explicit JSON null); any other value is
         # passed through for the server to parse (YYYY-MM-DD or full ISO).
         fields["expires_at"] = None if expires.strip().lower() == "none" else expires
+    if remind_days is not None:
+        # 'default' resets to the instance default (explicit JSON null),
+        # 'off' is the day-count 0, anything else is the day count itself.
+        low = remind_days.strip().lower()
+        if low == "default":
+            fields["expiry_reminder_days"] = None
+        elif low == "off":
+            fields["expiry_reminder_days"] = 0
+        else:
+            try:
+                fields["expiry_reminder_days"] = int(remind_days)
+            except ValueError:
+                typer.echo("Error: --remind-days must be a number, 'off', or 'default'", err=True)
+                raise typer.Exit(2) from None
+    if remind_agent is not None:
+        # 'none' clears (explicit JSON null); any other value is the agent
+        # slug or id, passed through for the server to resolve.
+        fields["expiry_reminder_agent_id"] = None if remind_agent.strip().lower() == "none" else remind_agent
     row: dict | None = None
     if visibility is not None:
         resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": visibility})
@@ -1010,6 +1045,11 @@ def settings(
         "presentation",
         "has_password",
         "expires_at",
+        "expiry_reminder_days",
+        "effective_expiry_reminder_days",
+        "expiry_reminder_enforced",
+        "expiry_remind_editors",
+        "expiry_reminder_agent_id",
     ):
         if key in row:
             typer.echo(f"{key}={row[key]}")

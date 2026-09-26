@@ -163,8 +163,16 @@ _SETTINGS_FIELDS = frozenset(
         "readership_enabled",
         "expires_at",
         "presentation",
+        # Expiry-reminder settings (migration 0168, spec §1 Settings).
+        "expiry_reminder_days",
+        "expiry_remind_editors",
+        "expiry_reminder_agent_id",
     }
 )
+
+#: Days an explicit ``expiry_reminder_days`` may hold; ``0`` is "off",
+#: ``None`` is "use the instance default" and is not in this range check.
+_MIN_REMINDER_DAYS, _MAX_REMINDER_DAYS = 0, 365
 
 #: ``presentation`` values a settings patch may set (fix round 2). ``off`` —
 #: no "Present" item in the reader menu (``#present`` still works); a mode
@@ -787,6 +795,40 @@ class ArtifactsService:
                 # patch's own ``status``, if any, else the stored one) is
                 # known for certain.
                 patch["expires_at"] = parse_expiry(value) if value is not None else None
+            elif name == "expiry_reminder_days":
+                # Locked whenever the instance enforces one lead time —
+                # `null` (reset to default), `0` (off) and an explicit count
+                # all count as "changing the day count" (spec §1 Settings);
+                # only the editor checkbox and the agent stay editable.
+                if self.config.get("expiry_reminders_enforce"):
+                    raise ArtifactError(
+                        "expiry_reminder_enforced",
+                        409,
+                        "this instance enforces one reminder lead time for every artifact",
+                        hint="ask an admin to change artifacts.expiry_reminders.default_days, "
+                        "or turn off artifacts.expiry_reminders.enforce",
+                    )
+                # ``null`` resets to the instance default; an omitted key
+                # (never reaches this loop) leaves it untouched — same
+                # explicit-null convention as ``expires_at`` above.
+                if value is None:
+                    patch["expiry_reminder_days"] = None
+                    continue
+                days = int(value)
+                if not (_MIN_REMINDER_DAYS <= days <= _MAX_REMINDER_DAYS):
+                    raise ArtifactError(
+                        "invalid_reminder_days",
+                        422,
+                        f"expiry_reminder_days must be between {_MIN_REMINDER_DAYS} and "
+                        f"{_MAX_REMINDER_DAYS}, or null for the instance default",
+                    )
+                patch["expiry_reminder_days"] = days
+            elif name == "expiry_remind_editors":
+                patch["expiry_remind_editors"] = bool(value)
+            elif name == "expiry_reminder_agent_id":
+                patch["expiry_reminder_agent_id"] = (
+                    None if value is None else self._resolve_reminder_agent(artifact.get("owner_user_id"), value)
+                )
         if "instance_audience" not in patch:
             return self._decorated(self._write_settings(artifact_id, patch, bump=False))
         # A change of reach: same per-artifact lock as sharing and the data
@@ -832,11 +874,20 @@ class ArtifactsService:
         artifact (``422 expiry_requires_final``), and any move away from
         ``final`` clears it, whatever the caller asked for — reopening to
         draft included.
+
+        The same locked block also decides whether ``expiry_revision``
+        moves (migration 0168, spec §1 Settings): ``expires_at`` actually
+        changing, the artifact crossing INTO or OUT OF ``final``, or
+        ``expiry_reminder_days`` actually changing. Compared against the
+        row read under the lock, not the patch alone, so re-sending the
+        same value never bumps it — a reminder pass keys its outbox on
+        ``(artifact_id, expiry_revision, phase)``, and a revision that moves
+        on a no-op write would let a stale reminder re-fire forever.
         """
-        if "status" in patch or "expires_at" in patch:
+        if "status" in patch or "expires_at" in patch or "expiry_reminder_days" in patch:
             with self.repo.engine.begin() as conn:
-                current = self.repo.get_in(conn, artifact_id, for_update=True)
-                resulting_status = patch.get("status", current.get("status") if current else None)
+                current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
+                resulting_status = patch.get("status", current.get("status"))
                 if patch.get("expires_at") is not None and resulting_status != "final":
                     raise ArtifactError(
                         "expiry_requires_final",
@@ -846,7 +897,17 @@ class ArtifactsService:
                     )
                 if resulting_status != "final":
                     patch["expires_at"] = None
+                revision_bump = (
+                    ("status" in patch and (current.get("status") == "final") != (resulting_status == "final"))
+                    or ("expires_at" in patch and patch["expires_at"] != current.get("expires_at"))
+                    or (
+                        "expiry_reminder_days" in patch
+                        and patch["expiry_reminder_days"] != current.get("expiry_reminder_days")
+                    )
+                )
                 self.repo.update_settings_in(conn, artifact_id, **patch)
+                if revision_bump:
+                    self.repo.bump_expiry_revision(conn, artifact_id)
                 if bump:
                     self.repo.bump_share_generation(conn, artifact_id)
             return self._require(artifact_id)
@@ -2109,9 +2170,10 @@ class ArtifactsService:
     def _decorated(self, artifact: dict) -> dict:
         return {**self._public(artifact), **self.reader_urls(artifact)}
 
-    @staticmethod
-    def _public(artifact: dict) -> dict:
-        """The artifact row without its password hash.
+    def _public(self, artifact: dict) -> dict:
+        """The artifact row without its password hash, plus the two
+        expiry-reminder fields computed from it (spec §1 Settings):
+        ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``.
 
         Every method that returns an artifact goes through here: the row
         travels straight into a JSON response on four surfaces, and a hash
@@ -2120,7 +2182,41 @@ class ArtifactsService:
         row = dict(artifact)
         row["password_active"] = password_active(row)
         row["has_password"] = bool(row.pop("password_hash", None))
+        row["effective_expiry_reminder_days"] = self.effective_reminder_days(row)
+        row["expiry_reminder_enforced"] = bool(self.config.get("expiry_reminders_enforce"))
         return row
+
+    def effective_reminder_days(self, artifact: dict) -> int:
+        """The reminder lead time that actually applies (spec §1 Settings):
+        the instance default when enforced, else the artifact's own value,
+        falling back to the default when it is ``NULL``. ``0`` means off."""
+        default_days = int(self.config.get("expiry_reminders_default_days") or 14)
+        if self.config.get("expiry_reminders_enforce"):
+            return default_days
+        days = artifact.get("expiry_reminder_days")
+        return default_days if days is None else int(days)
+
+    @staticmethod
+    def _resolve_reminder_agent(owner_user_id: str | None, ref: Any) -> str:
+        """The stored ``agent_id`` for an ``expiry_reminder_agent_id`` write —
+        an agent the artifact's OWNER (not necessarily the Editor making this
+        call) may run, resolved the same owned-or-granted way an artifact
+        watch's agent channel is (``src.artifacts.watches.runnable_agent``,
+        spec §1: "an agent the owner may run"). ``422 invalid_reminder_agent``
+        otherwise."""
+        from src.artifacts.watches import runnable_agent
+
+        if not owner_user_id or not isinstance(ref, str) or not ref.strip():
+            raise ArtifactError("invalid_reminder_agent", 422, "expiry_reminder_agent_id needs an agent slug or id")
+        agent = runnable_agent(owner_user_id, ref.strip())
+        if agent is None:
+            raise ArtifactError(
+                "invalid_reminder_agent",
+                422,
+                f"no agent '{ref}' that the artifact's owner may run",
+                hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
+            )
+        return str(agent["id"])
 
     def _password_hash(self, password: str | None) -> str | None:
         if password is None:

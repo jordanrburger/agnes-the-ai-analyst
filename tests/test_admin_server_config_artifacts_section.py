@@ -51,9 +51,10 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     body = r.json()
     assert "artifacts" in body["editable_sections"]
     fields = body["known_fields"]["artifacts"]
-    assert set(fields) == {"code_review", "status_bars"}
+    assert set(fields) == {"code_review", "status_bars", "expiry_reminders"}
     assert set(fields["code_review"]["fields"]) == {"model"}
     assert set(fields["status_bars"]["fields"]) == {"expiry_warning_days", "draft"}
+    assert set(fields["expiry_reminders"]["fields"]) == {"default_days", "enforce"}
     assert "enabled" not in fields
 
 
@@ -81,6 +82,36 @@ def test_a_saved_status_bars_setting_is_used_by_the_next_request_without_a_resta
     ],
 )
 def test_an_invalid_status_bars_value_is_refused_and_nothing_is_written(seeded_app, patch):
+    r = _post(seeded_app, patch)
+    assert r.status_code == 422, r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_a_saved_expiry_reminders_setting_is_used_by_the_next_call_without_a_restart(seeded_app):
+    from app.instance_config import artifacts_config
+
+    r = _post(seeded_app, {"expiry_reminders": {"default_days": 30, "enforce": True}})
+    assert r.status_code == 200, r.text
+    assert r.json()["sections_effect"]["artifacts"] == "live"
+    cfg = artifacts_config()
+    assert cfg["expiry_reminders_default_days"] == 30
+    assert cfg["expiry_reminders_enforce"] is True
+    assert _overlay(seeded_app)["artifacts"]["expiry_reminders"] == {"default_days": 30, "enforce": True}
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"expiry_reminders": {"default_days": 0}},
+        {"expiry_reminders": {"default_days": 366}},
+        {"expiry_reminders": {"default_days": "seven"}},
+        {"expiry_reminders": {"default_days": 7.5}},
+        {"expiry_reminders": {"enforce": "yes"}},
+        {"expiry_reminders": {"unknown_key": 1}},
+        {"expiry_reminders": None},
+    ],
+)
+def test_an_invalid_expiry_reminders_value_is_refused_and_nothing_is_written(seeded_app, patch):
     r = _post(seeded_app, patch)
     assert r.status_code == 422, r.text
     assert "artifacts" not in _overlay(seeded_app)
@@ -148,6 +179,7 @@ _POPULATED = {
     "summaries": {"llm_enabled": True},
     "code_review": {"model": "claude-sonnet-5", "timeout_seconds": 90},
     "status_bars": {"expiry_warning_days": 7, "draft": "full"},
+    "expiry_reminders": {"default_days": 21, "enforce": True},
 }
 
 
@@ -172,6 +204,7 @@ def test_the_form_gets_only_the_editable_leaf_of_a_populated_section(seeded_app)
     assert r.json()["sections"]["artifacts"] == {
         "code_review": {"model": "claude-sonnet-5"},
         "status_bars": {"expiry_warning_days": 7, "draft": "full"},
+        "expiry_reminders": {"default_days": 21, "enforce": True},
     }
 
 
@@ -186,6 +219,7 @@ def test_saving_what_the_form_shows_succeeds_and_keeps_every_other_key(seeded_ap
     on_disk = _overlay(seeded_app)["artifacts"]
     assert on_disk["code_review"] == {"model": "claude-opus-5-5", "timeout_seconds": 90}
     assert on_disk["status_bars"] == {"expiry_warning_days": 7, "draft": "full"}
+    assert on_disk["expiry_reminders"] == {"default_days": 21, "enforce": True}
     for key in ("enabled", "host", "external_access", "object_store", "summaries"):
         assert on_disk[key] == _POPULATED[key], key
 
@@ -198,6 +232,7 @@ def test_an_export_of_a_populated_section_applies_back_cleanly(seeded_app):
     assert exported["artifacts"] == {
         "code_review": {"model": "claude-sonnet-5"},
         "status_bars": {"expiry_warning_days": 7, "draft": "full"},
+        "expiry_reminders": {"default_days": 21, "enforce": True},
     }
     r = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
     assert r.status_code == 200, r.text

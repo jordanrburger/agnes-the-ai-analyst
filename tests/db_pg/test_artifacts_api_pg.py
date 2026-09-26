@@ -258,6 +258,111 @@ def test_api_invalid_presentation_is_422(state_backend, seeded_app_both):
     assert r.json()["detail"]["error"] == "invalid_presentation"
 
 
+# -- Task 2: expiry-reminder settings (migration 0168, spec §1 Settings) --
+
+
+def test_api_expiry_reminder_settings_round_trip(state_backend, seeded_app_both):
+    """``expiry_reminder_days``/``expiry_remind_editors``/
+    ``expiry_reminder_agent_id`` write, read back, and the two computed
+    fields track the instance config."""
+    _skip_unless_pg(state_backend)
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="agt_reminder", owner_user_id="analyst1", name="Reminder Bot", slug="reminder-bot")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+    # The instance default (14) applies with nothing set yet.
+    assert pub["expiry_reminder_days"] is None
+    assert pub["effective_expiry_reminder_days"] == 14
+    assert pub["expiry_reminder_enforced"] is False
+
+    updated = c.patch(
+        base,
+        json={
+            "expiry_reminder_days": 5,
+            "expiry_remind_editors": True,
+            "expiry_reminder_agent_id": "reminder-bot",
+        },
+        headers=tok,
+    )
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert body["expiry_reminder_days"] == 5
+    assert body["effective_expiry_reminder_days"] == 5
+    assert body["expiry_remind_editors"] is True
+    assert body["expiry_reminder_agent_id"] == "agt_reminder"
+
+    # Resetting the day count to the instance default is an explicit null,
+    # same convention as expires_at; the agent and editor flag stay.
+    reset = c.patch(base, json={"expiry_reminder_days": None}, headers=tok)
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["expiry_reminder_days"] is None
+    assert reset.json()["effective_expiry_reminder_days"] == 14
+    assert reset.json()["expiry_remind_editors"] is True
+    assert reset.json()["expiry_reminder_agent_id"] == "agt_reminder"
+
+    cleared_agent = c.patch(base, json={"expiry_reminder_agent_id": None}, headers=tok)
+    assert cleared_agent.status_code == 200, cleared_agent.text
+    assert cleared_agent.json()["expiry_reminder_agent_id"] is None
+
+
+def test_api_expiry_reminder_days_out_of_range_is_422(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    for bad in (-1, 366):
+        r = c.patch(base, json={"expiry_reminder_days": bad}, headers=tok)
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["error"] == "invalid_reminder_days"
+
+
+def test_api_expiry_reminder_agent_must_be_runnable_by_the_owner(state_backend, seeded_app_both):
+    """``422 invalid_reminder_agent`` for a slug the owner does not own and
+    was not granted (spec §1: "an agent the owner may run")."""
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    r = c.patch(base, json={"expiry_reminder_agent_id": "no-such-agent"}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_reminder_agent"
+
+
+def test_api_expiry_reminder_days_locked_when_enforced(state_backend, seeded_app_both, monkeypatch):
+    """With ``artifacts.expiry_reminders.enforce`` on, a day-count write
+    (including a reset to null) answers ``409 expiry_reminder_enforced``;
+    the editor checkbox and agent stay editable."""
+    _skip_unless_pg(state_backend)
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="agt_enforced", owner_user_id="analyst1", name="Bot", slug="enforced-bot")
+    import app.instance_config as ic
+
+    original = ic.artifacts_config
+    monkeypatch.setattr(ic, "artifacts_config", lambda: {**original(), "expiry_reminders_enforce": True})
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+    assert pub["expiry_reminder_enforced"] is True
+    assert pub["effective_expiry_reminder_days"] == 14
+
+    for bad in ({"expiry_reminder_days": 5}, {"expiry_reminder_days": 0}, {"expiry_reminder_days": None}):
+        r = c.patch(base, json=bad, headers=tok)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "expiry_reminder_enforced"
+
+    still_open = c.patch(
+        base, json={"expiry_remind_editors": True, "expiry_reminder_agent_id": "enforced-bot"}, headers=tok
+    )
+    assert still_open.status_code == 200, still_open.text
+    assert still_open.json()["expiry_remind_editors"] is True
+    assert still_open.json()["expiry_reminder_agent_id"] == "agt_enforced"
+
+
 def test_admin_usage_and_transfer_ownership(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]

@@ -680,6 +680,30 @@ class ArtifactsPgRepository:
             ).scalar_one()
         )
 
+    def bump_expiry_revision(self, conn: Connection, artifact_id: str) -> int:
+        """Move ``expiry_revision`` in the caller's transaction; returns the
+        new value.
+
+        Called by :meth:`ArtifactsService._write_settings` whenever
+        ``expires_at`` changes, the artifact moves to or from ``final``, or
+        ``expiry_reminder_days`` changes (migration 0168) — never directly
+        through :meth:`update_settings_in`, which keeps it out of
+        ``_SETTINGS_WHITELIST`` on purpose so a generic settings patch can
+        never set it to an arbitrary value. The scheduler's reminder outbox
+        keys on ``(artifact_id, expiry_revision, phase)``, so a stale
+        revision is what would make a changed expiry silently keep firing
+        the OLD reminder.
+        """
+        return int(
+            conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET expiry_revision = expiry_revision + 1, "
+                    "updated_at = current_timestamp WHERE id = :id RETURNING expiry_revision"
+                ),
+                {"id": artifact_id},
+            ).scalar_one()
+        )
+
     def set_version_queries(
         self, conn: Connection, artifact_id: str, number: int, *, queries_key: str | None, queries_hash: str | None
     ) -> None:

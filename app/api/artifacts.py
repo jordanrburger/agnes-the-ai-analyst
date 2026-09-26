@@ -212,11 +212,23 @@ class SettingsUpdate(BaseModel):
     # key leaves it untouched. Every other field already treats ``null`` as
     # "not sent" here, so only this one needs ``model_fields_set``.
     expires_at: str | None = None
+    # Expiry-reminder settings (migration 0168, spec §1 Settings).
+    # `expiry_reminder_days` and `expiry_reminder_agent_id` share the same
+    # explicit-null convention as `expires_at`: an explicit `null` resets
+    # (to the instance default, or clears the agent), an omitted key leaves
+    # it untouched.
+    expiry_reminder_days: int | None = None
+    expiry_remind_editors: bool | None = None
+    expiry_reminder_agent_id: str | None = None
 
     def fields(self) -> dict:
         result = {k: v for k, v in self.model_dump().items() if v is not None}
         if "expires_at" in self.model_fields_set and self.expires_at is None:
             result["expires_at"] = None
+        if "expiry_reminder_days" in self.model_fields_set and self.expiry_reminder_days is None:
+            result["expiry_reminder_days"] = None
+        if "expiry_reminder_agent_id" in self.model_fields_set and self.expiry_reminder_agent_id is None:
+            result["expiry_reminder_agent_id"] = None
         return result
 
 

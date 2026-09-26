@@ -1930,6 +1930,17 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Expiry Reminder Days"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -1944,6 +1955,61 @@
               }
             ],
             "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
+          "expiry_reminder_enforced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Enforced"
+          },
+          "expiry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Revision"
           },
           "has_password": {
             "anyOf": [
@@ -2482,6 +2548,17 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Expiry Reminder Days"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -2496,6 +2573,61 @@
               }
             ],
             "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
+          "expiry_reminder_enforced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Enforced"
+          },
+          "expiry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Revision"
           },
           "has_password": {
             "anyOf": [
@@ -3120,6 +3252,17 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Expiry Reminder Days"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -3134,6 +3277,61 @@
               }
             ],
             "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
+          "expiry_reminder_enforced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Enforced"
+          },
+          "expiry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Revision"
           },
           "has_password": {
             "anyOf": [
@@ -18523,6 +18721,39 @@
               }
             ],
             "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
           },
           "instance_audience": {
             "anyOf": [

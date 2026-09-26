@@ -803,6 +803,23 @@
           // needs nothing here — the server clears expires_at itself.
           body.expires_at = expiresInput.value || null;
         }
+        // Expiry-reminder settings (migration 0168, spec §1 Settings): an
+        // empty day-count field is an explicit "use the instance default"
+        // (null), never omitted — same convention as expires_at above. The
+        // field is server-disabled while enforced, so it is left out of the
+        // body then rather than sent and refused.
+        const remindDaysInput = $("pd-remind-days");
+        if (remindDaysInput && !remindDaysInput.disabled) {
+          const raw = remindDaysInput.value.trim();
+          body.expiry_reminder_days = raw === "" ? null : parseInt(raw, 10);
+        }
+        const remindEditorsBox = $("pd-remind-editors");
+        if (remindEditorsBox) body.expiry_remind_editors = remindEditorsBox.checked;
+        const remindAgentInput = $("pd-remind-agent");
+        if (remindAgentInput) {
+          const raw = remindAgentInput.value.trim();
+          body.expiry_reminder_agent_id = raw === "" ? null : raw;
+        }
         const res = await patchJSON(base, body);
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the status")); return; }
         toast("success", "Status saved");
@@ -811,6 +828,14 @@
         setBusy(saveSettingsBtn, false, "Save");
       }
     });
+    // An in-page link to #lifecycle (the expiry-reminder review link a
+    // reminder email/webhook/agent-digest sends, spec §1 Scheduling) opens
+    // the Lifecycle panel (js/detail_sections.js `openHashTarget`, which
+    // runs before this script since it loads first) and focuses the date
+    // field — the link itself changes nothing.
+    if (expiresInput && window.location.hash === "#lifecycle") {
+      expiresInput.focus();
+    }
 
     // For readers — what a reader sees on the document itself: presentation
     // mode and the reader menu. Same PATCH endpoint as Lifecycle, its own
