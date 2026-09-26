@@ -37,6 +37,17 @@ from sqlalchemy.orm import Session
 # transitively import ``src.models`` before the first such test runs
 # (`relation "users" does not exist` from a half-populated metadata).
 import src.models  # noqa: F401
+from tests.db_pg import _schema_replay
+
+# Harness `alembic upgrade head` calls replay one real migration per process.
+_schema_replay.install()
+
+
+@pytest.fixture(autouse=True)
+def _real_alembic_when_marked(request, monkeypatch):
+    """Migration tests run every harness upgrade through alembic, not the dump."""
+    if _schema_replay.runs_real_alembic(request.node):
+        monkeypatch.setitem(_schema_replay._state, "disabled", True)
 
 
 _VALID_BACKENDS = {"container", "embedded", "pgserver"}
