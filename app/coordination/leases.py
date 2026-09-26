@@ -127,6 +127,21 @@ async def run_with_lease(
     expiry — long enough for another replica to legitimately acquire it
     first, breaking mutual exclusion.
 
+    That safety margin is only as good as the assumption that a single
+    `lease_renew` call cannot itself run long enough to eat it: each
+    renew is wrapped in `asyncio.wait_for` with whatever's left of the
+    margin as of the moment it's issued (never the backend's own socket
+    timeout, which can be a large fraction of ``ttl_s``) — a renew that
+    is still hanging when the margin runs out is treated exactly like a
+    `CoordinationUnavailable`, i.e. `stop()` is called right away rather
+    than after the socket eventually times out. The one gap this cannot
+    close: a *successful* acquire/renew is timestamped when its response
+    reaches this process, which is always at or after the moment the
+    backend actually started (or extended) the lease's own TTL — a
+    round-trip's worth of optimism baked into ``last_ok``. In practice
+    that is small next to the safety margin (both bounded by the same
+    backend call timeout) and is not itself compensated for here.
+
     On cancellation (caller shutdown): call `stop()` if currently
     holding the lease, then best-effort `coordination().lease_release`
     (a no-op if the lease already expired/moved on), then re-raise
@@ -201,9 +216,21 @@ async def run_with_lease(
                 continue
 
             await asyncio.sleep(renew_interval)
+            # Bound the call itself, not just the check after it: a renew
+            # that blocks for its full socket timeout (see
+            # ``app.coordination.factory``'s ``_REDIS_SOCKET_TIMEOUT_S``)
+            # must not be allowed to push the *next* elapsed-time check past
+            # the safety deadline on its own — that gap is exactly what let
+            # a stuck-but-not-yet-failed renew delay stop() past actual
+            # lease expiry. ``remaining`` is what's left of the safety
+            # margin as of *now*; the call is not allowed to run longer.
+            remaining = max((last_ok + stop_after_s) - time.monotonic(), 0.0) if last_ok is not None else 0.0
             try:
-                renewed = await asyncio.to_thread(coordination().lease_renew, name, holder_id, ttl_s=ttl_s)
-            except CoordinationUnavailable:
+                renewed = await asyncio.wait_for(
+                    asyncio.to_thread(coordination().lease_renew, name, holder_id, ttl_s=ttl_s),
+                    timeout=remaining,
+                )
+            except (TimeoutError, CoordinationUnavailable):
                 now = time.monotonic()
                 # last_ok is always set here (it's assigned right after
                 # every successful acquire/renew, and this branch is only

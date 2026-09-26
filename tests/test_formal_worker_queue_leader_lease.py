@@ -1,10 +1,15 @@
 """Replay of a TLC counterexample on the real leader-lease loop.
 
-Model: formal/worker_queue/LeaderLease.tla, invariant MutualExclusion
-("no two replicas ever believe they hold the same lease at once" — the
-promise in app/coordination/leases.py's module docstring).
+Model: a formal TLA+ model of this loop (invariant MutualExclusion — "no
+two replicas ever believe they hold the same lease at once", the promise
+in app/coordination/leases.py's module docstring) is planned as a
+follow-up under issue #2856 (the formal-models pilot); this file replays
+its counterexample directly against the real ``run_with_lease`` code so
+the fix lands with a regression test now rather than waiting on the model
+PR.
 
-TLC trace (one tick = ttl_s/3, the renew/poll interval):
+Trace found by the model, on `main` before this fix (one tick = ttl_s/3,
+the renew/poll interval):
 
   t=0  A acquires, start()             lease expires at t=3
   t=1  A's renew raises CoordinationUnavailable -> unavailable_since = 1
@@ -13,10 +18,10 @@ TLC trace (one tick = ttl_s/3, the renew/poll interval):
        acquires and start()s  -> A and B both active
   t=4  A: 4-1 >= ttl -> stop()
 
-The tolerance window is measured from the FIRST FAILED renew, not from the
-last SUCCESSFUL one, so a replica cut off from the backend keeps running for
-up to ttl_s/3 (plus call latency) after its lease has already expired and
-been handed to another replica.
+The bug: the tolerance window was measured from the FIRST FAILED renew,
+not from the last SUCCESSFUL one, so a replica cut off from the backend
+kept running for up to ttl_s/3 (plus call latency) after its lease had
+already expired and been handed to another replica.
 
 Replayed here with two real ``run_with_lease`` loops sharing one real
 ``MemoryCoordinationBackend``; the only test double is a proxy that raises
@@ -26,7 +31,9 @@ other replica still reaches it. B uses a shorter ttl_s only so that its
 acquire poll lands early in the window (ttl_s just sets B's poll cadence);
 the overlap does not depend on it.
 
-Expected to FAIL until the loop stops before the lease can have expired.
+Fails against the pre-fix loop described above; passes now that
+``run_with_lease`` stops before the lease can have expired (see
+app/coordination/leases.py).
 """
 
 from __future__ import annotations
