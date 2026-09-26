@@ -1,3 +1,0 @@
-### Fixed
-
-- **A former owner or Editor can no longer change who an artifact reaches in the moment after losing access.** Changing an artifact's visibility, its instance-wide audience or its live-data settings checked the caller's role when the request arrived and not again once it had waited its turn behind a concurrent ownership transfer or sharing change. A request that was already in flight when an admin transferred the artifact, or when the owner removed someone's Editor role, could still commit. These writes now re-check the caller's role against the artifact as it is at the moment of the write, as sharing already did; the late request is refused. Admins are unaffected.
