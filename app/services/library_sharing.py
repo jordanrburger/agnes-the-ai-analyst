@@ -288,7 +288,7 @@ def current_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     return share_group_ids_by_resource(resource_type).get(resource_id, set())
 
 
-def visibility_from_group_ids(granted: "set[str] | frozenset[str]") -> str:
+def visibility_from_group_ids(granted: set[str] | frozenset[str]) -> str:
     """``private`` | ``shared`` | ``workspace`` from an already-read audience
     set — so a caller that batched the read through
     :func:`share_group_ids_by_resource` does not have to re-derive the rule.
@@ -308,8 +308,26 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     with a specific group, no grant at all means private. One set membership
     test now, because :func:`current_share_group_ids` has already collapsed
     the two spellings of "everyone" into the sentinel.
+
+    Artifact-aware (spec §1 Access): an artifact with no group grant at all
+    but at least one direct (per-user) grant is "shared", never "private" —
+    a person shared with directly, and nobody else, still means it IS
+    shared. Direct grants are group-less by construction, so they can never
+    make an artifact "workspace"; only an everyone-scoped group grant does.
+    Degrades to the group-only answer on a backend without the direct-grant
+    table (DuckDB app-state) rather than raising through a caller that has
+    nothing to do with the A3 ratchet.
     """
-    return visibility_from_group_ids(current_share_group_ids(resource_type, resource_id))
+    visibility = visibility_from_group_ids(current_share_group_ids(resource_type, resource_id))
+    if visibility == "private" and resource_type == "artifact":
+        try:
+            from src.repositories import artifacts_repo
+
+            if artifacts_repo().share_user_ids(resource_id):
+                return "shared"
+        except Exception:  # noqa: BLE001 — advisory widening only; never the caller's error
+            pass
+    return visibility
 
 
 #: Resource types whose sharing widens through an admin approval queue

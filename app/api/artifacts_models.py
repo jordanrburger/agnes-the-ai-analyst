@@ -141,6 +141,8 @@ class ArtifactListItem(ArtifactDetail):
     my_tags: list[str] | None = None
     i_watch: bool | None = None
     webhook_count: int | None = None
+    shared_directly: bool | None = None
+    new_for_me: bool | None = None
 
 
 class ArtifactListResponse(_Out):

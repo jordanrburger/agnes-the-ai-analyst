@@ -17,3 +17,13 @@
   refused with `409 audience_exceeded` naming them. Ownership transfer now
   serialises with sharing, re-checks the live-data audience for the new
   owner, drops the new owner's own direct grant and invalidates data tokens.
+- **A direct grant surfaces on the artifacts list, not just in the API.**
+  `GET /api/artifacts` and the `/artifacts` list page mark a row
+  `shared_directly` and reachable through it, even when the caller holds no
+  group grant on it at all. The "Shared with me" list groups such a row
+  under its own "Shared with you directly" band instead of the Everyone
+  band, and shows a "New" badge until the caller first opens it. An
+  artifact shared with people only, no group, now reports its sharing
+  visibility as "shared" rather than "private". A person shared with
+  directly at Editor sees every open comment thread, exactly like a group
+  Editor does.

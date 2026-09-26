@@ -142,3 +142,70 @@ def test_expires_at_roundtrip(repo):
     listed, _total = repo.list_view("u1", group_ids=[])
     row_listed = next(r for r in listed if r["id"] == pid)
     assert row_listed["expires_at"] == datetime(2026, 12, 1, tzinfo=UTC)
+
+
+# ---------------------------------------------------------------------------
+# `list_view` sharing-state projections (spec §1 Access, Task 7)
+# ---------------------------------------------------------------------------
+
+
+def test_direct_only_artifact_listed_under_shared_with_me(repo):
+    """A direct grant alone is enough to reach `list_view`'s `shared`/`all`
+    views — before this, only group grants and everyone-visibility did."""
+    row = _mk(repo)
+    pid = row["id"]
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pid, {"u2": "read"}, actor_id="u1")
+
+    rows, total = repo.list_view("u2", group_ids=[], view="shared")
+    assert total == 1
+    assert rows[0]["id"] == pid
+    assert rows[0]["shared_directly"] is True
+    # No group carries this reach, so it must not be mistaken for one.
+    assert rows[0]["via_group_ids"] == []
+
+    assert repo.list_view("u3", group_ids=[], view="shared")[1] == 0
+
+
+def test_new_badge_clears_after_read(repo):
+    row = _mk(repo)
+    pid = row["id"]
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pid, {"u2": "read"}, actor_id="u1")
+
+    rows, _total = repo.list_view("u2", group_ids=[], view="shared")
+    assert rows[0]["new_for_me"] is True
+
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_reads (id, artifact_id, version_number, user_id, anonymous, source) "
+                "VALUES ('read1', :pid, 1, 'u2', false, 'page')"
+            ),
+            {"pid": pid},
+        )
+
+    rows, _total = repo.list_view("u2", group_ids=[], view="shared")
+    assert rows[0]["new_for_me"] is False
+
+
+def test_direct_manage_counts_open_comments_like_editor(repo):
+    """A direct `manage` grant sees every open thread, including the ones
+    hidden from ordinary readers (`comments_visible=False`) — exactly the
+    same rule a group Editor gets (`_EDITS`)."""
+    row = _mk(repo, comments_visible=False)
+    pid = row["id"]
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_comment_threads (id, artifact_id, version_number, body, "
+                "author_user_id, status) VALUES ('t1', :pid, 1, 'hidden note', 'u1', 'open')"
+            ),
+            {"pid": pid},
+        )
+        repo.replace_user_grants(conn, pid, {"u2": "manage", "u3": "read"}, actor_id="u1")
+
+    manage_rows, _ = repo.list_view("u2", group_ids=[], view="shared")
+    read_rows, _ = repo.list_view("u3", group_ids=[], view="shared")
+    assert manage_rows[0]["open_comments"] == 1
+    assert read_rows[0]["open_comments"] == 0

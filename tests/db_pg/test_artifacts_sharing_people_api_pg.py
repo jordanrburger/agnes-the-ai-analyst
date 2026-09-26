@@ -381,3 +381,36 @@ def test_transfer_and_share_serialise(env):
     t.join(10)
     assert result["r"].status_code == 200, result["r"].text
     assert artifacts_repo().get(pid)["owner_user_id"] == "bob1"
+
+
+# ---------------------------------------------------------------------------
+# Sharing-state projections (spec §1 Access, Task 7)
+# ---------------------------------------------------------------------------
+
+
+def test_direct_only_visibility_is_shared(env):
+    """A direct grant, with no group grant at all, still makes the artifact
+    ``shared`` — never ``private`` — on both the PUT and the GET response."""
+    c, tok = env["c"], env["tok"]
+    put = c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok)
+    assert put.status_code == 200, put.text
+    assert put.json()["visibility"] == "shared"
+
+    got = c.get(_url(env), headers=tok)
+    assert got.status_code == 200, got.text
+    assert got.json()["visibility"] == "shared"
+    assert got.json()["group_ids"] == []
+
+
+def test_detail_shared_with_lists_people(env):
+    """The detail page's reach card names a direct grantee as a person
+    ("shared directly") — the ``people`` the router now resolves and passes
+    into ``reach_summary_for`` alongside `shared_with`'s groups."""
+    c, tok = env["c"], env["tok"]
+    pid = env["pub"]["id"]
+    r = c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "read"}]}, headers=tok)
+    assert r.status_code == 200, r.text
+
+    detail = c.get(f"/artifacts/{pid}", headers=tok)
+    assert detail.status_code == 200, detail.text
+    assert "Only Bob" in detail.text

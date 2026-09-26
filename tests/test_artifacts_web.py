@@ -22,7 +22,7 @@ import pytest
 from app.api import artifacts
 from app.artifacts.access import human_id
 from tests.artifacts.fakes import FakeObjectStore
-from tests.test_artifacts_api import FakeCommentsRepo, FakeArtifactsRepo, _fake_require_level
+from tests.test_artifacts_api import FakeArtifactsRepo, FakeCommentsRepo, _fake_require_level
 
 
 class FakeDesignSystemsRepo:
@@ -703,6 +703,68 @@ def test_list_page_groups_shared_rows(web_client, owner_headers, fake_service):
     assert "data-art-group-toggle" in text and "Everyone (workspace)" in text
     by_owner = web_client.get("/artifacts?view=shared&group=owner", headers=owner_headers).text
     assert 'data-art-group="owner"' in by_owner
+
+
+def test_grouping_bucket_not_everyone(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """A row reachable ONLY through a direct grant (`via_group_ids == []`)
+    is bucketed under "Shared with you directly" — before Task 7 it fell
+    through to the Everyone bucket for lack of any group id at all."""
+    pub = _make_pub(fake_service, "Direct doc", actor_id="someone-else")
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            if r["id"] == pub["id"]:
+                r["shared_directly"] = True
+                r["via_group_ids"] = []
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    assert "Direct doc" in text
+    assert "Shared with you directly" in text
+    band = text.split('data-art-group-key="__direct__"', 1)[1]
+    assert "Everyone (workspace)" not in band.split("</section>", 1)[0]
+
+
+def test_direct_and_group_listed_once(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """The same artifact reachable both directly AND through a group
+    (Review Focus 2) is listed exactly once — under the direct bucket, not
+    duplicated into the group bucket as well."""
+    pub = _make_pub(fake_service, "Both ways", actor_id="someone-else")
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            if r["id"] == pub["id"]:
+                r["shared_directly"] = True
+                r["via_group_ids"] = ["team-a"]
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    # The title itself shows up more than once per row (dialog templates
+    # carry it in a `data-*` attribute too) — the row's own table cell,
+    # keyed on the artifact id, is the part that must not be duplicated.
+    assert text.count(f'data-artifact-id="{pub["id"]}"') == 1
+    assert "Shared with you directly" in text
+
+
+def test_new_badge_shown_for_a_fresh_direct_grant(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    pub = _make_pub(fake_service, "Fresh share", actor_id="someone-else")
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            r["new_for_me"] = r["id"] == pub["id"]
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    assert ">New<" in text
 
 
 def test_list_page_unknown_params_fall_back_instead_of_422(web_client, owner_headers):
