@@ -133,6 +133,11 @@ class Artifact(Base):
     # 'final' (enforced by ArtifactService, not here); cleared on every
     # transition away from 'final'.
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # -- migration 0167 (fix round 2) -- per-artifact presentation-mode
+    # setting: 'off' (no reader-menu Present item; #present still works),
+    # 'available' (today's behaviour, the default), 'start' (the reader head
+    # opens straight into presentation mode).
+    presentation: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'available'"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -143,6 +148,7 @@ class Artifact(Base):
     __table_args__ = (
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
+        CheckConstraint("presentation IN ('off', 'available', 'start')", name="ck_artifacts_presentation"),
     )
 
 

@@ -25894,6 +25894,8 @@ export interface components {
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -26037,6 +26039,8 @@ export interface components {
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -26143,6 +26147,8 @@ export interface components {
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -31854,6 +31860,8 @@ export interface components {
             expires_at?: string | null;
             /** Instance Audience */
             instance_audience?: ("everyone" | "shared") | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
             /** Readership Enabled */

@@ -171,7 +171,8 @@ def test_reader_menu_tag_is_one_script_with_its_data_attributes():
     tag = pages.reader_menu_script_tag(SHARE)
     assert tag == (
         '<script src="/_static/reader-menu.js" data-share="sharE1" data-readership="0"'
-        ' data-signed-in="0" data-view-as="0" data-may-comment="0"></script>'
+        ' data-signed-in="0" data-view-as="0" data-may-comment="0"'
+        ' data-presentation="available"></script>'
     )
 
 
@@ -183,6 +184,17 @@ def test_present_tag_is_two_scripts_slide_model_then_present():
     assert present_pos != -1
     assert model_pos < present_pos
     assert f'data-share="{SHARE}"' in tag
+    assert 'data-presentation="available"' in tag
+
+
+def test_present_tag_carries_the_presentation_mode():
+    tag = pages.present_script_tag(SHARE, presentation="start")
+    assert 'data-presentation="start"' in tag
+
+
+def test_reader_menu_tag_carries_the_presentation_mode():
+    tag = pages.reader_menu_script_tag(SHARE, presentation="off")
+    assert 'data-presentation="off"' in tag
 
 
 def test_reader_menu_tag_discloses_readership_when_enabled():
@@ -382,6 +394,29 @@ def test_present_js_reenters_on_hashchange():
     finding B10)."""
     js = _code(STATIC / "present.js")
     assert re.search(r'addEventListener\("hashchange",\s*tryHashEntry\)', js)
+
+
+def test_present_js_auto_starts_only_at_initial_load():
+    """``presentation="start"`` (fix round 2, spec §3 Entry) enters on load
+    exactly like ``#present``, but only the initial-load check -- never the
+    ``hashchange`` listener -- may act on it, so leaving the presentation
+    (which clears the hash via ``replaceState``, not a ``hashchange``) does
+    not re-enter until the page is reloaded."""
+    js = _code(STATIC / "present.js")
+    assert "data-presentation" in js
+    assert 'presentationMode === "start"' in js
+    initial = js.split("function tryInitialEntry() {", 1)[1].split("\n  }", 1)[0]
+    assert 'presentationMode === "start"' in initial
+    hash_only = js.split("function tryHashEntry() {", 1)[1].split("\n  }", 1)[0]
+    assert "presentationMode" not in hash_only
+
+
+def test_menu_present_item_absent_when_presentation_is_off():
+    js = _code(STATIC / "reader-menu.js")
+    assert "data-presentation" in js
+    assert "presentationOff" in js
+    guarded = js.split("if (!presentationOff) {", 1)[1]
+    assert 'var presentBtn = el("button"' in guarded.split("\n  }", 1)[0]
 
 
 def test_status_badge_moves_to_the_top_right_corner_while_presenting():
@@ -702,6 +737,24 @@ def test_present_tag_on_head_and_version_only(reader_client, reader_state):
 
     frame = reader_client.get(f"/p/{SHARE}/review/frame")
     assert "/_static/present.js" not in frame.text
+
+
+def test_presentation_off_hides_the_menu_present_item_but_keeps_present_js(reader_client, reader_state):
+    """Fix round 2 (spec §3 Entry): ``off`` drops the reader-menu "Present"
+    row, but ``present.js`` still loads — the ``#present`` fragment must
+    keep working even with the menu item gone."""
+    reader_state["repo"].artifact["presentation"] = "off"
+    response = reader_client.get(f"/p/{SHARE}")
+    assert "/_static/present.js" in response.text
+    assert 'data-presentation="off"' in response.text
+
+
+def test_presentation_start_marks_the_present_tag_and_menu(reader_client, reader_state):
+    reader_state["repo"].artifact["presentation"] = "start"
+    response = reader_client.get(f"/p/{SHARE}")
+    text = response.text
+    present_tag = text[text.find('src="/_static/present.js"') - 40 :]
+    assert 'data-presentation="start"' in present_tag
 
 
 def test_a_reserved_version_is_not_readable(reader_client, reader_state):

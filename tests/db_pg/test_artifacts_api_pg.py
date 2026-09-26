@@ -230,6 +230,34 @@ def test_api_unparseable_expiry_is_422_not_500(state_backend, seeded_app_both):
         assert r.json()["detail"]["error"] == "invalid_expiry"
 
 
+def test_api_presentation_defaults_and_set_each_value(state_backend, seeded_app_both):
+    """Fix round 2: ``presentation`` defaults to ``available`` (today's
+    behaviour), an Editor can set each value, and it persists."""
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+    assert pub["presentation"] == "available"
+
+    for mode in ("off", "start", "available"):
+        updated = c.patch(base, json={"presentation": mode}, headers=tok)
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["presentation"] == mode
+        fetched = c.get(base, headers=tok)
+        assert fetched.json()["presentation"] == mode
+
+
+def test_api_invalid_presentation_is_422(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    r = c.patch(base, json={"presentation": "weird"}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_presentation"
+
+
 def test_admin_usage_and_transfer_ownership(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]

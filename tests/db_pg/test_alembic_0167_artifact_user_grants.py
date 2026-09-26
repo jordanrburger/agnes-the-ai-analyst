@@ -46,13 +46,52 @@ def test_upgrade_downgrade_0167(pg_engine):
     cols = _columns(pg_engine, "artifact_user_grants")
     assert {"artifact_id", "user_id", "level", "assigned_by", "assigned_at", "seen_at"} <= cols
     assert "expires_at" in _columns(pg_engine, "artifacts")
+    assert "presentation" in _columns(pg_engine, "artifacts")
 
     command.downgrade(cfg, _PREV)
     assert "artifact_user_grants" not in _tables(pg_engine)
     assert "expires_at" not in _columns(pg_engine, "artifacts")
+    assert "presentation" not in _columns(pg_engine, "artifacts")
 
     command.upgrade(cfg, _THIS)  # re-upgrade cleanly
     assert "artifact_user_grants" in _tables(pg_engine)
+    assert "presentation" in _columns(pg_engine, "artifacts")
+
+
+def test_presentation_defaults_to_available(pg_engine):
+    """A pre-existing artifact (and one created with no explicit value)
+    keeps today's behaviour: the reader menu offers Present and no route
+    auto-enters presentation mode."""
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _THIS)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email, created_at) VALUES ('u1', 'u1@example.com', now())"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, created_at, updated_at) "
+                "VALUES ('p1', 'p1', 'u1', 'T', now(), now())"
+            )
+        )
+        value = conn.execute(sa.text("SELECT presentation FROM artifacts WHERE id = 'p1'")).scalar()
+    assert value == "available"
+
+
+def test_presentation_check_constraint_rejects_unknown_value(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _THIS)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email, created_at) VALUES ('u1', 'u1@example.com', now())"))
+    with pytest.raises(sa.exc.IntegrityError), pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, presentation, created_at, updated_at) "
+                "VALUES ('p1', 'p1', 'u1', 'T', 'weird', now(), now())"
+            )
+        )
 
 
 def test_cascade_on_artifact_delete(pg_engine):

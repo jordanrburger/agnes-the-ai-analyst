@@ -1419,6 +1419,18 @@ def test_lifecycle_panel_keeps_only_draft_final_and_a_library_teaser(web_client,
     assert "Contributors+" not in text and "Accept versions" not in text
 
 
+def test_lifecycle_panel_has_a_presentation_select(web_client, owner_headers, fake_service):
+    """Fix round 2 (spec §3 Entry): a Presentation select next to
+    Lifecycle/Valid until, defaulting to 'available' (today's behaviour)."""
+    pub = _make_pub(fake_service, "Deck doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-presentation"' in lifecycle
+    assert 'value="off">Off</option>' in lifecycle
+    assert 'value="available" selected>Available from the menu</option>' in lifecycle
+    assert 'value="start">Open as a presentation</option>' in lifecycle
+
+
 def test_editor_edits_the_comment_toggles_but_not_groups(
     web_client, owner_headers, fake_service, fake_repo, monkeypatch
 ):

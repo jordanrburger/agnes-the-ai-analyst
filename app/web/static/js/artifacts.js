@@ -803,6 +803,8 @@
           // needs nothing here — the server clears expires_at itself.
           body.expires_at = expiresInput.value || null;
         }
+        const presentationSelect = $("pd-presentation");
+        if (presentationSelect) body.presentation = presentationSelect.value;
         const res = await patchJSON(base, body);
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the status")); return; }
         toast("success", "Status saved");

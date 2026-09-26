@@ -797,6 +797,14 @@
     {{ ds.drawer_field(id='pd-expires', label='Valid until', type='date',
          value=(pub.expires_at | expiry_date_input),
          attrs=('' if pub.status == 'final' else 'disabled')) }}
+    {# Presentation mode (fix round 2, spec §3 Entry): whether the reader
+       menu offers "Present" and whether the reader head opens straight into
+       it. Defaults to 'available' -- today's behaviour, unchanged. #}
+    {{ ds.drawer_select(id='pd-presentation', label='Presentation', selected=(pub.presentation or 'available'),
+         hint='Whether readers can turn this document into a slide presentation.', options=[
+         {'value': 'off', 'label': 'Off'},
+         {'value': 'available', 'label': 'Available from the menu'},
+         {'value': 'start', 'label': 'Open as a presentation'}]) }}
     {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
   </div>
   {# A teaser, not a feature: nothing here writes anything. The link opens the

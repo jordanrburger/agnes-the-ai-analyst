@@ -162,8 +162,16 @@ _SETTINGS_FIELDS = frozenset(
         "comments_visible",
         "readership_enabled",
         "expires_at",
+        "presentation",
     }
 )
+
+#: ``presentation`` values a settings patch may set (fix round 2). ``off`` —
+#: no "Present" item in the reader menu (``#present`` still works); a mode
+#: change is never fatal to an entry already in flight. ``available`` is the
+#: default -- today's behaviour. ``start`` -- the reader head opens straight
+#: into presentation mode.
+_PRESENTATION_MODES = ("off", "available", "start")
 
 #: ``status`` values a settings patch may set. ``trashed`` is reachable only
 #: through :meth:`ArtifactsService.trash`, which also stamps
@@ -764,6 +772,14 @@ class ArtifactsService:
                 patch[name] = bool(value)
             elif name == "readership_enabled":
                 patch["readership_enabled"] = bool(value)
+            elif name == "presentation":
+                if value not in _PRESENTATION_MODES:
+                    raise ArtifactError(
+                        "invalid_presentation",
+                        422,
+                        f"presentation must be one of {', '.join(_PRESENTATION_MODES)}, got {value!r}",
+                    )
+                patch["presentation"] = str(value)
             elif name == "expires_at":
                 # ``null`` clears; the validation that it may only be set on
                 # a ``final`` artifact happens row-locked in

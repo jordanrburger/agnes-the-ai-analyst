@@ -198,6 +198,9 @@ html.agnes-presenting .pubmenu { display: none; }
      (Reader role with comments closed, a Final artifact and a read-only
      view-as session all may not). */
   var mayComment = script.getAttribute("data-may-comment") === "1";
+  /* Fix round 2 (spec §3 Entry): 'off' drops the "Present" row below --
+     the `#present` URL fragment still works, this is only the menu offer. */
+  var presentationOff = script.getAttribute("data-presentation") === "off";
   if (!share) { return; }
 
   /* Built with createElement/textContent throughout rather than innerHTML:
@@ -357,18 +360,22 @@ html.agnes-presenting .pubmenu { display: none; }
 
   /* Presentation mode (design spec §3): present.js listens for this event
      rather than a link, since entering fills the window in place — there is
-     nothing to navigate to. */
-  var presentBtn = el("button", null, "Present");
-  presentBtn.type = "button";
-  presentBtn.addEventListener("click", function () {
-    setOpen(false);
-    document.dispatchEvent(new CustomEvent("agnes:present"));
-  });
-  item(
-    presentBtn,
-    "Shows this document as slides. Mark slides explicitly with a " +
-      "`slide` class, or let Agnes split on headings or horizontal rules."
-  );
+     nothing to navigate to. Omitted entirely when the artifact's
+     presentation setting is 'off' -- the `#present` fragment still enters,
+     this is only the menu's own offer. */
+  if (!presentationOff) {
+    var presentBtn = el("button", null, "Present");
+    presentBtn.type = "button";
+    presentBtn.addEventListener("click", function () {
+      setOpen(false);
+      document.dispatchEvent(new CustomEvent("agnes:present"));
+    });
+    item(
+      presentBtn,
+      "Shows this document as slides. Mark slides explicitly with a " +
+        "`slide` class, or let Agnes split on headings or horizontal rules."
+    );
+  }
 
   var copy = el("button", "pubmenu-copy", "Copy link");
   copy.type = "button";

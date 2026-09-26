@@ -1187,6 +1187,19 @@ def test_settings_rejects_an_unknown_status(runner, api):
     assert result.exit_code == 2
 
 
+def test_settings_presentation_sets_the_mode(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "presentation": "start"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--presentation", "start"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"presentation": "start"}
+
+
+def test_settings_rejects_an_unknown_presentation(runner, api):
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--presentation", "everyone"])
+    assert result.exit_code == 2
+
+
 def test_settings_expires_sets_the_date(runner, api):
     api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "status": "final"}))
     result = runner.invoke(app, ["artifact", "settings", "p1", "--status", "final", "--expires", "2026-12-31"])

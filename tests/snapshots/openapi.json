@@ -2084,6 +2084,17 @@
             ],
             "title": "Password Epoch"
           },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
+          },
           "public_snapshot_allowed": {
             "anyOf": [
               {
@@ -2716,6 +2727,17 @@
             ],
             "title": "Password Epoch"
           },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
+          },
           "public_snapshot_allowed": {
             "anyOf": [
               {
@@ -3215,6 +3237,17 @@
               }
             ],
             "title": "Password Epoch"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
           },
           "public_snapshot_allowed": {
             "anyOf": [
@@ -18505,6 +18538,17 @@
               }
             ],
             "title": "Instance Audience"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
           },
           "reader_menu": {
             "anyOf": [

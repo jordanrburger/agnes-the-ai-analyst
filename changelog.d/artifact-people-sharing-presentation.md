@@ -51,3 +51,9 @@
   back to one scrollable slide. Right/Space/PageDown, Left/PageUp and
   Home/End move between slides; Esc leaves full screen first, then the
   presentation. The status bars collapse to a corner badge while presenting.
+- **Per-artifact presentation setting.** A new `presentation` setting — `off`
+  | `available` (default, today's behaviour) | `start` — controls whether the
+  reader menu offers "Present" at all and whether the reader link opens
+  straight into presentation mode. Set it with `agnes artifact settings <id>
+  --presentation off|available|start`, the settings API, MCP
+  `artifact_settings`, or the new "Presentation" select on the detail page.

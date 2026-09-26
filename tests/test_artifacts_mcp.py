@@ -1244,6 +1244,17 @@ def test_mcp_expires_null_clears():
     assert result == {"id": "P1", "expires_at": None}
 
 
+def test_settings_presentation_sets_the_mode():
+    result, client = _call(
+        "artifact_settings",
+        REF,
+        presentation="start",
+        responses={"patch": {"id": "P1", "presentation": "start"}},
+    )
+    assert client.patch.call_args[1]["json"] == {"presentation": "start"}
+    assert result == {"id": "P1", "presentation": "start"}
+
+
 def test_share_get_resolves_group_names():
     state = {"visibility": "shared", "group_ids": ["g1"], "levels": {"g1": "manage"}}
     groups = [{"id": "g1", "name": "Finance", "is_everyone": False}]

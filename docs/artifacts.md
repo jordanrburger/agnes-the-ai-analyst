@@ -1331,6 +1331,17 @@ menu, or opening the link with `#present` (or `#present=N` for a specific
 slide; the fragment never reaches the server). The first rule below that
 finds at least two slides wins:
 
+Each artifact has a `presentation` setting (`agnes artifact settings
+<id> --presentation off|available|start`, the "Presentation" select on the
+detail page, `presentation` in `PATCH /api/artifacts/{id}` and the MCP
+`artifact_settings` tool): `available` (the default — today's behaviour, the
+reader menu offers "Present"), `off` (no "Present" item in the reader menu;
+`#present` still enters), and `start` (the reader head — `/p/{s}` and `/v/{n}`,
+never `/raw`, `?raw=1` or `/review/frame`) opens straight into presentation
+mode, deferred to `load` exactly like `#present`. Leaving the presentation
+(Exit or Esc) shows the plain document and does not re-enter until the page
+is reloaded.
+
 1. **Explicit marks.** An element with `data-slide` or a `slide` class, at
    any depth. If a document nests one `.slide` inside another (a carousel
    using the same class for something unrelated), the nesting makes this

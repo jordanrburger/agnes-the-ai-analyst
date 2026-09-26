@@ -674,6 +674,7 @@ def reader_menu_script_tag(
     signed_in: bool = False,
     view_as: bool = False,
     may_comment: bool = False,
+    presentation: str = "available",
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -695,6 +696,12 @@ def reader_menu_script_tag(
     from the same rule as the review page's composer (``_may_comment_now``
     in ``app/api/artifacts_reader.py``), so the menu never offers what the
     review page would then refuse.
+
+    ``data-presentation`` (fix round 2) is ``off`` / ``available`` / ``start``
+    (spec §3 Entry): ``reader-menu.js`` drops the "Present" item only for
+    ``off`` — the ``#present`` URL fragment still works either way, and
+    ``start`` still shows the item so a reader who left the presentation can
+    return to it.
     """
     return (
         '<script src="/_static/reader-menu.js"'
@@ -703,6 +710,7 @@ def reader_menu_script_tag(
         f' data-signed-in="{"1" if signed_in else "0"}"'
         f' data-view-as="{"1" if view_as else "0"}"'
         f' data-may-comment="{"1" if may_comment else "0"}"'
+        f' data-presentation="{html.escape(presentation, quote=True)}"'
         "></script>"
     )
 
@@ -755,7 +763,7 @@ def status_bar_script_tag(
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
 
-def present_script_tag(share_id: str) -> str:
+def present_script_tag(share_id: str, *, presentation: str = "available") -> str:
     """The presenter tags (design spec §3), appended like the menu above.
 
     Two ``<script src>`` tags, slide-model.js before present.js: the model
@@ -765,6 +773,11 @@ def present_script_tag(share_id: str) -> str:
     the route matrix in the spec), independent of the reader-menu setting:
     entry is also possible via the ``#present`` URL fragment, which never
     reaches the server.
+
+    ``data-presentation`` (fix round 2) rides only on ``present.js`` — the
+    only one of the two that reads it. ``start`` makes ``present.js`` enter
+    presentation mode on load, exactly like the ``#present`` fragment; the
+    other two values change nothing about this tag's own behaviour.
     """
     escaped_share = html.escape(share_id, quote=True)
     return (
@@ -773,6 +786,7 @@ def present_script_tag(share_id: str) -> str:
         "></script>"
         '<script src="/_static/present.js"'
         f' data-share="{escaped_share}"'
+        f' data-presentation="{html.escape(presentation, quote=True)}"'
         "></script>"
     )
 

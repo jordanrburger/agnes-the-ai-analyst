@@ -98,6 +98,7 @@ class ArtifactOut(ArtifactReaderUrls):
     status: str | None = None
     trashed_at: Stamp | None = None
     expires_at: Stamp | None = None
+    presentation: str | None = None
     head_mode: str | None = None
     head_version: int | None = None
     next_version: int | None = None

@@ -686,6 +686,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "design_system": pub.get("design_system_ref"),
         "protected": password_active(pub),
         "expires_at": _iso_expiry(pub.get("expires_at")),
+        "presentation": pub.get("presentation") or "available",
         "updated_at": str(pub.get("updated_at") or ""),
         "your_level": ctx.level,
         "your_role": role_name(ctx.level) if ctx.actor is not None else None,
@@ -1454,6 +1455,7 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
         signed_in=ctx.actor is not None,
         view_as=ctx.read_only,
         may_comment=_may_comment_now(ctx),
+        presentation=str(pub.get("presentation") or "available"),
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -1621,7 +1623,10 @@ def _present_tail(ctx: ReaderContext) -> bytes:
     ``#present`` URL fragment, which never reaches the server, so the
     scripts must be on the page whether or not the menu is.
     """
-    return ("\n" + pages.present_script_tag(str(ctx.artifact["share_id"]))).encode("utf-8")
+    tag = pages.present_script_tag(
+        str(ctx.artifact["share_id"]), presentation=str(ctx.artifact.get("presentation") or "available")
+    )
+    return ("\n" + tag).encode("utf-8")
 
 
 def _iso_expiry(value: Any) -> str | None:

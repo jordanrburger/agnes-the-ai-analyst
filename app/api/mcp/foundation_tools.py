@@ -7974,6 +7974,7 @@ def register_foundation_tools(
         comments_visible: bool | None = None,
         reader_menu: bool | None = None,
         readership_enabled: bool | None = None,
+        presentation: str | None = None,
         expires_at: str | None = None,
     ) -> dict:
         """Change an artifact's settings — People & access and Lifecycle on the detail page; Editors.
@@ -8000,6 +8001,11 @@ def register_foundation_tools(
                                    Editors see all.
             reader_menu:          Show the reader-host menu on the page.
             readership_enabled:   Record who opens the artifact (``artifact_reads``).
+            presentation:         ``"off"`` (no "Present" item in the reader menu; the
+                                   ``#present`` link still works) | ``"available"``
+                                   (today's behaviour, the default) | ``"start"``
+                                   (the reader head opens straight into presentation
+                                   mode).
             expires_at:           ``YYYY-MM-DD`` (or a full ISO datetime) for the
                                    status bar's "Valid until" date, or the literal
                                    string ``"none"`` to clear it. Only settable
@@ -8020,6 +8026,7 @@ def register_foundation_tools(
                 "comments_visible": comments_visible,
                 "reader_menu": reader_menu,
                 "readership_enabled": readership_enabled,
+                "presentation": presentation,
             }.items()
             if v is not None
         }

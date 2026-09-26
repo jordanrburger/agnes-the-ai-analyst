@@ -638,6 +638,28 @@ def test_explicit_none_clears_omitted_keeps(svc):
     assert cleared["status"] == "final"
 
 
+# -- presentation mode (fix round 2) -------------------------------------
+
+
+def test_presentation_defaults_to_available(svc):
+    pub = _create(svc)
+    assert pub["presentation"] == "available"
+
+
+@pytest.mark.parametrize("mode", ["off", "available", "start"])
+def test_presentation_set_each_value(svc, mode):
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], presentation=mode)
+    assert updated["presentation"] == mode
+
+
+def test_presentation_invalid_value_is_422(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], presentation="weird")
+    assert exc.value.code == "invalid_presentation" and exc.value.status == 422
+
+
 def test_purge_deletes_the_rows_and_queues_every_blob_in_one_go(svc, store):
     pub = _create(svc, content={"markdown": "# one"})
     _submit(svc, pub)

@@ -38,7 +38,7 @@ _PUB_COLS = (
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
     "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
-    "created_at, updated_at"
+    "presentation, created_at, updated_at"
 )
 
 #: The data settings that decide WHICH authority produces an artifact's live
@@ -82,6 +82,7 @@ _SETTINGS_WHITELIST = frozenset(
         "trashed_at",
         "owner_user_id",
         "expires_at",
+        "presentation",
         # Wave 2 Task 5: readership is toggled through the generic settings
         # PATCH (spec §3), unlike the other wave-2 columns in
         # ``_DATA_SETTINGS_WHITELIST`` above — it carries no extra

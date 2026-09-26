@@ -103,6 +103,7 @@ class FakeArtifactsRepo:
             "status": "draft",
             "trashed_at": None,
             "expires_at": None,
+            "presentation": "available",
             "head_mode": "latest",
             "head_version": None,
             "next_version": 1,

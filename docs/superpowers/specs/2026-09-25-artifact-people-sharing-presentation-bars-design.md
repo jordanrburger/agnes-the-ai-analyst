@@ -302,6 +302,22 @@ Layout:
 - Entering from the fragment fills the window. Full screen needs a user gesture
   (Fullscreen API), so a fragment entry shows a "Full screen" button instead of
   requesting it.
+- A per-artifact **`presentation`** setting (fix round 2): `off` | `available`
+  | `start`, default `available` (today's behaviour — existing artifacts
+  unchanged). `off` drops the reader menu's "Present" item entirely (`#present`
+  still works — an explicit request is honoured). `start` makes the reader
+  head (`/p/{s}` and `/v/{n}`, never `/raw`, `?raw=1` or `/review/frame`) enter
+  presentation mode on load, deferred to `load` exactly like the `#present`
+  fragment. Leaving the presentation (Exit/Esc) shows the plain document and
+  does not re-enter until the page is reloaded — the auto-start check runs
+  once, at initial load, never from the `hashchange` listener that re-enters
+  on an explicit link. Storage: `artifacts.presentation text NOT NULL DEFAULT
+  'available'` with a `CHECK` constraint (migration `0167`, amended — this
+  branch is unreleased). Surfaces: `PATCH /api/artifacts/{id}` (`presentation`,
+  `422 invalid_presentation` on an unknown value), `ArtifactOut.presentation`,
+  `/p/{s}/meta`, `agnes artifact settings --presentation`, MCP
+  `artifact_settings(presentation=...)`, and a "Presentation" select on the
+  detail page next to Lifecycle/Valid until.
 
 ### Script
 

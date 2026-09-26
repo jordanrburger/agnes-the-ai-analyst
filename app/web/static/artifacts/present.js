@@ -181,6 +181,11 @@ html.agnes-presenting.agnes-present-scroll body {
   var script = document.currentScript;
   if (!script) { return; }
 
+  /* Fix round 2 (spec §3 Entry): 'start' opens the reader head straight into
+     presentation mode, on load, exactly like the `#present` fragment. Read
+     once here; the initial-entry check below is the only reader. */
+  var presentationMode = String(script.getAttribute("data-presentation") || "available");
+
   var HEADING_RE = /^h[1-6]$/;
   var MIN_SCALE = 0.3;
   var RESIZE_DEBOUNCE_MS = 150;
@@ -807,10 +812,23 @@ html.agnes-presenting.agnes-present-scroll body {
     var match = HASH_RE.exec(window.location.hash);
     if (match) { enter(match[1] ? parseInt(match[1], 10) : undefined); }
   }
+  /* The ONE-TIME initial entry: the hash (an explicit link) wins over
+     `presentation="start"`, and the auto-start itself only ever runs here --
+     never from `hashchange` -- so leaving the presentation (Exit/Esc, which
+     clears the hash via `history.replaceState` rather than firing
+     `hashchange`) does not re-enter until the page is reloaded. */
+  function tryInitialEntry() {
+    var match = HASH_RE.exec(window.location.hash);
+    if (match) {
+      enter(match[1] ? parseInt(match[1], 10) : undefined);
+    } else if (presentationMode === "start") {
+      enter();
+    }
+  }
   if (document.readyState === "complete") {
-    tryHashEntry();
+    tryInitialEntry();
   } else {
-    window.addEventListener("load", tryHashEntry);
+    window.addEventListener("load", tryInitialEntry);
   }
   // Setting #present[=N] on an ALREADY-open page (e.g. a reader pasting a
   // link, or "back"/"forward" through presenter history) must also enter

@@ -906,6 +906,7 @@ _SETTINGS_CHOICES: dict[str, tuple[str, ...]] = {
     "--status": ("draft", "final"),
     "--visibility": ("instance", "public"),
     "--audience": ("everyone", "shared"),
+    "--presentation": ("off", "available", "start"),
 }
 
 
@@ -932,6 +933,12 @@ def settings(
     readership: bool | None = typer.Option(
         None, "--readership/--no-readership", help="Record who opens the artifact (see `artifact reads`)"
     ),
+    presentation: str | None = typer.Option(
+        None,
+        "--presentation",
+        help="off | available | start: 'off' drops the reader-menu Present item, 'available' is today's "
+        "behaviour, 'start' opens the reader head straight into presentation mode",
+    ),
     expires: str | None = typer.Option(
         None,
         "--expires",
@@ -949,6 +956,7 @@ def settings(
         ("--status", status),
         ("--visibility", visibility),
         ("--audience", audience),
+        ("--presentation", presentation),
     ):
         if value is not None and value not in _SETTINGS_CHOICES[flag]:
             typer.echo(f"Error: {flag} must be one of {', '.join(_SETTINGS_CHOICES[flag])}", err=True)
@@ -963,6 +971,7 @@ def settings(
             ("comments_visible", comments_visible),
             ("reader_menu", reader_menu),
             ("readership_enabled", readership),
+            ("presentation", presentation),
         )
         if v is not None
     }
@@ -998,6 +1007,7 @@ def settings(
         "comments_visible",
         "reader_menu",
         "readership_enabled",
+        "presentation",
         "has_password",
         "expires_at",
     ):

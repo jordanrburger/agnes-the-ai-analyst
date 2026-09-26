@@ -203,6 +203,10 @@ class SettingsUpdate(BaseModel):
     comments_open: bool | None = None
     comments_visible: bool | None = None
     readership_enabled: bool | None = None
+    # Not a ``Literal`` (unlike ``status``/``instance_audience``): an invalid
+    # value must reach the service so it comes back as the cataloged
+    # ``422 invalid_presentation``, not FastAPI's generic validation error.
+    presentation: str | None = None
     # Only settable field where ``null`` and "omitted" differ (spec §2): an
     # explicit ``expires_at: null`` clears the status-bar expiry, an omitted
     # key leaves it untouched. Every other field already treats ``null`` as

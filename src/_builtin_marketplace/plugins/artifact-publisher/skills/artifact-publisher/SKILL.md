@@ -709,6 +709,10 @@ HTML unlock form instead.
   relying on the reader's heading/`<hr>` fallback — needed whenever a slide
   should stay together as one unit despite containing its own sub-headings,
   or the document isn't a clean run of same-level headings or `---` breaks.
+  Also set the artifact's `presentation` setting to `"start"`
+  (`artifact_settings(artifact_id, presentation="start")` /
+  `agnes artifact settings <id> --presentation start`) so the reader link
+  opens straight into presentation mode instead of the plain document.
 - **When in doubt, publish Markdown.**
 
 ## Error semantics
