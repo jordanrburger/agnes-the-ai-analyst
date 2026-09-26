@@ -25866,6 +25866,8 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -25991,6 +25993,8 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -26113,6 +26117,8 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Mode */
@@ -31840,6 +31846,8 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /** Expires At */
+            expires_at?: string | null;
             /** Instance Audience */
             instance_audience?: ("everyone" | "shared") | null;
             /** Reader Menu */
