@@ -1393,8 +1393,10 @@ def test_owner_edits_people_and_access_on_the_page(web_client, owner_headers, fa
     assert 'id="pd-access-comments-open"' in text and "Anyone who can open it may comment" in text
     assert 'id="pd-access-comments-visible"' in text
     assert "Comments are visible to everyone who can open it" in text
-    # The reader menu is about what readers see, so it lives here now.
-    assert 'id="pd-reader-menu"' in text
+    # The reader menu is about what readers see, not who has access —
+    # it lives in the For readers panel, not here.
+    access = text.split('id="pd-access"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-reader-menu"' not in access
     for gone in ("New versions from others", "may propose", "Comments &amp; feedback", "guests you invite"):
         assert gone not in text
     assert 'id="pd-access-save"' in text
@@ -1411,6 +1413,8 @@ def test_lifecycle_panel_keeps_only_draft_final_and_a_library_teaser(web_client,
     for gone in ('id="pd-visibility"', 'id="pd-accept-versions"', 'id="pd-comments-mode"'):
         assert gone not in text
     assert 'id="pd-status"' in lifecycle and 'id="pd-reader-menu"' not in lifecycle
+    # Presentation moved out to its own "For readers" panel.
+    assert 'id="pd-presentation"' not in lifecycle
     assert "Draft — work in progress" in lifecycle and "readers see a Final badge" in lifecycle
     # A non-functional teaser; its link is only revealed by JS when the
     # "Report a problem" dialog exists on the instance.
@@ -1419,35 +1423,43 @@ def test_lifecycle_panel_keeps_only_draft_final_and_a_library_teaser(web_client,
     assert "Contributors+" not in text and "Accept versions" not in text
 
 
-def test_lifecycle_panel_has_a_presentation_select(web_client, owner_headers, fake_service):
-    """Fix round 2 (spec §3 Entry): a Presentation select next to
-    Lifecycle/Valid until, defaulting to 'available' (today's behaviour)."""
+def test_for_readers_panel_has_presentation_and_reader_menu(web_client, owner_headers, fake_service):
+    """Presentation (fix round 2, spec §3 Entry) and the reader menu are
+    both about what a reader sees, not lifecycle or access control, so they
+    share one "For readers" panel (PO, 2026-09-26)."""
     pub = _make_pub(fake_service, "Deck doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
-    assert 'id="pd-presentation"' in lifecycle
-    assert 'value="off">Off</option>' in lifecycle
-    assert 'value="available" selected>Available from the menu</option>' in lifecycle
-    assert 'value="start">Open as a presentation</option>' in lifecycle
+    assert "For readers" in text
+    readers = text.split('id="pd-readers"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-presentation"' in readers
+    assert 'value="off">Off</option>' in readers
+    assert 'value="available" selected>Available from the menu</option>' in readers
+    assert 'value="start">Open as a presentation</option>' in readers
+    assert 'id="pd-reader-menu"' in readers
+    assert 'id="pd-save-readers"' in readers
 
 
 def test_editor_edits_the_comment_toggles_but_not_groups(
     web_client, owner_headers, fake_service, fake_repo, monkeypatch
 ):
     """Sharing and the link are the owner's (the API refuses an Editor); the
-    two comment toggles and the reader menu are an Editor's to change."""
+    two comment toggles are an Editor's to change, and so is the For readers
+    panel (presentation, reader menu) since it shares Lifecycle's gate."""
     _with_groups(monkeypatch, _ACCESS_GROUPS)
     pub = _make_pub(fake_service, "Managed doc")
     _as_level(monkeypatch, fake_repo, "manage")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     access = text.split('id="pd-access"', 1)[1].split("</section>", 1)[0]
     assert 'id="pd-access-comments-open"' in access and 'id="pd-access-comments-visible"' in access
-    assert 'id="pd-reader-menu"' in access and 'id="pd-access-versions"' not in access
+    assert 'id="pd-reader-menu"' not in access and 'id="pd-access-versions"' not in access
     assert 'id="pd-access-save"' in access
     assert "data-access-level" not in access and "data-access-remove" not in access
     assert 'id="pd-access-add"' not in access
     assert 'name="pd-access-reach"' not in access
     assert "Everyone signed in" in access  # the current choice, as text
+    readers = text.split('id="pd-readers"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-reader-menu"' in readers and 'id="pd-presentation"' in readers
+    assert 'id="pd-save-readers"' in readers
 
 
 def test_reader_sees_a_read_only_people_and_access(web_client, viewer_headers, fake_service, monkeypatch):

@@ -803,14 +803,33 @@
           // needs nothing here — the server clears expires_at itself.
           body.expires_at = expiresInput.value || null;
         }
-        const presentationSelect = $("pd-presentation");
-        if (presentationSelect) body.presentation = presentationSelect.value;
         const res = await patchJSON(base, body);
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the status")); return; }
         toast("success", "Status saved");
         await reload();
       } finally {
         setBusy(saveSettingsBtn, false, "Save");
+      }
+    });
+
+    // For readers — what a reader sees on the document itself: presentation
+    // mode and the reader menu. Same PATCH endpoint as Lifecycle, its own
+    // Save (fix round: moved out of Lifecycle and People & access, 2026-09-26).
+    const saveReadersBtn = $("pd-save-readers");
+    if (saveReadersBtn) saveReadersBtn.addEventListener("click", async function () {
+      setBusy(saveReadersBtn, true, "Saving…");
+      try {
+        const body = {};
+        const presentationSelect = $("pd-presentation");
+        if (presentationSelect) body.presentation = presentationSelect.value;
+        const readerMenuBox = $("pd-reader-menu");
+        if (readerMenuBox) body.reader_menu = readerMenuBox.checked;
+        const res = await patchJSON(base, body);
+        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save")); return; }
+        toast("success", "Saved");
+        await reload();
+      } finally {
+        setBusy(saveReadersBtn, false, "Save");
       }
     });
 
@@ -831,9 +850,9 @@
     }
 
     // People & access (PO, 2026-09-23) — groups + roles, who can open the
-    // link, the two comment toggles and the reader menu, saved with one
-    // button through the EXISTING APIs, each only when its part changed:
-    //   rules  → PATCH /api/artifacts/{id} (comments_open, comments_visible, reader_menu)
+    // link and the two comment toggles, saved with one button through the
+    // EXISTING APIs, each only when its part changed:
+    //   rules  → PATCH /api/artifacts/{id} (comments_open, comments_visible)
     //   groups → PUT /api/sharing/artifact/{id} (group_ids + levels)
     //   link   → PATCH instance_audience, then PUT …/visibility when it moves
     //            between public and signed-in
@@ -851,7 +870,6 @@
       const options = $("pd-access-add-options");
       const commentsOpenBox = $("pd-access-comments-open");
       const commentsVisibleBox = $("pd-access-comments-visible");
-      const readerMenuBox = $("pd-reader-menu");
       const saveBtn = $("pd-access-save");
       const errEl = $("pd-access-err");
       const dirtyEl = $("pd-access-dirty");
@@ -867,7 +885,6 @@
         reach: panel.dataset.reach,
         commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
         commentsVisible: commentsVisibleBox ? commentsVisibleBox.checked : null,
-        readerMenu: readerMenuBox ? readerMenuBox.checked : null,
       };
       const LEVELS = ["read", "contribute", "manage"];
       // The same words the server-rendered rows use (artifact_detail.html
@@ -1004,7 +1021,7 @@
           markDirty();
         });
       });
-      [commentsOpenBox, commentsVisibleBox, readerMenuBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
+      [commentsOpenBox, commentsVisibleBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
 
       // The refusal a reader of this page can act on, in words — the codes
       // the sharing/settings APIs answer with (`audience_exceeded` is a 409
@@ -1203,11 +1220,10 @@
           const rules = {};
           if (commentsOpenBox && commentsOpenBox.checked !== initial.commentsOpen) rules.comments_open = commentsOpenBox.checked;
           if (commentsVisibleBox && commentsVisibleBox.checked !== initial.commentsVisible) rules.comments_visible = commentsVisibleBox.checked;
-          if (readerMenuBox && readerMenuBox.checked !== initial.readerMenu) rules.reader_menu = readerMenuBox.checked;
           if (Object.keys(rules).length) {
             const res = await patchJSON(base, rules);
-            if (!res.ok) { fail("the comment and reader settings", await refusal(res, "Request failed")); return; }
-            saved.push("the comment and reader settings");
+            if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }
+            saved.push("the comment settings");
           }
           if (editGroups && groupsDirty) {
             const res = await putJSON("/api/sharing/artifact/" + encodeURIComponent(pubId), sharePayload());

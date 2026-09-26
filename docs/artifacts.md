@@ -240,15 +240,16 @@ the author folds into a new version), and these controls:
 | Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the people and groups above* (`instance` + `instance_audience=shared`) |
 | Anyone who can open it may comment | on (`comments_open=true`, default) · off — only Commenters and Editors may |
 | Comments are visible to everyone who can open it | on (`comments_visible=true`, default) · off — each person sees only their own; Editors see all |
-| Reader menu | on / off (`reader_menu`) — the small menu on the document |
 
-The owner (or an Admin) edits all of it; an Editor edits the toggles and the
-reader menu; anyone else sees the same section read-only. The **Lifecycle**
-panel keeps only Draft / Final (*Draft — work in progress; Final — the
-finished, agreed version; readers see a Final badge*), with a *coming soon*
-note about adding a Final artifact to the Library as company knowledge. One
-**Save access** writes only what changed, through the existing APIs: the
-toggles and reader menu through `PATCH /api/artifacts/{id}`, the link
+The owner (or an Admin) edits all of it; an Editor edits the toggles; anyone
+else sees the same section read-only. What a reader sees on the document
+itself — presentation and the reader menu — is a different question and
+lives in its own **For readers** panel (see below), not here. The
+**Lifecycle** panel keeps only Draft / Final (*Draft — work in progress;
+Final — the finished, agreed version; readers see a Final badge*), with a
+*coming soon* note about adding a Final artifact to the Library as company
+knowledge. One **Save access** writes only what changed, through the
+existing APIs: the toggles through `PATCH /api/artifacts/{id}`, the link
 through `instance_audience` on that PATCH plus `PUT
 /api/artifacts/{id}/visibility`, and the groups through one idempotent `PUT
 /api/sharing/artifact/{id}` carrying `group_ids` plus a `levels` map
@@ -1352,8 +1353,10 @@ slide; the fragment never reaches the server). The first rule below that
 finds at least two slides wins:
 
 Each artifact has a `presentation` setting (`agnes artifact settings
-<id> --presentation off|available|start`, the "Presentation" select on the
-detail page, `presentation` in `PATCH /api/artifacts/{id}` and the MCP
+<id> --presentation off|available|start`, the "Presentation" select in the
+**For readers** panel of the detail page (see *People & access*, above; the
+same panel also holds the reader menu on/off), `presentation` in
+`PATCH /api/artifacts/{id}` and the MCP
 `artifact_settings` tool): `available` (the default — today's behaviour, the
 reader menu offers "Present"), `off` (no "Present" item in the reader menu;
 `#present` still enters), and `start` (the reader head — `/p/{s}` and `/v/{n}`,

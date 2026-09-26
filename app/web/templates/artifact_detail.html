@@ -435,19 +435,20 @@
   <button type="button" class="pd-sections-bar__btn" data-sections-all="closed">Collapse all</button>
 </div>
 
-{# ── People & access (PO, 2026-09-23) ────────────────────────────────────
+{# ── People & access (PO, 2026-09-23; reader menu moved out 2026-09-26) ───
    Sharing lives on the page, not only behind a small dialog: the owner,
-   the groups with access and their role, who can open the link, who may
-   comment and who sees the comments, and the reader menu. ONE place —
-   the Lifecycle panel keeps only Draft/Final.
+   the groups with access and their role, who can open the link, and who
+   may comment and who sees the comments. What a reader sees on the
+   document itself (presentation, the reader menu) is a different question
+   and lives in the For readers panel; the Lifecycle panel keeps only
+   Draft/Final.
 
    Every write goes through the existing APIs, which validate everything:
    groups + levels → `PUT /api/sharing/artifact/{id}` (owner/admin),
    the link → `PUT …/visibility` (owner) + `instance_audience` in
-   `PATCH /api/artifacts/{id}` (manage), the two comment toggles and the
-   reader menu → the same PATCH. So the owner edits all of it, an Editor
-   edits the toggles, and anybody else reads it — a control the API would
-   refuse is not drawn. #}
+   `PATCH /api/artifacts/{id}` (manage), the two comment toggles → the same
+   PATCH. So the owner edits all of it, an Editor edits the toggles, and
+   anybody else reads it — a control the API would refuse is not drawn. #}
 {% set _access_live = pub.status != 'trashed' %}
 {% set _edit_groups = can_owner and _access_live %}
 {% set _edit_rules = can_manage and _access_live %}
@@ -456,7 +457,6 @@
 <div class="pd-access" id="pd-access-panel"
      data-edit-groups="{{ 'true' if _edit_groups else 'false' }}"
      data-edit-rules="{{ 'true' if _edit_rules else 'false' }}"
-     data-reader-menu="{{ 'true' if pub.reader_menu else 'false' }}"
      data-reach="{{ _reach_choice }}">
   <div class="pd-access__block">
     <h3 class="pd-access__title">Groups with access</h3>
@@ -579,15 +579,6 @@
       {% else %}
       <p class="pd-access__value">{{ 'Anyone who can open it may comment' if pub.comments_open else 'Only Commenters and Editors may comment' }}</p>
       <p class="pd-note">{{ 'Comments are visible to everyone who can open it.' if pub.comments_visible else 'Each person sees only their own comments; Editors see all.' }}</p>
-      {% endif %}
-    </div>
-    <div class="pd-access__block">
-      <h3 class="pd-access__title">What readers see</h3>
-      {% if _edit_rules %}
-      {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu,
-           hint='A small menu on the document with comment, versions and copy-link actions.') }}
-      {% else %}
-      <p class="pd-access__value">Reader menu {{ 'on' if pub.reader_menu else 'off' }}</p>
       {% endif %}
     </div>
   </div>
@@ -785,8 +776,8 @@
 {{ detail.section_open('Lifecycle', icon='edit', id='pd-settings', collapse='artifact-settings',
      status=('Final' if pub.status == 'final' else 'Draft'), collapsed=True) }}
   {# Draft/Final only. Who can open the link, comments and the reader menu
-     are in People & access — one place for everything about who may do
-     what. #}
+     are in People & access; presentation and the reader menu live in
+     For readers — one place for everything about what readers see. #}
   <p class="pd-note">Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge.</p>
   <div class="pd-form-row">
     {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
@@ -797,14 +788,6 @@
     {{ ds.drawer_field(id='pd-expires', label='Valid until', type='date',
          value=(pub.expires_at | expiry_date_input),
          attrs=('' if pub.status == 'final' else 'disabled')) }}
-    {# Presentation mode (fix round 2, spec §3 Entry): whether the reader
-       menu offers "Present" and whether the reader head opens straight into
-       it. Defaults to 'available' -- today's behaviour, unchanged. #}
-    {{ ds.drawer_select(id='pd-presentation', label='Presentation', selected=(pub.presentation or 'available'),
-         hint='Whether readers can turn this document into a slide presentation.', options=[
-         {'value': 'off', 'label': 'Off'},
-         {'value': 'available', 'label': 'Available from the menu'},
-         {'value': 'start', 'label': 'Open as a presentation'}]) }}
     {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
   </div>
   {# A teaser, not a feature: nothing here writes anything. The link opens the
@@ -813,6 +796,35 @@
   <p class="pd-note pd-lifecycle__soon" id="pd-library-teaser">Coming soon: add a Final artifact to the Library as company
     knowledge, so agents and colleagues can find and reuse it.
     <a href="#" id="pd-library-teaser-link" hidden>Tell us what you would need →</a></p>
+{{ detail.section_close() }}
+{% endif %}
+
+{# ── For readers (PO, 2026-09-26) ─────────────────────────────────────────
+   Presentation used to sit inside Lifecycle and the reader menu inside
+   People & access; neither is a lifecycle or an access-control question —
+   both are about what a reader sees when they open the document, so they
+   share one panel. Manage-only, same gate as Lifecycle and as the reader
+   menu had in People & access (Editor and above). Written with its own
+   Save through the same `PATCH /api/artifacts/{id}` Lifecycle already
+   uses — `presentation` and `reader_menu` are just two more fields on it. #}
+{% if can_manage and pub.status != 'trashed' %}
+{{ detail.section_open('For readers', icon='play', id='pd-readers', collapse='artifact-readers',
+     status=(pub.presentation or 'available') | capitalize) }}
+  <p class="pd-note">What a reader sees when they open this document — whether it plays as a
+    slide presentation, and whether the small reader menu (comment, versions, copy-link) shows.</p>
+  <div class="pd-form-row">
+    {# Presentation mode (fix round 2, spec §3 Entry): whether the reader
+       menu offers "Present" and whether the reader head opens straight into
+       it. Defaults to 'available' -- today's behaviour, unchanged. #}
+    {{ ds.drawer_select(id='pd-presentation', label='Presentation', selected=(pub.presentation or 'available'),
+         hint='Whether readers can turn this document into a slide presentation.', options=[
+         {'value': 'off', 'label': 'Off'},
+         {'value': 'available', 'label': 'Available from the menu'},
+         {'value': 'start', 'label': 'Open as a presentation'}]) }}
+    {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu,
+         hint='A small menu on the document with comment, versions and copy-link actions.') }}
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-readers') }}
+  </div>
 {{ detail.section_close() }}
 {% endif %}
 
