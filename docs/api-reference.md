@@ -4335,6 +4335,16 @@ transaction, under the artifact's reach lock that ownership transfer takes
 as well. The audit row (`artifact.share.update`) records `user_ids` and
 `removed_user_ids`.
 
+**CLI/MCP — sharing with people.** `agnes artifact share <id> --user EMAIL
+[--level …] [--user EMAIL ...]` and `--remove-user EMAIL [--remove-user
+EMAIL ...]` (both repeatable) do a GET → modify `users` → PUT with `users`
+only, leaving group sharing untouched; the existing `--group`/`--remove`
+still touch only groups. No-flags `agnes artifact share <id>` lists people
+alongside groups. MCP `artifact_share(artifact_id, group_id=None, level=
+"read", users=None)` and `artifact_unshare(artifact_id, group_id=None,
+users=None)` take an optional `users` (list of emails) alongside the
+existing `group_id`, and `artifact_share_get` returns `users`.
+
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
 
