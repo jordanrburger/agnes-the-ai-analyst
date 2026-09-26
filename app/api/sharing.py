@@ -485,6 +485,17 @@ def _guard_artifact_audience(resource_id: str, group_ids: list[str] | None, user
     list is the prospective end state. So adding an uncovered person is
     refused, and removing one never is. The refusal names the uncovered
     people (``uncovered_people``) so the dialog can say who.
+
+    A PURE removal is exempt outright, before ``audience_ok`` runs at all:
+    ``group_ids is None`` (the caller's own ``groups_touched`` check already
+    means groups AND levels are both untouched) and the requested
+    ``user_ids`` are a subset of what is already stored. Otherwise a
+    people-only un-share request would be blocked by an UNRELATED, already-
+    stored condition it never asked to change — the account's audience
+    narrowed after the artifact was first shared with a group, or with a
+    person, that this request does not touch at all. Narrowing the
+    audience is exactly what a removal does, never the reverse, so there is
+    nothing here to refuse.
     """
     from app.artifacts.access import audience_ok
     from src.repositories import artifacts_repo
@@ -492,6 +503,10 @@ def _guard_artifact_audience(resource_id: str, group_ids: list[str] | None, user
     artifact = artifacts_repo().get(resource_id)
     if artifact is None:
         return  # 404 already raised by `_require_owned` before this runs
+    if group_ids is None and user_ids is not None:
+        stored_user_ids = {g["user_id"] for g in artifacts_repo().user_grants_for(resource_id)}
+        if set(user_ids) <= stored_user_ids:
+            return
     requested = [g for g in group_ids if g] if group_ids is not None else None
     if not audience_ok(artifact, requested, user_ids):
         raise HTTPException(

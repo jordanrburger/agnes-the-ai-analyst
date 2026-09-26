@@ -233,6 +233,34 @@ def test_removing_uncovered_person_allowed(env):
     assert _user_levels(env["pub"]["id"]) == {}
 
 
+def test_removing_person_allowed_despite_uncovered_stored_group(env):
+    """A pure removal (``group_ids``/``levels`` both omitted, the requested
+    users a subset of the stored ones) never trips the audience guard — even
+    when the artifact is ALREADY shared with a group the backing account's
+    audience does not cover, and the person being removed was themselves
+    uncovered too. Carry-over from Task 6."""
+    from app.services.library_sharing import set_shares
+    from src.repositories import artifacts_repo
+
+    _shared_mode(env, [env["group"]])
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        # Written behind the guard's back — a group outside the account's
+        # audience, and a direct grant, both already stored.
+        set_shares(
+            resource_type="artifact",
+            resource_id=env["pub"]["id"],
+            group_ids=[env["group_b"]],
+            actor_id="analyst1",
+            conn=conn,
+        )
+        repo.replace_user_grants(conn, env["pub"]["id"], {"bob1": "read"}, actor_id="analyst1")
+
+    r = env["c"].put(_url(env), json={"users": []}, headers=env["tok"])
+    assert r.status_code == 200, r.text
+    assert _user_levels(env["pub"]["id"]) == {}
+
+
 def test_failure_mid_write_rolls_back_everything(env, monkeypatch):
     from src.repositories.artifacts_pg import ArtifactsPgRepository
 
