@@ -320,6 +320,7 @@ def test_status_bar_tag_anonymous_gets_no_owner_email_no_finalize():
     )
     assert "data-owner-email" not in tag
     assert 'data-may-finalize="0"' in tag
+    assert "data-detail-url" not in tag
 
 
 def test_status_bar_tag_escapes_attributes():
@@ -364,6 +365,36 @@ def test_status_bar_root_carries_agnes_chrome_and_the_window_global():
     assert "window.AgnesStatusBar" in js
     assert "collapse:" in js
     assert "refresh:" in js
+
+
+def test_status_bar_restores_the_original_body_padding_rather_than_clearing_it():
+    """A fixed stack never appears without SOME height, so the naive form
+    (``body.style.paddingTop = height + "px"`` / ``""`` when empty) always
+    overrides whatever padding the author's own document declared. The fix
+    keeps the author's original inline value (or removes the property if
+    there was none) once no bar is showing, and adds the bar's height on top
+    of the author's own COMPUTED padding rather than replacing it."""
+    js = _code(STATIC / "status-bar.js")
+    assert "originalPaddingTopInline" in js
+    assert "basePaddingTop" in js
+    assert "removeProperty" in js
+    assert 'bodyEl.style.paddingTop = ""' not in js
+
+
+def test_status_bar_expiry_date_reads_in_utc_off_by_the_exclusive_instant():
+    """``expires_at`` is the EXCLUSIVE boundary (a date-only expiry of the
+    26th is stored as the 27th 00:00:00Z); showing that instant directly, or
+    in local time, both misdate the "Valid until"/"Expired on" day for a
+    reader east of UTC."""
+    js = _code(STATIC / "status-bar.js")
+    assert 'timeZone: "UTC"' in js
+    assert "deadline.getTime() - 1" in js
+
+
+def test_status_bar_mailto_is_percent_encoded_but_keeps_the_at_sign():
+    js = _code(STATIC / "status-bar.js")
+    assert "encodeURIComponent(address)" in js
+    assert '.replace(/%40/g, "@")' in js
 
 
 def test_review_helper_posts_only_to_its_data_origin():

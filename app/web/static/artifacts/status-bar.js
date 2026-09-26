@@ -168,18 +168,40 @@
 
   var collapsed = false;
 
+  /* The author's own `body { padding-top: … }` (inline or from a stylesheet)
+     must survive: this bar ADDS to it while a row is showing and restores
+     EXACTLY what was there once none is -- never a bare "", which would
+     erase an inline value the author set on purpose. */
+  var bodyEl = document.body || document.documentElement;
+  var originalPaddingTopInline = bodyEl.style.paddingTop;
+  var basePaddingTop = parseFloat(window.getComputedStyle(bodyEl).paddingTop) || 0;
+
   function resize() {
-    if (collapsed) {
-      document.body.style.paddingTop = "";
-      return;
+    var height = collapsed ? 0 : stack.getBoundingClientRect().height;
+    if (height > 0) {
+      bodyEl.style.paddingTop = (basePaddingTop + height) + "px";
+    } else if (originalPaddingTopInline) {
+      bodyEl.style.paddingTop = originalPaddingTopInline;
+    } else {
+      bodyEl.style.removeProperty("padding-top");
     }
-    document.body.style.paddingTop = stack.getBoundingClientRect().height + "px";
   }
 
   function formatDate(iso) {
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) { return iso; }
-    return d.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+    var deadline = new Date(iso);
+    if (isNaN(deadline.getTime())) { return iso; }
+    /* `expires_at` is the EXCLUSIVE instant the artifact expires (a
+       date-only input means "next day 00:00:00Z"); the CALENDAR DAY shown
+       is one instant before that, read in UTC -- local time would read one
+       day early everywhere west of UTC and the deadline's own day (not the
+       intended last-valid day) everywhere east of it. */
+    var shown = new Date(deadline.getTime() - 1);
+    return shown.toLocaleDateString(undefined, {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      timeZone: "UTC"
+    });
   }
 
   // --- the draft bar: never changes after load, so it is built once ---
@@ -208,14 +230,13 @@
     if (!expiryBar) {
       expiryBar = el("div", "pubstatus-bar");
       stack.appendChild(expiryBar);
-      resize();
     }
     var expired = Date.now() >= deadline.getTime();
     expiryBar.className = "pubstatus-bar " + (expired ? "pubstatus-bar--expired" : "pubstatus-bar--valid");
     expiryBar.textContent = expired
       ? "Expired on " + formatDate(expiresAtRaw) + " · the content may be out of date"
       : "Valid until " + formatDate(expiresAtRaw);
-    resize();
+    updateBadge();
     if (expiryTimer) { window.clearTimeout(expiryTimer); expiryTimer = null; }
     if (expired) { return; }
     var delay = deadline.getTime() - Date.now();
@@ -227,9 +248,16 @@
   // subscribing to the live-data helper's manifest when it is present ---
   var heldBar = null;
 
+  /* `encodeURIComponent` everywhere except the `@`, which stays literal so
+     the address still reads as an address rather than a percent-escaped
+     blob -- browsers accept a plain `@` in a `mailto:` URL without issue. */
+  function mailtoHref(address) {
+    return "mailto:" + encodeURIComponent(address).replace(/%40/g, "@");
+  }
+
   function renderHeld(state, message) {
     if (!state) {
-      if (heldBar) { heldBar.hidden = true; resize(); }
+      if (heldBar) { heldBar.hidden = true; updateBadge(); }
       return;
     }
     if (!heldBar) {
@@ -241,7 +269,7 @@
     heldBar.appendChild(el("span", null, HELD_WHY + (message ? " " + message : "")));
     if (ownerEmail) {
       var mail = el("a", "pubstatus-action", "Contact the author");
-      mail.href = "mailto:" + ownerEmail;
+      mail.href = mailtoHref(ownerEmail);
       heldBar.appendChild(mail);
     }
     if (supportUrl) {
@@ -249,7 +277,7 @@
       support.href = supportUrl;
       heldBar.appendChild(support);
     }
-    resize();
+    updateBadge();
   }
   if (holdState) { renderHeld(holdState, holdMessage); }
 
@@ -286,7 +314,10 @@
     badge.textContent = text;
     badge.hidden = !collapsed || !text;
     stack.style.display = collapsed && !badgeOpen ? "none" : "flex";
-    if (!collapsed) { resize(); }
+    /* Always, not just when uncollapsed: entering presentation mode must
+       release the padding this bar added, exactly like having no bar to
+       show at all -- `resize()` already computes zero height for either. */
+    resize();
   }
 
   badge.addEventListener("click", function () {

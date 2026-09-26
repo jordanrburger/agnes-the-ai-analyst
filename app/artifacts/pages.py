@@ -738,8 +738,9 @@ def status_bar_script_tag(
         ("data-status", status),
         ("data-owner-name", owner_name),
         ("data-may-finalize", "1" if may_finalize else "0"),
-        ("data-detail-url", detail_url),
     ]
+    if detail_url:
+        attrs.append(("data-detail-url", detail_url))
     if owner_email:
         attrs.append(("data-owner-email", owner_email))
     if expires_at:

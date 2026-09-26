@@ -1621,13 +1621,21 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
     owner_id = pub.get("owner_user_id")
     owner_name = "the owner"
     owner_email: str | None = None
+    signed_in = ctx.actor is not None
     if owner_id:
         from src.repositories import users_repo
 
         row = users_repo().get_by_id(str(owner_id))
         if row:
-            owner_name = str(row.get("name") or row.get("email") or "the owner")
-            if ctx.actor is not None:
+            name = row.get("name")
+            if name:
+                owner_name = str(name)
+            elif signed_in and row.get("email"):
+                # The email fallback is itself something an anonymous reader
+                # is not entitled to see -- an owner with no display name
+                # would otherwise leak it through data-owner-name.
+                owner_name = str(row["email"])
+            if signed_in:
                 owner_email = row.get("email")
 
     from app.artifacts.access import at_least
@@ -1654,12 +1662,15 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
         if origin:
             support_url = origin + "/"
 
+    origin_for_detail = main_origin()
+    detail_url = origin_for_detail + "/artifacts/" + str(pub.get("id") or "") if origin_for_detail else ""
+
     tag = pages.status_bar_script_tag(
         status=str(pub.get("status") or "draft"),
         owner_name=owner_name,
         owner_email=owner_email,
         may_finalize=may_finalize,
-        detail_url=(main_origin() + "/artifacts/" + str(pub.get("id") or "")),
+        detail_url=detail_url,
         expires_at=_iso_expiry(pub.get("expires_at")),
         hold_state=hold_state,
         hold_message=hold_message,

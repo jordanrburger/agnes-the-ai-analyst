@@ -176,6 +176,12 @@ def test_status_bar_tag_on_the_route_matrix(reader_client, reader_state, monkeyp
     embed = reader_client.get(f"/p/{SHARE}/v/1/embed").content
     assert b"status-bar.js" not in embed
 
+    # The route matrix (design spec §2/§8.4): the review frame is still no
+    # data route -- `_status_tail` rides it, `_data_tail` never does.
+    review_body = reader_client.get(f"/p/{SHARE}/review/frame").content
+    assert b"agnes-artifact.js" not in review_body
+    assert b"data-token" not in review_body
+
 
 def test_status_bar_draft_attrs_name_owner(reader_client, reader_state, monkeypatch):
     monkeypatch.setattr(
@@ -199,6 +205,21 @@ def test_status_bar_anonymous_gets_no_owner_email_no_finalize(reader_client, rea
     body = reader_client.get(f"/p/{SHARE}").text
     assert "data-owner-email" not in body
     assert 'data-may-finalize="0"' in body
+
+
+def test_status_bar_anonymous_with_a_nameless_owner_never_sees_the_email(reader_client, reader_state, monkeypatch):
+    """A user row with no ``name`` used to fall back to ``email`` for
+    ``owner_name`` unconditionally, leaking it to an anonymous reader through
+    ``data-owner-name`` even though ``data-owner-email`` was correctly
+    withheld. The fallback is now signed-in-only, like the attribute itself."""
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: _FakeUsers({"id": "owner-1", "name": None, "email": "ada@example.com"}),
+    )
+    body = reader_client.get(f"/p/{SHARE}").text
+    assert "data-owner-email" not in body
+    assert "ada@example.com" not in body
+    assert 'data-owner-name="the owner"' in body
 
 
 def test_status_bar_final_without_expiry_tag_present_but_inert(reader_client, reader_state, monkeypatch):
