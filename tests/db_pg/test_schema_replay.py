@@ -1,14 +1,13 @@
-"""``tests/db_pg/_schema_replay.py``: harness upgrades replay a dump; everything else runs alembic."""
+"""``tests/db_pg/_schema_replay.py::migrate_to_head``: a replayed schema is the migrated schema."""
 
 from __future__ import annotations
 
-import builtins
+import ast
 import re
-import types
 from pathlib import Path
 
-import pytest
 import sqlalchemy as sa
+from alembic import command
 from alembic.config import Config
 
 from tests.db_pg import _schema_replay
@@ -48,17 +47,6 @@ def _reset_public(engine) -> None:
         conn.execute(sa.text("CREATE SCHEMA public"))
 
 
-def _upgrade(cfg, revision):
-    import alembic.command
-
-    alembic.command.upgrade(cfg, revision)
-
-
-def _call_upgrade_from(module_name: str):
-    """``_upgrade`` as if defined in ``module_name`` (the caller check reads the frame's ``__name__``)."""
-    return types.FunctionType(_upgrade.__code__, {"__name__": module_name, "__builtins__": builtins})
-
-
 def test_a_replayed_schema_matches_a_migrated_one(pg_engine, monkeypatch):
     monkeypatch.setattr(_schema_replay, "_state", {"dump": None, "disabled": False})
 
@@ -72,34 +60,50 @@ def test_a_replayed_schema_matches_a_migrated_one(pg_engine, monkeypatch):
     with pg_engine.connect() as conn:
         replayed_head = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
     _reset_public(pg_engine)
-    _schema_replay._real_upgrade(_config(pg_engine), "head")
+    command.upgrade(_config(pg_engine), "head")
     with pg_engine.connect() as conn:
         assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == replayed_head
 
 
-@pytest.mark.real_alembic
-def test_a_real_alembic_test_is_never_replayed():
-    assert _schema_replay._state["disabled"] is True
-
-
-def test_migration_test_files_are_never_replayed():
-    unmarked = types.SimpleNamespace(get_closest_marker=lambda name: None)
-    assert _schema_replay.runs_real_alembic(
-        types.SimpleNamespace(path=Path("test_alembic_0062_x.py"), **vars(unmarked))
-    )
-    assert not _schema_replay.runs_real_alembic(
-        types.SimpleNamespace(path=Path("test_jobs_contract.py"), **vars(unmarked))
-    )
-
-
-def test_only_test_code_is_replayed(pg_engine, monkeypatch):
+def test_a_non_empty_schema_runs_alembic(pg_engine, monkeypatch):
     calls = []
-    monkeypatch.setattr(_schema_replay, "_real_upgrade", lambda cfg, rev, *a, **k: calls.append(("real", rev)))
-    monkeypatch.setattr(_schema_replay, "migrate_to_head", lambda cfg: calls.append(("replay", "head")))
-    cfg = _config(pg_engine)
+    monkeypatch.setattr(_schema_replay, "_state", {"dump": "SELECT 1", "disabled": False})
+    monkeypatch.setattr(_schema_replay.command, "upgrade", lambda cfg, rev: calls.append(rev))
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE public.already_here (x int)"))
 
-    _call_upgrade_from("src.db_pg")(cfg, "head")
-    _call_upgrade_from("tests.db_pg.x")(cfg, "head")
-    _call_upgrade_from("tests.db_pg.x")(cfg, "0001")
+    _schema_replay.migrate_to_head(_config(pg_engine))
 
-    assert calls == [("real", "head"), ("replay", "head"), ("real", "0001")]
+    assert calls == ["head"]
+
+
+#: Files that test the migration/revision machinery itself; every upgrade in them runs alembic.
+_REAL_ALEMBIC_FILES = {"test_startup_revision_check.py"}
+
+
+def test_setup_migrates_through_migrate_to_head():
+    """A db_pg function that only needs a schema at head uses ``migrate_to_head``, not alembic.
+
+    - Per function: one that also upgrades to a named revision or downgrades is a migration
+      test and keeps alembic.
+    - ``test_alembic_*.py`` and ``_REAL_ALEMBIC_FILES`` are migration tests throughout.
+    """
+    tests_dir = Path(__file__).parent
+    offenders = []
+    for path in sorted(tests_dir.glob("test_*.py")):
+        if (
+            path.name == Path(__file__).name
+            or path.name.startswith("test_alembic_")
+            or path.name in _REAL_ALEMBIC_FILES
+        ):
+            continue
+        text = path.read_text(encoding="utf-8")
+        if 'command.upgrade(cfg, "head")' not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                body = ast.get_source_segment(text, node) or ""
+                migrates = re.search(r"command\.downgrade\(|command\.upgrade\(cfg, (?!\"head\")", body)
+                if 'command.upgrade(cfg, "head")' in body and not migrates:
+                    offenders.append(f"{path.name}::{node.name}")
+    assert not offenders, f"use migrate_to_head(cfg) for schema setup in: {offenders}"

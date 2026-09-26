@@ -37,17 +37,7 @@ from sqlalchemy.orm import Session
 # transitively import ``src.models`` before the first such test runs
 # (`relation "users" does not exist` from a half-populated metadata).
 import src.models  # noqa: F401
-from tests.db_pg import _schema_replay
-
-# Harness `alembic upgrade head` calls replay one real migration per process.
-_schema_replay.install()
-
-
-@pytest.fixture(autouse=True)
-def _real_alembic_when_marked(request, monkeypatch):
-    """Migration tests run every harness upgrade through alembic, not the dump."""
-    if _schema_replay.runs_real_alembic(request.node):
-        monkeypatch.setitem(_schema_replay._state, "disabled", True)
+from tests.db_pg._schema_replay import migrate_to_head
 
 
 _VALID_BACKENDS = {"container", "embedded", "pgserver"}
@@ -370,7 +360,6 @@ def pg_engine_with_schema(_pg_engine_session) -> Engine:
     data rows between runs.
     """
     from pathlib import Path
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -378,7 +367,7 @@ def pg_engine_with_schema(_pg_engine_session) -> Engine:
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(_pg_engine_session.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
     return _pg_engine_session
 
 
@@ -442,14 +431,13 @@ def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
         # pg_engine already created the engine and bumped schema cleanly.
         # Run alembic upgrade head so the chain is materialised.
         from pathlib import Path
-        from alembic import command
         from alembic.config import Config
 
         REPO_ROOT = Path(__file__).resolve().parents[2]
         cfg = Config(str(REPO_ROOT / "alembic.ini"))
         cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
         cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-        command.upgrade(cfg, "head")
+        migrate_to_head(cfg)
 
         # Seed Admin + Everyone groups (DuckDB does this in _seed_system_groups
         # on every connect; PG needs an explicit seed). Idempotent.

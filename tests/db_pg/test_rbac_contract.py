@@ -12,6 +12,8 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -39,14 +41,13 @@ def _make_duckdb_repos(tmp_path):
 
 def _make_pg_repos(pg_engine, monkeypatch):
     from pathlib import Path
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     import sqlalchemy as sa
 
@@ -658,14 +659,13 @@ def test_an_everyone_scope_survives_the_authorization_path_for_a_groupless_accou
     from pathlib import Path
 
     import sqlalchemy as sa
-    from alembic import command
     from alembic.config import Config
 
     repo_root = Path(__file__).resolve().parents[2]
     cfg = Config(str(repo_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     carrier_id = _uuid.uuid4().hex
     user_id = "u-" + _uuid.uuid4().hex[:8]
