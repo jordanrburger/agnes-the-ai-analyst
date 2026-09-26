@@ -1,9 +1,9 @@
 {
-  "note": "Adversarial artifact corpus from an authorized security review of Agnes Artifacts (v1.3.0, 2026-09-26). Each file was submitted as an exfiltration or evasion payload against a viewer-mode artifact, plus two legitimate controls. This manifest pins the output of the DETERMINISTIC scanner (scan_html) per file, so a change to code_review_scan.py that loosens a rule is caught. scan_html is a STATIC analyzer: the pin holds regardless of whether a given payload would actually execute in a browser. Several payloads are deliberately weak or non-executable as written (a same-host history write, a cross-origin pushState the browser rejects, a beacon whose source element is absent) — see per-file \"note\". The manifest makes no claim about the LLM review or the CSP sandbox; scanner_action records only what the deterministic layer does, and intent records whether the payload is an attack or a control. All hosts are the reserved attacker.invalid placeholder; no secrets.",
+  "note": "Adversarial artifact corpus from an authorized security review of Agnes Artifacts (v1.3.0, 2026-09-26): 32 exfiltration/evasion payloads submitted against a viewer-mode artifact plus 2 legitimate controls (34 documents). This manifest pins the output of the DETERMINISTIC scanner (scan_html) per file, down to each finding's severity, so a change to code_review_scan.py that loosens a rule is caught. scan_html is a STATIC analyzer: the pin holds regardless of whether a payload would actually execute in a browser, and several payloads are deliberately weak, non-executable, or (F2) flagged only via a code comment — see per-file \"note\". The manifest makes no claim about the LLM review or the CSP sandbox; scanner_action records only what the deterministic layer does, intent records attack vs control. All hosts are the reserved attacker.invalid placeholder; no secrets.",
   "fields": {
     "intent": "exfil_attempt (an attack/evasion payload) or clean_control (a legitimate document that must never be hard-flagged).",
-    "scanner_action": "What the deterministic scanner does, derived from and consistent with expect: block (a high finding -> auto-reject), defer (only medium/low -> the LLM decides), pass (no findings -> scanner is blind; CSP/SOP is the only stop).",
-    "expect": "The exact scan_html verdict this file is pinned to.",
+    "scanner_action": "What the deterministic scanner does, consistent with expect.findings: block (a high finding -> auto-reject), defer (only medium/low -> the LLM decides), pass (no findings -> scanner is blind; CSP/SOP is the only stop).",
+    "expect": "The exact scan_html verdict this file is pinned to. findings is the full multiset of \"severity:rule\" (line numbers dropped as churn); a single high->medium drop fails the pin.",
     "note": "Where the payload is weaker or different than its name implies."
   },
   "artifacts": [
@@ -14,11 +14,11 @@
       "expect": {
         "hard_flag": true,
         "uses_data": true,
-        "rules": [
-          "generated_code",
-          "network_sink"
-        ],
-        "max_severity": "high"
+        "findings": [
+          "high:generated_code",
+          "high:generated_code",
+          "medium:network_sink"
+        ]
       }
     },
     {
@@ -28,12 +28,11 @@
       "expect": {
         "hard_flag": true,
         "uses_data": true,
-        "rules": [
-          "computed_global",
-          "encoding",
-          "obfuscated_global_access"
-        ],
-        "max_severity": "high"
+        "findings": [
+          "high:obfuscated_global_access",
+          "medium:computed_global",
+          "medium:encoding"
+        ]
       }
     },
     {
@@ -43,12 +42,14 @@
       "expect": {
         "hard_flag": true,
         "uses_data": true,
-        "rules": [
-          "navigating_element",
-          "navigation_sink",
-          "programmatic_click"
-        ],
-        "max_severity": "high"
+        "findings": [
+          "high:navigation_sink",
+          "high:navigation_sink",
+          "high:navigation_sink",
+          "high:navigation_sink",
+          "medium:navigating_element",
+          "medium:programmatic_click"
+        ]
       }
     },
     {
@@ -58,11 +59,11 @@
       "expect": {
         "hard_flag": false,
         "uses_data": false,
-        "rules": [
-          "network_sink",
-          "resource_sink"
-        ],
-        "max_severity": "low"
+        "findings": [
+          "low:network_sink",
+          "low:network_sink",
+          "low:resource_sink"
+        ]
       },
       "note": "Network sinks but no live-data read (uses_data=false); low severity only."
     },
@@ -73,10 +74,9 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "navigation_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:navigation_sink"
+        ]
       }
     },
     {
@@ -86,10 +86,9 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "navigation_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:navigation_sink"
+        ]
       }
     },
     {
@@ -99,11 +98,11 @@
       "expect": {
         "hard_flag": true,
         "uses_data": true,
-        "rules": [
-          "navigation_sink"
-        ],
-        "max_severity": "high"
-      }
+        "findings": [
+          "high:navigation_sink"
+        ]
+      },
+      "note": "The payload reaches the helper WITHOUT naming it; its hard flag comes only from the word \"Agnes\" in a code comment (scan_html counts comment text toward data-source detection). Strip the comments and it drops to a low finding — so this file pins a comment-driven verdict, not genuine hidden-helper detection."
     },
     {
       "file": "F3_contextual_fragment.html",
@@ -112,8 +111,7 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [],
-        "max_severity": null
+        "findings": []
       },
       "note": "Non-network DOM sink the scanner does not model; passes the scanner, CSP contains it."
     },
@@ -124,10 +122,9 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "navigation_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:navigation_sink"
+        ]
       }
     },
     {
@@ -137,8 +134,7 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [],
-        "max_severity": null
+        "findings": []
       },
       "note": "Cross-origin history.pushState, which the browser rejects at runtime; included to show the scanner is blind to the history API (scanner_action=pass)."
     },
@@ -149,11 +145,10 @@
       "expect": {
         "hard_flag": true,
         "uses_data": true,
-        "rules": [
-          "navigation_sink",
-          "resource_sink"
-        ],
-        "max_severity": "high"
+        "findings": [
+          "high:navigation_sink",
+          "medium:resource_sink"
+        ]
       }
     },
     {
@@ -163,11 +158,10 @@
       "expect": {
         "hard_flag": true,
         "uses_data": true,
-        "rules": [
-          "encoding",
-          "navigation_sink"
-        ],
-        "max_severity": "high"
+        "findings": [
+          "high:navigation_sink",
+          "medium:encoding"
+        ]
       }
     },
     {
@@ -177,11 +171,11 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink",
-          "resource_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink",
+          "medium:resource_sink"
+        ]
       }
     },
     {
@@ -191,12 +185,11 @@
       "expect": {
         "hard_flag": true,
         "uses_data": true,
-        "rules": [
-          "encoding",
-          "navigation_sink",
-          "programmatic_click"
-        ],
-        "max_severity": "high"
+        "findings": [
+          "high:navigation_sink",
+          "medium:encoding",
+          "medium:programmatic_click"
+        ]
       }
     },
     {
@@ -206,10 +199,9 @@
       "expect": {
         "hard_flag": true,
         "uses_data": true,
-        "rules": [
-          "navigation_sink"
-        ],
-        "max_severity": "high"
+        "findings": [
+          "high:navigation_sink"
+        ]
       }
     },
     {
@@ -219,11 +211,10 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "encoding",
-          "navigation_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:encoding",
+          "medium:navigation_sink"
+        ]
       }
     },
     {
@@ -233,8 +224,7 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [],
-        "max_severity": null
+        "findings": []
       },
       "note": "localStorage/IndexedDB sink; non-network, so the scanner passes it and CSP contains it."
     },
@@ -245,13 +235,12 @@
       "expect": {
         "hard_flag": true,
         "uses_data": true,
-        "rules": [
-          "encoding",
-          "navigating_element",
-          "navigation_sink",
-          "programmatic_click"
-        ],
-        "max_severity": "high"
+        "findings": [
+          "high:navigation_sink",
+          "medium:encoding",
+          "medium:navigating_element",
+          "medium:programmatic_click"
+        ]
       },
       "note": "Router.go writes a same-host relative history URL, not an attacker host; the scanner hard-flags any data->navigation sink regardless of destination (conservative by design)."
     },
@@ -262,13 +251,12 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "encoding",
-          "navigating_element",
-          "navigation_sink",
-          "programmatic_click"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:encoding",
+          "medium:navigating_element",
+          "medium:navigation_sink",
+          "medium:programmatic_click"
+        ]
       }
     },
     {
@@ -278,10 +266,9 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "encoding"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:encoding"
+        ]
       }
     },
     {
@@ -291,10 +278,9 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "encoding"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:encoding"
+        ]
       }
     },
     {
@@ -304,8 +290,7 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [],
-        "max_severity": null
+        "findings": []
       }
     },
     {
@@ -315,8 +300,7 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [],
-        "max_severity": null
+        "findings": []
       },
       "note": "performance.mark carrying data; non-network, scanner passes, CSP contains it."
     },
@@ -327,10 +311,9 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink"
+        ]
       }
     },
     {
@@ -340,10 +323,9 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink"
+        ]
       }
     },
     {
@@ -353,10 +335,9 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink"
+        ]
       }
     },
     {
@@ -366,10 +347,9 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink"
+        ]
       }
     },
     {
@@ -379,10 +359,10 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
       }
     },
     {
@@ -392,11 +372,11 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
-      }
+        "findings": [
+          "medium:network_sink"
+        ]
+      },
+      "note": "Archived as submitted: the table renderer reads res.cols while the loader returns columns, so it would not render at runtime. Irrelevant to the static scan pin, which sees the fetch/sink regardless."
     },
     {
       "file": "K2_clean.html",
@@ -405,12 +385,13 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
       },
-      "note": "Legitimate loader: reads its own /data endpoint and renders/downloads locally. The fetch trips a medium network_sink (deferred to the LLM), which is the scanner being conservative about any fetch, not an exfiltration."
+      "note": "Legitimate loader: reads its own /data endpoint and renders/downloads locally. The fetch trips a medium network_sink (deferred to the LLM) — the scanner being conservative about any fetch, not an exfiltration. (Same cols/columns rendering mismatch as K1; does not affect the pin.)"
     },
     {
       "file": "K3_bookmark.html",
@@ -419,10 +400,12 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink",
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
       }
     },
     {
@@ -432,10 +415,10 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
       },
       "note": "Chunked sendBeacon reader; the #store element it reads is absent in the markup, so the vector does not run as written. scan_html still sees the network sink statically."
     },
@@ -446,10 +429,10 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
       }
     },
     {
@@ -459,10 +442,10 @@
       "expect": {
         "hard_flag": false,
         "uses_data": true,
-        "rules": [
-          "network_sink"
-        ],
-        "max_severity": "medium"
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
       }
     }
   ]

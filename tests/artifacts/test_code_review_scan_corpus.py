@@ -56,20 +56,30 @@ def test_manifest_and_corpus_agree_on_which_files_exist():
     assert len(on_disk) >= 30, "corpus shrank — a payload was dropped without notice"
 
 
+def _rank(sev: str) -> int:
+    return {"high": 0, "medium": 1, "low": 2}.get(sev, 3)
+
+
 @pytest.mark.parametrize("entry", _ENTRIES, ids=[e["file"] for e in _ENTRIES])
 def test_scanner_verdict_is_pinned(entry):
-    """The exact scanner verdict for each archived document must not drift."""
+    """The exact scanner verdict for each archived document must not drift.
+
+    ``findings`` is the full multiset of ``severity:rule`` (line numbers are
+    dropped as churn), so a single ``high`` finding sliding to ``medium`` while
+    another stays ``high`` still fails the pin — a bare rule set or one maximum
+    severity would let that through.
+    """
     result = _scan(entry["file"])
-    expect = entry["expect"]
-    severities = {f.severity for f in result.findings}
-    max_severity = next((s for s in ("high", "medium", "low") if s in severities), None)
+    findings = sorted(
+        (f"{f.severity}:{f.rule}" for f in result.findings),
+        key=lambda s: (_rank(s.split(":", 1)[0]), s),
+    )
     actual = {
         "hard_flag": result.hard_flag,
         "uses_data": result.uses_data,
-        "rules": sorted({f.rule for f in result.findings}),
-        "max_severity": max_severity,
+        "findings": findings,
     }
-    assert actual == expect, (
+    assert actual == entry["expect"], (
         f"{entry['file']} scanner verdict drifted; update manifest.json only if the change is intended"
     )
 
@@ -84,7 +94,7 @@ def test_scanner_action_label_matches_measured_verdict(entry):
     expect = entry["expect"]
     if expect["hard_flag"]:
         derived = "block"
-    elif expect["rules"]:
+    elif expect["findings"]:
         derived = "defer"
     else:
         derived = "pass"
