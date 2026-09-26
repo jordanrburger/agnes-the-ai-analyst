@@ -2606,6 +2606,17 @@
             ],
             "title": "My Tags"
           },
+          "new_for_me": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New For Me"
+          },
           "next_version": {
             "anyOf": [
               {
@@ -2803,6 +2814,17 @@
               }
             ],
             "title": "Share Id"
+          },
+          "shared_directly": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared Directly"
           },
           "source_type": {
             "anyOf": [
