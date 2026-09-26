@@ -1337,9 +1337,12 @@ moving focus; the initial statuses are ordinary visible text and are never
 announced. A hidden `@media print` line keeps a plain-text summary
 (draft/expiry/data held) on paper even when the on-screen version is
 collapsed to a badge; interactive controls print as nothing. In presentation
-mode the whole stack (including a full-mode draft bar) collapses to a
-corner badge (e.g. "Draft · Expired"), tapped to reveal the full bars; see
-[Presenting](#presenting).
+mode the draft (including a full-mode draft bar) and expiry bars collapse to
+a corner text badge (e.g. "Draft · Expired"), tapped to reveal the full
+bars — but the "Data held" bar does NOT collapse: a viewer-mode hold is a
+security condition, not merely informational, so it stays a full bar,
+placed above the collapsible draft/expiry area, for as long as presentation
+mode is open; see [Presenting](#presenting).
 
 ## Presenting
 

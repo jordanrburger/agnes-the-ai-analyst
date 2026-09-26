@@ -114,6 +114,16 @@
 .pubstatus-draft-toggle:hover { opacity: .9; }
 .pubstatus-draft-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 
+/* Groups the draft and expiry bars, which fold into the corner text badge
+   while presenting/collapsed (design spec §2/§3). The "Data held" bar is a
+   sibling OUTSIDE this group, not inside it -- it stays a full bar, placed
+   above this group, even while collapsed: a viewer-mode hold is a security
+   condition, not merely informational, so it never shrinks to a badge. */
+.pubstatus-collapsible-group {
+  display: flex;
+  flex-direction: column;
+}
+
 /* Screen-reader-only live region (design 2026-09-25 §2): announces a LATER
    change (an expiry window crossed, a held state that changed) politely,
    without moving focus. Initial statuses are ordinary visible text and are

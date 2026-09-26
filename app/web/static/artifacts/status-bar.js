@@ -137,6 +137,16 @@
 .pubstatus-draft-toggle:hover { opacity: .9; }
 .pubstatus-draft-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 
+/* Groups the draft and expiry bars, which fold into the corner text badge
+   while presenting/collapsed (design spec §2/§3). The "Data held" bar is a
+   sibling OUTSIDE this group, not inside it -- it stays a full bar, placed
+   above this group, even while collapsed: a viewer-mode hold is a security
+   condition, not merely informational, so it never shrinks to a badge. */
+.pubstatus-collapsible-group {
+  display: flex;
+  flex-direction: column;
+}
+
 /* Screen-reader-only live region (design 2026-09-25 §2): announces a LATER
    change (an expiry window crossed, a held state that changed) politely,
    without moving focus. Initial statuses are ordinary visible text and are
@@ -273,6 +283,14 @@ html.agnes-presenting .pubstatus-badge {
 
   var stack = el("div", "pubstatus-stack");
   stack.setAttribute("data-agnes-chrome", "");
+  /* Draft and expiry fold into the corner text badge while presenting/
+     collapsed; "Data held" is NOT a child of this group (see renderHeld
+     below) -- it stays a full bar, placed above this group even while
+     collapsed, because a viewer-mode hold is a security condition, not
+     merely informational (fix round 1). */
+  var collapsibleGroup = el("div", "pubstatus-collapsible-group");
+  collapsibleGroup.setAttribute("data-agnes-chrome", "");
+  stack.appendChild(collapsibleGroup);
   var badge = el("button", "pubstatus-badge", "");
   badge.type = "button";
   badge.hidden = true;
@@ -312,7 +330,12 @@ html.agnes-presenting .pubstatus-badge {
   var basePaddingTop = parseFloat(window.getComputedStyle(bodyEl).paddingTop) || 0;
 
   function resize() {
-    var height = collapsed ? 0 : stack.getBoundingClientRect().height;
+    /* No `collapsed ? 0 : …` branch: the held bar (a sibling of the
+       collapsible group, never hidden by `collapsed`) must keep reserving
+       body padding while presenting, so the height is always whatever the
+       stack actually renders -- the collapsible group's own `display: none`
+       already accounts for its own collapse. */
+    var height = stack.getBoundingClientRect().height;
     if (height > 0) {
       bodyEl.style.paddingTop = (basePaddingTop + height) + "px";
     } else if (originalPaddingTopInline) {
@@ -369,7 +392,7 @@ html.agnes-presenting .pubstatus-badge {
         finalizeLink.href = detailUrl;
         draftBar.appendChild(finalizeLink);
       }
-      stack.appendChild(draftBar);
+      collapsibleGroup.appendChild(draftBar);
     } else {
       draftToggle = el("button", "pubstatus-draft-toggle", "Draft");
       draftToggle.type = "button";
@@ -390,8 +413,8 @@ html.agnes-presenting .pubstatus-badge {
         draftToggle.setAttribute("aria-expanded", opening ? "true" : "false");
         resize();
       });
-      stack.appendChild(draftToggle);
-      stack.appendChild(draftPanel);
+      collapsibleGroup.appendChild(draftToggle);
+      collapsibleGroup.appendChild(draftPanel);
     }
   }
 
@@ -411,7 +434,7 @@ html.agnes-presenting .pubstatus-badge {
     if (result.phase === "none") { return; }
     if (!expiryBar) {
       expiryBar = el("div", "pubstatus-bar");
-      stack.appendChild(expiryBar);
+      collapsibleGroup.appendChild(expiryBar);
     }
     if (result.phase === "ok") {
       // Outside the warning window: no bar (the About row in the reader
@@ -470,7 +493,10 @@ html.agnes-presenting .pubstatus-badge {
     }
     if (!heldBar) {
       heldBar = el("div", "pubstatus-bar pubstatus-bar--held");
-      stack.appendChild(heldBar);
+      /* Above the collapsible group (draft/expiry), and OUTSIDE it -- a
+         viewer-mode hold stays a full bar even while presenting/collapsed
+         (fix round 1), never folded into the corner text badge. */
+      stack.insertBefore(heldBar, collapsibleGroup);
     }
     heldBar.hidden = false;
     heldBar.textContent = "";
@@ -512,13 +538,16 @@ html.agnes-presenting .pubstatus-badge {
   // --- the corner badge, presentation mode's collapsed form ---
   var badgeOpen = false;
 
+  /* Only draft/expiry fold into the corner text badge (fix round 1) -- "Data
+     held" is never in this text because it never collapses at all; it stays
+     a full bar (see renderHeld's `stack.insertBefore`, above the collapsible
+     group), visible even while presenting. */
   function badgeText() {
     var parts = [];
     if (status === "draft") { parts.push("Draft"); }
     if (expiryBar && !expiryBar.hidden && expiryBar.className.indexOf("pubstatus-bar--expired") !== -1) {
       parts.push("Expired");
     }
-    if (heldBar && !heldBar.hidden) { parts.push("Data held"); }
     return parts.join(" · ");
   }
 
@@ -526,11 +555,15 @@ html.agnes-presenting .pubstatus-badge {
     var text = badgeText();
     badge.textContent = text;
     badge.hidden = !collapsed || !text;
-    stack.style.display = collapsed && !badgeOpen ? "none" : "flex";
+    /* Only the collapsible group (draft/expiry) hides -- the held bar is a
+       sibling of it, never touched here, so it stays visible even while
+       `collapsed` is true (presentation mode). */
+    collapsibleGroup.style.display = collapsed && !badgeOpen ? "none" : "";
     refreshPrintLine();
-    /* Always, not just when uncollapsed: entering presentation mode must
-       release the padding this bar added, exactly like having no bar to
-       show at all -- `resize()` already computes zero height for either. */
+    /* Always: entering presentation mode must release the padding the
+       collapsible group added, exactly like having no bar to show at all --
+       `resize()` now measures the stack's actual rendered height, which
+       already reflects the held bar staying and the group hiding. */
     resize();
   }
 

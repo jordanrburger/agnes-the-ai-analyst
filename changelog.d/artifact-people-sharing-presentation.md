@@ -60,4 +60,7 @@
   when the author used them, otherwise from `<hr>` runs or headings, falling
   back to one scrollable slide. Right/Space/PageDown, Left/PageUp and
   Home/End move between slides; Esc leaves full screen first, then the
-  presentation. The status bars collapse to a corner badge while presenting.
+  presentation. The draft and expiry bars collapse to a corner text badge
+  while presenting; the "Data held" bar does not — it stays a full bar,
+  since a viewer-mode hold is a security condition rather than merely
+  informational.

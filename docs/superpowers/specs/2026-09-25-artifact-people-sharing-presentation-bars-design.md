@@ -383,8 +383,12 @@ opaque-origin `sandbox allow-scripts` document is verified in the browser during
 build and recorded in the PR. When it is refused, the presenter fills the window
 and hides the "Full screen" button. The CSP and sandbox headers are not changed.
 
-**Status bars in presentation mode** collapse to a corner badge ("Draft",
-"Expired", "Data held"). Tapping it shows the full text.
+**Status bars in presentation mode:** the draft and expiry bars collapse to
+a corner text badge ("Draft", "Expired"), tapped to reveal the full text.
+"Data held" does NOT collapse — a viewer-mode hold is a security condition,
+not merely informational, so it stays a full bar, placed above the
+collapsible draft/expiry area, for as long as presentation mode is open;
+the body-padding logic accounts for its height either way.
 
 ### Authoring guidance
 

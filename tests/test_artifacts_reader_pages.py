@@ -385,10 +385,10 @@ def test_present_js_reenters_on_hashchange():
 
 
 def test_status_badge_moves_to_the_top_right_corner_while_presenting():
-    """The collapsed status badge is the forced "Draft/Expired/Data held"
-    signal (spec §2) and must stay visible even during a presentation, but it
-    used to sit at the same bottom-left corner the presenter toolbar
-    overlays. It now moves to a small badge in the top-right corner while
+    """The collapsed status badge is the forced "Draft/Expired" signal
+    (spec §2) and must stay visible even during a presentation, but it used
+    to sit at the same bottom-left corner the presenter toolbar overlays. It
+    now moves to a small badge in the top-right corner while
     ``html.agnes-presenting`` is set, clear of both the toolbar and the
     reader-menu button (which hides outright, see the test below) — a real
     demo-deck regression (v3)."""
@@ -598,6 +598,31 @@ def test_reader_menu_about_row_shows_valid_until_for_a_final_artifact_with_expir
     assert '" Valid until "' in js
     assert 'timeZone: "UTC"' in js
     assert "deadline.getTime() - 1" in js
+
+
+def test_status_bar_held_bar_stays_visible_while_collapsed_and_presenting():
+    """Fix round 1: a viewer-mode hold is a security condition, not merely
+    informational, so ``collapse(true)`` (entering presentation mode) must
+    NOT fold it into the corner text badge the way draft/expiry do -- it
+    stays a full bar, placed above the collapsible draft/expiry group, and
+    is never touched by the code that hides that group."""
+    js = _code(STATIC / "status-bar.js")
+    # The held bar is created OUTSIDE the collapsible group and inserted
+    # BEFORE it (i.e. above it), not appended into it like draft/expiry.
+    assert "stack.insertBefore(heldBar, collapsibleGroup)" in js
+    # `collapse`/`updateBadge` only ever toggle the collapsible group's
+    # display, never the held bar's.
+    assert "collapsibleGroup.style.display = collapsed && !badgeOpen" in js
+    assert "heldBar.style.display" not in js
+    assert "heldBar.hidden = " in js  # still hidden/shown by its OWN state
+    # The corner text badge itself never mentions "Data held" anymore.
+    badge_text_fn = js.split("function badgeText() {", 1)[1].split("\n  }", 1)[0]
+    assert "Data held" not in badge_text_fn
+    # resize() must account for the held bar's height even while collapsed
+    # (the presenter's body padding logic), so it may not special-case
+    # `collapsed` to zero out the stack height.
+    assert "collapsed ? 0 : stack.getBoundingClientRect().height" not in js
+    assert "stack.getBoundingClientRect().height" in js
 
 
 def test_status_bar_css_has_a_print_rule_for_a_plain_text_summary():
