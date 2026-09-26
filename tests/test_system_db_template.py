@@ -146,3 +146,25 @@ class TestAFreshCopyIsNotReverified:
         close_system_db()
         get_system_db().close()
         assert len(calls) == 1, "an existing database must still go through _ensure_schema"
+
+    def test_an_unreferenceable_connection_takes_the_ordinary_path(self, data_dir, monkeypatch):
+        if harness._system_db_template() is None:
+            pytest.skip("template could not be built in this environment")
+        from src.db import SCHEMA_VERSION, close_system_db, get_system_db
+
+        class _NoWeakrefs:
+            def add(self, conn):
+                raise TypeError("cannot create weak reference")
+
+            def __contains__(self, conn):
+                return False
+
+        monkeypatch.setattr(harness, "_fresh_template_copies", _NoWeakrefs())
+        calls = self._spy_on_ensure_schema(monkeypatch)
+        close_system_db()
+        conn = get_system_db()
+        try:
+            assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == SCHEMA_VERSION
+        finally:
+            conn.close()
+        assert len(calls) == 1, "without weak references the copy must go through _ensure_schema"
