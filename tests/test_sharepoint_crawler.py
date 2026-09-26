@@ -208,6 +208,9 @@ class FakeIngestor:
         self.deleted.append(stable_id)
         return True
 
+    def has_file(self, collection_id: str, stable_id: str) -> bool:
+        return FakeIngestor._collection_of.get(stable_id) == collection_id
+
     def rename(self, *, collection_id: str, stable_id: str, path: str, filename: str) -> bool:
         """Stands in for the real ``_Ingestor.rename`` — same contract:
         False when nothing is resolved yet or the stored location already
@@ -8100,6 +8103,7 @@ class TestCrawlTargetsShardSeam:
             legacy_ctags={"graph:item1": "ctag-1"},
         )
         ingestor = FakeIngestor()
+        FakeIngestor._collection_of["graph:item1"] = "col1"  # ingested here before sharding
         # THIS shard's own row has never seen the item — only the legacy
         # connection-level seed knows its cTag.
         state = self._minimal_state()
@@ -8165,6 +8169,39 @@ class TestCrawlTargetsShardSeam:
         assert matches("col1", "graph:42", "v1") is True
         assert matches("zone", "graph:42", "v1") is False
         assert matches("col1", "graph:42", "v2") is False
+
+    def test_a_seed_hit_for_a_file_not_in_this_collection_is_ingested(self, crawl_env, monkeypatch):
+        """The seed proves the content was ingested somewhere on the
+        connection — not in the collection the item routes to now (a move
+        into a permission zone keeps its cTag). Such a hit is not trusted."""
+        _install_graph(
+            monkeypatch,
+            lambda request: (
+                _content_response()
+                if str(request.url).endswith("/content")
+                else httpx.Response(
+                    200,
+                    json={"value": [_file_item("item1", ctag="ctag-1")], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"},
+                )
+            ),
+        )
+        target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
+        ctx = crawler._ScopeContext(
+            source_scope_id="b!drive1",
+            collection_id="col1",
+            anonymize=False,
+            exclusions=crawler._ExclusionIndex(),
+            legacy_ctags={"graph:item1": "ctag-1"},
+        )
+        ingestor = FakeIngestor()
+        FakeIngestor._collection_of["graph:item1"] = "zone-col"  # lives in another collection
+        state = self._minimal_state()
+
+        stats = self._crawl(ctx, target, state, ingestor=ingestor)
+
+        assert [row["stable_id"] for row in ingestor.ingested] == ["graph:item1"]
+        assert stats.unchanged == 0
+        assert dict(state["ctags"]) == {"graph:item1": "ctag-1"}
 
 
 class TestFolderShardDeleteGuard:

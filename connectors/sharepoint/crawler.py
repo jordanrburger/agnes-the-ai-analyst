@@ -3596,6 +3596,13 @@ class _Ingestor:
         return file_id, not existed
 
     @_within_item_db_bound
+    def has_file(self, collection_id: str, stable_id: str) -> bool:
+        """Whether ``stable_id`` already resolves to a row in
+        ``collection_id`` — the check a legacy-seed cTag hit needs before it
+        is trusted as "already ingested HERE" (#2954 review)."""
+        return bool(self._sources_repo.resolve(collection_id, stable_id))
+
+    @_within_item_db_bound
     def rename(self, *, collection_id: str, stable_id: str, path: str, filename: str) -> bool:
         """A rename/move whose CONTENT is unchanged — the caller
         (:func:`_process_item`) already proved that via the cTag/eTag
@@ -5506,10 +5513,17 @@ async def _process_item(
         # own row has no entry yet — see `_ScopeContext.legacy_ctags`'s
         # docstring. Never written back to; a success below still only ever
         # updates the ACTIVE `ctags` (this target's own state).
-        seen_ctag = ctags.get(stable_id) or ctx.legacy_ctags.get(stable_id)
+        own_ctag = ctags.get(stable_id)
+        seen_ctag = own_ctag or ctx.legacy_ctags.get(stable_id)
         already = bool(ctag) and seen_ctag == ctag and not force_reprocess
     if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
         already = ctx.stored_ctag_matches(collection_id, stable_id, ctag)
+    if already and not own_ctag:
+        # A seed hit says the content was ingested SOMEWHERE on this
+        # connection, not that it is in the collection this item now routes
+        # to (a move into or out of a permission zone keeps its cTag). Trust
+        # it only when the file resolves here; otherwise ingest it as new.
+        already = bool(await _run_blocking(pool, ingestor.has_file, collection_id, stable_id))
     if already:
         # Content is unchanged (the cTag/eTag still matches), but the item
         # may have been RENAMED or MOVED within the same drive since we last
@@ -5554,9 +5568,10 @@ async def _process_item(
         else:
             stats.add(unchanged=1)
         if ctag and stable_id not in ctags:
-            # Matched through the read-only legacy seed: record it in THIS
-            # target's own row, so the next bare walk of this target (a
-            # re-plan, a 410, `resync`) finds it without the seed (#2954).
+            # Matched through the read-only legacy seed — and confirmed to
+            # resolve in this collection above: record it in THIS target's
+            # own row, so the next bare walk of this target (a re-plan, a
+            # 410, `resync`) finds it without the seed (#2954).
             with _state_lock:
                 ctags[stable_id] = ctag
         return
