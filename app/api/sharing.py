@@ -177,20 +177,30 @@ def _apply_artifact_levels(
     return _artifact_levels(resource_id, **tx)
 
 
-def _resolve_share_users(users: list[ShareUser], owner_id: str | None) -> dict[str, str]:
+def _resolve_share_users(
+    users: list[ShareUser], owner_id: str | None, stored: dict[str, str] | None = None
+) -> dict[str, str]:
     """``users`` (email + level) -> ``{user_id: stored level}``.
 
-    Only an active HUMAN account can hold a direct grant: an unknown,
-    deactivated or service/system account answers ``422 unknown_user`` naming
-    the email (spec §1 Validation). The owner is dropped — ownership already
-    grants everything, so their row would be a no-op. The same person twice
-    keeps the stronger level. Runs only after ownership was authorised, so a
+    Only an active HUMAN account can be GRANTED: an unknown, deactivated or
+    service/system account answers ``422 unknown_user`` naming the email
+    (spec §1 Validation). The owner is dropped — ownership already grants
+    everything, so their row would be a no-op. The same person twice keeps
+    the stronger level. Runs only after ownership was authorised, so a
     stranger cannot probe which addresses exist.
+
+    ``stored`` is the artifact's current direct grants (``{user_id: level}``).
+    ``users`` is an end state, so removing one person resends everyone else;
+    a grantee deactivated since they were shared with must not make that
+    removal fail (PR #2961 review). A deactivated account already holding a
+    grant at the requested level or higher is therefore RETAINED (or
+    narrowed); only a person the request adds or raises must be active.
     """
-    from app.artifacts.access import normalize_level
+    from app.artifacts.access import at_least, normalize_level
     from src.repositories import users_repo
     from src.service_accounts import HUMAN_KIND
 
+    stored = stored or {}
     rank = {"read": 1, "contribute": 2, "manage": 3}
     out: dict[str, str] = {}
     for entry in users:
@@ -206,9 +216,11 @@ def _resolve_share_users(users: list[ShareUser], owner_id: str | None) -> dict[s
             )
         email = (entry.email or "").strip()
         row = users_repo().get_by_email_ci(email) if email else None
-        if row is None or row.get("active") is False or (row.get("kind") or HUMAN_KIND) != HUMAN_KIND:
+        if row is None or (row.get("kind") or HUMAN_KIND) != HUMAN_KIND:
             raise HTTPException(status_code=422, detail={"error": "unknown_user", "email": email})
         user_id = str(row["id"])
+        if row.get("active") is False and not (user_id in stored and at_least(stored[user_id], level)):
+            raise HTTPException(status_code=422, detail={"error": "unknown_user", "email": email})
         if owner_id is not None and user_id == str(owner_id):
             continue
         if rank.get(level, 0) > rank.get(out.get(user_id, ""), 0):
@@ -653,7 +665,15 @@ def _validate_and_write_artifact_shares(
     if owner_id != user["id"] and not admin:
         raise HTTPException(status_code=404, detail="resource_not_found")
 
-    user_grants = _resolve_share_users(payload.users, owner_id) if payload.users is not None else None
+    user_grants = (
+        _resolve_share_users(
+            payload.users,
+            owner_id,
+            {g["user_id"]: g["level"] for g in repo.user_grants_for(resource_id)},
+        )
+        if payload.users is not None
+        else None
+    )
     groups_touched = payload.group_ids is not None or artifact_levels is not None
     group_ids: list[str] | None = None
     audience_groups: list[str] | None = None

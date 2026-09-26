@@ -618,7 +618,9 @@ html.agnes-presenting.agnes-present-scroll body {
     window.scrollTo(0, 0);
     refitCurrent();
     renderChrome();
-    history.replaceState(null, "", "#present=" + (current + 1));
+    /* Pass the document's own `history.state` through — `null` would wipe
+       whatever the author's script stored there on every slide change. */
+    history.replaceState(history.state, "", "#present=" + (current + 1));
     window.dispatchEvent(new Event("resize"));
   }
 
@@ -943,7 +945,7 @@ html.agnes-presenting.agnes-present-scroll body {
        to `#methodology`. A `#present[=N]` entry hash is dropped instead, or
        the next `hashchange`/reload would re-enter the presentation. */
     var restoredHash = originalHash && !HASH_RE.test(originalHash) ? originalHash : "";
-    history.replaceState(null, "", window.location.pathname + window.location.search + restoredHash);
+    history.replaceState(history.state, "", window.location.pathname + window.location.search + restoredHash);
     originalHash = "";
     window.scrollTo(0, savedScrollY);
     if (window.AgnesStatusBar && typeof window.AgnesStatusBar.collapse === "function") {

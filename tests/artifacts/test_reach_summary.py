@@ -331,3 +331,50 @@ def test_reach_summary_for_names_uncovered_people(monkeypatch):
     assert s["ok"] is False
     danger = next(c["text"] for c in s["checks"] if c["tone"] == "danger")
     assert danger.startswith("Carol can open this artifact directly")
+
+
+# -- people are named only to the owner/admin (PR #2961 review) -------------
+
+
+_TWO_PEOPLE = [
+    {"user_id": "u1", "name": "Bob", "level": "read"},
+    {"user_id": "u2", "name": "Carol", "level": "manage"},
+]
+
+
+@pytest.mark.parametrize("level", ["read", "contribute", "manage"])
+def test_a_non_owner_viewer_gets_a_count_never_a_grantee_name(level):
+    """Naming individuals is owner/admin-only (the People list is); anyone
+    else — a Reader included — learns only how many people are shared with
+    directly, in the who-line and in the can-manage detail."""
+    s = _summary("groups", "none", people=_TWO_PEOPLE, viewer_is_owner=False, viewer_level=level)
+    assert s["who"]["text"] == "Only people in: Finance and Leadership, plus 2 people shared directly"
+    assert s["who"]["detail"] == "Alice owns it; Leadership, 1 person shared directly can manage."
+    private = _summary("private", "none", people=_TWO_PEOPLE[:1], viewer_is_owner=False, viewer_level=level)
+    assert private["who"]["text"] == "Only 1 person shared directly"
+    blob = repr(s) + repr(private)
+    assert "Bob" not in blob and "Carol" not in blob
+
+
+@pytest.mark.parametrize("level", ["owner", "admin"])
+def test_the_owner_and_an_admin_still_see_the_grantee_names(level):
+    s = _summary("groups", "none", people=_TWO_PEOPLE, viewer_is_owner=level == "owner", viewer_level=level)
+    assert s["who"]["text"] == "Only people in: Finance and Leadership, plus Bob and Carol (shared directly)"
+    assert "Carol can manage" in s["who"]["detail"]
+
+
+def test_an_editor_is_warned_about_uncovered_people_without_their_names():
+    """A manager who is not the owner still must not be told "OK" while the
+    numbers are blocked — but the warning counts the people, never names them."""
+    s = _summary(
+        "private",
+        "shared_ok",
+        people=[{"user_id": "u1", "name": "Carol", "level": "read"}],
+        uncovered_people_names=["Carol"],
+        viewer_is_owner=False,
+        viewer_level="manage",
+    )
+    assert s["ok"] is False
+    danger = next(c["text"] for c in s["checks"] if c["tone"] == "danger")
+    assert danger.startswith("1 person shared directly can open this artifact but the account may not serve")
+    assert "Carol" not in repr(s)

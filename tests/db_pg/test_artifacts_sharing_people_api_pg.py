@@ -458,6 +458,68 @@ def test_detail_shared_with_lists_people(env):
     assert "Only Bob" in detail.text
 
 
+def test_a_reader_is_told_how_many_people_not_who(env):
+    """Naming individual grantees is for the owner/admin (the People list
+    is); a Reader opening the page learns only a count — never another
+    grantee's name or email (PR #2961 review, security)."""
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id="cara1", email="cara@test.com", name="Cara Secret")
+    c, tok = env["c"], env["tok"]
+    pid = env["pub"]["id"]
+    people = [{"email": "bob@test.com", "level": "read"}, {"email": "cara@test.com", "level": "manage"}]
+    r = c.put(_url(env), json={"users": people}, headers=tok)
+    assert r.status_code == 200, r.text
+
+    bob = _auth(create_access_token("bob1", "bob@test.com"))
+    reader = c.get(f"/artifacts/{pid}", headers=bob)
+    assert reader.status_code == 200, reader.text
+    assert "Only 2 people shared directly" in reader.text
+    assert "Cara Secret" not in reader.text and "cara@test.com" not in reader.text
+    # The API the page's dialog reads is owner/admin-only as well.
+    assert c.get(_url(env), headers=bob).status_code in (403, 404)
+
+    for manager in (tok, env["admin"]):
+        page = c.get(f"/artifacts/{pid}", headers=manager).text
+        assert "Only Bob and Cara Secret" in page
+
+
+def test_removing_a_person_keeps_a_deactivated_grantee(env):
+    """Removing one person resends the remaining list; a stored grantee who
+    was deactivated since must not make that PUT fail — they are retained,
+    not granted. Adding or raising a deactivated account still refuses."""
+    from src.repositories import users_repo
+
+    users_repo().create(id="cara1", email="cara@test.com", name="Cara")
+    users_repo().create(id="dan1", email="dan@test.com", name="Dan")
+    c, tok = env["c"], env["tok"]
+    people = [
+        {"email": "bob@test.com", "level": "contribute"},
+        {"email": "cara@test.com", "level": "read"},
+        {"email": "dan@test.com", "level": "read"},
+    ]
+    assert c.put(_url(env), json={"users": people}, headers=tok).status_code == 200
+    users_repo().update("bob1", active=False)
+    users_repo().update("dan1", active=False)
+
+    # Drop Cara; Bob is retained at a lower level, Dan as he was.
+    kept = [{"email": "bob@test.com", "level": "read"}, {"email": "dan@test.com", "level": "read"}]
+    r = c.put(_url(env), json={"users": kept}, headers=tok)
+    assert r.status_code == 200, r.text
+    assert _user_levels(env["pub"]["id"]) == {"bob1": "read", "dan1": "read"}
+
+    raised = c.put(_url(env), json={"users": [{"email": "bob@test.com", "level": "manage"}]}, headers=tok)
+    assert raised.status_code == 422, raised.text
+    assert raised.json()["detail"]["error"] == "unknown_user"
+
+    # Once removed, re-adding the deactivated account is a new grant: refused.
+    assert c.put(_url(env), json={"users": []}, headers=tok).status_code == 200
+    readd = c.put(_url(env), json={"users": [{"email": "dan@test.com", "level": "read"}]}, headers=tok)
+    assert readd.status_code == 422, readd.text
+    assert readd.json()["detail"]["error"] == "unknown_user"
+
+
 def _store_uncovered_group(env) -> None:
     """Share the artifact with ``team-b`` — outside the account's audience —
     behind the guard's back (the audience narrowed after the group share)."""

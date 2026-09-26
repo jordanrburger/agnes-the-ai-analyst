@@ -396,6 +396,17 @@ def test_present_js_reenters_on_hashchange():
     assert re.search(r'addEventListener\("hashchange",\s*tryHashEntry\)', js)
 
 
+def test_present_js_keeps_the_documents_history_state():
+    """Every URL change the presenter makes (slide change, exit) passes the
+    current ``history.state`` through, so a document that stores its own
+    state there does not lose it to presentation mode (PR #2961 review)."""
+    js = _code(STATIC / "present.js")
+    calls = re.findall(r"history\.replaceState\(([^,]+),", js)
+    assert calls, "present.js no longer changes the URL — update this test"
+    assert all(arg.strip() == "history.state" for arg in calls), calls
+    assert "pushState" not in js
+
+
 def test_present_js_auto_starts_only_at_initial_load():
     """``presentation="start"`` (fix round 2, spec §3 Entry) enters on load
     exactly like ``#present``, but only the initial-load check -- never the
