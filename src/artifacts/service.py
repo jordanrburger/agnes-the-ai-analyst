@@ -362,7 +362,8 @@ class ArtifactsService:
         :meth:`submit_version`. See the module docstring for the ordering.
 
         ``rename_to`` (a live version's explicitly requested title) renames
-        the artifact in transaction B, with the head move it belongs to.
+        the artifact in transaction B, with the head move it belongs to —
+        and only if this version is the head that move produced.
 
         ``summary``/``keywords`` (already normalized) ride transaction A on
         the reserved row — a version's summary is written with it, never
@@ -455,12 +456,15 @@ class ArtifactsService:
                     queries_hash=queries.hash,
                 )
             if state == "live":
-                self.repo.recompute_head(conn, artifact_id)
+                head = self.repo.recompute_head(conn, artifact_id)
                 # The artifact's ref is the provenance of its HEAD, so a
                 # live version without a design system clears it rather than
                 # leaving the previous one claiming credit.
                 self.repo.update_settings_in(conn, artifact_id, design_system_ref=design_system_ref)
-                if rename_to is not None:
+                # Only when this version became the head: an older upload
+                # finalising after a newer one (or a pin elsewhere) must not
+                # relabel the document readers are actually served.
+                if rename_to is not None and head == number:
                     self.repo.update_settings_in(conn, artifact_id, title=rename_to)
         if not summary:
             self._enqueue_summary(artifact_id, number)
