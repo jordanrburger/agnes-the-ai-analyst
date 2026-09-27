@@ -122,8 +122,8 @@ def test_grant_write_is_id_based_not_name_based(e2e_env, monkeypatch):
 
 
 def test_group_name_resolves_after_the_lock_is_held(e2e_env, monkeypatch):
-    """Devin review, PR #2883: resolving the group's id *before* acquiring
-    ``_lock`` left a stale id if the group was deleted while a contribution
+    """Resolving the group's id *before* acquiring ``_lock`` left a stale
+    id if the group was deleted while a contribution
     queued behind another marketplace operation holding the lock — the
     write would then fail after the skill was already published, instead of
     the correct "leave it ungranted" outcome. The fix moved resolution to

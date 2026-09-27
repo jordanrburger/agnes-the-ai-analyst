@@ -241,9 +241,9 @@ def contribute_skill(
         #    group is not locked against deletion while it waits: resolving
         #    early left a stale id that could point at a group deleted in
         #    the meantime, so the write would fail *after* the skill was
-        #    already published (Devin review, PR #2883). Resolving this late
-        #    still leaves a much smaller window (steps 1-4 above) than none
-        #    at all, but that's the same window the pre-refactor code had.
+        #    already published. Resolving this late still leaves a much
+        #    smaller window (steps 1-4 above) than none at all, but that's
+        #    the same window the pre-refactor code had.
         group_id = _resolve_group_id(grant_group)
         if group_id is None:
             logger.warning("contribute: group %r not found; skill left ungranted", grant_group)
