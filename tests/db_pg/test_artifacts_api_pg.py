@@ -449,6 +449,18 @@ def test_api_expiry_reminder_days_out_of_range_is_422(state_backend, seeded_app_
         assert r.json()["detail"]["error"] == "invalid_reminder_days"
 
 
+def test_api_expiry_reminder_days_fraction_is_422(state_backend, seeded_app_both):
+    """Devin 4113437190: a fractional day count (e.g. from a client that
+    forgot to validate) is rejected outright rather than silently truncated."""
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    r = c.patch(base, json={"expiry_reminder_days": 1.5}, headers=tok)
+    assert r.status_code == 422, r.text
+
+
 def test_api_expiry_reminder_agent_must_be_runnable_by_the_owner(state_backend, seeded_app_both):
     """``422 invalid_reminder_agent`` for a slug the owner does not own and
     was not granted (spec §1: "an agent the owner may run")."""

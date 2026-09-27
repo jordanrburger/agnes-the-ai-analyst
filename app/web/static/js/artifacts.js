@@ -820,7 +820,17 @@
         const remindDaysInput = $("pd-remind-days");
         if (remindDaysInput && !remindDaysInput.disabled) {
           const raw = remindDaysInput.value.trim();
-          body.expiry_reminder_days = raw === "" ? null : parseInt(raw, 10);
+          if (raw === "") {
+            body.expiry_reminder_days = null;
+          } else if (!/^\d+$/.test(raw) || Number(raw) > 365) {
+            // A whole number 0-365, or blank for the instance default —
+            // reject anything else (e.g. "1.5") here rather than truncating
+            // it with parseInt, which would silently save the wrong value.
+            await window.alertModal("Remind before expiry (days) must be a whole number between 0 and 365.");
+            return;
+          } else {
+            body.expiry_reminder_days = Number(raw);
+          }
         }
         const remindEditorsBox = $("pd-remind-editors");
         if (remindEditorsBox) body.expiry_remind_editors = remindEditorsBox.checked;

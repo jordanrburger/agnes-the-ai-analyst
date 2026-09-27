@@ -290,6 +290,33 @@ def test_webhooks_subscribed_to_expiry_get_the_expiry_kind(repo, svc, sent):
     assert body["event_id"].startswith("evt_")
 
 
+def test_one_failed_webhook_enqueue_does_not_skip_the_rest(repo, svc, sent, monkeypatch):
+    """Devin 4113437137: an exception enqueueing the 2nd of 3 webhooks must
+    not drop the 3rd, and the notice records the incomplete fan-out."""
+    svc._webhooks = _FakeWebhooks(
+        [
+            {"id": "awh_1", "artifact_id": "p1", "events": ["expiry"], "active": True},
+            {"id": "awh_2", "artifact_id": "p1", "events": ["expiry"], "active": True},
+            {"id": "awh_3", "artifact_id": "p1", "events": ["expiry"], "active": True},
+        ]
+    )
+    jobs = sent["jobs"]
+    real_enqueue = jobs.enqueue
+
+    def _flaky_enqueue(kind, payload, idempotency_key=None, **kw):
+        if kind == "artifact-webhook-deliver" and payload.get("webhook_id") == "awh_2":
+            raise RuntimeError("enqueue boom")
+        return real_enqueue(kind, payload, idempotency_key, **kw)
+
+    monkeypatch.setattr(jobs, "enqueue", _flaky_enqueue)
+    _, result = _run(repo, svc, DEADLINE + timedelta(hours=1))
+    assert result["delivered"] == 1
+    hook_ids = [p["webhook_id"] for k, p, _key in jobs.enqueued if k == "artifact-webhook-deliver"]
+    assert hook_ids == ["awh_1", "awh_3"]
+    (notice,) = _notices(repo)
+    assert notice["last_error"] == "failed: webhooks"
+
+
 @pytest.fixture
 def agent_env(monkeypatch):
     state = {"runnable": True}

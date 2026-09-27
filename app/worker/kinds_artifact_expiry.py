@@ -189,16 +189,20 @@ def _send_people(recipients: list[dict], headline: str, link: str) -> list[str]:
     return [name for name, bad in (("email", email_failed), ("chat", chat_failed)) if bad]
 
 
-def _send_webhooks(svc: Any, artifact: dict, phase: str, notice_id: str | None = None) -> None:
+def _send_webhooks(svc: Any, artifact: dict, phase: str, notice_id: str | None = None) -> bool:
+    """Fan out to every active ``expiry``-subscribed webhook. Returns
+    ``True`` when at least one hook could not be enqueued — a failure on one
+    hook is logged and never stops the rest from being queued."""
     from src.artifacts.ids import prefixed
     from src.repositories import jobs_repo
 
     hooks = [h for h in svc.webhooks.list(artifact["id"]) if h.get("active") and "expiry" in (h.get("events") or [])]
     if not hooks:
-        return
+        return False
     url = svc.reader_urls(artifact).get("url")
     ts = datetime.now(UTC).isoformat()
     jobs = jobs_repo()
+    any_failed = False
     for hook in hooks:
         body = {
             "event": "artifact.changed",
@@ -222,7 +226,17 @@ def _send_webhooks(svc: Any, artifact: dict, phase: str, notice_id: str | None =
             "phase": phase,
             "notice_id": notice_id,
         }
-        jobs.enqueue("artifact-webhook-deliver", {"webhook_id": hook["id"], "body": body, "expiry": expiry})
+        try:
+            jobs.enqueue("artifact-webhook-deliver", {"webhook_id": hook["id"], "body": body, "expiry": expiry})
+        except Exception:
+            logger.warning(
+                "artifacts-expiry-reminders: could not enqueue expiry webhook %s for %s",
+                hook.get("id"),
+                artifact["id"],
+                exc_info=True,
+            )
+            any_failed = True
+    return any_failed
 
 
 def record_webhook_delivery_failed(job: dict) -> None:
@@ -311,7 +325,8 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
         logger.warning("artifacts-expiry-reminders: people delivery failed for %s", artifact["id"], exc_info=True)
         failed.append("people")
     try:
-        _send_webhooks(svc, artifact, notice["phase"], notice["id"])
+        if _send_webhooks(svc, artifact, notice["phase"], notice["id"]):
+            failed.append("webhooks")
     except Exception:
         logger.warning("artifacts-expiry-reminders: webhook fan-out failed for %s", artifact["id"], exc_info=True)
         failed.append("webhooks")

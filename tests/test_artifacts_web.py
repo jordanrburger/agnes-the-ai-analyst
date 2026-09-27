@@ -940,9 +940,7 @@ def test_list_page_owner_links_are_capped_at_three(web_client, owner_headers, fa
     assert text.count("Show only artifacts owned by") == 3
 
 
-def test_list_page_owner_chip_label_comes_from_the_scoped_owner_set(
-    web_client, owner_headers, fake_service, owner_set
-):
+def test_list_page_owner_chip_label_comes_from_the_scoped_owner_set(web_client, owner_headers, fake_service, owner_set):
     _make_pub(fake_service, "Owned doc")
     # No row of u-renat is on the page, but the owner is in the visible set.
     text = web_client.get("/artifacts?owner=u-renat", headers=owner_headers).text
@@ -1658,6 +1656,31 @@ def test_lifecycle_reminder_days_disabled_when_enforced(web_client, owner_header
     assert "disabled" in remind_days_field
     assert "An admin enforces one reminder lead time" in remind_days_field
     assert "Default (21)" in remind_days_field
+
+
+def test_lifecycle_reminder_days_field_constrains_to_whole_days(web_client, owner_headers, fake_service):
+    """Devin 4113437190: the input itself hints the accepted range so a
+    browser's native number-stepper and validation UI reject a fraction
+    before the save handler ever sees it."""
+    pub = _make_pub(fake_service, "Range doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
+    assert 'min="0"' in remind_days_field
+    assert 'max="365"' in remind_days_field
+    assert 'step="1"' in remind_days_field
+
+
+def test_save_settings_js_rejects_fractional_reminder_days(monkeypatch):
+    """Devin 4113437190: ``parseInt`` truncates "1.5" to 1 instead of
+    rejecting it — the save handler must validate the whole string, not
+    coerce it."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    handler = js[js.index('$("pd-save-settings")') : js.index('$("pd-save-readers")')]
+    assert "parseInt(raw, 10)" not in handler
+    assert "/^\\d+$/.test(raw)" in handler
 
 
 def test_for_readers_panel_has_presentation_and_reader_menu(web_client, owner_headers, fake_service):

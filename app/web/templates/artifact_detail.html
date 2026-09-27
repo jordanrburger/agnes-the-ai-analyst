@@ -812,7 +812,7 @@
          hint=('An admin enforces one reminder lead time for every artifact.'
                if pub.expiry_reminder_enforced else
                '0 turns reminders off; leave blank for the instance default.'),
-         attrs=('disabled' if pub.expiry_reminder_enforced else '')) }}
+         attrs=('min="0" max="365" step="1"' ~ (' disabled' if pub.expiry_reminder_enforced else ''))) }}
     {# The agent runs as the owner, so only the owner (or an admin) picks it
        (`403 agent_owner_only` otherwise); an Editor sees it, disabled. #}
     {{ ds.drawer_field(id='pd-remind-agent', label='Send to agent', type='text',
