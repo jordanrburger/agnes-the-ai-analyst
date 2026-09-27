@@ -48,7 +48,6 @@ def test_update_with_title_renames_artifact(state_backend, seeded_app_both):
     assert c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()["title"] == "New"
 
 
-
 def test_update_title_does_not_rename_when_the_version_is_not_the_head(state_backend, seeded_app_both):
     """A pinned head keeps serving v1, so v2's title must not relabel it."""
     _pg(state_backend)
@@ -64,6 +63,7 @@ def test_update_title_does_not_rename_when_the_version_is_not_the_head(state_bac
     assert r.status_code == 201, r.text
     got = c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()
     assert got["head_version"] == 1 and got["title"] == "Old"
+
 
 def test_update_without_title_keeps_the_artifact_name(state_backend, seeded_app_both):
     """A title derived from the new version's own <h1> never renames it."""
