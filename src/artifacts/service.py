@@ -818,6 +818,11 @@ class ArtifactsService:
         membership, read under the lock like the owner and the grants. A
         caller the route resolved as ``admin`` whose membership was revoked
         while this write waited is refused (PR #2969 review, round 3).
+        ``is_user_admin`` reads the membership from the database on every
+        call (the resolver is cache-less, see ``app/auth/access.py``), so the
+        answer reflects a revocation that committed while this write waited;
+        ``tests/db_pg/test_artifacts_reach_races_pg.py::test_revoked_admin_*``
+        pin that for every caller of this method.
         """
         from app.artifacts.access import at_least
 
