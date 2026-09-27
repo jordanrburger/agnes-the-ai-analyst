@@ -15564,12 +15564,29 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         people=people,
     )
 
+    # For readers: whether the head version is a deck its author built
+    # (explicit slide marks) or a document presentation mode will cut into
+    # slides itself. 0 = checked, not a deck; None = unknown (not a manager,
+    # no head, unreadable blob), which leaves the line out.
+    author_slides: int | None = None
+    if at_least(level, "manage") and pub.get("head_version"):
+        try:
+            import asyncio
+
+            from src.artifacts.slides import author_slide_count
+
+            # Object-store read + parse, off the event loop.
+            author_slides = await asyncio.to_thread(lambda: author_slide_count(svc.read_html_text(pub["id"])) or 0)
+        except Exception:  # noqa: BLE001 — advisory line, never the page itself
+            author_slides = None
+
     return templates.TemplateResponse(
         request,
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
             "pub": svc._decorated(pub),
+            "author_slides": author_slides,
             "level": level,
             "versions": versions,
             "head_summary": head_row.get("summary"),

@@ -1530,6 +1530,16 @@ To present cleanly, mark slides explicitly with `<section class="slide">…
 when a section should stay together as one slide despite containing its own
 sub-headings.
 
+A document published with explicit marks (rule 1) is treated as a deck its
+author built: its first version sets `presentation` to `start`, so readers
+open straight into it. This happens only at creation — a later version never
+changes a setting somebody may have chosen since. The **For readers** panel
+says which case applies ("Slides by the author" with the slide count, or
+"Not built as slides" when presentation mode will cut the document itself),
+using the same rule server-side (`src/artifacts/slides.py`). **Other links**
+carries the `#present` link, which enters presentation mode whatever the
+setting is.
+
 ## Design systems
 
 A versioned bundle of design tokens, role aliases, guidance text and

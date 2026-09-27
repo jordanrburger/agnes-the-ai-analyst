@@ -695,6 +695,27 @@ def test_presentation_defaults_to_available(svc):
     assert pub["presentation"] == "available"
 
 
+def test_an_author_deck_opens_as_a_presentation_by_default(svc):
+    deck = '<section class="slide"><h1>A</h1></section><section class="slide"><h1>B</h1></section>'
+    pub = _create(svc, content={"html": deck})
+    assert pub["presentation"] == "start"
+
+
+def test_a_later_version_never_changes_the_presentation_setting(svc):
+    pub = _create(svc)
+    deck = '<section class="slide">A</section><section class="slide">B</section>'
+    svc.submit_version(
+        actor=U1,
+        artifact_id=pub["id"],
+        content={"html": deck},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    assert svc.repo.get(pub["id"])["presentation"] == "available"
+
+
 @pytest.mark.parametrize("mode", ["off", "available", "start"])
 def test_presentation_set_each_value(svc, mode):
     pub = _create(svc)

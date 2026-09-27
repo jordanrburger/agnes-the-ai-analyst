@@ -496,6 +496,19 @@
       });
     });
 
+    // Sticky title bar: visible (and focusable) only while the header's
+    // name/actions row is scrolled out of view.
+    (function stickyBar() {
+      const bar = $("pd-stickybar");
+      const heroBar = document.querySelector(".detail-hero__bar");
+      if (!bar || !heroBar || !("IntersectionObserver" in window)) return;
+      new IntersectionObserver(function (entries) {
+        const hidden = !entries[0].isIntersecting;
+        bar.classList.toggle("is-visible", hidden);
+        bar.inert = !hidden;
+      }).observe(heroBar);
+    })();
+
     // ── Compare versions modal ───────────────────────────────────────────
     const compare = (function comparePanel() {
       const modal = $("pd-compare-modal");
@@ -1407,12 +1420,14 @@
         function () { return del(base); }
       );
     });
-    const restoreBtn = $("pd-restore");
-    if (restoreBtn) restoreBtn.addEventListener("click", function () {
-      withConfirmedAction(
-        { title: "Restore this Artifact?", message: "It becomes reachable at its link again.", confirmText: "Restore", danger: false, successMsg: "Restored" },
-        function () { return postJSON(base + "/restore", {}); }
-      );
+    // The header's Restore and its copy in the sticky title bar.
+    document.querySelectorAll("[data-pd-restore]").forEach(function (restoreBtn) {
+      restoreBtn.addEventListener("click", function () {
+        withConfirmedAction(
+          { title: "Restore this Artifact?", message: "It becomes reachable at its link again.", confirmText: "Restore", danger: false, successMsg: "Restored" },
+          function () { return postJSON(base + "/restore", {}); }
+        );
+      });
     });
     const purgeBtn = $("pd-purge");
     if (purgeBtn) purgeBtn.addEventListener("click", function () {
