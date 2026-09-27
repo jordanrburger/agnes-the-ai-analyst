@@ -1,0 +1,334 @@
+"""``src.artifacts.agent_access`` — the chat agent's read path over an
+artifact's content and live data, as the caller (spec: Ask Agnes in
+Artifacts, phase 1, task 1).
+
+Doubles for ``svc`` and ``live`` in the style of ``FakeLive`` in
+``tests/test_artifacts_data_routes.py``: only the calls the module actually
+makes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+
+from src.artifacts import agent_access
+from src.artifacts.errors import ArtifactError
+from src.artifacts.export_markdown import SOURCE_CONVERTED, SOURCE_NONE, SOURCE_ORIGINAL
+
+
+def _artifact(**overrides) -> dict:
+    base = {"id": "art-1", "head_version": 1, "data_mode": "shared"}
+    base.update(overrides)
+    return base
+
+
+# ---------------------------------------------------------------------------
+# read_content
+# ---------------------------------------------------------------------------
+
+
+class FakeService:
+    """Just the three calls ``read_content`` makes."""
+
+    def __init__(self, *, export=None, source=None, html_text="") -> None:
+        self._export = export
+        self._source = source
+        self._html_text = html_text
+        self.export_calls: list[tuple] = []
+        self.source_calls: list[tuple] = []
+
+    def export_markdown(self, artifact_id, version, *, client_key=None):
+        self.export_calls.append((artifact_id, version, client_key))
+        return self._export
+
+    def read_source(self, artifact_id, version):
+        self.source_calls.append((artifact_id, version))
+        return self._source
+
+    def read_html_text(self, artifact_id, version):
+        return self._html_text
+
+
+def test_agent_representation_prefers_author_markdown():
+    svc = FakeService(export=("a.md", "text/markdown", "Hello, author!", SOURCE_ORIGINAL))
+    artifact = _artifact()
+
+    result = agent_access.read_content(svc, artifact, "read", version=1)
+
+    assert result["representation"] == "author_markdown"
+    assert result["content"] == "Hello, author!"
+    assert result["artifact_id"] == "art-1"
+    assert result["version"] == 1
+    assert result["total_chars"] == len("Hello, author!")
+    assert result["truncated"] is False
+    assert result["sha256"] == hashlib.sha256(b"Hello, author!").hexdigest()
+
+
+def test_converted_text_when_no_markdown():
+    svc = FakeService(export=("a.md", "text/markdown", "Converted body", SOURCE_CONVERTED))
+    artifact = _artifact()
+
+    result = agent_access.read_content(svc, artifact, "read", version=1)
+
+    assert result["representation"] == "converted_text"
+    assert result["content"] == "Converted body"
+
+
+def test_html_only_document_falls_back_to_converted_text_of_html():
+    svc = FakeService(
+        export=("a.html", "text/html", "<p>hi <b>there</b></p>", SOURCE_NONE),
+        html_text="<p>hi <b>there</b></p>",
+    )
+    artifact = _artifact()
+
+    result = agent_access.read_content(svc, artifact, "read", version=1)
+
+    assert result["representation"] == "converted_text"
+    assert "hi" in result["content"] and "there" in result["content"]
+    assert "<p>" not in result["content"]
+
+
+def test_paging_covers_the_whole_text_without_gaps():
+    text = "".join(str(i % 10) for i in range(100))
+    svc = FakeService(export=("a.md", "text/markdown", text, SOURCE_ORIGINAL))
+    artifact = _artifact()
+
+    page0 = agent_access.read_content(svc, artifact, "read", version=1, offset=0, limit=40)
+    page1 = agent_access.read_content(svc, artifact, "read", version=1, offset=40, limit=40)
+    page2 = agent_access.read_content(svc, artifact, "read", version=1, offset=80, limit=40)
+
+    assert page0["content"] + page1["content"] + page2["content"] == text
+    assert page0["truncated"] is True
+    assert page1["truncated"] is True
+    assert page2["truncated"] is False
+    shas = {page0["sha256"], page1["sha256"], page2["sha256"]}
+    assert len(shas) == 1
+    assert page0["total_chars"] == 100
+
+
+def test_source_requires_manage():
+    svc = FakeService(export=("a.md", "text/markdown", "irrelevant", SOURCE_ORIGINAL))
+    artifact = _artifact()
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_content(svc, artifact, "read", version=1, representation="source")
+
+    assert exc.value.code == "insufficient_level"
+    assert exc.value.status == 403
+    assert svc.source_calls == []
+
+
+def test_source_returns_exact_html_for_editor():
+    svc = FakeService(source=("text/html; charset=utf-8", "<html>raw</html>"))
+    artifact = _artifact()
+
+    result = agent_access.read_content(svc, artifact, "manage", version=1, representation="source")
+
+    assert result["representation"] == "source_html"
+    assert result["content"] == "<html>raw</html>"
+
+
+def test_source_markdown_representation_for_editor():
+    svc = FakeService(source=("text/markdown; charset=utf-8", "# raw md"))
+    artifact = _artifact()
+
+    result = agent_access.read_content(svc, artifact, "manage", version=1, representation="source")
+
+    assert result["representation"] == "source_markdown"
+    assert result["content"] == "# raw md"
+
+
+def test_negative_offset_is_rejected():
+    svc = FakeService(export=("a.md", "text/markdown", "text", SOURCE_ORIGINAL))
+    artifact = _artifact()
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_content(svc, artifact, "read", version=1, offset=-1)
+
+    assert exc.value.code == "invalid_content"
+    assert exc.value.status == 400
+
+
+def test_limit_is_clamped_to_the_allowed_range():
+    text = "x" * 10
+    svc = FakeService(export=("a.md", "text/markdown", text, SOURCE_ORIGINAL))
+    artifact = _artifact()
+
+    huge = agent_access.read_content(svc, artifact, "read", version=1, limit=10_000_000)
+    assert huge["content"] == text
+    assert huge["truncated"] is False
+
+    tiny = agent_access.read_content(svc, artifact, "read", version=1, limit=0)
+    assert tiny["content"] == "x"
+
+
+def test_client_key_is_forwarded_to_export_markdown_for_rate_limiting():
+    svc = FakeService(export=("a.md", "text/markdown", "hi", SOURCE_ORIGINAL))
+    artifact = _artifact()
+
+    agent_access.read_content(svc, artifact, "read", version=1, client_key="user-7")
+
+    assert svc.export_calls == [("art-1", 1, "user-7")]
+
+
+# ---------------------------------------------------------------------------
+# read_query
+# ---------------------------------------------------------------------------
+
+
+class FakeManifest:
+    def __init__(self, description: str | None = "monthly revenue") -> None:
+        self._description = description
+
+    def get(self, name):
+        from types import SimpleNamespace
+
+        if self._description is None:
+            return None
+        return SimpleNamespace(name=name, description=self._description)
+
+
+class FakeLive:
+    def __init__(self) -> None:
+        self.snapshots: dict[str, dict | None] = {}
+        self.viewer_snapshots: dict[str, dict | None] = {}
+        self.refresh_result: dict | None = None
+        self.refresh_calls: list[dict] = []
+        self.snapshot_calls: list[tuple] = []
+        self.manifest_obj = FakeManifest()
+        self.no_such_query: bool = False
+
+    def manifest(self, artifact):
+        return self.manifest_obj
+
+    def snapshot(self, artifact, name, *, viewer=None):
+        self.snapshot_calls.append((artifact["id"], name, viewer))
+        if self.no_such_query:
+            raise ArtifactError("no_such_query", 404, f"this artifact has no query named {name!r}")
+        if viewer is not None:
+            return self.viewer_snapshots.get(name)
+        return self.snapshots.get(name)
+
+    def refresh_viewer(self, artifact, *, viewer):
+        self.refresh_calls.append(viewer)
+        return self.refresh_result or {"results": {}}
+
+
+def _row(row_count=1):
+    return {
+        "columns": ["n"],
+        "rows": [[7]],
+        "row_count": row_count,
+        "truncated": False,
+        "refreshed_at": "2026-09-27T10:00:00+00:00",
+    }
+
+
+def test_viewer_query_serves_the_viewers_cached_snapshot(monkeypatch):
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda artifact, number: None)
+    artifact = _artifact(data_mode="viewer")
+    live = FakeLive()
+    live.viewer_snapshots["revenue"] = _row()
+
+    result = agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+
+    assert result["rows"] == [[7]]
+    assert result["mode"] == "viewer"
+    assert result["description"] == "monthly revenue"
+    assert live.refresh_calls == []
+
+
+def test_viewer_query_without_cache_refreshes_once(monkeypatch):
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda artifact, number: None)
+    artifact = _artifact(data_mode="viewer")
+    live = FakeLive()
+    live.viewer_snapshots["revenue"] = None
+    live.refresh_result = {"results": {"revenue": _row(row_count=2)}}
+
+    result = agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+
+    assert result["row_count"] == 2
+    assert len(live.refresh_calls) == 1
+
+
+def test_held_viewer_version_runs_nothing(monkeypatch):
+    monkeypatch.setattr(
+        "src.artifacts.code_review.viewer_hold",
+        lambda artifact, number: {"state": "pending", "error": "code_review_pending", "message": "held"},
+    )
+    artifact = _artifact(data_mode="viewer")
+    live = FakeLive()
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+
+    assert exc.value.status == 409
+    assert live.snapshot_calls == []
+    assert live.refresh_calls == []
+
+
+def test_shared_query_checks_audience_first(monkeypatch):
+    def _boom(artifact, **kwargs):
+        raise ArtifactError("audience_exceeded", 409, "beyond audience")
+
+    monkeypatch.setattr("src.artifacts.audience.require_audience", _boom)
+    artifact = _artifact(data_mode="shared")
+    live = FakeLive()
+    live.snapshots["revenue"] = _row()
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+
+    assert exc.value.code == "audience_exceeded"
+    assert live.snapshot_calls == []
+
+
+def test_shared_query_returns_the_snapshot(monkeypatch):
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kwargs: None)
+    artifact = _artifact(data_mode="shared")
+    live = FakeLive()
+    live.snapshots["revenue"] = _row()
+
+    result = agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+
+    assert result["mode"] == "shared"
+    assert result["rows"] == [[7]]
+
+
+def test_shared_query_with_no_snapshot_yet(monkeypatch):
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kwargs: None)
+    artifact = _artifact(data_mode="shared")
+    live = FakeLive()
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+
+    assert exc.value.code == "no_snapshot"
+    assert exc.value.status == 404
+
+
+def test_data_disabled_artifact():
+    artifact = _artifact(data_mode="none")
+    live = FakeLive()
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+
+    assert exc.value.code == "data_disabled"
+    assert exc.value.status == 409
+    assert live.snapshot_calls == []
+
+
+def test_unknown_query_name_propagates_no_such_query(monkeypatch):
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kwargs: None)
+    artifact = _artifact(data_mode="shared")
+    live = FakeLive()
+    live.no_such_query = True
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_query(artifact, "nope", viewer={"id": "u1"}, live=live)
+
+    assert exc.value.code == "no_such_query"
+    assert exc.value.status == 404
