@@ -266,6 +266,51 @@ def test_viewer_query_without_cache_refreshes_once(monkeypatch):
     assert len(live.refresh_calls) == 1
 
 
+def test_viewer_mode_restricted_principal_refused_before_any_live_call(monkeypatch):
+    from app.auth.session_principal import AgentPrincipal
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda artifact, number: None)
+    artifact = _artifact(data_mode="viewer")
+    live = FakeLive()
+    live.viewer_snapshots["revenue"] = _row()
+    principal = AgentPrincipal(
+        session_id="s1",
+        agent_id="a1",
+        owner_user_id="u1",
+        owner_email="owner@example.com",
+        intersection={},
+    )
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_query(artifact, "revenue", level="read", viewer=principal, live=live)
+
+    assert exc.value.code == "principal_not_supported"
+    assert exc.value.status == 403
+    assert live.snapshot_calls == []
+    assert live.refresh_calls == []
+
+
+def test_shared_mode_restricted_principal_still_works(monkeypatch):
+    from app.auth.session_principal import AgentPrincipal
+
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kwargs: None)
+    artifact = _artifact(data_mode="shared")
+    live = FakeLive()
+    live.snapshots["revenue"] = _row()
+    principal = AgentPrincipal(
+        session_id="s1",
+        agent_id="a1",
+        owner_user_id="u1",
+        owner_email="owner@example.com",
+        intersection={},
+    )
+
+    result = agent_access.read_query(artifact, "revenue", level="read", viewer=principal, live=live)
+
+    assert result["rows"] == [[7]]
+    assert result["mode"] == "shared"
+
+
 def test_held_viewer_version_runs_nothing(monkeypatch):
     monkeypatch.setattr(
         "src.artifacts.code_review.viewer_hold",

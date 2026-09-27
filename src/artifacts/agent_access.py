@@ -8,10 +8,13 @@ caller's resolved ``level`` (``require_artifact_level``'s stored value, or
 themselves — a route that merely passes it through gets the same 404/403
 behaviour the reader host and the main-origin API already give a human.
 
-Both functions return data, never anything executed: ``read_content``
-serves text, and ``read_query`` serves a query's last stored result — it
-never runs SQL itself, that is ``LiveDataService``'s job and every guard
-below (level, viewer hold, audience) runs before it is asked.
+Both functions return data: ``read_content`` never runs anything, only
+formats already-built text. ``read_query`` also never runs SQL directly, but
+in ``viewer`` mode a cache miss calls ``LiveDataService.refresh_viewer``,
+which DOES run the artifact's queries — as the caller, charged against the
+caller's own daily refresh cap — before answering; every guard below
+(level, restricted-principal check, viewer hold, audience) runs before that
+call is made.
 """
 
 from __future__ import annotations
@@ -158,6 +161,21 @@ def read_query(artifact: dict, name: str, *, level: str, viewer: dict, live: Any
         require_audience(artifact)
         snapshot = live.snapshot(artifact, name)
     elif mode == "viewer":
+        from app.auth.session_principal import PRINCIPAL_TYPES
+
+        if isinstance(viewer, PRINCIPAL_TYPES) or not isinstance(viewer, dict):
+            # A restricted principal (agent / co-session / data-app viewer)
+            # carries no per-user identity ``LiveDataService`` can key a
+            # cache on — ``_viewer_id`` answers ``None`` for every one of
+            # them, so without this check every restricted caller would
+            # share one viewer's cached rows. Same code/shape as
+            # ``app/artifacts/access.py::require_person``.
+            raise ArtifactError(
+                "principal_not_supported",
+                403,
+                "this action needs a person's own credential, not an agent or shared-session one",
+            )
+
         from src.artifacts.code_review import hold_error, viewer_hold
 
         hold = viewer_hold(artifact, artifact.get("head_version"))

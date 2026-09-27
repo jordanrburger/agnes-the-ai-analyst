@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import typer
 
@@ -652,15 +653,14 @@ def read(
     ``--source`` needs at least Editor access. When the result is
     truncated, re-run with ``--offset <printed offset>`` to keep reading.
     """
-    resp = api_get(
-        f"{_BASE}/{artifact_id}/content",
-        params={
-            "version": version,
-            "representation": "source" if source else "agent",
-            "offset": offset,
-            "limit": limit,
-        },
-    )
+    params: dict = {
+        "representation": "source" if source else "agent",
+        "offset": offset,
+        "limit": limit,
+    }
+    if version is not None:
+        params["version"] = version
+    resp = api_get(f"{_BASE}/{artifact_id}/content", params=params)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     body = resp.json()
@@ -684,7 +684,7 @@ def query(
     Exits non-zero when ``error`` is set and there are no rows — a query
     failure or a revoked access, not a legitimate empty result.
     """
-    resp = api_get(f"{_BASE}/{artifact_id}/data/{name}")
+    resp = api_get(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}")
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     body = resp.json()

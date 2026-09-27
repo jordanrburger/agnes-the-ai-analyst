@@ -4004,6 +4004,22 @@ function _agentStartMessage(err) {
   return "Could not start a chat with that agent.";
 }
 
+/** Same shape as `_agentStartMessage` — the cap and rate-limit sentences are
+ *  shared — but the `?artifact=` deep link's fallback names what was really
+ *  happening: a `/chat?artifact=` session most often fails to start because
+ *  the caller lost read access to that artifact between opening the reader
+ *  and following its "Discuss with Agnes" link, not a generic agent-start
+ *  failure the reader has no agent to blame for. */
+function _artifactStartMessage(err) {
+  const code = String((err && err.code) || "");
+  const msg = String((err && err.message) || "");
+  if (code === "concurrency_cap") return SAY.conversationCap;
+  if (code || msg.includes("429")) {
+    return chatErrorCopy(msg, code);
+  }
+  return "Could not open a conversation about this artifact — you may not have access to it.";
+}
+
 /** What the LANDING says when a send could not start a conversation, and what
  *  to list under it.
  *
@@ -13312,7 +13328,10 @@ if (_recoveredDraftAttachments.length) {
     newChat(null, _artifactId).catch((err) => {
       console.error("chat: could not start a session about this artifact", err);
       if (!handleExpiredSession(err) && window.appToast) {
-        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
+        window.appToast({
+          kind: requestErrorTone(err.status, err.code || err.message),
+          msg: _artifactStartMessage(err),
+        });
       }
       showCapabilities();
       _syncAgentIdentity();

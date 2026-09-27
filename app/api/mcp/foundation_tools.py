@@ -7509,10 +7509,13 @@ def register_foundation_tools(
         to keep reading. Mirrors ``GET /api/artifacts/{id}/content``.
         """
         artifact_id = await _artifact_id(artifact_id)
+        params: dict = {"representation": representation, "offset": offset, "limit": limit}
+        if version is not None:
+            params["version"] = version
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/content",
-                params={"version": version, "representation": representation, "offset": offset, "limit": limit},
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )

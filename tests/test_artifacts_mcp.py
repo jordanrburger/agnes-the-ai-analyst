@@ -1416,7 +1416,7 @@ def test_artifact_read_and_query_are_foundation_tools():
 
 def test_artifact_read_and_query_are_read_only():
     pytest.importorskip("mcp", reason="mcp package not installed")
-    import app.api.mcp_http as mcp_http
+    from app.api import mcp_http
 
     tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
     for name in ("artifact_read", "artifact_query"):
@@ -1460,7 +1460,23 @@ def test_artifact_read_source_representation():
 
     params = mock_get.call_args[1]["params"]
     assert params["representation"] == "source"
-    assert params["version"] is None
+    assert "version" not in params
+
+
+def test_artifact_read_omits_version_param_when_not_given():
+    """httpx 0.28 sends `?version=` for a None-valued param, and FastAPI's
+    `int | None = Query(ge=1)` answers 422 to that — omit the key entirely."""
+    mod = _import_mod()
+    data = {"content": "hello", "truncated": False}
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp(data))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        _run(mod.artifact_read("pub1"))
+
+    params = mock_get.call_args[1]["params"]
+    assert "version" not in params
 
 
 def test_artifact_query_calls_the_data_by_name_route():

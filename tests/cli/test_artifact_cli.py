@@ -1411,6 +1411,22 @@ def test_read_source_sends_representation_source(runner, api):
     assert api.calls[-1][2]["params"]["representation"] == "source"
 
 
+def test_read_omits_version_param_when_not_given(runner, api):
+    """httpx 0.28 sends `?version=` for a None-valued param, and FastAPI's
+    `int | None = Query(ge=1)` answers 422 to that — omit the key entirely."""
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json={"content": "hello", "truncated": False}))
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "version" not in api.calls[-1][2]["params"]
+
+
+def test_read_sends_version_param_when_given(runner, api):
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json={"content": "hello", "truncated": False}))
+    result = runner.invoke(app, ["artifact", "read", "p1", "--version", "3"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["version"] == 3
+
+
 def test_read_not_found_hints(runner, api):
     api.route(
         "GET",
@@ -1443,6 +1459,31 @@ def test_query_renders_table_with_header(runner, api):
     assert result.exit_code == 0, result.output
     assert "month" in result.output and "value" in result.output
     assert "2026-01" in result.output
+
+
+def test_query_url_quotes_a_name_containing_a_slash(runner, api):
+    """A query name that itself contains `/` must not be interpolated
+    unquoted into the URL path — it would otherwise be read as an extra
+    path segment."""
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/rev%2Fq",
+        httpx.Response(
+            200,
+            json={
+                "name": "rev/q",
+                "columns": ["n"],
+                "rows": [[1]],
+                "row_count": 1,
+                "truncated": False,
+                "refreshed_at": "2026-09-27T00:00:00Z",
+                "error": None,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "rev/q"])
+    assert result.exit_code == 0, result.output
+    assert "n" in result.output
     assert "as of 2026-09-27T00:00:00Z" in result.output
 
 
