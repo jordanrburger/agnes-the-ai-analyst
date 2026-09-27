@@ -314,6 +314,16 @@ html.agnes-presenting .pubmenu { display: none; }
 
   function renderFreshness() {
     var info = state();
+    if (info && info.disconnected) {
+      /* The data token could not be renewed: nothing more will load. The
+         status bar (always present, unlike this menu) carries the "reload"
+         instruction; the menu only stops claiming the data is current. */
+      freshRow.hidden = false;
+      freshLine.textContent = "Live data disconnected";
+      freshNote.textContent = "";
+      refreshBtn.hidden = true;
+      return;
+    }
     if (!info || info.mode === "none") { freshRow.hidden = true; return; }
     freshRow.hidden = false;
     if (info.held) {
@@ -356,6 +366,7 @@ html.agnes-presenting .pubmenu { display: none; }
   /* The helper's tag is appended AFTER this one, so `window.Agnes` does not
      exist yet; its first manifest arrives as this event. */
   document.addEventListener("agnes:data", renderFreshness);
+  document.addEventListener("agnes:data-disconnected", renderFreshness);
 
   if (mayComment) {
     item(

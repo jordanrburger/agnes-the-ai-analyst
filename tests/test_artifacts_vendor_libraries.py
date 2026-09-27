@@ -22,13 +22,9 @@ from src.artifacts.tokens import TokenLimits, validate_document
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_DIR = REPO_ROOT / "src" / "_builtin_marketplace" / "plugins" / "artifact-publisher"
 
-# Every markdown file a user's agent actually reads for this plugin.
-SKILL_FILES = [
-    PLUGIN_DIR / "skills" / "artifact-publisher" / "SKILL.md",
-    PLUGIN_DIR / "skills" / "artifact-publisher" / "references" / "visualizations.md",
-    PLUGIN_DIR / "skills" / "artifact-live-data" / "SKILL.md",
-    PLUGIN_DIR / "skills" / "artifact-collaboration" / "SKILL.md",
-]
+# Every markdown file a user's agent may read for this plugin -- globbed, so a
+# new skill or reference file is checked the day it is added.
+SKILL_FILES = sorted(PLUGIN_DIR.rglob("*.md"))
 
 SCRIPT_SRC_RE = re.compile(r'<script[^>]*\bsrc="([^"]*)"')
 LINK_HREF_RE = re.compile(r'<link[^>]*\bhref="([^"]*)"')

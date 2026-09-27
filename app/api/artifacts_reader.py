@@ -80,8 +80,10 @@ from app.artifacts.reader_auth import (
     PasswordChallenge,
     ReaderContext,
     csrf_ok,
+    data_token_ttl,
     mint_csrf,
     mint_data_token,
+    renew_data_token,
     resolve_reader_context,
     safe_return_path,
     set_csrf_cookie,
@@ -1044,6 +1046,7 @@ def context() -> Response:
                 "/p/{share_id}/data/{name}",
                 "/p/{share_id}/data/refresh",
                 "/p/{share_id}/data/jobs/{job_id}",
+                "/p/{share_id}/data/token",
             ],
             "helper": "/_static/agnes-artifact.js",
             "helper_api": [
@@ -1671,7 +1674,8 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
         read_only=ctx.read_only,
         binding=ctx.binding,
     )
-    return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token)).encode("utf-8")
+    ttl = data_token_ttl(ctx.binding)
+    return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl)).encode("utf-8")
 
 
 def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
@@ -2619,6 +2623,20 @@ def data_job(job_id: str, ctx: DataContext = _DATA) -> Response:
     )
 
 
+@router.post("/p/{share_id}/data/token", dependencies=[Depends(_require_host_scope)])
+def data_token_renew(request: Request, share_id: str) -> Response:
+    """Trade a still-valid data token for a fresh one (``{token, expires_in}``).
+
+    The helper calls this before its token runs out, so a page left open
+    keeps its live data. Every access rule is re-taken, not extended
+    (:func:`app.artifacts.reader_auth.renew_data_token`); an expired token
+    is refused and the page has to be reloaded. Declared before
+    ``/data/{name}`` for the same reason as ``/data/jobs``.
+    """
+    token, expires_in = renew_data_token(request, share_id)
+    return _data_json({"token": token, "expires_in": expires_in})
+
+
 @router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
 def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """One query's current result.
@@ -2687,11 +2705,17 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
         resource=f"artifact:{ctx.artifact['share_id']}",
         params={"job": job_id, "mode": mode, "surface": "reader_host"},
     )
+    # How long the helper keeps following this job: the worker's own ceiling
+    # for one run (every query of a full bundle at the configured query
+    # timeout, plus margin) -- past it, the run is no longer expected to land.
+    from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+
     return _data_json(
         {
             "job_id": job_id,
             "generation": manifest.get("generation"),
             "next_allowed_at": manifest.get("next_allowed_at"),
+            "max_wait_s": _artifacts_refresh_lease_ttl_s(),
         },
         status_code=202,
     )

@@ -57,7 +57,8 @@
   background: var(--pubstatus-danger-bg, #fbe1e1);
   color: var(--pubstatus-danger-ink, #7a1414);
 }
-.pubstatus-bar--held {
+.pubstatus-bar--held,
+.pubstatus-bar--disconnected {
   background: var(--pubstatus-hold-bg, #e7ecfd);
   color: var(--pubstatus-hold-ink, #1a2a63);
 }
@@ -183,6 +184,6 @@ html.agnes-presenting .pubstatus-badge {
   .pubstatus-draft-toggle { background: #4a3900; color: #f5d67a; }
   .pubstatus-bar--valid { background: #16233d; color: #b3c0d1; }
   .pubstatus-bar--expired { background: #3d1616; color: #f5a9a9; }
-  .pubstatus-bar--held { background: #16233d; color: #9dbaff; }
+  .pubstatus-bar--held, .pubstatus-bar--disconnected { background: #16233d; color: #9dbaff; }
   .pubstatus-badge { background: #e7edf5; color: #0b1119; }
 }

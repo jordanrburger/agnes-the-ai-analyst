@@ -188,7 +188,9 @@ def create(
         None, "--comments-visible/--comments-private", help="Comments visible to everyone who can open it (default on)"
     ),
     password: bool = typer.Option(False, "--password", help="Prompt (hidden) for a password (public links only)"),
-    design_system: str | None = typer.Option(None, "--design-system", help="Design system id or slug"),
+    design_system: str | None = typer.Option(
+        None, "--design-system", help="Design system version: <id or slug>@<version> (the @<version> is required)"
+    ),
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
@@ -275,7 +277,12 @@ def update(
     title: str | None = typer.Option(None, "--title"),
     note: str | None = typer.Option(None, "--note"),
     base_version: int = typer.Option(..., "--base-version", help="Version this edit was made against"),
-    design_system: str | None = typer.Option(None, "--design-system"),
+    design_system: str | None = typer.Option(
+        None,
+        "--design-system",
+        help="Design system version: <id or slug>@<version> (the @<version> is required). "
+        "Omitting it clears the artifact's design system, so resend its current one.",
+    ),
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),

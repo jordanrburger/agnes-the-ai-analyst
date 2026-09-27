@@ -823,3 +823,14 @@ def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app):
         "/api/design-systems", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     )
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+
+
+def test_reply_length_limit_is_the_services_own():
+    """The REST reply model and the service validator (which the reader
+    host's reply path also uses) share ONE limit."""
+    from app.api.artifact_comments import ReplyCreate
+    from src.artifacts.selectors import MAX_BODY_CHARS
+
+    ReplyCreate(body="x" * MAX_BODY_CHARS)
+    with pytest.raises(ValueError):
+        ReplyCreate(body="x" * (MAX_BODY_CHARS + 1))

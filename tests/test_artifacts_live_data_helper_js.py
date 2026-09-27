@@ -1,0 +1,393 @@
+"""Execute the reader host's live-data helper (``agnes-artifact.js``) in Node
+and check what it actually sends: one refresh for parallel cold panels, and
+the data-token renewal (proactive, on a token refusal, and the disconnected
+state when the server refuses to renew).
+
+The helper runs in a ``vm`` context with a fake ``fetch`` (routed by
+``METHOD path`` to scripted answers), a manual timer queue and a minimal
+``document``; each scenario prints one JSON result.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HELPER = Path(__file__).parents[1] / "app/web/static/artifacts/agnes-artifact.js"
+
+_HARNESS = r"""
+const vm = require('node:vm');
+const SOURCE = __SOURCE__;
+const SCENARIO = __SCENARIO__;
+
+const calls = [];
+const events = [];
+const timers = [];
+let routes = {};          // "METHOD path" -> array of [status, body] (last one repeats)
+
+function answer(key) {
+  const queue = routes[key];
+  if (!queue) { return [404, {error: 'no_route'}]; }
+  return queue.length > 1 ? queue.shift() : queue[0];
+}
+
+const fetch = async (url, init) => {
+  const path = url.replace('/p/sh1/data', '') || '/';
+  const key = init.method + ' ' + path;
+  calls.push({key, at: clock, auth: init.headers.Authorization || null, credentials: init.credentials});
+  await new Promise(r => setImmediate(r));   // stay async, like the network
+  const [status, body] = answer(key);
+  if (status === 'network') { throw new TypeError('Failed to fetch'); }
+  return {ok: status >= 200 && status < 300, status, json: async () => body};
+};
+
+// A manual clock: timers carry a due time, runNext() jumps to the earliest.
+let clock = 1000000;
+const FakeDate = {now: () => clock};
+
+const attrs = {'data-share': 'sh1', 'data-token': 'tok0', 'data-token-ttl': '900'};
+const document = {
+  currentScript: {getAttribute: name => (name in attrs ? attrs[name] : null)},
+  hidden: false,
+  dispatchEvent: e => events.push(e.type),
+};
+class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+const window = {
+  setTimeout: (fn, ms) => { timers.push({fn, ms, due: clock + ms, kind: 'timeout'}); return timers.length; },
+  clearTimeout: id => { if (timers[id - 1]) { timers[id - 1].cleared = true; } },
+  setInterval: (fn, ms) => { timers.push({fn, ms, kind: 'interval'}); return timers.length; },
+  clearInterval: id => { if (timers[id - 1]) { timers[id - 1].cleared = true; } },
+};
+const settle = () => new Promise(r => setTimeout(r, 20));
+async function runNext() {
+  const live = timers.filter(t => t.kind === 'timeout' && !t.cleared && !t.ran);
+  if (!live.length) { return false; }
+  live.sort((x, y) => x.due - y.due);
+  const t = live[0];
+  t.ran = true;
+  clock = Math.max(clock, t.due);
+  t.fn();
+  await settle();
+  return true;
+}
+const count = key => calls.filter(c => c.key === key).length;
+const MANIFEST = [200, {mode: 'viewer', queries: [{name: 'a'}, {name: 'b'}], refresh_min_interval_s: 60}];
+
+function load() {
+  const context = {window, document, fetch, CustomEvent, Promise, Date: FakeDate, Math, Number, Object, Error, encodeURIComponent};
+  window.window = window;
+  window.document = document;
+  vm.runInNewContext(SOURCE, context);
+  return window.Agnes;
+}
+
+const scenarios = {
+  async parallel_cold_panels() {
+    let refreshed = false;
+    routes = {'GET /': [MANIFEST], 'POST /refresh': [[200, {refreshed: true, generation: 1}]]};
+    const Agnes = load();
+    await settle();
+    // Both panels are cold until the ONE refresh has run.
+    const snap = name => refreshed ? [200, {rows: [[name]]}] : [409, {error: 'refresh_required'}];
+    routes['GET /a'] = {get length() { return 2; }, shift: () => snap('a'), 0: null};
+    routes['GET /b'] = {get length() { return 2; }, shift: () => snap('b'), 0: null};
+    const origRefresh = routes['POST /refresh'];
+    routes['POST /refresh'] = {get length() { return 2; }, shift: () => { refreshed = true; return origRefresh[0]; }};
+    const [a, b] = await Promise.all([Agnes.data('a'), Agnes.data('b')]);
+    const first = calls.filter(c => c.key === 'POST /refresh').length;
+    await Agnes.refresh();   // settled -> a later refresh is a new request
+    return {a: a.rows, b: b.rows, first, after: calls.filter(c => c.key === 'POST /refresh').length};
+  },
+
+  async proactive_renewal() {
+    routes = {'GET /': [MANIFEST], 'POST /token': [[200, {token: 'tok1', expires_in: 900}]], 'GET /a': [[200, {rows: [[1]]}]]};
+    const Agnes = load();
+    await settle();
+    const renewTimer = timers.find(t => t.kind === 'timeout' && t.ms === 600000);
+    renewTimer.fn();
+    await settle();
+    await Agnes.data('a');
+    return {
+      renewals: calls.filter(c => c.key === 'POST /token').map(c => c.auth),
+      read: calls.filter(c => c.key === 'GET /a').map(c => c.auth),
+      credentials: [...new Set(calls.map(c => c.credentials))],
+      rescheduled: timers.filter(t => t.kind === 'timeout' && t.ms === 600000 && !t.cleared).length,
+    };
+  },
+
+  async renew_on_refusal_then_retry() {
+    routes = {
+      'GET /': [MANIFEST],
+      'GET /a': [[403, {error: 'invalid_data_token'}], [200, {rows: [[2]]}]],
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    const Agnes = load();
+    await settle();
+    // Two calls refused at once share ONE renewal.
+    routes['GET /b'] = [[403, {error: 'invalid_data_token'}], [200, {rows: [[3]]}]];
+    const [a, b] = await Promise.all([Agnes.data('a'), Agnes.data('b')]);
+    return {
+      a: a.rows, b: b.rows,
+      renewals: calls.filter(c => c.key === 'POST /token').length,
+      reads: calls.filter(c => c.key === 'GET /a').map(c => c.auth),
+      disconnected: Agnes.freshness().disconnected,
+    };
+  },
+
+  async renewal_refused_disconnects() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [], can_refresh: true}]],
+      'GET /a': [[403, {error: 'invalid_data_token'}]],
+      'POST /token': [[403, {error: 'invalid_data_token'}]],
+    };
+    const Agnes = load();
+    await settle();
+    Agnes.live(60);
+    let error = null;
+    try { await Agnes.data('a'); } catch (e) { error = e.code; }
+    const f = Agnes.freshness();
+    let again = null, refreshError = null;
+    try { await Agnes.data('a'); } catch (e) { again = e.code; }
+    try { await Agnes.refresh(); } catch (e) { refreshError = e.code; }
+    return {
+      error, disconnected: f.disconnected, message: f.message, can_refresh: f.can_refresh,
+      again, refreshError, refreshes: count('POST /refresh'),
+      renewals: calls.filter(c => c.key === 'POST /token').length,
+      reads: calls.filter(c => c.key === 'GET /a').length,
+      polling: timers.filter(t => t.kind === 'interval' && !t.cleared).length,
+      events,
+    };
+  },
+};
+
+Object.assign(scenarios, {
+  // 503 / 429 / network: retried with backoff, not a disconnect.
+  async transient_renewal_retries() {
+    routes = {
+      'GET /': [MANIFEST],
+      'POST /token': [[503, {}], ['network', null], [429, {error: 'rate_limited'}], [200, {token: 'tok1', expires_in: 900}]],
+      'GET /a': [[200, {rows: [[1]]}]],
+    };
+    const Agnes = load();
+    await settle();
+    const delays = [];
+    await runNext();                               // the proactive renewal (503)
+    for (let i = 0; i < 3; i++) {
+      const pending = timers.filter(t => t.kind === 'timeout' && !t.cleared && !t.ran);
+      delays.push(pending.map(t => t.ms)[0]);
+      await runNext();
+    }
+    await Agnes.data('a');
+    return {
+      delays, renewals: count('POST /token'), disconnected: Agnes.freshness().disconnected,
+      read: calls.filter(c => c.key === 'GET /a').map(c => c.auth),
+    };
+  },
+
+  // Failures only, until the token's own expiry: then disconnect.
+  async transient_until_expiry_disconnects() {
+    routes = {'GET /': [MANIFEST], 'POST /token': [[503, {}]]};
+    const Agnes = load();
+    await settle();
+    let guard = 0;
+    while (!Agnes.freshness().disconnected && guard++ < 50 && await runNext()) { /* drive the clock */ }
+    return {disconnected: Agnes.freshness().disconnected, elapsed_s: (clock - 1000000) / 1000,
+            renewals: count('POST /token'), events};
+  },
+
+  // A job still pending after the 60 s wait is followed until it lands.
+  async pending_job_is_followed() {
+    let jobPolls = 0;
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a', refreshed_at: 'old'}], can_refresh: true}]],
+      'POST /refresh': [[202, {job_id: 'j1', max_wait_s: 3300}]],
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    routes['GET /jobs/j1'] = {get length() { return 2; }, shift: () => {
+      jobPolls++;
+      return clock - 1000000 > 300000 ? [200, {status: 'done', generation: 2}] : [200, {status: 'running'}];
+    }};
+    const Agnes = load();
+    await settle();
+    const seen = [];
+    Agnes.onData(f => seen.push(f.refreshed_at));
+    let summary = null;
+    Agnes.refresh().then(s => { summary = s; }, e => { summary = {status: 'rejected:' + e.code}; });
+    await settle();
+    let guard = 0;
+    while (!summary && guard++ < 200 && await runNext()) { /* the foreground wait */ }
+    const atPending = {status: summary && summary.status, elapsed_s: (clock - 1000000) / 1000};
+    routes['GET /'] = [[200, {mode: 'shared', queries: [{name: 'a', refreshed_at: 'new'}], can_refresh: true}]];
+    guard = 0;
+    while (seen[seen.length - 1] !== 'new' && guard++ < 200 && await runNext()) { /* the background follow */ }
+    return {atPending, landed_s: (clock - 1000000) / 1000, seen, maxPollGap: (() => {
+      const at = calls.filter(c => c.key === 'GET /jobs/j1').map(c => c.at);
+      return Math.max(...at.slice(1).map((v, i) => v - at[i]));
+    })()};
+  },
+});
+
+scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
+"""
+
+
+def _run(scenario: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is needed to execute the live-data helper")
+    script = _HARNESS.replace("__SOURCE__", json.dumps(HELPER.read_text())).replace(
+        "__SCENARIO__", json.dumps(scenario)
+    )
+    run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout.strip().splitlines()[-1])
+
+
+def test_parallel_cold_panels_share_one_refresh():
+    result = _run("parallel_cold_panels")
+    assert result["a"] == [["a"]] and result["b"] == [["b"]]
+    assert result["first"] == 1  # one warehouse run for both panels
+    assert result["after"] == 2  # the in-flight promise cleared once settled
+
+
+def test_the_token_is_renewed_before_it_expires():
+    result = _run("proactive_renewal")
+    assert result["renewals"] == ["Bearer tok0"]  # renewed with the still-valid token
+    assert result["read"] == ["Bearer tok1"]  # and the fresh token is used afterwards
+    assert result["credentials"] == ["omit"]
+    assert result["rescheduled"] >= 1  # the next renewal is already scheduled
+
+
+def test_a_refused_token_is_renewed_once_and_the_call_retried():
+    result = _run("renew_on_refusal_then_retry")
+    assert result["a"] == [[2]] and result["b"] == [[3]]
+    assert result["renewals"] == 1
+    assert result["reads"] == ["Bearer tok0", "Bearer tok1"]
+    assert result["disconnected"] is False
+
+
+def test_a_refused_renewal_disconnects_and_asks_for_a_reload():
+    result = _run("renewal_refused_disconnects")
+    assert result["error"] == "invalid_data_token"
+    assert result["disconnected"] is True
+    assert result["message"] == "Reload this page to reconnect live data."
+    assert result["renewals"] == 1  # never a loop against an auth failure
+    assert result["reads"] == 1  # no retry, and nothing sent once disconnected
+    assert result["again"] == "disconnected"
+    assert result["refreshError"] == "disconnected" and result["refreshes"] == 0
+    assert result["can_refresh"] is False
+    assert result["polling"] == 0  # live() polling stopped
+    assert "agnes:data-disconnected" in result["events"]
+
+
+def test_a_failed_renewal_is_retried_with_backoff_not_a_disconnect():
+    result = _run("transient_renewal_retries")
+    assert result["delays"] == [5000, 10000, 20000]  # 503, network, 429 each back off
+    assert result["renewals"] == 4
+    assert result["disconnected"] is False
+    assert result["read"] == ["Bearer tok1"]
+
+
+def test_renewal_failures_past_the_token_expiry_disconnect():
+    result = _run("transient_until_expiry_disconnects")
+    assert result["disconnected"] is True
+    assert result["elapsed_s"] == 900  # exactly at the current token's expiry, not before
+    assert "agnes:data-disconnected" in result["events"]
+
+
+def test_a_pending_refresh_job_is_followed_until_its_snapshot_lands():
+    result = _run("pending_job_is_followed")
+    assert result["atPending"]["status"] == "pending"
+    assert 55 <= result["atPending"]["elapsed_s"] <= 60
+    assert result["landed_s"] > 300  # followed well past the 60 s wait
+    assert result["seen"][-1] == "new"  # onData fired with the landed snapshot
+    assert result["maxPollGap"] <= 30000
+
+
+# -- the always-present chrome says so ----------------------------------------
+
+STATUS_BAR = Path(__file__).parents[1] / "app/web/static/artifacts/status-bar.js"
+
+_CHROME_HARNESS = r"""
+const vm = require('node:vm');
+const STATUS = __STATUS__;
+const HELPER = __HELPER__;
+
+function node(tag) {
+  return {
+    tag, className: '', textContent: '', hidden: false, children: [], attrs: {},
+    style: {removeProperty() {}}, type: '',
+    appendChild(c) { this.children.push(c); return c; },
+    insertBefore(c, ref) { const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    addEventListener() {},
+    getBoundingClientRect() { return {height: 0}; },
+  };
+}
+const listeners = {};
+const body = node('body');
+const timers = [];
+const document = {
+  head: node('head'), body, documentElement: node('html'), hidden: false,
+  createElement: node,
+  addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
+  dispatchEvent: e => { (listeners[e.type] || []).forEach(fn => fn(e)); },
+  currentScript: null,
+};
+class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+const window = {
+  getComputedStyle: () => ({paddingTop: '0px'}), addEventListener() {},
+  setTimeout: (fn, ms) => { timers.push(fn); return timers.length; }, clearTimeout() {},
+  setInterval: () => 0, clearInterval() {},
+};
+window.window = window; window.document = document;
+const context = {window, document, CustomEvent, Promise, Date, Math, Number, Object, Error, JSON,
+  encodeURIComponent, parseInt, parseFloat, isNaN, String};
+
+// The status bar first (``_tail``'s order), with no menu on the page at all.
+document.currentScript = {getAttribute: n => ({'data-status': 'final'})[n] || null};
+vm.runInNewContext(STATUS, context);
+
+// Then the helper, whose token the server will not renew.
+context.fetch = async (url, init) => {
+  await new Promise(r => setImmediate(r));
+  const refused = url.endsWith('/token') || url.endsWith('/a');
+  return {ok: !refused, status: refused ? 403 : 200,
+          json: async () => refused ? {error: 'invalid_data_token'} : {mode: 'shared', queries: []}};
+};
+const attrs = {'data-share': 'sh1', 'data-token': 'tok0', 'data-token-ttl': '900'};
+document.currentScript = {getAttribute: n => (n in attrs ? attrs[n] : null)};
+vm.runInNewContext(HELPER, context);
+
+function texts(n, out) { if (n.className && n.className.indexOf('pubstatus-bar--disconnected') >= 0) { out.push(n); } n.children.forEach(c => texts(c, out)); return out; }
+function flat(n) { return (n.textContent || '') + n.children.map(flat).join(''); }
+
+(async () => {
+  await new Promise(r => setTimeout(r, 20));
+  try { await window.Agnes.data('a'); } catch (e) { /* refused */ }
+  try { await window.Agnes.data('a'); } catch (e) { /* still refused, no second bar */ }
+  const bars = texts(body, []);
+  console.log(JSON.stringify({bars: bars.length, text: bars.map(flat), role: bars.map(b => b.attrs.role)}));
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def test_the_status_bar_says_live_data_disconnected_without_a_reader_menu():
+    """The reader menu is optional; the status bar is appended on every
+    document route, so it is where a refused renewal is always visible."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is needed to execute the reader chrome")
+    script = _CHROME_HARNESS.replace("__STATUS__", json.dumps(STATUS_BAR.read_text())).replace(
+        "__HELPER__", json.dumps(HELPER.read_text())
+    )
+    run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
+    assert run.returncode == 0, run.stderr
+    result = json.loads(run.stdout.strip().splitlines()[-1])
+    assert result["bars"] == 1
+    assert result["text"] == ["Live data disconnected. Reload this page to reconnect live data."]
+    assert result["role"] == ["status"]
