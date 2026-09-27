@@ -92,11 +92,16 @@ in (D2), so the main origin costs nothing in reach.
 
 **REST (main origin, `app/api/artifacts.py`)**
 
-- `GET /api/artifacts/{id}/content?version=&offset=&limit=` — `_require_read`.
-  Returns `{version, representation: "author_markdown"|"converted_text",
-  sha256, total_chars, offset, truncated, content}`. Author Markdown when the
-  version has it, else `text_of_html`. Rate-limited like `export_markdown`.
-  Never executes author JS or fetches linked resources.
+- `GET /api/artifacts/{id}/content?version=&offset=&limit=&representation=`
+  — `_require_read`. `representation` is `agent` (default) or `source`.
+  Returns `{version, representation: "author_markdown"|"converted_text"|
+  "source_html"|"source_markdown", sha256, total_chars, offset, truncated,
+  content}`. `representation="agent"` is the author's own Markdown when the
+  version has it, else `text_of_html` converted to `"converted_text"`.
+  `representation="source"` (Editor-only) is the exact retained HTML or
+  Markdown, reported as `"source_html"`/`"source_markdown"`. Rate-limited
+  like `export_markdown`. Never executes author JS or fetches linked
+  resources.
 - `GET /api/artifacts/{id}/data/{name}` — `_require_read`. Returns ONE named
   query's result **as the caller sees it**, never a fresh re-run by default:
   - `shared` mode → the stored snapshot (`LiveDataService.snapshot`);

@@ -1386,8 +1386,9 @@ def test_read_prints_content(runner, api):
     )
     result = runner.invoke(app, ["artifact", "read", "p1"])
     assert result.exit_code == 0, result.output
-    assert "hello" in result.output
-    assert "truncated" not in result.output
+    # Byte-exact: `agnes artifact read ... > file` must reproduce the
+    # artifact's content verbatim, with no trailing newline Agnes added.
+    assert result.output == "hello"
 
 
 def test_read_truncated_hints_next_offset(runner, api):

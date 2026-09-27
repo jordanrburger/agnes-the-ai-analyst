@@ -13296,15 +13296,23 @@ if (_recoveredDraftAttachments.length) {
   const _hadInitialSession = !!_initialSessionId;
   _maybeOpenInitialSession();
   // `/chat?agent=<slug>` — the Chat button on an agent card. Spawns a session
-  // running AS that agent. Skipped when a session deep-link already claimed
-  // the page, since that names a specific existing conversation.
+  // running AS that agent. `/chat?artifact=<id>` — the artifact reader's
+  // "Discuss with Agnes" action, seeding which artifact the conversation is
+  // about (`artifact-discuss` profile). Both can be present at once (an
+  // agent-scoped discussion), so this is ONE `newChat` call carrying whichever
+  // params are set — two separate calls here would race to claim
+  // `currentChatId` and spawn two sessions. Skipped when a session deep-link
+  // already claimed the page, since that names a specific existing
+  // conversation.
   const _agentSlug = _takeAgentSlugFromUrl();
-  if (_agentSlug && !currentChatId && !_hadInitialSession) {
+  const _artifactId = _takeArtifactIdFromUrl();
+  if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     hideCapabilities();
-    newChat(_agentSlug).catch((err) => {
-      console.error("chat: could not start a session as agent", err);
+    newChat(_agentSlug || null, _artifactId || null).catch((err) => {
+      console.error("chat: could not start a session for this deep link", err);
       if (!handleExpiredSession(err) && window.appToast) {
-        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
+        const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
+        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg });
       }
       // Put the page back. The dashboard was hidden one line up in anticipation
       // of a conversation that never opened, and nothing else was going to
@@ -13312,27 +13320,6 @@ if (_recoveredDraftAttachments.length) {
       // 404, or the concurrency cap, which answers 429) left a BLANK chat page
       // behind a toast that fades. Same posture as submitUserMessage's own
       // failure path: nothing started, so hand back the state we came from.
-      showCapabilities();
-      _syncAgentIdentity();
-    });
-  }
-  // `/chat?artifact=<id>` — the artifact reader's "Discuss with Agnes"
-  // action. Spawns a normal, full-tool session seeded with which artifact the
-  // conversation is about (`artifact-discuss` profile). Skipped when a
-  // session deep-link already claimed the page, same as `?agent=` above —
-  // and mutually exclusive with it in practice, since only one of the two
-  // params is ever set by a given entry point.
-  const _artifactId = _takeArtifactIdFromUrl();
-  if (_artifactId && !currentChatId && !_hadInitialSession) {
-    hideCapabilities();
-    newChat(null, _artifactId).catch((err) => {
-      console.error("chat: could not start a session about this artifact", err);
-      if (!handleExpiredSession(err) && window.appToast) {
-        window.appToast({
-          kind: requestErrorTone(err.status, err.code || err.message),
-          msg: _artifactStartMessage(err),
-        });
-      }
       showCapabilities();
       _syncAgentIdentity();
     });

@@ -697,7 +697,9 @@ def read(
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
-    typer.echo(body.get("content") or "")
+    # `nl=False`: redirected output (`agnes artifact read ... > file`) must be
+    # byte-exact for the content, with no trailing newline Agnes did not write.
+    typer.echo(body.get("content") or "", nl=False)
     if body.get("truncated"):
         next_offset = int(body.get("offset") or 0) + len(body.get("content") or "")
         typer.echo(f"[truncated: next --offset {next_offset}]", err=True)

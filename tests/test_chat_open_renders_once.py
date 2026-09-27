@@ -357,3 +357,31 @@ def test_new_chat_makes_the_created_session_current_before_any_further_wait():
     cache_row = body.index("_sessionsCache.unshift({")
     assert create_end < cache_row < opened
     assert "message_count: 0," in body[cache_row:opened]
+
+
+# --- `?agent=` and `?artifact=` deep links spawn ONE session, not two -----------
+
+
+def _deep_link_init_body() -> str:
+    return _slice(
+        _chat(),
+        "const _agentSlug = _takeAgentSlugFromUrl();",
+        "// Chat-driven onboarding",
+    )
+
+
+def test_combined_agent_and_artifact_deep_link_makes_a_single_new_chat_call():
+    """`?agent=<slug>&artifact=<id>` used to fire two separate `newChat` calls
+    — one per param — both racing to claim `currentChatId` before either
+    await landed, so an agent-scoped artifact discussion spawned two
+    competing sessions. There is exactly one `newChat(...)` call in this
+    block, carrying whichever of the two params is set."""
+    body = _deep_link_init_body()
+    assert body.count("newChat(") == 1
+    call = body.index("newChat(")
+    call_args = body[call : body.index(")", call)]
+    assert "_agentSlug" in call_args
+    assert "_artifactId" in call_args
+    # Guarded by the SAME condition, not two independent `if`s.
+    assert body.count("!currentChatId && !_hadInitialSession") == 1
+    assert body.count("_agentSlug || _artifactId") == 1
