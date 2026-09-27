@@ -51,7 +51,44 @@ def test_artifacts_config_defaults(monkeypatch):
         "code_review_error_cooldown_seconds": 600,
         "status_bars_expiry_warning_days": 14,
         "status_bars_draft_mode": "badge",
+        "expiry_reminders_default_days": 14,
+        "expiry_reminders_enforce": False,
+        "usage_telemetry": {
+            "enabled": False,
+            "endpoint": "",
+            "scope": "all",
+            "include_identity": False,
+            "events": True,
+        },
     }
+
+
+def test_usage_telemetry_config_reads_yaml_and_refuses_bad_scope(monkeypatch):
+    block = {
+        "usage_telemetry": {
+            "enabled": True,
+            "endpoint": "https://collector.example.com/v1/logs",
+            "scope": "live",
+            "include_identity": True,
+            "events": False,
+        }
+    }
+    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: block if k == ("artifacts",) else default)
+    cfg = ic.artifacts_config()
+    assert cfg["usage_telemetry"] == {
+        "enabled": True,
+        "endpoint": "https://collector.example.com/v1/logs",
+        "scope": "live",
+        "include_identity": True,
+        "events": False,
+    }
+
+
+def test_usage_telemetry_config_bad_scope_falls_back_to_all(monkeypatch):
+    block = {"usage_telemetry": {"scope": "nonsense"}}
+    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: block if k == ("artifacts",) else default)
+    cfg = ic.artifacts_config()
+    assert cfg["usage_telemetry"]["scope"] == "all"
 
 
 def test_summary_suggest_limits_read_yaml_and_refuse_nonsense(monkeypatch):
@@ -164,3 +201,21 @@ def test_code_review_block_reads_yaml_env_and_refuses_nonsense(monkeypatch):
     assert cfg["code_review_chunk_chars"] == 60_000
     monkeypatch.setenv("AGNES_ARTIFACTS_CODE_REVIEW_ENABLED", "true")
     assert ic.artifacts_config()["code_review_enabled"] is True
+
+
+def test_expiry_reminders_block_reads_yaml_and_refuses_nonsense(monkeypatch):
+    """``artifacts.expiry_reminders`` (migration 0168, spec §1 Settings): an
+    out-of-range or non-numeric ``default_days`` falls back to 14 rather than
+    disabling reminders; ``enforce`` reads as a plain switch."""
+    block = {"expiry_reminders": {"default_days": 30, "enforce": True}}
+    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: block if k == ("artifacts",) else default)
+    cfg = ic.artifacts_config()
+    assert cfg["expiry_reminders_default_days"] == 30
+    assert cfg["expiry_reminders_enforce"] is True
+
+    for bad in (0, 366, "abc", None):
+        block = {"expiry_reminders": {"default_days": bad}}
+        monkeypatch.setattr(
+            ic, "get_value", lambda *k, default=None, block=block: block if k == ("artifacts",) else default
+        )
+        assert ic.artifacts_config()["expiry_reminders_default_days"] == 14

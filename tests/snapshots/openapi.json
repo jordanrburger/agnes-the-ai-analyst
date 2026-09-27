@@ -1930,6 +1930,17 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Expiry Reminder Days"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -1944,6 +1955,61 @@
               }
             ],
             "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
+          "expiry_reminder_enforced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Enforced"
+          },
+          "expiry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Revision"
           },
           "has_password": {
             "anyOf": [
@@ -2482,6 +2548,17 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Expiry Reminder Days"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -2496,6 +2573,61 @@
               }
             ],
             "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
+          "expiry_reminder_enforced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Enforced"
+          },
+          "expiry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Revision"
           },
           "has_password": {
             "anyOf": [
@@ -3120,6 +3252,17 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Expiry Reminder Days"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -3134,6 +3277,61 @@
               }
             ],
             "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
+          "expiry_reminder_enforced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Enforced"
+          },
+          "expiry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Revision"
           },
           "has_password": {
             "anyOf": [
@@ -18669,6 +18867,39 @@
             ],
             "title": "Expires At"
           },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
           "instance_audience": {
             "anyOf": [
               {
@@ -20437,6 +20668,157 @@
           }
         },
         "title": "TagsUpdate",
+        "type": "object"
+      },
+      "TelemetryHeadersBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "TelemetryHeadersBody",
+        "type": "object"
+      },
+      "TelemetryHeadersStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "TelemetryHeadersStatus",
+        "type": "object"
+      },
+      "TelemetryStatus": {
+        "properties": {
+          "backlog": {
+            "title": "Backlog",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "headers_set": {
+            "title": "Headers Set",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "oldest_pending_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Pending At"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "rejected_records": {
+            "default": 0,
+            "title": "Rejected Records",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "endpoint_host",
+          "headers_set",
+          "backlog",
+          "oldest_pending_at",
+          "last_success_at",
+          "last_error",
+          "paused"
+        ],
+        "title": "TelemetryStatus",
+        "type": "object"
+      },
+      "TelemetryTestResult": {
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "required": [
+          "status_code",
+          "ok",
+          "error",
+          "duration_ms"
+        ],
+        "title": "TelemetryTestResult",
         "type": "object"
       },
       "TemplatePreviewRequest": {
@@ -23733,11 +24115,18 @@
       "WebhookCreate": {
         "properties": {
           "events": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Events",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
           },
           "url": {
             "title": "Url",
@@ -23745,8 +24134,7 @@
           }
         },
         "required": [
-          "url",
-          "events"
+          "url"
         ],
         "title": "WebhookCreate",
         "type": "object"
@@ -30104,6 +30492,277 @@
           }
         },
         "summary": "Artifacts Usage",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/usage-telemetry/headers": {
+      "delete": {
+        "operationId": "delete_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Telemetry Headers",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "Presence only \u2014 never a value.",
+        "operationId": "get_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryHeadersStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Telemetry Headers",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Store (or rotate) the vault row. Write-only \u2014 ``value`` is never\nechoed back or logged.\n\nParsed and validated BEFORE storing (``src.artifacts.usage_telemetry.\nvalidate_headers``): a non-token key, or a key/value containing a\ncontrol character (CR, LF, NUL, ...) \u2014 e.g. a pasted ``%0D%0A`` that\n``parse_otlp_headers`` decodes back to a real CRLF \u2014 is refused with a\ngeneric 422 rather than ever being stored. See\n``src/artifacts/usage_telemetry.py``'s module docstring for why: an\nunsafe value stored here would otherwise resurface, quoted verbatim by\nthe underlying HTTP client's own error, in ``/test``'s response,\n``/status``'s ``last_error`` and the admin page.",
+        "operationId": "set_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelemetryHeadersBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Telemetry Headers",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/usage-telemetry/status": {
+      "get": {
+        "description": "Delivery health: whether the feature is on, the endpoint's host\n(never the full URL \u2014 a query string on a collector URL could carry a\ntoken), whether auth headers are set, and the outbox/state numbers.",
+        "operationId": "telemetry_status_api_admin_artifacts_usage_telemetry_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Telemetry Status",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/usage-telemetry/test": {
+      "post": {
+        "description": "Send ONE synthetic OTLP record now and report how the receiver took\nit \u2014 ``200`` whether or not the receiver accepted it, mirroring\n``ArtifactsService.send_test_webhook``'s contract (the result IS the\nanswer, never an API error). A passing test clears any recorded\ndelivery error and un-pauses the flush worker (Task 5).",
+        "operationId": "send_telemetry_test_api_admin_artifacts_usage_telemetry_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Telemetry Test",
         "tags": [
           "artifacts"
         ]

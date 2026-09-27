@@ -361,6 +361,20 @@ def test_transfer_ownership_bumps_generation_and_drops_new_owner_grant(env):
     assert _generation(pid) > gen
 
 
+def test_transfer_ownership_clears_the_expiry_reminder_agent(env):
+    # The reminder agent runs AS the owner; the old owner's agent must never
+    # run for the new owner after a transfer.
+    from src.repositories import artifacts_repo
+
+    pid = env["pub"]["id"]
+    artifacts_repo().update_settings(pid, expiry_reminder_agent_id="agt_old_owner")
+    r = env["c"].post(
+        f"/api/admin/artifacts/{pid}/transfer-ownership", json={"new_owner_user_id": "bob1"}, headers=env["admin"]
+    )
+    assert r.status_code == 200, r.text
+    assert artifacts_repo().get(pid)["expiry_reminder_agent_id"] is None
+
+
 def test_transfer_refused_when_new_owner_outside_audience(env):
     pid = env["pub"]["id"]
     _shared_mode(env, [env["group"]])

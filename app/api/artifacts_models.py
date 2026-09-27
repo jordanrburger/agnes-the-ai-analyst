@@ -99,6 +99,17 @@ class ArtifactOut(ArtifactReaderUrls):
     trashed_at: Stamp | None = None
     expires_at: Stamp | None = None
     presentation: str | None = None
+    # Expiry-reminder settings (migration 0168, spec §1 Settings).
+    # `expiry_reminder_days` NULL = the instance default, 0 = off, 1-365 an
+    # explicit lead time; `effective_expiry_reminder_days`/
+    # `expiry_reminder_enforced` are computed by `ArtifactsService._public`,
+    # never stored columns.
+    expiry_reminder_days: int | None = None
+    expiry_remind_editors: bool | None = None
+    expiry_reminder_agent_id: str | None = None
+    expiry_revision: int | None = None
+    effective_expiry_reminder_days: int | None = None
+    expiry_reminder_enforced: bool | None = None
     head_mode: str | None = None
     head_version: int | None = None
     next_version: int | None = None

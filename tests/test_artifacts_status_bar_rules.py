@@ -8,7 +8,7 @@ that, and covers the last day itself ("Expires today").
 
 from __future__ import annotations
 
-from tests._status_bar_rules_js import badge_label, classify
+from tests._status_bar_rules_js import badge_label, classify, format_expiry
 
 EXPIRES_AT = "2027-01-15T00:00:00Z"  # last valid day: 2027-01-14
 
@@ -76,3 +76,13 @@ def test_badge_is_silent_outside_the_warning_window():
     assert badge_label("draft", None) == "Draft"
     expired = classify("2027-01-15T00:00:00Z", EXPIRES_AT, 14)
     assert badge_label("final", expired) == "Expired"
+
+
+def test_a_midnight_expiry_reads_as_the_last_valid_day():
+    # Devin 4113178410: the same rule the reminder uses — midnight UTC is the
+    # date-only form, shown as the day before.
+    assert format_expiry(EXPIRES_AT) == "14 January 2027"
+
+
+def test_a_mid_day_expiry_shows_its_exact_time_in_utc():
+    assert format_expiry("2027-01-15T15:00:00Z") == "15 January 2027, 15:00 UTC"

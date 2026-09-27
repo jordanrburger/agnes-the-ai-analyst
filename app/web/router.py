@@ -15483,6 +15483,19 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     other_service_accounts = (
         _artifact_unoffered_service_accounts(len(backing_accounts)) if page_admin and at_least(level, "manage") else 0
     )
+    # Lifecycle's "Send to agent" field: the row stores the agent's internal
+    # id, but a person types (and should read back) its slug — the API
+    # accepts either. One lookup, manage-only; an unresolvable id is shown
+    # as is rather than blanked, so a save does not silently clear it.
+    remind_agent_ref = pub.get("expiry_reminder_agent_id") or ""
+    if remind_agent_ref and at_least(level, "manage"):
+        try:
+            from src.repositories import agents_repo
+
+            agent = agents_repo().get_by_id(remind_agent_ref)
+            remind_agent_ref = (agent or {}).get("slug") or remind_agent_ref
+        except Exception:  # noqa: BLE001 — display only; the id still works
+            pass
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
@@ -15563,6 +15576,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "is_page_admin": page_admin,
             "is_owner": pub.get("owner_user_id") == human_id(user),
             "other_service_accounts": other_service_accounts,
+            "remind_agent_ref": remind_agent_ref,
             "owner_label": owner_label,
             # Who can see it, and with what level — the rail's Sharing block.
             # Read for everybody, not just the owner: a Commenter arriving

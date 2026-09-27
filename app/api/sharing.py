@@ -717,6 +717,9 @@ def _validate_and_write_artifact_shares(
 
     result: dict | None = None
     diff: GrantDiff | None = None
+    # Read under the reach lock, so the before/after comparison below sees
+    # only this request's write: whether the PUT changed a group's level.
+    levels_before = _artifact_levels(resource_id) if artifact_levels is not None else None
     try:
         # One transaction: the group read grants, the group levels, the
         # direct grants and the share-generation bump commit or roll back
@@ -748,7 +751,45 @@ def _validate_and_write_artifact_shares(
     }
     if result is None:
         result = {"added": [], "removed": [], "pending_group_ids": [], "queued_group_ids": []}
+    committed["levels_changed"] = levels_before is not None and _artifact_levels(resource_id) != levels_before
     return {**result, **committed}, diff
+
+
+def _share_changed(result: dict, diff: GrantDiff | None) -> bool:
+    """Did a committed artifact PUT change anything: a group granted or
+    revoked, a group level changed, or a direct grant added, removed,
+    raised or lowered. A re-sent identical PUT changes nothing."""
+    if result.get("added") or result.get("removed") or result.get("levels_changed"):
+        return True
+    return diff is not None and bool(diff.added or diff.raised or diff.lowered or diff.removed)
+
+
+def _emit_share_telemetry(
+    resource_id: str, result: dict, users: list[dict] | None, diff: GrantDiff | None, sharer: dict
+) -> None:
+    """One ``agnes.artifact.sharing`` usage event for a committed artifact
+    share (spec 2026-09-26 §2): counts only, plus — with identity on — the
+    emails of the people this request added. Only when the PUT actually
+    changed the sharing (:func:`_share_changed`); an idempotent re-send is
+    not sharing activity. Never raises."""
+    try:
+        if not _share_changed(result, diff):
+            return
+        from src.artifacts import usage_telemetry
+
+        attributes: dict = {
+            "agnes.sharing.groups_count": len(result.get("group_ids") or []),
+            "agnes.sharing.people_count": len(users or []),
+        }
+        # Emails only for a person sharing as themself — an agent or
+        # shared-session credential never carries identity.
+        if diff is not None and diff.added and usage_telemetry.identity_enabled() and usage_telemetry.is_human(sharer):
+            attributes["agnes.sharing.added_user_emails"] = usage_telemetry.added_user_emails(
+                [uid for uid, _level in diff.added]
+            )
+        usage_telemetry.emit(usage_telemetry.EVENT_SHARING, resource_id, actor=sharer, attributes=attributes)
+    except Exception:
+        logger.warning("sharing: usage telemetry failed for %s", resource_id, exc_info=True)
 
 
 def _after_share_commit(resource_id: str, diff: GrantDiff | None, sharer: dict, background: BackgroundTasks) -> None:
@@ -922,6 +963,7 @@ async def put_share_state(
             },
         )
         _after_share_commit(resource_id, diff, user, background)
+        _emit_share_telemetry(resource_id, result, users, diff, user)
     return {
         "resource_type": resource_type,
         "resource_id": resource_id,

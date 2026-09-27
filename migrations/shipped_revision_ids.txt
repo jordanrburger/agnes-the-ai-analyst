@@ -221,3 +221,5 @@
 0165_graph_vocabulary_rename
 0166_merge_upload_graphrename
 0167_artifact_user_grants
+0168_artifact_expiry_telemetry
+0169_usage_telemetry_state

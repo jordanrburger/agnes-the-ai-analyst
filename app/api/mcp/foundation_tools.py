@@ -7578,7 +7578,7 @@ def register_foundation_tools(
     async def artifact_webhook_add(
         artifact_id: str,
         url: str,
-        events: list[Literal["read", "version", "comment"]] | None = None,
+        events: list[Literal["read", "version", "comment", "expiry"]] | None = None,
     ) -> dict:
         """Register a webhook that fires ``artifact.changed`` on this artifact — owner or manager only.
 
@@ -7591,8 +7591,9 @@ def register_foundation_tools(
             artifact_id: The artifact's id, share id, or reader link.
             url:            The receiver URL Agnes will POST deliveries to.
             events:         Which change kinds to subscribe to. Defaults to
-                             all three: ``read``, ``version``, ``comment``
-                             (a comment of either kind, or a change to one).
+                             ``read``, ``version``, ``comment`` (a comment of
+                             either kind, or a change to one); ``expiry``
+                             (opt-in) adds the scheduled expiry reminder.
 
         Returns ``{"id", "url", "events", "secret", ...}``. Mirrors
         ``POST /api/artifacts/{id}/webhooks`` and
@@ -8038,6 +8039,9 @@ def register_foundation_tools(
         readership_enabled: bool | None = None,
         presentation: str | None = None,
         expires_at: str | None = None,
+        expiry_reminder_days: int | str | None = None,
+        expiry_remind_editors: bool | None = None,
+        expiry_reminder_agent_id: str | None = None,
     ) -> dict:
         """Change an artifact's settings — People & access and Lifecycle on the detail page; Editors.
 
@@ -8073,6 +8077,17 @@ def register_foundation_tools(
                                    string ``"none"`` to clear it. Only settable
                                    when the artifact is (or is becoming, via
                                    ``status="final"`` in the same call) final.
+            expiry_reminder_days: A number (0-365, 0 = off) for the expiry-reminder
+                                   lead time (integer or numeric string), ``"off"``
+                                   (same as 0), or ``"default"`` to use the instance
+                                   default. Refused with a 409 while an admin
+                                   enforces one lead time for every artifact.
+            expiry_remind_editors: Also remind Editors, not just the owner.
+            expiry_reminder_agent_id: Slug (or id) of an agent the owner may
+                                   run, to receive the reminder digest, or
+                                   ``"none"`` to clear it. Owner or admin only
+                                   (it runs as the owner): an Editor gets
+                                   ``403 agent_owner_only``.
 
         Returns the updated artifact row. Mirrors ``PATCH /api/artifacts/{id}``
         (+ ``PUT .../visibility``) and ``agnes artifact settings``.
@@ -8089,6 +8104,7 @@ def register_foundation_tools(
                 "reader_menu": reader_menu,
                 "readership_enabled": readership_enabled,
                 "presentation": presentation,
+                "expiry_remind_editors": expiry_remind_editors,
             }.items()
             if v is not None
         }
@@ -8096,6 +8112,27 @@ def register_foundation_tools(
             # "none" clears (sent as explicit JSON null); anything else is
             # passed through for the server to parse.
             fields["expires_at"] = None if expires_at.strip().lower() == "none" else expires_at
+        if isinstance(expiry_reminder_days, bool):
+            raise ValueError("expiry_reminder_days must be a number, 'off', or 'default'")
+        if isinstance(expiry_reminder_days, int):
+            fields["expiry_reminder_days"] = expiry_reminder_days
+        elif expiry_reminder_days is not None:
+            low = expiry_reminder_days.strip().lower()
+            if low == "default":
+                fields["expiry_reminder_days"] = None
+            elif low == "off":
+                fields["expiry_reminder_days"] = 0
+            else:
+                try:
+                    fields["expiry_reminder_days"] = int(expiry_reminder_days)
+                except ValueError:
+                    raise ValueError("expiry_reminder_days must be a number, 'off', or 'default'") from None
+        if expiry_reminder_agent_id is not None:
+            # "none" clears (sent as explicit JSON null); anything else is
+            # the agent slug or id, passed through for the server to resolve.
+            fields["expiry_reminder_agent_id"] = (
+                None if expiry_reminder_agent_id.strip().lower() == "none" else expiry_reminder_agent_id
+            )
         result: dict | None = None
         if visibility is not None:
             result = await _artifact_call(

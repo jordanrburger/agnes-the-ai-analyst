@@ -940,9 +940,7 @@ def test_list_page_owner_links_are_capped_at_three(web_client, owner_headers, fa
     assert text.count("Show only artifacts owned by") == 3
 
 
-def test_list_page_owner_chip_label_comes_from_the_scoped_owner_set(
-    web_client, owner_headers, fake_service, owner_set
-):
+def test_list_page_owner_chip_label_comes_from_the_scoped_owner_set(web_client, owner_headers, fake_service, owner_set):
     _make_pub(fake_service, "Owned doc")
     # No row of u-renat is on the page, but the owner is in the visible set.
     text = web_client.get("/artifacts?owner=u-renat", headers=owner_headers).text
@@ -1382,8 +1380,10 @@ def test_owner_webhooks_offer_every_event_each_explained(web_client, owner_heade
     pub = _make_pub(fake_service, "Travel policy")
     body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
     events = body.split('id="pd-webhook-events"', 1)[1].split("</fieldset>", 1)[0]
-    for value in ("version", "comment", "read"):
+    for value in ("version", "comment", "read", "expiry"):
         assert f'value="{value}"' in events, value
+    # Expiry reminders are opt-in for a URL webhook (spec 2026-09-26 §1).
+    assert '<input type="checkbox" value="expiry">' in events and "Expiry" in events
     for gone in ("feedback", "proposal"):
         assert f'value="{gone}"' not in events, gone
     assert "Someone commented — on a passage or on the whole document." in events
@@ -1574,6 +1574,113 @@ def test_lifecycle_panel_keeps_only_draft_final_and_a_library_teaser(web_client,
     assert 'id="pd-library-teaser"' in lifecycle and "Coming soon" in lifecycle
     assert 'id="pd-library-teaser-link" hidden' in lifecycle
     assert "Contributors+" not in text and "Accept versions" not in text
+
+
+def test_lifecycle_panel_has_the_reminder_controls_and_anchor(web_client, owner_headers, fake_service):
+    """Expiry-reminder settings (migration 0168, spec §1 Settings): the
+    remind-days field, the editor checkbox, the agent field, the "Expiry
+    marks…" sentence, and the `#lifecycle` anchor."""
+    pub = _make_pub(fake_service, "Reminder doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-remind-days"' in lifecycle
+    assert 'id="pd-remind-editors"' in lifecycle
+    assert 'id="pd-remind-agent"' in lifecycle
+    assert "checked" not in lifecycle.split('id="pd-remind-editors"', 1)[1].split(">", 1)[0]
+    assert 'id="lifecycle"' in lifecycle
+    assert "Expiry marks the content as out of date; it does not remove" in lifecycle
+    assert "does not remove" in lifecycle and "access or stop live data" in lifecycle
+    # Not enforced by default: the field is not disabled.
+    remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" not in remind_days_field
+
+
+def test_lifecycle_agent_field_shows_the_agent_slug(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """The stored reference is the agent's internal id; the field shows the
+    slug a person typed (the API accepts either), falling back to the id
+    when the agent can't be resolved."""
+    pub = _make_pub(fake_service, "Agent doc")
+    fake_repo.update_settings(pub["id"], expiry_reminder_agent_id="agt_internal1")
+
+    class _Agents:
+        def get_by_id(self, agent_id):
+            return {"id": agent_id, "slug": "reminder-bot"} if agent_id == "agt_internal1" else None
+
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: _Agents())
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    field = lifecycle.split('id="pd-remind-agent"', 1)[1].split(">", 1)[0]
+    assert 'value="reminder-bot"' in field
+    assert "agt_internal1" not in field
+
+    fake_repo.update_settings(pub["id"], expiry_reminder_agent_id="agt_unknown")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    field = text.split('id="pd-remind-agent"', 1)[1].split(">", 1)[0]
+    assert 'value="agt_unknown"' in field
+
+
+def test_lifecycle_rows_stack_the_status_select_label_like_its_neighbours(web_client, owner_headers, fake_service):
+    """Lifecycle reuses the drawer's two-column row; in a page card the
+    select's label must stack above it like the date field beside it, or
+    the Status control sits lower than Valid until."""
+    pub = _make_pub(fake_service, "Grid doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    assert lifecycle.count('class="ds-drawer__row"') == 2 and "pd-grid2" not in text
+    assert ".detail-section .ds-drawer__row .ds-drawer__select { display: block; }" in text
+    assert ".detail-section .ds-drawer__row .ds-drawer__select > label { display: block; margin-bottom: 5px; }" in text
+    assert ".detail-section .ds-drawer__row .ds-drawer__select > .fbar-select { display: flex; width: 100%; }" in text
+
+
+def test_lifecycle_agent_field_is_owner_only(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """The reminder agent runs as the owner, so an Editor sees the field
+    disabled with the reason; the owner can edit it (PR #2972 review)."""
+    pub = _make_pub(fake_service, "Agent owner doc")
+    owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    owner_field = owner_text.split('id="pd-remind-agent"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" not in owner_field and "Only the owner" not in owner_field
+    _as_level(monkeypatch, fake_repo, "manage")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    field = text.split('id="pd-remind-agent"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" in field
+    assert "Only the owner can choose the agent" in field
+
+
+def test_lifecycle_reminder_days_disabled_when_enforced(web_client, owner_headers, fake_service, fake_config):
+    fake_config["expiry_reminders_enforce"] = True
+    fake_config["expiry_reminders_default_days"] = 21
+    pub = _make_pub(fake_service, "Enforced doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" in remind_days_field
+    assert "An admin enforces one reminder lead time" in remind_days_field
+    assert "Default (21)" in remind_days_field
+
+
+def test_lifecycle_reminder_days_field_constrains_to_whole_days(web_client, owner_headers, fake_service):
+    """Devin 4113437190: the input itself hints the accepted range so a
+    browser's native number-stepper and validation UI reject a fraction
+    before the save handler ever sees it."""
+    pub = _make_pub(fake_service, "Range doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
+    assert 'min="0"' in remind_days_field
+    assert 'max="365"' in remind_days_field
+    assert 'step="1"' in remind_days_field
+
+
+def test_save_settings_js_rejects_fractional_reminder_days(monkeypatch):
+    """Devin 4113437190: ``parseInt`` truncates "1.5" to 1 instead of
+    rejecting it — the save handler must validate the whole string, not
+    coerce it."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    handler = js[js.index('$("pd-save-settings")') : js.index('$("pd-save-readers")')]
+    assert "parseInt(raw, 10)" not in handler
+    assert "/^\\d+$/.test(raw)" in handler
 
 
 def test_for_readers_panel_has_presentation_and_reader_menu(web_client, owner_headers, fake_service):
@@ -1800,6 +1907,19 @@ def test_expiry_date_input_distinguishes_midnight_boundary_from_timed_expiry(sto
     assert _expiry_date_input(stored) == shown
 
 
+def test_lifecycle_save_sends_the_agent_only_when_the_field_changed():
+    """The field shows the agent's slug while the row stores its id; re-
+    sending an untouched field would re-resolve (and could fail) on every
+    save, so it is compared against its value at page load."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    assert 'const remindAgentInitial = remindAgentInput ? remindAgentInput.value.trim() : "";' in js
+    save = js[js.index('saveSettingsBtn.addEventListener("click"') :]
+    save = save[: save.index("\n    });") + 8]
+    assert "raw !== remindAgentInitial" in save
+
+
 def test_lifecycle_save_sends_expires_at_only_when_the_date_changed():
     """Re-sending the rendered date would rewrite a timed expiry to a
     midnight boundary on every Lifecycle save (PR #2961 review), so the
@@ -1807,7 +1927,7 @@ def test_lifecycle_save_sends_expires_at_only_when_the_date_changed():
     from pathlib import Path
 
     js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    assert "const expiresInitial = expiresInput ? expiresInput.value : \"\";" in js
+    assert 'const expiresInitial = expiresInput ? expiresInput.value : "";' in js
     save = js[js.index('saveSettingsBtn.addEventListener("click"') :]
     save = save[: save.index("\n    });") + 8]
     assert "expiresInput.value !== expiresInitial" in save
