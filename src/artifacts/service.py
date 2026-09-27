@@ -88,6 +88,7 @@ from src.artifacts.selectors import (
     text_of_html,
     validate_body,
 )
+from src.artifacts.slides import author_slide_count
 from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.models.artifacts import (
     ARTIFACT_AUDIENCES,
@@ -590,6 +591,11 @@ class ArtifactsService:
         )
         if password is not None:
             self.repo.update_settings(artifact["id"], password_hash=self._password_hash(password))
+        # A document its author built as a deck (explicit slide marks) opens
+        # as a presentation by default. Only at creation: a later version never
+        # overrides a presentation setting somebody may have chosen since.
+        if author_slide_count(built[0].html) is not None:
+            self.repo.update_settings(artifact["id"], presentation="start")
         # A failure below leaves an artifact row with no live version. That
         # is deliberate: the reserved row (if it survived) is the expiry job's
         # to clean, and cascade-deleting the parent here would orphan its blob

@@ -1715,6 +1715,42 @@ def test_for_readers_panel_has_presentation_and_reader_menu(web_client, owner_he
     assert 'id="pd-save-readers"' in readers
 
 
+def test_other_links_offer_the_presentation_link(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Linked deck")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    links = text.split('id="pd-links"', 1)[1].split("</section>", 1)[0]
+    assert "Presentation</span>" in links
+    assert '#present"' in links
+
+
+def test_sticky_bar_repeats_the_title_and_header_actions(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Pinned title")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    bar = text.split('id="pd-stickybar"', 1)[1].split("</div>\n</div>", 1)[0]
+    assert "Pinned title" in bar and "Open ↗" in bar and "Copy link" in bar and "data-access-jump" in bar
+
+
+def test_for_readers_says_whether_the_author_built_the_slides(web_client, owner_headers, fake_service):
+    doc = _make_pub(fake_service, "Plain doc")
+    text = web_client.get(f"/artifacts/{doc['id']}", headers=owner_headers).text
+    assert "Not built as slides." in text.split('id="pd-readers"', 1)[1].split("</section>", 1)[0]
+
+    deck = fake_service.create(
+        actor={"id": "analyst1"},
+        title="Author deck",
+        content={"html": '<section class="slide">A</section><section class="slide">B</section>'},
+        visibility="instance",
+        instance_audience="everyone",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    text = web_client.get(f"/artifacts/{deck['id']}", headers=owner_headers).text
+    readers = text.split('id="pd-readers"', 1)[1].split("</section>", 1)[0]
+    assert "Slides by the author." in readers and "2 slides" in readers
+    assert 'value="start" selected>Open as a presentation</option>' in readers
+
+
 def test_editor_edits_the_comment_toggles_but_not_groups(
     web_client, owner_headers, fake_service, fake_repo, monkeypatch
 ):

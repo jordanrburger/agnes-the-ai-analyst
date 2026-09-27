@@ -496,6 +496,19 @@
       });
     });
 
+    // Sticky title bar: visible (and focusable) only while the header's
+    // name/actions row is scrolled out of view.
+    (function stickyBar() {
+      const bar = $("pd-stickybar");
+      const heroBar = document.querySelector(".detail-hero__bar");
+      if (!bar || !heroBar || !("IntersectionObserver" in window)) return;
+      new IntersectionObserver(function (entries) {
+        const hidden = !entries[0].isIntersecting;
+        bar.classList.toggle("is-visible", hidden);
+        bar.inert = !hidden;
+      }).observe(heroBar);
+    })();
+
     // ── Compare versions modal ───────────────────────────────────────────
     const compare = (function comparePanel() {
       const modal = $("pd-compare-modal");
