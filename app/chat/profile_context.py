@@ -101,16 +101,18 @@ class _ArtifactDiscussContext:
 def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> str:
     """The Markdown appended to the ``artifact-discuss`` profile's CLAUDE.md.
 
-    Resolves the artifact the same way ``app/artifacts/access.py::require_
-    artifact_level("read")`` does — 404 (never 403) when the caller cannot
-    see it at all, the existence non-leak rule every artifact surface uses.
+    Resolves the artifact the same way the agent read routes do
+    (``app/artifacts/access.py::agent_read_level`` — a grant, or a public
+    link a signed-in person may open on the reader host) — 404 (never 403)
+    when the caller cannot see it at all, the existence non-leak rule every
+    artifact surface uses.
     The rendered text carries ONLY the artifact id and its head version
     number: never the title, summary, or any author-written content, which
     is untrusted input and must not reach the system prompt.
     """
     from fastapi import HTTPException
 
-    from app.artifacts.access import at_least, effective_level
+    from app.artifacts.access import agent_read_level, at_least
     from app.chat.session_principal_guard import deny_principal
     from src.repositories import artifacts_repo
 
@@ -122,7 +124,7 @@ def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
 
     ctx = _ArtifactDiscussContext(**context)
     pub = artifacts_repo().get(ctx.artifact_id)
-    level = effective_level(user, pub) if pub else None
+    level = agent_read_level(user, pub) if pub else None
     if pub is None or level is None or not at_least(level, "read"):
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     return (

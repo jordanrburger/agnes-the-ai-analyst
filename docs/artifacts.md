@@ -1622,7 +1622,16 @@ the live-data checks itself:
   [--limit N] [--json]` and `agnes artifact query <id> <name> [--json]`.
 - **Gates**: below Reader level (including no access at all) answers
   `404 not_found`, never a `403` that would confirm the artifact exists — the
-  same existence non-leak the reader host uses. Live data follows its own
+  same existence non-leak the reader host uses. Reader level also comes from
+  a `public` link, exactly as on the reader host: a signed-in person with no
+  grant may read a public artifact here too — not while
+  `artifacts.external_access` is `deny`, not a password-protected link (its
+  unlock lives on the reader host and is never bypassed from the main
+  origin), and never for an agent or shared-session credential, which keeps
+  its own intersection (`app/artifacts/access.py::agent_read_level`; every
+  other route keeps the narrower main-origin rule). Reading content charges
+  the hourly export counter once per version read (the first page), the
+  retained source included. Live data follows its own
   mode: `shared` needs the backing account's audience to still cover the
   current sharing; `viewer` mode computes the CALLER's own rows on first read
   rather than 404ing on nothing cached yet, subject to the same refresh
@@ -1630,7 +1639,8 @@ the live-data checks itself:
   hold is on the version's data.
 
 **"Discuss in Agnes"** is the reader-menu entry point into this: every
-signed-in, non-view-as reader gets a menu item that opens
+signed-in, non-view-as reader the agent could read for (the same rule) gets a
+menu item that opens
 `<main origin>/chat?artifact=<id>` in a new tab — a normal, full-tool chat
 session seeded with the `artifact-discuss` profile, whose `CLAUDE.md` tells
 the agent to read the artifact with `artifact_read` before doing anything

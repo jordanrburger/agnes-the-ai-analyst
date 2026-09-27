@@ -1649,6 +1649,18 @@ class ArtifactsService:
                 str(exc), hint="diff the Markdown sources, or raise artifacts.limits.diff_max_bytes"
             ) from exc
 
+    def charge_export(self, artifact_id: str, client_key: str) -> None:
+        """Charge one export against the per-artifact-per-client hourly
+        counter, ``QuotaExceeded`` once it is spent. One budget for every
+        surface that hands out an artifact's text (``export_markdown``, the
+        agent read path's source representation)."""
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(conn, "exports", f"{artifact_id}:{client_key}", _utc_hour())
+            if used > self.limits["max_exports_per_hour"]:
+                raise QuotaExceeded(
+                    f"hourly export limit ({self.limits['max_exports_per_hour']}) reached for this artifact"
+                )
+
     def export_markdown(
         self, artifact_id: str, number: int | None = None, *, client_key: str | None = None
     ) -> tuple[str, str, str, str]:
@@ -1661,12 +1673,7 @@ class ArtifactsService:
         """
         version = self._require_version(artifact_id, number, servable=True)
         if client_key:
-            with self.repo.engine.begin() as conn:
-                used = self.repo.bump_counter(conn, "exports", f"{artifact_id}:{client_key}", _utc_hour())
-                if used > self.limits["max_exports_per_hour"]:
-                    raise QuotaExceeded(
-                        f"hourly export limit ({self.limits['max_exports_per_hour']}) reached for this artifact"
-                    )
+            self.charge_export(artifact_id, client_key)
         return head_source(
             title=version["title"],
             html=self.read_html_text(artifact_id, version["number"]),

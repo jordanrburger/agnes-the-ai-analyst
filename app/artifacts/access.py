@@ -187,6 +187,59 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     return granted
 
 
+def agent_read_level(user: Any, artifact: dict) -> str | None:
+    """The caller's level for the agent read surfaces (Ask Agnes in Artifacts:
+    ``GET /api/artifacts/{id}/content``, ``.../data/{name}``, the
+    ``artifact-discuss`` chat context, and the reader menu's "Discuss in
+    Agnes" link).
+
+    :func:`effective_level`, raised to ``read`` for exactly the reader the
+    reader host already lets in through a public link
+    (``app/artifacts/reader_auth.py::reader_level``): a plain signed-in
+    person on a ``public`` artifact while ``artifacts.external_access`` is
+    not ``deny``. Narrower than ``reader_level`` on purpose:
+
+    - a restricted principal (agent / co-session / data-app viewer) keeps
+      :func:`effective_level` alone — its authority is its intersection,
+      never the open web's;
+    - a trashed artifact is served by no reader route, so it opens nothing;
+    - a password-protected public link stays gated by its unlock on the
+      reader host — the main origin never bypasses it.
+    """
+    level = effective_level(user, artifact)
+    if level is not None or isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return level
+    from src.artifacts.secrets import password_active
+
+    if artifact.get("visibility") == "public" and artifact.get("status") != "trashed" and not password_active(artifact):
+        from app.instance_config import artifacts_config
+
+        if artifacts_config().get("external_access") != "deny":
+            return "read"
+    return None
+
+
+def require_agent_read_level(required: str):
+    """:func:`require_artifact_level` for the agent read surfaces: the same
+    ``(user, artifact, level)`` contract and the same 404 existence non-leak,
+    with the level resolved by :func:`agent_read_level`. Every other route
+    keeps :func:`require_artifact_level` and its narrower rule."""
+
+    def _dep(request: Request, user: Any = Depends(get_current_user)):
+        from src.repositories import artifacts_repo
+
+        pub = artifacts_repo().get(request.path_params["artifact_id"])
+        level = agent_read_level(user, pub) if pub else None
+        if pub is None or level is None:
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+        if not at_least(level, required):
+            raise HTTPException(status_code=403, detail={"error": "insufficient_level", "required": required})
+        return user, pub, level
+
+    _dep.__qualname__ = f"require_agent_read_level.<locals>._dep[{required}]"
+    return _dep
+
+
 def may_comment(level: str | None, artifact: dict) -> bool:
     """Commenters and Editors always; everyone else who can open the artifact
     only while "Anyone who can open it may comment" (``comments_open``) is on.

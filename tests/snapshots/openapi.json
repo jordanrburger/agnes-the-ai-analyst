@@ -57321,7 +57321,7 @@
     },
     "/api/artifacts/{artifact_id}/content": {
       "get": {
-        "description": "One version's text, paged \u2014 the read surface an agent (MCP tool /\nCLI, later tasks) answers a question about the document from.\n\n``representation=\"agent\"`` (default) is the author's own Markdown when\nthere is one, else a Markdown/plain-text conversion \u2014 never raw markup\nto execute. ``\"source\"`` is the retained source verbatim and needs at\nleast Editor (``manage``) access, same as the export/source routes.\nCharges the per-artifact-per-client hourly export counter under the\ncaller's id, same as a human export.",
+        "description": "One version's text, paged \u2014 the read surface an agent (MCP tool /\nCLI, later tasks) answers a question about the document from.\n\n``representation=\"agent\"`` (default) is the author's own Markdown when\nthere is one, else a Markdown/plain-text conversion \u2014 never raw markup\nto execute. ``\"source\"`` is the retained source verbatim and needs at\nleast Editor (``manage``) access, same as the export/source routes.\nCharges the per-artifact-per-client hourly export counter under the\ncaller's id once per version read (the first page, ``offset=0``), for\neither representation, same as a human export.\n\nAlso answers a signed-in person reading a ``public`` link they hold no\ngrant for, exactly as the reader host does (``agent_read_level``).",
         "operationId": "get_content_api_artifacts__artifact_id__content_get",
         "parameters": [
           {

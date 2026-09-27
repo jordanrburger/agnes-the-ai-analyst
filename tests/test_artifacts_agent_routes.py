@@ -28,6 +28,29 @@ from tests.test_artifacts_api import (  # noqa: F401 -- reused fixtures
 )
 
 
+@pytest.fixture(autouse=True)
+def _real_agent_gate(monkeypatch, fake_repo):  # noqa: F811
+    """The two routes use ``require_agent_read_level`` — run it FOR REAL
+    (so ``agent_read_level``'s public-link rule is what is under test) over
+    the fake repo, with ``effective_level`` reduced to the same
+    owner / instance-everyone rule ``_fake_require_level`` applies (the
+    grant tables are out of reach on DuckDB)."""
+    from app.artifacts.access import PRINCIPAL_TYPES
+    from app.artifacts.access import human_id as _hid
+
+    def _fake_effective_level(user, pub):
+        if isinstance(user, PRINCIPAL_TYPES):
+            return None
+        if pub["owner_user_id"] == _hid(user):
+            return "owner"
+        if pub["visibility"] == "instance" and pub["instance_audience"] == "everyone":
+            return "read"
+        return None
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: fake_repo)
+    monkeypatch.setattr("app.artifacts.access.effective_level", _fake_effective_level)
+
+
 @pytest.fixture
 def public_pub(client: TestClient, auth_headers) -> dict:  # noqa: F811
     """An artifact any signed-in caller may read (``instance``/``everyone``),
@@ -161,3 +184,88 @@ def test_new_routes_have_audit_posture():
 
     assert READ_POSTURE["GET /api/artifacts/{artifact_id}/content"] == "artifact.read"
     assert READ_POSTURE["GET /api/artifacts/{artifact_id}/data/{name}"] == "artifact.read"
+
+
+# ---------------------------------------------------------------------------
+# public-link readers: the reader host lets any signed-in person read a
+# ``public`` artifact, so the agent read surfaces must too — never wider.
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def link_pub(client: TestClient, auth_headers, fake_repo) -> dict:  # noqa: F811
+    r = client.post("/api/artifacts", json={"markdown": "# Link\n\nlink body"}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    pub = r.json()
+    fake_repo._pubs[pub["id"]]["visibility"] = "public"
+    return pub
+
+
+def test_public_link_reader_reads_content(client: TestClient, other_user_headers, link_pub):  # noqa: F811
+    r = client.get(f"/api/artifacts/{link_pub['id']}/content", headers=other_user_headers)
+    assert r.status_code == 200, r.text
+    assert "link body" in r.json()["content"]
+
+
+def test_public_link_reader_reaches_data(
+    client: TestClient,  # noqa: F811
+    monkeypatch,
+    fake_repo,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    link_pub,
+):
+    fake_repo._pubs[link_pub["id"]]["data_mode"] = "viewer"
+    fake_live = _FakeLive({"columns": ["a"], "rows": [[1]], "row_count": 1, "truncated": False, "refreshed_at": None})
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: fake_live)
+
+    r = client.get(f"/api/artifacts/{link_pub['id']}/data/q", headers=other_user_headers)
+    assert r.status_code == 200, r.text
+
+
+def test_public_link_is_404_when_external_access_is_denied(
+    client: TestClient,  # noqa: F811
+    fake_config,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    link_pub,
+):
+    fake_config["external_access"] = "deny"
+    r = client.get(f"/api/artifacts/{link_pub['id']}/content", headers=other_user_headers)
+    assert r.status_code == 404
+    assert r.json()["detail"]["error"] == "artifact_not_found"
+
+
+def test_password_protected_public_link_is_404(
+    client: TestClient,  # noqa: F811
+    fake_repo,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    link_pub,
+):
+    fake_repo._pubs[link_pub["id"]]["password_hash"] = "hashed"
+    for path in ("content", "data/q"):
+        r = client.get(f"/api/artifacts/{link_pub['id']}/{path}", headers=other_user_headers)
+        assert r.status_code == 404, path
+
+
+def test_agent_principal_gets_no_public_link_widening(client: TestClient, link_pub):  # noqa: F811
+    from app.auth.dependencies import get_current_user
+    from app.auth.session_principal import AgentPrincipal
+
+    principal = AgentPrincipal(
+        session_id="s", agent_id="a", owner_user_id="owner1", owner_email="o@test.com", intersection={}
+    )
+    app = client.app
+    app.dependency_overrides[get_current_user] = lambda: principal
+    try:
+        r = client.get(f"/api/artifacts/{link_pub['id']}/content")
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+    assert r.status_code == 404
+
+
+def test_existing_routes_keep_their_rule_for_a_public_link_reader(
+    client: TestClient,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    link_pub,
+):
+    """Only the agent read surfaces widen — ``GET /{id}`` stays as it was."""
+    r = client.get(f"/api/artifacts/{link_pub['id']}", headers=other_user_headers)
+    assert r.status_code == 404

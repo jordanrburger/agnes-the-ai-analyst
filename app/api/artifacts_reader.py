@@ -1496,6 +1496,14 @@ def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form(""))
 # ---------------------------------------------------------------------------
 
 
+def _agent_may_read(ctx: ReaderContext) -> bool:
+    from app.artifacts.access import agent_read_level, at_least
+
+    if ctx.user is None:
+        return False
+    return at_least(agent_read_level(ctx.user, ctx.artifact), "read")
+
+
 def _menu_tail(ctx: ReaderContext) -> bytes | None:
     """The reader-menu tag, when this artifact has the menu on.
 
@@ -1514,7 +1522,11 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
             return ("\n" + pages.read_notice_script_tag()).encode("utf-8")
         return None
     discuss_url = None
-    if ctx.actor is not None and not ctx.read_only:
+    # Offered only where the chat it opens can actually read the artifact —
+    # the same ``agent_read_level`` the discuss context and the agent read
+    # routes resolve through (a password-protected public link without a
+    # grant would otherwise show a dead link).
+    if ctx.actor is not None and not ctx.read_only and _agent_may_read(ctx):
         origin = main_origin()
         if origin:
             discuss_url = f"{origin}/chat?artifact={quote(str(pub['id']), safe='')}"

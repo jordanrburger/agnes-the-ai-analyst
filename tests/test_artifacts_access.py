@@ -113,3 +113,45 @@ def test_role_names_are_accepted_as_level_aliases():
     assert access.role_name("contribute") == "Commenter"
     assert access.role_name("manage") == "Editor"
     assert access.role_name("read") == "Reader"
+
+
+def _no_grants(monkeypatch):
+    monkeypatch.setattr(access, "_group_ids", lambda uid: [])
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
+
+
+def test_agent_read_level_opens_a_public_link_to_a_signed_in_person(monkeypatch):
+    _no_grants(monkeypatch)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    pub = _pub(visibility="public")
+    assert access.effective_level({"id": "x"}, pub) is None
+    assert access.agent_read_level({"id": "x"}, pub) == "read"
+    # A grant or ownership is never lowered.
+    assert access.agent_read_level({"id": "owner"}, pub) == "owner"
+
+
+def test_agent_read_level_keeps_the_narrow_rule_where_the_reader_host_would(monkeypatch):
+    _no_grants(monkeypatch)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "deny"})
+    assert access.agent_read_level({"id": "x"}, _pub(visibility="public")) is None
+
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    assert access.agent_read_level({"id": "x"}, _pub(visibility="public", password_hash="h")) is None
+    assert access.agent_read_level({"id": "x"}, _pub(visibility="public", status="trashed")) is None
+    assert access.agent_read_level({"id": "x"}, _pub(visibility="instance")) is None
+
+
+def test_agent_read_level_never_widens_a_restricted_principal(monkeypatch):
+    from app.auth.session_principal import AgentPrincipal
+
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    principal = AgentPrincipal(
+        session_id="s",
+        agent_id="a",
+        owner_user_id="owner1",
+        owner_email="o@test.com",
+        intersection={},
+    )
+    assert access.agent_read_level(principal, _pub(visibility="public")) is None

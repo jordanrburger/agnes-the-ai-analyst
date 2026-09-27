@@ -11976,7 +11976,11 @@ export interface paths {
          *     to execute. ``"source"`` is the retained source verbatim and needs at
          *     least Editor (``manage``) access, same as the export/source routes.
          *     Charges the per-artifact-per-client hourly export counter under the
-         *     caller's id, same as a human export.
+         *     caller's id once per version read (the first page, ``offset=0``), for
+         *     either representation, same as a human export.
+         *
+         *     Also answers a signed-in person reading a ``public`` link they hold no
+         *     grant for, exactly as the reader host does (``agent_read_level``).
          */
         get: operations["get_content_api_artifacts__artifact_id__content_get"];
         put?: never;

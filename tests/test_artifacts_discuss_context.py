@@ -185,3 +185,40 @@ def test_session_create_accepts_artifact_discuss(seeded_app, monkeypatch):
         assert resp.status_code == 201, resp.text
     finally:
         app_obj.dependency_overrides.pop(require_chat_access, None)
+
+
+def _no_grants(monkeypatch):
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "_group_ids", lambda uid: [])
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
+
+
+@pytest.mark.parametrize(
+    ("pub_kw", "external", "opens"),
+    [
+        ({"visibility": "public"}, "allow", True),
+        ({"visibility": "public"}, "deny", False),
+        ({"visibility": "public", "password_hash": "h"}, "allow", False),
+    ],
+)
+def test_context_follows_the_public_link_rule(monkeypatch, pub_kw, external, opens):
+    """A signed-in person holding only a public link sees "Discuss in
+    Agnes" on the reader host, so the chat it opens must resolve too — with
+    the same limits (external access, password) the reader host keeps."""
+    from app.chat.profile_context import render_profile_context
+
+    _no_grants(monkeypatch)
+    monkeypatch.setattr(
+        "src.repositories.artifacts_repo", lambda: type("R", (), {"get": lambda self, _id: _pub(**pub_kw)})()
+    )
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": external})
+
+    if opens:
+        assert "art1" in render_profile_context("artifact-discuss", {"artifact_id": "art1"}, USER)
+    else:
+        with pytest.raises(HTTPException) as exc:
+            render_profile_context("artifact-discuss", {"artifact_id": "art1"}, USER)
+        assert exc.value.status_code == 404

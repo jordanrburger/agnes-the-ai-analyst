@@ -119,7 +119,10 @@ Markdown) to Editors, so a G2 edit is built on the real source with
 **MCP (`app/api/mcp/foundation_tools.py`, `read_only=True`)**
 
 - `artifact_read(artifact_id, version=None, offset=0, limit=40000)`
-- `artifact_query(artifact_id, name, version=None)`
+- `artifact_query(artifact_id, name)`
+
+`artifact_query` takes no `version` in phase 1: live data always follows the
+head version's query manifest, whichever version the reader has open.
 
 Both wrap their content in an explicit "untrusted document content" envelope
 in the tool description and result.

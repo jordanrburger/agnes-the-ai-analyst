@@ -66,7 +66,7 @@ from app.api.artifacts_models import (
     DeliveryTestResult,
 )
 from app.artifacts import access as pub_access
-from app.artifacts.access import human_id, require_artifact_level
+from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
 from app.instance_config import artifacts_config
 from src.artifacts.errors import ArtifactError
@@ -81,6 +81,10 @@ router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 _require_read = require_artifact_level("read")
 _require_manage = require_artifact_level("manage")
 _require_owner = require_artifact_level("owner")
+#: The agent read surfaces (``/content``, ``/data/{name}``) only: also opens
+#: a public link to a signed-in person, as the reader host does
+#: (``app/artifacts/access.py::agent_read_level``).
+_require_agent_read = require_agent_read_level("read")
 
 
 def _service() -> Any:
@@ -1195,7 +1199,7 @@ def get_content(
     representation: Literal["agent", "source"] = Query(default="agent"),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=40000, ge=1, le=200_000),
-    ctx: Any = Depends(_require_read),
+    ctx: Any = Depends(_require_agent_read),
     svc: Any = Depends(_service),
 ) -> dict:
     """One version's text, paged — the read surface an agent (MCP tool /
@@ -1206,7 +1210,11 @@ def get_content(
     to execute. ``"source"`` is the retained source verbatim and needs at
     least Editor (``manage``) access, same as the export/source routes.
     Charges the per-artifact-per-client hourly export counter under the
-    caller's id, same as a human export.
+    caller's id once per version read (the first page, ``offset=0``), for
+    either representation, same as a human export.
+
+    Also answers a signed-in person reading a ``public`` link they hold no
+    grant for, exactly as the reader host does (``agent_read_level``).
     """
     from src.artifacts.agent_access import read_content
 
@@ -1227,7 +1235,7 @@ def get_content(
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
-def get_data_query(name: str, ctx: Any = Depends(_require_read)) -> dict:
+def get_data_query(name: str, ctx: Any = Depends(_require_agent_read)) -> dict:
     """One published query's current result, as the CALLER would see it.
 
     Declared after ``/data``/``/data/refresh`` so a literal path segment is

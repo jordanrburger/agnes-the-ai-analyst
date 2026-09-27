@@ -30,7 +30,7 @@ def _artifact(**overrides) -> dict:
 
 
 class FakeService:
-    """Just the three calls ``read_content`` makes."""
+    """Just the calls ``read_content`` makes."""
 
     def __init__(self, *, export=None, source=None, html_text="") -> None:
         self._export = export
@@ -38,12 +38,19 @@ class FakeService:
         self._html_text = html_text
         self.export_calls: list[tuple] = []
         self.source_calls: list[tuple] = []
+        self.calls: list[str] = []
+        self.charges: list[tuple] = []
+
+    def charge_export(self, artifact_id, client_key):
+        self.calls.append("charge")
+        self.charges.append((artifact_id, client_key))
 
     def export_markdown(self, artifact_id, version, *, client_key=None):
         self.export_calls.append((artifact_id, version, client_key))
         return self._export
 
     def read_source(self, artifact_id, version):
+        self.calls.append("source")
         self.source_calls.append((artifact_id, version))
         return self._source
 
@@ -171,6 +178,53 @@ def test_client_key_is_forwarded_to_export_markdown_for_rate_limiting():
     agent_access.read_content(svc, artifact, "read", version=1, client_key="user-7")
 
     assert svc.export_calls == [("art-1", 1, "user-7")]
+
+
+def test_export_counter_is_charged_once_per_version_not_per_page():
+    text = "x" * 100
+    svc = FakeService(export=("a.md", "text/markdown", text, SOURCE_ORIGINAL))
+    artifact = _artifact()
+
+    agent_access.read_content(svc, artifact, "read", version=1, offset=0, limit=40, client_key="u")
+    agent_access.read_content(svc, artifact, "read", version=1, offset=40, limit=40, client_key="u")
+
+    assert [c[2] for c in svc.export_calls] == ["u", None]
+
+
+def test_source_read_charges_the_export_counter_first_and_once():
+    svc = FakeService(source=("text/markdown; charset=utf-8", "# raw md " * 10))
+    artifact = _artifact()
+
+    agent_access.read_content(svc, artifact, "manage", version=1, representation="source", client_key="u")
+    agent_access.read_content(svc, artifact, "manage", version=1, representation="source", offset=5, client_key="u")
+
+    assert svc.charges == [("art-1", "u")]
+    assert svc.calls == ["charge", "source", "source"]
+
+
+def test_head_is_resolved_once_and_passed_explicitly():
+    """``version=None`` pins the head the artifact row names, so the content
+    and its ``version`` label can never come from two different heads."""
+    svc = FakeService(export=("a.md", "text/markdown", "hi", SOURCE_ORIGINAL))
+    src = FakeService(source=("text/html; charset=utf-8", "<p>x</p>"))
+    artifact = _artifact(head_version=4)
+
+    result = agent_access.read_content(svc, artifact, "read", version=None)
+    agent_access.read_content(src, artifact, "manage", version=None, representation="source")
+
+    assert result["version"] == 4
+    assert svc.export_calls[0][1] == 4
+    assert src.source_calls == [("art-1", 4)]
+
+
+def test_no_head_version_answers_not_found():
+    svc = FakeService(export=("a.md", "text/markdown", "hi", SOURCE_ORIGINAL))
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_content(svc, _artifact(head_version=None), "read", version=None)
+
+    assert exc.value.code == "not_found"
+    assert svc.export_calls == []
 
 
 def test_level_none_reads_nothing_and_answers_not_found():

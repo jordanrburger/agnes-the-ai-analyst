@@ -1153,3 +1153,34 @@ def test_present_overflow_checks_position_not_just_size():
         assert edge in over
     fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
     assert "if (!unionOverflows(elsArray)) { return false; }" in fit
+
+
+@pytest.mark.parametrize(("password", "offered"), [(None, True), ("hashed", False)])
+def test_menu_tail_offers_discuss_only_where_the_agent_can_read(monkeypatch, password, offered):
+    """A signed-in public-link reader with no grant gets "Discuss in Agnes"
+    — the chat it opens resolves through the same ``agent_read_level`` — but
+    not on a password-protected link, where the chat would 404."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: None)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "public",
+        "status": "live",
+        "reader_menu": True,
+        "password_hash": password,
+    }
+    ctx = ReaderContext(
+        artifact=pub,
+        actor={"id": "reader1", "level": "read"},
+        level="read",
+        user={"id": "reader1", "email": "r@test.com"},
+    )
+    tag = artifacts_reader._menu_tail(ctx).decode()
+    assert ("data-discuss" in tag) is offered
