@@ -107,8 +107,9 @@ def test_detail_page_restores_through_a_labelled_button(web_client, owner_header
     pub = _make_pub(fake_service, "Restore me")
     fake_repo.update_settings(pub["id"], status="trashed")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    assert '<button type="button" class="btn btn-primary" id="pd-restore">Restore from trash</button>' in text
+    assert '<button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>' in text
     assert text.count('id="pd-restore"') == 1
+    assert text.count("data-pd-restore") == 2  # the header's button and its copy in the sticky title bar
     # Not offered on a live artifact.
     live = _make_pub(fake_service, "Live doc")
     assert 'id="pd-restore"' not in web_client.get(f"/artifacts/{live['id']}", headers=owner_headers).text
