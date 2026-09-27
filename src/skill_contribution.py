@@ -138,7 +138,7 @@ def _upsert_manifest_entry(repo_root: Path, plugin_name: str, description: str) 
 
 
 def _resolve_group_id(group_name: str) -> str | None:
-    """Resolve an admin-chosen group NAME to its id, once, up front.
+    """Resolve an admin-chosen group NAME to its id.
 
     Every other grant-issuing call site (``POST /api/admin/grants`` and
     everything that wraps ``ensure_grant``) already receives a ``group_id``
@@ -146,8 +146,10 @@ def _resolve_group_id(group_name: str) -> str | None:
     one place an admin picks a group by its human-readable name (the web
     form's ``<select>`` and the CLI both send ``grant_group`` as a name, and
     that boundary is worth keeping — a name is what a person types/reads),
-    so the name->id translation has to happen somewhere. It belongs here,
-    once, rather than fused into the grant-write step below.
+    so the name->id translation has to happen somewhere. Call this
+    immediately before the grant write, not earlier — a group is not locked
+    against deletion while a caller waits on ``_lock``, so resolving early
+    can hand the write step a stale id for a group that no longer exists.
     """
     from src.repositories import user_groups_repo
 
@@ -201,15 +203,6 @@ def contribute_skill(
         raise SkillContributionError(f"Could not derive a valid plugin name from {raw_name!r}.")
     description = (fm.get("description") or "").strip() or f"Contributed skill: {raw_name}"
 
-    # Resolve the group NAME to an id up front — a single lookup, outside
-    # the marketplace lock, that leaves the grant-write step below purely
-    # id-based like every other grant-issuing call site. A miss still
-    # publishes the skill; it is just left ungranted (same contract as
-    # before).
-    group_id = _resolve_group_id(grant_group)
-    if group_id is None:
-        logger.warning("contribute: group %r not found; skill left ungranted", grant_group)
-
     # Serialize the disk write + manifest read-modify-write + cache refresh
     # under the same process-wide lock the nightly sync uses (src.marketplace._lock),
     # so two concurrent contributions — or a contribution racing a sync — can't
@@ -241,8 +234,20 @@ def contribute_skill(
         # 4. Refresh the plugin cache (writes marketplace_plugins, backend-aware).
         plugin_count = _refresh_plugin_cache(CONTRIBUTED_MARKETPLACE_SLUG)
 
-        # 5. Grant so it shows up in the served feed + browse page.
-        if group_id is not None:
+        # 5. Grant so it shows up in the served feed + browse page. Resolve
+        #    the group NAME to an id here, immediately before the write —
+        #    not up front, before the lock. A contribution can wait a while
+        #    for `_lock` (another contribution or a sync holding it), and a
+        #    group is not locked against deletion while it waits: resolving
+        #    early left a stale id that could point at a group deleted in
+        #    the meantime, so the write would fail *after* the skill was
+        #    already published (Devin review, PR #2883). Resolving this late
+        #    still leaves a much smaller window (steps 1-4 above) than none
+        #    at all, but that's the same window the pre-refactor code had.
+        group_id = _resolve_group_id(grant_group)
+        if group_id is None:
+            logger.warning("contribute: group %r not found; skill left ungranted", grant_group)
+        else:
             _grant_plugin_to_group_id(group_id, plugin_name, assigned_by=registered_by)
         granted = group_id is not None
 

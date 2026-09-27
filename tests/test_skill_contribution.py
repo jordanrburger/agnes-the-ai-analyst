@@ -99,8 +99,8 @@ def test_contribute_stamps_assigned_by_on_the_grant(e2e_env):
 
 
 def test_grant_write_is_id_based_not_name_based(e2e_env, monkeypatch):
-    """TCRD-269 item 2: the group name is resolved to an id exactly once,
-    up front — the grant-write step itself (``ensure_grant`` via
+    """TCRD-269 item 2: the group name is resolved to an id exactly once —
+    the grant-write step itself (``ensure_grant`` via
     ``_grant_plugin_to_group_id``) never re-resolves a name, mirroring every
     other grant-issuing call site."""
     from src.repositories.user_groups import UserGroupsRepository
@@ -119,6 +119,32 @@ def test_grant_write_is_id_based_not_name_based(e2e_env, monkeypatch):
     # Resolved once — not once per internal grant-write step, and not
     # re-resolved by whatever writes the grant row.
     assert calls == ["Admin"]
+
+
+def test_group_name_resolves_after_the_lock_is_held(e2e_env, monkeypatch):
+    """Devin review, PR #2883: resolving the group's id *before* acquiring
+    ``_lock`` left a stale id if the group was deleted while a contribution
+    queued behind another marketplace operation holding the lock — the
+    write would then fail after the skill was already published, instead of
+    the correct "leave it ungranted" outcome. The fix moved resolution to
+    just before the grant write, inside the lock. Pin that ordering: if
+    ``_resolve_group_id`` is ever hoisted back above ``with _lock:``, this
+    fails because the lock will not be held yet when it runs."""
+    import src.skill_contribution as sc
+
+    seen_locked = []
+    original_resolve = sc._resolve_group_id
+
+    def recording_resolve(group_name):
+        seen_locked.append(sc._lock.locked())
+        return original_resolve(group_name)
+
+    monkeypatch.setattr(sc, "_resolve_group_id", recording_resolve)
+
+    res = contribute_skill(_SKILL, registered_by="tester@test", grant_group="Admin")
+
+    assert seen_locked == [True]
+    assert res["granted_group"] == "Admin"
 
 
 def test_grant_writes_by_id_and_skips_a_bespoke_name_lookup(e2e_env):
