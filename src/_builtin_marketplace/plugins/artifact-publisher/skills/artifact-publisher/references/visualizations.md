@@ -1,44 +1,52 @@
 # Visualizations in an Artifact
 
-Every library below is vendored on the Agnes server and served ONLY from
-`/_static/<file>` — nothing is fetched from a CDN, because the reader host's
-CSP is `script-src 'self' 'unsafe-inline'` (no `https:`) and `connect-src`
-admits only the reader host itself (for the live-data routes the vendored
-helper calls). A `<script src="https://…">` or a `fetch()`/`XMLHttpRequest`
-to any other host is silently blocked; there is no way around it and no
-reason to try. See
-`app/web/static/vendor/LICENSES.md` for exact versions, sizes and the
-per-library `eval`/`Worker`/network scan.
+Every library below is vendored on the Agnes server and served only from
+the reader host at `/_static/<file>`. The page's Content Security Policy
+blocks every other host: a `<script src="https://…">`, an external
+stylesheet, or a `fetch()`/`XMLHttpRequest` to anywhere but the reader host
+fails, and there is no way around it.
+
+What the policy allows, in short: inline scripts and styles, and scripts,
+styles, fonts and network calls to the reader host's own origin (use only
+the documented `/_static/` files and live-data routes there); images and
+media only as `data:`/`blob:`; no workers, no frames, no form submission,
+no storage (the document has an opaque origin). The policy does not stop
+every way data could leave a page — popups and navigation are possible —
+which is why pages with per-reader live data get an extra security review
+(`artifact-live-data`).
 
 ## Rules that apply to every library on this page
 
-- **Only `/_static/` script tags.** Never a `cdn.` URL. `code_review.py`
-  refuses anything else at publish time.
-- **Data inline, not fetched.** Embed the numbers as a JS literal (or via
-  `artifact-live-data`'s `Agnes.onData` for a refreshing panel — see that
-  skill). No library here should ever be pointed at a network URL for data.
-- **No storage.** The document runs in a sandboxed, opaque-origin iframe;
-  `localStorage`/`sessionStorage`/cookies throw or silently no-op. Never
-  configure a library's persistence/cache feature.
+- **Load libraries by reference, never inline a copy.** Always
+  `<script src="/_static/<name>">` and `<link rel="stylesheet"
+  href="/_static/<name>.css">`. The files are up to 3.5 MB each; pasting one
+  into the page makes every version that much larger and can hit the size
+  limit, for no benefit. Only your own code goes inline.
+- **Never a CDN URL.** It will not load; the page just breaks for readers.
+- **Data inline, not fetched.** Embed the numbers as a JS literal (or use
+  `Agnes.data` from the `artifact-live-data` skill for a refreshing panel).
+  Never point a library at a network URL for data.
+- **No storage.** `localStorage`/`sessionStorage`/cookies throw or do
+  nothing. Never enable a library's persistence or cache feature.
 - **Colors from the design system, not literals.** Read `--ds-chart-1`
   through `--ds-chart-N` (`getComputedStyle(document.documentElement)
-  .getPropertyValue('--ds-chart-1')`) or, when a design system is applied,
-  `window.DS_PALETTE` (already resolved for light/dark — see the starter
-  template). Never hardcode a hex color for a data series.
+  .getPropertyValue('--ds-chart-1')`) or, in a design-system starter that
+  uses Chart.js, `window.DS_PALETTE` (already resolved for light/dark).
+  Keep a hex fallback for pages without a design system.
 - **Respect the visitor's preferences.** Check
   `matchMedia('(prefers-color-scheme: dark)')` for palette/theme choice and
   `matchMedia('(prefers-reduced-motion: reduce)')` before starting any
   animation, camera auto-rotate, or transition — skip or shorten it when
   reduced motion is requested.
 - **Canvas/WebGL needs a text fallback.** A `<canvas>` chart or a Three.js
-  scene is invisible to a screen reader and to `/p/{id}/raw`'s text
-  extraction. Give it an accessible name (`aria-label` or a visually-hidden
-  heading) and put the underlying numbers in an adjacent `<table>` — never
-  numbers-only-in-pixels.
+  scene is invisible to a screen reader and to the Markdown conversion of
+  the page. Give it an accessible name (`aria-label` or a visually-hidden
+  heading), put the underlying numbers in an adjacent `<table>`, and send
+  them in `markdown_source` too.
 - **Verify after publishing.** Open the published link and confirm the
-  visualization actually rendered, with no CSP error in the browser
-  console — a script that fails to load (wrong `/_static/` name, a stray
-  `https://` URL) fails silently to the author and loudly to the reader.
+  visualization rendered with no CSP error in the browser console — a wrong
+  `/_static/` name or a stray `https://` URL fails silently for the author
+  and visibly for every reader.
 
 ## Chart.js — standard business charts
 
@@ -62,9 +70,24 @@ Chart.js's canvas-based rendering.
 </script>
 ```
 
-When a design system is applied, `chartjs_url` is already wired into the
-generated starter (`_chart_script` in the style guide) — use `window.DS_PALETTE`
-there instead of reading `--ds-chart-N` by hand.
+In a design-system starter whose bundle uses Chart.js, the starter already
+loads Chart.js and sets `window.DS_PALETTE` — but in a script AFTER the
+body, so your inline code in the body runs first. Do not add a second
+`<script src>`; create the charts from a top-level `DOMContentLoaded`
+handler and take colours from `window.DS_PALETTE` there:
+
+```html
+<canvas id="chart" role="img" aria-label="Monthly revenue"></canvas>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const palette = window.DS_PALETTE || ['#4f46e5'];
+    new Chart(document.getElementById('chart'), {
+      type: 'bar',
+      data: { labels: ['Jan', 'Feb', 'Mar'], datasets: [{ label: 'Revenue ($k)', data: [120, 150, 170], backgroundColor: palette[0] }] },
+    });
+  });
+</script>
+```
 
 ## Apache ECharts — rich, interactive dashboards
 
@@ -134,10 +157,11 @@ using `AGNES_WORLD_110M` + `topojson-client`, same reasoning as above).
 </script>
 ```
 
-**Avoid `d3.csvParse`/`d3.tsvParse` without an explicit row accessor** — the
-automatic object-row converter uses `new Function`, which this CSP's absent
-`'unsafe-eval'` blocks. Embed data as JSON instead (per the inline-data rule
-above), which sidesteps DSV parsing entirely.
+**Never use `d3.csvParse` / `d3.tsvParse`, even with a row accessor** —
+both build their row converter with generated code, which this CSP (no
+`'unsafe-eval'`) blocks. Embed the data as JSON instead, or parse with
+`d3.csvParseRows` / `d3.tsvParseRows` and map the arrays to objects
+yourself.
 
 ## Tabulator — data tables
 
@@ -233,8 +257,13 @@ version.
 <script src="/_static/katex-auto-render.min.js"></script>
 <script>
   katex.render("E = mc^2", document.getElementById('formula'), { trust: false });
-  // Or auto-render every $...$ / $$...$$ in the document:
-  // renderMathInElement(document.body, { trust: false });
+  // Or auto-render the whole document. The defaults recognise $$...$$ and \(...\)
+  // only; list $...$ explicitly (after $$) to support single-dollar math:
+  // renderMathInElement(document.body, { trust: false, delimiters: [
+  //   { left: '$$', right: '$$', display: true },
+  //   { left: '$', right: '$', display: false },
+  //   { left: '\\(', right: '\\)', display: false },
+  // ] });
 </script>
 ```
 
@@ -300,9 +329,12 @@ sketchy, informal look rather than precise geometry.
 
 ## Mermaid — diagrams from text
 
-Covered in the main SKILL.md: publish Markdown with fenced ` ```mermaid ` code
-blocks and Agnes's own template renders them via `/_static/mermaid.min.js` —
-no separate script tag to write by hand.
+In a Markdown artifact, write fenced ` ```mermaid ` blocks and Agnes's own
+template renders them — no script to write. In an HTML artifact, load
+`/_static/mermaid.min.js` as a classic script (not `type="module"`), put the
+diagram in `<pre class="mermaid">…</pre>`, and call
+`mermaid.initialize({ startOnLoad: true })`. A design-system starter whose
+bundle uses Mermaid already does this.
 
 ## When none of these fit
 
@@ -312,13 +344,13 @@ no separate script tag to write by hand.
 - **A plain HTML `<table>` styled with `--ds-*` tokens** is usually the right
   answer for tabular data that doesn't need sorting/filtering — simpler than
   reaching for Tabulator.
-- **Images and fonts as `data:` URIs** — `img-src` and `font-src` both accept
-  `data:`, but neither accepts `https:`. A `<link rel="stylesheet"
-  href="https://fonts.googleapis.com/...">` (what an applied design system's
-  bundle emits) does NOT load in a published artifact — `style-src 'self'`
-  refuses the external stylesheet before the font question even comes up.
-  Embed any font that isn't a system font as a `data:` URI `@font-face`
-  (like the vendored `katex.min.css` does), or lean on the design system's
-  declared font stack's own fallback fonts (`-apple-system`, `Segoe UI`,
-  `Helvetica`, sans-serif, …) — every stack already lists them, and they
-  render correctly with no network request at all.
+- **Fonts.** Prefer the bundled families:
+  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo,
+  Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono,
+  Manrope, Nunito and Source Serif 4, served from the reader host. Any
+  other font must be embedded as a `data:` URI `@font-face`. A Google Fonts
+  `<link>` (which a design-system bundle may list) does NOT load — the
+  policy refuses external stylesheets — so the font stack's fallback
+  family is used instead.
+- **Images** as `data:` URIs (or `blob:` URLs you create in script);
+  `img-src` accepts nothing else, not even the reader host.

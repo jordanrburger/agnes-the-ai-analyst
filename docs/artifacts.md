@@ -454,7 +454,32 @@ issue time, expiry and the admin whose view-as governs it, or the PAT's id.
 A view-as change, a logout / session revocation, a deactivation of the
 reader or of the admin behind a view-as session, or a revoked PAT ends it on
 the next call, and it never outlives its session cookie. A token without a
-binding is refused. The data token — like the viewer cookie and the unlock
+binding is refused. A page left open keeps its data by **renewing** the
+token: at two thirds of its lifetime (the tag's `data-token-ttl`) the helper
+posts the still-valid token to `POST /p/{share_id}/data/token`, which re-runs
+every check above plus the password gate (a password set since the page was
+rendered refuses renewal unless the reader manages the artifact) and answers
+a fresh token with the same binding (`sub`, `art`, `ver`, `qh`, `gen`, `vas`,
+`bnd`). An expired token is never renewed, and a cookie-bound token's
+renewals stop at the reader session's own expiry. A renewal that fails
+without a verdict (network error, `429`, `5xx`) is retried with backoff
+(5 s doubling to 60 s) while the current token is still valid, and the helper
+disconnects only if the token's expiry passes with no successful renewal. A
+refused renewal (`401`/`403`/`404`/`409`) is
+final: the helper stops (including `Agnes.live()` polling) and sends no
+further request — `Agnes.data()`/`Agnes.refresh()` reject at once with
+`code: "disconnected"` and `freshness().can_refresh` is `false`;
+`Agnes.freshness().disconnected` turns true and the status bar — present on
+every document, whether or not the reader menu is on — says "Live data
+disconnected. Reload this page to reconnect live data." (the menu, when
+shown, only marks the data as disconnected). Concurrent `Agnes.refresh()` calls
+— for example two panels loading cold in `viewer` mode — share one request in
+flight. A `shared` refresh whose worker job is still running after 60 s
+resolves with `status: "pending"`, but the helper keeps following the job
+(backoff growing to 30 s) for up to the `max_wait_s` the refresh answer
+carries — the worker's own ceiling for one run, every query of a full bundle
+at the configured query timeout plus margin — and fires `onData` when the
+new snapshot lands. The data token — like the viewer cookie and the unlock
 cookie — is a reader-host credential only: the main origin's resolver
 accepts an allowlist of token types
 (`app/auth/pat_resolver.py::GENERAL_AUTH_TOKEN_TYPES`) and refuses all three,

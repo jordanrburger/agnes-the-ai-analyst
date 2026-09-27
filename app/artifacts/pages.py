@@ -824,7 +824,7 @@ def read_notice_script_tag() -> str:
     return '<script src="/_static/read-notice.js"></script>'
 
 
-def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False) -> str:
+def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False, ttl_s: int | None = None) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
     The token rides on the ELEMENT, not in a cookie and not in the URL: it is
@@ -835,11 +835,17 @@ def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = F
     ``public_snapshot`` marks an anonymous reader of an artifact that
     publishes its stored snapshot: no token, and the helper reads without
     one (the read routes answer it; refresh stays refused).
+
+    ``ttl_s`` is how many seconds the token has left, relative rather than an
+    absolute time so the helper's renewal schedule does not depend on the
+    reader's clock agreeing with the server's.
     """
+    ttl_text = str(int(ttl_s)) if ttl_s else ""
     return (
         '<script src="/_static/agnes-artifact.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-token="{html.escape(token, quote=True)}"'
+        + (f' data-token-ttl="{html.escape(ttl_text, quote=True)}"' if ttl_s else "")
         + (' data-public-snapshot="1"' if public_snapshot else "")
         + "></script>"
     )

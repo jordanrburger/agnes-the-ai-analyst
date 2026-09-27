@@ -550,6 +550,30 @@ class TestArtifactQueriesBundle:
         posted = mock_post.call_args[1]["json"]
         assert posted["queries"] == queries
 
+    def test_update_sends_design_system(self):
+        """A version without ``design_system`` clears the artifact's
+        provenance, so the MCP path must be able to carry it like REST/CLI."""
+        mod = _import_mod()
+        data = {"number": 2, "state": "live"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", design_system="corp@2"))
+
+        assert mock_post.call_args[1]["json"]["design_system"] == "corp@2"
+
+    def test_update_omits_design_system_when_not_given(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2"))
+
+        assert "design_system" not in mock_post.call_args[1]["json"]
+
 
 # ── artifact_data / artifact_refresh ─────────────────────────────────────────
 

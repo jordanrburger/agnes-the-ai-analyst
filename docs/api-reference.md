@@ -3724,7 +3724,7 @@ refuses `artifacts.enabled: true` without a bucket, so this only fires
 in a test harness that skips startup validation.
 
 **Live data on the reader host** (wave 2, spec §2.3). An artifact whose
-`data_mode` is `shared` or `viewer` serves four extra routes on the reader
+`data_mode` is `shared` or `viewer` serves five extra routes on the reader
 host, all of them for **signed-in readers only**:
 
 - `GET /p/{share_id}/data` — the manifest: `mode`, `queries` (each with
@@ -3734,12 +3734,17 @@ host, all of them for **signed-in readers only**:
   `refreshed_at`, `stale_seconds`, `truncated`, `generation`). In `viewer`
   mode a query not yet run for this reader answers `409 refresh_required`.
 - `POST /p/{share_id}/data/refresh` — `shared`: `202 {job_id, generation,
-  next_allowed_at}` after enqueueing one deduplicated `artifacts-refresh`
+  next_allowed_at, max_wait_s}` (`max_wait_s`: how long the job may run —
+  the worker's ceiling for one refresh) after enqueueing one deduplicated `artifacts-refresh`
   worker job under the artifact's backing account, or `200` with the last
   result when the call is inside the author's cadence; `viewer`: `200` with
   the rows, computed as the caller.
 - `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
   artifact's jobs only).
+- `POST /p/{share_id}/data/token` — trade a still-valid data token for a
+  fresh one: `200 {token, expires_in}`. Every check a data call makes is
+  re-run, plus the password gate; the new token keeps the same binding.
+  An expired token is refused (`403 invalid_data_token`), never renewed.
 
 Authentication is a **data token**, never a cookie: HS256, `typ="artdata"`,
 15 minutes, claims `{art, ver, qh, sub, gen, exp}`, minted per document

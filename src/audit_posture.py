@@ -950,6 +950,11 @@ POSTURE: dict[str, str] = {
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
+    # Renewing a live-data token re-issues, every ~10 minutes per open page,
+    # the same authority the page render already granted (and the render's
+    # own mint is not audited either); it changes no state, and the reads
+    # it enables are audited as `artifact.read` on the data routes.
+    "POST /_pub/p/{share_id}/data/token": "exempt:noise",
     # Signing out of the reader host ends a session the handoff started, so
     # it carries the matching auth action (written by the handler, only when
     # there was a session to end).

@@ -6790,9 +6790,12 @@ def register_foundation_tools(
                               signed-in users) or ``"public"`` (anyone with
                               the link, no sign-in). Defaults to the
                               instance's configured default when omitted.
-            design_system:   A design system ref (``slug`` or ``ds_...`` id,
-                              optionally ``@<version>``) to author against —
-                              see ``design_system_get``.
+            design_system:   The design system version to author against,
+                              as ``<id or slug>@<version>`` (e.g.
+                              ``corp@3``); the ``@<version>`` part is
+                              required — a bare slug or id is refused with
+                              ``design_system_invalid``. See
+                              ``design_system_get`` for the versions.
             queries:         Optional live-data bundle — a list of
                               ``{"name", "sql", "description"?, "max_rows"?}``
                               (spec §2.2). ``sql`` is DuckDB-flavoured SELECT
@@ -6844,6 +6847,7 @@ def register_foundation_tools(
         markdown_source: str | None = None,
         title: str | None = None,
         note: str | None = None,
+        design_system: str | None = None,
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
@@ -6872,6 +6876,15 @@ def register_foundation_tools(
             markdown_source: The same document as Markdown, alongside ``html`` only.
             title:           New title — renames the artifact as well as this version.
             note:            One-line description of what changed (max 500 characters).
+            design_system:   The design system version this version is
+                              authored against, as ``<id or slug>@<version>``
+                              (the ``@<version>`` part is required, as for
+                              ``artifact_create``). A version is branded only by
+                              what it itself declares: a version published
+                              WITHOUT it clears the artifact's design-system
+                              provenance. When updating a branded artifact,
+                              send its current ``design_system`` again (from
+                              ``artifact_get`` / its meta).
             queries:         Optional live-data bundle replacing this
                               version's ``queries.json`` — omit to carry no
                               queries in this version (see ``artifact_create``).
@@ -6895,6 +6908,8 @@ def register_foundation_tools(
             payload["title"] = title
         if note is not None:
             payload["note"] = note
+        if design_system is not None:
+            payload["design_system"] = design_system
         if queries is not None:
             payload["queries"] = queries
         _artifact_summary_payload(payload, summary, keywords)

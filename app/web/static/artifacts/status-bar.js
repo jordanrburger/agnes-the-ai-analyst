@@ -80,7 +80,8 @@
   background: var(--pubstatus-danger-bg, #fbe1e1);
   color: var(--pubstatus-danger-ink, #7a1414);
 }
-.pubstatus-bar--held {
+.pubstatus-bar--held,
+.pubstatus-bar--disconnected {
   background: var(--pubstatus-hold-bg, #e7ecfd);
   color: var(--pubstatus-hold-ink, #1a2a63);
 }
@@ -206,7 +207,7 @@ html.agnes-presenting .pubstatus-badge {
   .pubstatus-draft-toggle { background: #4a3900; color: #f5d67a; }
   .pubstatus-bar--valid { background: #16233d; color: #b3c0d1; }
   .pubstatus-bar--expired { background: #3d1616; color: #f5a9a9; }
-  .pubstatus-bar--held { background: #16233d; color: #9dbaff; }
+  .pubstatus-bar--held, .pubstatus-bar--disconnected { background: #16233d; color: #9dbaff; }
   .pubstatus-badge { background: #e7edf5; color: #0b1119; }
 }
 `;
@@ -395,6 +396,7 @@ html.agnes-presenting .pubstatus-badge {
     if (status === "draft") { parts.push("Draft · by " + ownerName); }
     if (expiryBar && !expiryBar.hidden) { parts.push(expiryBar.textContent); }
     if (heldBar && !heldBar.hidden) { parts.push(heldBar.textContent); }
+    if (disconnectedBar) { parts.push(disconnectedBar.textContent); }
     return parts.join(" — ");
   }
 
@@ -545,6 +547,25 @@ html.agnes-presenting .pubstatus-badge {
     updateBadge();
   }
   if (holdState) { renderHeld(holdState, holdMessage); }
+
+  // --- the "live data disconnected" bar ---
+  /* The live-data helper could not renew its data token (access changed, or
+     the page slept past the token's expiry), so nothing more will load. This
+     bar is the one place a reader is TOLD: it is appended on every document
+     route whatever the reader-menu setting, while the menu is optional and
+     only notes the state. Like the held bar it never collapses. */
+  var disconnectedBar = null;
+  document.addEventListener("agnes:data-disconnected", function (event) {
+    if (disconnectedBar) { return; }
+    var detail = (event && event.detail) || {};
+    var text = detail.message || "Reload this page to reconnect live data.";
+    disconnectedBar = el("div", "pubstatus-bar pubstatus-bar--disconnected");
+    disconnectedBar.setAttribute("role", "status");
+    disconnectedBar.appendChild(el("span", null, "Live data disconnected. " + text));
+    stack.insertBefore(disconnectedBar, collapsibleGroup);
+    announce("Live data disconnected. " + text);
+    updateBadge();
+  });
 
   /* `agnes-artifact.js`'s tag is appended AFTER this one (`_tail`'s order),
      so `window.Agnes` does not exist yet when this script first runs; poll

@@ -17431,7 +17431,7 @@
       "ReplyCreate": {
         "properties": {
           "body": {
-            "maxLength": 8000,
+            "maxLength": 10000,
             "title": "Body",
             "type": "string"
           }
