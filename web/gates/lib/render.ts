@@ -120,9 +120,20 @@ export async function assertLanded(
   )
 }
 
-/** Wait for fonts, an optional page-specific selector, then a short settle for fetch-populated tables. */
+/** Wait for the page's own fetches to finish, fonts, an optional page-specific selector, then a
+ *  short settle for the DOM those fetches populate.
+ *
+ *  `networkidle` is what makes a fetch-populated page capture the same twice. A fixed delay alone
+ *  raced every page that renders its body from an API call after `load`: on a loaded CI runner
+ *  /admin/server-config's `GET /api/admin/server-config` sometimes answered after the settle, so one
+ *  capture had the ~40 rendered sections and the other only the static shell (40,995 vs 4,147 px
+ *  tall), and /admin/telemetry, /admin/users and the a11y audit of /admin/server-config flaked the
+ *  same way. Chained fetches (one issued from another's handler) keep the network busy without a
+ *  gap, so the whole chain is covered; the settle delay below then covers the synchronous render
+ *  that follows the last response. */
 export async function settle(page: Page, entry: PageEntry): Promise<void> {
   await page.waitForLoadState('load')
+  await page.waitForLoadState('networkidle')
   await page.evaluate(() => (document as Document & { fonts: FontFaceSet }).fonts.ready)
   if (entry.waitFor) await page.locator(entry.waitFor).first().waitFor({ state: 'visible' })
   await page.waitForTimeout(entry.settleMs ?? DEFAULT_SETTLE_MS)
