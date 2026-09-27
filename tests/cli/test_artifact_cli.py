@@ -1361,3 +1361,115 @@ def test_admin_audience_without_flags_reads(runner, api):
     assert result.exit_code == 0, result.output
     assert "g1" in result.output
     assert not [c for c in api.calls if c[0] == "PUT"]
+
+
+# ---------------------------------------------------------------------------
+# read / query (Ask Agnes phase 1, Task 4)
+# ---------------------------------------------------------------------------
+def test_read_prints_content(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/content",
+        httpx.Response(
+            200,
+            json={
+                "artifact_id": "p1",
+                "version": 3,
+                "representation": "agent",
+                "sha256": "abc",
+                "total_chars": 5,
+                "offset": 0,
+                "truncated": False,
+                "content": "hello",
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "hello" in result.output
+    assert "truncated" not in result.output
+
+
+def test_read_truncated_hints_next_offset(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/content",
+        httpx.Response(
+            200,
+            json={"offset": 0, "truncated": True, "content": "hello"},
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "[truncated: next --offset 5]" in result.output
+
+
+def test_read_source_sends_representation_source(runner, api):
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json={"content": "raw", "truncated": False}))
+    result = runner.invoke(app, ["artifact", "read", "p1", "--source"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["representation"] == "source"
+
+
+def test_read_not_found_hints(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/nope/content",
+        httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such artifact"}}),
+    )
+    result = runner.invoke(app, ["artifact", "read", "nope"])
+    assert result.exit_code == 1
+    assert "agnes artifact list" in result.output
+
+
+def test_query_renders_table_with_header(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/revenue",
+        httpx.Response(
+            200,
+            json={
+                "name": "revenue",
+                "columns": ["month", "value"],
+                "rows": [["2026-01", 100]],
+                "row_count": 1,
+                "truncated": False,
+                "refreshed_at": "2026-09-27T00:00:00Z",
+                "error": None,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "revenue"])
+    assert result.exit_code == 0, result.output
+    assert "month" in result.output and "value" in result.output
+    assert "2026-01" in result.output
+    assert "as of 2026-09-27T00:00:00Z" in result.output
+
+
+def test_query_json_prints_body(runner, api):
+    body = {"columns": ["a"], "rows": [[1]], "error": None}
+    api.route("GET", "/api/artifacts/p1/data/q1", httpx.Response(200, json=body))
+    result = runner.invoke(app, ["artifact", "query", "p1", "q1", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == body
+
+
+def test_query_error_with_no_rows_exits_nonzero(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/q1",
+        httpx.Response(200, json={"columns": [], "rows": [], "error": "query failed"}),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "q1"])
+    assert result.exit_code == 1
+    assert "query failed" in result.output
+
+
+def test_query_non_200_exits_nonzero(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/nope/data/q1",
+        httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such artifact"}}),
+    )
+    result = runner.invoke(app, ["artifact", "query", "nope", "q1"])
+    assert result.exit_code == 1

@@ -638,6 +638,77 @@ def diff(
     typer.echo(resp.text)
 
 
+@artifact_app.command("read")
+def read(
+    artifact_id: str = _ARTIFACT_REF,
+    version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
+    source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
+    offset: int = typer.Option(0, "--offset", help="Character offset to resume from"),
+    limit: int = typer.Option(40000, "--limit", help="Max characters to return"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read one version's text, paged — the same read an agent answers a question from.
+
+    ``--source`` needs at least Editor access. When the result is
+    truncated, re-run with ``--offset <printed offset>`` to keep reading.
+    """
+    resp = api_get(
+        f"{_BASE}/{artifact_id}/content",
+        params={
+            "version": version,
+            "representation": "source" if source else "agent",
+            "offset": offset,
+            "limit": limit,
+        },
+    )
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(body.get("content") or "")
+    if body.get("truncated"):
+        next_offset = int(body.get("offset") or 0) + len(body.get("content") or "")
+        typer.echo(f"[truncated: next --offset {next_offset}]", err=True)
+
+
+@artifact_app.command("query")
+def query(
+    artifact_id: str = _ARTIFACT_REF,
+    name: str = typer.Argument(..., metavar="NAME", help="Query name (see `agnes artifact data`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """One published query's current result, as the caller would see it.
+
+    Exits non-zero when ``error`` is set and there are no rows — a query
+    failure or a revoked access, not a legitimate empty result.
+    """
+    resp = api_get(f"{_BASE}/{artifact_id}/data/{name}")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        if body.get("error") and not body.get("rows"):
+            raise typer.Exit(1)
+        return
+    error = body.get("error")
+    if error:
+        typer.echo(f"Error: {error}", err=True)
+    columns = body.get("columns") or []
+    rows = body.get("rows") or []
+    if rows:
+        typer.echo("\t".join(str(c) for c in columns))
+        for row in rows:
+            typer.echo("\t".join(str(v) for v in row))
+    refreshed_at = body.get("refreshed_at")
+    if refreshed_at:
+        typer.echo(f"as of {refreshed_at}", err=True)
+    if error and not rows:
+        raise typer.Exit(1)
+
+
 def _comment_line(row: dict) -> str:
     status = row.get("status") or "open"
     if status == "addressed" and row.get("addressed_in_version"):
