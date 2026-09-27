@@ -215,12 +215,28 @@ class _ClaimAcquireState:
     makes releasing a claim, when the coroutine is cancelled mid-acquire,
     airtight instead of a race.
 
-    ``lock`` makes "the worker thread finished and published a result" and
-    "the coroutine gave up" mutually exclusive: whichever side observes the
-    OTHER has already happened is the one responsible for releasing a real
-    claim, and the other does nothing. There is no task to re-inspect and
-    nothing ever loops — see ``_acquire_claim_in_thread`` and
-    ``claim_user_message`` for the two ends of the handshake.
+    ``lock`` makes "the worker thread finished and published a result"
+    (``finished`` set) and "the coroutine gave up" (``abandoned`` set)
+    mutually exclusive — exactly one of the two ever observes, under the
+    lock, that the other already happened, and it is that side that
+    releases a real claim:
+
+    - Thread wins BEFORE the coroutine marks itself abandoned: the thread
+      publishes ``claimed``/``finished`` and returns normally; the coroutine
+      later sees ``finished and claimed`` in its ``CancelledError`` handler
+      and releases the claim itself (``claim_user_message``).
+    - The coroutine marks itself abandoned BEFORE the thread finishes: the
+      thread's own ``with state.lock`` check then sees ``abandoned`` and
+      releases the claim itself, in-thread, right after its ``lease_acquire``
+      call returns (``_acquire_claim_in_thread``) — this can happen well
+      after the cancelled coroutine has already raised back to its own
+      caller, which is fine: nothing downstream needs the release to be
+      synchronous with the cancellation, only for the claim to end up
+      released before a Resend re-reads its state.
+
+    There is no task to re-inspect and nothing ever loops — see
+    ``_acquire_claim_in_thread`` and ``claim_user_message`` for the two ends
+    of the handshake.
     """
 
     __slots__ = ("abandoned", "claimed", "finished", "lock")
@@ -238,10 +254,23 @@ def _acquire_claim_in_thread(state: _ClaimAcquireState, key: str, chat_id: str, 
     for one claim attempt, so the awaiting coroutine's cancellation can
     never race a second call to either.
 
-    Returns the ACCEPT decision (``True`` = the caller may proceed) — not
-    the same thing as "a lease was actually taken": an unreachable
-    coordination backend fails OPEN (accept ``True``) without ever having
-    claimed anything, so there is nothing for it to release either.
+    Fails OPEN on a ``coordination()``/``lease_acquire`` failure: the
+    ``except Exception`` below logs and treats it as ``claimed = False,
+    accept = True`` — the caller may proceed, but there is nothing real to
+    release either way, so ``state.claimed`` stays ``False`` and the
+    ``if state.abandoned`` branch below never releases anything for it.
+
+    Returns the ACCEPT decision (``True`` = the caller may proceed) when the
+    coroutine is still there to receive it. If, by the time ``lease_acquire``
+    returns, ``state.abandoned`` is already set — the coroutine gave up
+    first, under ``claim_user_message``'s ``CancelledError`` handler — this
+    function releases a real claim itself, right here in this same thread,
+    instead of returning it to a coroutine that will never read the return
+    value (its own awaiting future was already cancelled). That release can
+    finish well after the cancelled coroutine has already raised back to its
+    caller: the two are decoupled by design, since nothing downstream needs
+    them to be synchronous — only for the claim to end up released, with no
+    further await or retry loop on either side.
     """
     try:
         claimed = coordination().lease_acquire(key, _MSG_CLAIM_HOLDER, ttl_s=_MSG_CLAIM_TTL_SEC)
@@ -351,17 +380,34 @@ async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
     ``client_msg_id`` would then see it as busy forever. This is closed by a
     small handshake (``_ClaimAcquireState``, ``_acquire_claim_in_thread``)
     rather than by re-awaiting anything: the actual ``lease_acquire`` call
-    and its result are entirely owned by the worker thread, which — under a
-    plain lock shared with this coroutine — decides, atomically with this
-    coroutine's own cancellation handling, which one of them is responsible
-    for releasing a claim it won. Whichever side notices the other has
-    already happened releases it; the other does nothing. This holds
+    (and, when needed, ``lease_release``) is entirely owned by the worker
+    thread, which — under a plain ``threading.Lock`` shared with this
+    coroutine — decides, atomically with this coroutine's own cancellation
+    handling, which one of them releases a claim that was actually won:
+
+    - If the thread finishes (and wins) BEFORE this ``except
+      asyncio.CancelledError`` block runs, it publishes ``finished``/
+      ``claimed`` and returns; this coroutine sees ``finished and claimed``
+      below and releases the claim itself with one, single, best-effort
+      ``await release_user_message_claim(...)``.
+    - If this coroutine marks itself ``abandoned`` FIRST (the thread is
+      still blocked on, or hasn't yet returned from, ``lease_acquire``), the
+      thread's own check inside ``_acquire_claim_in_thread`` sees
+      ``abandoned`` once it does finish and releases the claim there,
+      synchronously, in that same worker thread — with no coroutine, task or
+      await involved on this side at all.
+
+    Either way exactly one release happens and the other side does nothing,
     regardless of ordering (cancelled before or after the real acquire
-    completes) and needs no retry loop, no extra task, and nothing to
-    re-inspect after the fact — there is exactly one await point in the
-    happy path and at most one more (a single, best-effort release) in
-    cleanup, so nothing here can ever spin the event loop instead of
-    yielding to it.
+    completes) — and the SECOND case means the worker thread's release can
+    complete strictly AFTER this coroutine has already raised
+    ``CancelledError`` back to its own caller. That is fine: nothing here
+    needs the release to be synchronous with this call's exit, only for the
+    claim to end up released before a Resend under the same ``client_msg_id``
+    reads its state. This needs no retry loop and no extra task — there is
+    exactly one await point in the happy path and at most one more (that
+    single best-effort release) in cleanup — so nothing here can ever spin
+    the event loop instead of yielding to it.
     """
     if not client_msg_id:
         return True
