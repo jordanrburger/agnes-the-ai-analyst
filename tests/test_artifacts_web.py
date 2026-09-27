@@ -1728,6 +1728,7 @@ def test_sticky_bar_repeats_the_title_and_header_actions(web_client, owner_heade
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     bar = text.split('id="pd-stickybar"', 1)[1].split("</div>\n</div>", 1)[0]
     assert "Pinned title" in bar and "Open ↗" in bar and "Copy link" in bar and "data-access-jump" in bar
+    assert "data-pd-restore" not in bar  # only on a trashed artifact
 
 
 def test_for_readers_says_whether_the_author_built_the_slides(web_client, owner_headers, fake_service):

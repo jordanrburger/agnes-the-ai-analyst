@@ -1420,12 +1420,14 @@
         function () { return del(base); }
       );
     });
-    const restoreBtn = $("pd-restore");
-    if (restoreBtn) restoreBtn.addEventListener("click", function () {
-      withConfirmedAction(
-        { title: "Restore this Artifact?", message: "It becomes reachable at its link again.", confirmText: "Restore", danger: false, successMsg: "Restored" },
-        function () { return postJSON(base + "/restore", {}); }
-      );
+    // The header's Restore and its copy in the sticky title bar.
+    document.querySelectorAll("[data-pd-restore]").forEach(function (restoreBtn) {
+      restoreBtn.addEventListener("click", function () {
+        withConfirmedAction(
+          { title: "Restore this Artifact?", message: "It becomes reachable at its link again.", confirmText: "Restore", danger: false, successMsg: "Restored" },
+          function () { return postJSON(base + "/restore", {}); }
+        );
+      });
     });
     const purgeBtn = $("pd-purge");
     if (purgeBtn) purgeBtn.addEventListener("click", function () {

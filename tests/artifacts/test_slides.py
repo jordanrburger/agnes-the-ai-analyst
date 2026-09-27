@@ -39,6 +39,28 @@ def test_everything_else_is_not_an_author_deck(html):
     assert author_slide_count(html) is None
 
 
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<ul><li class="slide">A<li class="slide">B</ul>',  # omitted </li>
+        '<ul><li class="slide"><p>A<li class="slide"><p>B</ul>',  # ... with an open <p> inside
+        '<p class="slide">A<p class="slide">B',  # omitted </p>
+    ],
+)
+def test_omitted_end_tags_are_siblings_as_in_a_browser(html):
+    assert author_slide_count(html) == 2
+
+
+def test_marks_in_head_are_not_slides():
+    html = "<!doctype html><html><head><meta data-slide><meta data-slide></head><body><p>Report</p></body></html>"
+    assert author_slide_count(html) is None
+
+
+def test_nested_lists_stay_nested():
+    html = '<ul><li class="slide">A<ul><li class="slide">inner</ul></li><li class="slide">B</ul>'
+    assert author_slide_count(html) is None
+
+
 def test_void_and_unclosed_tags_do_not_confuse_nesting():
     html = '<section class="slide"><img src="x"><br><p>a</section><section class="slide"><p>b</section>'
     assert author_slide_count(html) == 2
