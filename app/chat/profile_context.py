@@ -20,11 +20,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.chat.profiles import AGENT_BUILDER_SLUG
+from app.chat.profiles import AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG
 
 
 def profile_takes_context(profile: str) -> bool:
-    return profile == AGENT_BUILDER_SLUG
+    return profile in (AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG)
 
 
 def profile_subject_id(profile: str, context: dict[str, Any] | None) -> str | None:
@@ -40,6 +40,9 @@ def profile_subject_id(profile: str, context: dict[str, Any] | None) -> str | No
     if profile == AGENT_BUILDER_SLUG:
         agent_id = context.get("agent_id")
         return str(agent_id) if agent_id else None
+    if profile == ARTIFACT_DISCUSS_SLUG:
+        artifact_id = context.get("artifact_id")
+        return str(artifact_id) if artifact_id else None
     return None
 
 
@@ -51,4 +54,47 @@ def render_profile_context(profile: str, context: dict[str, Any], user: dict[str
         from app.api.agent_builder import engine_context
 
         return engine_context(context, user)
+    if profile == ARTIFACT_DISCUSS_SLUG:
+        return _artifact_discuss_context(context, user)
     raise ValueError(f"profile {profile!r} takes no context")
+
+
+class _ArtifactDiscussContext:
+    """Validates ``{"artifact_id": str}`` the same way pydantic validates the
+    agent builder's ``EngineContext`` — a non-str, missing, or over-long id
+    raises ``ValidationError`` (a ``ValueError``)."""
+
+    def __init__(self, **raw: Any) -> None:
+        from pydantic import BaseModel, Field
+
+        class _Model(BaseModel):
+            artifact_id: str = Field(min_length=1, max_length=64)
+
+        self.artifact_id = _Model(**raw).artifact_id
+
+
+def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> str:
+    """The Markdown appended to the ``artifact-discuss`` profile's CLAUDE.md.
+
+    Resolves the artifact the same way ``app/artifacts/access.py::require_
+    artifact_level("read")`` does — 404 (never 403) when the caller cannot
+    see it at all, the existence non-leak rule every artifact surface uses.
+    The rendered text carries ONLY the artifact id and its head version
+    number: never the title, summary, or any author-written content, which
+    is untrusted input and must not reach the system prompt.
+    """
+    from fastapi import HTTPException
+
+    from app.artifacts.access import at_least, effective_level
+    from src.repositories import artifacts_repo
+
+    ctx = _ArtifactDiscussContext(**context)
+    pub = artifacts_repo().get(ctx.artifact_id)
+    level = effective_level(user, pub) if pub else None
+    if pub is None or level is None or not at_least(level, "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    return (
+        f"This conversation is about the artifact with id {ctx.artifact_id} "
+        f"(head version {pub.get('head_version')}). Start by reading it with "
+        "artifact_read."
+    )

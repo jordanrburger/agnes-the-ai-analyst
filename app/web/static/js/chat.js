@@ -2918,6 +2918,26 @@ function _takeAgentSlugFromUrl() {
   }
 }
 
+/** `?artifact=<id>` on /chat — arriving from an artifact reader's "Discuss
+ * with Agnes" action. Read once and consumed the same way
+ * `_takeAgentSlugFromUrl` consumes `?agent=`: only the FIRST session created
+ * on this page load is seeded with the artifact context (the page-load block
+ * below guards on `!currentChatId && !_hadInitialSession`), and the param is
+ * always stripped from the URL so a later reload never re-creates a session
+ * for the same artifact. */
+function _takeArtifactIdFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("artifact");
+    if (!id) return null;
+    url.searchParams.delete("artifact");
+    window.history.replaceState({}, "", url.toString());
+    return id;
+  } catch (_) {
+    return null;
+  }
+}
+
 /** Keep ``?session=<id>`` in the address bar aligned with the OPEN
  * conversation (issue #1914) — refreshing re-reads this into
  * ``data-initial-session`` (chat.html) and reopens the same session instead
@@ -4092,10 +4112,16 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug) {
+async function newChat(agentSlug, artifactId) {
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
+  if (artifactId) {
+    // Seeds a normal, full-tool session that knows which artifact it is
+    // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
+    body.profile = "artifact-discuss";
+    body.profile_context = { artifact_id: artifactId };
+  }
   const created = await api("/api/chat/sessions", {
     method: "POST",
     body: JSON.stringify(body),
@@ -13270,6 +13296,24 @@ if (_recoveredDraftAttachments.length) {
       // 404, or the concurrency cap, which answers 429) left a BLANK chat page
       // behind a toast that fades. Same posture as submitUserMessage's own
       // failure path: nothing started, so hand back the state we came from.
+      showCapabilities();
+      _syncAgentIdentity();
+    });
+  }
+  // `/chat?artifact=<id>` — the artifact reader's "Discuss with Agnes"
+  // action. Spawns a normal, full-tool session seeded with which artifact the
+  // conversation is about (`artifact-discuss` profile). Skipped when a
+  // session deep-link already claimed the page, same as `?agent=` above —
+  // and mutually exclusive with it in practice, since only one of the two
+  // params is ever set by a given entry point.
+  const _artifactId = _takeArtifactIdFromUrl();
+  if (_artifactId && !currentChatId && !_hadInitialSession) {
+    hideCapabilities();
+    newChat(null, _artifactId).catch((err) => {
+      console.error("chat: could not start a session about this artifact", err);
+      if (!handleExpiredSession(err) && window.appToast) {
+        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
+      }
       showCapabilities();
       _syncAgentIdentity();
     });
