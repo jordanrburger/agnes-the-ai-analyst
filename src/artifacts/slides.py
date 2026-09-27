@@ -29,7 +29,7 @@ _IMPLIED_CLOSE = {
     "option": {"option"},
 }
 # Containers an implied close never reaches past.
-_IMPLIED_SCOPE = frozenset({"ul", "ol", "dl", "table", "thead", "tbody", "tfoot", "select", "datalist"})
+_IMPLIED_SCOPE = frozenset({"ul", "ol", "menu", "dl", "table", "thead", "tbody", "tfoot", "select", "datalist"})
 # Block starts that close an open `<p>` (the subset a slide deck plausibly uses).
 _CLOSES_P = frozenset(
     {

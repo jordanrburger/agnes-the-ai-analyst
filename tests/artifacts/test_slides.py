@@ -56,8 +56,9 @@ def test_marks_in_head_are_not_slides():
     assert author_slide_count(html) is None
 
 
-def test_nested_lists_stay_nested():
-    html = '<ul><li class="slide">A<ul><li class="slide">inner</ul></li><li class="slide">B</ul>'
+@pytest.mark.parametrize("inner", ["ul", "ol", "menu"])
+def test_nested_lists_stay_nested(inner):
+    html = f'<ul><li class="slide">A<{inner}><li class="slide">inner</{inner}></li><li class="slide">B</ul>'
     assert author_slide_count(html) is None
 
 
