@@ -385,3 +385,11 @@ def test_combined_agent_and_artifact_deep_link_makes_a_single_new_chat_call():
     # Guarded by the SAME condition, not two independent `if`s.
     assert body.count("!currentChatId && !_hadInitialSession") == 1
     assert body.count("_agentSlug || _artifactId") == 1
+
+
+def test_combined_deep_link_drops_the_agent_slug_in_favour_of_the_artifact():
+    """With both params, the artifact-discuss profile would replace the named
+    agent's persona while keeping its id and scope — an incoherent session.
+    The artifact wins and no agent slug is sent."""
+    body = _deep_link_init_body()
+    assert "newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)" in body

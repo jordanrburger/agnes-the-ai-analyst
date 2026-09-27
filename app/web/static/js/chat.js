@@ -13298,17 +13298,19 @@ if (_recoveredDraftAttachments.length) {
   // `/chat?agent=<slug>` — the Chat button on an agent card. Spawns a session
   // running AS that agent. `/chat?artifact=<id>` — the artifact reader's
   // "Discuss with Agnes" action, seeding which artifact the conversation is
-  // about (`artifact-discuss` profile). Both can be present at once (an
-  // agent-scoped discussion), so this is ONE `newChat` call carrying whichever
-  // params are set — two separate calls here would race to claim
-  // `currentChatId` and spawn two sessions. Skipped when a session deep-link
+  // about (`artifact-discuss` profile). Both params are consumed here in ONE
+  // `newChat` call — two separate calls would race to claim `currentChatId`
+  // and spawn two sessions. When both are present the artifact wins and the
+  // agent slug is dropped: the artifact-discuss profile would replace the
+  // named agent's persona while keeping its id and scope, an incoherent mix
+  // (a per-artifact agent is the phase-2 pin). Skipped when a session deep-link
   // already claimed the page, since that names a specific existing
   // conversation.
   const _agentSlug = _takeAgentSlugFromUrl();
   const _artifactId = _takeArtifactIdFromUrl();
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     hideCapabilities();
-    newChat(_agentSlug || null, _artifactId || null).catch((err) => {
+    newChat(_artifactId ? null : _agentSlug || null, _artifactId || null).catch((err) => {
       console.error("chat: could not start a session for this deep link", err);
       if (!handleExpiredSession(err) && window.appToast) {
         const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
