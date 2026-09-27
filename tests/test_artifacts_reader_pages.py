@@ -262,6 +262,15 @@ def test_menu_has_present_item():
     assert "data-agnes-chrome" in js
 
 
+def test_menu_js_offers_discuss_in_agnes_only_when_the_attribute_is_present():
+    js = _code(STATIC / "reader-menu.js")
+    assert "Discuss in Agnes" in js
+    assert "data-discuss" in js
+    # Defence in depth: only an http(s) URL from the attribute is ever used.
+    assert 'discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0' in js
+    assert 'target = "_blank"' in js or 'target="_blank"' in js.replace(" ", "")
+
+
 def test_status_bar_tag_draft_attrs_name_owner():
     tag = pages.status_bar_script_tag(
         status="draft",
@@ -601,6 +610,32 @@ def test_reader_menu_tag_default_still_matches_the_exact_string():
     tag = pages.reader_menu_script_tag(SHARE)
     assert "data-status" not in tag
     assert "data-expires-at" not in tag
+
+
+def test_menu_tag_carries_discuss_url_for_a_signed_in_reader():
+    tag = pages.reader_menu_script_tag(SHARE, discuss_url="https://agnes.example.com/chat?artifact=pub_1")
+    assert 'data-discuss="https://agnes.example.com/chat?artifact=pub_1"' in tag
+
+
+def test_menu_tag_has_no_discuss_url_for_an_anonymous_reader():
+    """``_menu_tail`` passes ``discuss_url=None`` for an anonymous reader
+    (``ctx.actor is None``) -- the tag then carries no attribute at all."""
+    tag = pages.reader_menu_script_tag(SHARE, discuss_url=None)
+    assert "data-discuss" not in tag
+
+
+def test_menu_tag_has_no_discuss_url_in_view_as():
+    """``_menu_tail`` passes ``discuss_url=None`` for a view-as (read-only)
+    reader session, same as the anonymous case."""
+    tag = pages.reader_menu_script_tag(SHARE, view_as=True, discuss_url=None)
+    assert "data-discuss" not in tag
+
+
+def test_discuss_url_is_attribute_escaped():
+    nasty = 'https://agnes.example.com/chat?artifact=x" onload="alert(1)'
+    tag = pages.reader_menu_script_tag(SHARE, discuss_url=nasty)
+    assert 'onload="alert(1)' not in tag
+    assert "&quot;" in tag
 
 
 def test_status_bar_pure_rule_is_exported_before_touching_the_dom():
@@ -1118,3 +1153,39 @@ def test_present_overflow_checks_position_not_just_size():
         assert edge in over
     fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
     assert "if (!unionOverflows(elsArray)) { return false; }" in fit
+
+
+@pytest.mark.parametrize(("password", "offered"), [(None, True), ("hashed", False)])
+def test_menu_tail_offers_discuss_only_where_the_agent_can_read(monkeypatch, password, offered):
+    """A signed-in public-link reader with no grant gets "Discuss in Agnes"
+    — the chat it opens resolves through the same ``agent_read_level`` — but
+    not on a password-protected link, where the chat would 404."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: None)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "public",
+        "status": "live",
+        "reader_menu": True,
+        "password_hash": password,
+    }
+    ctx = ReaderContext(
+        artifact=pub,
+        actor={"id": "reader1", "level": "read"},
+        level="read",
+        user={"id": "reader1", "email": "r@test.com"},
+    )
+    tag = artifacts_reader._menu_tail(ctx).decode()
+    assert ("data-discuss" in tag) is offered
+    if offered:
+        # The share id, never the internal id: only the share id opens a
+        # public link, and a rotation must cut the chat off with the link.
+        assert f"/chat?artifact={SHARE}" in tag
+        assert "pub_1" not in tag

@@ -121,6 +121,12 @@ class FakeArtifactsRepo:
         row = self._pubs.get(artifact_id)
         return dict(row) if row else None
 
+    def get_by_share_id(self, share_id: str) -> dict | None:
+        for row in self._pubs.values():
+            if row.get("share_id") == share_id:
+                return dict(row)
+        return None
+
     def list_for_user(self, user_id, *, group_ids, status=None, q=None, limit=50) -> list[dict]:
         out = []
         for row in self._pubs.values():

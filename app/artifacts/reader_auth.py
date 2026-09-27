@@ -202,6 +202,10 @@ class ReaderContext:
     #: session (or PAT) that authenticated the request. See
     #: :func:`mint_data_token`.
     binding: dict | None = None
+    #: The signed-in user row behind ``actor`` (``None`` for an anonymous
+    #: reader) — for the few decisions that need the full row, e.g. the
+    #: reader menu's "Discuss in Agnes" link (``agent_read_level``).
+    user: Any = field(default=None, repr=False)
 
     @property
     def share_id(self) -> str:
@@ -913,6 +917,7 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
         unlocked=unlocked,
         read_only=credentials.read_only,
         binding=credentials.binding,
+        user=credentials.user,
     )
 
 

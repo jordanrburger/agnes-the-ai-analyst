@@ -203,6 +203,15 @@ html.agnes-presenting .pubmenu { display: none; }
   var presentationOff = script.getAttribute("data-presentation") === "off";
   var pubStatus = script.getAttribute("data-status") || "";
   var expiresAt = script.getAttribute("data-expires-at") || "";
+  /* Task 6: opens `<main origin>/chat?artifact=<id>` in a new tab, offered
+     only when the server decided this reader may have it (signed in, not a
+     view-as session) -- see `_menu_tail` in app/api/artifacts_reader.py.
+     Defence in depth even so: only an http(s) URL from the attribute is
+     ever used, and it is set via `a.href`, never innerHTML. */
+  var discussUrl = script.getAttribute("data-discuss") || "";
+  if (discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0) {
+    discussUrl = "";
+  }
   if (!share) { return; }
 
   /* "Valid until {date}" (status bars design 2026-09-25 §2): the ONE place
@@ -449,6 +458,16 @@ html.agnes-presenting .pubmenu { display: none; }
      (or signed in while an admin was viewing as someone) cannot read a
      public link as an anonymous visitor again. */
   if (signedIn) {
+    if (discussUrl) {
+      var discussLink = link(discussUrl, "Discuss in Agnes");
+      discussLink.target = "_blank";
+      discussLink.rel = "noopener";
+      item(
+        discussLink,
+        "Opens this document in an Agnes chat, so you can ask about it or " +
+          "have Agnes act on it."
+      );
+    }
     item(
       link("/_signout?next=" + encodeURIComponent(base), "Sign out of the reader host"),
       viewAs

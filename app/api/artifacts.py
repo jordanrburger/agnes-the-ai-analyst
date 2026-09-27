@@ -43,6 +43,7 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import (
     ArtifactCodeReview,
+    ArtifactContentResponse,
     ArtifactDataResponse,
     ArtifactDataSettings,
     ArtifactDetail,
@@ -51,6 +52,7 @@ from app.api.artifacts_models import (
     ArtifactListResponse,
     ArtifactOut,
     ArtifactPeopleSearchResponse,
+    ArtifactQueryResult,
     ArtifactReadsResponse,
     ArtifactRefreshQueued,
     ArtifactSummarySuggestion,
@@ -64,7 +66,7 @@ from app.api.artifacts_models import (
     DeliveryTestResult,
 )
 from app.artifacts import access as pub_access
-from app.artifacts.access import human_id, require_artifact_level
+from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
 from app.instance_config import artifacts_config
 from src.artifacts.errors import ArtifactError
@@ -79,6 +81,10 @@ router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 _require_read = require_artifact_level("read")
 _require_manage = require_artifact_level("manage")
 _require_owner = require_artifact_level("owner")
+#: The agent read surfaces (``/content``, ``/data/{name}``) only: also opens
+#: a public link to a signed-in person, as the reader host does
+#: (``app/artifacts/access.py::agent_read_level``).
+_require_agent_read = require_agent_read_level("read")
 
 
 def _service() -> Any:
@@ -1177,6 +1183,110 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
         params={"job_id": job_id},
     )
     return {"job_id": job_id}
+
+
+# ---------------------------------------------------------------------------
+# Ask Agnes in Artifacts, phase 1 (spec:
+# docs/superpowers/specs/2026-09-27-ask-agnes-in-artifacts-design.md) —
+# main-origin, caller-authorised reads of an artifact's
+# content and its live-data queries. Both are thin adapters over
+# ``src/artifacts/agent_access.py``, which owns the whole gate (level, held
+# viewer data, audience); a route here never re-derives any of it.
+# ---------------------------------------------------------------------------
+@router.get("/{artifact_id}/content", response_model=ArtifactContentResponse, response_model_exclude_unset=True)
+def get_content(
+    version: int | None = Query(default=None, ge=1),
+    representation: Literal["agent", "source"] = Query(default="agent"),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=40000, ge=1, le=200_000),
+    ctx: Any = Depends(_require_agent_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """One version's text, paged — the read surface an agent (MCP tool /
+    CLI, later tasks) answers a question about the document from.
+
+    ``representation="agent"`` (default) is the author's own Markdown when
+    there is one, else a Markdown/plain-text conversion — never raw markup
+    to execute. ``"source"`` is the retained source verbatim and needs at
+    least Editor (``manage``) access, same as the export/source routes.
+    Charges the per-artifact-per-client hourly export counter under the
+    caller's id — one unit per version and representation per hour,
+    whatever the ``offset`` — and only once the version is known to exist.
+
+    ``{artifact_id}`` is the internal id or the share id. Besides a grant, a
+    signed-in person may read a ``public`` link they hold no grant for,
+    exactly as the reader host does — but only when addressing it by its
+    CURRENT share id, so "Rotate link" cuts them off here too
+    (``agent_read_level``).
+    """
+    from src.artifacts.agent_access import read_content
+
+    user, pub, level = ctx
+    try:
+        return read_content(
+            svc,
+            pub,
+            level,
+            version=version,
+            representation=representation,
+            offset=offset,
+            limit=limit,
+            client_key=human_id(user),
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+def _require_reader_data_parity(user: Any, pub: dict) -> None:
+    """A caller admitted ONLY through the public-link allowance
+    (``agent_read_level`` — no grant, no ownership) gets live data exactly
+    when the reader host would give that same signed-in person a data token
+    that ``verify_data_token`` honours: its own predicates, called here
+    rather than re-implemented — ``reader_level`` (else the same 404) and the
+    backing account's audience (``require_audience``, 403 as there).
+    ``public_snapshot_allowed`` is the ANONYMOUS reader's gate and does not
+    apply to a signed-in one on either host. A caller with a grant keeps the
+    ordinary rules ``read_query`` applies."""
+    from app.artifacts import access, reader_auth
+    from src.artifacts import audience
+
+    if access.effective_level(user, pub) is not None:
+        return
+    if not access.at_least(reader_auth.reader_level(user, pub), "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    audience.require_audience(pub, status_code=403)
+
+
+@router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
+def get_data_query(name: str, ctx: Any = Depends(_require_agent_read)) -> dict:
+    """One published query's current result, as the CALLER would see it.
+
+    Declared after ``/data``/``/data/refresh`` so a literal path segment is
+    never mistaken for a query ``name``. Mirrors the reader host's
+    ``/data/{name}`` gate: a ``shared`` artifact answers only while its
+    backing account's audience still covers the current sharing (``409
+    audience_exceeded``); a ``viewer``-mode query answers as the caller's own
+    held/cached result, and a held security check refuses with ``409``
+    (``src/artifacts/code_review.py::hold_error``) before anything runs. A
+    ``viewer``-mode caller's FIRST read (no cached result for them yet)
+    computes that caller's own rows on the spot rather than answering ``404``
+    — it runs the artifact's queries as the caller, subject to the same
+    refresh cooldown and daily refresh cap a manual refresh is (``409`` once
+    the daily cap is exhausted). ``artifact.data_mode == "none"`` is ``409
+    data_disabled``; an unknown query ``name`` is ``404 no_such_query``; a
+    known query with genuinely no result (after the compute-on-read above has
+    had its chance) is ``404 no_snapshot``. The result's ``error`` field
+    carries a failed or entitlement-denied query's message — such a query
+    still answers ``200`` with its rows emptied out, which without ``error``
+    would read indistinguishably from "the query ran and found nothing"."""
+    from src.artifacts.agent_access import read_query
+
+    user, pub, level = ctx
+    try:
+        _require_reader_data_parity(user, pub)
+        return read_query(pub, name, level=level, viewer=user)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
 
 
 # ---------------------------------------------------------------------------

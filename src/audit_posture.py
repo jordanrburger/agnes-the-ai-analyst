@@ -1915,6 +1915,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/data-settings": "artifact.read",
     "GET /api/artifacts/{artifact_id}/code-review": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data": "artifact.read",
+    # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
+    # per-query data reads, the same action as every other artifact read.
+    "GET /api/artifacts/{artifact_id}/content": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/data/{name}": "artifact.read",
     "GET /api/admin/artifacts/usage": "artifact.usage",
     # The switch's state + the configured provider/model name (never a key).
     "GET /api/admin/artifacts/summaries": "exempt:ui_support",
@@ -2522,6 +2526,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_artifacts_gc": "artifact.gc",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",
+    # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27) -- same posture as
+    # the underlying REST routes each self-calls.
+    "artifact_read": "artifact.read",
+    "artifact_query": "artifact.read",
     "artifact_data_settings": "artifact.data_settings.update",
     # Reads the review status; with `rerun=True` it self-calls the rerun
     # route, whose own posture writes `artifact.code_review.rerun`.

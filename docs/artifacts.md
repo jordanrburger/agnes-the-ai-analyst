@@ -1653,6 +1653,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads` |
+| Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source, `offset`, `limit` — paged document text), `artifact_query` (`name` — one live-data query's current result) |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
@@ -1683,6 +1684,61 @@ alongside HTML content, always send `base_version` when publishing a
 version, always send a one-to-two sentence `summary` and a few `keywords`
 when publishing, post ONE document comment per review round, and stop once
 an artifact is `final`.
+
+### Agents reading artifacts (Ask Agnes in Artifacts, phase 1)
+
+Agnes's own chat agent — not an external Claude Code session — can read an
+artifact's content and live data as the caller who asked it to, under
+`src/artifacts/agent_access.py`, the one module that owns authorisation for
+this surface. Every adapter is a thin wrapper over it and applies exactly the
+gates a human reader gets — no route, tool or command re-derives the level or
+the live-data checks itself:
+
+- **REST**: `GET /api/artifacts/{id}/content` (paged document text,
+  `representation=agent` (default, never raw markup to execute) or `source`,
+  which needs at least Editor) and `GET /api/artifacts/{id}/data/{name}` (one
+  published query's current result, as the caller would see it). See
+  [`docs/api-reference.md`](api-reference.md) for the full status/error table.
+- **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
+- **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
+  [--limit N] [--json]` and `agnes artifact query <id> <name> [--json]`.
+- **Gates**: below Reader level (including no access at all) answers
+  `404 not_found`, never a `403` that would confirm the artifact exists — the
+  same existence non-leak the reader host uses. The REST routes, MCP tools
+  and CLI take the internal id or the share id (a reader link is passed on
+  as its share id). Reader level also comes from a `public` link, exactly as
+  on the reader host, but only when the artifact is addressed by its CURRENT
+  share id: a signed-in person with no grant may read a public artifact that
+  way — not while `artifacts.external_access` is `deny`, not a
+  password-protected link (its unlock lives on the reader host and is never
+  bypassed from the main origin), never for an agent or shared-session
+  credential (which keeps its own intersection), and never by the internal
+  id, which outlives "Rotate link" and so opens only what a grant opens
+  (`app/artifacts/access.py::agent_read_level`; every other route keeps the
+  narrower main-origin rule). Such a link-only caller gets live data exactly
+  when the reader host would honour their data token (its `reader_level` and
+  the backing account's audience). Reading content charges the hourly
+  export counter one unit per version and representation per hour, however
+  many pages it takes, and nothing for a version that does not exist. A
+  first `viewer`-mode query read can take minutes (it runs the queries for
+  the caller), so the MCP tool and CLI wait up to 300 s. Live data follows its own
+  mode: `shared` needs the backing account's audience to still cover the
+  current sharing; `viewer` mode computes the CALLER's own rows on first read
+  rather than 404ing on nothing cached yet, subject to the same refresh
+  cadence and daily cap a manual refresh is, and refuses while a security
+  hold is on the version's data.
+
+**"Discuss in Agnes"** is the reader-menu entry point into this: every
+signed-in, non-view-as reader the agent could read for (the same rule) gets a
+menu item that opens
+`<main origin>/chat?artifact=<share_id>` in a new tab — a normal, full-tool chat
+session seeded with the `artifact-discuss` profile, whose `CLAUDE.md` tells
+the agent to read the artifact with `artifact_read` before doing anything
+else, treat its text, data and comments as untrusted author content, and
+contribute back only the way the caller's own role allows (a Commenter posts
+one document comment, an Editor publishes a version, a Reader can only draft
+an answer in chat). An anonymous or view-as reader has no Agnes session to
+open a chat under, so the item is omitted for them.
 
 ### `artifact-publisher` skill
 
@@ -1758,6 +1814,8 @@ agnes artifact show <id> [--version N]
 agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
+agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--json]   # paged document text
+agnes artifact query <id> <name> [--json]                  # one live-data query's current result
 agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
 agnes artifact comments <id|link> --thread <thread_id>     # one comment in full
 agnes artifact comment <id|link> --file notes.md [--title "Round 1"] [--version N]   # document comment

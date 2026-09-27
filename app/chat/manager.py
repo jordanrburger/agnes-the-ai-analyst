@@ -1974,7 +1974,11 @@ class ChatManager:
         if not subject:
             return None
         try:
-            from app.chat.profile_context import profile_takes_context, render_profile_context
+            from app.chat.profile_context import (
+                profile_context_from_subject,
+                profile_takes_context,
+                render_profile_context,
+            )
             from src.repositories import users_repo
 
             if not profile_takes_context(profile):
@@ -1982,7 +1986,7 @@ class ChatManager:
             owner = users_repo().get_by_email(session.user_email)
             if not owner:
                 return None
-            return render_profile_context(profile, {"agent_id": subject}, owner)
+            return render_profile_context(profile, profile_context_from_subject(profile, subject), owner)
         except Exception:
             logger.warning(
                 "chat: could not rebuild the profile context of session %s — it respawns with the persona alone",
@@ -2054,7 +2058,9 @@ class ChatManager:
                 # as two different facts.
                 session_ids=tuple(sorted(open_ids)),
             )
-        if profile and profile_subject_id:
+        from app.chat.profile_context import profile_subject_is_exclusive
+
+        if profile and profile_subject_id and profile_subject_is_exclusive(profile):
             # One live builder conversation per draft. Two tabs on the same
             # one each create a session, both leave the rail, and the lookup
             # hands back only the newest — so the older transcript was
@@ -2062,6 +2068,16 @@ class ChatManager:
             # the insert hands it back to the archive, where its owner can
             # still read it, and leaves exactly one conversation current.
             # Best-effort: a failure here must not refuse a conversation.
+            #
+            # Gated on `profile_subject_is_exclusive`: `release_profile_
+            # subject` archives EVERY session carrying this subject with no
+            # user/profile filter, which is only safe for a subject with one
+            # owner and one live conversation about it (the agent builder's
+            # draft). A profile like `artifact-discuss`, whose subject (the
+            # artifact) many different users hold their own conversation
+            # about, must never call it — that would archive a stranger's
+            # transcript the moment another reader opened Discuss on the same
+            # artifact.
             try:
                 self._repo.release_profile_subject(profile_subject_id)
             except Exception:

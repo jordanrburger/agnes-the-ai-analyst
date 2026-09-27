@@ -1375,3 +1375,189 @@ def test_admin_audience_without_flags_reads(runner, api):
     assert result.exit_code == 0, result.output
     assert "g1" in result.output
     assert not [c for c in api.calls if c[0] == "PUT"]
+
+
+# ---------------------------------------------------------------------------
+# read / query (Ask Agnes phase 1, Task 4)
+# ---------------------------------------------------------------------------
+def test_read_prints_content(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/content",
+        httpx.Response(
+            200,
+            json={
+                "artifact_id": "p1",
+                "version": 3,
+                "representation": "agent",
+                "sha256": "abc",
+                "total_chars": 5,
+                "offset": 0,
+                "truncated": False,
+                "content": "hello",
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    # Byte-exact: `agnes artifact read ... > file` must reproduce the
+    # artifact's content verbatim, with no trailing newline Agnes added.
+    assert result.output == "hello"
+
+
+def test_read_truncated_hints_next_offset(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/content",
+        httpx.Response(
+            200,
+            json={"offset": 0, "truncated": True, "content": "hello"},
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "[truncated: next --offset 5]" in result.output
+
+
+def test_read_source_sends_representation_source(runner, api):
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json={"content": "raw", "truncated": False}))
+    result = runner.invoke(app, ["artifact", "read", "p1", "--source"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["representation"] == "source"
+
+
+def test_read_omits_version_param_when_not_given(runner, api):
+    """httpx 0.28 sends `?version=` for a None-valued param, and FastAPI's
+    `int | None = Query(ge=1)` answers 422 to that — omit the key entirely."""
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json={"content": "hello", "truncated": False}))
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "version" not in api.calls[-1][2]["params"]
+
+
+def test_read_sends_version_param_when_given(runner, api):
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json={"content": "hello", "truncated": False}))
+    result = runner.invoke(app, ["artifact", "read", "p1", "--version", "3"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["version"] == 3
+
+
+def test_read_not_found_hints(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/nope/content",
+        httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such artifact"}}),
+    )
+    result = runner.invoke(app, ["artifact", "read", "nope"])
+    assert result.exit_code == 1
+    assert "agnes artifact list" in result.output
+
+
+def test_query_renders_table_with_header(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/revenue",
+        httpx.Response(
+            200,
+            json={
+                "name": "revenue",
+                "columns": ["month", "value"],
+                "rows": [["2026-01", 100]],
+                "row_count": 1,
+                "truncated": False,
+                "refreshed_at": "2026-09-27T00:00:00Z",
+                "error": None,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "revenue"])
+    assert result.exit_code == 0, result.output
+    assert "month" in result.output and "value" in result.output
+    assert "2026-01" in result.output
+
+
+def test_query_url_quotes_a_name_containing_a_slash(runner, api):
+    """A query name that itself contains `/` must not be interpolated
+    unquoted into the URL path — it would otherwise be read as an extra
+    path segment."""
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/rev%2Fq",
+        httpx.Response(
+            200,
+            json={
+                "name": "rev/q",
+                "columns": ["n"],
+                "rows": [[1]],
+                "row_count": 1,
+                "truncated": False,
+                "refreshed_at": "2026-09-27T00:00:00Z",
+                "error": None,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "rev/q"])
+    assert result.exit_code == 0, result.output
+    assert "n" in result.output
+    assert "as of 2026-09-27T00:00:00Z" in result.output
+
+
+def test_query_json_prints_body(runner, api):
+    body = {"columns": ["a"], "rows": [[1]], "error": None}
+    api.route("GET", "/api/artifacts/p1/data/q1", httpx.Response(200, json=body))
+    result = runner.invoke(app, ["artifact", "query", "p1", "q1", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == body
+
+
+def test_query_error_with_no_rows_exits_nonzero(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/q1",
+        httpx.Response(200, json={"columns": [], "rows": [], "error": "query failed"}),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "q1"])
+    assert result.exit_code == 1
+    assert "query failed" in result.output
+
+
+def test_query_non_200_exits_nonzero(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/nope/data/q1",
+        httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such artifact"}}),
+    )
+    result = runner.invoke(app, ["artifact", "query", "nope", "q1"])
+    assert result.exit_code == 1
+
+
+def test_read_and_query_pass_a_reader_link_through_as_the_share_id(runner, api):
+    """Only the current share id opens a public link on the agent read
+    routes, so `read`/`query` never trade it for the internal id."""
+    api.route("GET", "/api/artifacts/shr_abc/content", httpx.Response(200, json={"content": "hi", "truncated": False}))
+    api.route(
+        "GET",
+        "/api/artifacts/shr_abc/data/q1",
+        httpx.Response(200, json={"columns": ["a"], "rows": [[1]], "error": None}),
+    )
+    link = "https://hub.agnes.example.com/p/shr_abc"
+    assert runner.invoke(app, ["artifact", "read", link]).exit_code == 0
+    assert runner.invoke(app, ["artifact", "query", link, "q1"]).exit_code == 0
+    assert [c[1] for c in api.calls] == ["/api/artifacts/shr_abc/content", "/api/artifacts/shr_abc/data/q1"]
+
+
+def test_query_waits_long_enough_for_a_first_viewer_read(runner, api):
+    api.route("GET", "/api/artifacts/p1/data/q1", httpx.Response(200, json={"columns": ["a"], "rows": [[1]]}))
+    assert runner.invoke(app, ["artifact", "query", "p1", "q1"]).exit_code == 0
+    assert api.calls[-1][2]["timeout"] == 300
+
+
+def test_query_with_no_rows_still_prints_the_header(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/q1",
+        httpx.Response(200, json={"columns": ["month", "value"], "rows": [], "row_count": 0, "error": None}),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "q1"])
+    assert result.exit_code == 0, result.output
+    assert "month\tvalue" in result.output

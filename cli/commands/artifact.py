@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import typer
 
@@ -61,6 +62,24 @@ def _resolve_ref(ctx: typer.Context, value: str) -> str:
     return token  # unreachable: _fail exits
 
 
+def _ref_as_given(ctx: typer.Context, value: str) -> str:
+    """An artifact id, share id or link -> the token it names, UNresolved.
+
+    For ``read`` and ``query`` only: their routes take the id or the share
+    id, and open a public link only when addressed by its CURRENT share id
+    (``app/artifacts/access.py::agent_read_level``) — trading a link for the
+    internal id (:func:`_resolve_ref`) would lose exactly that."""
+    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+
+    if ctx.resilient_parsing or value is None:
+        return value
+    try:
+        return parse_artifact_ref(value)[1]
+    except ArtifactRefError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+
 #: The artifact argument every command takes: an id, a share id or a link.
 _ARTIFACT_REF = typer.Argument(
     ...,
@@ -68,6 +87,18 @@ _ARTIFACT_REF = typer.Argument(
     callback=_resolve_ref,
     help="Artifact id, share id, or link (https://<reader host>/p/<share_id>)",
 )
+
+#: ``read`` / ``query``: the same argument, passed to the route as given.
+_ARTIFACT_REF_AS_GIVEN = typer.Argument(
+    ...,
+    metavar="ARTIFACT",
+    callback=_ref_as_given,
+    help="Artifact id, share id, or link (https://<reader host>/p/<share_id>)",
+)
+
+#: A first ``viewer``-mode read computes the caller's own rows by running
+#: every published query inline, which can take minutes.
+_QUERY_TIMEOUT_S = 300.0
 
 
 def _fail(resp, *, ref: str | None = None) -> None:
@@ -643,6 +674,83 @@ def diff(
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     typer.echo(resp.text)
+
+
+@artifact_app.command("read")
+def read(
+    artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
+    version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
+    source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
+    offset: int = typer.Option(0, "--offset", help="Character offset to resume from"),
+    limit: int = typer.Option(40000, "--limit", help="Max characters to return"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read one version's text, paged — the same read an agent answers a question from.
+
+    ``--source`` needs at least Editor access. When the result is
+    truncated, re-run with ``--offset <printed offset>`` to keep reading.
+    """
+    params: dict = {
+        "representation": "source" if source else "agent",
+        "offset": offset,
+        "limit": limit,
+    }
+    if version is not None:
+        params["version"] = version
+    resp = api_get(f"{_BASE}/{artifact_id}/content", params=params)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    # `nl=False`: redirected output (`agnes artifact read ... > file`) must be
+    # byte-exact for the content, with no trailing newline Agnes did not write.
+    typer.echo(body.get("content") or "", nl=False)
+    if body.get("truncated"):
+        next_offset = int(body.get("offset") or 0) + len(body.get("content") or "")
+        typer.echo(f"[truncated: next --offset {next_offset}]", err=True)
+
+
+@artifact_app.command("query")
+def query(
+    artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
+    name: str = typer.Argument(..., metavar="NAME", help="Query name (see `agnes artifact data`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """One published query's current result, as the caller would see it.
+
+    Exits non-zero when ``error`` is set and there are no rows — a query
+    failure or a revoked access, not a legitimate empty result. A first read
+    of a per-viewer ("viewer" mode) artifact may take a while: it computes
+    your own rows by running the artifact's queries.
+    """
+    resp = api_get(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}", timeout=_QUERY_TIMEOUT_S)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        if body.get("error") and not body.get("rows"):
+            raise typer.Exit(1)
+        return
+    error = body.get("error")
+    if error:
+        typer.echo(f"Error: {error}", err=True)
+    columns = body.get("columns") or []
+    rows = body.get("rows") or []
+    if columns:
+        # The header even for zero rows: "no rows" and "which columns" are
+        # both part of the answer.
+        typer.echo("\t".join(str(c) for c in columns))
+    if rows:
+        for row in rows:
+            typer.echo("\t".join(str(v) for v in row))
+    refreshed_at = body.get("refreshed_at")
+    if refreshed_at:
+        typer.echo(f"as of {refreshed_at}", err=True)
+    if error and not rows:
+        raise typer.Exit(1)
 
 
 def _comment_line(row: dict) -> str:

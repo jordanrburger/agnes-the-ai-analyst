@@ -438,6 +438,33 @@ class ArtifactCodeReview(_Out):
 
 
 # ---------------------------------------------------------------------------
+# Ask Agnes in Artifacts, phase 1 — agent read surface
+# ---------------------------------------------------------------------------
+class ArtifactContentResponse(_Out):
+    artifact_id: str
+    version: int | None = None
+    representation: str
+    sha256: str
+    total_chars: int
+    offset: int
+    truncated: bool
+    content: str
+
+
+class ArtifactQueryResult(_Out):
+    name: str
+    mode: str
+    columns: list[Any]
+    rows: list[Any]
+    row_count: int
+    truncated: bool
+    refreshed_at: str | None = None
+    description: str | None = None
+    error: str | None = None
+    stale_seconds: int | None = None
+
+
+# ---------------------------------------------------------------------------
 # comments
 # ---------------------------------------------------------------------------
 class ArtifactCommentReply(_Out):
