@@ -272,7 +272,7 @@ def update(
     html: Path | None = typer.Option(None, "--html", exists=True, dir_okay=False),
     markdown: Path | None = typer.Option(None, "--markdown", exists=True, dir_okay=False),
     markdown_source: Path | None = typer.Option(None, "--markdown-source", exists=True, dir_okay=False),
-    title: str | None = typer.Option(None, "--title"),
+    title: str | None = typer.Option(None, "--title", help="Rename the artifact with this version"),
     note: str | None = typer.Option(None, "--note"),
     base_version: int = typer.Option(..., "--base-version", help="Version this edit was made against"),
     design_system: str | None = typer.Option(None, "--design-system"),

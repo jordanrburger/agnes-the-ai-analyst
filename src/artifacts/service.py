@@ -356,9 +356,13 @@ class ArtifactsService:
         queries: Manifest | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
+        rename_to: str | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
+
+        ``rename_to`` (a live version's explicitly requested title) renames
+        the artifact in transaction B, with the head move it belongs to.
 
         ``summary``/``keywords`` (already normalized) ride transaction A on
         the reserved row — a version's summary is written with it, never
@@ -456,6 +460,8 @@ class ArtifactsService:
                 # live version without a design system clears it rather than
                 # leaving the previous one claiming credit.
                 self.repo.update_settings_in(conn, artifact_id, design_system_ref=design_system_ref)
+                if rename_to is not None:
+                    self.repo.update_settings_in(conn, artifact_id, title=rename_to)
         if not summary:
             self._enqueue_summary(artifact_id, number)
         if state == "live":
@@ -654,6 +660,10 @@ class ArtifactsService:
         base = self._check_base_version(artifact_id, base_version)
         built = self._build(content, title)
         manifest = self._validate_queries(queries, remote_allowed=bool(artifact.get("remote_allowed")))
+        # An explicit title renames the artifact too — the same Editor could
+        # do it through settings, and an `update --title` that published the
+        # version but left the old name was a silent no-op. A title derived
+        # from the document's own <h1> never renames it.
         written = self._write_version(
             artifact_id=artifact_id,
             actor=actor,
@@ -665,6 +675,7 @@ class ArtifactsService:
             queries=manifest,
             summary=summary,
             keywords=keywords,
+            rename_to=title.strip() if title is not None else None,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
