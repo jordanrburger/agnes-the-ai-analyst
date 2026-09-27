@@ -14904,12 +14904,17 @@ def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] |
     from src.repositories import user_groups_repo
 
     granted = current_share_group_ids("artifact", artifact_id) if granted_group_ids is None else granted_group_ids
-    if not granted:
-        return []
     try:
         levels = {g["group_id"]: g["level"] for g in repo.grants_for(artifact_id)}
     except Exception:
         levels = {}
+    # A group can hold a Commenter/Editor level in `artifact_grants` with no
+    # plain read row in `resource_grants` (the level table is additive, not
+    # gating) — union both sources so such a group still gets a row here and
+    # the owner can Remove it (issue: detail page dropped it silently).
+    all_group_ids = set(granted) | set(levels)
+    if not all_group_ids:
+        return []
     try:
         names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
     except Exception:
@@ -14921,7 +14926,7 @@ def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] |
             "level": levels.get(gid, "read"),
             "is_everyone": gid == EVERYONE_TARGET_ID,
         }
-        for gid in granted
+        for gid in all_group_ids
     ]
     # Everyone first, then alphabetical — the widest audience is the one a
     # reader checking "who can see this" most needs to see without scanning.
@@ -15023,7 +15028,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     the repository for ONE decorated page of rows (`list_view`), so there is
     no per-row query for comments, opens or tags.
     """
-    from app.artifacts.access import _group_ids, at_least, effective_level
+    from app.artifacts.access import _group_ids
     from app.instance_config import artifacts_config
 
     cfg = artifacts_config()
@@ -15148,7 +15153,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             for o in owner_rows
             if o.get("owner_user_id")
         ]
-    except Exception:  # noqa: BLE001 — suggestions are decorative next to the list
+    except Exception:
         logger.warning("artifacts list: owner set lookup failed", exc_info=True)
 
     # ONE read of the grants table for the whole page — see
@@ -15180,7 +15185,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         decorated["updated_label"] = _relative_time(row.get("updated_at"), now)
         # The sharing badge is the row's share CONTROL for an owner/Admin and
         # a read-out for everyone else, exactly as the Library table's is.
-        granted = granted_by_id.get(row["id"], set())
+        # A group holding only a Commenter/Editor role (`artifact_grants`, no
+        # plain read row) reaches the artifact too — count it, as
+        # `visibility_for` and `_artifact_shared_with` do.
+        granted = set(granted_by_id.get(row["id"], set())) | set(row.get("role_group_ids") or ())
         share_visibility = visibility_from_group_ids(granted)
         # A people-only artifact (no group grant at all) still reads
         # "Shared", never "Private" — same upgrade `visibility_for` makes,
@@ -15195,18 +15203,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         # "shared with 2 groups" where the badge itself says "Specific groups".
         decorated["share_group_count"] = len(set(granted) - {EVERYONE_TARGET_ID})
         decorated["can_share"] = decorated["is_mine"] or is_admin
-        # Trash rows carry their own Restore button for whoever may restore
-        # (an Editor — the same `manage` gate as `POST …/restore`). Resolved
-        # only for trashed rows, so the ordinary list pays nothing for it.
-        decorated["can_restore"] = False
-        if row.get("status") == "trashed":
-            if decorated["is_mine"] or is_admin:
-                decorated["can_restore"] = True
-            else:
-                try:
-                    decorated["can_restore"] = at_least(effective_level(user, row), "manage")
-                except Exception:  # noqa: BLE001 — a failed lookup just omits the button
-                    decorated["can_restore"] = False
+        # Trash rows carry their own Restore button. A trashed artifact is
+        # listed for its owner and Admins only (`list_view`, PR #2969
+        # decision 4), and those are exactly who may restore it.
+        decorated["can_restore"] = row.get("status") == "trashed" and (decorated["is_mine"] or is_admin)
         artifacts.append(decorated)
 
     # "Shared with me" is grouped — by the group it reached the caller
@@ -15499,6 +15499,25 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
+    # A group outside the caller's own shareable set (an admin's or a
+    # previous owner's share) is "foreign": the owner may only remove it,
+    # never edit its role (PR #2969 decision 2). Computed here, server-side,
+    # so the template can stamp `data-foreign` on the row at render time —
+    # the JS Remove handler no longer depends on the async
+    # `/api/sharing/groups` fetch to know a row is foreign, which used to
+    # race the fetch and silently no-op a Remove click that landed first
+    # (issue 2969 review). That fetch still runs, but only to populate the
+    # "add a group" picker.
+    try:
+        from app.services.library_sharing import shareable_group_ids
+
+        _shareable_group_ids = shareable_group_ids(human_id(user), is_admin=page_admin)
+    except Exception:
+        _shareable_group_ids = None
+    for row in shared_with:
+        row["foreign"] = (
+            _shareable_group_ids is not None and not row.get("is_everyone") and row["id"] not in _shareable_group_ids
+        )
     # Direct, per-person grants (migration 0167) — the People & access
     # panel's people list, owner-only like the group edit controls; a
     # failure here should not break the rest of the page.

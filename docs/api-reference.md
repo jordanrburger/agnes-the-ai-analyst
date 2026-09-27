@@ -4321,8 +4321,15 @@ When a `artifact`'s live data is `shared` (see `/api/artifacts` above),
 `PUT /api/sharing/artifact/{id}` refuses (`409 audience_exceeded`) a
 `group_ids` set the backing service account's `artifact_audience` does not
 fully cover — the same check `PUT .../data-settings` applies from the
-settings side. Every successful artifact share (levels included) bumps
-`share_generation`, invalidating outstanding data tokens.
+settings side. The refusal names `uncovered_groups`, `uncovered_people` and
+`owner_uncovered`, with the ways out in `hint`. Only what a request adds is
+judged: `remove_group_ids` (artifacts only) removes groups on both grant
+layers — also one outside the caller's own groups that an Admin or a
+previous owner added — and is never refused (`422 conflicting_group` when
+the same group is also kept). Every successful artifact share (levels
+included) bumps `share_generation`, invalidating outstanding data tokens.
+Artifacts are never granted through `POST /api/admin/grants`
+(`422 use_artifact_sharing`).
 
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}

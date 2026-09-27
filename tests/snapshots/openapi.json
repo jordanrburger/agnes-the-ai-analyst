@@ -18813,6 +18813,21 @@
             "description": "Artifacts only: group_id -> \"read\"|\"contribute\"|\"manage\", or the role names \"reader\"|\"commenter\"|\"editor\" (case-insensitive; \"read\" shares the group without a finer grant). Ignored for every other resource type.",
             "title": "Levels"
           },
+          "remove_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: groups to stop sharing with, on both grant layers (plain read and Commenter/Editor). Unlike an omission from group_ids, this also removes a group outside the caller's own groups that an Admin or a previous owner added \u2014 an owner may always take access away. A group may not be both here and in group_ids/levels (422 conflicting_group). Ignored for every other resource type.",
+            "title": "Remove Group Ids"
+          },
           "users": {
             "anyOf": [
               {

@@ -902,32 +902,113 @@ class ArtifactsService:
         # settings, re-reading the row the rule is checked against.
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
-            self._require_reach_covered(artifact, instance_audience=patch["instance_audience"])
+            self._reauthorize(actor, artifact, "manage")
+            self._require_reach_covered(artifact, actor=actor, instance_audience=patch["instance_audience"])
             widened = patch["instance_audience"] != artifact.get("instance_audience")
             written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
         return self._decorated(written)
 
-    def _require_reach_covered(
-        self, artifact: dict, *, visibility: str | None = None, instance_audience: str | None = None
-    ) -> None:
-        """Refuse a visibility/audience change that would open a ``shared``
-        artifact to more people than its backing account may serve — the
-        same ``409 audience_exceeded`` as the sharing API (spec §2.1)."""
-        from src.artifacts.audience import audience_covers
+    def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:
+        """Re-derive the caller's level from ``artifact`` — the row re-read
+        under the reach lock — and refuse when it no longer reaches ``required``.
 
-        if not audience_covers(
+        The route resolved the level before the lock
+        (``require_artifact_level``), so without this an ownership transfer
+        or a revoked Editor grant that committed while this write waited for
+        the lock let a caller who had just lost that authority change who the
+        artifact's data reaches (``formal/artifact_sharing``,
+        ``NoUnauthorisedWrite``). The sharing PUT re-authorises the same way.
+        The per-artifact ``level`` an ``actor`` dict carries is deliberately
+        ignored here, and so is a pre-computed ``is_admin`` flag: Admin
+        authority is re-derived from the caller's CURRENT Admin group
+        membership, read under the lock like the owner and the grants. A
+        caller the route resolved as ``admin`` whose membership was revoked
+        while this write waited is refused (PR #2969 review, round 3).
+        ``is_user_admin`` reads the membership from the database on every
+        call (the resolver is cache-less, see ``app/auth/access.py``), so the
+        answer reflects a revocation that committed while this write waited;
+        ``tests/db_pg/test_artifacts_reach_races_pg.py::test_revoked_admin_*``
+        pin that for every caller of this method.
+        """
+        from app.artifacts.access import at_least
+
+        fresh = (
+            {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
+        )
+        level = self._level(fresh, artifact)
+        if at_least(level, required):
+            return
+        user_id = self._user_id(actor, required=False)
+        if user_id and not self._restricted(actor):
+            from app.auth.access import is_user_admin
+
+            if is_user_admin(user_id):
+                return
+        if level is None:
+            raise NotFound("no such artifact")
+        raise InsufficientLevel(f"this change needs the {required} level")
+
+    def _require_reach_covered(
+        self,
+        artifact: dict,
+        *,
+        actor: Any = None,
+        visibility: str | None = None,
+        instance_audience: str | None = None,
+    ) -> None:
+        """Refuse a visibility/audience change that would leave a ``shared``
+        artifact reaching more people than its backing account may serve —
+        the same ``409 audience_exceeded`` as the sharing API (spec §2.1).
+
+        Judged on the RESULTING audience, so a link change that narrows
+        (public -> instance, everyone -> shared) is still refused while the
+        stored sharing is uncovered (product decision, PR #2969): the refusal
+        then says so, names who is not covered and lists the three ways out
+        (:func:`src.artifacts.audience.audience_hint`). People are named to
+        the owner and Admins only; an Editor gets a count.
+        """
+        from src.artifacts.audience import audience_covers, audience_exceeded, audience_gap, reaches_everyone
+
+        artifact_id = str(artifact["id"])
+        groups = self.share_group_ids(artifact_id)
+        users = self.share_user_ids(artifact_id)
+        if audience_covers(
+            artifact, groups, grant_user_ids=users, visibility=visibility, instance_audience=instance_audience
+        ):
+            return
+        widens = reaches_everyone(artifact, visibility=visibility, instance_audience=instance_audience) and (
+            not reaches_everyone(artifact)
+        )
+        gap = audience_gap(
             artifact,
-            self.share_group_ids(str(artifact["id"])),
-            grant_user_ids=self.share_user_ids(str(artifact["id"])),
+            groups,
+            grant_user_ids=users,
             visibility=visibility,
             instance_audience=instance_audience,
-        ):
-            raise ArtifactError(
-                "audience_exceeded",
-                409,
+            name_people=self._names_people(actor, artifact),
+        )
+        if widens:
+            raise audience_exceeded(
                 "this change would open the artifact to people its backing account may not serve",
-                hint="keep the narrower setting, or ask an admin to add Everyone to the account's artifact audience",
+                gap,
+                first_option="keep the narrower setting",
             )
+        raise audience_exceeded(
+            "this artifact is already shared with people its backing account may not serve, "
+            "so its link setting cannot change until that is fixed",
+            gap,
+        )
+
+    def _names_people(self, actor: Any, artifact: dict) -> bool:
+        """Whether a refusal may NAME individual grantees to this caller —
+        the owner or an Admin, the audience of the detail page's People
+        list (``app/artifacts/reach_summary.py``)."""
+        if actor is None:
+            return False
+        try:
+            return self._level(actor, artifact) in ("owner", "admin")
+        except Exception:  # noqa: BLE001 - naming is advice; a count is the safe answer
+            return False
 
     def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool, actor: Any = None) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
@@ -1067,6 +1148,7 @@ class ArtifactsService:
         # passing against the other's old state (tenth review).
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
+            self._reauthorize(actor, artifact, "manage")
             self._refuse_if_trashed(artifact)
             effective_mode = patch.get("data_mode", artifact.get("data_mode") or "none")
             identity = patch.get("data_identity_user_id", artifact.get("data_identity_user_id"))
@@ -1082,7 +1164,7 @@ class ArtifactsService:
                         "shared data needs a backing account",
                         hint="pick a service account with an artifact audience, or use the viewer mode",
                     )
-                self._require_audience_covers(artifact_id, identity)
+                self._require_audience_covers(artifact_id, identity, actor)
             self.repo.set_data_settings(artifact_id, **patch)
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
@@ -1103,7 +1185,7 @@ class ArtifactsService:
             )
         return seconds
 
-    def _require_audience_covers(self, artifact_id: str, identity_user_id: str) -> None:
+    def _require_audience_covers(self, artifact_id: str, identity_user_id: str, actor: Any = None) -> None:
         from src.artifacts.audience import audience_covers
         from src.repositories import users_repo
 
@@ -1116,19 +1198,25 @@ class ArtifactsService:
                 hint="an admin sets a service account's artifact audience in /admin/service-accounts",
             )
         artifact = self._require(artifact_id)
+        groups = self.share_group_ids(artifact_id)
+        users = self.share_user_ids(artifact_id)
         if not audience_covers(
             artifact,
-            self.share_group_ids(artifact_id),
-            grant_user_ids=self.share_user_ids(artifact_id),
+            groups,
+            grant_user_ids=users,
             identity_user_id=identity_user_id,
             data_mode="shared",
         ):
-            raise ArtifactError(
-                "audience_exceeded",
-                409,
-                "this artifact is shared with groups the backing account may not serve",
-                hint="narrow the sharing, or ask an admin to widen the account's artifact audience",
+            from src.artifacts.audience import audience_exceeded, audience_gap
+
+            gap = audience_gap(
+                artifact,
+                groups,
+                grant_user_ids=users,
+                identity_user_id=identity_user_id,
+                name_people=self._names_people(actor, artifact),
             )
+            raise audience_exceeded("this artifact is shared with people the backing account may not serve", gap)
 
     def share_group_ids(self, artifact_id: str) -> list[str]:
         """Every group this artifact is currently shared with.
@@ -1178,7 +1266,8 @@ class ArtifactsService:
         self._check_visibility(visibility)
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
-            self._require_reach_covered(artifact, visibility=visibility)
+            self._reauthorize(actor, artifact, "owner")
+            self._require_reach_covered(artifact, actor=actor, visibility=visibility)
             changed = visibility != artifact.get("visibility")
             written = self._write_settings(artifact_id, {"visibility": visibility}, bump=changed, actor=actor)
         return self._decorated(written)

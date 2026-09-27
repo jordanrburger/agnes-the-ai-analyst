@@ -482,6 +482,9 @@ class ArtifactsPgRepository:
                    EXISTS (
                      SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id
                    ) AS has_user_grants,
+                   ARRAY(
+                     SELECT ag.group_id FROM artifact_grants ag WHERE ag.artifact_id = p.id
+                   ) AS role_group_ids,
                    (SELECT COUNT(*) FROM artifact_comment_threads t
                      WHERE t.artifact_id = p.id AND t.status = 'open'
                        AND (p.comments_visible OR t.author_user_id = :uid OR {_EDITS})) AS open_comments,
@@ -527,6 +530,7 @@ class ArtifactsPgRepository:
                 if row[key] is not None:
                     row[key] = int(row[key])
             row["via_group_ids"] = list(row["via_group_ids"] or [])
+            row["role_group_ids"] = list(row.get("role_group_ids") or [])
             row["my_tags"] = list(row["my_tags"] or [])
             row["head_keywords"] = _keywords(row["head_keywords"])
             out.append(row)
@@ -666,6 +670,14 @@ class ArtifactsPgRepository:
                 where += " OR (p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
                 params["principal_agent_id"] = principal_agent_id
             where += ")"
+        # A trashed artifact is listed for its owner and Admins only — the
+        # same rule `app.artifacts.access.effective_level` applies to every
+        # read (PR #2969 decision 4). For a restricted principal "owner"
+        # means an artifact that very agent published.
+        trash_owner = "FALSE" if principal_ids is not None else own
+        if principal_ids is not None and principal_agent_id:
+            trash_owner = f"({own} AND p.created_by_agent_id = :principal_agent_id)"
+        where += f" AND (p.status <> 'trashed' OR :is_admin OR {trash_owner})"
         if status:
             where += " AND p.status = :status"
             params["status"] = status

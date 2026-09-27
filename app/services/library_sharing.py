@@ -50,7 +50,7 @@ Share control on ``/agents`` is the natural next step.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -317,6 +317,11 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     a person shared with directly, and nobody else, still means it IS
     shared. Direct grants are group-less by construction, so they can never
     make an artifact "workspace"; only an everyone-scoped group grant does.
+    The same holds for a group whose only access is a Commenter/Editor
+    role in ``artifact_grants`` with no plain read row in
+    ``resource_grants``: its members can open the artifact, so it is
+    "shared". A role is keyed by a real group, never the everyone scope,
+    so it can never make an artifact "workspace" either.
     Degrades to the group-only answer on a backend without the direct-grant
     table (DuckDB app-state) rather than raising through a caller that has
     nothing to do with the A3 ratchet.
@@ -327,7 +332,8 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
             from src.repositories import artifacts_repo
             from src.repository_errors import RequiresPostgresBackend
 
-            if artifacts_repo().share_user_ids(resource_id):
+            repo = artifacts_repo()
+            if repo.share_user_ids(resource_id) or repo.grants_for(resource_id):
                 return "shared"
         except RequiresPostgresBackend:
             # Direct grants are a PG-only surface (A3 ratchet) — a
@@ -380,8 +386,17 @@ def set_shares(
     actor_id: str,
     is_admin: bool = False,
     conn: Any = None,
+    also_manage: Collection[str] = (),
 ) -> dict[str, Any]:
     """Replace the caller-controllable grants on a resource.
+
+    ``also_manage`` widens the caller-controllable set by groups OUTSIDE
+    the shareable set that already hold a grant here — the artifact owner's
+    right to keep or remove a group an Admin or a previous owner added
+    (PR #2969 decision 2). Such a group left out of ``group_ids`` is then
+    removed. The CALLER guarantees each is already granted on some layer
+    (the artifact sharing PUT checks both), so this never lets a group in
+    that had no access. Empty for every other resource type.
 
     ``group_ids`` is the desired end state *within the caller's shareable
     set*. Grants to groups outside that set (e.g. one an admin made) are left
@@ -429,14 +444,13 @@ def set_shares(
     """
     from src.repositories import RequiresPostgresBackend, resource_grants_repo
 
-    allowed = shareable_group_ids(actor_id, is_admin=is_admin)
+    grants_repo = resource_grants_repo()
+    existing = current_share_group_ids(resource_type, resource_id)
+    allowed = shareable_group_ids(actor_id, is_admin=is_admin) | set(also_manage)
     requested = {g for g in group_ids if g}
     forbidden = requested - allowed
     if forbidden:
         raise ValueError("group_not_shareable")
-
-    grants_repo = resource_grants_repo()
-    existing = current_share_group_ids(resource_type, resource_id)
 
     # Only touch the intersection with `allowed`; everything else is preserved.
     to_add = requested - existing

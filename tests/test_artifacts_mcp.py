@@ -1336,9 +1336,23 @@ def test_mcp_share_get_lists_users():
 def test_unshare_drops_the_group_and_its_level():
     state = {"group_ids": ["g1", "g2"], "levels": {"g1": "manage", "g2": "contribute"}}
     groups = [{"id": "g1", "name": "Finance"}, {"id": "g2", "name": "Sales"}]
-    _result, client = _call("artifact_unshare", REF, "finance", responses={"get": [groups, state]})
+    _result, client = _call("artifact_unshare", REF, "finance", responses={"get": [state, groups]})
     assert client.put.call_args[0][0].endswith("/api/sharing/artifact/P1")
-    assert client.put.call_args[1]["json"] == {"group_ids": ["g2"], "levels": {"g2": "contribute"}}
+    assert client.put.call_args[1]["json"] == {
+        "group_ids": ["g2"],
+        "levels": {"g2": "contribute"},
+        "remove_group_ids": ["g1"],
+    }
+
+
+def test_unshare_removes_a_foreign_group_by_id():
+    """A group an Admin added that the caller is not in is not among the
+    caller's share targets; its id, already shared with, is enough — and it
+    goes out as ``remove_group_ids`` so the server removes it rather than
+    preserving it (PR #2969 decision 2)."""
+    state = {"group_ids": ["g1", "g9"], "levels": {"g9": "manage"}}
+    _result, client = _call("artifact_unshare", REF, "g9", responses={"get": state})
+    assert client.put.call_args[1]["json"] == {"group_ids": ["g1"], "levels": {}, "remove_group_ids": ["g9"]}
 
 
 def test_mcp_unshare_users():

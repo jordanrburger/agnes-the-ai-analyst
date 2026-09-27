@@ -862,6 +862,10 @@ def share(
         if remove is not None:
             group_ids.discard(remove)
             levels.pop(remove, None)
+            # Explicit, so a group an Admin or a previous owner added —
+            # outside the caller's own groups — is removed too rather than
+            # preserved by the server (PR #2969 decision 2).
+            body["remove_group_ids"] = [remove]
         else:
             group_ids.add(group)
             if stored == "read":

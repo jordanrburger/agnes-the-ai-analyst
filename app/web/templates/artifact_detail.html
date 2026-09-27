@@ -477,7 +477,7 @@
         <thead><tr><th>Group</th><th class="num pd-access__members">Members</th><th>Role</th>{% if _edit_groups %}<th aria-label="Actions"></th>{% endif %}</tr></thead>
         <tbody id="pd-access-tbody">
           {% for g in shared_with %}
-          <tr data-access-group="{{ g.id }}" data-access-name="{{ g.name }}"{% if g.is_everyone %} data-access-everyone{% endif %}>
+          <tr data-access-group="{{ g.id }}" data-access-name="{{ g.name }}"{% if g.is_everyone %} data-access-everyone{% endif %}{% if _edit_groups and g.foreign %} data-foreign="true"{% endif %}>
             <td>{{ g.name }}{% if g.is_everyone %}<span class="pd-sub">everyone signed in</span>{% endif %}</td>
             <td class="num pd-access__members">{{ g.members if (g.members is defined and g.members is not none) else '—' }}</td>
             <td>

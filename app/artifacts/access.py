@@ -163,6 +163,21 @@ def _principal_level(principal: Any, artifact: dict) -> str | None:
 
 
 def effective_level(user: Any, artifact: dict) -> str | None:
+    """The caller's level on ``artifact``, or ``None`` when they cannot see it.
+
+    A TRASHED artifact is visible to its owner and Admins only (PR #2969
+    decision 4): every other level — a grant, a role, instance-wide
+    visibility — answers ``None``, so each route that resolves an artifact
+    through here (and ``require_artifact_level``) 404s it uniformly, and
+    ``ArtifactsPgRepository.list_view`` applies the same rule to lists.
+    """
+    level = _live_level(user, artifact)
+    if artifact.get("status") == "trashed" and level not in ("owner", "admin"):
+        return None
+    return level
+
+
+def _live_level(user: Any, artifact: dict) -> str | None:
     if isinstance(user, PRINCIPAL_TYPES):
         return _principal_level(user, artifact)
     if _is_admin(user):
