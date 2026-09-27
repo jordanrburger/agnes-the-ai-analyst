@@ -944,8 +944,25 @@ _ARTIFACTS_EDITABLE_CODE_REVIEW_KEYS: frozenset[str] = frozenset({"model"})
 #: (`_status_tail`) — no restart needed for either.
 _ARTIFACTS_EDITABLE_STATUS_BARS_KEYS: frozenset[str] = frozenset({"expiry_warning_days", "draft"})
 
+#: The expiry-reminder settings (migration 0168, spec §1 Settings): the
+#: instance-wide default lead time and whether it overrides every artifact's
+#: own reminder days. Read per call in `ArtifactsService.effective_reminder_days`
+#: via `artifacts_config()` — no restart needed for either.
+_ARTIFACTS_EDITABLE_EXPIRY_REMINDERS_KEYS: frozenset[str] = frozenset({"default_days", "enforce"})
+
+#: Workspace usage telemetry (design 2026-09-26 §2). Read per send —
+#: `src/artifacts/usage_telemetry.py::_resolve_send_target()` — so a save
+#: applies to the next send without a restart. The auth headers are a
+#: vault secret (`PUT/DELETE /api/admin/artifacts/usage-telemetry/headers`),
+#: never a key here.
+_ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS: frozenset[str] = frozenset(
+    {"enabled", "endpoint", "scope", "include_identity", "events"}
+)
+
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
-_ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset({"code_review", "status_bars"})
+_ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
+    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry"}
+)
 
 
 def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -972,9 +989,9 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(
             status_code=422,
             detail=(
-                f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model and "
-                "artifacts.status_bars.* are editable at runtime. The rest of artifacts is set in "
-                "instance.yaml or by the deployment."
+                f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
+                "artifacts.status_bars.*, artifacts.expiry_reminders.* and artifacts.usage_telemetry.* are "
+                "editable at runtime. The rest of artifacts is set in instance.yaml or by the deployment."
             ),
         )
     if "code_review" in patch:
@@ -1030,6 +1047,63 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     status_code=422,
                     detail='artifacts.status_bars.draft must be "badge" or "full"',
                 )
+    if "expiry_reminders" in patch:
+        expiry_reminders = patch["expiry_reminders"]
+        # Same null-replaces-the-subtree hazard as code_review/status_bars above.
+        if not isinstance(expiry_reminders, dict):
+            raise HTTPException(status_code=422, detail="artifacts.expiry_reminders must be an object")
+        extra = sorted(k for k in expiry_reminders if k not in _ARTIFACTS_EDITABLE_EXPIRY_REMINDERS_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.expiry_reminders.{extra[0]} cannot be changed here; only default_days and enforce are."
+                ),
+            )
+        if "default_days" in expiry_reminders:
+            default_days = expiry_reminders["default_days"]
+            if isinstance(default_days, bool) or not isinstance(default_days, int) or not (1 <= default_days <= 365):
+                raise HTTPException(
+                    status_code=422,
+                    detail="artifacts.expiry_reminders.default_days must be an integer between 1 and 365",
+                )
+        if "enforce" in expiry_reminders and not isinstance(expiry_reminders["enforce"], bool):
+            raise HTTPException(status_code=422, detail="artifacts.expiry_reminders.enforce must be a boolean")
+    if "usage_telemetry" in patch:
+        telemetry = patch["usage_telemetry"]
+        # Same null-replaces-the-subtree hazard as code_review/status_bars above.
+        if not isinstance(telemetry, dict):
+            raise HTTPException(status_code=422, detail="artifacts.usage_telemetry must be an object")
+        extra = sorted(k for k in telemetry if k not in _ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.usage_telemetry.{extra[0]} cannot be changed here; only enabled, endpoint, "
+                    "scope, include_identity and events are. The auth headers are set separately via "
+                    "PUT /api/admin/artifacts/usage-telemetry/headers."
+                ),
+            )
+        if "enabled" in telemetry and not isinstance(telemetry["enabled"], bool):
+            raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.enabled must be a boolean")
+        if "endpoint" in telemetry:
+            endpoint = telemetry["endpoint"]
+            if not isinstance(endpoint, str):
+                raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.endpoint must be a string")
+            if endpoint and not endpoint.strip().lower().startswith("https://"):
+                raise HTTPException(
+                    status_code=422,
+                    detail="artifacts.usage_telemetry.endpoint must be an https:// URL (or empty to unset)",
+                )
+        if "scope" in telemetry and telemetry["scope"] not in ("all", "live", "static"):
+            raise HTTPException(
+                status_code=422,
+                detail='artifacts.usage_telemetry.scope must be "all", "live" or "static"',
+            )
+        if "include_identity" in telemetry and not isinstance(telemetry["include_identity"], bool):
+            raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.include_identity must be a boolean")
+        if "events" in telemetry and not isinstance(telemetry["events"], bool):
+            raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -1781,8 +1855,11 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 #: every entry to both conditions.
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     "artifacts": (
-        "only artifacts.code_review.model (the security check's model) and "
-        "artifacts.status_bars.* (the reader-host status bars); the artifacts switch "
+        "only artifacts.code_review.model (the security check's model), "
+        "artifacts.status_bars.* (the reader-host status bars), "
+        "artifacts.expiry_reminders.* (the expiry-reminder default and enforcement) and "
+        "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
+        "headers are a separate vault secret); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
@@ -1797,6 +1874,13 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("code_review", "model"),
         ("status_bars", "expiry_warning_days"),
         ("status_bars", "draft"),
+        ("expiry_reminders", "default_days"),
+        ("expiry_reminders", "enforce"),
+        ("usage_telemetry", "enabled"),
+        ("usage_telemetry", "endpoint"),
+        ("usage_telemetry", "scope"),
+        ("usage_telemetry", "include_identity"),
+        ("usage_telemetry", "events"),
     ),
 }
 
@@ -1960,7 +2044,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
-    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()) and status_bars.* (read per reader-host request in _status_tail), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
@@ -2400,6 +2484,76 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         '"badge" (default): a draft artifact shows a small persistent "Draft" '
                         'badge that expands on click/Enter/Space. "full": the always-expanded '
                         "bar (the earlier look). Read per request, so a save applies immediately."
+                    ),
+                },
+            },
+        },
+        "expiry_reminders": {
+            "kind": "object",
+            "hint": ("The scheduler's expiry-reminder pass (spec §1 Settings): default lead time and enforcement."),
+            "fields": {
+                "default_days": {
+                    "kind": "int",
+                    "default": 14,
+                    "hint": (
+                        "How many days before expires_at a final artifact's owner (and, if opted "
+                        "in, its Editors) are reminded, when the artifact itself has no explicit "
+                        "expiry_reminder_days. 1-365. Read per call, so a save applies immediately."
+                    ),
+                },
+                "enforce": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "When on, every artifact uses this default regardless of its own "
+                        "expiry_reminder_days; a settings write that changes the day count then "
+                        "answers 409 expiry_reminder_enforced (the editor checkbox and agent stay "
+                        "editable). Read per call, so a save applies immediately."
+                    ),
+                },
+            },
+        },
+        "usage_telemetry": {
+            "kind": "object",
+            "hint": (
+                "Workspace usage telemetry (OTLP/HTTP logs, design 2026-09-26 §2): how artifacts "
+                "are used, sent to one collector endpoint for the whole workspace. The auth "
+                "headers are a separate vault secret (PUT/DELETE "
+                "/api/admin/artifacts/usage-telemetry/headers), never a field here."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": "Off by default. Turning this on starts sending usage records to `endpoint`.",
+                },
+                "endpoint": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "The full OTLP/HTTP logs URL, e.g. https://collector.example.com/v1/logs. "
+                        "https only, SSRF-guarded like webhooks, re-validated on every send."
+                    ),
+                },
+                "scope": {
+                    "kind": "string",
+                    "default": "all",
+                    "hint": '"all" (default), "live" (only artifacts with live data) or "static".',
+                },
+                "include_identity": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Off by default. When on, records carry the signed-in user's id/email/name. "
+                        "Anonymous public-link reads never carry identity."
+                    ),
+                },
+                "events": {
+                    "kind": "bool",
+                    "default": True,
+                    "hint": (
+                        "The live event stream (read/version/comment/sharing/lifecycle/refresh). "
+                        "The daily summary is always sent while `enabled` is on, independent of this."
                     ),
                 },
             },
@@ -5385,6 +5539,13 @@ async def update_server_config(
         # change. Hot-reload of running modules (auth providers, SMTP client)
         # is out of scope — the restart banner tells the operator to bounce.
         reset_cache()
+
+    # Saving the usage-telemetry config resumes a paused flush (spec
+    # 2026-09-26 §2 "Pipeline") — the admin has just looked at it. Best-effort.
+    if isinstance((scrubbed_sections.get("artifacts") or {}).get("usage_telemetry"), dict):
+        from src.artifacts.usage_telemetry import resume as _resume_usage_telemetry
+
+        _resume_usage_telemetry()
 
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-

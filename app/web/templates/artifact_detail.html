@@ -71,6 +71,17 @@
   .pd-form-row .ds-drawer__select > .fbar-select { display: flex; }
   .pd-form-row .ds-drawer__checkbox-field { flex: 0 0 auto; align-self: center; }
   .pd-form-row .btn { flex: 0 0 auto; }
+  /* A settings panel with more than one line of fields reuses the drawer's
+     two-column `.ds-drawer__row` grid (drawer.css) rather than the flex-wrap
+     strip above, so Lifecycle's Status/Valid-until and Remind/Send-to-agent
+     pairs line up. In a page card the select stacks its label above itself
+     like every text field beside it — the drawer's side-by-side
+     `.ds-drawer__select` flex layout would drop the control lower than its
+     neighbour. Same overrides as `.pd-form-row` above. */
+  .detail-section .ds-drawer__row .ds-drawer__select { display: block; }
+  .detail-section .ds-drawer__row .ds-drawer__select > label { display: block; margin-bottom: 5px; }
+  .detail-section .ds-drawer__row .ds-drawer__select > .fbar-select { display: flex; width: 100%; }
+  .pd-form-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
   .pd-note { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-muted); }
   .pd-comments__scope { margin: 0 0 10px; padding: 8px 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-comments__scope[hidden] { display: none; }
@@ -779,7 +790,7 @@
      are in People & access; presentation and the reader menu live in
      For readers — one place for everything about what readers see. #}
   <p class="pd-note">Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge.</p>
-  <div class="pd-form-row">
+  <div class="ds-drawer__row">
     {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
          {'value': 'draft', 'label': 'Draft'}, {'value': 'final', 'label': 'Final'}]) }}
     {# Expiry (spec §2, status bar): only meaningful on a final artifact, so
@@ -788,14 +799,40 @@
     {{ ds.drawer_field(id='pd-expires', label='Valid until', type='date',
          value=(pub.expires_at | expiry_date_input),
          attrs=('' if pub.status == 'final' else 'disabled')) }}
-    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
   </div>
+  {# Expiry-reminder settings (migration 0168, spec §1 Settings): the day
+     count is disabled with an explanation while an admin enforces one lead
+     time for every artifact; the editor checkbox and agent stay editable
+     either way. `#lifecycle` (js/detail_sections.js `openHashTarget`) opens
+     this panel and js/artifacts.js focuses `pd-expires` on it. #}
+  <div class="ds-drawer__row">
+    {{ ds.drawer_field(id='pd-remind-days', label='Remind before expiry (days)', type='number',
+         value=(pub.expiry_reminder_days if pub.expiry_reminder_days is not none else ''),
+         placeholder='Default (' ~ pub.effective_expiry_reminder_days ~ ')',
+         hint=('An admin enforces one reminder lead time for every artifact.'
+               if pub.expiry_reminder_enforced else
+               '0 turns reminders off; leave blank for the instance default.'),
+         attrs=('min="0" max="365" step="1"' ~ (' disabled' if pub.expiry_reminder_enforced else ''))) }}
+    {# The agent runs as the owner, so only the owner (or an admin) picks it
+       (`403 agent_owner_only` otherwise); an Editor sees it, disabled. #}
+    {{ ds.drawer_field(id='pd-remind-agent', label='Send to agent', type='text',
+         value=remind_agent_ref, placeholder='Agent slug (optional)',
+         hint=(none if can_owner else 'Only the owner can choose the agent — it runs as the owner.'),
+         attrs=('' if can_owner else 'disabled')) }}
+  </div>
+  {{ ds.drawer_checkbox(id='pd-remind-editors', label='Also remind editors',
+       checked=pub.expiry_remind_editors) }}
+  <p class="pd-note" id="lifecycle">Expiry marks the content as out of date; it does not remove
+    access or stop live data.</p>
   {# A teaser, not a feature: nothing here writes anything. The link opens the
      "Report a problem" dialog with a prefilled title when it exists on this
      instance (js/artifacts.js hides the link otherwise). #}
   <p class="pd-note pd-lifecycle__soon" id="pd-library-teaser">Coming soon: add a Final artifact to the Library as company
     knowledge, so agents and colleagues can find and reuse it.
     <a href="#" id="pd-library-teaser-link" hidden>Tell us what you would need →</a></p>
+  <div class="pd-form-actions">
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
+  </div>
 {{ detail.section_close() }}
 {% endif %}
 
@@ -1034,6 +1071,7 @@
      {'value': 'version', 'label': 'New version', 'desc': 'A new version was published.', 'on': True},
      {'value': 'comment', 'label': 'Comment', 'desc': 'Someone commented — on a passage or on the whole document.', 'on': True},
      {'value': 'read', 'label': 'Read', 'desc': 'Someone opened it.', 'on': False},
+     {'value': 'expiry', 'label': 'Expiry', 'desc': 'It is about to expire, or has expired — timed by the reminder under Lifecycle.', 'on': False},
    ] %}
 {# An Admin opening someone else's artifact is a reader who happens to hold
    god-mode: they get "Watch", not the owner's webhooks. #}

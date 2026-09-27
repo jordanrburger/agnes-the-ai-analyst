@@ -257,8 +257,27 @@ html.agnes-presenting .pubstatus-badge {
     return parts.join(" · ");
   }
 
+  /* The text for an expiry instant -- the same rule the owner's reminder
+     uses (app/worker/kinds_artifact_expiry.py::shown_date). `expires_at` is
+     EXCLUSIVE: at exactly 00:00:00Z it is the date-only form ("valid through
+     the day before"), so the calendar day shown is the day before, read in
+     UTC -- local time would read one day early everywhere west of UTC. Any
+     other instant is shown as is, with its UTC time, so a mid-day deadline
+     does not read as lasting the whole day. */
+  function formatExpiry(iso, locale) {
+    var deadline = new Date(iso);
+    if (isNaN(deadline.getTime())) { return iso; }
+    var opts = { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" };
+    if (deadline.getTime() % MS_PER_DAY === 0) {
+      return new Date(deadline.getTime() - 1).toLocaleDateString(locale, opts);
+    }
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+    return deadline.toLocaleDateString(locale, opts) + ", " +
+      pad(deadline.getUTCHours()) + ":" + pad(deadline.getUTCMinutes()) + " UTC";
+  }
+
   if (typeof globalThis !== "undefined") {
-    globalThis.AgnesStatusBarRules = { classify: classifyExpiry, badgeLabel: badgeLabel };
+    globalThis.AgnesStatusBarRules = { classify: classifyExpiry, badgeLabel: badgeLabel, formatExpiry: formatExpiry };
   }
 
   if (typeof document === "undefined") { return; }
@@ -362,20 +381,7 @@ html.agnes-presenting .pubstatus-badge {
   }
 
   function formatDate(iso) {
-    var deadline = new Date(iso);
-    if (isNaN(deadline.getTime())) { return iso; }
-    /* `expires_at` is the EXCLUSIVE instant the artifact expires (a
-       date-only input means "next day 00:00:00Z"); the CALENDAR DAY shown
-       is one instant before that, read in UTC -- local time would read one
-       day early everywhere west of UTC and the deadline's own day (not the
-       intended last-valid day) everywhere east of it. */
-    var shown = new Date(deadline.getTime() - 1);
-    return shown.toLocaleDateString(undefined, {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-      timeZone: "UTC"
-    });
+    return formatExpiry(iso, undefined);
   }
 
   function msUntilNextUtcMidnight() {

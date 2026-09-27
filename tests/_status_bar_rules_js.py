@@ -50,3 +50,19 @@ def badge_label(status: str, expiry: dict | None) -> str:
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
+
+
+def format_expiry(expires_at_iso: str) -> str:
+    """``AgnesStatusBarRules.formatExpiry(iso)`` in an ``en-GB`` locale — the
+    text the status bar shows for an expiry instant."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = (
+        STATUS_BAR_JS.read_text(encoding="utf-8")
+        + "\nconst R = globalThis.AgnesStatusBarRules;\n"
+        + f"console.log(JSON.stringify(R.formatExpiry({json.dumps(expires_at_iso)}, 'en-GB')));"
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)

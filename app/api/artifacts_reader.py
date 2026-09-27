@@ -90,6 +90,7 @@ from app.artifacts.reader_auth import (
     verify_data_token_or_public_snapshot,
     view_as_refresh_refused,
 )
+from src.artifacts import usage_telemetry
 from src.artifacts.errors import ArtifactError, NotFound
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -1542,6 +1543,18 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
         )
     except Exception:
         log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    # Usage telemetry (spec 2026-09-26 §2): its own 15-minute dedupe, for
+    # every artifact while telemetry is on, whatever `readership_enabled`
+    # says. `emit` never raises. Never for a view-as open (`read_only`): an
+    # admin looking AS someone is not that person reading, so exporting the
+    # viewed-as identity (or counting the read) would be false.
+    if not ctx.read_only:
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_READ,
+            ctx.artifact,
+            actor=ctx.actor,
+            attributes={"agnes.read.route": source, "agnes.artifact.version": version_number},
+        )
     _mark_user_grant_seen(ctx)
 
 

@@ -59,32 +59,80 @@ def _email_html(sharer_name: str, title: str, role: str, url: str | None) -> str
     return body
 
 
-def _send_email(user: dict, *, sharer_name: str, title: str, role: str, url: str | None) -> None:
+def send_user_email(user: dict, subject: str, text: str, html_body: str) -> bool:
+    """One email to ``user`` through the instance's SMTP relay. ``False`` when
+    the user has no address, SMTP isn't configured on this instance, or the
+    send failed (logged). Never raises.
+
+    "Not configured" is not "failed" — a caller that reports per-channel
+    failure (the expiry reminders' ``last_error``) checks
+    ``app.auth._common.smtp_configured()`` itself before deciding whether a
+    ``False`` here counts against ``email``.
+
+    Shared with the expiry reminders (``app.worker.kinds_artifact_expiry``):
+    the transport is common, the recipient rules and copy are each caller's.
+    ``html_body`` must already be escaped by the caller.
+    """
     email = user.get("email")
     if not email:
-        return
-    from app.auth._common import send_smtp_email
+        return False
+    from app.auth._common import send_smtp_email, smtp_configured
+
+    if not smtp_configured():
+        return False
+    try:
+        send_smtp_email(email, subject, text, html_body)
+    except Exception:
+        logger.warning("artifact-notify: email failed for %s", user.get("id"), exc_info=True)
+        return False
+    return True
+
+
+def _chat_linked(user_id: str) -> bool | None:
+    """Whether the user has a Telegram or Slack link a message could reach;
+    ``None`` when the links could not be read (unknown, not absent)."""
+    from src.artifacts import watches as w
 
     try:
-        send_smtp_email(
-            email,
-            _email_subject(sharer_name, title),
-            _plain_text(sharer_name, title, role, url),
-            _email_html(sharer_name, title, role, url),
-        )
+        telegram = w.telegram_chat_id(user_id) is not None and bool(w.telegram_token())
+        slack = bool(w.slack_user_id(user_id)) and bool(w.slack_token())
     except Exception:
-        logger.warning("share-notify: email failed for %s", user.get("id"), exc_info=True)
+        logger.warning("artifact-notify: could not read chat links for %s", user_id, exc_info=True)
+        return None
+    return telegram or slack
+
+
+def send_user_chat(user_id: str, text: str) -> str:
+    """``text`` to the user's linked Telegram, else their linked Slack.
+
+    Returns ``sent``, ``not_linked`` (neither surface linked — not a
+    failure) or ``failed`` (logged). Never raises. Plain text, as
+    ``watch_delivery`` sends its own messages."""
+    from app.artifacts.watch_delivery import send_slack, send_telegram
+
+    for sender in (send_telegram, send_slack):
+        try:
+            if sender(user_id, text):
+                return "sent"
+        except Exception:
+            logger.warning("artifact-notify: chat delivery failed for %s", user_id, exc_info=True)
+    # ``not_linked`` only for a CONFIRMED absence of links: when the lookup
+    # itself fails we cannot tell, and a message that did not arrive is a
+    # failure until proven otherwise.
+    return "not_linked" if _chat_linked(user_id) is False else "failed"
+
+
+def _send_email(user: dict, *, sharer_name: str, title: str, role: str, url: str | None) -> None:
+    send_user_email(
+        user,
+        _email_subject(sharer_name, title),
+        _plain_text(sharer_name, title, role, url),
+        _email_html(sharer_name, title, role, url),
+    )
 
 
 def _send_chat(user_id: str, text: str) -> None:
-    from app.artifacts.watch_delivery import send_slack, send_telegram
-
-    try:
-        if send_telegram(user_id, text):
-            return
-        send_slack(user_id, text)
-    except Exception:
-        logger.warning("share-notify: chat delivery failed for %s", user_id, exc_info=True)
+    send_user_chat(user_id, text)
 
 
 def _notify_one(user_id: str, level: str, *, artifact: dict, sharer: dict, url: str | None) -> None:

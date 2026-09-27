@@ -2100,6 +2100,34 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A comment's status changed — addressed in a version, dismissed, withdrawn by its author, or reopened.",
     ),
+    # Workspace usage telemetry (design 2026-09-26 §2, Task 4): the OTLP
+    # collector's auth headers (a vault secret), the admin "Send test", and
+    # the delivery-health status read.
+    "artifact.usage_telemetry.headers.set": AuditEvent(
+        "artifact.usage_telemetry.headers.set",
+        "mutation",
+        "The workspace usage-telemetry OTLP auth headers were set/rotated in the vault.",
+    ),
+    "artifact.usage_telemetry.headers.clear": AuditEvent(
+        "artifact.usage_telemetry.headers.clear",
+        "mutation",
+        "The workspace usage-telemetry OTLP auth headers were cleared from the vault.",
+    ),
+    "artifact.usage_telemetry.headers.read": AuditEvent(
+        "artifact.usage_telemetry.headers.read",
+        "read",
+        "The workspace usage-telemetry OTLP auth headers' presence was read (never a value).",
+    ),
+    "artifact.usage_telemetry.test": AuditEvent(
+        "artifact.usage_telemetry.test",
+        "mutation",
+        "An admin sent one synthetic usage-telemetry record to the configured OTLP endpoint (an outbound request).",
+    ),
+    "artifact.usage_telemetry.status.read": AuditEvent(
+        "artifact.usage_telemetry.status.read",
+        "read",
+        "An admin read the workspace usage-telemetry delivery status (backlog, last success/error, paused).",
+    ),
 }
 
 

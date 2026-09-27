@@ -1515,6 +1515,35 @@ _EXEMPT: dict[str, str] = {
         "against). The on-demand suggestion itself is triple-surface: "
         "`agnes artifact summary --suggest` / MCP `artifact_suggest_summary`"
     ),
+    "/api/admin/artifacts/usage-telemetry/headers": (
+        "workspace usage-telemetry OTLP auth headers presence/set/clear "
+        "(design 2026-09-26 §2) — write-only vault write; CLI-reachable via "
+        "`agnes admin artifacts telemetry-headers set|clear|status`, "
+        "deliberately never MCP-exposed. GET (presence-only) is the "
+        "'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md (same reasoning as `/api/admin/support-secrets`: it "
+        "reports where the credential that authenticates outbound sends to "
+        "the collector comes from); PUT/DELETE are the 'admin "
+        "credential-provisioning writes' standing exemption (same reasoning "
+        "as `/api/admin/support-secrets/{name}`)"
+    ),
+    "/api/admin/artifacts/usage-telemetry/test": (
+        "one synthetic OTLP record sent to the admin-configured collector "
+        "now (design 2026-09-26 §2) — CLI-reachable via `agnes admin "
+        "artifacts telemetry-test`, deliberately never MCP-exposed per the "
+        "'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md (same reasoning as `/api/admin/sso/test-config`: it "
+        "validates the same endpoint+headers config the writes above "
+        "provision, against the live collector)"
+    ),
+    "/api/admin/artifacts/usage-telemetry/status": (
+        "workspace usage-telemetry delivery health (backlog, last "
+        "success/error, paused — design 2026-09-26 §2) — CLI-reachable via "
+        "`agnes admin artifacts telemetry-status`, deliberately never "
+        "MCP-exposed per the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md: it discloses whether "
+        "outbound delivery to an admin-chosen external collector is healthy"
+    ),
     "/api/admin/artifacts/code-review/models": (
         "the option list of the security check's model picker on "
         "/admin/server-config — instance configuration UI support, like the "

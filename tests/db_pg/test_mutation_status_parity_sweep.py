@@ -196,6 +196,13 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/me/artifact-watch-channels": (
         "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    # Send test records its outcome (and its hourly rate-limit counter) in
+    # PG-only tables (0169_usage_telemetry_state); DuckDB answers the typed
+    # 501 before anything is sent. `PUT/DELETE .../headers` write the
+    # `system_secrets` vault row (a frozen pre-A3 pair) -- no entry.
+    "POST /api/admin/artifacts/usage-telemetry/test": (
+        "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
 }
 
 

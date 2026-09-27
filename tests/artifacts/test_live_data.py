@@ -1329,3 +1329,80 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
 
     final = json.loads(next(iter(cache.values.values())))
     assert final["results"]["revenue"]["rows"] == [["newer"]]
+
+
+# -- usage telemetry (spec 2026-09-26 §2): one data_refresh event per completed run --
+
+
+@pytest.fixture
+def emitted(monkeypatch):
+    calls: list[tuple] = []
+
+    def _emit(event_name, artifact, *, actor=None, attributes=None, conn=None):
+        if event_name == "agnes.artifact.data_refresh":  # not the create's version event
+            calls.append((event_name, artifact["id"], actor, dict(attributes or {})))
+
+    monkeypatch.setattr("src.artifacts.usage_telemetry.emit", _emit)
+    return calls
+
+
+def test_a_completed_shared_refresh_emits_one_data_refresh_event(svc, repos, live, emitted):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert emitted == [
+        ("agnes.artifact.data_refresh", pub["id"], {"id": "u1"}, {"agnes.data.mode": "shared", "agnes.data.ok": True})
+    ]
+    # Inside the cadence nothing ran, so nothing completed.
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert len(emitted) == 1
+
+
+def test_a_principal_requested_shared_refresh_exports_no_identity(svc, repos, live, emitted):
+    """Devin 4113370508: an agent-requested refresh is not the person
+    behind the agent acting — the event's actor is marked as a principal,
+    so ``is_human`` is false and no identity is exported."""
+    from src.artifacts.usage_telemetry import is_human
+
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1", by_principal=True)
+    ((_name, _pid, actor, _attrs),) = emitted
+    assert actor["id"] == "u1" and is_human(actor) is False
+
+
+def test_enqueue_refresh_carries_whether_a_principal_asked(live, repos):
+    payloads: list[dict] = []
+
+    class _Jobs:
+        def enqueue(self, kind, payload, **_kw):
+            payloads.append(payload)
+            return {"id": f"job{len(payloads)}"}
+
+    live._jobs = _Jobs()
+    live.enqueue_refresh("p1", "u1", by_principal=True)
+    live.enqueue_refresh("p2", "u1")
+    assert [p["requested_by_principal"] for p in payloads] == [True, False]
+
+
+def test_a_completed_viewer_refresh_emits_one_event_as_the_viewer(svc, repos, live, emitted):
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert emitted == [
+        ("agnes.artifact.data_refresh", pub["id"], VIEWER, {"agnes.data.mode": "viewer", "agnes.data.ok": True})
+    ]
+
+
+def test_a_failing_telemetry_hook_never_fails_the_refresh(svc, repos, live, monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("telemetry down")
+
+    pub = _artifact(svc, repos, mode="shared")
+    monkeypatch.setattr("src.artifacts.usage_telemetry.emit", boom)
+    assert live.refresh_shared(pub, actor_user_id="u1")["refreshed"] is True
+
+
+def test_a_failed_query_reports_ok_false_and_no_error_text(svc, repos, live, runner, emitted):
+    pub = _artifact(svc, repos, mode="shared")
+    runner.default = RuntimeError("warehouse said: secret detail")
+    live.refresh_shared(pub, actor_user_id=None)
+    ((_name, _pid, actor, attrs),) = emitted
+    assert actor is None and attrs == {"agnes.data.mode": "shared", "agnes.data.ok": False}

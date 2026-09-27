@@ -795,6 +795,10 @@
         expiresInput.disabled = statusSelect.value !== "final";
       });
     }
+    // The agent field shows the agent's slug while the row stores its id, so
+    // it is sent only when edited — same reasoning as the date above.
+    const remindAgentInput = $("pd-remind-agent");
+    const remindAgentInitial = remindAgentInput ? remindAgentInput.value.trim() : "";
     const saveSettingsBtn = $("pd-save-settings");
     if (saveSettingsBtn) saveSettingsBtn.addEventListener("click", async function () {
       setBusy(saveSettingsBtn, true, "Saving…");
@@ -808,6 +812,32 @@
           // expires_at itself.
           body.expires_at = expiresInput.value || null;
         }
+        // Expiry-reminder settings (migration 0168, spec §1 Settings): an
+        // empty day-count field is an explicit "use the instance default"
+        // (null), never omitted — same convention as expires_at above. The
+        // field is server-disabled while enforced, so it is left out of the
+        // body then rather than sent and refused.
+        const remindDaysInput = $("pd-remind-days");
+        if (remindDaysInput && !remindDaysInput.disabled) {
+          const raw = remindDaysInput.value.trim();
+          if (raw === "") {
+            body.expiry_reminder_days = null;
+          } else if (!/^\d+$/.test(raw) || Number(raw) > 365) {
+            // A whole number 0-365, or blank for the instance default —
+            // reject anything else (e.g. "1.5") here rather than truncating
+            // it with parseInt, which would silently save the wrong value.
+            await window.alertModal("Remind before expiry (days) must be a whole number between 0 and 365.");
+            return;
+          } else {
+            body.expiry_reminder_days = Number(raw);
+          }
+        }
+        const remindEditorsBox = $("pd-remind-editors");
+        if (remindEditorsBox) body.expiry_remind_editors = remindEditorsBox.checked;
+        if (remindAgentInput) {
+          const raw = remindAgentInput.value.trim();
+          if (raw !== remindAgentInitial) body.expiry_reminder_agent_id = raw === "" ? null : raw;
+        }
         const res = await patchJSON(base, body);
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the status")); return; }
         toast("success", "Status saved");
@@ -816,6 +846,14 @@
         setBusy(saveSettingsBtn, false, "Save");
       }
     });
+    // An in-page link to #lifecycle (the expiry-reminder review link a
+    // reminder email/webhook/agent-digest sends, spec §1 Scheduling) opens
+    // the Lifecycle panel (js/detail_sections.js `openHashTarget`, which
+    // runs before this script since it loads first) and focuses the date
+    // field — the link itself changes nothing.
+    if (expiresInput && window.location.hash === "#lifecycle") {
+      expiresInput.focus();
+    }
 
     // For readers — what a reader sees on the document itself: presentation
     // mode and the reader menu. Same PATCH endpoint as Lifecycle, its own

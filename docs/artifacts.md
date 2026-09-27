@@ -928,12 +928,16 @@ has one notifications section, and what it is depends on who you are there:
 
 Each event checkbox says what it means: *New version* (a new version was
 published), *Comment* (someone commented — on a passage or on the whole
-document — or a comment's status changed), *Read* (someone opened it).
+document — or a comment's status changed), *Read* (someone opened it),
+*Expiry* (the scheduled [expiry reminder](#expiry-reminders); URL webhooks
+only).
 
 URL webhooks are wave 2 (spec §3), manage-only, up to
 `artifacts.limits.max_webhooks_per_artifact` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
-non-empty subset of `read`/`version`/`comment`) validates the
+non-empty subset of `read`/`version`/`comment`/`expiry`; omitted, it is
+`read`/`version`/`comment` — `expiry` is opt-in only, in the API, the CLI
+and the MCP tool alike) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
 resolved address must be public) and returns the signing **secret once**.
@@ -1320,6 +1324,11 @@ date-only input means the end of that UTC day (next-day 00:00:00Z), so an
 expiry set to "today" still reads "Valid until" through the rest of today
 and turns "Expired" exactly at tomorrow's UTC midnight, not at local
 midnight. A past value is accepted and simply shows as already expired.
+The status bar, the reader menu and expiry reminders all read the stored
+instant the same way: exactly 00:00:00Z shows as the last valid day (the day
+before), any other instant shows with its UTC time ("10 October 2026, 15:00
+UTC"). An explicit datetime at midnight UTC is therefore read as the end of
+the previous day, exactly like the date picker's date-only value.
 Set or clear it with `agnes artifact settings <id> --expires
 YYYY-MM-DD|none` (a full ISO datetime also works), through the settings
 API (`expires_at: null` clears it — the one settings field where an
@@ -1334,6 +1343,60 @@ enqueues every blob key for deletion in the SAME transaction — a purge can
 only be called on an already-trashed artifact (`trash it first, then
 purge`). The blob-delete outbox is what the GC worker drains (see
 [Operations](#operations)).
+
+### Expiry reminders
+
+A `final` artifact with `expires_at` reminds its owner before the deadline
+and once it passes. The lead time, *Also remind editors* and *Send to agent*
+sit in the Lifecycle panel (`agnes artifact settings --remind-days
+N|off|default --remind-editors --remind-agent <slug>|none`, MCP
+`artifact_settings`); `artifacts.expiry_reminders.default_days` (default 14)
+and `.enforce` are the instance-wide default in `/admin/server-config`.
+
+| Setting | Values | Who |
+|---|---|---|
+| *Remind before expiry* (`expiry_reminder_days`) | `1`-`365` days, `0` off, `null`/`default` the instance default | Editors and the owner; locked while `enforce` is on (`409 expiry_reminder_enforced`) |
+| *Also remind editors* (`expiry_remind_editors`) | on/off, default off | Editors and the owner, even while enforced |
+| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The human owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor, and any agent, co-session or data-app principal (even one that published the artifact), gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
+
+With `enforce` on every final artifact uses `default_days`, whatever it
+stored. Expiry marks the content as out of date; it does not remove access
+or stop live data, and the reader-host "Expires on" bar keeps its own window
+(`artifacts.status_bars.expiry_warning_days`).
+
+The worker kind `artifacts-expiry-reminders` runs every 15 minutes (Postgres
+only; a no-op while `artifacts.enabled` is off). A reminder is *expiring*
+from `expires_at - days` and *expired* from `expires_at`; after downtime past
+the deadline only *expired* is sent. Each phase fires once per
+`expiry_revision` (the outbox `artifact_expiry_notices`); changing the
+expiry, the artifact's own lead time or leaving `final` moves the revision,
+and a pending reminder for the old one is dropped, never sent — as is one
+whose reminder is now off, or an *expiring* one whose deadline has passed.
+An admin changing the instance default lead time moves no revision and
+never drops a reminder already queued.
+
+It goes to the owner — plus every Editor (`manage`, direct or through a
+group) with *Also remind editors* — by email and Telegram (else Slack):
+"“{title}” expires on {date}" / "… expired on {date}" and a **Review expiry**
+link to `/artifacts/{id}#lifecycle`. URL webhooks subscribed to `expiry` get
+the usual body with `kinds: ["expiry.expiring"|"expiry.expired"]` plus
+`expires_at` and `expiry_revision` — tick *Expiry* in the webhook form, or
+`agnes artifact webhook add <id> --url … --events …,expiry`. A queued expiry
+delivery re-checks the artifact just before it is sent and is dropped (logged)
+under the same rules as a pending reminder — revision moved, no longer
+`final`, reminder off, or an *expiring* one past its deadline. The chosen agent gets one run as the
+owner, through the same path as a watch agent, only while the owner may
+still run it; its answer lands in the owner's session history. A failed
+channel never blocks the others and is not retried (a retry would re-send
+the channels that worked); it is recorded on the notice (`last_error`,
+e.g. `failed: email,webhook`) — a webhook delivery that finally fails in
+the worker adds `webhook` there too, since queuing it is not delivering it; every recipient is tried on every channel, so
+one failed email does not stop the next recipient's. A missing address or an unlinked chat is not a
+failure. Email needs SMTP and chat needs a linked Telegram or Slack
+account — without them only webhooks and the agent are reached. Only the
+title leaves; watchers are not notified. With workspace usage telemetry on,
+each delivered reminder is also an `agnes.artifact.lifecycle` event
+(`expiry.expiring`/`expiry.expired`).
 
 ## Status bars
 
@@ -1965,6 +2028,117 @@ every reader-host write — comments, versions, a refresh of a `shared`
 snapshot — answers `403 view_as_read_only`. A `viewer`-mode refresh still
 runs: it is how a viewer-mode read is produced, and it computes only the
 viewed-as person's own rows.
+
+## Workspace usage telemetry
+
+Off by default. An admin can send how artifacts are used — opens, versions,
+comments, sharing, lifecycle and live-data refreshes, plus one daily summary
+per artifact — to one OpenTelemetry collector for the whole workspace, as
+OTLP/HTTP JSON logs.
+
+**Configure it** in `/admin/server-config` → artifacts section (live, no
+restart):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `artifacts.usage_telemetry.enabled` | `false` | Nothing is recorded or sent while off. |
+| `artifacts.usage_telemetry.endpoint` | — | The full OTLP/HTTP logs URL, e.g. `https://collector.example.com/v1/logs`. `https` only; SSRF-guarded like webhooks, re-checked on every send, redirects never followed. |
+| `artifacts.usage_telemetry.scope` | `all` | `all`, `live` (artifacts with live data: `data_mode` `shared`/`viewer`) or `static` (`none`). Checked when the event happens. |
+| `artifacts.usage_telemetry.include_identity` | `false` | Add the signed-in person to events (see below). |
+| `artifacts.usage_telemetry.events` | `true` | The live event stream. Off sends only the daily summary. |
+
+The collector's auth headers (`k1=v1,k2=v2`, like
+`OTEL_EXPORTER_OTLP_HEADERS`) are a write-only vault secret:
+`PUT/DELETE /api/admin/artifacts/usage-telemetry/headers`, or
+`agnes admin artifacts telemetry-headers set|clear`. **Send test**
+(`agnes admin artifacts telemetry-test`) sends one synthetic record, and the
+status panel (`agnes admin artifacts telemetry-status`) shows the backlog,
+the last success and error, whether delivery is paused, and how many
+records the collector has rejected in total.
+
+**Records.** Each record carries `event.name`, `agnes.event.id` (a UUID,
+stable across retries — receivers dedupe on it), `agnes.artifact.id`,
+`agnes.artifact.data_mode`, `agnes.artifact.live_data`,
+`agnes.artifact.status` and, where relevant, `agnes.artifact.version`. The
+resource is `service.name=agnes`, `service.version`,
+`deployment.environment` and `agnes.instance`.
+
+| `event.name` | When | Extra attributes |
+|---|---|---|
+| `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting; never for an admin's view-as open (that is not the viewed-as person reading) | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
+| `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete` |
+| `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
+| `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
+| `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
+| `agnes.artifact.data_refresh` | a completed live-data refresh (one an agent or other restricted principal requested carries no personal identity) | `agnes.data.mode` = `shared`/`viewer`, `agnes.data.ok` |
+| `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact and per data mode it had activity under (an artifact switched between live and static that day gets one record per mode; `agnes.artifact.data_mode` is the mode the activity happened under, and scope applies to it) | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.agent_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails). One record per artifact, day and mode, however often the job runs; its `agnes.event.id` is derived from all three |
+
+Never sent: document content or titles, comment text, query SQL or rows,
+error texts, share links, passwords or secrets.
+
+**Identity.** With `include_identity` on, an event caused by a signed-in
+person carries `user.id`, `user.email` and `user.full_name` — lifecycle
+events from a settings change included. An agent,
+shared-session or data-app credential never does — its reads are
+`agnes.read.kind=agent` and never count as a unique user — and an anonymous
+public-link read never does: anonymous visitors get no identity and no
+substitute for one (no IP, cookie or hash), so all anonymous opens of one
+artifact inside 15 minutes count once — `agnes.usage.anonymous_opens` counts
+those windows, not people, and agent reads are counted apart in
+`agnes.usage.agent_opens`. Turning identity on sends personal data to the
+collector; check that your collector and its retention allow it. Turning it
+off applies to records already queued too: `user.*`, `agnes.usage.users` and
+`agnes.sharing.added_user_emails` are removed at send time — the setting is
+re-read immediately before each request. A request already on the wire when
+the opt-out is saved cannot be recalled.
+
+**Pipeline.** Events are written to the Postgres outbox
+`artifact_usage_events` (in the triggering write's transaction where there
+is one; reads best-effort). A failing outbox never fails the request.
+
+- `artifacts-usage-telemetry-flush` runs every minute: it claims a batch of
+  up to 100 records (so two flushes never send the same rows), drops any
+  event older than 24 hours instead of sending it, and backs off
+  exponentially with jitter (1 minute doubling, capped at an hour) while the
+  collector fails. Five failed sends in a row (counted atomically, so
+  concurrent flushes cannot lose a failure) pause delivery; while paused
+  it retries one batch an hour and resumes when that goes through, and
+  saving the usage-telemetry config or a passing **Send test** resumes it at
+  once. A 2xx answer whose OTLP `partialSuccess.rejectedLogRecords` is above
+  zero still counts as delivered — the OTLP specification says rejected
+  records must not be retried, since a resend would be rejected again — but
+  the count is added to the cumulative *rejected by collector* figure and
+  the collector's `errorMessage` (control characters removed, any configured
+  header value redacted, truncated to 300 characters) becomes the last
+  error, shown on the status panel until a clean send clears it. A
+  **Send test** whose record the collector rejects this way did not pass:
+  it answers `ok: false` with the collector's reason and does not resume a
+  paused flush.
+- `artifacts-usage-daily` runs at 00:15 UTC: one daily record per artifact
+  and data mode active on the previous UTC day (a re-run for the same day adds
+  none), counted entirely from the outbox — opens, refreshes, new comments and
+  replies, and publications (a version deleted since still counts for the day
+  it was published) — and prunes
+  every outbox row older than 30 days, delivered or not.
+
+Both are Postgres-only and do nothing while telemetry is off — except the
+30-day prune, which the daily job keeps running so turning telemetry off
+never leaves outbox rows behind. Delivery is
+at-least-once and unordered. With `events: false`, opens, refreshes, new
+comments and replies, and publications are still recorded locally for the
+daily summary but not sent on their own — and an individual record queued
+while `events` was still on is not sent either: the flush takes it out of
+the queue unsent (`last_error` = "not sent: the live event stream is off")
+and leaves the row in the outbox, where the daily summary still counts it.
+Daily summary records are always delivered.
+
+**Limits.** At most 100 records per OTLP request; an event is retried for 24
+hours, then dropped; outbox rows are kept 30 days; **Send test** allows 20
+per admin per hour and its record is
+`event.name=agnes.artifacts.usage_telemetry.test`. The endpoint's host is all
+the status view shows, never the full URL. There is no admin-alert channel:
+a paused delivery is visible only on `/admin/server-config` and in
+`agnes admin artifacts telemetry-status`.
 
 ## Limits and usage
 

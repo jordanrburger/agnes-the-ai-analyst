@@ -1227,6 +1227,45 @@ def test_cli_expires_none_clears(runner, api):
     assert patch_call[2]["json"] == {"expires_at": None}
 
 
+def test_settings_remind_days_number_off_and_default(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-days", "5"])
+    assert result.exit_code == 0, result.output
+    assert next(c for c in api.calls if c[0] == "PATCH")[2]["json"] == {"expiry_reminder_days": 5}
+
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-days", "off"])
+    assert result.exit_code == 0, result.output
+    assert next(c for c in reversed(api.calls) if c[0] == "PATCH")[2]["json"] == {"expiry_reminder_days": 0}
+
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-days", "default"])
+    assert result.exit_code == 0, result.output
+    assert next(c for c in reversed(api.calls) if c[0] == "PATCH")[2]["json"] == {"expiry_reminder_days": None}
+
+
+def test_settings_remind_days_rejects_nonsense(runner, api):
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-days", "soon"])
+    assert result.exit_code == 2
+
+
+def test_settings_remind_editors_and_agent(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
+    result = runner.invoke(
+        app,
+        ["artifact", "settings", "p1", "--remind-editors", "--remind-agent", "reminder-bot"],
+    )
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"expiry_remind_editors": True, "expiry_reminder_agent_id": "reminder-bot"}
+
+
+def test_settings_remind_agent_none_clears(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-agent", "none"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"expiry_reminder_agent_id": None}
+
+
 def test_links_prints_every_reader_url(runner, api):
     api.route(
         "GET",

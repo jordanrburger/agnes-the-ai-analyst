@@ -650,7 +650,7 @@ class TestArtifactReadsTool:
 
 
 class TestArtifactWebhookAddTool:
-    def test_defaults_to_all_events(self):
+    def test_defaults_exclude_the_opt_in_expiry_event(self):
         mod = _import_mod()
         data = {"id": "wh1", "secret": "s3cr3t"}
 
@@ -666,6 +666,7 @@ class TestArtifactWebhookAddTool:
             "url": "https://receiver.example.com/hook",
             "events": ["read", "version", "comment"],
         }
+        assert "expiry" not in posted["events"]
 
     def test_never_returns_the_signing_key(self):
         mod = _import_mod()
@@ -1264,6 +1265,51 @@ def test_settings_presentation_sets_the_mode():
     )
     assert client.patch.call_args[1]["json"] == {"presentation": "start"}
     assert result == {"id": "P1", "presentation": "start"}
+
+
+def test_settings_remind_days_sets_a_number():
+    result, client = _call("artifact_settings", REF, expiry_reminder_days="5", responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": 5}
+
+
+def test_settings_remind_days_accepts_a_json_integer():
+    # An MCP client sends a number as a JSON integer, not a string.
+    result, client = _call("artifact_settings", REF, expiry_reminder_days=7, responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": 7}
+
+
+def test_settings_remind_days_schema_accepts_integer_and_string():
+    import typing
+
+    hint = typing.get_type_hints(_import_mod().artifact_settings)["expiry_reminder_days"]
+    assert set(typing.get_args(hint)) == {int, str, type(None)}
+
+
+def test_settings_remind_days_off_is_zero_and_default_is_null():
+    result, client = _call("artifact_settings", REF, expiry_reminder_days="off", responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": 0}
+
+    result, client = _call("artifact_settings", REF, expiry_reminder_days="default", responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": None}
+
+
+def test_settings_remind_editors_and_agent():
+    result, client = _call(
+        "artifact_settings",
+        REF,
+        expiry_remind_editors=True,
+        expiry_reminder_agent_id="reminder-bot",
+        responses={"patch": {"id": "P1"}},
+    )
+    assert client.patch.call_args[1]["json"] == {
+        "expiry_remind_editors": True,
+        "expiry_reminder_agent_id": "reminder-bot",
+    }
+
+
+def test_settings_remind_agent_none_clears():
+    result, client = _call("artifact_settings", REF, expiry_reminder_agent_id="none", responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_agent_id": None}
 
 
 def test_share_get_resolves_group_names():
