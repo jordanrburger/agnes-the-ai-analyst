@@ -173,6 +173,19 @@ def test_client_key_is_forwarded_to_export_markdown_for_rate_limiting():
     assert svc.export_calls == [("art-1", 1, "user-7")]
 
 
+def test_level_none_reads_nothing_and_answers_not_found():
+    svc = FakeService(export=("a.md", "text/markdown", "hi", SOURCE_ORIGINAL))
+    artifact = _artifact()
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_content(svc, artifact, "none", version=1)
+
+    assert exc.value.code == "not_found"
+    assert exc.value.status == 404
+    assert svc.export_calls == []
+    assert svc.source_calls == []
+
+
 # ---------------------------------------------------------------------------
 # read_query
 # ---------------------------------------------------------------------------
@@ -232,7 +245,7 @@ def test_viewer_query_serves_the_viewers_cached_snapshot(monkeypatch):
     live = FakeLive()
     live.viewer_snapshots["revenue"] = _row()
 
-    result = agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
 
     assert result["rows"] == [[7]]
     assert result["mode"] == "viewer"
@@ -247,7 +260,7 @@ def test_viewer_query_without_cache_refreshes_once(monkeypatch):
     live.viewer_snapshots["revenue"] = None
     live.refresh_result = {"results": {"revenue": _row(row_count=2)}}
 
-    result = agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
 
     assert result["row_count"] == 2
     assert len(live.refresh_calls) == 1
@@ -262,7 +275,7 @@ def test_held_viewer_version_runs_nothing(monkeypatch):
     live = FakeLive()
 
     with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+        agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
 
     assert exc.value.status == 409
     assert live.snapshot_calls == []
@@ -279,7 +292,7 @@ def test_shared_query_checks_audience_first(monkeypatch):
     live.snapshots["revenue"] = _row()
 
     with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+        agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
 
     assert exc.value.code == "audience_exceeded"
     assert live.snapshot_calls == []
@@ -291,7 +304,7 @@ def test_shared_query_returns_the_snapshot(monkeypatch):
     live = FakeLive()
     live.snapshots["revenue"] = _row()
 
-    result = agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
 
     assert result["mode"] == "shared"
     assert result["rows"] == [[7]]
@@ -303,7 +316,7 @@ def test_shared_query_with_no_snapshot_yet(monkeypatch):
     live = FakeLive()
 
     with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+        agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
 
     assert exc.value.code == "no_snapshot"
     assert exc.value.status == 404
@@ -314,7 +327,7 @@ def test_data_disabled_artifact():
     live = FakeLive()
 
     with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "revenue", viewer={"id": "u1"}, live=live)
+        agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
 
     assert exc.value.code == "data_disabled"
     assert exc.value.status == 409
@@ -328,7 +341,65 @@ def test_unknown_query_name_propagates_no_such_query(monkeypatch):
     live.no_such_query = True
 
     with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "nope", viewer={"id": "u1"}, live=live)
+        agent_access.read_query(artifact, "nope", level="read", viewer={"id": "u1"}, live=live)
 
     assert exc.value.code == "no_such_query"
     assert exc.value.status == 404
+
+
+def test_query_level_none_reads_nothing_and_answers_not_found():
+    live = FakeLive()
+    artifact = _artifact(data_mode="shared")
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_query(artifact, "revenue", level="none", viewer={"id": "u1"}, live=live)
+
+    assert exc.value.code == "not_found"
+    assert exc.value.status == 404
+    assert live.snapshot_calls == []
+    assert live.refresh_calls == []
+
+
+def test_shared_snapshot_with_last_error_reports_it_instead_of_empty_rows(monkeypatch):
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kwargs: None)
+    artifact = _artifact(data_mode="shared")
+    live = FakeLive()
+    live.snapshots["revenue"] = {
+        "columns": ["n"],
+        "rows": [],
+        "row_count": None,
+        "truncated": False,
+        "refreshed_at": "2026-09-27T10:00:00+00:00",
+        "last_error": "snapshot_unavailable",
+        "stale_seconds": 42,
+    }
+
+    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
+
+    assert result["error"] == "snapshot_unavailable"
+    assert result["rows"] == []
+    assert result["stale_seconds"] == 42
+
+
+def test_viewer_refresh_entry_with_error_reports_it_instead_of_empty_rows(monkeypatch):
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda artifact, number: None)
+    artifact = _artifact(data_mode="viewer")
+    live = FakeLive()
+    live.viewer_snapshots["revenue"] = None
+    live.refresh_result = {
+        "results": {
+            "revenue": {
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "truncated": False,
+                "error": "the caller may no longer read this table",
+            }
+        }
+    }
+
+    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
+
+    assert result["error"] == "the caller may no longer read this table"
+    assert result["rows"] == []
+    assert "stale_seconds" not in result

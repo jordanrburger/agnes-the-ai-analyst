@@ -2,12 +2,16 @@
 chat agent, as the caller — the single place that owns authorisation for
 this surface (Ask Agnes in Artifacts, phase 1). Later tasks (REST routes,
 MCP tools, CLI) are thin adapters over the two functions here; none of them
-re-derives a gate this module already applies.
+re-derives a gate this module already applies. Both functions take the
+caller's resolved ``level`` (``require_artifact_level``'s stored value, or
+``"none"`` for a caller who cannot see the artifact at all) and enforce it
+themselves — a route that merely passes it through gets the same 404/403
+behaviour the reader host and the main-origin API already give a human.
 
 Both functions return data, never anything executed: ``read_content``
 serves text, and ``read_query`` serves a query's last stored result — it
 never runs SQL itself, that is ``LiveDataService``'s job and every guard
-below (viewer hold, audience) runs before it is asked.
+below (level, viewer hold, audience) runs before it is asked.
 """
 
 from __future__ import annotations
@@ -39,13 +43,18 @@ def read_content(
 ) -> dict:
     """One version's text, paged.
 
-    ``"agent"`` (the default) is what an agent should read to answer a
-    question about the document: the author's own Markdown when there is
-    one, else a Markdown conversion of the built HTML, else the HTML's
-    plain text — never raw markup an agent could mistake for something to
-    execute. ``"source"`` is the retained source verbatim (Markdown or
-    HTML) and needs at least Editor (``manage``) access, the same bar the
-    export/source routes already hold callers to.
+    ``level`` gates both representations: anything below Reader (``read``)
+    — including ``"none"``, a caller who cannot see the artifact at all —
+    answers ``not_found`` (the same existence non-leak
+    ``app/artifacts/access.py::require_artifact_level`` uses, never a 403
+    that would confirm the artifact exists). ``"agent"`` (the default) is
+    what an agent should read to answer a question about the document: the
+    author's own Markdown when there is one, else a Markdown conversion of
+    the built HTML, else the HTML's plain text — never raw markup an agent
+    could mistake for something to execute. ``"source"`` is the retained
+    source verbatim (Markdown or HTML) and additionally needs at least
+    Editor (``manage``) access, the same bar the export/source routes
+    already hold callers to.
 
     ``client_key`` is forwarded to ``svc.export_markdown`` — it charges the
     per-artifact-per-client hourly export counter; only the caller of this
@@ -55,11 +64,14 @@ def read_content(
         raise ArtifactError("invalid_content", 400, "offset must not be negative")
     limit = max(_MIN_LIMIT, min(int(limit), _MAX_LIMIT))
 
+    from app.artifacts.access import at_least
+
+    if not at_least(level, "read"):
+        raise ArtifactError("not_found", 404, "no such artifact")
+
     artifact_id = artifact["id"]
 
     if representation == "source":
-        from app.artifacts.access import at_least
-
         if not at_least(level, "manage"):
             raise ArtifactError(
                 "insufficient_level",
@@ -102,15 +114,35 @@ def read_content(
     }
 
 
-def read_query(artifact: dict, name: str, *, viewer: dict, live: Any = None) -> dict:
+def read_query(artifact: dict, name: str, *, level: str, viewer: dict, live: Any = None) -> dict:
     """One published query's current result, as ``viewer`` would see it.
+
+    ``level`` gates this the same way ``read_content`` does: anything below
+    Reader (``read``) — including ``"none"`` — answers ``not_found`` before
+    anything else runs, so an agent whose caller has no access to the
+    artifact at all never reaches ``live`` (checked before the mode branch
+    below, and before ``live_data_service()`` is even built). Callers pass
+    the level ``require_artifact_level`` (or its agent-surface equivalent)
+    already resolved.
 
     Mirrors the reader host's ``/data/{name}`` gate
     (``app/api/artifacts_reader.py::data_snapshot``): a held ``viewer``
     version runs nothing — not the snapshot read, not a refresh — and a
     ``shared`` artifact answers only while its backing account's audience
     still covers the artifact's current sharing.
+
+    The result also reports the query's own health: ``error`` (a
+    ``last_error``/``error`` carried by the snapshot or refresh entry, or
+    ``None`` when the query is healthy) so an entitlement revocation or a
+    warehouse failure reads as "this query failed", never as an
+    indistinguishable "zero rows"; ``stale_seconds`` is included only when
+    the snapshot itself carries one.
     """
+    from app.artifacts.access import at_least
+
+    if not at_least(level, "read"):
+        raise ArtifactError("not_found", 404, "no such artifact")
+
     if live is None:
         from src.artifacts.live_data import live_data_service
 
@@ -145,7 +177,7 @@ def read_query(artifact: dict, name: str, *, viewer: dict, live: Any = None) -> 
     query = manifest.get(name) if manifest is not None else None
     description = query.description if query is not None else None
 
-    return {
+    result = {
         "name": name,
         "mode": mode,
         "columns": snapshot.get("columns") or [],
@@ -154,4 +186,12 @@ def read_query(artifact: dict, name: str, *, viewer: dict, live: Any = None) -> 
         "truncated": bool(snapshot.get("truncated")),
         "refreshed_at": snapshot.get("refreshed_at"),
         "description": description,
+        # A failed or entitlement-denied query still answers 200 with rows
+        # emptied out (live_data.py's carry-forward / entitlement rules) —
+        # without this, that reads indistinguishably from "the query ran
+        # and found nothing".
+        "error": snapshot.get("last_error") or snapshot.get("error"),
     }
+    if "stale_seconds" in snapshot:
+        result["stale_seconds"] = snapshot["stale_seconds"]
+    return result
