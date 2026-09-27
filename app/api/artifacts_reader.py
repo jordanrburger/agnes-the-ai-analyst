@@ -1513,6 +1513,11 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
         if pub.get("readership_enabled"):
             return ("\n" + pages.read_notice_script_tag()).encode("utf-8")
         return None
+    discuss_url = None
+    if ctx.actor is not None and not ctx.read_only:
+        origin = main_origin()
+        if origin:
+            discuss_url = f"{origin}/chat?artifact={quote(str(pub['id']), safe='')}"
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1522,6 +1527,7 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
         presentation=str(pub.get("presentation") or "available"),
         status=str(pub.get("status") or "draft"),
         expires_at=_iso_expiry(pub.get("expires_at")),
+        discuss_url=discuss_url,
     )
     return ("\n" + tag).encode("utf-8")
 

@@ -262,6 +262,15 @@ def test_menu_has_present_item():
     assert "data-agnes-chrome" in js
 
 
+def test_menu_js_offers_discuss_in_agnes_only_when_the_attribute_is_present():
+    js = _code(STATIC / "reader-menu.js")
+    assert "Discuss in Agnes" in js
+    assert "data-discuss" in js
+    # Defence in depth: only an http(s) URL from the attribute is ever used.
+    assert 'discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0' in js
+    assert 'target = "_blank"' in js or 'target="_blank"' in js.replace(" ", "")
+
+
 def test_status_bar_tag_draft_attrs_name_owner():
     tag = pages.status_bar_script_tag(
         status="draft",
@@ -601,6 +610,32 @@ def test_reader_menu_tag_default_still_matches_the_exact_string():
     tag = pages.reader_menu_script_tag(SHARE)
     assert "data-status" not in tag
     assert "data-expires-at" not in tag
+
+
+def test_menu_tag_carries_discuss_url_for_a_signed_in_reader():
+    tag = pages.reader_menu_script_tag(SHARE, discuss_url="https://agnes.example.com/chat?artifact=pub_1")
+    assert 'data-discuss="https://agnes.example.com/chat?artifact=pub_1"' in tag
+
+
+def test_menu_tag_has_no_discuss_url_for_an_anonymous_reader():
+    """``_menu_tail`` passes ``discuss_url=None`` for an anonymous reader
+    (``ctx.actor is None``) -- the tag then carries no attribute at all."""
+    tag = pages.reader_menu_script_tag(SHARE, discuss_url=None)
+    assert "data-discuss" not in tag
+
+
+def test_menu_tag_has_no_discuss_url_in_view_as():
+    """``_menu_tail`` passes ``discuss_url=None`` for a view-as (read-only)
+    reader session, same as the anonymous case."""
+    tag = pages.reader_menu_script_tag(SHARE, view_as=True, discuss_url=None)
+    assert "data-discuss" not in tag
+
+
+def test_discuss_url_is_attribute_escaped():
+    nasty = 'https://agnes.example.com/chat?artifact=x" onload="alert(1)'
+    tag = pages.reader_menu_script_tag(SHARE, discuss_url=nasty)
+    assert 'onload="alert(1)' not in tag
+    assert "&quot;" in tag
 
 
 def test_status_bar_pure_rule_is_exported_before_touching_the_dom():

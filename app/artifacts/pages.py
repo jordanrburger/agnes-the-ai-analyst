@@ -677,6 +677,7 @@ def reader_menu_script_tag(
     presentation: str = "available",
     status: str | None = None,
     expires_at: str | None = None,
+    discuss_url: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -711,6 +712,13 @@ def reader_menu_script_tag(
     window, so a reader can always find it, not only inside the last 14
     days. Both are omitted from the tag (and the row says nothing extra)
     when there is no expiry to report.
+
+    ``discuss_url`` (Task 6) is the ``<main origin>/chat?artifact=<id>`` link
+    the menu's "Discuss in Agnes" item opens in a new tab, passed only for a
+    signed-in, non-view-as reader (``_menu_tail`` in
+    ``app/api/artifacts_reader.py``) — an anonymous or view-as reader has no
+    Agnes session to open a chat under. Omitted entirely (no attribute) when
+    there is no URL to offer.
     """
     attrs = (
         '<script src="/_static/reader-menu.js"'
@@ -725,6 +733,8 @@ def reader_menu_script_tag(
         attrs += f' data-status="{html.escape(status, quote=True)}"'
     if expires_at:
         attrs += f' data-expires-at="{html.escape(expires_at, quote=True)}"'
+    if discuss_url:
+        attrs += f' data-discuss="{html.escape(discuss_url, quote=True)}"'
     return attrs + "></script>"
 
 
