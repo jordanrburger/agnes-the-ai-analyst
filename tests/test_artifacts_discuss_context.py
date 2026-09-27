@@ -68,6 +68,30 @@ def test_context_for_an_unreadable_artifact_is_404(monkeypatch):
     assert exc.value.status_code == 404
 
 
+def test_a_restricted_principal_is_refused(monkeypatch):
+    """The renderer must refuse a restricted principal (an agent's own PAT,
+    a co-session token) itself — like ``agent_builder.engine_context`` does
+    — rather than trust every caller to have already run the session route's
+    own ``deny_principal`` check first."""
+    from app.auth.session_principal import AgentPrincipal
+    from app.chat.profile_context import render_profile_context
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: type("R", (), {"get": lambda self, _id: _pub()})())
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+
+    principal = AgentPrincipal(
+        session_id="sess-1",
+        agent_id="agent-1",
+        owner_user_id="owner1",
+        owner_email="owner@test.com",
+        intersection={},
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        render_profile_context("artifact-discuss", {"artifact_id": "art1"}, principal)
+    assert exc.value.status_code == 403
+
+
 def test_context_for_a_missing_artifact_is_404(monkeypatch):
     from app.chat.profile_context import render_profile_context
 
@@ -102,23 +126,49 @@ def test_session_create_accepts_artifact_discuss(seeded_app, monkeypatch):
     """``POST /api/chat/sessions`` with ``profile=artifact-discuss`` — the
     manager doubled the same way the other chat API tests double it; the
     per-profile access check (test_context_for_an_unreadable_artifact_is_404
-    above) is what actually enforces readability, not this route test."""
-    import uuid
+    above) is what actually enforces readability, not this route test.
+
+    ``require_chat_access`` is overridden the same way ``tests/test_chat_
+    api.py``'s ``_make_app`` does it — delegating straight to the caller's
+    identity — rather than seeding a ``resource_grants`` row: seed users are
+    not auto-added to ``Everyone`` (see ``UserRepository.create``'s
+    docstring), so a grant to that group alone would still leave analyst1
+    ungranted and this test skipping with nothing asserted.
+
+    ``app.state.chat_manager`` also does not exist here — the real ASGI
+    lifespan (which builds it from ``instance.yaml``) never runs under a bare
+    ``TestClient(app)`` (see ``seeded_app``'s own docstring on this), and this
+    env has no ``instance.yaml`` — so a manager doubled the same way ``tests/
+    test_chat_api.py::_make_mock_manager`` doubles it is installed for the
+    duration of this test; ``seeded_app``'s teardown restores ``app.state``
+    afterwards regardless."""
+    from unittest.mock import AsyncMock, MagicMock
 
     import app.api.chat as chat_mod
+    from app.api.chat import require_chat_access
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
     from src.db import get_system_db
 
-    conn = get_system_db()
-    grp = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()
-    if grp:
-        conn.execute(
-            "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
-            "requirement, assigned_at, assigned_by) "
-            "VALUES (?, ?, 'chat', 'chat', 'available', CURRENT_TIMESTAMP, 'test') "
-            "ON CONFLICT DO NOTHING",
-            [str(uuid.uuid4()), grp[0]],
-        )
-    conn.close()
+    analyst_user = {"id": "analyst1", "email": "analyst@test.com", "is_admin": False}
+    app_obj = seeded_app["client"].app
+    app_obj.dependency_overrides[require_chat_access] = lambda: analyst_user
+
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    workdir_mgr = MagicMock(spec=WorkdirManager)
+    workdir_mgr.ensure_user_workdir = MagicMock()
+    workdir_mgr.prepare_session_dir = MagicMock(return_value="/tmp/fake")
+    repo = ChatRepository(get_system_db())
+    app_obj.state.chat_manager = ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=3, provider="docker"),
+    )
+    app_obj.state.chat_repo = repo
 
     monkeypatch.setattr(
         chat_mod,
@@ -126,11 +176,12 @@ def test_session_create_accepts_artifact_discuss(seeded_app, monkeypatch):
         lambda profile, ctx, user: "This conversation is about the artifact with id art1 (head version 1).",
     )
 
-    resp = seeded_app["client"].post(
-        "/api/chat/sessions",
-        json={"surface": "web", "profile": "artifact-discuss", "profile_context": {"artifact_id": "art1"}},
-        headers=_auth(seeded_app["analyst_token"]),
-    )
-    if resp.status_code in (403, 503):
-        pytest.skip(f"chat unavailable in this environment ({resp.status_code})")
-    assert resp.status_code == 201, resp.text
+    try:
+        resp = seeded_app["client"].post(
+            "/api/chat/sessions",
+            json={"surface": "web", "profile": "artifact-discuss", "profile_context": {"artifact_id": "art1"}},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 201, resp.text
+    finally:
+        app_obj.dependency_overrides.pop(require_chat_access, None)

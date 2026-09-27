@@ -27,6 +27,31 @@ def profile_takes_context(profile: str) -> bool:
     return profile in (AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG)
 
 
+def profile_subject_is_exclusive(profile: str) -> bool:
+    """Whether ``profile_subject_id`` names a subject only ONE conversation
+    may ever be current about — the agent builder's draft, which has one
+    owner and one live editing session by construction. ``release_profile_
+    subject`` (``ChatManager.create_session``) archives every session
+    carrying the subject with no user/profile filter, so it must run only
+    for a profile answering True here: an artifact is read by many users at
+    once, and archiving user A's ``artifact-discuss`` conversation about it
+    because user B opened one of their own would silently destroy someone
+    else's transcript."""
+    return profile == AGENT_BUILDER_SLUG
+
+
+def profile_context_from_subject(profile: str, subject: str) -> dict[str, Any]:
+    """The ``profile_context`` shape a respawn rebuilds from — the inverse of
+    :func:`profile_subject_id`, since a respawn has only the row's
+    ``profile_subject_id`` column to start from, not the original context
+    dict the session was created with."""
+    if profile == AGENT_BUILDER_SLUG:
+        return {"agent_id": subject}
+    if profile == ARTIFACT_DISCUSS_SLUG:
+        return {"artifact_id": subject}
+    return {}
+
+
 def profile_subject_id(profile: str, context: dict[str, Any] | None) -> str | None:
     """What this profiled session is authoring, as an id — or None.
 
@@ -86,7 +111,14 @@ def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
     from fastapi import HTTPException
 
     from app.artifacts.access import at_least, effective_level
+    from app.chat.session_principal_guard import deny_principal
     from src.repositories import artifacts_repo
+
+    # Same refusal the session route already gives a restricted principal
+    # before it ever renders a context — repeated here so the renderer is
+    # safe for any other caller too (see the agent builder's own
+    # `engine_context`, which does the same).
+    deny_principal(user)
 
     ctx = _ArtifactDiscussContext(**context)
     pub = artifacts_repo().get(ctx.artifact_id)
