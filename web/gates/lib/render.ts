@@ -130,7 +130,9 @@ export async function assertLanded(
  *  tall), and /admin/telemetry, /admin/users and the a11y audit of /admin/server-config flaked the
  *  same way. Chained fetches (one issued from another's handler) keep the network busy without a
  *  gap, so the whole chain is covered; the settle delay below then covers the synchronous render
- *  that follows the last response. */
+ *  that follows the last response. A request a page issues only after a TIMER (a gap of more than
+ *  networkidle's 500 ms) is not covered: such a page declares its own readiness through `waitFor`
+ *  in pages.json — none of the gated pages does that on load today, only on user input. */
 export async function settle(page: Page, entry: PageEntry): Promise<void> {
   await page.waitForLoadState('load')
   await page.waitForLoadState('networkidle')
