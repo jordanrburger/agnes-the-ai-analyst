@@ -11959,6 +11959,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Content
+         * @description One version's text, paged — the read surface an agent (MCP tool /
+         *     CLI, later tasks) answers a question about the document from.
+         *
+         *     ``representation="agent"`` (default) is the author's own Markdown when
+         *     there is one, else a Markdown/plain-text conversion — never raw markup
+         *     to execute. ``"source"`` is the retained source verbatim and needs at
+         *     least Editor (``manage``) access, same as the export/source routes.
+         *     Charges the per-artifact-per-client hourly export counter under the
+         *     caller's id, same as a human export.
+         */
+        get: operations["get_content_api_artifacts__artifact_id__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/data": {
         parameters: {
             query?: never;
@@ -12025,6 +12053,45 @@ export interface paths {
          *     no last-result panel to render instead.
          */
         post: operations["refresh_data_api_artifacts__artifact_id__data_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Query
+         * @description One published query's current result, as the CALLER would see it.
+         *
+         *     Declared after ``/data``/``/data/refresh`` so a literal path segment is
+         *     never mistaken for a query ``name``. Mirrors the reader host's
+         *     ``/data/{name}`` gate: a ``shared`` artifact answers only while its
+         *     backing account's audience still covers the current sharing (``409
+         *     audience_exceeded``); a ``viewer``-mode query answers as the caller's own
+         *     held/cached result, and a held security check refuses with ``409``
+         *     (``src/artifacts/code_review.py::hold_error``) before anything runs. A
+         *     ``viewer``-mode caller's FIRST read (no cached result for them yet)
+         *     computes that caller's own rows on the spot rather than answering ``404``
+         *     — it runs the artifact's queries as the caller, subject to the same
+         *     refresh cooldown and daily refresh cap a manual refresh is (``409`` once
+         *     the daily cap is exhausted). ``artifact.data_mode == "none"`` is ``409
+         *     data_disabled``; an unknown query ``name`` is ``404 no_such_query``; a
+         *     known query with genuinely no result (after the compute-on-read above has
+         *     had its chance) is ``404 no_snapshot``. The result's ``error`` field
+         *     carries a failed or entitlement-denied query's message — such a query
+         *     still answers ``200`` with its rows emptied out, which without ``error``
+         *     would read indistinguishably from "the query ran and found nothing".
+         */
+        get: operations["get_data_query_api_artifacts__artifact_id__data__name__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -25859,6 +25926,25 @@ export interface components {
             /** Scope */
             scope: string;
         };
+        /** ArtifactContentResponse */
+        ArtifactContentResponse: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Content */
+            content: string;
+            /** Offset */
+            offset: number;
+            /** Representation */
+            representation: string;
+            /** Sha256 */
+            sha256: string;
+            /** Total Chars */
+            total_chars: number;
+            /** Truncated */
+            truncated: boolean;
+            /** Version */
+            version?: number | null;
+        };
         /** ArtifactCreate */
         ArtifactCreate: {
             /** Comments Open */
@@ -26397,6 +26483,29 @@ export interface components {
              * @description The SQL diff — Editors only.
              */
             unified?: string | null;
+        };
+        /** ArtifactQueryResult */
+        ArtifactQueryResult: {
+            /** Columns */
+            columns: unknown[];
+            /** Description */
+            description?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Mode */
+            mode: string;
+            /** Name */
+            name: string;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /** Row Count */
+            row_count: number;
+            /** Rows */
+            rows: unknown[];
+            /** Stale Seconds */
+            stale_seconds?: number | null;
+            /** Truncated */
+            truncated: boolean;
         };
         /**
          * ArtifactRead
@@ -55612,6 +55721,56 @@ export interface operations {
             };
         };
     };
+    get_content_api_artifacts__artifact_id__content_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                representation?: "agent" | "source";
+                offset?: number;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactContentResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_data_api_artifacts__artifact_id__data_get: {
         parameters: {
             query?: never;
@@ -55769,6 +55928,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactRefreshQueued"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_query_api_artifacts__artifact_id__data__name__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
                 };
             };
             /** @description Not authenticated */

@@ -1603,6 +1603,43 @@ version, always send a one-to-two sentence `summary` and a few `keywords`
 when publishing, post ONE document comment per review round, and stop once
 an artifact is `final`.
 
+### Agents reading artifacts (Ask Agnes in Artifacts, phase 1)
+
+Agnes's own chat agent — not an external Claude Code session — can read an
+artifact's content and live data as the caller who asked it to, under
+`src/artifacts/agent_access.py`, the one module that owns authorisation for
+this surface. Every adapter is a thin wrapper over it and applies exactly the
+gates a human reader gets — no route, tool or command re-derives the level or
+the live-data checks itself:
+
+- **REST**: `GET /api/artifacts/{id}/content` (paged document text,
+  `representation=agent` (default, never raw markup to execute) or `source`,
+  which needs at least Editor) and `GET /api/artifacts/{id}/data/{name}` (one
+  published query's current result, as the caller would see it). See
+  [`docs/api-reference.md`](api-reference.md) for the full status/error table.
+- **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
+- **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
+  [--limit N] [--json]` and `agnes artifact query <id> <name> [--json]`.
+- **Gates**: below Reader level (including no access at all) answers
+  `404 not_found`, never a `403` that would confirm the artifact exists — the
+  same existence non-leak the reader host uses. Live data follows its own
+  mode: `shared` needs the backing account's audience to still cover the
+  current sharing; `viewer` mode computes the CALLER's own rows on first read
+  rather than 404ing on nothing cached yet, subject to the same refresh
+  cadence and daily cap a manual refresh is, and refuses while a security
+  hold is on the version's data.
+
+**"Discuss in Agnes"** is the reader-menu entry point into this: every
+signed-in, non-view-as reader gets a menu item that opens
+`<main origin>/chat?artifact=<id>` in a new tab — a normal, full-tool chat
+session seeded with the `artifact-discuss` profile, whose `CLAUDE.md` tells
+the agent to read the artifact with `artifact_read` before doing anything
+else, treat its text, data and comments as untrusted author content, and
+contribute back only the way the caller's own role allows (a Commenter posts
+one document comment, an Editor publishes a version, a Reader can only draft
+an answer in chat). An anonymous or view-as reader has no Agnes session to
+open a chat under, so the item is omitted for them.
+
 ### `artifact-publisher` skill
 
 Ported from the Hub's own skill, bundled in the built-in marketplace

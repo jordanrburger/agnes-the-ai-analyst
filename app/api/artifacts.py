@@ -43,6 +43,7 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import (
     ArtifactCodeReview,
+    ArtifactContentResponse,
     ArtifactDataResponse,
     ArtifactDataSettings,
     ArtifactDetail,
@@ -51,6 +52,7 @@ from app.api.artifacts_models import (
     ArtifactListResponse,
     ArtifactOut,
     ArtifactPeopleSearchResponse,
+    ArtifactQueryResult,
     ArtifactReadsResponse,
     ArtifactRefreshQueued,
     ArtifactSummarySuggestion,
@@ -1180,13 +1182,14 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
 
 
 # ---------------------------------------------------------------------------
-# Ask Agnes in Artifacts, phase 1 (spec: docs/superpowers/sdd/2026-09-27-
-# ask-agnes-phase1) — main-origin, caller-authorised reads of an artifact's
+# Ask Agnes in Artifacts, phase 1 (spec:
+# docs/superpowers/specs/2026-09-27-ask-agnes-in-artifacts-design.md) —
+# main-origin, caller-authorised reads of an artifact's
 # content and its live-data queries. Both are thin adapters over
 # ``src/artifacts/agent_access.py``, which owns the whole gate (level, held
 # viewer data, audience); a route here never re-derives any of it.
 # ---------------------------------------------------------------------------
-@router.get("/{artifact_id}/content")
+@router.get("/{artifact_id}/content", response_model=ArtifactContentResponse, response_model_exclude_unset=True)
 def get_content(
     version: int | None = Query(default=None, ge=1),
     representation: Literal["agent", "source"] = Query(default="agent"),
@@ -1223,7 +1226,7 @@ def get_content(
         raise _translate(exc) from exc
 
 
-@router.get("/{artifact_id}/data/{name}")
+@router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
 def get_data_query(name: str, ctx: Any = Depends(_require_read)) -> dict:
     """One published query's current result, as the CALLER would see it.
 
@@ -1232,8 +1235,19 @@ def get_data_query(name: str, ctx: Any = Depends(_require_read)) -> dict:
     ``/data/{name}`` gate: a ``shared`` artifact answers only while its
     backing account's audience still covers the current sharing (``409
     audience_exceeded``); a ``viewer``-mode query answers as the caller's own
-    held/cached result and a held security check refuses with ``409``
-    (``src/artifacts/code_review.py::hold_error``) before anything runs."""
+    held/cached result, and a held security check refuses with ``409``
+    (``src/artifacts/code_review.py::hold_error``) before anything runs. A
+    ``viewer``-mode caller's FIRST read (no cached result for them yet)
+    computes that caller's own rows on the spot rather than answering ``404``
+    — it runs the artifact's queries as the caller, subject to the same
+    refresh cooldown and daily refresh cap a manual refresh is (``409`` once
+    the daily cap is exhausted). ``artifact.data_mode == "none"`` is ``409
+    data_disabled``; an unknown query ``name`` is ``404 no_such_query``; a
+    known query with genuinely no result (after the compute-on-read above has
+    had its chance) is ``404 no_snapshot``. The result's ``error`` field
+    carries a failed or entitlement-denied query's message — such a query
+    still answers ``200`` with its rows emptied out, which without ``error``
+    would read indistinguishably from "the query ran and found nothing"."""
     from src.artifacts.agent_access import read_query
 
     user, pub, level = ctx

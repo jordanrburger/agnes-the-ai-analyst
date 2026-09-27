@@ -124,12 +124,9 @@ Markdown) to Editors, so a G2 edit is built on the real source with
 Both wrap their content in an explicit "untrusted document content" envelope
 in the tool description and result.
 
-**Docker runtime parity (`cli/mcp/server.py`)** — G2 only, may ship
-separately; the companion does not run on docker in v1 (§5.3): register the read subset
-(`artifact_list`, `artifact_get`, `artifact_versions`, `artifact_diff`,
-`artifact_comments`, `artifact_read`, `artifact_query`, `artifact_data`) plus
-`artifact_comment`, `artifact_comment_reply`, `artifact_update` (approval-gated
-by the runner's existing gate). Extend `tests/test_mcp_tool_parity.py`.
+**Docker runtime parity** — the docker runtime reaches content and data
+through `agnes artifact read/query`; the stdio MCP tool set is closed (#1707
+decision 8).
 
 **CLI**: `agnes artifact read ID [--version N] [--offset] [--limit]` and
 `agnes artifact query ID NAME` (REST×CLI×MCP sync-map row).

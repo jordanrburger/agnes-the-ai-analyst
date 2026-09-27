@@ -5026,6 +5026,16 @@ KNOWN_UNTESTED = {
     "GET /artifacts/{artifact_id}",
     "POST /api/chat/sessions/{chat_id}/files/publish",
     "POST /api/collections/{collection_id}/files/{file_id}/publish",
+    # Ask Agnes in Artifacts, phase 1 — the agent read surface: both need a
+    # real artifact id and version/live-data state to be meaningful (not
+    # parameter-free-GET shaped for this smoke sweep), and both apply the
+    # SAME level/live-data gates a human reader gets, via
+    # src/artifacts/agent_access.py. Behaviorally covered in
+    # tests/test_artifacts_agent_routes.py (level gate, agent/source
+    # representation, paging, data_mode gates, viewer-mode compute-on-first-
+    # read, error field).
+    "GET /api/artifacts/{artifact_id}/content",
+    "GET /api/artifacts/{artifact_id}/data/{name}",
 }
 
 
