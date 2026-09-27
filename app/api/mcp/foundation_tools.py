@@ -6870,7 +6870,7 @@ def register_foundation_tools(
             html:            The full HTML document. Mutually exclusive with ``markdown``.
             markdown:        The document body as Markdown. Mutually exclusive with ``html``.
             markdown_source: The same document as Markdown, alongside ``html`` only.
-            title:           New title for this version, if changing it.
+            title:           New title — renames the artifact as well as this version.
             note:            One-line description of what changed (max 500 characters).
             queries:         Optional live-data bundle replacing this
                               version's ``queries.json`` — omit to carry no
