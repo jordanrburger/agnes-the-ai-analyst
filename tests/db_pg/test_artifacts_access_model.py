@@ -69,6 +69,11 @@ def groups_of(user: str) -> set[str]:
     return {g for g, m in MEMBERS.items() if user in m}
 
 
+def _role(has_read: bool, level: str | None) -> str | None:
+    """A group's effective role: a Commenter/Editor level already reads."""
+    return level or ("read" if has_read else None)
+
+
 # ---------------------------------------------------------------------------
 # the reference model
 # ---------------------------------------------------------------------------
@@ -160,11 +165,7 @@ class Model:
     def share(self, caller: str, group_ids, levels, users, removes=None) -> Refusal | None:
         if caller not in (self.owner, ADMIN):
             return Refusal(404, "resource_not_found")
-        if self.trashed:
-            # Grants written on a trashed artifact would only take effect on
-            # restore, invisible until then — refused outright, narrowing
-            # included, same as the other settings writers.
-            return Refusal(409, "artifact_trashed")
+        # A malformed `levels` map is a 422 whatever the artifact's state.
         norm_levels = None
         if levels is not None:
             norm_levels = {}
@@ -174,6 +175,11 @@ class Model:
                 if lv is None or (g == EVERYONE and lv != "read"):
                     return Refusal(422, "invalid_level")
                 norm_levels[g] = lv
+        if self.trashed:
+            # Grants written on a trashed artifact would only take effect on
+            # restore, invisible until then — refused outright, narrowing
+            # included, same as the other settings writers.
+            return Refusal(409, "artifact_trashed")
         new_users = None
         if users is not None:
             new_users = {}
@@ -191,40 +197,29 @@ class Model:
         removes = set(removes or [])
         if removes & (set(group_ids or []) | set(norm_levels or {})):
             return Refusal(422, "conflicting_group")
+        # Groups: an INDEPENDENT per-group reading of docs/artifacts.md
+        # ("Visibility and sharing" -> "Removing is always allowed; adding is
+        # limited", "Sharing with individual people"), deliberately not a
+        # port of the route's intermediate sets, so a mistake the two share
+        # cannot hide. `_group_after` gives each group's end state;
+        # `_group_refusal` the one rule that can refuse it.
         allowed = self.shareable(caller)
-        before = set(self.read) | set(self.levels)
-        # The documented end state. A group outside the caller's shareable
-        # set (an Admin's or a previous owner's share) is preserved untouched
-        # on both layers unless the request NAMES it: then the owner may keep
-        # it, lower its role or remove it — never add one or raise its role.
-        read, lv_map = set(self.read), dict(self.levels)
-        requested: set = set()
         touched = group_ids is not None or norm_levels is not None or bool(removes)
-        if touched:
-            read_groups = {g for g, v in (norm_levels or {}).items() if v == "read"}
-            base = set(group_ids) if group_ids is not None else (set(self.read) & allowed) - removes
-            gids = base | read_groups
-            finer = {g: v for g, v in norm_levels.items() if v != "read"} if norm_levels is not None else None
-            also = ((gids | set(finer or {}) | removes) & before) - allowed
-            if finer is None and (group_ids is not None or removes):
-                kept = gids if group_ids is not None else set(self.levels) - removes
-                finer = {g: v for g, v in self.levels.items() if g in kept and (g in allowed or g in also)}
-            requested = gids | set(finer or {})
-            if requested - allowed - before:
-                return Refusal(403, "group_not_shareable")
-            for g in also:
-                wanted = (finer or {}).get(g) or ("read" if g in gids else None)
-                held = self.levels.get(g) or ("read" if g in self.read else None)
-                if wanted is not None and RANK[held] < RANK[wanted]:
-                    return Refusal(403, "group_not_shareable")
-            read = (read - allowed - also) | gids
-            if finer is not None:
-                lv_map = {g: v for g, v in lv_map.items() if g not in finer and g not in allowed and g not in also}
-                lv_map.update(finer)
+        after = {
+            g: self._group_after(g, group_ids, norm_levels, removes, allowed) if touched else self._held(g)
+            for g in {G1, G2, G3, EVERYONE}
+        }
+        for g, (has_read, lv) in after.items():
+            refused = self._group_refusal(g, group_ids, norm_levels, allowed, _role(has_read, lv))
+            if refused:
+                return refused
+        read = {g for g, (has_read, _) in after.items() if has_read}
+        lv_map = {g: lv for g, (_, lv) in after.items() if lv}
+        added = {g for g, (has_read, lv) in after.items() if _role(has_read, lv) and not _role(*self._held(g))}
         final_users = new_users if new_users is not None else dict(self.users)
         # The audience rule judges only what the request widens.
         if self.data_mode == "shared":
-            if requested - before:
+            if added:
                 if not self.covered(read=frozenset(read), levels=lv_map, users=final_users):
                     return Refusal(409, "audience_exceeded")
             elif new_users is not None:
@@ -232,6 +227,44 @@ class Model:
                 if not all(self._person_covered(u) for u in widened):
                     return Refusal(409, "audience_exceeded")
         self.read, self.levels, self.users = frozenset(read), lv_map, final_users
+        return None
+
+    def _held(self, g: str) -> tuple[bool, str | None]:
+        return g in self.read, self.levels.get(g)
+
+    def _group_after(self, g, group_ids, levels, removes, allowed) -> tuple[bool, str | None]:
+        """``(plain read grant, Commenter/Editor level)`` for group ``g`` after
+        a request that touches groups, straight from the documented rules."""
+        held_read, held_lv = self._held(g)
+        if g in removes:  # `remove_group_ids`: gone on both layers
+            return False, None
+        named = g in (group_ids or ()) or g in (levels or {})
+        if not named and g not in allowed:  # a foreign group not named: untouched
+            return held_read, held_lv
+        # Read layer: `group_ids` is the desired end state when given, omitted
+        # leaves read grants untouched; a `read` level just shares the group.
+        wants_read = (levels or {}).get(g) == "read"
+        has_read = (g in group_ids or wants_read) if group_ids is not None else (held_read or wants_read)
+        # Level layer: `levels` reconciles artifact_grants to exactly that end
+        # state; without it, a group kept in `group_ids` keeps its role and one
+        # left out loses it; with neither, roles are untouched.
+        if levels is not None:
+            lv = levels.get(g) if levels.get(g) in ("contribute", "manage") else None
+        elif group_ids is not None:
+            lv = held_lv if g in group_ids else None
+        else:
+            lv = held_lv
+        return has_read, lv
+
+    def _group_refusal(self, g, group_ids, levels, allowed, role_after) -> Refusal | None:
+        """Adding a group the caller may not share into, or raising a foreign
+        group's role, is ``403 group_not_shareable``; keeping, lowering and
+        removing never are."""
+        if g in allowed or not (g in (group_ids or ()) or g in (levels or {})):
+            return None
+        held = _role(*self._held(g))
+        if held is None or RANK[role_after] > RANK[held]:
+            return Refusal(403, "group_not_shareable")
         return None
 
     def transfer(self, new_owner: str) -> Refusal | None:
@@ -745,6 +778,12 @@ SCENARIOS: dict[str, list[dict]] = {
         {"op": "share", "caller": "admin", "group_ids": [G3], "levels": {G3: "manage"}},
         {"op": "share", "caller": "owner", "group_ids": [], "levels": {}},
         {"op": "share", "caller": "owner", "levels": {G3: "read"}},
+    ],
+    # A levels-only PUT that lowers a foreign group's role keeps its plain
+    # read grant: an omitted `group_ids` leaves read grants untouched.
+    "lowering_a_foreign_role_keeps_its_read": [
+        {"op": "share", "caller": "admin", "group_ids": [G3], "levels": {G3: "manage"}},
+        {"op": "share", "caller": "owner", "levels": {G3: "commenter"}},
     ],
     # Narrowing is never refused, even with uncovered stored sharing.
     "narrowing_is_never_refused": [
