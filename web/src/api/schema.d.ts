@@ -2383,6 +2383,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/code-review/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Code Review Models
+         * @description ``{provider, default_model, current_model, models: [{id, label}],
+         *     source}`` — live from the provider where it can list its models,
+         *     otherwise (Vertex, or a failed listing) ``source: "curated"``.
+         */
+        get: operations["code_review_models_api_admin_artifacts_code_review_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/code-review/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Code Review Model
+         * @description One tiny real call with ``model`` (empty = the AI settings' model)
+         *     through the review's own client path. Always ``200``; ``ok`` and a
+         *     plain-language ``detail`` say how it went.
+         */
+        post: operations["test_code_review_model_api_admin_artifacts_code_review_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/gc": {
         parameters: {
             query?: never;
@@ -2468,6 +2512,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/usage-telemetry/headers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Telemetry Headers
+         * @description Presence only — never a value.
+         */
+        get: operations["get_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_get"];
+        /**
+         * Set Telemetry Headers
+         * @description Store (or rotate) the vault row. Write-only — ``value`` is never
+         *     echoed back or logged.
+         *
+         *     Parsed and validated BEFORE storing (``src.artifacts.usage_telemetry.
+         *     validate_headers``): a non-token key, or a key/value containing a
+         *     control character (CR, LF, NUL, ...) — e.g. a pasted ``%0D%0A`` that
+         *     ``parse_otlp_headers`` decodes back to a real CRLF — is refused with a
+         *     generic 422 rather than ever being stored. See
+         *     ``src/artifacts/usage_telemetry.py``'s module docstring for why: an
+         *     unsafe value stored here would otherwise resurface, quoted verbatim by
+         *     the underlying HTTP client's own error, in ``/test``'s response,
+         *     ``/status``'s ``last_error`` and the admin page.
+         */
+        put: operations["set_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_put"];
+        post?: never;
+        /** Delete Telemetry Headers */
+        delete: operations["delete_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/usage-telemetry/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Telemetry Status
+         * @description Delivery health: whether the feature is on, the endpoint's host
+         *     (never the full URL — a query string on a collector URL could carry a
+         *     token), whether auth headers are set, and the outbox/state numbers.
+         */
+        get: operations["telemetry_status_api_admin_artifacts_usage_telemetry_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/usage-telemetry/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Telemetry Test
+         * @description Send ONE synthetic OTLP record now and report how the receiver took
+         *     it — ``200`` whether or not the receiver accepted it, mirroring
+         *     ``ArtifactsService.send_test_webhook``'s contract (the result IS the
+         *     answer, never an API error). A passing test clears any recorded
+         *     delivery error and un-pauses the flush worker (Task 5).
+         */
+        post: operations["send_telemetry_test_api_admin_artifacts_usage_telemetry_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/{artifact_id}/code-review": {
         parameters: {
             query?: never;
@@ -2503,7 +2629,17 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Transfer Ownership */
+        /**
+         * Transfer Ownership
+         * @description Hand an artifact to another user (spec §1 API, Ownership transfer).
+         *
+         *     Serialised with sharing on the artifact's reach lock, and the row is
+         *     re-read under it — so a share that was authorised against the old owner
+         *     and a transfer can never interleave. Grants survive; the new owner's own
+         *     direct grant is dropped (ownership supersedes it), the live-data audience
+         *     is re-validated for the new owner, and ``share_generation`` moves in the
+         *     same transaction so no data token minted under the old owner outlives it.
+         */
         post: operations["transfer_ownership_api_admin_artifacts__artifact_id__transfer_ownership_post"];
         delete?: never;
         options?: never;
@@ -11632,6 +11768,36 @@ export interface paths {
          *     a reader link points at — only when the caller may read it.
          */
         get: operations["resolve_share_id_api_artifacts_by_share__share_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search People
+         * @description Type-ahead search backing the "Add person" sharing picker (spec §1).
+         *
+         *     Any signed-in human. Gated on ``artifacts.enabled`` like
+         *     ``mint_embed_codes`` above (``404 artifacts_disabled`` when the feature
+         *     is off) rather than through ``_service`` — this route needs no artifact
+         *     service, only ``users_repo()``, which fails clean with the typed ``501``
+         *     on a DuckDB-backed instance on its own. ``q`` must be 2-64 characters
+         *     after trimming, else ``422 invalid_query``. ``limit`` defaults to and is
+         *     capped at 10. CLI and MCP callers add a person by email directly and
+         *     never need this endpoint — see the ``_EXEMPT`` entry in
+         *     ``tests/test_documentation_api_triple_surface.py``.
+         */
+        get: operations["search_people_api_artifacts_people_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -25830,6 +25996,20 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /** Effective Expiry Reminder Days */
+            effective_expiry_reminder_days?: number | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expiry Remind Editors */
+            expiry_remind_editors?: boolean | null;
+            /** Expiry Reminder Agent Id */
+            expiry_reminder_agent_id?: string | null;
+            /** Expiry Reminder Days */
+            expiry_reminder_days?: number | null;
+            /** Expiry Reminder Enforced */
+            expiry_reminder_enforced?: boolean | null;
+            /** Expiry Revision */
+            expiry_revision?: number | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -25856,6 +26036,8 @@ export interface components {
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -25955,6 +26137,20 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /** Effective Expiry Reminder Days */
+            effective_expiry_reminder_days?: number | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expiry Remind Editors */
+            expiry_remind_editors?: boolean | null;
+            /** Expiry Reminder Agent Id */
+            expiry_reminder_agent_id?: string | null;
+            /** Expiry Reminder Days */
+            expiry_reminder_days?: number | null;
+            /** Expiry Reminder Enforced */
+            expiry_reminder_enforced?: boolean | null;
+            /** Expiry Revision */
+            expiry_revision?: number | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -25977,6 +26173,8 @@ export interface components {
             meta_url?: string | null;
             /** My Tags */
             my_tags?: string[] | null;
+            /** New For Me */
+            new_for_me?: boolean | null;
             /** Next Version */
             next_version?: number | null;
             /** Open Comments */
@@ -25995,6 +26193,8 @@ export interface components {
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -26013,6 +26213,8 @@ export interface components {
             share_generation?: number | null;
             /** Share Id */
             share_id?: string | null;
+            /** Shared Directly */
+            shared_directly?: boolean | null;
             /**
              * Source Type
              * @description Set by some publish paths; absent otherwise.
@@ -26077,6 +26279,20 @@ export interface components {
             data_mode?: string | null;
             /** Design System Ref */
             design_system_ref?: string | null;
+            /** Effective Expiry Reminder Days */
+            effective_expiry_reminder_days?: number | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expiry Remind Editors */
+            expiry_remind_editors?: boolean | null;
+            /** Expiry Reminder Agent Id */
+            expiry_reminder_agent_id?: string | null;
+            /** Expiry Reminder Days */
+            expiry_reminder_days?: number | null;
+            /** Expiry Reminder Enforced */
+            expiry_reminder_enforced?: boolean | null;
+            /** Expiry Revision */
+            expiry_revision?: number | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Mode */
@@ -26097,6 +26313,8 @@ export interface components {
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -26145,6 +26363,20 @@ export interface components {
             owner_user_id: string;
             /** Versions */
             versions: number;
+        };
+        /** ArtifactPeopleSearchResponse */
+        ArtifactPeopleSearchResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactPersonMatch"][];
+        };
+        /** ArtifactPersonMatch */
+        ArtifactPersonMatch: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
         };
         /** ArtifactQueriesChange */
         ArtifactQueriesChange: {
@@ -27239,6 +27471,64 @@ export interface components {
             reason: string;
             /** Version */
             version?: number | null;
+        };
+        /** CodeReviewModelOption */
+        CodeReviewModelOption: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** CodeReviewModelTestBody */
+        CodeReviewModelTestBody: {
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+        };
+        /** CodeReviewModelTestResponse */
+        CodeReviewModelTestResponse: {
+            /** Detail */
+            detail: string;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /** Model */
+            model?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Provider */
+            provider?: string | null;
+            /**
+             * Reason
+             * @description short failure code; null when ok
+             */
+            reason?: string | null;
+        };
+        /** CodeReviewModelsResponse */
+        CodeReviewModelsResponse: {
+            /**
+             * Current Model
+             * @description the saved artifacts.code_review.model; empty = the default
+             */
+            current_model: string;
+            /**
+             * Default Model
+             * @description the model in the AI settings (used when empty)
+             */
+            default_model?: string | null;
+            /** Models */
+            models: components["schemas"]["CodeReviewModelOption"][];
+            /**
+             * Provider
+             * @description anthropic | openai_compat | vertex; null = none configured
+             */
+            provider?: string | null;
+            /**
+             * Source
+             * @description provider (listed live) | curated (derived from the code)
+             */
+            source: string;
         };
         /** CodeReviewRerun */
         CodeReviewRerun: {
@@ -31768,9 +32058,9 @@ export interface components {
             confirm_broad_share: boolean;
             /**
              * Group Ids
-             * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private.
+             * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private. Omitted: for an artifact, group sharing is left untouched (so a people-only request cannot revoke groups); for every other type, the same as empty.
              */
-            group_ids?: string[];
+            group_ids?: string[] | null;
             /**
              * Levels
              * @description Artifacts only: group_id -> "read"|"contribute"|"manage", or the role names "reader"|"commenter"|"editor" (case-insensitive; "read" shares the group without a finer grant). Ignored for every other resource type.
@@ -31778,6 +32068,16 @@ export interface components {
             levels?: {
                 [key: string]: string;
             } | null;
+            /**
+             * Remove Group Ids
+             * @description Artifacts only: groups to stop sharing with, on both grant layers (plain read and Commenter/Editor). Unlike an omission from group_ids, this also removes a group outside the caller's own groups that an Admin or a previous owner added — an owner may always take access away. A group may not be both here and in group_ids/levels (422 conflicting_group). Ignored for every other resource type.
+             */
+            remove_group_ids?: string[] | null;
+            /**
+             * Users
+             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.
+             */
+            users?: components["schemas"]["ShareUser"][] | null;
         };
         /** SettingsUpdate */
         SettingsUpdate: {
@@ -31785,8 +32085,18 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expiry Remind Editors */
+            expiry_remind_editors?: boolean | null;
+            /** Expiry Reminder Agent Id */
+            expiry_reminder_agent_id?: string | null;
+            /** Expiry Reminder Days */
+            expiry_reminder_days?: number | null;
             /** Instance Audience */
             instance_audience?: ("everyone" | "shared") | null;
+            /** Presentation */
+            presentation?: string | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
             /** Readership Enabled */
@@ -31833,6 +32143,8 @@ export interface components {
             resource_id: string;
             /** Resource Type */
             resource_type: string;
+            /** Users */
+            users?: components["schemas"]["ShareUserOut"][] | null;
             /**
              * Visibility
              * @description private | shared | workspace
@@ -31847,6 +32159,27 @@ export interface components {
             is_everyone: boolean;
             /** Name */
             name: string;
+        };
+        /** ShareUser */
+        ShareUser: {
+            /** Email */
+            email: string;
+            /**
+             * Level
+             * @description "read"|"contribute"|"manage", or "reader"|"commenter"|"editor"
+             */
+            level: string;
+        };
+        /** ShareUserOut */
+        ShareUserOut: {
+            /** Email */
+            email?: string | null;
+            /** Level */
+            level: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
         };
         /**
          * SheetPreview
@@ -32420,6 +32753,51 @@ export interface components {
             remove?: string[];
             /** Tags */
             tags?: string[] | null;
+        };
+        /** TelemetryHeadersBody */
+        TelemetryHeadersBody: {
+            /** Value */
+            value: string;
+        };
+        /** TelemetryHeadersStatus */
+        TelemetryHeadersStatus: {
+            /** Has Value */
+            has_value: boolean;
+        };
+        /** TelemetryStatus */
+        TelemetryStatus: {
+            /** Backlog */
+            backlog: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Endpoint Host */
+            endpoint_host: string | null;
+            /** Headers Set */
+            headers_set: boolean;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Oldest Pending At */
+            oldest_pending_at: string | null;
+            /** Paused */
+            paused: boolean;
+            /**
+             * Rejected Records
+             * @default 0
+             */
+            rejected_records: number;
+        };
+        /** TelemetryTestResult */
+        TelemetryTestResult: {
+            /** Duration Ms */
+            duration_ms: number;
+            /** Error */
+            error: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Status Code */
+            status_code: number | null;
         };
         /** TemplatePreviewRequest */
         TemplatePreviewRequest: {
@@ -33348,7 +33726,7 @@ export interface components {
         /** WebhookCreate */
         WebhookCreate: {
             /** Events */
-            events: string[];
+            events?: string[] | null;
             /** Url */
             url: string;
         };
@@ -36799,6 +37177,100 @@ export interface operations {
             };
         };
     };
+    code_review_models_api_admin_artifacts_code_review_models_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeReviewModelsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_code_review_model_api_admin_artifacts_code_review_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeReviewModelTestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeReviewModelTestResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     trigger_artifacts_gc_api_admin_artifacts_gc_post: {
         parameters: {
             query?: never;
@@ -36956,6 +37428,231 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactUsageResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryHeadersStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelemetryHeadersBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    telemetry_status_api_admin_artifacts_usage_telemetry_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_telemetry_test_api_admin_artifacts_usage_telemetry_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryTestResult"];
                 };
             };
             /** @description Not authenticated */
@@ -54275,6 +54972,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactByShareResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_people_api_artifacts_people_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPeopleSearchResponse"];
                 };
             };
             /** @description Not authenticated */

@@ -9,6 +9,7 @@ import inspect
 import json
 import logging
 import os
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
@@ -208,6 +209,103 @@ def _msg_claim_key(chat_id: str, client_msg_id: str) -> str:
     return f"chat-msg-claim:{chat_id}:{client_msg_id}"
 
 
+class _ClaimAcquireState:
+    """Shared state between ``claim_user_message``'s coroutine and the
+    worker thread that runs its ``lease_acquire`` call — the handshake that
+    makes releasing a claim, when the coroutine is cancelled mid-acquire,
+    airtight instead of a race.
+
+    ``lock`` makes "the worker thread finished and published a result"
+    (``finished`` set) and "the coroutine gave up" (``abandoned`` set)
+    mutually exclusive — exactly one of the two ever observes, under the
+    lock, that the other already happened, and it is that side that
+    releases a real claim:
+
+    - Thread wins BEFORE the coroutine marks itself abandoned: the thread
+      publishes ``claimed``/``finished`` and returns normally; the coroutine
+      later sees ``finished and claimed`` in its ``CancelledError`` handler
+      and releases the claim itself (``claim_user_message``).
+    - The coroutine marks itself abandoned BEFORE the thread finishes: the
+      thread's own ``with state.lock`` check then sees ``abandoned`` and
+      releases the claim itself, in-thread, right after its ``lease_acquire``
+      call returns (``_acquire_claim_in_thread``) — this can happen well
+      after the cancelled coroutine has already raised back to its own
+      caller, which is fine: nothing downstream needs the release to be
+      synchronous with the cancellation, only for the claim to end up
+      released before a Resend re-reads its state.
+
+    There is no task to re-inspect and nothing ever loops — see
+    ``_acquire_claim_in_thread`` and ``claim_user_message`` for the two ends
+    of the handshake.
+    """
+
+    __slots__ = ("abandoned", "claimed", "finished", "lock")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.finished = False  # the worker thread's lease_acquire call returned
+        self.claimed = False  # ...and it actually won the lease (meaningful only once finished)
+        self.abandoned = False  # the coroutine gave up (was cancelled) before `finished` was set
+
+
+def _acquire_claim_in_thread(state: _ClaimAcquireState, key: str, chat_id: str, client_msg_id: str | None) -> bool:
+    """Runs entirely on a worker thread via ``asyncio.to_thread`` — the only
+    place ``lease_acquire`` (and, when needed, ``lease_release``) is called
+    for one claim attempt, so the awaiting coroutine's cancellation can
+    never race a second call to either.
+
+    Fails OPEN on a ``coordination()``/``lease_acquire`` failure: the
+    ``except Exception`` below logs and treats it as ``claimed = False,
+    accept = True`` — the caller may proceed, but there is nothing real to
+    release either way, so ``state.claimed`` stays ``False`` and the
+    ``if state.abandoned`` branch below never releases anything for it.
+
+    Returns the ACCEPT decision (``True`` = the caller may proceed) when the
+    coroutine is still there to receive it. If, by the time ``lease_acquire``
+    returns, ``state.abandoned`` is already set — the coroutine gave up
+    first, under ``claim_user_message``'s ``CancelledError`` handler — this
+    function releases a real claim itself, right here in this same thread,
+    instead of returning it to a coroutine that will never read the return
+    value (its own awaiting future was already cancelled). That release can
+    finish well after the cancelled coroutine has already raised back to its
+    caller: the two are decoupled by design, since nothing downstream needs
+    them to be synchronous — only for the claim to end up released, with no
+    further await or retry loop on either side.
+    """
+    try:
+        claimed = coordination().lease_acquire(key, _MSG_CLAIM_HOLDER, ttl_s=_MSG_CLAIM_TTL_SEC)
+        accept = claimed
+    except Exception:
+        logger.warning(
+            "message-claim backend unavailable for %s (client_msg_id=%s) — accepting the send",
+            chat_id,
+            client_msg_id,
+            exc_info=True,
+        )
+        claimed = False
+        accept = True
+    with state.lock:
+        if state.abandoned:
+            release_now = claimed
+        else:
+            state.claimed = claimed
+            state.finished = True
+            release_now = False
+    if release_now:
+        # The coroutine that would normally own this release already gave up
+        # (it was cancelled before this call returned) — finish the
+        # handshake right here, in this same worker thread, rather than
+        # leaving a lease this call only just won orphaned for the claim's
+        # whole TTL. This can only run AFTER the real lease_acquire above,
+        # never before it, so it cannot race a release against a claim this
+        # call has not actually taken yet.
+        try:
+            coordination().lease_release(key, _MSG_CLAIM_HOLDER)
+        except Exception:
+            logger.warning("could not release message claim for %s (client_msg_id=%s)", chat_id, client_msg_id)
+    return accept
+
+
 def _agent_uses_git_broker(agent_id: object) -> bool:
     """Whether a native sandbox for ``agent_id`` gets the git broker leg (§D).
 
@@ -273,13 +371,68 @@ async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
     duplicate question is a visible annoyance; a silently dropped question is
     a lost one, and this guard is not the only thing standing between the
     reported bug and the user (see ``ChatManager._accepted_msg_ids``).
+
+    Cancellation-safe: ``lease_acquire`` runs on a worker thread
+    (``asyncio.to_thread``) that cannot be stopped once started, so a caller
+    cancelled while awaiting it (server shutdown draining the WS handler, or
+    any caller cancelling a send) could otherwise leave a claim the thread
+    still wins ORPHANED for its whole TTL — a retry under the same
+    ``client_msg_id`` would then see it as busy forever. This is closed by a
+    small handshake (``_ClaimAcquireState``, ``_acquire_claim_in_thread``)
+    rather than by re-awaiting anything: the actual ``lease_acquire`` call
+    (and, when needed, ``lease_release``) is entirely owned by the worker
+    thread, which — under a plain ``threading.Lock`` shared with this
+    coroutine — decides, atomically with this coroutine's own cancellation
+    handling, which one of them releases a claim that was actually won:
+
+    - If the thread finishes (and wins) BEFORE this ``except
+      asyncio.CancelledError`` block runs, it publishes ``finished``/
+      ``claimed`` and returns; this coroutine sees ``finished and claimed``
+      below and releases the claim itself with one, single, best-effort
+      ``await release_user_message_claim(...)``.
+    - If this coroutine marks itself ``abandoned`` FIRST (the thread is
+      still blocked on, or hasn't yet returned from, ``lease_acquire``), the
+      thread's own check inside ``_acquire_claim_in_thread`` sees
+      ``abandoned`` once it does finish and releases the claim there,
+      synchronously, in that same worker thread — with no coroutine, task or
+      await involved on this side at all.
+
+    Either way exactly one release happens and the other side does nothing,
+    regardless of ordering (cancelled before or after the real acquire
+    completes) — and the SECOND case means the worker thread's release can
+    complete strictly AFTER this coroutine has already raised
+    ``CancelledError`` back to its own caller. That is fine: nothing here
+    needs the release to be synchronous with this call's exit, only for the
+    claim to end up released before a Resend under the same ``client_msg_id``
+    reads its state. This needs no retry loop and no extra task — there is
+    exactly one await point in the happy path and at most one more (that
+    single best-effort release) in cleanup — so nothing here can ever spin
+    the event loop instead of yielding to it.
     """
     if not client_msg_id:
         return True
     key = _msg_claim_key(chat_id, client_msg_id)
+    state = _ClaimAcquireState()
     try:
-        return await asyncio.to_thread(coordination().lease_acquire, key, _MSG_CLAIM_HOLDER, ttl_s=_MSG_CLAIM_TTL_SEC)
+        return await asyncio.to_thread(_acquire_claim_in_thread, state, key, chat_id, client_msg_id)
+    except asyncio.CancelledError:
+        with state.lock:
+            state.abandoned = True
+            won_already = state.finished and state.claimed
+        if won_already:
+            # The worker thread finished (and won) before we could mark
+            # ourselves abandoned, so releasing it is on us. Single
+            # best-effort attempt: release_user_message_claim already
+            # swallows whatever the backend throws, and a further
+            # cancellation landing on THIS await is an accepted residual gap
+            # rather than something to retry-loop around.
+            await release_user_message_claim(chat_id, client_msg_id)
+        raise
     except Exception:
+        # Defense in depth: `_acquire_claim_in_thread` already fails open on
+        # its own (a `coordination()`/`lease_acquire` failure never escapes
+        # it), so this only guards an unexpected bug elsewhere in the
+        # handshake — never let one turn into a dropped message.
         logger.warning(
             "message-claim backend unavailable for %s (client_msg_id=%s) — accepting the send",
             chat_id,

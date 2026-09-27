@@ -194,6 +194,50 @@ class UsersPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def search_people(self, q: str, *, exclude_user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
+        """Type-ahead search for the artifact sharing "Add person" picker
+        (spec §1 "People search") -- a literal substring match on name or
+        email, restricted to active HUMAN accounts (``kind`` ``human``, a
+        NULL counting as human) -- exactly what ``_resolve_share_users`` in
+        ``app/api/sharing.py`` accepts as a grantee, so the picker never
+        offers someone the save then refuses -- with the caller excluded
+        before ``LIMIT``.
+
+        PG-only: the exclusion depends on ``kind``, a PG-only column (A3
+        ratchet -- see ``artifact_audience`` above for the same reasoning).
+        The match is escaped so a caller's ``%``/``_`` search for a literal
+        character in someone's name or email, not a SQL wildcard.
+        """
+        from src.service_accounts import HUMAN_KIND
+
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        sql = """
+            SELECT id, email, name
+              FROM users
+             WHERE active
+               AND COALESCE(kind, :human_kind) = :human_kind
+               AND id != :exclude_id
+               AND (email ILIKE :pattern ESCAPE '\\' OR name ILIKE :pattern ESCAPE '\\')
+             ORDER BY email
+             LIMIT :limit
+        """
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(sql),
+                    {
+                        "human_kind": HUMAN_KIND,
+                        "exclude_id": exclude_user_id,
+                        "pattern": pattern,
+                        "limit": limit,
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return [{"user_id": r["id"], "email": r["email"], "name": r["name"]} for r in rows]
+
     def count_all(self) -> int:
         with self._engine.connect() as conn:
             return conn.execute(sa.text("SELECT COUNT(*) FROM users")).scalar() or 0

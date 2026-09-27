@@ -1,0 +1,3 @@
+### Changed
+
+- The artifact security check's model on `/admin/server-config` is now a dropdown of the models your AI provider offers (with "Default — the model in AI settings" first and "Other…" for a custom id) instead of an empty text box, next to a "Test model" button that makes one real call with that model and says in plain words whether it works or why not (model not offered, credentials rejected, budget spent, timeout, no AI provider configured). Saving a new model that fails the same test is refused with the reason and nothing is written, so a typo can no longer silently hold every artifact's live data. New admin endpoints `GET /api/admin/artifacts/code-review/models` and `POST /api/admin/artifacts/code-review/test`.

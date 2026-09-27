@@ -50,6 +50,7 @@ from app.api.artifacts_models import (
     ArtifactEmbedCodesResponse,
     ArtifactListResponse,
     ArtifactOut,
+    ArtifactPeopleSearchResponse,
     ArtifactReadsResponse,
     ArtifactRefreshQueued,
     ArtifactSummarySuggestion,
@@ -202,14 +203,39 @@ class SettingsUpdate(BaseModel):
     comments_open: bool | None = None
     comments_visible: bool | None = None
     readership_enabled: bool | None = None
+    # Not a ``Literal`` (unlike ``status``/``instance_audience``): an invalid
+    # value must reach the service so it comes back as the cataloged
+    # ``422 invalid_presentation``, not FastAPI's generic validation error.
+    presentation: str | None = None
+    # Only settable field where ``null`` and "omitted" differ (spec §2): an
+    # explicit ``expires_at: null`` clears the status-bar expiry, an omitted
+    # key leaves it untouched. Every other field already treats ``null`` as
+    # "not sent" here, so only this one needs ``model_fields_set``.
+    expires_at: str | None = None
+    # Expiry-reminder settings (migration 0168, spec §1 Settings).
+    # `expiry_reminder_days` and `expiry_reminder_agent_id` share the same
+    # explicit-null convention as `expires_at`: an explicit `null` resets
+    # (to the instance default, or clears the agent), an omitted key leaves
+    # it untouched.
+    expiry_reminder_days: int | None = None
+    expiry_remind_editors: bool | None = None
+    expiry_reminder_agent_id: str | None = None
 
     def fields(self) -> dict:
-        return {k: v for k, v in self.model_dump().items() if v is not None}
+        result = {k: v for k, v in self.model_dump().items() if v is not None}
+        if "expires_at" in self.model_fields_set and self.expires_at is None:
+            result["expires_at"] = None
+        if "expiry_reminder_days" in self.model_fields_set and self.expiry_reminder_days is None:
+            result["expiry_reminder_days"] = None
+        if "expiry_reminder_agent_id" in self.model_fields_set and self.expiry_reminder_agent_id is None:
+            result["expiry_reminder_agent_id"] = None
+        return result
 
 
 class WebhookCreate(BaseModel):
     url: str
-    events: list[str]
+    #: Omitted = read, version and comment; ``expiry`` is opt-in only.
+    events: list[str] | None = None
 
 
 class VisibilityUpdate(BaseModel):
@@ -251,6 +277,17 @@ def _normalized_keyword_or_400(keyword: str) -> str | None:
     return normalized[0] if normalized else None
 
 
+#: Artifact fields only a manager (owner / Editor / admin) sees: who an expiry
+#: reminder goes to is the managers' business, not a Reader's. Dropped (not
+#: nulled) so the response omits them rather than reading as "unset".
+_MANAGER_ONLY_FIELDS = ("expiry_reminder_agent_id", "expiry_remind_editors")
+
+
+def _drop_manager_only(row: dict) -> None:
+    for key in _MANAGER_ONLY_FIELDS:
+        row.pop(key, None)
+
+
 def _principal_row(principal: Any, row: dict) -> dict:
     """A list row as a restricted principal may see it (review round 2, R1).
 
@@ -266,9 +303,15 @@ def _principal_row(principal: Any, row: dict) -> dict:
         out["open_comments"] = 0
     if not pub_access.at_least(level, "manage"):
         out["opens_total"] = out["opens_unique"] = None
+        _drop_manager_only(out)
     out["my_tags"] = []
     out["via_group_ids"] = []
     out["i_watch"] = False
+    # A direct grant and its "New" badge are the PERSON's own sharing state
+    # (spec §1), not the restricted principal's — same redaction as the
+    # groups/tags/watch above.
+    out["shared_directly"] = False
+    out["new_for_me"] = False
     return out
 
 
@@ -343,6 +386,14 @@ def list_artifacts(
         owner=owner,
         **narrowed,
     )
+    for row in rows:
+        # ``caller_edits`` is the PERSON's Editor-or-better on the row (the
+        # repository's ``_EDITS``); a restricted principal is narrowed again
+        # by its own level in ``_principal_row`` — the same manage-or-better
+        # rule the detail applies to its ``effective_level``. A row that does
+        # not say fails CLOSED: the fields are dropped, never shown by default.
+        if not row.pop("caller_edits", False):
+            _drop_manager_only(row)
     if scope is not None:
         rows = [_principal_row(user, row) for row in rows]
     return {
@@ -366,6 +417,68 @@ def list_my_tags(user: Any = Depends(get_current_user), svc: Any = Depends(_serv
 
     uid = pub_access.require_person(user)
     return {"data": artifact_user_tags_repo().list_tags(uid)}
+
+
+_PEOPLE_SEARCH_PER_MINUTE = 30
+
+
+def _check_people_rate(user_id: str) -> None:
+    """Per-user cap on the "Add person" type-ahead — a fixed one-minute
+    window on the coordination backend, sibling of ``_check_suggest_rate``
+    above. A coordination outage fails OPEN: a search the caller is
+    entitled to is worth more than the cap."""
+    import time
+
+    from app.coordination.factory import coordination
+
+    window = int(time.time() // 60)
+    try:
+        used = coordination().incr(f"artifact-people-search:{user_id}:{window}", ttl_s=120)
+    except Exception:  # noqa: BLE001 — see docstring
+        return
+    if used > _PEOPLE_SEARCH_PER_MINUTE:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "rate_limited",
+                "message": f"At most {_PEOPLE_SEARCH_PER_MINUTE} people searches a minute. Try again shortly.",
+            },
+        )
+
+
+@router.get("/people", response_model=ArtifactPeopleSearchResponse, response_model_exclude_unset=True)
+def search_people(
+    q: str = Query(...),
+    limit: int = Query(default=10, ge=1, le=10),
+    user: Any = Depends(get_current_user),
+) -> dict:
+    """Type-ahead search backing the "Add person" sharing picker (spec §1).
+
+    Any signed-in human. Gated on ``artifacts.enabled`` like
+    ``mint_embed_codes`` above (``404 artifacts_disabled`` when the feature
+    is off) rather than through ``_service`` — this route needs no artifact
+    service, only ``users_repo()``, which fails clean with the typed ``501``
+    on a DuckDB-backed instance on its own. ``q`` must be 2-64 characters
+    after trimming, else ``422 invalid_query``. ``limit`` defaults to and is
+    capped at 10. CLI and MCP callers add a person by email directly and
+    never need this endpoint — see the ``_EXEMPT`` entry in
+    ``tests/test_documentation_api_triple_surface.py``.
+    """
+    from app import instance_config
+    from src.repositories import users_repo
+
+    if not instance_config.artifacts_config().get("enabled"):
+        raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})
+    uid = pub_access.require_person(user)
+    query = q.strip()
+    if len(query) < 2 or len(query) > 64:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_query", "message": "q must be 2-64 characters"},
+        )
+    _check_people_rate(uid)
+    effective_limit = min(limit, 10)
+    return {"data": users_repo().search_people(query, exclude_user_id=uid, limit=effective_limit)}
 
 
 class TagsUpdate(BaseModel):
@@ -419,8 +532,11 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
 # ---------------------------------------------------------------------------
 @router.get("/{artifact_id}", response_model=ArtifactDetail, response_model_exclude_unset=True)
 def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
-    _user, pub, _level = ctx
-    return {**svc._decorated(pub), **svc.head_summary(pub)}
+    _user, pub, level = ctx
+    out = {**svc._decorated(pub), **svc.head_summary(pub)}
+    if not pub_access.at_least(level, "manage"):
+        _drop_manager_only(out)
+    return out
 
 
 @router.patch("/{artifact_id}", response_model=ArtifactOut, response_model_exclude_unset=True)
@@ -1049,7 +1165,9 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
             },
         )
     try:
-        job_id = live.enqueue_refresh(pub["id"], human_id(user))
+        from src.artifacts.usage_telemetry import is_human
+
+        job_id = live.enqueue_refresh(pub["id"], human_id(user), by_principal=not is_human(user))
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(

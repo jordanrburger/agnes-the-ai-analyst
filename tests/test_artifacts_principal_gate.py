@@ -124,6 +124,16 @@ def test_a_co_session_never_owns_by_creation(no_human_grants):
     assert access.effective_level(_co_session(), _pub(created_by_agent_id="agent-1")) is None
 
 
+@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+def test_restricted_principal_ignores_direct_grant(make, no_human_grants, monkeypatch):
+    """The owner behind the principal has a direct ``manage`` grant on the
+    artifact — the principal must get only what ``_principal_level`` gives
+    today, never the human's own direct grant."""
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: "manage")
+    assert access.effective_level(make(), _pub()) is None
+    assert access.effective_level(make({"artifact": frozenset({"art-private"})}), _pub()) == "read"
+
+
 # ---------------------------------------------------------------------------
 # the routes (real routers, fake storage)
 # ---------------------------------------------------------------------------
@@ -257,6 +267,46 @@ def test_a_principal_cannot_filter_by_the_humans_private_tags(api, make):
     r = api.as_(make()).get("/api/artifacts", params={"tag": "secret-x"})
     assert r.status_code == 400 and r.json()["detail"]["error"] == "tag_filter_person_only"
     assert api.repo.list_calls == []
+
+
+_REMINDER_FIELDS = {"expiry_reminder_agent_id": "agt-r", "expiry_remind_editors": True}
+
+
+@pytest.mark.parametrize(
+    ("make", "artifact_id", "sees"),
+    [
+        (lambda: _agent({"artifact": frozenset({"art-private"})}), "art-private", False),
+        (lambda: _co_session({"artifact": frozenset({"art-private"})}), "art-private", False),
+        (lambda: _viewer({"artifact": frozenset({"art-private"})}), "art-private", False),
+        (_agent, "art-by-agent", True),
+    ],
+    ids=["agent-read", "co-session-read", "viewer-read", "agent-owner"],
+)
+def test_reminder_fields_follow_the_principals_own_level_on_list_and_detail(api, monkeypatch, make, artifact_id, sees):
+    """Devin 4113353046: the person behind every principal is the owner
+    (``caller_edits`` true for the PERSON), yet a restricted principal sees
+    the manager-only reminder fields only at its OWN manage-or-better level
+    — identically in the list and on the detail."""
+    for row in api.repo.rows.values():
+        row.update(_REMINDER_FIELDS)
+    row = api.repo.rows[artifact_id]
+    monkeypatch.setattr(api.repo, "list_view", lambda uid, **kw: ([{**row, "caller_edits": True}], 1))
+    client = api.as_(make())
+    detail = client.get(f"/api/artifacts/{artifact_id}")
+    assert detail.status_code == 200, detail.text
+    (listed,) = client.get("/api/artifacts").json()["data"]
+    for body in (detail.json(), listed):
+        assert ("expiry_reminder_agent_id" in body) is sees
+        assert ("expiry_remind_editors" in body) is sees
+
+
+def test_list_row_without_caller_edits_fails_closed(api, monkeypatch):
+    """A list row that does not say the caller edits it is treated as not
+    editable: the manager-only fields are dropped, never shown by default."""
+    row = {**api.repo.rows["art-private"], **_REMINDER_FIELDS}
+    monkeypatch.setattr(api.repo, "list_view", lambda uid, **kw: ([dict(row)], 1))
+    (listed,) = api.as_({"id": "u-reader", "email": "r@example.com"}).get("/api/artifacts").json()["data"]
+    assert "expiry_reminder_agent_id" not in listed and "expiry_remind_editors" not in listed
 
 
 def test_a_person_lists_unrestricted(api):

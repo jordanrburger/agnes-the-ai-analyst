@@ -797,54 +797,108 @@ def share(
         None, "--level", help="reader | commenter | editor (or read | contribute | manage)"
     ),
     remove: str | None = typer.Option(None, "--remove", help="Group id to revoke"),
+    user: list[str] = typer.Option(
+        [], "--user", help="Email to grant direct access to (repeatable); role from --level"
+    ),
+    remove_user: list[str] = typer.Option([], "--remove-user", help="Email to revoke direct access from (repeatable)"),
 ):
-    """Give a group a role — Reader, Commenter or Editor — or revoke it; no flags shows the current sharing."""
+    """Give a group or specific people a role — Reader, Commenter or Editor — or revoke it;
+    no flags shows the current sharing."""
 
-    if not group and not remove and level is None:
+    group_op = group is not None or remove is not None
+    user_op = bool(user) or bool(remove_user)
+
+    if level is not None and not group_op and not user_op:
+        typer.echo("--level needs --group or --user to apply to.", err=True)
+        raise typer.Exit(2)
+
+    if not group_op and not user_op:
         resp = api_get(f"/api/sharing/artifact/{artifact_id}")
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
         state = resp.json()
         levels = state.get("levels") or {}
         group_ids = state.get("group_ids") or []
+        people = state.get("users") or []
         typer.echo(f"visibility={state.get('visibility')}")
-        if not group_ids:
+        if not group_ids and not people:
             typer.echo(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )
         for gid in group_ids:
             typer.echo(f"  {gid}  {ROLE_NAMES[levels.get(gid, 'read')]}")
+        for person in people:
+            email = person.get("email")
+            person_level = person.get("level", "read")
+            typer.echo(f"  {email}  {ROLE_NAMES.get(person_level, person_level)}")
         return
-    if bool(group) == bool(remove):
+
+    if group_op and bool(group) == bool(remove):
         typer.echo("Pass exactly one of --group (with --level) or --remove.", err=True)
         raise typer.Exit(2)
     stored = normalize_level(level) if group is not None else None
     if group is not None and stored is None:
         typer.echo("--level must be one of: reader, commenter, editor (or read, contribute, manage)", err=True)
         raise typer.Exit(2)
+    # --user defaults to Reader when --level is omitted, matching the docs
+    # and MCP artifact_share tool.
+    user_stored = normalize_level(level) if level is not None else "read"
+    if user and user_stored is None:
+        typer.echo(
+            "--level must be one of: reader, commenter, editor (or read, contribute, manage) — required with --user",
+            err=True,
+        )
+        raise typer.Exit(2)
+
     resp = api_get(f"/api/sharing/artifact/{artifact_id}")
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     state = resp.json()
-    group_ids = set(state.get("group_ids") or [])
-    levels = dict(state.get("levels") or {})
-    if remove is not None:
-        group_ids.discard(remove)
-        levels.pop(remove, None)
-    else:
-        group_ids.add(group)
-        if stored == "read":
-            levels.pop(group, None)
+
+    body: dict[str, Any] = {}
+    if group_op:
+        group_ids = set(state.get("group_ids") or [])
+        levels = dict(state.get("levels") or {})
+        if remove is not None:
+            group_ids.discard(remove)
+            levels.pop(remove, None)
+            # Explicit, so a group an Admin or a previous owner added —
+            # outside the caller's own groups — is removed too rather than
+            # preserved by the server (PR #2969 decision 2).
+            body["remove_group_ids"] = [remove]
         else:
-            levels[group] = stored
-    resp = api_put(
-        f"/api/sharing/artifact/{artifact_id}",
-        json={"group_ids": sorted(group_ids), "levels": levels},
-    )
+            group_ids.add(group)
+            if stored == "read":
+                levels.pop(group, None)
+            else:
+                levels[group] = stored
+        body["group_ids"] = sorted(group_ids)
+        body["levels"] = levels
+    if user_op:
+        # Emails are compared and keyed case-insensitively (lower-cased):
+        # a stored grant for "bob@x.com" must be found by "--remove-user
+        # Bob@x.com", and re-granting "Bob@x.com" at a new level must
+        # overwrite that one entry, never add a second one keyed by the
+        # different case.
+        desired = {p["email"].lower(): p["email"] for p in (state.get("users") or []) if p.get("email")}
+        levels_by_email = {p["email"].lower(): p["level"] for p in (state.get("users") or []) if p.get("email")}
+        for email in remove_user:
+            key = email.lower()
+            desired.pop(key, None)
+            levels_by_email.pop(key, None)
+        for email in user:
+            key = email.lower()
+            desired[key] = key
+            levels_by_email[key] = user_stored
+        body["users"] = [{"email": email, "level": levels_by_email[key]} for key, email in desired.items()]
+
+    resp = api_put(f"/api/sharing/artifact/{artifact_id}", json=body)
     if resp.status_code not in (200, 202):
         _fail(resp, ref=artifact_id)
     result = resp.json()
     typer.echo(f"group_ids={result.get('group_ids')} levels={result.get('levels')}")
+    if result.get("users") is not None:
+        typer.echo(f"users={result.get('users')}")
 
 
 #: Stored sharing level -> product role name, and the names accepted for a
@@ -865,6 +919,7 @@ _SETTINGS_CHOICES: dict[str, tuple[str, ...]] = {
     "--status": ("draft", "final"),
     "--visibility": ("instance", "public"),
     "--audience": ("everyone", "shared"),
+    "--presentation": ("off", "available", "start"),
 }
 
 
@@ -891,6 +946,34 @@ def settings(
     readership: bool | None = typer.Option(
         None, "--readership/--no-readership", help="Record who opens the artifact (see `artifact reads`)"
     ),
+    presentation: str | None = typer.Option(
+        None,
+        "--presentation",
+        help="off | available | start: 'off' drops the reader-menu Present item, 'available' is today's "
+        "behaviour, 'start' opens the reader head straight into presentation mode",
+    ),
+    expires: str | None = typer.Option(
+        None,
+        "--expires",
+        help="YYYY-MM-DD (or a full ISO datetime) to set the status-bar expiry, or 'none' to clear. "
+        "Only settable on a final artifact (set --status final in the same call, if needed).",
+    ),
+    remind_days: str | None = typer.Option(
+        None,
+        "--remind-days",
+        help="N (0-365, 0 = off) for the expiry-reminder lead time, or 'default' to use the "
+        "instance default. Refused with a 409 while an admin enforces one lead time for "
+        "every artifact.",
+    ),
+    remind_editors: bool | None = typer.Option(
+        None, "--remind-editors/--no-remind-editors", help="Also remind Editors, not just the owner"
+    ),
+    remind_agent: str | None = typer.Option(
+        None,
+        "--remind-agent",
+        help="SLUG (or id) of an agent the owner may run, to receive the reminder digest, or 'none' to clear "
+        "(owner or admin only: the agent runs as the owner)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show or change an artifact's settings (People & access and Lifecycle on the detail page).
@@ -902,6 +985,7 @@ def settings(
         ("--status", status),
         ("--visibility", visibility),
         ("--audience", audience),
+        ("--presentation", presentation),
     ):
         if value is not None and value not in _SETTINGS_CHOICES[flag]:
             typer.echo(f"Error: {flag} must be one of {', '.join(_SETTINGS_CHOICES[flag])}", err=True)
@@ -916,9 +1000,34 @@ def settings(
             ("comments_visible", comments_visible),
             ("reader_menu", reader_menu),
             ("readership_enabled", readership),
+            ("presentation", presentation),
         )
         if v is not None
     }
+    if remind_editors is not None:
+        fields["expiry_remind_editors"] = remind_editors
+    if expires is not None:
+        # 'none' clears (sent as explicit JSON null); any other value is
+        # passed through for the server to parse (YYYY-MM-DD or full ISO).
+        fields["expires_at"] = None if expires.strip().lower() == "none" else expires
+    if remind_days is not None:
+        # 'default' resets to the instance default (explicit JSON null),
+        # 'off' is the day-count 0, anything else is the day count itself.
+        low = remind_days.strip().lower()
+        if low == "default":
+            fields["expiry_reminder_days"] = None
+        elif low == "off":
+            fields["expiry_reminder_days"] = 0
+        else:
+            try:
+                fields["expiry_reminder_days"] = int(remind_days)
+            except ValueError:
+                typer.echo("Error: --remind-days must be a number, 'off', or 'default'", err=True)
+                raise typer.Exit(2) from None
+    if remind_agent is not None:
+        # 'none' clears (explicit JSON null); any other value is the agent
+        # slug or id, passed through for the server to resolve.
+        fields["expiry_reminder_agent_id"] = None if remind_agent.strip().lower() == "none" else remind_agent
     row: dict | None = None
     if visibility is not None:
         resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": visibility})
@@ -947,7 +1056,14 @@ def settings(
         "comments_visible",
         "reader_menu",
         "readership_enabled",
+        "presentation",
         "has_password",
+        "expires_at",
+        "expiry_reminder_days",
+        "effective_expiry_reminder_days",
+        "expiry_reminder_enforced",
+        "expiry_remind_editors",
+        "expiry_reminder_agent_id",
     ):
         if key in row:
             typer.echo(f"{key}={row[key]}")
@@ -1238,7 +1354,7 @@ def webhook_add(
     events: str = typer.Option(
         "read,version,comment",
         "--events",
-        help="Comma-separated subset of read,version,comment",
+        help="Comma-separated subset of read,version,comment,expiry (expiry: the scheduled expiry reminder)",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

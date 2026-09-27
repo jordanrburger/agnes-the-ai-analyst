@@ -170,9 +170,11 @@ def test_guidance_follows_the_brief_outline(path: Path):
 
 
 @pytest.mark.parametrize("path", _paths(), ids=lambda p: p.stem)
-def test_fonts_are_google_fonts_css2_links_only(path: Path):
+def test_fonts_reference_the_bundled_stylesheet_only(path: Path):
+    """The samples ship self-hosted (no third-party font-provider request on
+    open); a system with fonts names exactly the bundled stylesheet."""
     for font in _load(path)["bundle"].get("fonts") or []:
-        assert font["href"].startswith("https://fonts.googleapis.com/css2?"), font
+        assert font["href"] == "/_static/fonts/fonts.css", font
 
 
 @pytest.mark.parametrize("path", _paths(), ids=lambda p: p.stem)

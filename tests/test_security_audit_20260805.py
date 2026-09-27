@@ -438,10 +438,6 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "artifacts review page: the iframe src is built from an html-escaped share id and an int version, not a SQL identifier",
     ),
     (
-        r'import mermaid from "\{',
-        "artifacts designkit: a JavaScript ES-module import specifier inside the generated starter page, not a SQL identifier",
-    ),
-    (
         r'src/artifacts/tokens\.py:\d+:.*f\'"\{name\}"\'',
         "artifacts tokens: a CSS font-family value quoted when it contains spaces (CSS grammar), not a SQL identifier",
     ),

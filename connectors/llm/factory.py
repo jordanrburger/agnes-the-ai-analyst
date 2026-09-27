@@ -32,6 +32,17 @@ MODEL_TIERS: dict[str, str] = {
 }
 
 
+#: Current Claude models, newest first — what an admin is offered when the
+#: provider cannot list its own models (Vertex, or a listing that failed).
+#: Keep only models worth picking today; update with MODEL_TIERS.
+CURRENT_CLAUDE_MODELS: tuple[str, ...] = (
+    "claude-opus-5-5",
+    "claude-fable-5-1",
+    "claude-sonnet-5",
+    "claude-haiku-4-5-20251001",
+)
+
+
 def resolve_model_tier(tier: str) -> str:
     """Map an abstract tier ('haiku'|'sonnet'|'opus') to a concrete model ID.
 

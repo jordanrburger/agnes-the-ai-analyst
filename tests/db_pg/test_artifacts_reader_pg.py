@@ -147,6 +147,52 @@ def test_head_document_streams_with_the_menu_appended(client, published):
     assert response.headers["content-security-policy"].startswith("sandbox allow-scripts")
 
 
+def test_direct_grant_new_badge_clears_on_open_even_with_readership_off(client, published, monkeypatch):
+    """End to end (fix round 1, CRITICAL 1): a direct grantee's "New" badge
+    clears the first time they open the artifact through the reader host,
+    even though this artifact never turned `readership_enabled` on — the
+    badge must not depend on `artifact_reads`."""
+    from app.artifacts import reader_auth
+
+    repo = published["repo"]
+    artifact_id = published["artifact"]["id"]
+    share = published["artifact"]["share_id"]
+    assert published["artifact"].get("readership_enabled") in (None, False)
+
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO users (id, email, created_at) VALUES ('grantee1', 'g1@example.com', now()) "
+                "ON CONFLICT DO NOTHING"
+            )
+        )
+        repo.replace_user_grants(conn, artifact_id, {"grantee1": "read"}, actor_id=OWNER)
+
+    rows, _total = repo.list_view("grantee1", group_ids=[], view="shared")
+    assert next(r for r in rows if r["id"] == artifact_id)["new_for_me"] is True
+
+    monkeypatch.setattr(
+        reader_auth,
+        "_viewer_user",
+        lambda request, host: (
+            {"id": "grantee1", "name": "Grantee"} if request.headers.get("x-test-user") == "grantee1" else None
+        ),
+    )
+    monkeypatch.setattr(reader_auth, "reader_level", lambda user, pub: "read")
+
+    response = client.get(f"/p/{share}", headers={"x-test-user": "grantee1"})
+    assert response.status_code == 200
+
+    rows, _total = repo.list_view("grantee1", group_ids=[], view="shared")
+    assert next(r for r in rows if r["id"] == artifact_id)["new_for_me"] is False
+    # Never wrote a readership row -- the marker is entirely independent.
+    with repo.engine.begin() as conn:
+        reads = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_reads WHERE artifact_id = :pid"), {"pid": artifact_id}
+        ).scalar()
+    assert reads == 0
+
+
 def test_raw_is_byte_identical_to_the_stored_object(client, published):
     share = published["artifact"]["share_id"]
     version = published["repo"].get_version(published["artifact"]["id"], 2)
@@ -159,11 +205,31 @@ def test_meta_and_versions_report_the_real_rows(client, published):
     assert meta["head_version"] == 2
     assert meta["protected"] is False
     assert meta["title"] == "Quarterly report"
+    assert meta["expires_at"] is None
 
     versions = client.get(f"/p/{share}/versions").json()
     assert [row["number"] for row in versions["versions"]] == [2, 1]
     assert versions["versions"][0]["is_head"] is True
     assert versions["versions"][0]["note"] == "added a paragraph"
+
+
+def test_meta_exposes_expires_at(client, published):
+    """Task 10: the status bar's expiry, when the artifact is final.
+
+    Task 11: T-separated (``.isoformat()``), never space-separated (``str()``
+    on a ``datetime``) -- the status bar's JS ``Date`` parses the former in
+    every engine, including Safari, and mis-parses the latter.
+    """
+    from datetime import UTC, datetime
+
+    svc, artifact_id = published["service"], published["artifact"]["id"]
+    svc.update_settings(actor={"id": OWNER}, artifact_id=artifact_id, status="final", expires_at="2026-12-31")
+    share = published["artifact"]["share_id"]
+    meta = client.get(f"/p/{share}/meta").json()
+    assert meta["status"] == "final"
+    assert "T" in meta["expires_at"], meta["expires_at"]
+    assert " " not in meta["expires_at"], meta["expires_at"]
+    assert datetime.fromisoformat(meta["expires_at"]).astimezone(UTC).isoformat() == "2027-01-01T00:00:00+00:00"
 
 
 def test_diff_and_source_and_export_come_from_the_service(client, published):

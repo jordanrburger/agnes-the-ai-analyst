@@ -128,6 +128,63 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestArtifactsUsageTelemetrySmoke:
+    """Workspace usage telemetry admin surface. The auth-header vault row is
+    ``system_secrets`` (a frozen pre-A3 pair), so its round trip works on both
+    backends; status and Send test read the Postgres-only delivery state and
+    answer the typed ``501`` on DuckDB. Behaviour (rate limit, partial
+    success, header safety) is in tests/test_admin_artifacts_usage_telemetry.py."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/artifacts/usage-telemetry/headers",
+        "PUT /api/admin/artifacts/usage-telemetry/headers",
+        "DELETE /api/admin/artifacts/usage-telemetry/headers",
+        "GET /api/admin/artifacts/usage-telemetry/status",
+        "POST /api/admin/artifacts/usage-telemetry/test",
+    }
+    _BASE = "/api/admin/artifacts/usage-telemetry"
+
+    def test_headers_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = f"{self._BASE}/headers"
+            assert c.get(path, headers=h).json() == {"has_value": False}
+            assert c.put(path, json={"value": "authorization=Bearer smoke-tok"}, headers=h).status_code == 204
+            r = c.get(path, headers=h)
+            assert r.status_code == 200 and r.json() == {"has_value": True}
+            assert "smoke-tok" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.get(path, headers=h).json() == {"has_value": False}
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+    def test_status_and_send_test(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        status = c.get(f"{self._BASE}/status", headers=h)
+        sent = c.post(f"{self._BASE}/test", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (status, sent):
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert status.status_code == 200, status.text
+        assert {"enabled", "backlog", "paused", "rejected_records"} <= set(status.json())
+        # No endpoint configured: the answer is a failed test, never an error.
+        assert sent.status_code == 200, sent.text
+        assert sent.json()["ok"] is False
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get(f"{self._BASE}/headers", headers=h).status_code == 403
+        assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
+
+
 class TestKeboolaLoginProjectsSmoke:
     """Select-mode Keboola project import surface. Depth per this file's
     contract: status + top-level shape. The default mode is ``disabled``,
@@ -4515,6 +4572,11 @@ KNOWN_UNTESTED = {
     # tests/db_pg/test_artifacts_list_api_pg.py; not duplicated here.
     "GET /api/artifacts/tags",
     "PUT /api/artifacts/{artifact_id}/tags",
+    # People search (spec 2026-09-25 Task 5) — PG-only; the repo query,
+    # the 422/401/429 gates and the DuckDB 501 fail-clean are all covered
+    # end to end by tests/db_pg/test_artifacts_people_search_pg.py; not
+    # duplicated here.
+    "GET /api/artifacts/people",
     # Link resolution — PG-only; needs a created artifact. Covered by
     # tests/db_pg/test_artifacts_api_pg.py.
     "GET /api/artifacts/by-share/{share_id}",
@@ -4945,6 +5007,10 @@ KNOWN_UNTESTED = {
     # covered by tests/test_artifacts_summaries_admin.py.
     "GET /api/admin/artifacts/summaries",
     "PUT /api/admin/artifacts/summaries",
+    # Security-check model picker: instance config + a model call,
+    # backend-independent; covered by tests/test_artifacts_code_review_model_picker.py.
+    "GET /api/admin/artifacts/code-review/models",
+    "POST /api/admin/artifacts/code-review/test",
     "GET /api/design-systems",
     "POST /api/design-systems",
     "GET /api/design-systems/{ref}",

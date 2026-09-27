@@ -71,6 +71,17 @@
   .pd-form-row .ds-drawer__select > .fbar-select { display: flex; }
   .pd-form-row .ds-drawer__checkbox-field { flex: 0 0 auto; align-self: center; }
   .pd-form-row .btn { flex: 0 0 auto; }
+  /* A settings panel with more than one line of fields reuses the drawer's
+     two-column `.ds-drawer__row` grid (drawer.css) rather than the flex-wrap
+     strip above, so Lifecycle's Status/Valid-until and Remind/Send-to-agent
+     pairs line up. In a page card the select stacks its label above itself
+     like every text field beside it — the drawer's side-by-side
+     `.ds-drawer__select` flex layout would drop the control lower than its
+     neighbour. Same overrides as `.pd-form-row` above. */
+  .detail-section .ds-drawer__row .ds-drawer__select { display: block; }
+  .detail-section .ds-drawer__row .ds-drawer__select > label { display: block; margin-bottom: 5px; }
+  .detail-section .ds-drawer__row .ds-drawer__select > .fbar-select { display: flex; width: 100%; }
+  .pd-form-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
   .pd-note { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-muted); }
   .pd-comments__scope { margin: 0 0 10px; padding: 8px 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-comments__scope[hidden] { display: none; }
@@ -358,7 +369,7 @@
 {% set _reach_choices = [
      {'value': 'public', 'title': 'Public link', 'desc': 'Anyone with the link can open it, signed in or not.'},
      {'value': 'everyone', 'title': 'Everyone signed in', 'desc': 'Everyone signed in to ' ~ config.INSTANCE_NAME ~ ' can open it.'},
-     {'value': 'groups', 'title': 'Only the groups above', 'desc': 'Only you and the groups listed above.'},
+     {'value': 'groups', 'title': 'Only the people and groups above', 'desc': 'Only you and the people and groups listed above.'},
    ] %}
 {% set _reach_label = {'public': 'Public link', 'everyone': 'Everyone signed in', 'groups': 'Only the shared groups'}[_reach_choice] %}
 {% set _role = {'read': 'Reader', 'contribute': 'Commenter', 'manage': 'Editor', 'owner': 'Owner', 'admin': 'Admin'} %}
@@ -435,19 +446,20 @@
   <button type="button" class="pd-sections-bar__btn" data-sections-all="closed">Collapse all</button>
 </div>
 
-{# ── People & access (PO, 2026-09-23) ────────────────────────────────────
+{# ── People & access (PO, 2026-09-23; reader menu moved out 2026-09-26) ───
    Sharing lives on the page, not only behind a small dialog: the owner,
-   the groups with access and their role, who can open the link, who may
-   comment and who sees the comments, and the reader menu. ONE place —
-   the Lifecycle panel keeps only Draft/Final.
+   the groups with access and their role, who can open the link, and who
+   may comment and who sees the comments. What a reader sees on the
+   document itself (presentation, the reader menu) is a different question
+   and lives in the For readers panel; the Lifecycle panel keeps only
+   Draft/Final.
 
    Every write goes through the existing APIs, which validate everything:
    groups + levels → `PUT /api/sharing/artifact/{id}` (owner/admin),
    the link → `PUT …/visibility` (owner) + `instance_audience` in
-   `PATCH /api/artifacts/{id}` (manage), the two comment toggles and the
-   reader menu → the same PATCH. So the owner edits all of it, an Editor
-   edits the toggles, and anybody else reads it — a control the API would
-   refuse is not drawn. #}
+   `PATCH /api/artifacts/{id}` (manage), the two comment toggles → the same
+   PATCH. So the owner edits all of it, an Editor edits the toggles, and
+   anybody else reads it — a control the API would refuse is not drawn. #}
 {% set _access_live = pub.status != 'trashed' %}
 {% set _edit_groups = can_owner and _access_live %}
 {% set _edit_rules = can_manage and _access_live %}
@@ -456,7 +468,6 @@
 <div class="pd-access" id="pd-access-panel"
      data-edit-groups="{{ 'true' if _edit_groups else 'false' }}"
      data-edit-rules="{{ 'true' if _edit_rules else 'false' }}"
-     data-reader-menu="{{ 'true' if pub.reader_menu else 'false' }}"
      data-reach="{{ _reach_choice }}">
   <div class="pd-access__block">
     <h3 class="pd-access__title">Groups with access</h3>
@@ -466,7 +477,7 @@
         <thead><tr><th>Group</th><th class="num pd-access__members">Members</th><th>Role</th>{% if _edit_groups %}<th aria-label="Actions"></th>{% endif %}</tr></thead>
         <tbody id="pd-access-tbody">
           {% for g in shared_with %}
-          <tr data-access-group="{{ g.id }}" data-access-name="{{ g.name }}"{% if g.is_everyone %} data-access-everyone{% endif %}>
+          <tr data-access-group="{{ g.id }}" data-access-name="{{ g.name }}"{% if g.is_everyone %} data-access-everyone{% endif %}{% if _edit_groups and g.foreign %} data-foreign="true"{% endif %}>
             <td>{{ g.name }}{% if g.is_everyone %}<span class="pd-sub">everyone signed in</span>{% endif %}</td>
             <td class="num pd-access__members">{{ g.members if (g.members is defined and g.members is not none) else '—' }}</td>
             <td>
@@ -502,6 +513,42 @@
     <p class="pd-note">You can add the groups you belong to. A new group starts as Reader.</p>
     {% endif %}
   </div>
+
+  {% if _edit_groups %}
+  {# People with access — direct, per-person grants (migration 0167).
+     Owner-only like the group edit controls above: naming individuals is a
+     step further than naming a group, so it is not shown read-only to
+     every viewer the way "Groups with access" is. #}
+  <div class="pd-access__block">
+    <h3 class="pd-access__title">People with access</h3>
+    <div class="data-table-wrap">
+      <table class="data-table pd-access__groups" id="pd-people-table">
+        <thead><tr><th>Person</th><th>Role</th><th aria-label="Actions"></th></tr></thead>
+        <tbody id="pd-people-list">
+          {% for u in shared_users %}
+          <tr data-people-user="{{ u.user_id }}" data-people-email="{{ u.email }}">
+            <td class="pd-people-name" data-name="{{ u.name or u.email }}" data-email="{{ u.email }}"></td>
+            <td>
+              <span class="fbar-select"><select data-people-level aria-label="Role for {{ u.name or u.email }}">
+                {% for lv in ('read', 'contribute', 'manage') %}<option value="{{ lv }}"{% if u.level == lv %} selected{% endif %}>{{ _role[lv] }}</option>{% endfor %}
+              </select></span>
+            </td>
+            <td class="pd-actions-cell"><button type="button" class="btn btn-secondary btn-sm" data-people-remove aria-label="Remove {{ u.name or u.email }}">Remove</button></td>
+          </tr>
+          {% endfor %}
+          <tr id="pd-people-empty"{% if shared_users %} hidden{% endif %}><td colspan="3">Not shared with any person directly yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="pd-access__add">
+      <input type="search" id="pd-people-add-input" list="pd-people-add-options"
+             placeholder="Search people by name or email…" aria-label="Person to add" autocomplete="off">
+      <datalist id="pd-people-add-options"></datalist>
+      {{ ds.button('Add person', variant='secondary', size='sm', id='pd-people-add') }}
+    </div>
+    <p class="pd-note">A person added here gets Reader access; change the role before saving.</p>
+  </div>
+  {% endif %}
 
   <div class="pd-access__block">
     <h3 class="pd-access__title">Who can open the link</h3>
@@ -543,15 +590,6 @@
       {% else %}
       <p class="pd-access__value">{{ 'Anyone who can open it may comment' if pub.comments_open else 'Only Commenters and Editors may comment' }}</p>
       <p class="pd-note">{{ 'Comments are visible to everyone who can open it.' if pub.comments_visible else 'Each person sees only their own comments; Editors see all.' }}</p>
-      {% endif %}
-    </div>
-    <div class="pd-access__block">
-      <h3 class="pd-access__title">What readers see</h3>
-      {% if _edit_rules %}
-      {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu,
-           hint='A small menu on the document with comment, versions and copy-link actions.') }}
-      {% else %}
-      <p class="pd-access__value">Reader menu {{ 'on' if pub.reader_menu else 'off' }}</p>
       {% endif %}
     </div>
   </div>
@@ -749,20 +787,81 @@
 {{ detail.section_open('Lifecycle', icon='edit', id='pd-settings', collapse='artifact-settings',
      status=('Final' if pub.status == 'final' else 'Draft'), collapsed=True) }}
   {# Draft/Final only. Who can open the link, comments and the reader menu
-     are in People & access — one place for everything about who may do
-     what. #}
+     are in People & access; presentation and the reader menu live in
+     For readers — one place for everything about what readers see. #}
   <p class="pd-note">Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge.</p>
-  <div class="pd-form-row">
+  <div class="ds-drawer__row">
     {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
          {'value': 'draft', 'label': 'Draft'}, {'value': 'final', 'label': 'Final'}]) }}
-    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
+    {# Expiry (spec §2, status bar): only meaningful on a final artifact, so
+       it starts disabled and js/artifacts.js flips it live with the status
+       select. #}
+    {{ ds.drawer_field(id='pd-expires', label='Valid until', type='date',
+         value=(pub.expires_at | expiry_date_input),
+         attrs=('' if pub.status == 'final' else 'disabled')) }}
   </div>
+  {# Expiry-reminder settings (migration 0168, spec §1 Settings): the day
+     count is disabled with an explanation while an admin enforces one lead
+     time for every artifact; the editor checkbox and agent stay editable
+     either way. `#lifecycle` (js/detail_sections.js `openHashTarget`) opens
+     this panel and js/artifacts.js focuses `pd-expires` on it. #}
+  <div class="ds-drawer__row">
+    {{ ds.drawer_field(id='pd-remind-days', label='Remind before expiry (days)', type='number',
+         value=(pub.expiry_reminder_days if pub.expiry_reminder_days is not none else ''),
+         placeholder='Default (' ~ pub.effective_expiry_reminder_days ~ ')',
+         hint=('An admin enforces one reminder lead time for every artifact.'
+               if pub.expiry_reminder_enforced else
+               '0 turns reminders off; leave blank for the instance default.'),
+         attrs=('min="0" max="365" step="1"' ~ (' disabled' if pub.expiry_reminder_enforced else ''))) }}
+    {# The agent runs as the owner, so only the owner (or an admin) picks it
+       (`403 agent_owner_only` otherwise); an Editor sees it, disabled. #}
+    {{ ds.drawer_field(id='pd-remind-agent', label='Send to agent', type='text',
+         value=remind_agent_ref, placeholder='Agent slug (optional)',
+         hint=(none if can_owner else 'Only the owner can choose the agent — it runs as the owner.'),
+         attrs=('' if can_owner else 'disabled')) }}
+  </div>
+  {{ ds.drawer_checkbox(id='pd-remind-editors', label='Also remind editors',
+       checked=pub.expiry_remind_editors) }}
+  <p class="pd-note" id="lifecycle">Expiry marks the content as out of date; it does not remove
+    access or stop live data.</p>
   {# A teaser, not a feature: nothing here writes anything. The link opens the
      "Report a problem" dialog with a prefilled title when it exists on this
      instance (js/artifacts.js hides the link otherwise). #}
   <p class="pd-note pd-lifecycle__soon" id="pd-library-teaser">Coming soon: add a Final artifact to the Library as company
     knowledge, so agents and colleagues can find and reuse it.
     <a href="#" id="pd-library-teaser-link" hidden>Tell us what you would need →</a></p>
+  <div class="pd-form-actions">
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
+{# ── For readers (PO, 2026-09-26) ─────────────────────────────────────────
+   Presentation used to sit inside Lifecycle and the reader menu inside
+   People & access; neither is a lifecycle or an access-control question —
+   both are about what a reader sees when they open the document, so they
+   share one panel. Manage-only, same gate as Lifecycle and as the reader
+   menu had in People & access (Editor and above). Written with its own
+   Save through the same `PATCH /api/artifacts/{id}` Lifecycle already
+   uses — `presentation` and `reader_menu` are just two more fields on it. #}
+{% if can_manage and pub.status != 'trashed' %}
+{{ detail.section_open('For readers', icon='play', id='pd-readers', collapse='artifact-readers',
+     status=(pub.presentation or 'available') | capitalize) }}
+  <p class="pd-note">What a reader sees when they open this document — whether it plays as a
+    slide presentation, and whether the small reader menu (comment, versions, copy-link) shows.</p>
+  <div class="pd-form-row">
+    {# Presentation mode (fix round 2, spec §3 Entry): whether the reader
+       menu offers "Present" and whether the reader head opens straight into
+       it. Defaults to 'available' -- today's behaviour, unchanged. #}
+    {{ ds.drawer_select(id='pd-presentation', label='Presentation', selected=(pub.presentation or 'available'),
+         hint='Whether readers can turn this document into a slide presentation.', options=[
+         {'value': 'off', 'label': 'Off'},
+         {'value': 'available', 'label': 'Available from the menu'},
+         {'value': 'start', 'label': 'Open as a presentation'}]) }}
+    {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu,
+         hint='A small menu on the document with comment, versions and copy-link actions.') }}
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-readers') }}
+  </div>
 {{ detail.section_close() }}
 {% endif %}
 
@@ -972,6 +1071,7 @@
      {'value': 'version', 'label': 'New version', 'desc': 'A new version was published.', 'on': True},
      {'value': 'comment', 'label': 'Comment', 'desc': 'Someone commented — on a passage or on the whole document.', 'on': True},
      {'value': 'read', 'label': 'Read', 'desc': 'Someone opened it.', 'on': False},
+     {'value': 'expiry', 'label': 'Expiry', 'desc': 'It is about to expire, or has expired — timed by the reminder under Lifecycle.', 'on': False},
    ] %}
 {# An Admin opening someone else's artifact is a reader who happens to hold
    god-mode: they get "Watch", not the owner's webhooks. #}

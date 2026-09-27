@@ -52,9 +52,10 @@ import logging
 import re
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.artifacts import usage_telemetry
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
@@ -121,7 +122,17 @@ READ_WINDOW_SECONDS = 900
 #: The closed vocabulary of change-webhook events (spec §3). A webhook's
 #: ``events`` is a non-empty subset of this tuple; ``read`` is for owner
 #: webhooks only (a reader's watch takes ``version`` and ``comment``).
-WEBHOOK_EVENTS = ("read", "version", "comment")
+#: ``expiry`` is an owner-webhook kind too: the scheduled expiry reminder
+#: (``app.worker.kinds_artifact_expiry``) sends ``kinds:
+#: ["expiry.expiring"|"expiry.expired"]``; it never goes through
+#: :meth:`ArtifactsService.notify_changed`.
+WEBHOOK_EVENTS = ("read", "version", "comment", "expiry")
+
+#: What a webhook created without an explicit ``events`` list subscribes to:
+#: every kind EXCEPT ``expiry``, which is opt-in only (spec 2026-09-26 §1).
+#: The CLI (``agnes artifact webhook add``) and the MCP tool
+#: (``artifact_webhook_add``) default to the same list.
+DEFAULT_WEBHOOK_EVENTS = ("read", "version", "comment")
 
 #: A document comment: one long Markdown contribution to one version. The
 #: body bound is in BYTES (UTF-8) — it is what the row costs — and is far
@@ -161,8 +172,25 @@ _SETTINGS_FIELDS = frozenset(
         "comments_open",
         "comments_visible",
         "readership_enabled",
+        "expires_at",
+        "presentation",
+        # Expiry-reminder settings (migration 0168, spec §1 Settings).
+        "expiry_reminder_days",
+        "expiry_remind_editors",
+        "expiry_reminder_agent_id",
     }
 )
+
+#: Days an explicit ``expiry_reminder_days`` may hold; ``0`` is "off",
+#: ``None`` is "use the instance default" and is not in this range check.
+_MIN_REMINDER_DAYS, _MAX_REMINDER_DAYS = 0, 365
+
+#: ``presentation`` values a settings patch may set (fix round 2). ``off`` —
+#: no "Present" item in the reader menu (``#present`` still works); a mode
+#: change is never fatal to an entry already in flight. ``available`` is the
+#: default -- today's behaviour. ``start`` -- the reader head opens straight
+#: into presentation mode.
+_PRESENTATION_MODES = ("off", "available", "start")
 
 #: ``status`` values a settings patch may set. ``trashed`` is reachable only
 #: through :meth:`ArtifactsService.trash`, which also stamps
@@ -172,6 +200,8 @@ _SETTABLE_STATUSES = ("draft", "final")
 
 #: ``"<ds_id>@<n>"`` — an id (or slug) and an immutable version number.
 _DS_REF_RE = re.compile(r"^(?P<ref>[A-Za-z0-9_-]{1,64})@(?P<number>\d{1,9})$")
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _utc_day() -> str:
@@ -192,6 +222,33 @@ def _one_of(name: str, value: Any, allowed: tuple[str, ...]) -> str:
     if value not in allowed:
         raise InvalidContent(f"{name} must be one of {', '.join(allowed)}")
     return str(value)
+
+
+def parse_expiry(value: str) -> datetime:
+    """Parse a settings-patch ``expires_at`` value (spec §2, status bar).
+
+    A bare ``YYYY-MM-DD`` means "valid through that whole day (UTC)": the
+    status bar must read "Valid until <date>" all day and flip to "Expired"
+    only at the NEXT day's 00:00 UTC, so the stored instant is the start of
+    the day AFTER the one given. A full ISO datetime is taken as given,
+    normalized to UTC (a naive one is treated as already UTC).
+    """
+    text = value.strip()
+    # A well-shaped but impossible date (``2026-02-30``) raises ValueError,
+    # and the last representable day (``9999-12-31``) overflows on the +1 day
+    # boundary or the UTC shift — both are the caller's bad input, not a 500.
+    try:
+        if _ISO_DATE_RE.match(text):
+            day = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=UTC)
+            return day + timedelta(days=1)
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC)
+    except (ValueError, OverflowError):
+        raise ArtifactError(
+            "invalid_expiry", 422, f"expires_at must be a YYYY-MM-DD date or an ISO datetime, got {value!r}"
+        ) from None
 
 
 class ArtifactsService:
@@ -549,7 +606,14 @@ class ArtifactsService:
             summary=summary,
             keywords=keywords,
         )
-        return self._decorated(self._require(artifact["id"]))
+        created = self._require(artifact["id"])
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_VERSION,
+            created,
+            actor=actor,
+            attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
+        )
+        return self._decorated(created)
 
     def submit_version(
         self,
@@ -597,6 +661,12 @@ class ArtifactsService:
             keywords=keywords,
         )
         self.notify_changed(artifact_id, "version")
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_VERSION,
+            artifact_id,
+            actor=actor,
+            attributes={"agnes.version.action": "publish", "agnes.artifact.version": written.get("number")},
+        )
         return written
 
     def require_summary_editor(self, *, actor: Any, artifact_id: str, number: int) -> dict:
@@ -684,6 +754,12 @@ class ArtifactsService:
             )
         self._delete_version_rows(artifact_id, number, recompute_head=True)
         self.notify_changed(artifact_id, "version")
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_VERSION,
+            artifact_id,
+            actor=actor,
+            attributes={"agnes.version.action": "delete", "agnes.artifact.version": number},
+        )
 
     def set_head(self, *, actor: Any, artifact_id: str, mode: str, number: int | None = None) -> dict:
         """Pin the head to one version, or follow the latest live one."""
@@ -704,7 +780,14 @@ class ArtifactsService:
             self.repo.recompute_head(conn, artifact_id)
         self.notify_changed(artifact_id, "version")
         self._request_code_review(artifact_id)
-        return self._decorated(self._require(artifact_id))
+        headed = self._require(artifact_id)
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_VERSION,
+            headed,
+            actor=actor,
+            attributes={"agnes.version.action": f"head.{mode}", "agnes.artifact.version": headed.get("head_version")},
+        )
+        return self._decorated(headed)
 
     # ------------------------------------------------------------------
     # settings, sharing, lifecycle
@@ -737,42 +820,258 @@ class ArtifactsService:
                 patch[name] = bool(value)
             elif name == "readership_enabled":
                 patch["readership_enabled"] = bool(value)
+            elif name == "presentation":
+                if value not in _PRESENTATION_MODES:
+                    raise ArtifactError(
+                        "invalid_presentation",
+                        422,
+                        f"presentation must be one of {', '.join(_PRESENTATION_MODES)}, got {value!r}",
+                    )
+                patch["presentation"] = str(value)
+            elif name == "expires_at":
+                # ``null`` clears; the validation that it may only be set on
+                # a ``final`` artifact happens row-locked in
+                # :meth:`_write_settings`, where the resulting status (this
+                # patch's own ``status``, if any, else the stored one) is
+                # known for certain.
+                patch["expires_at"] = parse_expiry(value) if value is not None else None
+            elif name == "expiry_reminder_days":
+                # Locked whenever the instance enforces one lead time —
+                # `null` (reset to default), `0` (off) and an explicit count
+                # all count as "changing the day count" (spec §1 Settings);
+                # only the editor checkbox and the agent stay editable.
+                if self.config.get("expiry_reminders_enforce"):
+                    raise ArtifactError(
+                        "expiry_reminder_enforced",
+                        409,
+                        "this instance enforces one reminder lead time for every artifact",
+                        hint="ask an admin to change artifacts.expiry_reminders.default_days, "
+                        "or turn off artifacts.expiry_reminders.enforce",
+                    )
+                # ``null`` resets to the instance default; an omitted key
+                # (never reaches this loop) leaves it untouched — same
+                # explicit-null convention as ``expires_at`` above.
+                if value is None:
+                    patch["expiry_reminder_days"] = None
+                    continue
+                days = int(value)
+                if not (_MIN_REMINDER_DAYS <= days <= _MAX_REMINDER_DAYS):
+                    raise ArtifactError(
+                        "invalid_reminder_days",
+                        422,
+                        f"expiry_reminder_days must be between {_MIN_REMINDER_DAYS} and "
+                        f"{_MAX_REMINDER_DAYS}, or null for the instance default",
+                    )
+                patch["expiry_reminder_days"] = days
+            elif name == "expiry_remind_editors":
+                patch["expiry_remind_editors"] = bool(value)
+            elif name == "expiry_reminder_agent_id":
+                from app.artifacts.access import at_least
+
+                # The agent runs as the OWNER, so choosing it is the owner's
+                # call (or an admin's): an Editor must not be able to start
+                # runs under someone else's identity. Re-sending the stored
+                # value is not a change and stays open to Editors; any other
+                # Editor write — including one naming an agent that does not
+                # resolve, so the answer never probes the owner's agents — is
+                # a 403. "Owner" means the human owner (or an admin): a
+                # restricted principal (agent / co-session / data-app viewer)
+                # never qualifies, even at ``owner`` level on an artifact it
+                # published — the agent would later run as the PERSON.
+                owner_level = at_least(self._level(actor, artifact), "owner") and not self._restricted(actor)
+                unresolved = False
+                try:
+                    agent_id = (
+                        None if value is None else self._resolve_reminder_agent(artifact.get("owner_user_id"), value)
+                    )
+                except ArtifactError:
+                    if owner_level:
+                        raise
+                    agent_id, unresolved = None, True
+                if not owner_level and (unresolved or agent_id != artifact.get("expiry_reminder_agent_id")):
+                    raise ArtifactError(
+                        "agent_owner_only",
+                        403,
+                        "only the artifact's owner can choose the agent that receives its expiry reminders",
+                        hint="ask the owner to set it; the agent runs under the owner's identity",
+                    )
+                patch["expiry_reminder_agent_id"] = agent_id
         if "instance_audience" not in patch:
-            return self._decorated(self._write_settings(artifact_id, patch, bump=False))
+            return self._decorated(self._write_settings(artifact_id, patch, bump=False, actor=actor))
         # A change of reach: same per-artifact lock as sharing and the data
         # settings, re-reading the row the rule is checked against.
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
-            self._require_reach_covered(artifact, instance_audience=patch["instance_audience"])
+            self._reauthorize(actor, artifact, "manage")
+            self._require_reach_covered(artifact, actor=actor, instance_audience=patch["instance_audience"])
             widened = patch["instance_audience"] != artifact.get("instance_audience")
-            written = self._write_settings(artifact_id, patch, bump=widened)
+            written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
         return self._decorated(written)
 
-    def _require_reach_covered(
-        self, artifact: dict, *, visibility: str | None = None, instance_audience: str | None = None
-    ) -> None:
-        """Refuse a visibility/audience change that would open a ``shared``
-        artifact to more people than its backing account may serve — the
-        same ``409 audience_exceeded`` as the sharing API (spec §2.1)."""
-        from src.artifacts.audience import audience_covers
+    def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:
+        """Re-derive the caller's level from ``artifact`` — the row re-read
+        under the reach lock — and refuse when it no longer reaches ``required``.
 
-        if not audience_covers(
+        The route resolved the level before the lock
+        (``require_artifact_level``), so without this an ownership transfer
+        or a revoked Editor grant that committed while this write waited for
+        the lock let a caller who had just lost that authority change who the
+        artifact's data reaches (``formal/artifact_sharing``,
+        ``NoUnauthorisedWrite``). The sharing PUT re-authorises the same way.
+        The per-artifact ``level`` an ``actor`` dict carries is deliberately
+        ignored here, and so is a pre-computed ``is_admin`` flag: Admin
+        authority is re-derived from the caller's CURRENT Admin group
+        membership, read under the lock like the owner and the grants. A
+        caller the route resolved as ``admin`` whose membership was revoked
+        while this write waited is refused (PR #2969 review, round 3).
+        ``is_user_admin`` reads the membership from the database on every
+        call (the resolver is cache-less, see ``app/auth/access.py``), so the
+        answer reflects a revocation that committed while this write waited;
+        ``tests/db_pg/test_artifacts_reach_races_pg.py::test_revoked_admin_*``
+        pin that for every caller of this method.
+        """
+        from app.artifacts.access import at_least
+
+        fresh = (
+            {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
+        )
+        level = self._level(fresh, artifact)
+        if at_least(level, required):
+            return
+        user_id = self._user_id(actor, required=False)
+        if user_id and not self._restricted(actor):
+            from app.auth.access import is_user_admin
+
+            if is_user_admin(user_id):
+                return
+        if level is None:
+            raise NotFound("no such artifact")
+        raise InsufficientLevel(f"this change needs the {required} level")
+
+    def _require_reach_covered(
+        self,
+        artifact: dict,
+        *,
+        actor: Any = None,
+        visibility: str | None = None,
+        instance_audience: str | None = None,
+    ) -> None:
+        """Refuse a visibility/audience change that would leave a ``shared``
+        artifact reaching more people than its backing account may serve —
+        the same ``409 audience_exceeded`` as the sharing API (spec §2.1).
+
+        Judged on the RESULTING audience, so a link change that narrows
+        (public -> instance, everyone -> shared) is still refused while the
+        stored sharing is uncovered (product decision, PR #2969): the refusal
+        then says so, names who is not covered and lists the three ways out
+        (:func:`src.artifacts.audience.audience_hint`). People are named to
+        the owner and Admins only; an Editor gets a count.
+        """
+        from src.artifacts.audience import audience_covers, audience_exceeded, audience_gap, reaches_everyone
+
+        artifact_id = str(artifact["id"])
+        groups = self.share_group_ids(artifact_id)
+        users = self.share_user_ids(artifact_id)
+        if audience_covers(
+            artifact, groups, grant_user_ids=users, visibility=visibility, instance_audience=instance_audience
+        ):
+            return
+        widens = reaches_everyone(artifact, visibility=visibility, instance_audience=instance_audience) and (
+            not reaches_everyone(artifact)
+        )
+        gap = audience_gap(
             artifact,
-            self.share_group_ids(str(artifact["id"])),
+            groups,
+            grant_user_ids=users,
             visibility=visibility,
             instance_audience=instance_audience,
-        ):
-            raise ArtifactError(
-                "audience_exceeded",
-                409,
+            name_people=self._names_people(actor, artifact),
+        )
+        if widens:
+            raise audience_exceeded(
                 "this change would open the artifact to people its backing account may not serve",
-                hint="keep the narrower setting, or ask an admin to add Everyone to the account's artifact audience",
+                gap,
+                first_option="keep the narrower setting",
             )
+        raise audience_exceeded(
+            "this artifact is already shared with people its backing account may not serve, "
+            "so its link setting cannot change until that is fixed",
+            gap,
+        )
 
-    def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool) -> dict:
+    def _names_people(self, actor: Any, artifact: dict) -> bool:
+        """Whether a refusal may NAME individual grantees to this caller —
+        the owner or an Admin, the audience of the detail page's People
+        list (``app/artifacts/reach_summary.py``)."""
+        if actor is None:
+            return False
+        try:
+            return self._level(actor, artifact) in ("owner", "admin")
+        except Exception:  # noqa: BLE001 - naming is advice; a count is the safe answer
+            return False
+
+    def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool, actor: Any = None) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
-        reach dies with the write rather than when it expires."""
+        reach dies with the write rather than when it expires.
+
+        When the patch touches ``status`` or ``expires_at`` (spec §2), the
+        row is locked ``FOR UPDATE`` first and the pair is validated against
+        the RESULTING status (this patch's own ``status``, if any, else the
+        stored one): ``expires_at`` may be non-null only on a ``final``
+        artifact (``422 expiry_requires_final``), and any move away from
+        ``final`` clears it, whatever the caller asked for — reopening to
+        draft included.
+
+        The same locked block also decides whether ``expiry_revision``
+        moves (migration 0168, spec §1 Settings): ``expires_at`` actually
+        changing, the artifact crossing INTO or OUT OF ``final``, or
+        ``expiry_reminder_days`` actually changing. Compared against the
+        row read under the lock, not the patch alone, so re-sending the
+        same value never bumps it — a reminder pass keys its outbox on
+        ``(artifact_id, expiry_revision, phase)``, and a revision that moves
+        on a no-op write would let a stale reminder re-fire forever.
+
+        ``actor`` is the authenticated caller, passed to the lifecycle usage
+        event so it carries identity exactly as every other hook does (only
+        for a signed-in person, only with ``include_identity`` on).
+        """
+        if "status" in patch or "expires_at" in patch or "expiry_reminder_days" in patch:
+            with self.repo.engine.begin() as conn:
+                current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
+                resulting_status = patch.get("status", current.get("status"))
+                if patch.get("expires_at") is not None and resulting_status != "final":
+                    raise ArtifactError(
+                        "expiry_requires_final",
+                        422,
+                        "expires_at can only be set on a final artifact",
+                        hint='set status to "final" in the same request, or clear expires_at',
+                    )
+                if resulting_status != "final":
+                    patch["expires_at"] = None
+                revision_bump = (
+                    ("status" in patch and (current.get("status") == "final") != (resulting_status == "final"))
+                    or ("expires_at" in patch and patch["expires_at"] != current.get("expires_at"))
+                    or (
+                        "expiry_reminder_days" in patch
+                        and patch["expiry_reminder_days"] != current.get("expiry_reminder_days")
+                    )
+                )
+                self.repo.update_settings_in(conn, artifact_id, **patch)
+                if revision_bump:
+                    self.repo.bump_expiry_revision(conn, artifact_id)
+                if bump:
+                    self.repo.bump_share_generation(conn, artifact_id)
+                action = _lifecycle_action(current, patch)
+                if action is not None:
+                    usage_telemetry.emit(
+                        usage_telemetry.EVENT_LIFECYCLE,
+                        {**current, **patch, "id": artifact_id},
+                        actor=actor,
+                        attributes={"agnes.lifecycle.action": action},
+                        conn=conn,
+                    )
+            return self._require(artifact_id)
         if not bump:
             return self.repo.update_settings(artifact_id, **patch)
         with self.repo.engine.begin() as conn:
@@ -849,6 +1148,7 @@ class ArtifactsService:
         # passing against the other's old state (tenth review).
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
+            self._reauthorize(actor, artifact, "manage")
             self._refuse_if_trashed(artifact)
             effective_mode = patch.get("data_mode", artifact.get("data_mode") or "none")
             identity = patch.get("data_identity_user_id", artifact.get("data_identity_user_id"))
@@ -864,7 +1164,7 @@ class ArtifactsService:
                         "shared data needs a backing account",
                         hint="pick a service account with an artifact audience, or use the viewer mode",
                     )
-                self._require_audience_covers(artifact_id, identity)
+                self._require_audience_covers(artifact_id, identity, actor)
             self.repo.set_data_settings(artifact_id, **patch)
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
@@ -885,7 +1185,7 @@ class ArtifactsService:
             )
         return seconds
 
-    def _require_audience_covers(self, artifact_id: str, identity_user_id: str) -> None:
+    def _require_audience_covers(self, artifact_id: str, identity_user_id: str, actor: Any = None) -> None:
         from src.artifacts.audience import audience_covers
         from src.repositories import users_repo
 
@@ -898,18 +1198,25 @@ class ArtifactsService:
                 hint="an admin sets a service account's artifact audience in /admin/service-accounts",
             )
         artifact = self._require(artifact_id)
+        groups = self.share_group_ids(artifact_id)
+        users = self.share_user_ids(artifact_id)
         if not audience_covers(
             artifact,
-            self.share_group_ids(artifact_id),
+            groups,
+            grant_user_ids=users,
             identity_user_id=identity_user_id,
             data_mode="shared",
         ):
-            raise ArtifactError(
-                "audience_exceeded",
-                409,
-                "this artifact is shared with groups the backing account may not serve",
-                hint="narrow the sharing, or ask an admin to widen the account's artifact audience",
+            from src.artifacts.audience import audience_exceeded, audience_gap
+
+            gap = audience_gap(
+                artifact,
+                groups,
+                grant_user_ids=users,
+                identity_user_id=identity_user_id,
+                name_people=self._names_people(actor, artifact),
             )
+            raise audience_exceeded("this artifact is shared with people the backing account may not serve", gap)
 
     def share_group_ids(self, artifact_id: str) -> list[str]:
         """Every group this artifact is currently shared with.
@@ -928,6 +1235,15 @@ class ArtifactsService:
         }
         groups.update(row["group_id"] for row in self.repo.grants_for(artifact_id) if row.get("group_id"))
         return sorted(groups)
+
+    def share_user_ids(self, artifact_id: str) -> list[str]:
+        """Every user this artifact is currently shared with directly.
+
+        Sits next to :meth:`share_group_ids` — the direct-grant counterpart
+        the audience rule (:mod:`src.artifacts.audience`) checks alongside
+        it.
+        """
+        return sorted(self.repo.share_user_ids(artifact_id))
 
     def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
@@ -950,9 +1266,10 @@ class ArtifactsService:
         self._check_visibility(visibility)
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
-            self._require_reach_covered(artifact, visibility=visibility)
+            self._reauthorize(actor, artifact, "owner")
+            self._require_reach_covered(artifact, actor=actor, visibility=visibility)
             changed = visibility != artifact.get("visibility")
-            written = self._write_settings(artifact_id, {"visibility": visibility}, bump=changed)
+            written = self._write_settings(artifact_id, {"visibility": visibility}, bump=changed, actor=actor)
         return self._decorated(written)
 
     def set_password(self, *, actor: Any, artifact_id: str, password: str | None) -> dict:
@@ -1005,7 +1322,9 @@ class ArtifactsService:
         return self._decorated(
             # Bump share_generation with the status: a data token minted
             # before trashing must stay dead after a restore.
-            self._write_settings(artifact_id, {"status": "trashed", "trashed_at": datetime.now(UTC)}, bump=True)
+            self._write_settings(
+                artifact_id, {"status": "trashed", "trashed_at": datetime.now(UTC)}, bump=True, actor=actor
+            )
         )
 
     def restore(self, *, actor: Any, artifact_id: str) -> dict:
@@ -1014,12 +1333,21 @@ class ArtifactsService:
         The model keeps ONE status column (spec §5), so trashing a ``final``
         artifact overwrites that status and restoring cannot infer it
         back; a restored artifact is re-finalised with
-        :meth:`update_settings`.
+        :meth:`update_settings`. It comes back with no expiry either (spec
+        §2): ``final``-only ``expires_at`` cannot survive a status that is
+        no longer ``final``, and finalizing again sets it fresh.
         """
         artifact = self._require(artifact_id)
         if artifact["status"] != "trashed":
             raise InvalidState("this artifact is not in the bin")
-        return self._decorated(self.repo.update_settings(artifact_id, status="draft", trashed_at=None))
+        restored = self.repo.update_settings(artifact_id, status="draft", trashed_at=None, expires_at=None)
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_LIFECYCLE,
+            restored,
+            actor=actor,
+            attributes={"agnes.lifecycle.action": "status.draft"},
+        )
+        return self._decorated(restored)
 
     def purge(self, *, actor: Any, artifact_id: str) -> None:
         """Destroy it: rows now, blobs through the deletion outbox.
@@ -1103,6 +1431,12 @@ class ArtifactsService:
             author_user_id=user_id,
         )
         self.notify_changed(artifact_id, "comment", comment_author=user_id)
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_COMMENT,
+            artifact_id,
+            actor=actor,
+            attributes={"agnes.comment.action": "create", "agnes.artifact.version": version["number"]},
+        )
         return thread
 
     def list_comments(
@@ -1182,6 +1516,9 @@ class ArtifactsService:
         self._charge_comment(artifact_id, actor)
         added = self.comments.add_reply(thread_id, body=body, author_user_id=user_id)
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_COMMENT, artifact_id, actor=actor, attributes={"agnes.comment.action": "reply"}
+        )
         return added
 
     def set_comment_status(
@@ -1247,6 +1584,12 @@ class ArtifactsService:
         if updated is None:
             raise InvalidState("this comment changed meanwhile", hint="reload it and try again")
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_COMMENT,
+            artifact_id,
+            actor=actor,
+            attributes={"agnes.comment.action": f"status.{status}"},
+        )
         return updated
 
     def delete_thread(self, *, actor: Any, artifact_id: str, thread_id: str) -> None:
@@ -1520,9 +1863,10 @@ class ArtifactsService:
     # change webhooks (wave 2 Task 5, spec §3)
     # ------------------------------------------------------------------
 
-    def create_webhook(self, *, actor: Any, artifact_id: str, url: str, events: list[str]) -> dict:
+    def create_webhook(self, *, actor: Any, artifact_id: str, url: str, events: list[str] | None = None) -> dict:
         """Register one change webhook. Returns ``secret`` — shown here and
-        never again.
+        never again. ``events`` omitted (``None``) subscribes to
+        :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry``, which is opt-in.
 
         ``secret`` IS the signing key: every delivery carries
         ``x-agnes-signature: sha256=<hex HMAC-SHA256(secret, raw body)>``, so a
@@ -1534,6 +1878,8 @@ class ArtifactsService:
         self._require(artifact_id)
         if not isinstance(url, str) or not url.strip():
             raise InvalidContent("url must be a non-empty string")
+        if events is None:
+            events = list(DEFAULT_WEBHOOK_EVENTS)
         if not events or not isinstance(events, list) or any(e not in WEBHOOK_EVENTS for e in events):
             raise InvalidContent(f"events must be a non-empty subset of {', '.join(WEBHOOK_EVENTS)}")
         try:
@@ -1693,7 +2039,10 @@ class ArtifactsService:
         version submit, a comment, a recorded read), and a
         notification-fan-out hiccup must never undo or fail that write.
         """
-        if kind not in WEBHOOK_EVENTS:
+        # ``expiry`` is sent by the reminder job alone
+        # (``app.worker.kinds_artifact_expiry``) with its own body, and never
+        # reaches watchers.
+        if kind not in WEBHOOK_EVENTS or kind == "expiry":
             return
         self._fan_out_watches(artifact_id, kind, comment_author=comment_author)
         try:
@@ -2020,9 +2369,10 @@ class ArtifactsService:
     def _decorated(self, artifact: dict) -> dict:
         return {**self._public(artifact), **self.reader_urls(artifact)}
 
-    @staticmethod
-    def _public(artifact: dict) -> dict:
-        """The artifact row without its password hash.
+    def _public(self, artifact: dict) -> dict:
+        """The artifact row without its password hash, plus the two
+        expiry-reminder fields computed from it (spec §1 Settings):
+        ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``.
 
         Every method that returns an artifact goes through here: the row
         travels straight into a JSON response on four surfaces, and a hash
@@ -2031,7 +2381,41 @@ class ArtifactsService:
         row = dict(artifact)
         row["password_active"] = password_active(row)
         row["has_password"] = bool(row.pop("password_hash", None))
+        row["effective_expiry_reminder_days"] = self.effective_reminder_days(row)
+        row["expiry_reminder_enforced"] = bool(self.config.get("expiry_reminders_enforce"))
         return row
+
+    def effective_reminder_days(self, artifact: dict) -> int:
+        """The reminder lead time that actually applies (spec §1 Settings):
+        the instance default when enforced, else the artifact's own value,
+        falling back to the default when it is ``NULL``. ``0`` means off."""
+        default_days = int(self.config.get("expiry_reminders_default_days") or 14)
+        if self.config.get("expiry_reminders_enforce"):
+            return default_days
+        days = artifact.get("expiry_reminder_days")
+        return default_days if days is None else int(days)
+
+    @staticmethod
+    def _resolve_reminder_agent(owner_user_id: str | None, ref: Any) -> str:
+        """The stored ``agent_id`` for an ``expiry_reminder_agent_id`` write —
+        an agent the artifact's OWNER (not necessarily the Editor making this
+        call) may run, resolved the same owned-or-granted way an artifact
+        watch's agent channel is (``src.artifacts.watches.runnable_agent``,
+        spec §1: "an agent the owner may run"). ``422 invalid_reminder_agent``
+        otherwise."""
+        from src.artifacts.watches import runnable_agent
+
+        if not owner_user_id or not isinstance(ref, str) or not ref.strip():
+            raise ArtifactError("invalid_reminder_agent", 422, "expiry_reminder_agent_id needs an agent slug or id")
+        agent = runnable_agent(owner_user_id, ref.strip())
+        if agent is None:
+            raise ArtifactError(
+                "invalid_reminder_agent",
+                422,
+                f"no agent '{ref}' that the artifact's owner may run",
+                hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
+            )
+        return str(agent["id"])
 
     def _password_hash(self, password: str | None) -> str | None:
         if password is None:
@@ -2140,3 +2524,15 @@ def service() -> ArtifactsService:
 
 
 __all__ = ["ArtifactError", "ArtifactsService", "service"]
+
+
+def _lifecycle_action(current: dict, patch: dict) -> str | None:
+    """``agnes.lifecycle.action`` for a settings write, or ``None`` when it
+    changed neither the status nor the expiry. A status change names the new
+    status (``status.final``, ``status.trashed``, ...) and wins over the
+    expiry it may carry; otherwise ``expiry.set`` / ``expiry.cleared``."""
+    if "status" in patch and patch["status"] != current.get("status"):
+        return f"status.{patch['status']}"
+    if "expires_at" in patch and patch["expires_at"] != current.get("expires_at"):
+        return "expiry.set" if patch["expires_at"] is not None else "expiry.cleared"
+    return None
