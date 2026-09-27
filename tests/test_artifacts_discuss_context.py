@@ -95,7 +95,10 @@ def test_a_restricted_principal_is_refused(monkeypatch):
 def test_context_for_a_missing_artifact_is_404(monkeypatch):
     from app.chat.profile_context import render_profile_context
 
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: type("R", (), {"get": lambda self, _id: None})())
+    monkeypatch.setattr(
+        "src.repositories.artifacts_repo",
+        lambda: type("R", (), {"get": lambda self, _id: None, "get_by_share_id": lambda self, _id: None})(),
+    )
 
     with pytest.raises(HTTPException) as exc:
         render_profile_context("artifact-discuss", {"artifact_id": "art1"}, USER)
@@ -196,29 +199,45 @@ def _no_grants(monkeypatch):
     monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
 
 
+class _Repo:
+    """``get`` by internal id, ``get_by_share_id`` by share id — one row."""
+
+    def __init__(self, pub):
+        self.pub = pub
+
+    def get(self, ref):
+        return self.pub if ref == self.pub["id"] else None
+
+    def get_by_share_id(self, ref):
+        return self.pub if ref == self.pub.get("share_id") else None
+
+
 @pytest.mark.parametrize(
-    ("pub_kw", "external", "opens"),
+    ("pub_kw", "ref", "external", "opens"),
     [
-        ({"visibility": "public"}, "allow", True),
-        ({"visibility": "public"}, "deny", False),
-        ({"visibility": "public", "password_hash": "h"}, "allow", False),
+        ({"visibility": "public"}, "shr_cur", "allow", True),
+        ({"visibility": "public"}, "art1", "allow", False),
+        ({"visibility": "public"}, "shr_old", "allow", False),
+        ({"visibility": "public"}, "shr_cur", "deny", False),
+        ({"visibility": "public", "password_hash": "h"}, "shr_cur", "allow", False),
     ],
 )
-def test_context_follows_the_public_link_rule(monkeypatch, pub_kw, external, opens):
+def test_context_follows_the_public_link_rule(monkeypatch, pub_kw, ref, external, opens):
     """A signed-in person holding only a public link sees "Discuss in
-    Agnes" on the reader host, so the chat it opens must resolve too — with
-    the same limits (external access, password) the reader host keeps."""
+    Agnes" on the reader host, so the chat it opens (addressed by the share
+    id) must resolve too — with the same limits the reader host keeps, and
+    never by the internal id or a rotated-away share id."""
     from app.chat.profile_context import render_profile_context
 
     _no_grants(monkeypatch)
-    monkeypatch.setattr(
-        "src.repositories.artifacts_repo", lambda: type("R", (), {"get": lambda self, _id: _pub(**pub_kw)})()
-    )
+    repo = _Repo(_pub(share_id="shr_cur", **pub_kw))
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": external})
 
     if opens:
-        assert "art1" in render_profile_context("artifact-discuss", {"artifact_id": "art1"}, USER)
+        text = render_profile_context("artifact-discuss", {"artifact_id": ref}, USER)
+        assert ref in text and "art1" not in text
     else:
         with pytest.raises(HTTPException) as exc:
-            render_profile_context("artifact-discuss", {"artifact_id": "art1"}, USER)
+            render_profile_context("artifact-discuss", {"artifact_id": ref}, USER)
         assert exc.value.status_code == 404

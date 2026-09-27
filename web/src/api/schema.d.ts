@@ -11976,11 +11976,14 @@ export interface paths {
          *     to execute. ``"source"`` is the retained source verbatim and needs at
          *     least Editor (``manage``) access, same as the export/source routes.
          *     Charges the per-artifact-per-client hourly export counter under the
-         *     caller's id once per version read (the first page, ``offset=0``), for
-         *     either representation, same as a human export.
+         *     caller's id — one unit per version and representation per hour,
+         *     whatever the ``offset`` — and only once the version is known to exist.
          *
-         *     Also answers a signed-in person reading a ``public`` link they hold no
-         *     grant for, exactly as the reader host does (``agent_read_level``).
+         *     ``{artifact_id}`` is the internal id or the share id. Besides a grant, a
+         *     signed-in person may read a ``public`` link they hold no grant for,
+         *     exactly as the reader host does — but only when addressing it by its
+         *     CURRENT share id, so "Rotate link" cuts them off here too
+         *     (``agent_read_level``).
          */
         get: operations["get_content_api_artifacts__artifact_id__content_get"];
         put?: never;

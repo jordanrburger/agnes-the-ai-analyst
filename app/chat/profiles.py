@@ -364,7 +364,7 @@ _SEMANTIC_MODEL_BUILDER = ChatProfile(
 #: An artifact reader's "Discuss with Agnes" action opens a normal, full-tool
 #: chat session under this profile, seeded with which artifact the
 #: conversation is about (see ``app/chat/profile_context.py`` and
-#: ``/chat?artifact=<id>`` in ``app/web/static/js/chat.js``).
+#: ``/chat?artifact=<share_id or id>`` in ``app/web/static/js/chat.js``).
 ARTIFACT_DISCUSS_SLUG = "artifact-discuss"
 
 _ARTIFACT_DISCUSS = ChatProfile(

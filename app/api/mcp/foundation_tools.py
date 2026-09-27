@@ -6759,6 +6759,21 @@ def register_foundation_tools(
             raise ValueError(f"no artifact you can read behind {ref}")
         return token
 
+    def _artifact_ref_as_given(ref: str) -> str:
+        """An artifact id, share id or link -> the token it names, UNresolved.
+
+        For ``artifact_read`` / ``artifact_query`` only: their routes take the
+        id or the share id and open a public link only when addressed by its
+        CURRENT share id (``app/artifacts/access.py::agent_read_level``) —
+        :func:`_artifact_id`'s trade of a link for the internal id would lose
+        exactly that."""
+        from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+
+        try:
+            return parse_artifact_ref(ref)[1]
+        except ArtifactRefError as exc:
+            raise ValueError(str(exc)) from exc
+
     @tool(read_only=False)
     async def artifact_create(
         html: str | None = None,
@@ -7508,7 +7523,7 @@ def register_foundation_tools(
         ``truncated`` is true, call again with ``offset += len(content)``
         to keep reading. Mirrors ``GET /api/artifacts/{id}/content``.
         """
-        artifact_id = await _artifact_id(artifact_id)
+        artifact_id = _artifact_ref_as_given(artifact_id)
         params: dict = {"representation": representation, "offset": offset, "limit": limit}
         if version is not None:
             params["version"] = version
@@ -7545,13 +7560,16 @@ def register_foundation_tools(
         "truncated", "refreshed_at", "description", "error",
         "stale_seconds"?}`` — cite ``refreshed_at`` alongside any number
         you quote from ``rows``. Mirrors ``GET /api/artifacts/{id}/data/{name}``.
+        A first read in ``"viewer"`` mode may take a while (up to minutes):
+        it runs the artifact's queries to compute the caller's own rows.
         """
-        artifact_id = await _artifact_id(artifact_id)
+        artifact_id = _artifact_ref_as_given(artifact_id)
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}",
                 headers=headers_fn(),
-                timeout=30,
+                # A first viewer-mode read runs every published query inline.
+                timeout=300,
             )
             _raise_for_status_with_detail(r)
             return r.json()

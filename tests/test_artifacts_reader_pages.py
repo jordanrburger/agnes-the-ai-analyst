@@ -1184,3 +1184,8 @@ def test_menu_tail_offers_discuss_only_where_the_agent_can_read(monkeypatch, pas
     )
     tag = artifacts_reader._menu_tail(ctx).decode()
     assert ("data-discuss" in tag) is offered
+    if offered:
+        # The share id, never the internal id: only the share id opens a
+        # public link, and a rotation must cut the chat off with the link.
+        assert f"/chat?artifact={SHARE}" in tag
+        assert "pub_1" not in tag

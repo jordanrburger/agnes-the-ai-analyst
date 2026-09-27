@@ -1514,3 +1514,35 @@ def test_query_non_200_exits_nonzero(runner, api):
     )
     result = runner.invoke(app, ["artifact", "query", "nope", "q1"])
     assert result.exit_code == 1
+
+
+def test_read_and_query_pass_a_reader_link_through_as_the_share_id(runner, api):
+    """Only the current share id opens a public link on the agent read
+    routes, so `read`/`query` never trade it for the internal id."""
+    api.route("GET", "/api/artifacts/shr_abc/content", httpx.Response(200, json={"content": "hi", "truncated": False}))
+    api.route(
+        "GET",
+        "/api/artifacts/shr_abc/data/q1",
+        httpx.Response(200, json={"columns": ["a"], "rows": [[1]], "error": None}),
+    )
+    link = "https://hub.agnes.example.com/p/shr_abc"
+    assert runner.invoke(app, ["artifact", "read", link]).exit_code == 0
+    assert runner.invoke(app, ["artifact", "query", link, "q1"]).exit_code == 0
+    assert [c[1] for c in api.calls] == ["/api/artifacts/shr_abc/content", "/api/artifacts/shr_abc/data/q1"]
+
+
+def test_query_waits_long_enough_for_a_first_viewer_read(runner, api):
+    api.route("GET", "/api/artifacts/p1/data/q1", httpx.Response(200, json={"columns": ["a"], "rows": [[1]]}))
+    assert runner.invoke(app, ["artifact", "query", "p1", "q1"]).exit_code == 0
+    assert api.calls[-1][2]["timeout"] == 300
+
+
+def test_query_with_no_rows_still_prints_the_header(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/q1",
+        httpx.Response(200, json={"columns": ["month", "value"], "rows": [], "row_count": 0, "error": None}),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "q1"])
+    assert result.exit_code == 0, result.output
+    assert "month\tvalue" in result.output

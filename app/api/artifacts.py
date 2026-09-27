@@ -1210,11 +1210,14 @@ def get_content(
     to execute. ``"source"`` is the retained source verbatim and needs at
     least Editor (``manage``) access, same as the export/source routes.
     Charges the per-artifact-per-client hourly export counter under the
-    caller's id once per version read (the first page, ``offset=0``), for
-    either representation, same as a human export.
+    caller's id — one unit per version and representation per hour,
+    whatever the ``offset`` — and only once the version is known to exist.
 
-    Also answers a signed-in person reading a ``public`` link they hold no
-    grant for, exactly as the reader host does (``agent_read_level``).
+    ``{artifact_id}`` is the internal id or the share id. Besides a grant, a
+    signed-in person may read a ``public`` link they hold no grant for,
+    exactly as the reader host does — but only when addressing it by its
+    CURRENT share id, so "Rotate link" cuts them off here too
+    (``agent_read_level``).
     """
     from src.artifacts.agent_access import read_content
 
@@ -1232,6 +1235,26 @@ def get_content(
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+
+
+def _require_reader_data_parity(user: Any, pub: dict) -> None:
+    """A caller admitted ONLY through the public-link allowance
+    (``agent_read_level`` — no grant, no ownership) gets live data exactly
+    when the reader host would give that same signed-in person a data token
+    that ``verify_data_token`` honours: its own predicates, called here
+    rather than re-implemented — ``reader_level`` (else the same 404) and the
+    backing account's audience (``require_audience``, 403 as there).
+    ``public_snapshot_allowed`` is the ANONYMOUS reader's gate and does not
+    apply to a signed-in one on either host. A caller with a grant keeps the
+    ordinary rules ``read_query`` applies."""
+    from app.artifacts import access, reader_auth
+    from src.artifacts import audience
+
+    if access.effective_level(user, pub) is not None:
+        return
+    if not access.at_least(reader_auth.reader_level(user, pub), "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    audience.require_audience(pub, status_code=403)
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
@@ -1260,6 +1283,7 @@ def get_data_query(name: str, ctx: Any = Depends(_require_agent_read)) -> dict:
 
     user, pub, level = ctx
     try:
+        _require_reader_data_parity(user, pub)
         return read_query(pub, name, level=level, viewer=user)
     except ArtifactError as exc:
         raise _translate(exc) from exc

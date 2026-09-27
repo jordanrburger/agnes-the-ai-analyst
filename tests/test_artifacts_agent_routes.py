@@ -196,13 +196,44 @@ def link_pub(client: TestClient, auth_headers, fake_repo) -> dict:  # noqa: F811
     assert r.status_code == 201, r.text
     pub = r.json()
     fake_repo._pubs[pub["id"]]["visibility"] = "public"
-    return pub
+    # The fake repo mints share_id == id; a real one never does, and this
+    # rule is exactly about telling the two apart.
+    fake_repo._pubs[pub["id"]]["share_id"] = f"shr_{pub['id']}"
+    return {**pub, "share_id": f"shr_{pub['id']}"}
 
 
 def test_public_link_reader_reads_content(client: TestClient, other_user_headers, link_pub):  # noqa: F811
-    r = client.get(f"/api/artifacts/{link_pub['id']}/content", headers=other_user_headers)
+    r = client.get(f"/api/artifacts/{link_pub['share_id']}/content", headers=other_user_headers)
     assert r.status_code == 200, r.text
     assert "link body" in r.json()["content"]
+
+
+def test_public_link_by_internal_id_is_404_without_a_grant(client: TestClient, other_user_headers, link_pub):  # noqa: F811
+    """The internal id survives a link rotation, so it opens nothing a grant
+    does not — only the current share id opens a public link."""
+    for path in ("content", "data/q"):
+        r = client.get(f"/api/artifacts/{link_pub['id']}/{path}", headers=other_user_headers)
+        assert r.status_code == 404, path
+
+
+def test_rotated_share_id_stops_opening_the_artifact(
+    client: TestClient,  # noqa: F811
+    auth_headers,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    link_pub,
+):
+    old = link_pub["share_id"]
+    r = client.post(f"/api/artifacts/{link_pub['id']}/rotate-link", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    new = r.json()["share_id"]
+    assert new != old
+    assert client.get(f"/api/artifacts/{old}/content", headers=other_user_headers).status_code == 404
+    assert client.get(f"/api/artifacts/{new}/content", headers=other_user_headers).status_code == 200
+
+
+def test_granted_reader_still_reads_by_internal_id(client: TestClient, other_user_headers, public_pub):  # noqa: F811
+    r = client.get(f"/api/artifacts/{public_pub['id']}/content", headers=other_user_headers)
+    assert r.status_code == 200, r.text
 
 
 def test_public_link_reader_reaches_data(
@@ -217,7 +248,7 @@ def test_public_link_reader_reaches_data(
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: fake_live)
 
-    r = client.get(f"/api/artifacts/{link_pub['id']}/data/q", headers=other_user_headers)
+    r = client.get(f"/api/artifacts/{link_pub['share_id']}/data/q", headers=other_user_headers)
     assert r.status_code == 200, r.text
 
 
@@ -228,7 +259,7 @@ def test_public_link_is_404_when_external_access_is_denied(
     link_pub,
 ):
     fake_config["external_access"] = "deny"
-    r = client.get(f"/api/artifacts/{link_pub['id']}/content", headers=other_user_headers)
+    r = client.get(f"/api/artifacts/{link_pub['share_id']}/content", headers=other_user_headers)
     assert r.status_code == 404
     assert r.json()["detail"]["error"] == "artifact_not_found"
 
@@ -241,7 +272,7 @@ def test_password_protected_public_link_is_404(
 ):
     fake_repo._pubs[link_pub["id"]]["password_hash"] = "hashed"
     for path in ("content", "data/q"):
-        r = client.get(f"/api/artifacts/{link_pub['id']}/{path}", headers=other_user_headers)
+        r = client.get(f"/api/artifacts/{link_pub['share_id']}/{path}", headers=other_user_headers)
         assert r.status_code == 404, path
 
 
@@ -255,7 +286,7 @@ def test_agent_principal_gets_no_public_link_widening(client: TestClient, link_p
     app = client.app
     app.dependency_overrides[get_current_user] = lambda: principal
     try:
-        r = client.get(f"/api/artifacts/{link_pub['id']}/content")
+        r = client.get(f"/api/artifacts/{link_pub['share_id']}/content")
     finally:
         app.dependency_overrides.pop(get_current_user, None)
     assert r.status_code == 404
@@ -269,3 +300,56 @@ def test_existing_routes_keep_their_rule_for_a_public_link_reader(
     """Only the agent read surfaces widen — ``GET /{id}`` stays as it was."""
     r = client.get(f"/api/artifacts/{link_pub['id']}", headers=other_user_headers)
     assert r.status_code == 404
+
+
+@pytest.mark.parametrize("covers", [True, False])
+def test_public_link_reader_gets_shared_data_exactly_as_the_reader_host_would(
+    client: TestClient,  # noqa: F811
+    monkeypatch,
+    fake_repo,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    link_pub,
+    covers,
+):
+    """A signed-in person admitted only through the public link gets live
+    data exactly when the reader host would mint and honour that person a
+    data token (``verify_data_token``: ``reader_level`` + the backing
+    account's audience, refused with 403). ``public_snapshot_allowed`` is the
+    ANONYMOUS reader's gate and plays no part for a signed-in one — off
+    here, and the data still flows while the audience covers the link."""
+    row = fake_repo._pubs[link_pub["id"]]
+    row["data_mode"] = "shared"
+    row["public_snapshot_allowed"] = False
+    fake_live = _FakeLive({"columns": ["a"], "rows": [[1]], "row_count": 1, "truncated": False, "refreshed_at": None})
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: fake_live)
+    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda *a, **k: covers)
+
+    r = client.get(f"/api/artifacts/{link_pub['share_id']}/data/q", headers=other_user_headers)
+
+    if covers:
+        assert r.status_code == 200, r.text
+    else:
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["error"] == "audience_exceeded"
+        assert fake_live.calls == []
+
+
+def test_public_link_reader_data_follows_the_reader_hosts_level(
+    client: TestClient,  # noqa: F811
+    monkeypatch,
+    fake_repo,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    link_pub,
+):
+    """The live-data decision for a link-only caller asks the reader host's
+    own ``reader_level``; where it says no, no data is served."""
+    fake_repo._pubs[link_pub["id"]]["data_mode"] = "shared"
+    fake_live = _FakeLive({"columns": ["a"], "rows": [], "row_count": 0, "truncated": False, "refreshed_at": None})
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: fake_live)
+    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda *a, **k: True)
+    monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, artifact: None)
+
+    r = client.get(f"/api/artifacts/{link_pub['share_id']}/data/q", headers=other_user_headers)
+
+    assert r.status_code == 404, r.text
+    assert fake_live.calls == []

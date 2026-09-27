@@ -1501,7 +1501,7 @@ def _agent_may_read(ctx: ReaderContext) -> bool:
 
     if ctx.user is None:
         return False
-    return at_least(agent_read_level(ctx.user, ctx.artifact), "read")
+    return at_least(agent_read_level(ctx.user, ctx.artifact, str(ctx.artifact.get("share_id") or "")), "read")
 
 
 def _menu_tail(ctx: ReaderContext) -> bytes | None:
@@ -1529,7 +1529,10 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
     if ctx.actor is not None and not ctx.read_only and _agent_may_read(ctx):
         origin = main_origin()
         if origin:
-            discuss_url = f"{origin}/chat?artifact={quote(str(pub['id']), safe='')}"
+            # The share id, never the internal id: only the share id opens a
+            # public link (``agent_read_level``), so a "Rotate link" cuts the
+            # chat off together with the link.
+            discuss_url = f"{origin}/chat?artifact={quote(str(pub['share_id']), safe='')}"
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),

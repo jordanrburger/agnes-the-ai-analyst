@@ -1503,6 +1503,38 @@ def test_artifact_query_calls_the_data_by_name_route():
     assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/data/revenue")
 
 
+def test_artifact_read_and_query_pass_a_reader_link_through_as_the_share_id():
+    """Only the current share id opens a public link on the agent read
+    routes, so these two tools never trade it for the internal id (no
+    ``by-share`` lookup) — the route resolves either form itself."""
+    mod = _import_mod()
+    link = "https://hub.agnes.example.com/p/shr_abc"
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp({"content": "x", "truncated": False}))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        _run(mod.artifact_read(link))
+        _run(mod.artifact_query(link, "q1"))
+
+    urls = [c[0][0] for c in mock_get.call_args_list]
+    assert len(urls) == 2
+    assert urls[0].endswith("/api/artifacts/shr_abc/content")
+    assert urls[1].endswith("/api/artifacts/shr_abc/data/q1")
+
+
+def test_artifact_query_waits_long_enough_for_a_first_viewer_read():
+    mod = _import_mod()
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp({"rows": []}))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        _run(mod.artifact_query("pub1", "q1"))
+
+    assert mock_get.call_args[1]["timeout"] == 300
+
+
 def test_artifact_read_and_query_stay_off_the_stdio_server():
     import cli.mcp.server as stdio
 

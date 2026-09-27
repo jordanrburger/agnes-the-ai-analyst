@@ -41,11 +41,12 @@ class FakeService:
         self.calls: list[str] = []
         self.charges: list[tuple] = []
 
-    def charge_export(self, artifact_id, client_key):
+    def charge_export(self, artifact_id, client_key, *, once_per=None):
         self.calls.append("charge")
-        self.charges.append((artifact_id, client_key))
+        self.charges.append((artifact_id, client_key, once_per))
 
     def export_markdown(self, artifact_id, version, *, client_key=None):
+        self.calls.append("export")
         self.export_calls.append((artifact_id, version, client_key))
         return self._export
 
@@ -171,35 +172,49 @@ def test_limit_is_clamped_to_the_allowed_range():
     assert tiny["content"] == "x"
 
 
-def test_client_key_is_forwarded_to_export_markdown_for_rate_limiting():
-    svc = FakeService(export=("a.md", "text/markdown", "hi", SOURCE_ORIGINAL))
-    artifact = _artifact()
-
-    agent_access.read_content(svc, artifact, "read", version=1, client_key="user-7")
-
-    assert svc.export_calls == [("art-1", 1, "user-7")]
-
-
-def test_export_counter_is_charged_once_per_version_not_per_page():
+def test_every_page_asks_for_a_charge_deduplicated_per_version_and_representation():
+    """The service charges one unit per (artifact, client, version,
+    representation, hour) — ``once_per`` is that dedup key; offset plays no
+    part, so ``offset=1`` on a first call is charged like ``offset=0``."""
     text = "x" * 100
     svc = FakeService(export=("a.md", "text/markdown", text, SOURCE_ORIGINAL))
     artifact = _artifact()
 
-    agent_access.read_content(svc, artifact, "read", version=1, offset=0, limit=40, client_key="u")
-    agent_access.read_content(svc, artifact, "read", version=1, offset=40, limit=40, client_key="u")
+    agent_access.read_content(svc, artifact, "read", version=1, offset=1, limit=40, client_key="u")
+    agent_access.read_content(svc, artifact, "read", version=1, offset=41, limit=40, client_key="u")
+    agent_access.read_content(svc, artifact, "read", version=2, client_key="u")
 
-    assert [c[2] for c in svc.export_calls] == ["u", None]
+    assert svc.charges == [("art-1", "u", "v1:agent"), ("art-1", "u", "v1:agent"), ("art-1", "u", "v2:agent")]
+    # export_markdown itself is never asked to charge — that would bypass the dedup.
+    assert [c[2] for c in svc.export_calls] == [None, None, None]
 
 
-def test_source_read_charges_the_export_counter_first_and_once():
-    svc = FakeService(source=("text/markdown; charset=utf-8", "# raw md " * 10))
-    artifact = _artifact()
+def test_the_charge_comes_after_the_version_is_loaded():
+    svc = FakeService(export=("a.md", "text/markdown", "hi", SOURCE_ORIGINAL))
+    src = FakeService(source=("text/markdown; charset=utf-8", "# raw md"))
 
-    agent_access.read_content(svc, artifact, "manage", version=1, representation="source", client_key="u")
-    agent_access.read_content(svc, artifact, "manage", version=1, representation="source", offset=5, client_key="u")
+    agent_access.read_content(svc, _artifact(), "read", version=1, client_key="u")
+    agent_access.read_content(src, _artifact(), "manage", version=1, representation="source", client_key="u")
 
-    assert svc.charges == [("art-1", "u")]
-    assert svc.calls == ["charge", "source", "source"]
+    assert svc.calls == ["export", "charge"]
+    assert src.calls == ["source", "charge"]
+    assert src.charges == [("art-1", "u", "v1:source")]
+
+
+def test_a_missing_source_spends_nothing():
+    svc = FakeService(source=None)
+
+    with pytest.raises(ArtifactError) as exc:
+        agent_access.read_content(svc, _artifact(), "manage", version=1, representation="source", client_key="u")
+
+    assert exc.value.code == "not_found"
+    assert svc.charges == []
+
+
+def test_no_client_key_charges_nothing():
+    svc = FakeService(export=("a.md", "text/markdown", "hi", SOURCE_ORIGINAL))
+    agent_access.read_content(svc, _artifact(), "read", version=1)
+    assert svc.charges == []
 
 
 def test_head_is_resolved_once_and_passed_explicitly():

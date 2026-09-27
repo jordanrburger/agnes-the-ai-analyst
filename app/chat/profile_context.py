@@ -101,20 +101,24 @@ class _ArtifactDiscussContext:
 def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> str:
     """The Markdown appended to the ``artifact-discuss`` profile's CLAUDE.md.
 
-    Resolves the artifact the same way the agent read routes do
-    (``app/artifacts/access.py::agent_read_level`` — a grant, or a public
-    link a signed-in person may open on the reader host) — 404 (never 403)
-    when the caller cannot see it at all, the existence non-leak rule every
-    artifact surface uses.
+    ``artifact_id`` is the identifier the session was opened with — the
+    internal id or the share id (the reader menu's "Discuss in Agnes" link
+    sends the share id). Resolved exactly as the agent read routes resolve
+    it (``app/artifacts/access.py::resolve_agent_artifact`` +
+    ``agent_read_level``: a grant, or — by the CURRENT share id only — a
+    public link a signed-in person may open on the reader host), so a
+    respawn after "Rotate link" fails closed. 404 (never 403) when the
+    caller cannot see it at all, the existence non-leak rule every artifact
+    surface uses. The rendered text names that same identifier, which is
+    what the agent's own ``artifact_read`` calls must pass along.
     The rendered text carries ONLY the artifact id and its head version
     number: never the title, summary, or any author-written content, which
     is untrusted input and must not reach the system prompt.
     """
     from fastapi import HTTPException
 
-    from app.artifacts.access import agent_read_level, at_least
+    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
     from app.chat.session_principal_guard import deny_principal
-    from src.repositories import artifacts_repo
 
     # Same refusal the session route already gives a restricted principal
     # before it ever renders a context — repeated here so the renderer is
@@ -123,8 +127,8 @@ def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
     deny_principal(user)
 
     ctx = _ArtifactDiscussContext(**context)
-    pub = artifacts_repo().get(ctx.artifact_id)
-    level = agent_read_level(user, pub) if pub else None
+    pub = resolve_agent_artifact(ctx.artifact_id)
+    level = agent_read_level(user, pub, ctx.artifact_id) if pub else None
     if pub is None or level is None or not at_least(level, "read"):
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     return (

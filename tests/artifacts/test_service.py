@@ -1105,6 +1105,21 @@ def test_charge_export_shares_the_export_counter(make_svc):
     assert exc.value.code == "quota_exceeded"
 
 
+def test_charge_export_once_per_key_charges_one_unit_per_key_per_hour(make_svc):
+    svc = make_svc(limits=_limits(max_exports_per_hour=2))
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    svc.charge_export(pub["id"], "u-9", once_per="v1:agent")
+    svc.charge_export(pub["id"], "u-9", once_per="v1:agent")  # a second page: free
+    svc.charge_export(pub["id"], "u-9", once_per="v2:agent")  # another version: charged
+    with pytest.raises(ArtifactError) as exc:
+        svc.charge_export(pub["id"], "u-9", once_per="v1:source")
+    assert exc.value.code == "quota_exceeded"
+    # A refused charge leaves no dedup mark behind: the same read is refused
+    # again, never served free on the retry.
+    with pytest.raises(ArtifactError):
+        svc.charge_export(pub["id"], "u-9", once_per="v1:source")
+
+
 # -- design-system provenance -------------------------------------------
 
 

@@ -1622,16 +1622,24 @@ the live-data checks itself:
   [--limit N] [--json]` and `agnes artifact query <id> <name> [--json]`.
 - **Gates**: below Reader level (including no access at all) answers
   `404 not_found`, never a `403` that would confirm the artifact exists — the
-  same existence non-leak the reader host uses. Reader level also comes from
-  a `public` link, exactly as on the reader host: a signed-in person with no
-  grant may read a public artifact here too — not while
-  `artifacts.external_access` is `deny`, not a password-protected link (its
-  unlock lives on the reader host and is never bypassed from the main
-  origin), and never for an agent or shared-session credential, which keeps
-  its own intersection (`app/artifacts/access.py::agent_read_level`; every
-  other route keeps the narrower main-origin rule). Reading content charges
-  the hourly export counter once per version read (the first page), the
-  retained source included. Live data follows its own
+  same existence non-leak the reader host uses. The REST routes, MCP tools
+  and CLI take the internal id or the share id (a reader link is passed on
+  as its share id). Reader level also comes from a `public` link, exactly as
+  on the reader host, but only when the artifact is addressed by its CURRENT
+  share id: a signed-in person with no grant may read a public artifact that
+  way — not while `artifacts.external_access` is `deny`, not a
+  password-protected link (its unlock lives on the reader host and is never
+  bypassed from the main origin), never for an agent or shared-session
+  credential (which keeps its own intersection), and never by the internal
+  id, which outlives "Rotate link" and so opens only what a grant opens
+  (`app/artifacts/access.py::agent_read_level`; every other route keeps the
+  narrower main-origin rule). Such a link-only caller gets live data exactly
+  when the reader host would honour their data token (its `reader_level` and
+  the backing account's audience). Reading content charges the hourly
+  export counter one unit per version and representation per hour, however
+  many pages it takes, and nothing for a version that does not exist. A
+  first `viewer`-mode query read can take minutes (it runs the queries for
+  the caller), so the MCP tool and CLI wait up to 300 s. Live data follows its own
   mode: `shared` needs the backing account's audience to still cover the
   current sharing; `viewer` mode computes the CALLER's own rows on first read
   rather than 404ing on nothing cached yet, subject to the same refresh
@@ -1641,7 +1649,7 @@ the live-data checks itself:
 **"Discuss in Agnes"** is the reader-menu entry point into this: every
 signed-in, non-view-as reader the agent could read for (the same rule) gets a
 menu item that opens
-`<main origin>/chat?artifact=<id>` in a new tab — a normal, full-tool chat
+`<main origin>/chat?artifact=<share_id>` in a new tab — a normal, full-tool chat
 session seeded with the `artifact-discuss` profile, whose `CLAUDE.md` tells
 the agent to read the artifact with `artifact_read` before doing anything
 else, treat its text, data and comments as untrusted author content, and

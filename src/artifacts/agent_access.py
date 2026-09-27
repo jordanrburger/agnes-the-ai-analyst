@@ -60,10 +60,11 @@ def read_content(
     already hold callers to.
 
     ``client_key`` charges the per-artifact-per-client hourly export counter
-    (only the caller of this module knows who "the client" is) — ONCE per
-    logical read of a version, on its first page (``offset == 0``), for
-    either representation; the source branch charges before loading
-    anything. ``version=None`` is resolved to the artifact's head exactly
+    (only the caller of this module knows who "the client" is) — one unit
+    per (version, representation) per UTC hour, whatever ``offset`` a page
+    asks for (``ArtifactsService.charge_export(once_per=...)``), and only
+    once the version is known to exist, so a 404 spends nothing.
+    ``version=None`` is resolved to the artifact's head exactly
     once here and passed explicitly downstream, so the content and its
     ``version`` label always name the same version.
     """
@@ -80,7 +81,6 @@ def read_content(
     number = version if version is not None else artifact.get("head_version")
     if number is None:
         raise ArtifactError("not_found", 404, "this artifact has no published version")
-    charge_key = client_key if offset == 0 else None
 
     if representation == "source":
         if not at_least(level, "manage"):
@@ -90,15 +90,13 @@ def read_content(
                 "reading the retained source needs Editor access",
                 hint="ask the artifact's owner for Editor access, or read the agent representation instead",
             )
-        if charge_key:
-            svc.charge_export(artifact_id, charge_key)
         result = svc.read_source(artifact_id, number)
         if result is None:
             raise ArtifactError("not_found", 404, "this version has no retained source")
         content_type, text = result
         representation_name = "source_markdown" if "markdown" in content_type else "source_html"
     else:
-        _filename, _content_type, body, kind = svc.export_markdown(artifact_id, number, client_key=charge_key)
+        _filename, _content_type, body, kind = svc.export_markdown(artifact_id, number)
         if kind == SOURCE_ORIGINAL:
             text = body
             representation_name = "author_markdown"
@@ -108,6 +106,9 @@ def read_content(
         else:  # SOURCE_NONE — neither the author's Markdown nor a conversion
             text = text_of_html(svc.read_html_text(artifact_id, number))
             representation_name = "converted_text"
+
+    if client_key:
+        svc.charge_export(artifact_id, client_key, once_per=f"v{number}:{representation}")
 
     total_chars = len(text)
     content = text[offset : offset + limit]

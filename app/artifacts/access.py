@@ -187,18 +187,33 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     return granted
 
 
-def agent_read_level(user: Any, artifact: dict) -> str | None:
+def resolve_agent_artifact(ref: str) -> dict | None:
+    """The artifact an agent read surface was addressed by: ``ref`` as the
+    internal id first, else as a share id. Which one matched matters —
+    :func:`agent_read_level` opens a public link only for the share id."""
+    from src.repositories import artifacts_repo
+
+    repo = artifacts_repo()
+    return repo.get(ref) or repo.get_by_share_id(ref)
+
+
+def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
     """The caller's level for the agent read surfaces (Ask Agnes in Artifacts:
-    ``GET /api/artifacts/{id}/content``, ``.../data/{name}``, the
+    ``GET /api/artifacts/{ref}/content``, ``.../data/{name}``, the
     ``artifact-discuss`` chat context, and the reader menu's "Discuss in
-    Agnes" link).
+    Agnes" link), for an artifact the caller addressed as ``ref``.
 
     :func:`effective_level`, raised to ``read`` for exactly the reader the
     reader host already lets in through a public link
     (``app/artifacts/reader_auth.py::reader_level``): a plain signed-in
-    person on a ``public`` artifact while ``artifacts.external_access`` is
-    not ``deny``. Narrower than ``reader_level`` on purpose:
+    person who addressed a ``public`` artifact by its CURRENT share id,
+    while ``artifacts.external_access`` is not ``deny``. Narrower than
+    ``reader_level`` on purpose:
 
+    - only the current share id opens the link, never the internal id —
+      the id outlives a link rotation (it is in URLs, data tokens,
+      responses), and "Rotate link" must cut every link-holder off here as
+      it does on the reader host;
     - a restricted principal (agent / co-session / data-app viewer) keeps
       :func:`effective_level` alone — its authority is its intersection,
       never the open web's;
@@ -209,6 +224,8 @@ def agent_read_level(user: Any, artifact: dict) -> str | None:
     level = effective_level(user, artifact)
     if level is not None or isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
         return level
+    if not ref or ref != artifact.get("share_id"):
+        return None
     from src.artifacts.secrets import password_active
 
     if artifact.get("visibility") == "public" and artifact.get("status") != "trashed" and not password_active(artifact):
@@ -222,14 +239,15 @@ def agent_read_level(user: Any, artifact: dict) -> str | None:
 def require_agent_read_level(required: str):
     """:func:`require_artifact_level` for the agent read surfaces: the same
     ``(user, artifact, level)`` contract and the same 404 existence non-leak,
-    with the level resolved by :func:`agent_read_level`. Every other route
-    keeps :func:`require_artifact_level` and its narrower rule."""
+    but the path segment may be the internal id OR the share id
+    (:func:`resolve_agent_artifact`), and the level is
+    :func:`agent_read_level`'s. Every other route keeps
+    :func:`require_artifact_level` and its narrower rule."""
 
     def _dep(request: Request, user: Any = Depends(get_current_user)):
-        from src.repositories import artifacts_repo
-
-        pub = artifacts_repo().get(request.path_params["artifact_id"])
-        level = agent_read_level(user, pub) if pub else None
+        ref = request.path_params["artifact_id"]
+        pub = resolve_agent_artifact(ref)
+        level = agent_read_level(user, pub, ref) if pub else None
         if pub is None or level is None:
             raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
         if not at_least(level, required):
