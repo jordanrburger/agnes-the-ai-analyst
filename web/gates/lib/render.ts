@@ -132,7 +132,8 @@ export async function assertLanded(
  *  gap, so the whole chain is covered; the settle delay below then covers the synchronous render
  *  that follows the last response. A request a page issues only after a TIMER (a gap of more than
  *  networkidle's 500 ms) is not covered: such a page declares its own readiness through `waitFor`
- *  in pages.json — none of the gated pages does that on load today, only on user input. */
+ *  in pages.json, as /admin/sync does (a 503 on its registry read defers the fill to the next 5 s
+ *  status tick). */
 export async function settle(page: Page, entry: PageEntry): Promise<void> {
   await page.waitForLoadState('load')
   await page.waitForLoadState('networkidle')
