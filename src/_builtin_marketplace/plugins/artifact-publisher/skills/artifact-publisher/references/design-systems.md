@@ -100,9 +100,13 @@ curl -s -X POST "$AGNES/api/design-systems/acme-corporate/versions" -H "Authoriz
   -H "Content-Type: application/json" -d @bundle.json
 ```
 
-A complete, valid `bundle.json` (the request wraps the bundle in a
-`bundle` key; the MCP tools and `agnes design-system version REF FILE`
-also accept the inner object on its own):
+A complete, valid `bundle.json` showing the SHAPE only (the request wraps
+the bundle in a `bundle` key; the MCP tools and `agnes design-system
+version REF FILE` also accept the inner object on its own). Every value in
+it is a placeholder: never publish it as is. Build the tokens, guidance and
+components from the brand material the user gives you (a Figma/DTCG export,
+a style guide), and use the slug and name the user chose — a design system
+is publicly readable the moment it exists.
 
 ```json
 {

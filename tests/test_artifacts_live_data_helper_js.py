@@ -107,15 +107,20 @@ const scenarios = {
     routes = {'GET /': [MANIFEST], 'POST /token': [[200, {token: 'tok1', expires_in: 900}]], 'GET /a': [[200, {rows: [[1]]}]]};
     const Agnes = load();
     await settle();
-    const renewTimer = timers.find(t => t.kind === 'timeout' && t.ms === 600000);
-    renewTimer.fn();
-    await settle();
+    const start = clock;
+    // Reads before the 2/3 point never renew.
+    clock = start + 599000;
+    await Agnes.data('a');
+    const early = count('POST /token');
+    await runNext();                     // the clock reaches the renewal timer
     await Agnes.data('a');
     return {
+      early,
+      renewed_at_s: (calls.find(c => c.key === 'POST /token').at - start) / 1000,
       renewals: calls.filter(c => c.key === 'POST /token').map(c => c.auth),
       read: calls.filter(c => c.key === 'GET /a').map(c => c.auth),
       credentials: [...new Set(calls.map(c => c.credentials))],
-      rescheduled: timers.filter(t => t.kind === 'timeout' && t.ms === 600000 && !t.cleared).length,
+      rescheduled: timers.filter(t => t.kind === 'timeout' && t.ms === 600000 && !t.cleared && !t.ran).length,
     };
   },
 
@@ -188,6 +193,50 @@ Object.assign(scenarios, {
     };
   },
 
+  // During the backoff, data calls do not renew on their own.
+  async backoff_is_respected_by_data_calls() {
+    routes = {
+      'GET /': [MANIFEST],
+      'POST /token': [[503, {}], [200, {token: 'tok1', expires_in: 900}]],
+      'GET /a': [[200, {rows: [[1]]}]],
+    };
+    const Agnes = load();
+    await settle();
+    await runNext();                               // proactive renewal -> 503
+    const afterFailure = count('POST /token');
+    for (let i = 0; i < 5; i++) { await Agnes.data('a'); }   // panels keep reading
+    const duringBackoff = count('POST /token');
+    const readsWith = calls.filter(c => c.key === 'GET /a').map(c => c.auth);
+    await runNext();                               // the ONE scheduled retry
+    await Agnes.data('a');
+    return {afterFailure, duringBackoff, readsWith, afterRetry: count('POST /token'),
+            last: calls.filter(c => c.key === 'GET /a').pop().auth};
+  },
+
+  // A job that FAILS after the foreground wait still reaches the page.
+  async late_failed_job_is_reported() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a', last_error: null}], can_refresh: true}]],
+      'POST /refresh': [[202, {job_id: 'j1', max_wait_s: 3300}]],
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    routes['GET /jobs/j1'] = {get length() { return 2; }, shift: () =>
+      clock - 1000000 > 120000 ? [200, {status: 'failed', error: 'boom'}] : [200, {status: 'running'}]};
+    const Agnes = load();
+    await settle();
+    const seen = [];
+    Agnes.onData(f => seen.push(f.last_error));
+    let summary = null;
+    Agnes.refresh().then(s => { summary = s; }, e => { summary = {status: 'rejected'}; });
+    await settle();
+    let guard = 0;
+    while (!summary && guard++ < 200 && await runNext()) { /* foreground */ }
+    routes['GET /'] = [[200, {mode: 'shared', queries: [{name: 'a', last_error: 'boom'}], can_refresh: true}]];
+    guard = 0;
+    while (seen[seen.length - 1] !== 'boom' && guard++ < 200 && await runNext()) { /* background */ }
+    return {status: summary.status, seen};
+  },
+
   // Failures only, until the token's own expiry: then disconnect.
   async transient_until_expiry_disconnects() {
     routes = {'GET /': [MANIFEST], 'POST /token': [[503, {}]]};
@@ -256,8 +305,10 @@ def test_parallel_cold_panels_share_one_refresh():
 
 def test_the_token_is_renewed_before_it_expires():
     result = _run("proactive_renewal")
+    assert result["early"] == 0  # nothing before two thirds of the TTL
+    assert result["renewed_at_s"] == 600  # 2/3 of the 900 s token
     assert result["renewals"] == ["Bearer tok0"]  # renewed with the still-valid token
-    assert result["read"] == ["Bearer tok1"]  # and the fresh token is used afterwards
+    assert result["read"] == ["Bearer tok0", "Bearer tok1"]  # and the fresh token is used afterwards
     assert result["credentials"] == ["omit"]
     assert result["rescheduled"] >= 1  # the next renewal is already scheduled
 
@@ -290,6 +341,21 @@ def test_a_failed_renewal_is_retried_with_backoff_not_a_disconnect():
     assert result["renewals"] == 4
     assert result["disconnected"] is False
     assert result["read"] == ["Bearer tok1"]
+
+
+def test_data_calls_during_the_backoff_do_not_renew_on_their_own():
+    result = _run("backoff_is_respected_by_data_calls")
+    assert result["afterFailure"] == 1
+    assert result["duringBackoff"] == 1  # five reads, no extra renewal
+    assert set(result["readsWith"]) == {"Bearer tok0"}  # the still-valid token
+    assert result["afterRetry"] == 2  # exactly the one scheduled retry
+    assert result["last"] == "Bearer tok1"
+
+
+def test_a_job_that_fails_after_the_wait_still_updates_freshness():
+    result = _run("late_failed_job_is_reported")
+    assert result["status"] == "pending"
+    assert result["seen"][-1] == "boom"  # onData fired with the run's last_error
 
 
 def test_renewal_failures_past_the_token_expiry_disconnect():

@@ -112,7 +112,11 @@
     if (tokenDeadline && now >= tokenDeadline) { disconnect(); return; }
     retryDelay = retryDelay ? Math.min(retryDelay * 2, RETRY_MAX_MS) : RETRY_MIN_MS;
     var wait = tokenDeadline ? Math.min(retryDelay, tokenDeadline - now) : retryDelay;
-    renewAt = now;               /* a data call in the meantime tries first */
+    /* ONE scheduled retry. A data call before it goes out with the current,
+       still-valid token rather than renewing on its own (call() renews first
+       only once `renewAt` has passed, i.e. when this timer is due -- which
+       also covers a throttled background tab whose timer fires late). */
+    renewAt = now + Math.max(wait, 0);
     if (renewTimer) { window.clearTimeout(renewTimer); }
     renewTimer = window.setTimeout(function () {
       renewTimer = null;
@@ -245,8 +249,9 @@
         return false;
       }
       function landedLate() {
-        /* The foreground wait already answered "pending"; the snapshot is
-           readable now, so tell the page. */
+        /* The foreground wait already answered "pending"; the run has ended
+           (new snapshot, or a failure recorded as last_error), so tell the
+           page. */
         cache = {};
         loadManifest().then(announce, function () { /* the last state stays on screen */ });
       }
@@ -261,8 +266,12 @@
       }
       function poll() {
         call("/jobs/" + encodeURIComponent(jobId), { method: "GET" }).then(function (job) {
-          if (job.status === "done" || job.status === "failed") {
-            if (!finish(job) && job.status === "done") { landedLate(); }
+          var status = job && job.status;
+          if (status !== "queued" && status !== "running" && status !== "pending") {
+            /* Terminal (done, failed, or anything else the queue reports).
+               Past the foreground wait, re-read the manifest either way so
+               freshness shows the new snapshot or the run's last_error. */
+            if (!finish(job)) { landedLate(); }
             return;
           }
           next();
