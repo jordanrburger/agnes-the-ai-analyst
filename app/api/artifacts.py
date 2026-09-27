@@ -1180,6 +1180,70 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
 
 
 # ---------------------------------------------------------------------------
+# Ask Agnes in Artifacts, phase 1 (spec: docs/superpowers/sdd/2026-09-27-
+# ask-agnes-phase1) — main-origin, caller-authorised reads of an artifact's
+# content and its live-data queries. Both are thin adapters over
+# ``src/artifacts/agent_access.py``, which owns the whole gate (level, held
+# viewer data, audience); a route here never re-derives any of it.
+# ---------------------------------------------------------------------------
+@router.get("/{artifact_id}/content")
+def get_content(
+    version: int | None = Query(default=None, ge=1),
+    representation: Literal["agent", "source"] = Query(default="agent"),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=40000, ge=1, le=200_000),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """One version's text, paged — the read surface an agent (MCP tool /
+    CLI, later tasks) answers a question about the document from.
+
+    ``representation="agent"`` (default) is the author's own Markdown when
+    there is one, else a Markdown/plain-text conversion — never raw markup
+    to execute. ``"source"`` is the retained source verbatim and needs at
+    least Editor (``manage``) access, same as the export/source routes.
+    Charges the per-artifact-per-client hourly export counter under the
+    caller's id, same as a human export.
+    """
+    from src.artifacts.agent_access import read_content
+
+    user, pub, level = ctx
+    try:
+        return read_content(
+            svc,
+            pub,
+            level,
+            version=version,
+            representation=representation,
+            offset=offset,
+            limit=limit,
+            client_key=human_id(user),
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.get("/{artifact_id}/data/{name}")
+def get_data_query(name: str, ctx: Any = Depends(_require_read)) -> dict:
+    """One published query's current result, as the CALLER would see it.
+
+    Declared after ``/data``/``/data/refresh`` so a literal path segment is
+    never mistaken for a query ``name``. Mirrors the reader host's
+    ``/data/{name}`` gate: a ``shared`` artifact answers only while its
+    backing account's audience still covers the current sharing (``409
+    audience_exceeded``); a ``viewer``-mode query answers as the caller's own
+    held/cached result and a held security check refuses with ``409``
+    (``src/artifacts/code_review.py::hold_error``) before anything runs."""
+    from src.artifacts.agent_access import read_query
+
+    user, pub, level = ctx
+    try:
+        return read_query(pub, name, level=level, viewer=user)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+# ---------------------------------------------------------------------------
 # the viewer-data security review (src/artifacts/code_review.py)
 # ---------------------------------------------------------------------------
 class CodeReviewRerun(BaseModel):
