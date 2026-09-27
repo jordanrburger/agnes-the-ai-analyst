@@ -350,4 +350,16 @@ privacy of transcripts from the pinning author.
 
 ## 11. Product questions
 
-Answered by the PM before implementation; recorded here once decided.
+Answered by the PM on 2026-09-27:
+
+| # | Question | Decision |
+|---|---|---|
+| P1 | Does a pin follow later edits of the agent? | Yes — the companion always uses the agent's current instructions. |
+| P2 | Who enables chat and pins an agent? | Any Editor enables/disables chat; an Editor may pin only an agent they own, replacing any earlier pin. |
+| P3 | What does "Open in full chat" carry? | The whole companion transcript, copied into a NEW full-policy session (the companion session is never upgraded in place). |
+| P4 | What does the instance switch `artifacts.chat.enabled` turn off? | Only the companion. The G2 tools and "Discuss in Agnes" are available whenever Artifacts is enabled. |
+
+Defaults taken without a question: answers explain the data the reader sees
+(their displayed snapshot, with its "as of" time); when an image cannot be
+captured, text + data are sent and the chip says so; links in answers stay
+clickable and show their full URL.
