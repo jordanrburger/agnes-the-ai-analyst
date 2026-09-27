@@ -1403,3 +1403,92 @@ def test_design_system_create_with_bundle_pushes_version_one():
     assert urls[0].endswith("/api/design-systems")
     assert urls[1].endswith("/api/design-systems/ds_1/versions")
     assert client.post.call_args_list[1][1]["json"] == {"bundle": {"tokens": {}}}
+
+
+# ── artifact_read / artifact_query (Ask Agnes phase 1, Task 3) ──────────────
+
+
+def test_artifact_read_and_query_are_foundation_tools():
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    assert {"artifact_read", "artifact_query"} <= set(FOUNDATION_TOOL_NAMES)
+
+
+def test_artifact_read_and_query_are_read_only():
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    import app.api.mcp_http as mcp_http
+
+    tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
+    for name in ("artifact_read", "artifact_query"):
+        assert tools[name].annotations.readOnlyHint is True
+
+
+def test_artifact_read_calls_the_content_route():
+    mod = _import_mod()
+    data = {
+        "artifact_id": "pub1",
+        "version": 3,
+        "representation": "agent",
+        "sha256": "abc",
+        "total_chars": 100,
+        "offset": 0,
+        "truncated": False,
+        "content": "hello",
+    }
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp(data))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        result = _run(mod.artifact_read("pub1", version=3, offset=10, limit=500))
+
+    assert result == data
+    assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/content")
+    params = mock_get.call_args[1]["params"]
+    assert params == {"version": 3, "representation": "agent", "offset": 10, "limit": 500}
+
+
+def test_artifact_read_source_representation():
+    mod = _import_mod()
+    data = {"content": "raw"}
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp(data))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        _run(mod.artifact_read("pub1", representation="source"))
+
+    params = mock_get.call_args[1]["params"]
+    assert params["representation"] == "source"
+    assert params["version"] is None
+
+
+def test_artifact_query_calls_the_data_by_name_route():
+    mod = _import_mod()
+    data = {
+        "name": "revenue",
+        "mode": "shared",
+        "columns": ["month", "value"],
+        "rows": [["2026-01", 100]],
+        "row_count": 1,
+        "truncated": False,
+        "refreshed_at": "2026-09-27T00:00:00Z",
+        "description": "Monthly revenue",
+        "error": None,
+    }
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp(data))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        result = _run(mod.artifact_query("pub1", "revenue"))
+
+    assert result == data
+    assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/data/revenue")
+
+
+def test_artifact_read_and_query_stay_off_the_stdio_server():
+    import cli.mcp.server as stdio
+
+    assert not hasattr(stdio, "artifact_read")
+    assert not hasattr(stdio, "artifact_query")

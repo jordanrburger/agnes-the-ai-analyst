@@ -2521,6 +2521,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_artifacts_gc": "artifact.gc",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",
+    # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27) -- same posture as
+    # the underlying REST routes each self-calls.
+    "artifact_read": "artifact.read",
+    "artifact_query": "artifact.read",
     "artifact_data_settings": "artifact.data_settings.update",
     # Reads the review status; with `rerun=True` it self-calls the rerun
     # route, whose own posture writes `artifact.code_review.rerun`.
