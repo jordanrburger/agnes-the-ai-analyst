@@ -27,6 +27,13 @@ from pathlib import Path
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
     "/documentation/api": ("docs api", "documentation_api"),
+    # The user guide shipped with the instance (app/user_docs/). The MCP half
+    # is the point: it is how the chat agent answers "how do I…?" from the
+    # same pages a person reads at /documentation.
+    "/documentation": ("docs list", "documentation_search"),
+    "/documentation/{slug}": ("docs show", "documentation_get"),
+    "/api/documentation": ("docs list", "documentation_search"),
+    "/api/documentation/{slug}": ("docs show", "documentation_get"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
