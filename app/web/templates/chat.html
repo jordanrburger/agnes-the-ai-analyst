@@ -1108,6 +1108,10 @@
      what matters: a module script always defers to after parsing, same as
      `defer`, so document order here is enough. #}
   <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};</script>
+  {# window.GroundedSelection — a user row copied from an artifact companion
+     carries the server's grounded selection block; chat.js shows it as the
+     quote chip + the question. Classic script, defined before the module. #}
+  <script src="{{ static_url('js/grounded_selection.js') }}"></script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
 {% endblock %}

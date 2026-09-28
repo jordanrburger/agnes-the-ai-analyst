@@ -59,7 +59,7 @@
   "use strict";
 
   var page = document.getElementById("ask-page");
-  if (!page || !window.BuilderPreview || !window.AgnesIssueMarkdown) return;
+  if (!page || !window.BuilderPreview || !window.AgnesIssueMarkdown || !window.GroundedSelection) return;
 
   function $(id) { return document.getElementById(id); }
 
@@ -69,6 +69,10 @@
   var readerUrl = page.dataset.readerUrl || "";
   var readerOrigin = page.dataset.readerOrigin || "";
   var brand = page.dataset.brand || "Agnes";
+  /* The way back the server chose for THIS reader: the detail page for a
+     reader with access of their own, the reader host for one admitted only
+     through the public link (the detail page answers them 404). */
+  var backUrl = page.dataset.backUrl || ("/artifacts/" + encodeURIComponent(artifactId));
 
   var frame = $("ask-frame");
   var frameStatus = $("ask-frame-status");
@@ -131,7 +135,7 @@
     p.textContent = "Ask " + brand + " was turned off for this artifact.";
     var back = document.createElement("a");
     back.className = "btn btn-secondary";
-    back.href = "/artifacts/" + encodeURIComponent(artifactId);
+    back.href = backUrl;
     back.textContent = "Back to the artifact";
     note.appendChild(p);
     note.appendChild(back);
@@ -233,6 +237,10 @@
       return;
     }
     if (data.type === "ask-select") {
+      /* The mode check inside the frame runs in author-controlled code: a
+         document that posts `ask-select` on its own must not stage anything
+         while the reader's Select mode is Off. This page's mode decides. */
+      if (mode !== "text") return;
       var selection = readSelection(data);
       if (selection) stage(selection);
     }
@@ -320,27 +328,55 @@
     card.className = "ask-card";
     card.setAttribute("role", "group");
     card.setAttribute("aria-label", "The companion has a question");
-    var picked = {};
-    (frame_.questions || []).forEach(function (q) {
+    /* Per-question selection state: a Set of labels, so a `multiSelect`
+       question keeps every picked option and a single-select one replaces
+       it. Serialised like /chat does — comma-joined, the AskUserQuestion
+       output contract ("multi-select answers are comma-separated"). */
+    var picked = [];
+    (frame_.questions || []).forEach(function (q, qi) {
+      var multi = !!(q && q.multiSelect);
+      var chosen = {};
+      picked.push({ question: String((q && q.question) || ""), chosen: chosen });
       var head = document.createElement("div");
       head.className = "ask-card__head";
-      head.textContent = String(q.question || "");
+      head.textContent = String((q && q.question) || "") + (multi ? " (select all that apply)" : "");
       card.appendChild(head);
-      (q.options || []).forEach(function (o) {
-        var label = String(o.label || "");
+      var group = document.createElement("div");
+      group.className = "ask-card__opts";
+      group.setAttribute("data-question", String(qi));
+      ((q && q.options) || []).forEach(function (o) {
+        var label = String((o && o.label) || "");
+        if (!label) return;
         var opt = button(label, "btn-secondary ask-card__opt", function () {
-          picked[q.question] = label;
-          Array.prototype.forEach.call(card.querySelectorAll(".ask-card__opt"), function (b) {
-            b.classList.toggle("is-on", b.textContent === label && b.parentNode === card);
+          if (multi) {
+            if (chosen[label]) delete chosen[label]; else chosen[label] = true;
+          } else {
+            var was = !!chosen[label];
+            Object.keys(chosen).forEach(function (k) { delete chosen[k]; });
+            if (!was) chosen[label] = true;
+          }
+          Array.prototype.forEach.call(group.querySelectorAll(".ask-card__opt"), function (b) {
+            b.classList.toggle("is-on", !!chosen[b.textContent]);
+            b.setAttribute("aria-pressed", chosen[b.textContent] ? "true" : "false");
           });
         });
-        card.appendChild(opt);
+        opt.setAttribute("aria-pressed", "false");
+        group.appendChild(opt);
       });
+      card.appendChild(group);
     });
+    function answers() {
+      var out = {};
+      picked.forEach(function (entry) {
+        var labels = Object.keys(entry.chosen);
+        if (labels.length) out[entry.question] = labels.join(", ");
+      });
+      return out;
+    }
     var acts = document.createElement("div");
     acts.className = "ask-card__acts";
     acts.appendChild(button("Answer", "btn-primary", function () {
-      preview.answerQuestion(frame_.request_id, { answers: picked });
+      preview.answerQuestion(frame_.request_id, { answers: answers() });
     }));
     acts.appendChild(button("Skip", "btn-secondary", function () {
       preview.answerQuestion(frame_.request_id, { dismissed: true });
@@ -416,33 +452,30 @@
   if (openFullBtn) openFullBtn.addEventListener("click", openInFullChat);
 
   /* The server's grounded selection block, as persisted ahead of the
-     reader's question (app/chat/artifact_selection.py): a lead line, the
-     nonce-fenced quote, a blank line, the question. Parsed only to show a
-     restored row the way it was sent; a row that is not shaped like that
-     is shown as it is. */
-  var BLOCK_LEAD = "Selection from the document";
-  var FENCE_BEGIN = "<<<UNTRUSTED_ARTIFACT_CONTENT ";
-  var FENCE_END = "<<<END_UNTRUSTED_ARTIFACT_CONTENT ";
+     reader's question (app/chat/artifact_selection.py), parsed by the one
+     shared parser (grounded_selection.js — the full chat uses the same) so a
+     restored row shows the way it was sent; a row not shaped like that is
+     shown as it is. */
+  var splitGrounded = window.GroundedSelection.split;
 
-  function splitGrounded(text) {
-    if (typeof text !== "string" || text.indexOf(BLOCK_LEAD) !== 0) return null;
-    var open = text.indexOf("\n" + FENCE_BEGIN);
-    if (open < 0) return null;
-    var nonceStart = open + 1 + FENCE_BEGIN.length;
-    var nonceEnd = text.indexOf(">>>", nonceStart);
-    if (nonceEnd < 0) return null;
-    var nonce = text.slice(nonceStart, nonceEnd);
-    var closeLine = "\n" + FENCE_END + nonce + ">>>";
-    var close = text.indexOf(closeLine, nonceEnd);
-    if (close < 0) return null;
-    var inner = text.slice(nonceEnd + 3 + 1, close);
-    var q = inner.indexOf("quote: ");
-    if (q !== 0 && inner.indexOf("\nquote: ") < 0) return null;
-    var quoteStart = q === 0 ? 7 : inner.indexOf("\nquote: ") + 8;
-    var afterAt = inner.indexOf("\nafter: ", quoteStart);
-    var quote = afterAt >= 0 ? inner.slice(quoteStart, afterAt) : inner.slice(quoteStart);
-    var question = text.slice(close + closeLine.length).replace(/^\n+/, "");
-    return { quote: quote, question: question };
+  /* ---- a conversation the server has closed --------------------------- */
+
+  /* A companion's binding can stop validating while the page is open or
+     between two visits (the pin was changed or cleared, chat was turned off,
+     the version withdrawn): the server refuses every further turn with
+     `companion_access`, and a page that kept adopting that session on every
+     reload was trapped. The way out is a NEW companion session — the next
+     send creates one, bound to whatever is pinned now — so the refusal
+     offers exactly that. */
+  function companionClosed(st) {
+    return !!st.err && /companion_access/.test(String(st.errKind || ""));
+  }
+
+  function startOver() {
+    preview.reset();
+    restored = [];
+    quotes = {};
+    render();
   }
 
   function render() {
@@ -463,7 +496,12 @@
     if (st.question) transcript.appendChild(questionCard(st.question));
     if (st.approval) transcript.appendChild(approvalCard(st.approval));
     if (errorBox) {
-      errorBox.textContent = st.err || "";
+      errorBox.replaceChildren();
+      errorBox.appendChild(document.createTextNode(st.err || ""));
+      if (companionClosed(st)) {
+        errorBox.appendChild(document.createTextNode(" "));
+        errorBox.appendChild(button("Start a new conversation", "btn-primary ask-start-over", startOver));
+      }
       errorBox.hidden = !st.err;
     }
     if (sendBtn) sendBtn.disabled = !!st.busy;
@@ -506,14 +544,20 @@
   }
 
   function restore() {
-    return fetch("/api/chat/sessions?profile=artifact-companion&subject=" + encodeURIComponent(ref),
-      { credentials: "same-origin" })
+    /* By subject AND bound version: the finder alone answers the newest
+       conversation on the artifact, and a page showing an older version
+       wants that version's. A row the server flags `refused` (its binding
+       no longer validates — every send would be refused) is not adopted;
+       the page starts afresh and the next send binds to the current pin. */
+    return fetch("/api/chat/sessions?profile=artifact-companion&subject=" + encodeURIComponent(ref) +
+      "&version=" + encodeURIComponent(String(version)), { credentials: "same-origin" })
       .then(function (r) { return r.ok ? r.json() : []; })
       .then(function (rows) {
         if (!Array.isArray(rows) || !rows.length) return null;
         var row = rows[0];
         var ctx = row && row.profile_context;
         if (!row || !row.id || !ctx || Number(ctx.version) !== version) return null;
+        if (ctx.refused) return null;
         return fetchMessages(row.id).then(function (msgs) {
           if (!Array.isArray(msgs) || preview.state.msgs.length) return;
           var rows_ = [];
@@ -530,6 +574,13 @@
           restored = rows_;
           preview.adopt({ id: row.id });
           render();
+          /* Reconnect right away, without sending: an answer still being
+             written when the page reloaded (the seat's `ready` says
+             `turn_in_flight`) shows as busy and lands when it finishes, and
+             a question or approval card parked on the session is replayed
+             to the new seat. A failed reconnect is not an error to show —
+             the next send re-tickets the same session. */
+          preview.connect().catch(function () { /* the next send retries */ });
         });
       })
       .catch(function (err) { console.warn("ask: could not restore the conversation", err); });

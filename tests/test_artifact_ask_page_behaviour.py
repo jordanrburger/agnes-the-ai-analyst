@@ -1,0 +1,377 @@
+"""`artifact_ask.js` driven under node against a scripted DOM, service and
+fetch — behaviour, not source substrings (review round on PR C).
+
+The page is an IIFE over `document.getElementById` and a `BuilderPreview`
+service; the harness below fakes exactly that surface: elements that keep
+children, classes, listeners and text; a `fetch` routed by URL; a preview
+stub that records every call and exposes its pane state. What is pinned:
+a frame message stages nothing while the page's Select mode is Off (the
+mode check inside the frame runs in author-controlled code); messages from
+another window or origin are ignored; a multi-select question keeps every
+picked option and serialises them comma-joined; a companion refused by the
+server offers "Start a new conversation", which drops the adoption; a
+restore asks for THIS version's conversation, skips a row the server flags
+`refused`, and reconnects an adopted session without sending.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGE = ROOT / "app" / "web" / "static" / "js" / "artifact_ask.js"
+SPLITTER = ROOT / "app" / "web" / "static" / "js" / "grounded_selection.js"
+HELPER = ROOT / "app" / "web" / "static" / "artifacts" / "ask-helper.js"
+
+
+def _node(script: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+_HARNESS = r"""
+global.window = global;
+global.location = { protocol: 'https:', host: 'agnes.test', assign(url) { NAV.push(url); } };
+const NAV = [];
+class El {
+  constructor(tag) {
+    this.tagName = String(tag).toUpperCase(); this.children = []; this.listeners = {}; this.attrs = {};
+    this.dataset = {}; this.hidden = false; this.textContent = ''; this.className = ''; this.value = '';
+    this.disabled = false; this.parentNode = null; this.scrollHeight = 0; this.scrollTop = 0; this.clientHeight = 0;
+    const self = this;
+    this.classList = {
+      add(c) { if (!self.has(c)) self.className = (self.className + ' ' + c).trim(); },
+      remove(c) { self.className = self.className.split(/\s+/).filter((x) => x && x !== c).join(' '); },
+      toggle(c, on) { if (on === undefined) on = !self.has(c); on ? this.add(c) : this.remove(c); return on; },
+      contains(c) { return self.has(c); },
+    };
+  }
+  has(c) { return this.className.split(/\s+/).includes(c); }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  replaceChildren() { this.children = []; }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'src') this.src = String(v); }
+  getAttribute(k) { return this.attrs[k]; }
+  addEventListener(t, f) { (this.listeners[t] || (this.listeners[t] = [])).push(f); }
+  click() { (this.listeners.click || []).forEach((f) => f({ target: this })); }
+  all() { return this.children.flatMap((c) => c instanceof El ? [c, ...c.all()] : []); }
+  querySelectorAll(sel) { const cls = sel.replace(/^\./, ''); return this.all().filter((e) => e.has(cls)); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  text() { return this.children.map((c) => c instanceof El ? c.text() : c.textContent).join('') || this.textContent; }
+}
+const IDS = {};
+function el(id, tag) { const e = new El(tag || 'div'); e.id = id; IDS[id] = e; return e; }
+const page = el('ask-page');
+page.dataset = { artifactId: 'art1', ref: 'shr_cur', version: '2', readerUrl: 'https://hub.example.com/p/shr_cur',
+  readerOrigin: 'https://hub.example.com', brand: 'Agnes', backUrl: '/artifacts/art1' };
+const layout = new El('div'); layout.className = 'ask-layout'; page.appendChild(layout);
+const toolbar = new El('div'); toolbar.className = 'ask-toolbar'; page.appendChild(toolbar);
+const frame = el('ask-frame', 'iframe'); const POSTED = [];
+frame.contentWindow = { postMessage(m) { POSTED.push(m); } };
+['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-text', 'ask-selection-clear',
+ 'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn'].forEach((id) => el(id));
+/* As the template ships them: the chip and the full-chat slot start hidden. */
+IDS['ask-selection'].hidden = true; IDS['ask-open-full'].hidden = true;
+global.document = {
+  getElementById: (id) => IDS[id] || null,
+  createElement: (tag) => new El(tag),
+  createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+  addEventListener() {},
+};
+const LISTENERS = {};
+global.addEventListener = (t, f) => { (LISTENERS[t] || (LISTENERS[t] = [])).push(f); };
+function message(data, over) {
+  const ev = Object.assign({ source: frame.contentWindow, origin: 'null', data }, over || {});
+  (LISTENERS.message || []).forEach((f) => f(ev));
+}
+function setMode(v) { IDS['ask-mode'].listeners.change.forEach((f) => f({ target: { name: 'ask-mode', value: v } })); }
+/* The fetch surface the page uses, routed by URL; tests override ROUTES. */
+const ROUTES = { sessions: [], messages: [], openFull: { status: 201, body: { id: 'new1', url: '/chat?session=new1' } } };
+const FETCHES = [];
+global.fetch = async (url, init) => {
+  FETCHES.push({ url, method: (init && init.method) || 'GET' });
+  const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  if (url.indexOf('/embed-codes') >= 0) return reply(200, { codes: { '2': 'code-2' } });
+  if (url.indexOf('/api/chat/sessions?profile=') === 0) return reply(200, ROUTES.sessions);
+  if (url.indexOf('/open-in-full-chat') >= 0) return reply(ROUTES.openFull.status, ROUTES.openFull.body);
+  if (url.indexOf('/messages') >= 0) return reply(200, ROUTES.messages);
+  return reply(404, {});
+};
+/* The service, as the page sees it: state + recorded calls. */
+const CALLS = [];
+let previewOpts = null;
+function blank() { return { session: null, msgs: [], busy: false, err: null, errKind: null, stream: '', question: null, approval: null }; }
+global.BuilderPreview = function (opts) {
+  previewOpts = opts;
+  let state = blank();
+  return {
+    get state() { return state; },
+    send(text, extra) { CALLS.push(['send', text, extra || null]); if (!state.session) state.session = { id: 'fresh1' }; state.msgs.push({ role: 'user', text }); return Promise.resolve(true); },
+    adopt(s) { CALLS.push(['adopt', s.id]); state.session = s; },
+    connect() { CALLS.push(['connect']); return Promise.resolve(true); },
+    reset() { CALLS.push(['reset']); state = blank(); },
+    answerQuestion(id, payload) { CALLS.push(['answerQuestion', id, payload]); state.question = null; return true; },
+    decideApproval(id, d) { CALLS.push(['decideApproval', id, d]); return true; },
+    close() { CALLS.push(['close']); },
+  };
+};
+global.AgnesIssueMarkdown = { render: (t) => { const e = new El('div'); e.textContent = t; return e; } };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function settle() { for (let i = 0; i < 6; i++) await tick(); }
+function transcriptText() { return IDS['ask-transcript'].children.map((c) => c.text()).join('|'); }
+"""
+
+
+def _run(body: str, *, before: str = "") -> dict:
+    return _node(_HARNESS + before + SPLITTER.read_text() + "\n" + PAGE.read_text() + "\n" + body)
+
+
+def test_a_frame_selection_is_staged_only_while_select_mode_is_on():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  message({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
+  const offStaged = !IDS['ask-selection'].hidden || IDS['ask-selection-text'].textContent !== '';
+  setMode('text');
+  message({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
+  const onStaged = { hidden: IDS['ask-selection'].hidden, text: IDS['ask-selection-text'].textContent };
+  setMode('off');
+  message({ type: 'ask-select', exact: 'something else' });
+  console.log(JSON.stringify({ offStaged, onStaged, afterOff: IDS['ask-selection-text'].textContent,
+    modes: POSTED.filter((m) => m.type === 'ask-mode').map((m) => m.mode) }));
+})();
+"""
+    )
+    assert out["offStaged"] is False, "Select: Off must stage nothing, whatever the frame posts"
+    assert out["onStaged"] == {"hidden": False, "text": "grew 12 %"}
+    # Off again: the frame's message is ignored, the earlier chip stays as staged.
+    assert out["afterOff"] == "grew 12 %"
+    assert out["modes"] == ["text", "off"]
+
+
+def test_a_message_from_another_window_or_origin_is_ignored():
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('text');
+  message({ type: 'ask-select', exact: 'forged' }, { source: {} });
+  const otherSource = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'forged' }, { origin: 'https://evil.example.com' });
+  const otherOrigin = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'real' }, { origin: 'https://hub.example.com' });
+  console.log(JSON.stringify({ otherSource, otherOrigin, readerOrigin: IDS['ask-selection-text'].textContent }));
+})();
+"""
+    )
+    assert out["otherSource"] == "" and out["otherOrigin"] == ""
+    assert out["readerOrigin"] == "real"
+
+
+def test_a_staged_selection_rides_on_the_next_send_only():
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('text');
+  message({ type: 'ask-select', exact: 'grew 12 %', prefix: 'a', suffix: 'b' });
+  IDS['ask-composer'].value = 'Why?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  IDS['ask-composer'].value = 'And then?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  console.log(JSON.stringify({ sends: CALLS.filter((c) => c[0] === 'send'), chip: IDS['ask-selection'].hidden }));
+})();
+"""
+    )
+    assert out["sends"] == [
+        ["send", "Why?", {"selection": {"exact": "grew 12 %", "prefix": "a", "suffix": "b"}}],
+        ["send", "And then?", None],
+    ]
+    assert out["chip"] is True
+
+
+_SVC_BEFORE = r"""
+/* Reach the page's pane state through the one thing it hands out: the
+   service factory's return value. */
+const _BP = global.BuilderPreview; let _svc = null;
+global.BuilderPreview = function (opts) { _svc = _BP(opts); return _svc; };
+function STATE() { return _svc.state; }
+"""
+
+
+def test_a_multi_select_question_keeps_every_picked_option():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const st = STATE();
+  st.question = { request_id: 'q1', questions: [
+    { question: 'Which regions?', multiSelect: true, options: [{ label: 'US' }, { label: 'EU' }, { label: 'APAC' }] },
+    { question: 'Which year?', options: [{ label: '2025' }, { label: '2026' }] },
+  ] };
+  previewOpts.onUpdate();
+  const card = IDS['ask-transcript'].querySelector('.ask-card');
+  const groups = card.querySelectorAll('.ask-card__opts');
+  const opt = (g, label) => groups[g].querySelectorAll('.ask-card__opt').find((b) => b.textContent === label);
+  opt(0, 'US').click(); opt(0, 'APAC').click(); opt(0, 'EU').click(); opt(0, 'APAC').click();
+  opt(1, '2025').click(); opt(1, '2026').click();
+  const pressed = groups.map((g) => g.querySelectorAll('.ask-card__opt').filter((b) => b.has('is-on')).map((b) => b.textContent));
+  card.querySelectorAll('.btn-primary')[0].click();
+  console.log(JSON.stringify({ pressed, answers: CALLS.filter((c) => c[0] === 'answerQuestion') }));
+})();
+""",
+        before=_SVC_BEFORE,
+    )
+    assert out["pressed"] == [["US", "EU"], ["2026"]]
+    assert out["answers"] == [
+        ["answerQuestion", "q1", {"answers": {"Which regions?": "US, EU", "Which year?": "2026"}}]
+    ]
+
+
+def test_a_companion_refusal_offers_a_fresh_start_that_drops_the_adoption():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const adopted = CALLS.filter((c) => c[0] === 'adopt' || c[0] === 'connect');
+  const before = transcriptText();
+  // A retryable failure: no fresh-start offer.
+  const st = STATE(); st.err = 'The chat engine did not start in time.'; st.errKind = 'runner_not_ready';
+  previewOpts.onUpdate();
+  const plainOffer = IDS['ask-error'].querySelectorAll('.ask-start-over').length;
+  // The server closed the conversation: the offer appears, and takes effect.
+  st.err = 'This conversation is closed — you no longer have access, or chat was turned off.'; st.errKind = 'companion_access';
+  previewOpts.onUpdate();
+  const offer = IDS['ask-error'].querySelector('.ask-start-over');
+  offer.click();
+  const after = { transcript: transcriptText(), session: STATE().session, err: STATE().err, resets: CALLS.filter((c) => c[0] === 'reset').length };
+  IDS['ask-composer'].value = 'fresh question';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  console.log(JSON.stringify({ adopted, before, plainOffer, offered: !!offer, after, session: STATE().session }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+ROUTES.messages = [{ role: 'user', content: 'earlier question' }, { role: 'assistant', content: 'earlier answer' }];
+""",
+    )
+    assert out["adopted"] == [["adopt", "old1"], ["connect"]]
+    assert "earlier question" in out["before"] and "earlier answer" in out["before"]
+    assert out["plainOffer"] == 0
+    assert out["offered"] is True
+    assert out["after"] == {"transcript": "", "session": None, "err": None, "resets": 1} or (
+        out["after"]["session"] is None and out["after"]["resets"] == 1 and "earlier" not in out["after"]["transcript"]
+    )
+    # The next send starts a fresh session rather than the refused one.
+    assert out["session"] == {"id": "fresh1"}
+
+
+def test_restore_asks_for_this_versions_conversation_and_skips_a_refused_row():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  console.log(JSON.stringify({ finder: FETCHES.filter((f) => f.url.indexOf('/api/chat/sessions?profile=') === 0).map((f) => f.url),
+    adopted: CALLS.filter((c) => c[0] === 'adopt'), transcript: transcriptText() }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2, refused: 'companion_pin_changed' } }];
+ROUTES.messages = [{ role: 'user', content: 'earlier question' }];
+""",
+    )
+    assert out["finder"] == ["/api/chat/sessions?profile=artifact-companion&subject=shr_cur&version=2"]
+    assert out["adopted"] == []
+    assert "earlier question" not in out["transcript"]
+
+
+def test_a_restored_grounded_row_shows_the_quote_chip_and_the_question():
+    from app.chat.artifact_selection import GroundedSelection, Selection, render_grounded
+
+    block = render_grounded(
+        GroundedSelection(Selection("grew 12 %", "the US ", " year"), version=2, verified=True, occurrences=1),
+        "Why did it grow?",
+    )
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = IDS['ask-transcript'].children.map((c) => ({ cls: c.className, quote: (c.querySelector('.ask-msg__quote') || {}).textContent || null, text: c.text() }));
+  console.log(JSON.stringify(rows));
+})();
+""",
+        before="const BLOCK = "
+        + json.dumps(block)
+        + ";\n"
+        + r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+ROUTES.messages = [{ role: 'user', content: BLOCK }, { role: 'assistant', content: 'Because.' }];
+""",
+    )
+    assert out[0]["quote"] == "grew 12 %"
+    assert "Why did it grow?" in out[0]["text"] and "UNTRUSTED" not in out[0]["text"]
+    assert out[1]["quote"] is None and "Because." in out[1]["text"]
+
+
+def test_open_in_full_chat_navigates_in_the_same_tab():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  IDS['ask-open-full-btn'].click();
+  await settle();
+  console.log(JSON.stringify({ posted: FETCHES.filter((f) => f.url.indexOf('/open-in-full-chat') >= 0), nav: NAV, slotHidden: IDS['ask-open-full'].hidden }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+""",
+    )
+    assert out["posted"] == [{"url": "/api/chat/sessions/old1/open-in-full-chat", "method": "POST"}]
+    assert out["nav"] == ["/chat?session=new1"]
+    assert out["slotHidden"] is False
+
+
+# ---------------------------------------------------------------------------
+# ask-helper.js: a selection across table cells still gets its context
+# ---------------------------------------------------------------------------
+
+
+def _locate_loose() -> str:
+    src = HELPER.read_text()
+    start = src.index("  function locateLoose(text, needle) {")
+    end = src.index('  document.addEventListener("mouseup"')
+    return src[start:end]
+
+
+def test_the_helper_locates_a_cell_selection_ignoring_whitespace():
+    """`selection.toString()` puts a tab between cells and a newline between
+    rows where the flattened text nodes have nothing; the loose locate maps
+    the browser's string back onto the flattened text so the quote AND its
+    prefix/suffix are sliced from the string the server checks."""
+    out = _node(
+        _locate_loose()
+        + r"""
+const flat = "RegionRevenueUS1,200EU800Total: 2,000";
+const hit = locateLoose(flat, "US\t1,200\nEU\t800\n");
+const miss = locateLoose(flat, "nowhere");
+const blank = locateLoose(flat, " \n\t");
+console.log(JSON.stringify({ hit, sliced: hit && flat.slice(hit.start, hit.end), prefix: hit && flat.slice(Math.max(0, hit.start - 5), hit.start), miss, blank }));
+"""
+    )
+    assert out["sliced"] == "US1,200EU800"
+    assert out["prefix"] == "venue"
+    assert out["miss"] is None and out["blank"] is None

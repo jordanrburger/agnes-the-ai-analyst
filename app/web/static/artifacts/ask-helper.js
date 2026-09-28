@@ -84,6 +84,30 @@
     return -1;
   }
 
+  /* Where `needle` (the browser's own `selection.toString()`) sits in
+     `text` (the flattened document), ignoring whitespace on both sides —
+     or null. The two disagree exactly on whitespace: `toString()` puts a
+     tab between table cells and a newline between rows where the flattened
+     text nodes have nothing at all, so a selection across cells never
+     matched by `indexOf` and left with no prefix/suffix. The offsets come
+     back in `text`'s own coordinates, so the quote and its context are
+     sliced from the same string the server checks. */
+  function locateLoose(text, needle) {
+    var squashed = "";
+    var map = [];
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (/\s/.test(ch)) { continue; }
+      squashed += ch;
+      map.push(i);
+    }
+    var target = needle.replace(/\s+/g, "");
+    if (!target) { return null; }
+    var at = squashed.indexOf(target);
+    if (at < 0) { return null; }
+    return { start: map[at], end: map[at + target.length - 1] + 1 };
+  }
+
   document.addEventListener("mouseup", function () {
     if (mode !== "text") { return; }
     /* Let the browser finish updating the selection first. */
@@ -106,6 +130,14 @@
         exact = String(selection.toString());
         start = flat.text.indexOf(exact);
         end = start < 0 ? -1 : start + exact.length;
+        if (start < 0) {
+          var loose = locateLoose(flat.text, exact);
+          if (loose) {
+            start = loose.start;
+            end = loose.end;
+            exact = flat.text.slice(start, end);
+          }
+        }
       }
       if (!exact || !exact.replace(/\s+/g, "")) { return; }
       if (exact.length > MAX_EXACT) {
