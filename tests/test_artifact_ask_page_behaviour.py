@@ -100,6 +100,7 @@ global.fetch = async (url, init) => {
   FETCHES.push({ url, method: (init && init.method) || 'GET' });
   const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
   if (url.indexOf('/embed-codes') >= 0) return reply(200, { codes: { '2': 'code-2' } });
+  if (url.indexOf('/ticket') >= 0) return reply(201, { ws_url: '/api/chat/sessions/old1/stream?ticket=t2' });
   if (url.indexOf('/api/chat/sessions?profile=') === 0) return reply(200, ROUTES.sessions);
   if (url.indexOf('/open-in-full-chat') >= 0) return reply(ROUTES.openFull.status, ROUTES.openFull.body);
   if (url.indexOf('/messages') >= 0) return reply(200, ROUTES.messages);
@@ -375,3 +376,104 @@ console.log(JSON.stringify({ hit, sliced: hit && flat.slice(hit.start, hit.end),
     assert out["sliced"] == "US1,200EU800"
     assert out["prefix"] == "venue"
     assert out["miss"] is None and out["blank"] is None
+
+
+# ---------------------------------------------------------------------------
+# The REAL service under the page: what the reader sees after a reload
+# ---------------------------------------------------------------------------
+
+PREVIEW = ROOT / "app" / "web" / "static" / "js" / "components" / "builder_preview.js"
+
+#: A scripted socket in place of the stub service: the page runs over the
+#: real `builder_preview.js`, whose `open()` mints a ticket and attaches.
+_REAL_SERVICE = r"""
+const SOCKETS = [];
+class FakeSocket {
+  constructor(url) { this.url = url; this.readyState = 0; this.sent = []; SOCKETS.push(this); }
+  send(s) { this.sent.push(JSON.parse(s)); }
+  close() { this.readyState = 3; }
+  open() { this.readyState = 1; this.onopen && this.onopen(); }
+  frame(f) { this.onmessage && this.onmessage({ data: JSON.stringify(f) }); }
+}
+FakeSocket.OPEN = 1;
+global.WebSocket = FakeSocket;
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+ROUTES.messages = [{ role: 'user', content: 'earlier question' }, { role: 'assistant', content: 'earlier answer' }];
+function controls() {
+  return { composer: IDS['ask-composer'].disabled, send: IDS['ask-send'].disabled,
+           openFull: IDS['ask-open-full-btn'].disabled, slotHidden: IDS['ask-open-full'].hidden };
+}
+"""
+
+
+def _run_real(body: str) -> dict:
+    return _node(
+        _HARNESS
+        + _REAL_SERVICE
+        + PREVIEW.read_text()
+        + "\n"
+        + SPLITTER.read_text()
+        + "\n"
+        + PAGE.read_text()
+        + "\n"
+        + body
+    )
+
+
+def test_reopening_a_completed_conversation_leaves_the_composer_usable():
+    """P1 (browser + GPT review): the restore-only connection set `busy`
+    while connecting and cleared it on `onopen` WITHOUT repainting, and the
+    idle seat's `ready` repainted nothing either — so a reload after an
+    answer left the composer, Send and "Open in full chat" disabled for
+    good. Pinned on the RENDERED controls, not on the state."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const whileConnecting = controls();
+  const ws = SOCKETS[0];
+  ws.open(); await settle();
+  const afterOpen = controls();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  const afterReady = controls();
+  console.log(JSON.stringify({ reconnected: !!ws && ws.url, sent: ws.sent, whileConnecting, afterOpen, afterReady,
+    transcript: transcriptText() }));
+})();
+"""
+    )
+    assert out["reconnected"] == "wss://agnes.test/api/chat/sessions/old1/stream?ticket=t2"
+    assert out["sent"] == [], "a restore-only connection sends no turn"
+    assert out["whileConnecting"] == {"composer": True, "send": True, "openFull": True, "slotHidden": False}
+    idle = {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+    assert out["afterOpen"] == idle, "the socket opening must repaint the idle controls"
+    assert out["afterReady"] == idle
+    assert "earlier question" in out["transcript"] and "earlier answer" in out["transcript"]
+
+
+def test_a_mid_answer_reconnect_keeps_the_tokens_replayed_before_ready():
+    """P2: `ChatManager._seat_sink` replays the turn's buffered token
+    frames BEFORE the seat's `ready`; marking the restored turn busy must
+    not discard that replayed prefix. Server ordering reproduced here:
+    tokens, then `ready {turn_in_flight: true}`, then the rest of the
+    answer."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'token', text: 'Beca' });
+  ws.frame({ type: 'token', text: 'use ' });
+  ws.frame({ type: 'ready', turn_in_flight: true }); await settle();
+  const busyControls = controls();
+  const streaming = transcriptText();
+  ws.frame({ type: 'token', text: 'enterprise closed.' });
+  ws.frame({ type: 'assistant_message', content: 'Because enterprise closed.' });
+  ws.frame({ type: 'done' }); await settle();
+  console.log(JSON.stringify({ busyControls, streaming, afterDone: controls(), transcript: transcriptText() }));
+})();
+"""
+    )
+    assert out["busyControls"] == {"composer": True, "send": True, "openFull": True, "slotHidden": False}
+    assert "Because " in out["streaming"], "the replayed prefix must survive the ready frame"
+    assert "Because enterprise closed." in out["transcript"]
+    assert out["afterDone"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}

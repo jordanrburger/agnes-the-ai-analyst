@@ -390,9 +390,12 @@ def test_a_seat_reporting_a_turn_in_flight_paints_the_working_state_until_the_an
   await tick(); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await connected; await tick();
   const afterOpen = { busy: p.state.busy, sent: ws.sent.length, url: ws.url };
-  ws.frame({ type: 'ready', turn_in_flight: true });
-  const afterReady = { busy: p.state.busy };
+  // The server's real order: the seat replays the turn's buffered tokens
+  // BEFORE its `ready` — the prefix must survive the busy mark.
   ws.frame({ type: 'token', text: 'Beca' });
+  ws.frame({ type: 'ready', turn_in_flight: true });
+  const afterReady = { busy: p.state.busy, stream: p.state.stream };
+  ws.frame({ type: 'token', text: 'use.' });
   ws.frame({ type: 'assistant_message', content: 'Because.' });
   ws.frame({ type: 'done' });
   console.log(JSON.stringify({ afterOpen, afterReady, after: { busy: p.state.busy, msgs: p.state.msgs, session: p.state.session.id } }));
@@ -405,7 +408,7 @@ def test_a_seat_reporting_a_turn_in_flight_paints_the_working_state_until_the_an
         "sent": 0,
         "url": "wss://agnes.test/api/chat/sessions/old1/stream?ticket=t2",
     }
-    assert out["afterReady"] == {"busy": True}
+    assert out["afterReady"] == {"busy": True, "stream": "Beca"}
     assert out["after"] == {"busy": False, "msgs": [{"role": "assistant", "text": "Because."}], "session": "old1"}
 
 

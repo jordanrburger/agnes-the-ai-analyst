@@ -313,9 +313,13 @@
                    page that reconnects to a session it adopted (a reload
                    mid-answer) paints the working state from it and the
                    turn's own `assistant_message` / `done` then clear it. */
-                if (frame.turn_in_flight === true && !state.busy) {
-                  state.busy = true; state.stream = ''; onUpdate();
-                }
+                /* Either way the pane is repainted: an idle seat after a
+                   restore-only `connect()` is what re-enables the composer.
+                   The stream is KEPT — `_seat_sink` replays the turn's
+                   buffered tokens before this frame, and clearing it here
+                   threw that prefix away. */
+                if (frame.turn_in_flight === true) state.busy = true;
+                onUpdate();
               } else if (frame.type === 'assistant_message') {
                 var raw = frame.content || state.stream || '';
                 state.stream = '';
@@ -488,7 +492,14 @@
        Resolves once the socket is open; rejects with the open error. */
     function connect() {
       return new Promise(function (resolve, reject) {
-        open(function () { resolve(true); }, reject);
+        open(function () {
+          /* `open()` painted the pane busy while connecting and `onopen`
+             cleared the flag without a repaint — for a send that is fine
+             (it repaints busy again at once), for a restore-only connection
+             it left the composer disabled until the next frame. */
+          onUpdate();
+          resolve(true);
+        }, reject);
       });
     }
 
