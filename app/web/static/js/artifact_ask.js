@@ -94,7 +94,10 @@
   var MAX_EXACT = 2000;
   var MAX_CONTEXT = 64;
 
-  var mode = "off";
+  /* Text by default: highlighting stages a chip at once (visible and
+     removable before Send, verified by the server); Off is the toggle, and
+     while it is on every selection the frame posts is ignored. */
+  var mode = "text";
   var staged = null;
   /* The selection each sent turn carried, by its index in the transcript —
      kept beside `preview.state` (which is the service's to write). */

@@ -144,27 +144,38 @@ def _run(body: str, *, before: str = "") -> dict:
 
 
 def test_a_frame_selection_is_staged_only_while_select_mode_is_on():
+    """Select: Text is the DEFAULT (the PM found a page where highlighting
+    did nothing until a toggle was flipped odd) — the frame is told so on
+    `ask-ready` and a highlight stages a chip at once. Off still ignores
+    every frame message, and the toggle turns it off and on again."""
     out = _run(
         r"""
 (async () => {
   await settle();
+  message({ type: 'ask-ready' });
   message({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
+  const defaultStaged = { hidden: IDS['ask-selection'].hidden, text: IDS['ask-selection-text'].textContent };
+  IDS['ask-selection-clear'].listeners.click[0]({});
+  setMode('off');
+  message({ type: 'ask-select', exact: 'something else' });
   const offStaged = !IDS['ask-selection'].hidden || IDS['ask-selection-text'].textContent !== '';
   setMode('text');
   message({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
   const onStaged = { hidden: IDS['ask-selection'].hidden, text: IDS['ask-selection-text'].textContent };
   setMode('off');
   message({ type: 'ask-select', exact: 'something else' });
-  console.log(JSON.stringify({ offStaged, onStaged, afterOff: IDS['ask-selection-text'].textContent,
+  console.log(JSON.stringify({ defaultStaged, offStaged, onStaged, afterOff: IDS['ask-selection-text'].textContent,
     modes: POSTED.filter((m) => m.type === 'ask-mode').map((m) => m.mode) }));
 })();
 """
     )
+    assert out["defaultStaged"] == {"hidden": False, "text": "grew 12 %"}, "Text is the default"
     assert out["offStaged"] is False, "Select: Off must stage nothing, whatever the frame posts"
     assert out["onStaged"] == {"hidden": False, "text": "grew 12 %"}
     # Off again: the frame's message is ignored, the earlier chip stays as staged.
     assert out["afterOff"] == "grew 12 %"
-    assert out["modes"] == ["text", "off"]
+    # The `ask-ready` reply carries the default; then each toggle.
+    assert out["modes"] == ["text", "off", "text", "off"]
 
 
 def test_a_message_from_another_window_or_origin_is_ignored():

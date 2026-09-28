@@ -1993,8 +1993,10 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   tail, no selection helper), exactly as a request that never asked for
   ask mode. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
   the author's document runs in an opaque origin.
-- *Selection.* The toolbar's *Select* mode is Off (default) or Text (pick
-  and region are phase 3). The page tells the frame the mode with a
+- *Selection.* The toolbar's *Select* mode is Text (default) or Off (pick
+  and region are phase 3): highlighting a passage stages it at once, and Off
+  is the toggle for a reader who wants to select text in the document
+  without staging it. The page tells the frame the mode with a
   `postMessage` to target origin `"*"` — the sandboxed frame's origin is
   `null`, no named origin can address it, and the message carries only the
   mode. A frame message is accepted only when `event.source` is the frame's

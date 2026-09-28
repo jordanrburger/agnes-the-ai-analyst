@@ -33,3 +33,10 @@
   restored, and the error box says which limit refused it. The companion and
   builder previews now send a per-message `client_msg_id`, so the server's
   refusal names the message it answers.
+### Changed
+- **The artifact companion selects text by default.** The *Select* toggle
+  on the "Ask Agnes" page starts at *Text*, so highlighting a passage in
+  the document stages it as a chip for the next question at once; *Off*
+  remains available. A staged passage is still visible and removable
+  before Send, still verified against the artifact by the server, and the
+  page still ignores whatever the frame posts while *Off* is selected.

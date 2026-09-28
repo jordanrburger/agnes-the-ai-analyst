@@ -216,8 +216,10 @@ def test_the_page_renders_the_frame_the_chat_panel_and_its_data(web_client, owne
     assert " src=" not in frame, "the page JS mints a code and sets the src; no code is baked into the HTML"
     assert 'id="ask-chat"' in text and 'id="ask-composer"' in text and 'id="ask-send"' in text
     assert 'id="ask-selection"' in text
-    # Select mode: Off / Text only — pick and region are phase 3.
-    assert 'name="ask-mode" value="off"' in text and 'name="ask-mode" value="text"' in text
+    # Select mode: Off / Text only — pick and region are phase 3. Text is
+    # the default; Off is the toggle.
+    assert 'name="ask-mode" value="off"' in text and 'name="ask-mode" value="text" checked' in text
+    assert 'value="off" checked' not in text
     assert 'value="pick"' not in text and 'value="region"' not in text
     # Version chip on head: no "switch to latest".
     assert ">v1<" in text
