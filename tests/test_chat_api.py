@@ -737,7 +737,10 @@ def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_cli
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     chat_id = created["id"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
-    reason = min(SENDER_LIMIT_REASONS)
+    # A BUDGET reason, picked by name: the set also carries the companion
+    # refusal, which the route names differently (see the next test).
+    reason = "daily_budget_exhausted"
+    assert reason in SENDER_LIMIT_REASONS
 
     async def _refused(*args, **kwargs):
         raise RuntimeError(reason)
@@ -752,6 +755,34 @@ def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_cli
             frame = ws.receive_json()
         assert frame["client_msg_id"] == "submit-abc"
         assert frame["reason"] == "sender_limit"
+
+
+def test_ws_stream_nacks_a_companion_refusal_as_companion_access(fake_provider_client: TestClient, monkeypatch):
+    """An `artifact-companion` refusal (Ask Agnes phase 2, B5a) rides the
+    sender-limit path — the socket stays attached, the submit is nacked —
+    but is named for what it is, so a companion page can say "closed" rather
+    than "try again tomorrow"."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(*args, **kwargs):
+        from app.chat.manager import CompanionTurnRefused
+
+        raise CompanionTurnRefused("artifact_chat_disabled")
+
+    monkeypatch.setattr(mgr, "send_user_message", _refused)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-cmp"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-cmp"
+        assert frame["reason"] == "companion_access"
 
 
 def test_ws_stream_treats_a_marked_publish_failure_as_persisted(fake_provider_client: TestClient, monkeypatch):
@@ -2014,3 +2045,64 @@ def test_a_restored_builder_turn_shows_what_the_owner_typed():
     # ...and a message that merely mentions the words is left alone.
     plain = "Jak Builder: funguje, a co Edited by hand since your last reply?"
     assert own_words(plain) == plain
+
+
+def test_ws_stream_closes_4409_when_a_companion_cannot_be_made_live(fake_provider_client: TestClient, monkeypatch):
+    """A companion whose binding no longer holds is refused at attach (spawn,
+    resume, takeover). A dedicated close code — chat.js lists 4409 in
+    WS_CLOSE_REJECTED — rather than uvicorn's generic 1011, which the client
+    would answer with three silent reconnects into the same refusal."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.artifact_companion import CompanionRefused
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(*args, **kwargs):
+        raise CompanionRefused("artifact_chat_disabled", 409)
+
+    monkeypatch.setattr(mgr, "attach", _refused)
+
+    with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ws_url) as ws:
+        frame = ws.receive_json()
+        assert frame["type"] == "error" and frame["kind"] == "companion_access"
+        assert frame["message"]
+        ws.receive_json()
+    assert excinfo.value.code == 4409
+    assert excinfo.value.reason == "companion_access_revoked"
+
+
+def test_ws_stream_nacks_a_companion_refusal_raised_by_the_send_path_spawn(
+    fake_provider_client: TestClient, monkeypatch
+):
+    """``send_user_message`` can spawn/resume before its own gate runs, and
+    that lifecycle refusal is a ``CompanionRefused``, not a RuntimeError:
+    named the same way (``companion_access`` frame + nack), never a generic
+    ``delivery_failed`` the client would retry."""
+    from app.chat.artifact_companion import CompanionRefused
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(*args, **kwargs):
+        raise CompanionRefused("companion_pin_changed", 409)
+
+    monkeypatch.setattr(mgr, "send_user_message", _refused)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-life"})
+        frames = [ws.receive_json(), ws.receive_json()]
+        kinds = {(f.get("type"), f.get("kind"), f.get("reason")) for f in frames}
+        assert ("error", "companion_access", None) in kinds
+        assert ("user_message_nack", None, "companion_access") in kinds
+        assert not any(f.get("kind") == "delivery_failed" for f in frames)
+        nack = next(f for f in frames if f["type"] == "user_message_nack")
+        assert nack["client_msg_id"] == "submit-life"

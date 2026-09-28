@@ -672,6 +672,12 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "A delegation request was refused (scope or availability).",
     ),
+    "chat.companion_denied": AuditEvent(
+        "chat.companion_denied",
+        "system",
+        "An artifact companion conversation was refused a turn, spawn, resume, "
+        "workspace or continuation (access, switch, chat_enabled, version, pin, sender).",
+    ),
     "upgrade_freeze.set": AuditEvent(
         "upgrade_freeze.set",
         "mutation",

@@ -1340,6 +1340,18 @@
             "title": "Content",
             "type": "string"
           },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the next page starts, on the original text; null once the page reaches the end. Page with this, never with offset + len(content).",
+            "title": "Next Offset"
+          },
           "offset": {
             "title": "Offset",
             "type": "integer"

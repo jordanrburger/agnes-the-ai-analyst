@@ -86,10 +86,13 @@ from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_resource_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
 from app.chat import sandbox_uploads
+from app.chat.artifact_companion import CompanionRefused, is_companion_session
+from app.chat.artifact_companion import validate_session as validate_companion_session
 from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
+from src.audit_helpers import log_safe
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
 
 logger = logging.getLogger(__name__)
@@ -1379,6 +1382,13 @@ def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None
             _WORKSPACE_PROMPT_ARCNAME: profile.claude_md.encode("utf-8"),
             f".claude/skills/{profile.skill_name}/SKILL.md": profile.skill_body.encode("utf-8"),
         }
+    except CompanionRefused:
+        # An `artifact-companion` whose binding no longer holds is REFUSED,
+        # never shipped without its overlay: an empty overlay here would
+        # hand the engine the reader's default-agent persona and the full
+        # workspace — a plain chat wearing the companion's name (B6). The
+        # route turns this into a non-200/non-204 the engine treats as fatal.
+        raise
     except Exception:
         logger.warning("kai workspace: chat profile unavailable, shipping without it", exc_info=True)
         return {}
@@ -1766,8 +1776,18 @@ def _build_workspace_archive(
     failing someone's turn. Directories are implicit.
     """
     started = time.monotonic()
+    # An `artifact-companion` is validated BEFORE the missing-root early
+    # return below (B6): "no workspace" (204 → the engine's bare defaults)
+    # is a plain chat, which a companion may never become. Refused when the
+    # binding no longer holds, refused when there is no tree to carry its
+    # persona; both reach the engine as a fatal status, never as silence.
+    companion = is_companion_session(session)
+    if companion:
+        validate_companion_session(session, owner)
     root, override_active = _workspace_source()
     if not root.is_dir():
+        if companion:
+            raise CompanionRefused("companion_workspace_unavailable", 409)
         return None
 
     # The agent overlay first: a persona REPLACES the rendered Workspace
@@ -1781,8 +1801,19 @@ def _build_workspace_archive(
     # the Workspace Prompt, exactly as `ChatManager._spawn_live` decides on
     # the native providers. Resolved through the one helper both paths share.
     profile_members = _profile_workspace_members(session, owner)
+    if companion and not profile_members:
+        # Fail closed: `_profile_workspace_members` degrades every OTHER
+        # failure to an empty overlay (a plain chat keeps its default agent's
+        # persona, which is fine there); for a companion that would ship the
+        # reader's default agent's persona and the full workspace under the
+        # companion's name. Any reason the overlay is missing is a refusal.
+        raise CompanionRefused("companion_persona_unavailable", 409)
     if profile_members:
-        agent_members = {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
+        # ...except for a companion, which keeps NOTHING of the agent
+        # overlay (B1): not the memories either. The session's agent is the
+        # reader's default agent — editable, possibly populated — and the
+        # pinned agent contributes instructions only, through the profile.
+        agent_members = {} if companion else {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
         agent_members.update(profile_members)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
@@ -2033,7 +2064,20 @@ async def kai_workspace(
 
     # One hop off the event loop for the whole payload: rendering the prompt is
     # a synchronous DB read and packing is filesystem work.
-    archive = await asyncio.to_thread(_build_workspace_archive, row["session"], conn=conn, owner=row.get("owner"))
+    try:
+        archive = await asyncio.to_thread(_build_workspace_archive, row["session"], conn=conn, owner=row.get("owner"))
+    except CompanionRefused as refused:
+        # Deliberately outside the closed 200/204 contract: the engine treats
+        # any other status as fatal for the turn, which is the only correct
+        # outcome for a companion whose binding no longer holds (B6). Audited
+        # like every other companion refusal — reason and stage, no content.
+        log_safe(
+            user_id=(row.get("owner") or {}).get("id") or row["session"].user_email,
+            action="chat.companion_denied",
+            resource=f"session:{row['session'].id}",
+            params={"reason": refused.reason, "stage": "workspace"},
+        )
+        raise refused.http() from refused
     if archive is None:
         return Response(status_code=204)
     return Response(content=archive, media_type="application/gzip")

@@ -25939,6 +25939,11 @@ export interface components {
             artifact_id: string;
             /** Content */
             content: string;
+            /**
+             * Next Offset
+             * @description Where the next page starts, on the original text; null once the page reaches the end. Page with this, never with offset + len(content).
+             */
+            next_offset?: number | null;
             /** Offset */
             offset: number;
             /** Representation */

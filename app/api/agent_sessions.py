@@ -104,6 +104,7 @@ from app.chat.manager import (
     SessionNotFound,
     get_current_chat_manager,
 )
+from app.chat.profiles import ARTIFACT_COMPANION_SLUG
 from app.chat.streaming_sink import StreamingSink
 from app.chat.structured_output import schema_directive
 from app.chat.types import Surface
@@ -802,6 +803,16 @@ async def _event_stream(
                 pass
 
 
+def _refuse_companion(principal: SessionRuntimePrincipal) -> None:
+    """An `artifact-companion` conversation lives on the interactive web
+    surface only (Ask Agnes phase 2, B4): a turn or an affirmative
+    continuation driven through this API by a token would bypass the
+    companion's human-in-the-loop posture. The route's own non-leak 404,
+    so a caller learns nothing about what kind of session they named."""
+    if getattr(principal.session, "profile", None) == ARTIFACT_COMPANION_SLUG:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+
+
 @router.post("/sessions/{session_id}/messages")
 async def post_session_message(
     session_id: str,
@@ -809,6 +820,7 @@ async def post_session_message(
     request: Request,
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
 ) -> StreamingResponse:
+    _refuse_companion(principal)
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
@@ -938,6 +950,7 @@ async def answer_session_approval(
     the session registers the card before the fan-out that makes it visible
     (Devin review round 3).
     """
+    _refuse_companion(principal)
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
@@ -991,6 +1004,7 @@ async def answer_session_question(
     "unknown_request"`, never `accepted_local` for an answer the engine is
     about to drop (Devin review round 2).
     """
+    _refuse_companion(principal)
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})

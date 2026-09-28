@@ -403,7 +403,11 @@ const WS_RECONNECT_FAILED_COPY =
 // failures that a retry genuinely cannot cure are caught at the HTTP mint,
 // where the status IS legible. 4403 belongs to the co-drive ``join`` route,
 // which this handler never opens.
-const WS_CLOSE_REJECTED = new Set([4404]);
+// 4409: an artifact companion the server refused to make live (access,
+// switch, chat_enabled, pin, version — app/api/chat.py's ws_stream/ws_join).
+// The refusal already arrived as a `companion_access` error frame; retrying
+// would only reproduce it.
+const WS_CLOSE_REJECTED = new Set([4404, 4409]);
 // The server's own drain (app/chat/manager.py's ChatShuttingDown) closes
 // with this dedicated code instead of leaving an unhandled exception to
 // uvicorn's generic 1011 — see app/api/chat.py's ws_stream. Retrying INTO a

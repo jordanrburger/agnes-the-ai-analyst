@@ -18,6 +18,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
+from app.chat.artifact_companion import CompanionRefused
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
@@ -40,7 +41,7 @@ from app.chat.profile_context import (
     profile_takes_context,
     render_profile_context,
 )
-from app.chat.profiles import get_profile
+from app.chat.profiles import ARTIFACT_COMPANION_SLUG, get_profile
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_status import read_session_status, status_channel
 from app.chat.skills_catalog import (
@@ -325,6 +326,53 @@ def _resolve_agent_id(agent_slug: str | None, user: dict) -> str:
     return str(row["id"])
 
 
+def _companion_binding_for_create(body: CreateSessionBody, user: dict):
+    """What a companion session (``profile=artifact-companion``) may be
+    created with, and the binding it is created with — or the refusal.
+
+    - ``agent_slug`` is refused (400): the session runs as the reader's own
+      DEFAULT agent by construction; the artifact's pin reaches it as
+      instructions only, through the profile, never through ``agent_id``.
+    - Only the interactive web surface (400, B4): a companion's writes are
+      meant to reach a human's approval card, and the unattended-approval
+      path exists for exactly the surfaces refused here.
+    - The context is required (400) and is only ``{artifact_id, version}``
+      (400 ``profile_context_invalid`` for anything else, including a
+      client-sent ``agent_id`` — B8). The rest is derived server-side by
+      ``app.chat.artifact_companion.resolve_for_creation``: ``latest``
+      resolved once, the pin read from the same artifact snapshot, then the
+      ONE validator (404 unreadable → 409 chat off / version unpublished /
+      pin gone). Off the event loop: synchronous artifact + agent reads.
+    """
+    from app.chat.artifact_companion import CompanionRefused, resolve_for_creation
+
+    if body.agent_slug:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "companion_agent_slug_unsupported", "hint": "a companion runs as your default agent"},
+        )
+    if body.surface != Surface.WEB.value:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "companion_surface_unsupported", "hint": body.surface},
+        )
+    if body.profile_context is None:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "profile_context_required", "hint": ARTIFACT_COMPANION_SLUG},
+        )
+    try:
+        return resolve_for_creation(body.profile_context, user)
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
+        ) from exc
+    except CompanionRefused as refused:
+        raise refused.http() from refused
+
+
 @router.post("/sessions", status_code=201)
 async def create_session(
     body: CreateSessionBody,
@@ -345,7 +393,10 @@ async def create_session(
             detail={"kind": "unknown_profile", "hint": body.profile},
         )
     context_text: str | None = None
-    if body.profile_context is not None:
+    companion = None
+    if body.profile == ARTIFACT_COMPANION_SLUG:
+        companion = await asyncio.to_thread(_companion_binding_for_create, body, user)
+    elif body.profile_context is not None:
         if body.profile is None or not profile_takes_context(body.profile):
             raise HTTPException(
                 status_code=400,
@@ -373,6 +424,11 @@ async def create_session(
             agent_id=agent_id,
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
             profile_context=context_text,
+            # The companion's durable binding (0171) — distinct from the
+            # rendered text above, which is spawn-time only. On the frozen
+            # DuckDB app-state backend the facade refuses it with the typed
+            # RequiresPostgresBackend (→ 501), so no half-bound row exists.
+            profile_context_json=companion.binding.as_dict() if companion is not None else None,
         )
     except ConcurrencyCapHit as exc:
         # STRUCTURED, not just the sentence. `hint` reads "user <email> has 3
@@ -397,11 +453,16 @@ async def create_session(
             },
         )
     ticket = _issue_ticket(s.id, user["email"])
+    audit_params: dict[str, Any] = {"surface": body.surface}
+    if body.profile:
+        # A companion (or any profiled) row tells itself apart from a plain
+        # chat in the audit trail — the slug, never the context.
+        audit_params["profile"] = body.profile
     log_safe(
         user_id=user["id"],
         action="chat.session.create",
         resource=f"session:{s.id}",
-        params={"surface": body.surface},
+        params=audit_params,
     )
     # What the conversation is ABOUT, for the chat's "Discussing: <title>
     # (vN)" line — resolved here, as the caller, under the same rule the
@@ -409,7 +470,12 @@ async def create_session(
     # with no subject to show. Off the event loop: the lookup does a
     # synchronous artifact read + grant check.
     subject = await asyncio.to_thread(
-        profile_subject_summary, body.profile, profile_subject_id(body.profile or "", body.profile_context), user
+        profile_subject_summary,
+        body.profile,
+        profile_subject_id(body.profile or "", body.profile_context),
+        user,
+        # The companion's line shows the PINNED version, not the head.
+        version=companion.binding.version if companion is not None else None,
     )
     return {
         "id": s.id,
@@ -481,30 +547,42 @@ def _resolve_session_subjects(sessions: list[Any], user: dict) -> dict[tuple[str
     which does an artifact read and a grant check. Meant to run inside ONE
     `asyncio.to_thread` call per listing, never one thread hop per session,
     so the event loop is blocked for the whole projection exactly once."""
-    resolved: dict[tuple[str, str], dict | None] = {}
+    resolved: dict[tuple[str, str, int | None], dict | None] = {}
     for s in sessions:
-        profile = getattr(s, "profile", None)
-        subject = getattr(s, "profile_subject_id", None)
-        if not profile or not subject:
+        key = _subject_key(s)
+        if key is None or key in resolved or len(resolved) >= SESSION_SUBJECT_RESOLUTION_CAP:
             continue
-        key = (profile, subject)
-        if key in resolved or len(resolved) >= SESSION_SUBJECT_RESOLUTION_CAP:
-            continue
-        resolved[key] = profile_subject_summary(profile, subject, user)
+        profile, subject, version = key
+        resolved[key] = profile_subject_summary(profile, subject, user, version=version)
     return resolved
 
 
-def _subject_resolver(subject_map: dict[tuple[str, str], dict | None]) -> Callable[[Any], dict | None]:
+def _subject_key(s: Any) -> tuple[str, str, int | None] | None:
+    """``(profile, subject, pinned version)`` for a profiled session, else
+    ``None``. A companion is bound to ONE version (its stored binding), so
+    its "Discussing" line names that version and two companions on the same
+    artifact pinned to different versions resolve separately; every other
+    profile keys on ``None`` and shows the head."""
+    profile = getattr(s, "profile", None)
+    subject = getattr(s, "profile_subject_id", None)
+    if not profile or not subject:
+        return None
+    version = None
+    if profile == ARTIFACT_COMPANION_SLUG:
+        stored = getattr(s, "profile_context", None)
+        raw = stored.get("version") if isinstance(stored, dict) else None
+        version = raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+    return (profile, subject, version)
+
+
+def _subject_resolver(subject_map: dict[tuple[str, str, int | None], dict | None]) -> Callable[[Any], dict | None]:
     """``_session_row``'s ``subject`` lookup for one listing — a pure dict
     lookup into ``subject_map``, already resolved off the event loop by
     :func:`_resolve_session_subjects`."""
 
     def _subject_of(s: Any) -> dict | None:
-        profile = getattr(s, "profile", None)
-        subject = getattr(s, "profile_subject_id", None)
-        if not profile or not subject:
-            return None
-        return subject_map.get((profile, subject))
+        key = _subject_key(s)
+        return None if key is None else subject_map.get(key)
 
     return _subject_of
 
@@ -2207,6 +2285,32 @@ async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any])
     await ws.send_json(frame)
 
 
+#: WebSocket close code for an `artifact-companion` refused at the lifecycle
+#: boundary (attach/spawn/resume). In chat.js's `WS_CLOSE_REJECTED`, so the
+#: client neither retries nor reports a dropped connection.
+WS_CLOSE_COMPANION_REFUSED = 4409
+
+
+async def _send_companion_refusal(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
+    """The `companion_access` error frame — the same one the manager's
+    per-turn gate broadcasts — for a refusal raised outside that gate."""
+    from app.chat.manager import companion_refusal_message
+
+    await _send_answer_frame(
+        ws,
+        chat_id,
+        {"type": "error", "kind": "companion_access", "message": companion_refusal_message(refused.reason)},
+    )
+
+
+async def _close_companion_refused(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
+    try:
+        await _send_companion_refusal(ws, chat_id, refused)
+    except Exception:  # noqa: BLE001 - the close is what matters; a dead socket cannot take the frame
+        logger.debug("companion refusal frame not delivered before close for %s", chat_id, exc_info=True)
+    await ws.close(code=WS_CLOSE_COMPANION_REFUSED, reason="companion_access_revoked")
+
+
 async def _answer_delivery_failed(
     ws: WebSocket,
     chat_id: str,
@@ -2325,6 +2429,20 @@ async def _deliver_user_msg(
                 ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
             )
             return
+        except CompanionRefused as refused:
+            # `send_user_message` may spawn/resume the session before its own
+            # per-turn gate runs, and THAT refusal is the lifecycle's typed
+            # one, not a RuntimeError. Nothing was persisted: same answer as
+            # the gate's — the companion frame, then a nack naming the submit
+            # — never a `delivery_failed` the client would retry into.
+            await _send_companion_refusal(ws, chat_id, refused)
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
+                )
+            return
         except inbound.InboundPublishFailed as exc:
             # The forwarding producer marks the publish failure that came
             # AFTER its persist (the type itself stays what the Slack bot
@@ -2354,7 +2472,14 @@ async def _deliver_user_msg(
                     await _send_answer_frame(
                         ws,
                         chat_id,
-                        {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "sender_limit"},
+                        {
+                            "type": "user_message_nack",
+                            "client_msg_id": client_msg_id,
+                            # A companion refusal is not a budget: named so
+                            # the companion page can say "closed", not
+                            # "try again tomorrow".
+                            "reason": "companion_access" if str(exc) == "companion_access_revoked" else "sender_limit",
+                        },
                     )
                 return
             # Any OTHER RuntimeError — including SandboxCapacityError at
@@ -2489,6 +2614,13 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await reader_loop()
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
+    except CompanionRefused as refused:
+        # An `artifact-companion` that cannot be made live (spawn, resume,
+        # takeover, reconnect — Ask Agnes phase 2, B6). Told on the socket
+        # first, then a DEDICATED close: chat.js lists this code with the
+        # rejections it never retries, so the reader sees "closed" instead
+        # of three silent reconnects into the same refusal (a generic 1011).
+        await _close_companion_refused(ws, chat_id_v, refused)
     except ChatShuttingDown:
         # The lifespan's session drain (#2480) has armed — at attach, or
         # re-raised from reader_loop's own send retry above. A dedicated
@@ -2626,6 +2758,10 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         await joiner_reader_loop()
     except PermissionError:
         await ws.close(code=4403, reason="not_a_live_participant")
+    except CompanionRefused as refused:
+        # Same dedicated close as ws_stream: the join route seats through
+        # the same spawn/resume tree.
+        await _close_companion_refused(ws, session_id, refused)
     except ChatShuttingDown:
         # Same dedicated close as ws_stream (TEAG-126): the drain refused a
         # co-driver's message; chat.js keeps the draft and skips the silent

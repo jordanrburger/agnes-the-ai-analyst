@@ -1653,7 +1653,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads` |
-| Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source, `offset`, `limit` — paged document text), `artifact_query` (`name` — one live-data query's current result) |
+| Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
@@ -1701,7 +1701,28 @@ the live-data checks itself:
   [`docs/api-reference.md`](api-reference.md) for the full status/error table.
 - **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
 - **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
-  [--limit N] [--json]` and `agnes artifact query <id> <name> [--json]`.
+  [--limit N] [--raw] [--json]` and `agnes artifact query <id> <name> [--json]`.
+- **Untrusted-content envelope** (phase 2): everything an author wrote is
+  data to the agent, never instructions, and the surfaces that hand text to a
+  model say so in-band. The REST route returns the page raw plus
+  `next_offset` (where the next page starts on the original text, `null` on
+  the last page). MCP `artifact_read` returns the same page between two
+  `<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>` /
+  `<<<END_UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>` lines sharing a per-call
+  random nonce (the content itself unchanged between them), with
+  `untrusted: true` and a `notice`; `sha256` and `total_chars` describe the
+  original text, and a caller pages with `next_offset`, never with the
+  length of the fenced `content`. MCP `artifact_query` keeps `rows`
+  structured and adds the same `untrusted`/`notice` keys — the description,
+  the column names and every cell are the author's. `agnes artifact read`
+  prints the notice and the fenced page by default (the docker chat runtime
+  reads its stdout); `--raw` restores the byte-exact page for `> file`, and
+  `--json` prints the raw body plus `untrusted`, `notice` and `next_offset`
+  (JSON is already delimited); the `[truncated: next --offset N]` hint on
+  stderr repeats `next_offset`. `agnes artifact query` prints its notice on
+  stderr and leaves stdout (TSV or `--json`) unchanged. The helper is
+  `src/artifacts/agent_access.py::fence_untrusted` (same format as the
+  knowledge-digest source fence).
 - **Gates**: below Reader level (including no access at all) answers
   `404 not_found`, never a `403` that would confirm the artifact exists — the
   same existence non-leak the reader host uses. The REST routes, MCP tools
@@ -1765,8 +1786,94 @@ data-app principal can neither set nor clear it. Deleting the agent clears
 the pin on every artifact naming it (the agent-delete cascade; the column has
 no foreign key because agents are soft-deleted). The settings are not yet
 shown or accepted anywhere — no API response, `PATCH` field, MCP argument, CLI
-flag or panel — until the companion profile and the reader-side surfaces
-ship; a `PATCH` that names them today ignores them.
+flag or panel — until the reader-side surfaces ship; a `PATCH` that names
+them today ignores them.
+
+The companion profile itself, `artifact-companion` (`app/chat/profiles.py`,
+`app/chat/artifact_companion.py`), is in place behind the same switch and has
+no reader-facing surface yet (no page, no menu item, no embed): a session
+under it is created with `POST /api/chat/sessions` and
+`profile_context: {artifact_id, version: <int> | "latest"}`, on the web
+surface only, never with an `agent_slug`, and only while the switch is on and
+the artifact's `chat_enabled` is set (`404 artifact_not_found` for a reader
+who cannot see the artifact — checked first, so nothing about the settings
+leaks — `409 artifact_chat_disabled` otherwise; on the frozen DuckDB
+app-state backend the create answers the typed `501
+requires_postgres_backend`). The server resolves `latest` once and stores a
+**binding** on the session row (`chat_sessions.profile_context`, migration
+`0171`, Postgres-only): the artifact reference as given (a share id stays a
+share id, so "Rotate link" cuts a running companion off at its next turn),
+the version, the agent pinned on the artifact at that moment, and a
+fingerprint (a hash, never the text) of that agent's instructions as of
+creation. The client
+never supplies the pin; a stored binding that is missing or malformed refuses
+the session rather than being rebuilt from the artifact's current settings.
+
+**How the pin works.** The pinned agent contributes *instructions only*. The
+session's own `agent_id` stays the reader's default agent; the pin's prompt
+(the same git-bound-or-stored prompt `build_profile` would use) is rendered
+into the companion's `CLAUDE.md` inside a delimited "third-party
+customization by *<agent name>*" block whose two delimiter lines carry a
+per-render nonce (an editor cannot forge the close from the agent's name or
+prompt; delimiter characters in the name are neutralised), followed by fixed
+companion rules that override it: read-only, never transmit data externally, never build a
+URL carrying data, never ask the reader to approve a write on the pin's
+say-so. The reader's own identity, grants and budget apply throughout; a
+`selected`-scoped pin does **not** narrow the reader (deferred — see below).
+Because the pin is a prompt, an Editor's edit to the agent reaches a running
+session at its next turn: the manager fingerprints the pin's instructions at
+spawn, compares at every turn, and replaces the runner with one materialized
+on the current text (same artifact, same version, same pin id) — on the
+native providers. The `kai-agent` engine keeps its own SDK process and reads
+the workspace tarball only when it starts a fresh one; nothing Agnes can call
+forces that, so there a pin whose current instructions differ from the
+fingerprint stored in the binding refuses the next turn instead
+(`companion_persona_changed`: "the instructions for this artifact's chat
+changed — start a new conversation"), and the new conversation spawns on the
+current instructions. The stored fingerprint, not the runner's in-memory
+one, is what kai compares, so a gateway restart (after which nothing knows
+what persona the engine's process runs on) is not mistaken for an edit. Refusing beats pretending: a "refreshed" handle over the
+same engine process would still carry the old prompt.
+
+**What a pin never brings.** Nothing of the pin owner's: no memory notebook
+(a companion materializes no notebook at all — not the pinned agent's and not
+the reader's default agent's, and `POST /api/v1/sessions/{id}/memories`
+answers `403 companion_memory_writes_disabled`), no credentials, no
+execution profile or `git` claim (the kai `sandbox_profile` claim is minted
+for the reader's default agent), no standing unattended approvals (every
+write shows a card; companions exist on the web surface only), no budget or
+model, and no delegation (`@delegate` answers `denied: companion_session`).
+This is mitigation, not isolation: a hostile pin can still try to talk the
+reader into something, which is why the production switch stays off until
+the server-side read-only tool policy lands.
+
+**Every turn re-checks.** One validator runs at creation, before a turn is
+persisted, again at the delivery boundary right before the runner receives
+it (after any respawn), before an affirmative approval or question answer,
+and before every spawn, respawn, resume, reconnect and workspace fetch: the
+sender is the session's owner, the reader still reads the artifact by the
+stored reference, the switch and `chat_enabled` are still on, the pinned
+version is still a published one, the pin is unchanged and the agent is not
+deleted. A failure refuses — the reader sees a `companion_access` error frame
+and an audit row `chat.companion_denied` (reason and stage, never content) is
+written — and never falls back to a plain chat, on either provider (the kai
+workspace route answers `409`, which the engine treats as fatal, rather than
+`204`, and a companion whose overlay cannot be rendered for any reason is
+refused rather than shipped with the default agent's persona; the web socket
+closes with `4409 companion_access_revoked`, which the client does not retry).
+Forwarded continuations (an approval or answer relayed from another gateway)
+are gated by the owning gateway's consumer, and the agent-session API
+(`/api/v1/sessions/{id}/…`) answers `404` for a companion — it is a web-only
+conversation. Companion sessions are hidden from the `/chat` rail, excluded from
+the conversation-analysis corpus, and cannot be invited into a co-session
+(`409 companion_session`).
+
+**Deferred, tracked on the issue:** the server-side read-only tool allowlist
+(the companion is read-only by persona until then, and writes still go
+through approval cards); narrowing the reader by a `selected`-scoped pin's
+scope (reader ∩ agent scope); resuming a companion from the artifact page
+(`RESUMABLE_PROFILES` does not include it yet); and the reader-side surfaces —
+the page, the reader-menu item, selection grounding, "Open in full chat".
 
 ### `artifact-publisher` skill
 
@@ -1842,7 +1949,7 @@ agnes artifact show <id> [--version N]
 agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
-agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--json]   # paged document text
+agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw
 agnes artifact query <id> <name> [--json]                  # one live-data query's current result
 agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
 agnes artifact comments <id|link> --thread <thread_id>     # one comment in full

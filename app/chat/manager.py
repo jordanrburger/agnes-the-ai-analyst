@@ -24,6 +24,13 @@ from uuid import uuid4
 # not import back into this module.
 from app.chat import agent_profile, inbound, routing, runner
 from app.chat.agent_run_chat import ChatRun, chat_run_outcome, close_chat_run, open_chat_run
+from app.chat.artifact_companion import (
+    ARTIFACT_COMPANION_SLUG,
+    CompanionRefused,
+    CompanionResolution,
+    is_companion_session,
+)
+from app.chat.artifact_companion import validate_session as validate_companion_session
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
@@ -48,6 +55,7 @@ from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
 from src.agent_runs import summarize_answer
+from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd
 from src.observability import otel as _otel
 from src.repositories import (
@@ -896,6 +904,20 @@ class LiveSession:
     #: approvals (``app/chat/tool_approvals.py``); set from the session row
     #: at every construction site, never from client input.
     agent_id: str | None = None
+    #: The session row's ``profile`` slug, carried here so the seams that
+    #: only hold a LiveSession (delegation, unattended approvals, the
+    #: delivery boundary) can tell an ``artifact-companion`` apart without
+    #: a repository read. None for an unprofiled session.
+    profile: str | None = None
+    #: An ``artifact-companion`` session's pin fingerprint as of the persona
+    #: its runner was spawned with (``CompanionResolution.pin_fingerprint``).
+    #: The delivery boundary compares it with the CURRENT one and respawns
+    #: fresh when the pinned agent's instructions moved (B7). ``None`` means
+    #: "adopt the current one without respawning" (a live built without a
+    #: spawn); ``""`` is "unknown or unpinned" — a post-restart resume sets it,
+    #: so a pinned session then respawns on its first turn rather than run
+    #: a persona nobody can vouch for.
+    companion_fingerprint: str | None = None
     #: Track C7 — one delegation per turn. Set the moment a delegation
     #: request clears the depth guard (``handle_delegation``); reset when
     #: the NEXT user turn starts (``_deliver_local_user_message``).
@@ -1961,7 +1983,12 @@ class ChatManager:
         agent_id: str | None = None,
         preview_skill: dict | None = None,
         profile_context: str | None = None,
+        profile_context_json: dict | None = None,
     ) -> ChatSession:
+        """``profile_context`` is the RENDERED context text (spawn-time only,
+        shared through the KV); ``profile_context_json`` is the companion's
+        durable binding, persisted on the row (0171) and authoritative over
+        the former for that profile — see ``app/chat/artifact_companion.py``."""
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
         self._refuse_if_shutting_down("create a session")
@@ -2047,6 +2074,7 @@ class ChatManager:
             # from the thing it builds, across a reload and a restart (0145).
             profile=profile,
             profile_subject_id=profile_subject_id,
+            profile_context=profile_context_json,
         )
         if profile is not None:
             self._session_profiles[created.id] = profile
@@ -2632,6 +2660,11 @@ class ChatManager:
         """
         self._refuse_if_shutting_down("attach to a session")
         live = self._live.get(chat_id)
+        if live is not None and live.profile == ARTIFACT_COMPANION_SLUG and live.state != SessionState.DEAD:
+            # A reconnect to a live companion re-checks the binding (B6):
+            # revoked access, a moved pin or a flipped switch must not be
+            # bridged by a socket that simply reattaches.
+            await self._assert_companion_ok(self._repo.get_session(chat_id), stage="attach")
         if live is not None and live.state == SessionState.ACTIVE:
             self._cancel_linger(live)
             return live
@@ -2784,6 +2817,153 @@ class ChatManager:
                 session.id,
             )
 
+    # --- artifact-companion: fail-closed lifecycle (Ask Agnes phase 2, B5-B7)
+
+    def _audit_companion_denied(self, session: Any, reason: str, *, stage: str) -> None:
+        """One ``chat.companion_denied`` row per refusal — identifiers and
+        the reason, never content (no message text, no artifact title)."""
+        user_email = getattr(session, "user_email", None)
+        log_safe(
+            user_id=_user_id_or_email(user_email),
+            action="chat.companion_denied",
+            resource=f"session:{getattr(session, 'id', '?')}",
+            params={"reason": reason, "stage": stage},
+        )
+
+    def _resolve_companion_or_refuse(self, session: ChatSession, *, stage: str):
+        """The companion's freshly validated profile + resolution, or a
+        :class:`CompanionRefused` (audited) — what every spawn and respawn
+        materializes from. Synchronous repository reads, like the profile
+        resolution beside it in ``_spawn_live``."""
+        from app.chat.artifact_companion import resolve_companion
+
+        try:
+            return resolve_companion(session)
+        except CompanionRefused as refused:
+            self._audit_companion_denied(session, refused.reason, stage=stage)
+            raise
+
+    async def _assert_companion_ok(self, session: ChatSession | None, *, stage: str) -> CompanionResolution | None:
+        """Validate a companion session before a resume or reconnect —
+        ``None`` for any other session. Raises :class:`CompanionRefused`
+        (audited): a reconnect/resume of a companion whose binding no longer
+        holds is refused rather than handed a runner (B6)."""
+        if not is_companion_session(session):
+            return None
+        try:
+            return await asyncio.to_thread(validate_companion_session, session)
+        except CompanionRefused as refused:
+            self._audit_companion_denied(session, refused.reason, stage=stage)
+            raise
+
+    async def _prepare_companion_respawn(self, session: ChatSession, live: LiveSession, *, stage: str) -> Path | None:
+        """Before ANY ``_spawn_runner`` that reuses an existing session
+        directory (``_respawn_fresh``, the crash loop, the pin-change
+        respawn): re-validate the companion and re-materialize its CURRENT
+        persona into that directory, so a respawned runner never boots on a
+        stale ``CLAUDE.md``. Returns the session directory, or ``None`` for
+        a non-companion session (nothing to do). Raises
+        :class:`CompanionRefused` (audited) — the caller decides whether that
+        ends recovery or propagates."""
+        if not is_companion_session(session):
+            return None
+        prof, resolution = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage=stage)
+        session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id, profile=prof)
+        live.session_dir = session_dir
+        live.companion_fingerprint = resolution.pin_fingerprint
+        return session_dir
+
+    async def _enforce_companion_turn(self, live: LiveSession, sender: str | None) -> None:
+        """The delivery-boundary gate (B5b) + pin freshness (B7), run by
+        ``_deliver_local_user_message`` for a companion right before the
+        ``user_msg`` write — after any refresh/respawn the turn triggered
+        and regardless of which path delivered it (direct send, queued
+        forward, crash redelivery). A refusal raises
+        :class:`CompanionTurnRefused` after telling the sender's own sinks;
+        the row (if any) stays persisted and is reported as undelivered.
+
+        When the pinned agent's instructions changed since this runner was
+        spawned, the runner is replaced first — same artifact, same version,
+        same pin id, fresh persona — and THIS turn reaches the new one.
+        """
+        if live.profile != ARTIFACT_COMPANION_SLUG:
+            return
+        resolution = await self._companion_gate(live.chat_id, sender or live.user_email, live, stage="delivery")
+        if live.companion_fingerprint is None:
+            live.companion_fingerprint = resolution.pin_fingerprint
+            return
+        if resolution.pin_fingerprint == live.companion_fingerprint:
+            return
+        logger.info("companion %s: the pinned agent's instructions changed; respawning before this turn", live.chat_id)
+        await self._respawn_companion_for_pin_change(live)
+
+    async def _respawn_companion_for_pin_change(self, live: LiveSession) -> None:
+        """Kill and replace a companion's runner with one materialized on
+        the pin's CURRENT instructions (B7). Reuses the exec-profile respawn
+        (``_respawn_native_runner_for_profile_change``) after the session
+        directory was re-materialized, so both providers get the same
+        kill-then-spawn: the native runner reads the new ``CLAUDE.md`` from
+        the directory; the kai-agent engine renders the current pin into the
+        workspace tarball it fetches for a fresh SDK process."""
+        session = self._repo.get_session(live.chat_id)
+        if session is None or live.session_dir is None:
+            return
+        await self._prepare_companion_respawn(session, live, stage="respawn")
+        await self._respawn_native_runner_for_profile_change(live)
+
+    async def _companion_gate(
+        self, chat_id: str, sender: str, live: LiveSession | None, *, stage: str
+    ) -> CompanionResolution:
+        """``enforce_profile_access`` with the sender's own sinks notified —
+        the same shape as ``_enforce_sender_limits``."""
+        on_limit = None
+        if live is not None:
+
+            async def _notify(frame: dict) -> None:
+                for entry in [e for e in list(live.sinks) if e.participant_email == sender]:
+                    try:
+                        await entry.sink.send_json(frame)
+                    except Exception:
+                        logger.warning("companion refusal notice: sink send failed for %s", chat_id)
+
+            on_limit = _notify
+        resolution = await enforce_profile_access(self._repo, chat_id, sender, on_limit=on_limit, stage=stage)
+        if live is not None and resolution is not None and self._companion_persona_stale_on_engine(live, resolution):
+            # The kai-agent engine keeps its own SDK process: killing the local
+            # handle restarts nothing upstream, and the workspace tarball (which
+            # renders the CURRENT pin) is read only by a fresh process — there
+            # is no engine call that forces one. So a moved pin fingerprint is
+            # a typed refusal on that provider, never a "refreshed" runner still
+            # carrying the old instructions; the reader starts a new
+            # conversation, which spawns fresh. The native providers respawn
+            # instead (`_enforce_companion_turn`).
+            reason = "companion_persona_changed"
+            self._audit_companion_denied(self._repo.get_session(chat_id), reason, stage=stage)
+            if on_limit is not None:
+                await on_limit(
+                    {"type": "error", "kind": "companion_access", "message": companion_refusal_message(reason)}
+                )
+            raise CompanionTurnRefused(reason)
+        return resolution
+
+    def _companion_persona_stale_on_engine(self, live: LiveSession, resolution: CompanionResolution) -> bool:
+        """Whether the pin's instructions moved since the session was CREATED
+        AND the provider cannot be given a fresh persona
+        (``provides_own_credentials`` — the embedded kai-agent engine).
+
+        Compared against the fingerprint STORED in the binding at creation,
+        not ``live.companion_fingerprint``: on this provider a persona is
+        never refreshed, so "as of creation" is exactly what the engine's
+        process runs on — and a post-restart resume, which cannot know that
+        and leaves the live value at ``""``, must not read as an edit that
+        refuses every pinned companion for good. The native providers keep
+        their live-fingerprint respawn (``_enforce_companion_turn``)."""
+        if live.profile != ARTIFACT_COMPANION_SLUG:
+            return False
+        if getattr(self._provider, "provides_own_credentials", False) is not True:
+            return False
+        return resolution.pin_fingerprint != (resolution.binding.pin_fingerprint or "")
+
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
 
@@ -2802,6 +2982,7 @@ class ChatManager:
         """
         chat_id = session.id
         agent_row = self._load_agent_row(session.agent_id)
+        companion: CompanionResolution | None = None
         if session.is_co_session:
             parts = self._repo.get_session_participants(chat_id)
             emails = [p.user_email for p in parts if p.left_at is None]
@@ -2822,11 +3003,19 @@ class ChatManager:
             # so the two delivery paths cannot disagree about the persona.
             from app.chat.profile_context import resolve_session_profile
 
-            prof = resolve_session_profile(
-                session,
-                slug=self._session_profiles.get(session.id),
-                context=self._session_profile_contexts.get(session.id),
-            )
+            if is_companion_session(session) or self._session_profiles.get(session.id) == ARTIFACT_COMPANION_SLUG:
+                # A companion is decided by its persisted binding (B6/B8):
+                # validated and rendered fresh here, refused — never
+                # spawned as a plain chat — when the binding no longer
+                # holds. The refusal propagates to whoever asked for the
+                # spawn (attach → the WebSocket route, a send → its caller).
+                prof, companion = self._resolve_companion_or_refuse(session, stage="spawn")
+            else:
+                prof = resolve_session_profile(
+                    session,
+                    slug=self._session_profiles.get(session.id),
+                    context=self._session_profile_contexts.get(session.id),
+                )
             dynamic_prof = None
             if agent_row and prof is None:
                 # An explicitly requested profile wins. Web sessions open on
@@ -2875,7 +3064,15 @@ class ChatManager:
         # remote sandbox, so this must run first or the agent never sees
         # its memories. Never raises — see agent_profile.materialize_memories.
         if agent_row is not None:
-            agent_profile.materialize_memories(agent_row, session_dir)
+            if companion is None:
+                agent_profile.materialize_memories(agent_row, session_dir)
+            # A companion materializes NO notebook (B1): not the pinned
+            # agent's — it contributes instructions only — and not the
+            # reader's default agent's either, which would otherwise ride
+            # in through `session.agent_id` (a default agent is editable and
+            # may well be populated). The companion's whole grounding is the
+            # artifact; a notebook is an exposure with nothing to buy.
+            #
             # #2293: the workspace convergence above wrote the USER's corporate
             # memory, and this session links it. An agent whose scope narrows
             # its caller must not read that set — same seam, same reason as the
@@ -2907,6 +3104,8 @@ class ChatManager:
                 session_dir=session_dir,
                 active_since=_t.monotonic(),
                 agent_id=session.agent_id,
+                profile=getattr(session, "profile", None),
+                companion_fingerprint=companion.pin_fingerprint if companion is not None else None,
                 # Track C7: consume this chat_id's pending delegation depth
                 # tag, if `handle_delegation` set one before calling
                 # attach() — 0 (an ordinary session) otherwise.
@@ -3421,6 +3620,10 @@ class ChatManager:
                 # waiting for the lock — nothing left to do.
                 return
             session = self._repo.get_session(live.chat_id)
+            # A paused companion is re-validated before it is handed a
+            # runner back — reconnect or fresh spawn alike (B6). The live
+            # stays PAUSED on refusal; nothing is destroyed or minted.
+            await self._assert_companion_ok(session, stage="resume")
             if session is None or not self._is_current_protocol(session):
                 # Destroy the old (paused, billable) sandbox BEFORE respawning —
                 # _respawn_fresh overwrites sandbox_id via set_sandbox_ref, so
@@ -3507,6 +3710,15 @@ class ChatManager:
         never reconnected) force-respawns via ``_spawn_live``, which always
         starts a current-protocol runner and pushes its own ticket.
         """
+        # Post-restart companion: validated BEFORE any reconnect (B6). On
+        # refusal nothing is resumed, nothing is registered. The validated
+        # profile is kept to re-materialize the overlay into the resumed
+        # directory below — `prepare_session_dir` without it would strip the
+        # companion CLAUDE.md/skill, and a later exec-profile respawn would
+        # boot a plain runner from that directory.
+        companion_prof = None
+        if is_companion_session(session):
+            companion_prof, _ = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage="resume")
         if not self._is_current_protocol(session):
             # Force a fresh spawn rather than resume a possibly-legacy runner.
             # Destroy the old (paused, billable) sandbox BEFORE clearing its
@@ -3545,7 +3757,7 @@ class ChatManager:
         else:
             emails = []
             self._workdir_mgr.ensure_user_workdir(session.user_email)
-            session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, session.id)
+            session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, session.id, profile=companion_prof)
         live = LiveSession(
             chat_id=session.id,
             user_email=session.user_email,
@@ -3559,6 +3771,11 @@ class ChatManager:
             active_since=_t.monotonic(),
             participant_emails=emails,
             agent_id=session.agent_id,
+            profile=getattr(session, "profile", None),
+            # Unknown: this process never spawned the runner it just
+            # reconnected, so a pinned companion respawns on its first turn
+            # (see LiveSession.companion_fingerprint).
+            companion_fingerprint="" if is_companion_session(session) else None,
         )
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
@@ -3591,7 +3808,12 @@ class ChatManager:
             return
         import time as _t
 
-        session_dir = live.session_dir or self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id)
+        # A companion is re-validated and its CURRENT persona re-materialized
+        # before the runner is replaced (B6/B7); a refusal propagates and no
+        # runner is spawned.
+        session_dir = await self._prepare_companion_respawn(session, live, stage="respawn")
+        if session_dir is None:
+            session_dir = live.session_dir or self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id)
         new_handle = await self._spawn_runner(session, session_dir)
         # Defense in depth (wave-2F final review F2): a kill() — or a
         # lost-ownership teardown — can race this spawn window from a call
@@ -3768,6 +3990,7 @@ class ChatManager:
             participant_emails=emails,
             session_dir=session_dir,
             agent_id=session.agent_id,
+            profile=getattr(session, "profile", None),
         )
         self._live[chat_id] = live
         await self._claim_routing_lease(chat_id)
@@ -4045,13 +4268,20 @@ class ChatManager:
         # backend (which drops the column on write, A3), carries
         # turn_id=None -- _deliver_local_user_message mints a fresh one in
         # that case exactly as it always has.
-        await self._deliver_local_user_message(
-            live,
-            last.content,
-            turn_id=last.turn_id,
-            message_id=last.id,
-            sender_email=getattr(last, "sender_email", None),
-        )
+        try:
+            await self._deliver_local_user_message(
+                live,
+                last.content,
+                turn_id=last.turn_id,
+                message_id=last.id,
+                sender_email=getattr(last, "sender_email", None),
+            )
+        except CompanionTurnRefused:
+            # The delivery boundary refused a companion's pending turn: the
+            # reader was told on their sinks, the row stays as history, and
+            # nothing re-delivers it — a refused redelivery must not become
+            # a replay loop (B5b).
+            logger.info("companion %s: pending turn not redelivered after respawn (access refused)", live.chat_id)
 
     async def _spawn_runner(self, session: ChatSession, session_dir: Path):
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
@@ -5328,6 +5558,22 @@ class ChatManager:
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 return
             try:
+                # A companion whose binding no longer holds ENDS here: no
+                # replacement runner, the session is dead, the reader is
+                # told — recovery never retries it as an ordinary chat (B6).
+                refreshed_dir = await self._prepare_companion_respawn(session, live, stage="respawn")
+            except CompanionRefused as refused:
+                await self._broadcast(
+                    live,
+                    {"type": "error", "kind": "companion_access", "message": companion_refusal_message(refused.reason)},
+                )
+                live.state = SessionState.DEAD
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                self._publish_status(live, outcome="error", state="idle")
+                return
+            if refreshed_dir is not None:
+                session_dir = refreshed_dir
+            try:
                 new_handle = await self._spawn_runner(session, session_dir)
             except Exception:
                 # Same gap, other cause: the respawn raised, so nothing
@@ -5611,6 +5857,10 @@ class ChatManager:
         ``live.handle`` already points at whatever runner should receive
         this message.
         """
+        # The companion gate first (B5b): a turn nobody may deliver must not
+        # even earn an exec-profile respawn. It may itself replace the
+        # runner (a pin edit, B7) — likewise outside `_stdin_lock` below.
+        await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
         payload = json.dumps({"type": "user_msg", "text": text}) + "\n"
         try:
@@ -5803,6 +6053,10 @@ class ChatManager:
             # no-op at the gate — its `delivered: true` is honest.
             if not self._card_is_open(live, request_id, kind="approval"):
                 return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+            if decision != "deny" and not await self._companion_continuation_allowed(live, sender_email):
+                # B5c: an AFFIRMATIVE continuation of a companion turn is
+                # gated like the turn itself; a deny always lands.
+                return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
             ok = await self._deliver_local_approval(live, request_id, decision)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
@@ -5901,6 +6155,17 @@ class ChatManager:
             # and a clean resume, and neither of those changes the status.
             self._publish_status(live)
 
+    async def _companion_continuation_allowed(self, live: LiveSession, sender_email: str | None) -> bool:
+        """Whether an affirmative approval / question answer may continue a
+        companion turn (B5c) — always True for any other session."""
+        if live.profile != ARTIFACT_COMPANION_SLUG:
+            return True
+        try:
+            await self._companion_gate(live.chat_id, sender_email or live.user_email, live, stage="continuation")
+        except CompanionTurnRefused:
+            return False
+        return True
+
     async def _resolve_if_unattended(self, live: LiveSession, frame: dict) -> None:
         """Answer an ``approval_request`` that nobody can ever answer.
 
@@ -5971,6 +6236,13 @@ class ChatManager:
         unattended deny; this runs inside the pump and never raises.
         """
         if not live.agent_id or frame.get("plan"):
+            return False
+        if live.profile == ARTIFACT_COMPANION_SLUG:
+            # B4: a companion's writes always show a card. The standing
+            # approvals consulted here belong to the session's agent — the
+            # reader's default agent — and a reader who pre-approved a tool
+            # for their own unattended runs did not pre-approve it for a
+            # conversation an artifact's pin helps steer.
             return False
         tool = frame.get("tool")
         if not isinstance(tool, str) or not tool or tool.rsplit("__", 1)[-1] == "ExitPlanMode":
@@ -6111,6 +6383,10 @@ class ChatManager:
         if live is not None and live.handle is not None:
             if not self._card_is_open(live, request_id, kind="question"):
                 return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+            if not dismissed and not await self._companion_continuation_allowed(live, sender_email):
+                # B5c, the question twin: an answer continues the turn, a
+                # dismissal does not.
+                return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
             ok = await self._deliver_local_question(
                 live, request_id, answers=None if dismissed else clean, dismissed=dismissed
             )
@@ -6258,6 +6534,23 @@ class ChatManager:
                 "message": "The delegating session is no longer live.",
             }
 
+        if live.profile == ARTIFACT_COMPANION_SLUG:
+            # B2: a delegated child runs the TARGET agent's owner-derived
+            # authority, budget and memories (see the docstring) — an
+            # identity escape from a conversation that must stay the
+            # reader's own. Refused server-side, before any target lookup.
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={"session_id": chat_id, "target_slug": target_slug, "reason": "companion_session"},
+            )
+            return {
+                "status": "denied",
+                "reason": "companion_session",
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": "Delegation is not available from an artifact companion conversation.",
+            }
         if live.delegation_depth >= _MAX_DELEGATION_DEPTH:
             return {
                 "status": "denied",
@@ -6613,11 +6906,17 @@ class ChatManager:
                             # re-publish (that would loop).
                             if live.handle is not None:
                                 try:
-                                    await self._deliver_local_approval(
-                                        live,
-                                        str(entry.get("request_id", "")),
-                                        str(entry.get("decision", "deny")),
-                                    )
+                                    fwd_decision = str(entry.get("decision", "deny"))
+                                    # B5c at the CONSUMER — the one place on the
+                                    # forwarded path that holds `live`: an
+                                    # affirmative decision is gated against the
+                                    # forwarded sender; a deny always lands.
+                                    if fwd_decision == "deny" or await self._companion_continuation_allowed(
+                                        live, str(entry.get("sender") or "") or None
+                                    ):
+                                        await self._deliver_local_approval(
+                                            live, str(entry.get("request_id", "")), fwd_decision
+                                        )
                                 except Exception:
                                     logger.exception("inbound consumer: approval delivery failed for %s", chat_id)
                             else:
@@ -6631,12 +6930,18 @@ class ChatManager:
                             if live.handle is not None:
                                 try:
                                     entry_answers = entry.get("answers")
-                                    await self._deliver_local_question(
-                                        live,
-                                        str(entry.get("request_id", "")),
-                                        answers=entry_answers if isinstance(entry_answers, dict) else None,
-                                        dismissed=bool(entry.get("dismissed")),
-                                    )
+                                    fwd_dismissed = bool(entry.get("dismissed"))
+                                    # Same gate as the approval twin: an answer
+                                    # continues the turn, a dismissal does not.
+                                    if fwd_dismissed or await self._companion_continuation_allowed(
+                                        live, str(entry.get("sender") or "") or None
+                                    ):
+                                        await self._deliver_local_question(
+                                            live,
+                                            str(entry.get("request_id", "")),
+                                            answers=entry_answers if isinstance(entry_answers, dict) else None,
+                                            dismissed=fwd_dismissed,
+                                        )
                                 except Exception:
                                     logger.exception("inbound consumer: question delivery failed for %s", chat_id)
                             else:
@@ -6920,6 +7225,11 @@ class ChatManager:
         # not the session owner — each co-driver has their own daily/rate window.
         sender = sender_email or live.user_email
         await self._enforce_sender_limits(sender, chat_id, live)
+        if live.profile == ARTIFACT_COMPANION_SLUG:
+            # B5a: a companion turn is refused BEFORE it is persisted when
+            # the reader may no longer hold it (access, switch, chat_enabled,
+            # pin, version) or the sender is not the session's owner.
+            await self._companion_gate(chat_id, sender, live, stage="turn")
         # The one authoritative gate. Taken HERE — after the limit checks and
         # every path that can still raise, immediately before the row is
         # written — so it is never burned by a send that did not persist.
@@ -8357,12 +8667,109 @@ def _seed_daily_tokens_from_db_if_needed(
 #: catches a refusal keys on these strings (the Slack bot's
 #: ``_SENDER_LIMIT_MESSAGES``, the WebSocket reader loops in app/api/chat.py),
 #: so they are named here rather than re-typed.
-SENDER_LIMIT_REASONS = frozenset({"daily_budget_exhausted", "max_session_tokens_exhausted", "rate_limit_exceeded"})
+SENDER_LIMIT_REASONS = frozenset(
+    {"daily_budget_exhausted", "max_session_tokens_exhausted", "rate_limit_exceeded", "companion_access_revoked"}
+)
 #: The ``kind`` of the ``error`` frame ``enforce_sender_limits`` broadcasts for
 #: each of those refusals, in the same order. A sink that shares its delivery
 #: channel with a handler that already explains the refusal (the Slack
 #: slash command's ``EphemeralCommandSink``) uses this to post it once.
-SENDER_LIMIT_FRAME_KINDS = frozenset({"daily_budget", "max_session_tokens", "rate_limit"})
+SENDER_LIMIT_FRAME_KINDS = frozenset({"daily_budget", "max_session_tokens", "rate_limit", "companion_access"})
+
+
+class CompanionTurnRefused(RuntimeError):
+    """``enforce_profile_access`` refused a companion turn. A ``RuntimeError``
+    whose text is ``companion_access_revoked`` (a ``SENDER_LIMIT_REASONS``
+    member) so every surface that already keys on those strings handles it;
+    ``reason`` carries the validator's own word."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__("companion_access_revoked")
+
+
+#: Copy for the ``companion_access`` refusal frame, by validator reason.
+_COMPANION_REFUSAL_COPY = {
+    "artifact_not_found": "You no longer have access to this artifact, so this conversation is closed.",
+    "artifact_chat_disabled": "Ask Agnes is turned off for this artifact, so this conversation is closed.",
+    "companion_pin_changed": (
+        "The agent pinned to this artifact changed, so this conversation is closed. Open Ask Agnes again to continue."
+    ),
+    "companion_agent_gone": (
+        "The agent pinned to this artifact was deleted, so this conversation is closed. "
+        "Open Ask Agnes again to continue."
+    ),
+    "companion_version_unavailable": "The artifact version this conversation was about is no longer available.",
+    "companion_persona_changed": (
+        "The instructions for this artifact's chat changed — start a new conversation to continue."
+    ),
+    "companion_sender_mismatch": "Only the reader who opened this conversation can continue it.",
+}
+
+
+def companion_refusal_message(reason: str) -> str:
+    return _COMPANION_REFUSAL_COPY.get(reason, "This conversation is closed. Open Ask Agnes again to continue.")
+
+
+def _user_id_or_email(user_email: str | None) -> str | None:
+    """``users.id`` for an audit row, the email when unresolvable — the
+    same fallback ``app.chat.audit.write_audit`` applies."""
+    if not user_email:
+        return None
+    try:
+        row = users_repo().get_by_email(user_email)
+    except Exception:
+        return user_email
+    return row["id"] if row else user_email
+
+
+async def enforce_profile_access(
+    repo: ChatRepository,
+    chat_id: str,
+    sender: str,
+    *,
+    on_limit=None,
+    stage: str = "turn",
+) -> Any:
+    """The per-turn access gate of a profiled session — today the
+    ``artifact-companion`` (B5): the sender must be the session's owner and
+    the persisted binding must still hold (``app.chat.artifact_companion.
+    validate_session`` — reader access, the instance switch, the artifact's
+    ``chat_enabled``, the pinned version, pin equality, the agent's
+    liveness). No-op (``None``) for any other session; returns the
+    ``CompanionResolution`` for a companion so the caller can compare the
+    pin fingerprint.
+
+    Module-level beside ``enforce_sender_limits`` for the same reason: the
+    api-role thin producer (``produce_inbound_user_message``) has no
+    ``ChatManager`` and must run the exact same gate. Repository and
+    artifact reads run in ``asyncio.to_thread``. ``on_limit`` receives the
+    ``error`` frame (``kind: companion_access``) before the refusal raises
+    :class:`CompanionTurnRefused`. Every refusal is audited as
+    ``chat.companion_denied`` (reason + stage, never content).
+    """
+    # The row itself is read on the loop — a primary-key lookup, exactly as
+    # `produce_inbound_user_message` reads it two lines before calling here.
+    # Only the validation (artifact, version, agent reads) goes off-loop.
+    session = repo.get_session(chat_id)
+    if not is_companion_session(session):
+        return None
+    if sender != session.user_email:
+        reason = "companion_sender_mismatch"
+    else:
+        try:
+            return await asyncio.to_thread(validate_companion_session, session)
+        except CompanionRefused as refused:
+            reason = refused.reason
+    log_safe(
+        user_id=_user_id_or_email(session.user_email),
+        action="chat.companion_denied",
+        resource=f"session:{chat_id}",
+        params={"reason": reason, "stage": stage},
+    )
+    if on_limit is not None:
+        await on_limit({"type": "error", "kind": "companion_access", "message": companion_refusal_message(reason)})
+    raise CompanionTurnRefused(reason)
 
 
 def session_token_budget_message(used: int, cap: int) -> str:
@@ -8685,6 +9092,9 @@ async def produce_inbound_user_message(
         raise SessionNotFound(chat_id)
     sender = sender_email or session.user_email
     await enforce_sender_limits(repo, config, sender, chat_id)
+    # B5a on the role-split ingress too: a forwarded companion turn is
+    # refused before it is persisted, exactly as the direct path refuses it.
+    await enforce_profile_access(repo, chat_id, sender, stage="turn")
     if not await claim_user_message(chat_id, client_msg_id):
         # Same rule as the local path: only an existing row is a duplicate;
         # a claim held by a producer still mid-insert is waited out.

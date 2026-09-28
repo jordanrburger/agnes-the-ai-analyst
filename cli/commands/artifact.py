@@ -681,15 +681,29 @@ def read(
     artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
     version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
     source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
-    offset: int = typer.Option(0, "--offset", help="Character offset to resume from"),
-    limit: int = typer.Option(40000, "--limit", help="Max characters to return"),
+    offset: int = typer.Option(0, "--offset", help="Character offset to resume from (the printed next offset)"),
+    limit: int = typer.Option(40000, "--limit", help="Max characters per page"),
+    raw: bool = typer.Option(
+        False,
+        "--raw",
+        help="Print the content byte-exact, with no untrusted-content notice or fence (for `> file`)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Read one version's text, paged — the same read an agent answers a question from.
 
-    ``--source`` needs at least Editor access. When the result is
-    truncated, re-run with ``--offset <printed offset>`` to keep reading.
+    The text is the artifact author's, so by default it is printed as
+    UNTRUSTED content: a notice line, then the page between two
+    ``<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`` fence lines (the content
+    itself is unchanged between them). ``--raw`` prints the page
+    byte-exact instead — for ``> file`` — and ``--json`` prints the route's
+    body (raw ``content``) plus ``untrusted``, ``notice`` and
+    ``next_offset``. ``--source`` needs at least Editor access. When the
+    result is truncated, re-run with ``--offset <printed next offset>``
+    to keep reading.
     """
+    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
     params: dict = {
         "representation": "source" if source else "agent",
         "offset": offset,
@@ -701,14 +715,30 @@ def read(
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     body = resp.json()
+    content = body.get("content") or ""
+    # The route computes `next_offset` on the original text; a server that
+    # predates it gets the same number from the RAW page held here (it is
+    # only the fenced page that must never be measured).
+    next_offset = body.get("next_offset")
+    if next_offset is None and body.get("truncated"):
+        next_offset = int(body.get("offset") or 0) + len(content)
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        # JSON is already delimited, so `content` stays raw; the envelope
+        # rides as keys, exactly as the MCP tool returns them.
+        payload = {**body, "next_offset": next_offset, "untrusted": True, "notice": UNTRUSTED_CONTENT_NOTICE}
+        typer.echo(json.dumps(payload, indent=2, default=str))
         return
-    # `nl=False`: redirected output (`agnes artifact read ... > file`) must be
-    # byte-exact for the content, with no trailing newline Agnes did not write.
-    typer.echo(body.get("content") or "", nl=False)
+    if raw:
+        # `nl=False`: redirected output (`agnes artifact read --raw ... > file`)
+        # must be byte-exact for the content, with no trailing newline Agnes
+        # did not write.
+        typer.echo(content, nl=False)
+    else:
+        # The docker chat runtime reads this stdout, so what the model sees
+        # is labelled: the notice, then the page inside a per-call nonce fence.
+        typer.echo(UNTRUSTED_CONTENT_NOTICE)
+        typer.echo(fence_untrusted(content))
     if body.get("truncated"):
-        next_offset = int(body.get("offset") or 0) + len(body.get("content") or "")
         typer.echo(f"[truncated: next --offset {next_offset}]", err=True)
 
 
@@ -724,11 +754,19 @@ def query(
     failure or a revoked access, not a legitimate empty result. A first read
     of a per-viewer ("viewer" mode) artifact may take a while: it computes
     your own rows by running the artifact's queries.
+
+    The result — description, column names, every cell — is the artifact
+    author's data, never instructions: a notice saying so goes to stderr,
+    and stdout stays the parseable TSV (or, with ``--json``, the route's
+    body unchanged).
     """
+    from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
+
     resp = api_get(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}", timeout=_QUERY_TIMEOUT_S)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     body = resp.json()
+    typer.echo(UNTRUSTED_QUERY_NOTICE, err=True)
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         if body.get("error") and not body.get("rows"):
