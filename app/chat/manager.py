@@ -4776,17 +4776,21 @@ class ChatManager:
                 # list on the conversation's last assistant row so a reload
                 # draws the identical strip.
                 #
-                # Resolved for WHOEVER THIS FRAME REACHES, not for the owner
-                # (review on PR E): one stamped frame goes to every sink and
-                # into the replay stream, so a co-drive session resolves for
-                # the participants' grant INTERSECTION — the same identity
-                # every other content-delivery seam uses
-                # (`app.chat.session_identity.content_principal`) — and a
-                # participant who cannot read artifact X never learns its
-                # title from the owner's frame. An unresolvable identity is
-                # the fail-closed `None`: nothing is stamped, and each
-                # reader's own reload (per caller) fills the chips in. A
-                # solo session's only recipients are the owner's own sinks.
+                # Resolved for the SESSION'S IDENTITY, not for the owner
+                # (review on PR E, Devin on #3017): one stamped frame goes
+                # to every sink and into the replay stream, so the
+                # artifacts resolve for whatever authority this session's
+                # content is delivered under — the participants' grant
+                # INTERSECTION for a co-drive session, a scoped agent's
+                # authority for an agent session — the same answer every
+                # other content-delivery seam takes from
+                # `app.chat.session_identity.content_principal`, which
+                # returns the owner only for a plain solo session. A
+                # participant (or an agent) that cannot read artifact X
+                # never learns its title from the owner's frame. An
+                # unresolvable identity is the fail-closed `None`: nothing
+                # is stamped, and each reader's own reload (per caller)
+                # fills the chips in.
                 turn_parts = frame.get("parts")
                 subject_ref = None
                 session_row = None
@@ -4798,9 +4802,7 @@ class ChatManager:
                         owner = users_repo().get_by_email(live.user_email)
                     if session_row is None:
                         session_row = self._repo.get_session(live.chat_id)
-                    identity: Any = owner
-                    if owner and getattr(session_row, "is_co_session", False):
-                        identity = content_principal(session_row, owner)
+                    identity: Any = content_principal(session_row, owner) if owner else None
                     if identity is not None:
                         cache = ArtifactResolver(identity)
                         attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)

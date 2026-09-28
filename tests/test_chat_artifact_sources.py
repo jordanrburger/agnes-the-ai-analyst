@@ -124,17 +124,28 @@ def test_only_the_agnes_and_kai_host_servers_can_name_an_artifact_tool():
     server (`mcp__host__…`, the engine's proven producer) count. A bare name
     has no proven producer, and a dotted name is a proxied universal-MCP
     source (`mcp__agnes__<source>.<tool>`), never a foundation tool."""
-    ok = json.dumps({"id": "art1", "title": "x"})
-    assert artifact_uses([_tool("mcp__evil__artifact_read", {"artifact_id": "art1"}, _read_result())]) == []
-    assert artifact_uses([_tool("mcp__agnes__src.artifact_read", {"artifact_id": "art1"}, _read_result())]) == []
-    assert artifact_uses([_tool("artifact_get", {"artifact_id": "art1"}, ok)]) == []
-    assert artifact_uses([_tool("mcp____artifact_get", {"artifact_id": "art1"}, ok)]) == []
-    assert [u.role for u in artifact_uses([_tool("mcp__agnes__artifact_get", {"artifact_id": "art1"}, ok)])] == [
+    ok = _read_result()
+    assert artifact_uses([_tool("mcp__evil__artifact_read", {"artifact_id": "art1"}, ok)]) == []
+    assert artifact_uses([_tool("mcp__agnes__src.artifact_read", {"artifact_id": "art1"}, ok)]) == []
+    assert artifact_uses([_tool("artifact_read", {"artifact_id": "art1"}, ok)]) == []
+    assert artifact_uses([_tool("mcp____artifact_read", {"artifact_id": "art1"}, ok)]) == []
+    assert [u.role for u in artifact_uses([_tool("mcp__agnes__artifact_read", {"artifact_id": "art1"}, ok)])] == [
         ROLE_READ
     ]
-    assert [u.role for u in artifact_uses([_tool("mcp__host__artifact_get", {"artifact_id": "art1"}, ok)])] == [
+    assert [u.role for u in artifact_uses([_tool("mcp__host__artifact_read", {"artifact_id": "art1"}, ok)])] == [
         ROLE_READ
     ]
+
+
+def test_a_metadata_read_is_not_a_use():
+    """Devin on #3017: `artifact_get` / `artifact_data` (CLI `show` / `data`)
+    read metadata, not content — an answer was not BUILT from them. Sources
+    are content reads: `artifact_read`, `artifact_query`, CLI `read`/`query`."""
+    meta = json.dumps({"id": "art1", "title": "x", "head_version": 2})
+    assert artifact_uses([_tool("mcp__agnes__artifact_get", {"artifact_id": "art1"}, meta)]) == []
+    assert artifact_uses([_tool("mcp__agnes__artifact_data", {"artifact_id": "art1"}, meta)]) == []
+    assert artifact_uses([_tool("Bash", {"command": "agnes artifact show art1"}, "art1 x")]) == []
+    assert artifact_uses([_tool("Bash", {"command": "agnes artifact data art1"}, "q1")]) == []
 
 
 def test_the_accepted_servers_are_the_approval_seams_constants():
@@ -174,14 +185,28 @@ def test_the_docker_cli_forms_are_derived_from_the_bash_command():
     parts = [
         _tool("Bash", {"command": "agnes artifact read shr_1 --version 2"}, _CLI_READ_STDOUT),
         _tool("Bash", {"command": "agnes artifact query shr_1 infra_cost --json"}, _query_result()),
-        _tool("Bash", {"command": "cd /w && agnes artifact show art2"}, "art2  Proposal"),
+        _tool("Bash", {"command": "cd /w && agnes artifact read art2"}, "Artifact: P (v5)\nUNTRUSTED…"),
         _tool("Bash", {"command": "agnes catalog"}, "35 tables"),
     ]
     assert artifact_uses(parts) == [
         ArtifactUse(ref="shr_1", role=ROLE_READ, version=2),
         ArtifactUse(ref="shr_1", role=ROLE_READ, query="infra_cost", refreshed_at="2026-09-28T10:00:00Z"),
-        ArtifactUse(ref="art2", role=ROLE_READ),
+        ArtifactUse(ref="art2", role=ROLE_READ, version=5),
     ]
+
+
+def test_a_cli_comment_delete_and_a_data_refresh_are_not_uses():
+    """Devin on #3017: classification by subcommand alone recorded
+    `comment --thread X --delete` as `commented` and `data --refresh` as a
+    read. Flags decide: a delete is neither, a reply is a comment."""
+    assert (
+        artifact_uses([_tool("Bash", {"command": "agnes artifact comment art1 --thread pct_1 --delete"}, "deleted")])
+        == []
+    )
+    assert artifact_uses([_tool("Bash", {"command": "agnes artifact data art1 --refresh"}, "job j1")]) == []
+    assert artifact_uses(
+        [_tool("Bash", {"command": "agnes artifact comment art1 --thread pct_1 --body +1"}, "ok")]
+    ) == [ArtifactUse(ref="art1", role=ROLE_COMMENTED)]
 
 
 @pytest.mark.parametrize(
@@ -267,6 +292,26 @@ def test_writes_are_derived_with_their_outcome():
     ]
 
 
+def test_a_comment_keeps_the_version_it_was_made_on():
+    """Devin on #3017: a comment on an older version dropped its version.
+    The successful result's `version_number` wins; the `version` argument
+    is the fallback; and the aggregate reports that version as touched."""
+    by_result = _tool(
+        "mcp__agnes__artifact_comment",
+        {"artifact_id": "art2", "body": "x", "version": 4},
+        json.dumps({"id": "pct_1", "version_number": 3}),
+    )
+    by_arg = _tool(
+        "mcp__agnes__artifact_comment", {"artifact_id": "art2", "body": "x", "version": 4}, json.dumps({"id": "pct_2"})
+    )
+    assert artifact_uses([by_result, by_arg]) == [
+        ArtifactUse(ref="art2", role=ROLE_COMMENTED, comment_id="pct_1", version=3),
+        ArtifactUse(ref="art2", role=ROLE_COMMENTED, comment_id="pct_2", version=4),
+    ]
+    (row,) = conversation_artifacts([[by_result]], USER, resolver=_resolver)
+    assert row["roles"] == [ROLE_COMMENTED] and row["version"] == 3
+
+
 def test_an_unrelated_artifact_tool_is_not_a_use():
     parts = [
         _tool("mcp__agnes__artifact_list", {"q": "cost"}, json.dumps({"data": []})),
@@ -314,10 +359,31 @@ def test_a_query_read_adds_a_query_claim_under_the_artifact():
         _tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "infra_cost"}, _query_result()),
     ]
     out = attach_artifact_sources({"declared": False, "claims": []}, parts, USER, resolver=_resolver)
+    # Devin on #3017: the query chip carries NO content version — a content
+    # read of a historical v2 must not label live data v2; queries follow
+    # the head's live data.
     assert [(c["ref"], c["query"], c["refreshed_at"], c["version"]) for c in out["claims"]] == [
         ("art1", None, None, 2),
-        ("art1", "infra_cost", "2026-09-28T10:00:00Z", 2),
+        ("art1", "infra_cost", "2026-09-28T10:00:00Z", None),
     ]
+
+
+def test_two_reads_of_one_query_keep_the_latest_refresh_time():
+    parts = [
+        _tool(
+            "mcp__agnes__artifact_query",
+            {"artifact_id": "art1", "name": "q"},
+            _query_result(refreshed_at="2026-09-28T10:00:00Z"),
+        ),
+        _tool(
+            "mcp__agnes__artifact_query",
+            {"artifact_id": "art1", "name": "q"},
+            _query_result(refreshed_at="2026-09-28T11:00:00Z"),
+        ),
+        _tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "q"}, _query_result(refreshed_at=None)),
+    ]
+    out = attach_artifact_sources({"declared": False, "claims": []}, parts, USER, resolver=_resolver)
+    assert [c["refreshed_at"] for c in out["claims"] if c["query"]] == ["2026-09-28T11:00:00Z"]
 
 
 def test_several_calls_on_one_artifact_are_one_claim():
@@ -346,23 +412,48 @@ def test_a_write_is_not_a_source():
 def test_a_model_declared_artifact_line_naming_a_read_artifact_is_replaced_by_the_derived_claim():
     """The model may write `artifact: shr_1` (or the title, or the id) — the
     derived claim carries strictly more (title, link, version), so the
-    declared one is folded into it rather than shown twice."""
+    declared one is folded into it rather than shown twice. A declared
+    artifact nothing read is kept (with its verdict) only when it resolves
+    for the viewer; an unresolvable one is dropped (Devin on #3017)."""
     sources = {
         "declared": True,
         "claims": [
             {"kind": "table", "ref": "hr", "verified": True},
             {"kind": "artifact", "ref": "shr_1", "verified": True},
             {"kind": "artifact", "ref": "infra cost, last 6 months", "verified": False},
+            {"kind": "artifact", "ref": "shr_2", "verified": False},
             {"kind": "artifact", "ref": "something_never_read", "verified": False},
         ],
     }
     parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1"}, _read_result())]
     out = attach_artifact_sources(sources, parts, USER, resolver=_resolver)
-    assert [(c["kind"], c["ref"]) for c in out["claims"]] == [
-        ("table", "hr"),
-        ("artifact", "something_never_read"),
-        ("artifact", "art1"),
+    assert [(c["kind"], c["ref"], c["verified"]) for c in out["claims"]] == [
+        ("table", "hr", True),
+        ("artifact", "art2", False),
+        ("artifact", "art1", True),
     ]
+
+
+def test_a_declared_artifact_the_viewer_cannot_resolve_is_dropped():
+    """Devin on #3017: a model-written `artifact: <id>` for an artifact the
+    viewer cannot read still showed the model's id/share id as a chip. A
+    declared claim that does not resolve for the viewer is dropped; one that
+    does is kept with its verdict and gains the title and link."""
+    sources = {
+        "declared": True,
+        "claims": [
+            {"kind": "artifact", "ref": "shr_secret", "verified": True},
+            {"kind": "artifact", "ref": "shr_2", "verified": False},
+            {"kind": "table", "ref": "hr", "verified": True},
+        ],
+    }
+    out = attach_artifact_sources(sources, None, USER, resolver=_resolver)
+    assert [(c["kind"], c["ref"], c["verified"]) for c in out["claims"]] == [
+        ("artifact", "art2", False),
+        ("table", "hr", True),
+    ]
+    assert out["claims"][0]["title"] == "<img src=x onerror=alert(1)> Proposal"
+    assert out["claims"][0]["url"] == "https://a.example.com/p/shr_2"
 
 
 def test_no_parts_leaves_the_sources_untouched_and_resolves_nothing():
@@ -591,3 +682,53 @@ def test_a_shared_resolver_cache_is_used_by_both_derivations():
         attach_artifact_sources({"declared": False, "claims": []}, parts, USER, cache=cache)
     conversation_artifacts([parts, parts], USER, cache=cache)
     assert calls == ["art1"]
+
+
+def test_a_reader_link_ref_resolves_to_its_share_id(monkeypatch, artifacts_host):
+    """Devin on #3017: the tools accept a reader link and pass it on as its
+    share id, but the persisted args keep the whole URL, which resolved to
+    nothing. Refs are parsed with the tools' own helper
+    (`src.artifacts.refs.parse_artifact_ref`); a share-id link keeps the
+    public-link rule, an `/artifacts/<id>` link is the internal id."""
+    from app.chat.artifact_sources import artifact_refs_in_calls
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub(visibility="public")))
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: None)
+    assert resolve_artifact("https://artifacts.example.com/p/shr_cur", USER)["artifact_id"] == "art1"
+    assert resolve_artifact("https://artifacts.example.com/p/shr_cur/review", USER)["artifact_id"] == "art1"
+    assert resolve_artifact("https://agnes.example.com/artifacts/art1", USER) is None, "the id never opens a link"
+    assert resolve_artifact("https://agnes.example.com/nothing/here", USER) is None
+    assert resolve_artifact("not a ref!", USER) is None
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    assert resolve_artifact("https://agnes.example.com/artifacts/art1", USER)["artifact_id"] == "art1"
+    calls = [{"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "https://artifacts.example.com/p/shr_cur"}}]
+    assert artifact_refs_in_calls(calls) == {"shr_cur"}
+
+
+def _agent_principal(*artifact_ids: str):
+    from app.auth.session_principal import AgentPrincipal
+
+    return AgentPrincipal(
+        session_id="as1",
+        agent_id="ag1",
+        owner_user_id="u1",
+        owner_email="u1@example.com",
+        intersection={"artifact": frozenset(artifact_ids)},
+        caller_user_id="u1",
+        caller_email="u1@example.com",
+    )
+
+
+def test_a_scoped_agent_principal_sees_only_its_scope(monkeypatch, artifacts_host):
+    """Devin on #3017 (security): a scoped-agent session's live frame was
+    resolved as the OWNER. Every session kind with a narrower principal
+    resolves for that principal — an agent whose scope excludes the
+    artifact gets no chip and no strip row, whatever its owner may read."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub()))
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "art1"}, _read_result())]
+    assert attach_artifact_sources({"declared": False, "claims": []}, parts, _agent_principal())["claims"] == []
+    assert conversation_artifacts([parts], _agent_principal(), subject_ref="art1") == []
+    assert [
+        c["title"]
+        for c in attach_artifact_sources({"declared": False, "claims": []}, parts, _agent_principal("art1"))["claims"]
+    ] == ["Q3 revenue"]

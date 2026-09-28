@@ -1554,3 +1554,15 @@ def test_the_strip_markup_and_hooks_exist():
     assert "_syncArtifactsStrip(frame.artifacts)" in js, "the live frame feeds the strip"
     assert "_syncArtifactsStrip(_artifactsFromHistory(history))" in js, "a reload feeds the strip"
     assert js.count("_syncArtifactsStrip(null)") >= 3, "every path that closes a conversation clears it"
+
+
+def test_the_strip_says_which_window_it_covers():
+    """Devin on #3017: the strip covers the conversation's newest
+    ARTIFACTS_WINDOW messages, not necessarily all of it — the label's
+    tooltip says so, pinned to the server's number."""
+    from app.api.chat import ARTIFACTS_WINDOW
+
+    html = _read(CHAT_HTML)
+    label = re.search(r'<span class="cloud-chat-artifacts-label"[^>]*title="([^"]+)"', html)
+    assert label, "the strip label carries a tooltip"
+    assert f"most recent {ARTIFACTS_WINDOW} messages" in label.group(1)

@@ -287,10 +287,13 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         assert 'frame["artifacts"] = conversation_artifacts(' in block
         assert "prior_parts" in block, "the strip is the whole conversation, not this turn alone"
         assert "profile_subject_id" in block, "the session's own subject is listed as discussed"
-        # Review on PR E: one frame reaches every sink, so a co-session's
-        # artifacts resolve for the participants' intersection, never the
-        # owner alone — and an unresolvable identity delivers nothing.
-        assert "content_principal(session_row, owner)" in block and "is_co_session" in block
+        # Review on PR E / Devin on #3017: one frame reaches every sink, so
+        # the artifacts resolve for the SESSION'S identity — the co-drive
+        # intersection, a scoped agent's authority — never the owner alone;
+        # `content_principal` answers the owner only for a plain solo
+        # session, and an unresolvable identity delivers nothing.
+        assert "content_principal(session_row, owner) if owner else None" in block
+        assert "is_co_session" not in block, "every narrowed session kind, not only co-sessions"
         assert "if identity is not None:" in block
 
 

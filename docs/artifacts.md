@@ -1769,9 +1769,10 @@ a bare id. The title is the author's: the untrusted-content notices cover it.
 
 The chat does not rely on the model doing that. `app/chat/artifact_sources.py`
 derives, from the turn's own SUCCESSFUL artifact tool calls, which artifacts
-an answer was built from — MCP `artifact_read` / `artifact_query` /
-`artifact_get` / `artifact_data` under the Agnes server (`mcp__agnes__…`,
-the native runner) or the kai engine's host server (`mcp__host__…`) only,
+an answer was built from — CONTENT reads only: MCP `artifact_read` /
+`artifact_query` under the Agnes server (`mcp__agnes__…`, the native
+runner) or the kai engine's host server (`mcp__host__…`) (a metadata read,
+`artifact_get` / `artifact_data`, CLI `show` / `data`, is not a source),
 never a bare or foreign-server name (a workspace MCP server can register a
 tool called `artifact_read`), or the docker runtime's `agnes artifact …` in
 a `Bash` call when that is the ONLY thing on the line (at command position,
@@ -1780,8 +1781,11 @@ comment or second invocation). A failed call, a denied call or one the model
 merely talked about is not a source. What a CLI call reports comes from the
 CLI's own output only: a read's version from `--version` or the `Artifact:
 <title> (vN)` header (the `--json` body), a query's `as of` line; a write
-through the CLI is a role alone, never a number or comment id off stdout.
-Each ref is resolved for the reader under the agent read rule
+through the CLI is a role alone, never a number or comment id off stdout
+(`comment --delete` and `data --refresh` are nothing). A ref is parsed with
+the tools' own helper first — a reader link is its share id (keeping the
+public-link rule), an `/artifacts/<id>` link the internal id — then resolved
+for the reader under the agent read rule
 (`resolve_agent_artifact` + `agent_read_level`, so a transcript reader who
 cannot open the artifact never learns its title from a chip), and a claim of
 kind `artifact` is appended to the same `sources` verdict the chips are
@@ -1793,10 +1797,15 @@ result — a listing names everything the caller can see), and folded into the
 derived claim when it names the same artifact. The verdict stays derived,
 never stored — computed on the live `assistant_message` frame and again by
 `GET /api/chat/sessions/{id}/messages`, so a reload agrees with the live
-turn. The live frame goes to every sink and into the replay stream, so a
-co-drive session resolves for the participants' grant intersection
-(`content_principal`), never the owner alone; a reload resolves for the
-caller, and one resolver cache serves the whole request. In
+turn. A model-written `artifact:` line naming an artifact the viewer cannot
+resolve is dropped rather than shown as the model's id. The live frame goes
+to every sink and into the replay stream, so it resolves for the session's
+identity (`content_principal`: the participants' grant intersection for a
+co-drive session, a scoped agent's authority for an agent session, the owner
+only for a plain solo session); a reload resolves for the caller, and one
+resolver cache serves the whole request. A query chip carries the query's
+latest `refreshed_at` and no version (live data follows the head); the
+document chip carries the version of the content read. In
 `/chat` the chip shows the title (text, never markup) linked to the reader
 host, and a bare artifact id the model wrote in inline code is turned into
 the same titled link when — and only when — it is one of that turn's
@@ -1809,14 +1818,16 @@ names only the artifact a conversation was started from; a session that
 read one dashboard and commented on a second document showed nothing about
 the second. The same derivation, aggregated over every turn of the session
 (plus the session's own subject as `discussed`), gives one row per artifact —
-title link, latest version touched, and what happened: `new version vN`
-(`artifact_update`), `commented` (`artifact_comment` / reply, linked to the
-reader host's review page), `discussed`, `read` — writes ranked first. It
+title link, latest version touched (a comment on an older version counts
+that version), and what happened: `new version vN` (`artifact_update`),
+`commented` (`artifact_comment` / reply, linked to the reader host's review
+page), `discussed`, `read` — writes ranked first. It
 rides the `assistant_message` frame as `artifacts` and the conversation's
 last assistant row on the unpaged messages route (see
 [`docs/api-reference.md`](api-reference.md)) — both aggregated over the
-newest 500 messages — so it updates as turns complete and is the same after
-a reload with no new store; `/chat` draws it as a strip
+newest 500 messages, which the strip label's tooltip says — so it updates as
+turns complete and is the same after a reload with no new store; `/chat`
+draws it as a strip
 under the subject line, folded behind "N artifacts" past two. The companion
 page has a fixed subject and shows an answer's own sources instead.
 

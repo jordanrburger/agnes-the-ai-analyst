@@ -4189,7 +4189,7 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/files/publish
 - /api/chat/sessions/{chat_id}/files/raw
 - /api/chat/sessions/{chat_id}/files/save-artefact
-- /api/chat/sessions/{chat_id}/messages — `GET`. Passing `limit` or Each assistant row carries its `sources` verdict (see `app/chat/sources.py`), including server-derived `artifact` claims — `{kind: "artifact", ref: <artifact id>, verified: true, title, url, share_id, version, query, refreshed_at}` for every artifact the turn's own successful `artifact_read` / `artifact_query` / `artifact_get` calls read, resolved for the CALLER (an artifact the caller cannot read is omitted; `app/chat/artifact_sources.py`, #2983). The conversation's LAST assistant row (unpaged and `after_id` responses only — never a `limit`/`cursor` page) also carries `artifacts`: one row per artifact the conversation touched (aggregated over its newest 500 messages, the live path's window), `{artifact_id, share_id, title, url, version, roles, new_version, comment_url}`, `roles` drawn from `discussed` (the session's own subject) / `new version` / `commented` / `read`, writes first — what the web chat draws as "Artifacts in this conversation". The live `assistant_message` frame carries the same two fields.
+- /api/chat/sessions/{chat_id}/messages — `GET`. Passing `limit` or
   `cursor` opts into the paged envelope `{messages, next_cursor}`, whose
   paging covers the WHOLE conversation (`agnes chat transcript` walks it and
   is never capped); passing neither keeps the historical bare array, which
@@ -4202,6 +4202,7 @@ field ever being non-empty.
   timestamp that another transcript could be cut at. (`after_id`, the
   route's own parameter, is likewise resolved only within this conversation
   in both repository backends.)
+  Each assistant row carries its `sources` verdict (see `app/chat/sources.py`), including server-derived `artifact` claims — `{kind: "artifact", ref: <artifact id>, verified: true, title, url, share_id, version, query, refreshed_at}` for every artifact the turn's own successful `artifact_read` / `artifact_query` calls read — content reads only; a metadata read (`artifact_get`, `artifact_data`) is not a source, resolved for the CALLER (an artifact the caller cannot read is omitted; `app/chat/artifact_sources.py`, #2983). The conversation's LAST assistant row (unpaged and `after_id` responses only — never a `limit`/`cursor` page) also carries `artifacts`: one row per artifact the conversation touched (aggregated over its newest 500 messages, the live path's window), `{artifact_id, share_id, title, url, version, roles, new_version, comment_url}`, `roles` drawn from `discussed` (the session's own subject) / `new version` / `commented` / `read`, writes first — what the web chat draws as "Artifacts in this conversation". The live `assistant_message` frame carries the same two fields.
 - /api/chat/sessions/{chat_id}/permanent — `DELETE`, permanently deletes one
   of the caller's own conversations. Optional `require_archived=true` makes
   the server refuse a conversation that is not archived with a typed `409

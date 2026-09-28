@@ -64,29 +64,29 @@ ROLE_READ = "read"
 _ROLE_ORDER = (ROLE_DISCUSSED, ROLE_NEW_VERSION, ROLE_COMMENTED, ROLE_READ)
 _WRITE_ROLES = frozenset({ROLE_NEW_VERSION, ROLE_COMMENTED})
 
-#: MCP tool (bare name, any ``mcp__<server>__`` prefix stripped) -> role.
-#: Read tools are the agent read surface plus the metadata read that names
-#: an artifact; the two comment tools and the publish tool are the writes a
-#: chat can make. Everything else on the artifact surface (share, settings,
-#: list, tags, watches…) is neither a source nor something a reader of the
-#: transcript is told about here.
+#: MCP tool (bare name under an accepted server) -> role. A read is a
+#: CONTENT read — the document text (``artifact_read``) or a live-data
+#: query's rows (``artifact_query``) — because that is what an answer is
+#: built from; a metadata read (``artifact_get``, ``artifact_data``) names an
+#: artifact without reading it and is neither a source nor a role (Devin on
+#: #3017). The two comment tools and the publish tool are the writes a chat
+#: can make. Everything else on the artifact surface (share, settings, list,
+#: tags, watches…) is nothing a reader of the transcript is told about here.
 _TOOL_ROLES: dict[str, str] = {
     "artifact_read": ROLE_READ,
     "artifact_query": ROLE_READ,
-    "artifact_get": ROLE_READ,
-    "artifact_data": ROLE_READ,
     "artifact_comment": ROLE_COMMENTED,
     "artifact_comment_reply": ROLE_COMMENTED,
     "artifact_update": ROLE_NEW_VERSION,
 }
 
 #: ``agnes artifact <subcommand>`` -> role, for the docker runtime, where the
-#: agent reaches the same surface through the CLI in a ``Bash`` call.
+#: agent reaches the same surface through the CLI in a ``Bash`` call. Same
+#: rule: ``show`` / ``data`` read metadata and are not here. Flags refine
+#: the subcommand (``_uses_from_cli``): ``comment --delete`` is no comment.
 _CLI_ROLES: dict[str, str] = {
     "read": ROLE_READ,
     "query": ROLE_READ,
-    "show": ROLE_READ,
-    "data": ROLE_READ,
     "comment": ROLE_COMMENTED,
     "update": ROLE_NEW_VERSION,
 }
@@ -129,8 +129,10 @@ class ArtifactUse:
     #: ``artifact_query`` only: the query read, and when its rows were computed.
     query: str | None = None
     refreshed_at: str | None = None
-    #: The version read (``artifact_read``), or the version PUBLISHED
-    #: (``artifact_update``'s ``number``).
+    #: The version read (``artifact_read``), the version PUBLISHED
+    #: (``artifact_update``'s ``number``), or the version a comment was made
+    #: on (the created thread's ``version_number``, else the ``version``
+    #: argument).
     version: int | None = None
     #: ``artifact_comment`` / ``artifact_comment_reply``: the created row's id.
     comment_id: str | None = None
@@ -211,7 +213,10 @@ def _uses_from_mcp(name: str, args: dict[str, Any], result: Any) -> list[Artifac
     if name == "artifact_update":
         return [ArtifactUse(ref=ref, role=role, version=_int_or_none(body.get("number")))]
     if name in ("artifact_comment", "artifact_comment_reply"):
-        return [ArtifactUse(ref=ref, role=role, comment_id=_str_or_none(body.get("id")))]
+        version = _int_or_none(body.get("version_number"))
+        if version is None:
+            version = _int_or_none(args.get("version"))
+        return [ArtifactUse(ref=ref, role=role, comment_id=_str_or_none(body.get("id")), version=version)]
     return [ArtifactUse(ref=ref, role=role)]
 
 
@@ -322,6 +327,9 @@ def _uses_from_cli(command: str, result: Any) -> list[ArtifactUse]:
                 positionals.remove(val)
         if role is None or not positionals:
             continue
+        if sub == "comment" and "--delete" in argv:
+            # `comment --thread X --delete` removes a thread: not a comment.
+            continue
         ref = positionals[0]
         if sub == "read":
             out.append(ArtifactUse(ref=ref, role=role, version=_cli_read_version(argv, result)))
@@ -393,14 +401,17 @@ def artifact_refs_in_calls(tool_calls: Iterable[Any] | None) -> set[str]:
             command = args.get("command")
             if isinstance(command, str) and "artifact" in command:
                 for use in _uses_from_cli(command, None):
-                    refs.add(use.ref.lower())
+                    token = _ref_token(use.ref)
+                    if token:
+                        refs.add(token.lower())
             continue
         name = _bare_tool_name(tool)
         if name is None or name not in _TOOL_ROLES:
             continue
         ref = _str_or_none(args.get("artifact_id"))
-        if ref:
-            refs.add(ref.lower())
+        token = _ref_token(ref) if ref else None
+        if token:
+            refs.add(token.lower())
     return refs
 
 
@@ -419,6 +430,24 @@ def has_artifact_uses(parts: Any) -> bool:
 Resolver = Callable[[str, Any], dict[str, Any] | None]
 
 
+def _ref_token(ref: str) -> str | None:
+    """The id or share id ``ref`` names, parsed with the same helper the
+    tools use (``src.artifacts.refs.parse_artifact_ref``): a reader link
+    (``https://<host>/p/<share_id>[/…]``) is its share id — which keeps the
+    public-link rule, since ``agent_read_level`` opens a link only by its
+    CURRENT share id — an ``/artifacts/<id>`` link is the internal id, a
+    bare token is itself. The tools trade a link for its token before
+    calling the route, but the persisted ARGS keep the URL the model
+    passed, so resolving the raw ref found nothing (Devin on #3017).
+    ``None`` for anything that is not a ref at all."""
+    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+
+    try:
+        return parse_artifact_ref(ref)[1]
+    except ArtifactRefError:
+        return None
+
+
 def resolve_artifact(ref: str, user: Any) -> dict[str, Any] | None:
     """``{artifact_id, share_id, title, url, review_url, head_version}`` for
     the artifact ``ref`` names, if ``user`` may read it — else ``None``.
@@ -431,13 +460,14 @@ def resolve_artifact(ref: str, user: Any) -> dict[str, Any] | None:
     shows no artifact chip. ``url``/``review_url`` are ``None`` without a
     configured reader host (``reader_urls_for``'s own rule).
     """
-    if not ref:
+    token = _ref_token(ref) if ref else None
+    if not token:
         return None
     try:
         from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
 
-        pub = resolve_agent_artifact(ref)
-        if pub is None or not at_least(agent_read_level(user, pub, ref), "read"):
+        pub = resolve_agent_artifact(token)
+        if pub is None or not at_least(agent_read_level(user, pub, token), "read"):
             return None
         from app.instance_config import artifacts_config
         from src.artifacts.service import reader_urls_for
@@ -504,21 +534,30 @@ def attach_artifact_sources(
 ) -> dict[str, Any]:
     """Append the artifacts this turn READ to a serialized verdict's claims.
 
-    One claim per artifact (``query: None``, carrying the version read), then
-    one per live-data query read on it (``query``, ``refreshed_at``). Every
-    derived claim is ``verified: True`` by construction — the tool call is
-    the evidence. A ``artifact:`` line the MODEL declared that names a
+    One claim per artifact (``query: None``, carrying the version of the
+    CONTENT read), then one per live-data query read on it (``query``,
+    ``refreshed_at`` — the LATEST refresh the turn saw, and no version: a
+    query follows the head's live data, so a content read of a historical
+    v2 must not label the rows v2). Every derived claim is ``verified:
+    True`` by construction — the tool call is the evidence.
+
+    A ``artifact:`` line the MODEL declared is handled too: one naming a
     derived artifact (by id, share id or title) is dropped in favour of the
     derived claim, which says strictly more; one naming something nothing
-    read stays, with whatever verdict `verify()` gave it.
+    read is kept with whatever verdict `verify()` gave it — but only if it
+    RESOLVES for the viewer, in which case it gains the title and link;
+    a declared id the viewer cannot open is dropped rather than shown as
+    the model's opaque id (Devin on #3017).
 
     Writes (a comment, a new version) are not sources; they are reported by
     :func:`conversation_artifacts`. Mutates and returns ``sources`` in
-    place; a no-op when the turn made no artifact read, so the common turn
-    costs nothing.
+    place; a no-op (no lookup) when the turn neither read an artifact nor
+    declared one, so the common turn costs nothing.
     """
     reads = [u for u in artifact_uses(parts) if u.role == ROLE_READ]
-    if not reads:
+    claims = list(sources.get("claims") or [])
+    declared = [c for c in claims if c.get("kind") == "artifact"]
+    if not reads and not declared:
         return sources
     resolve = cache or ArtifactResolver(user, resolver)
     by_artifact: dict[str, dict[str, Any]] = {}
@@ -536,16 +575,17 @@ def attach_artifact_sources(
         else:
             versions.setdefault(aid, None)
         if use.query:
-            queries.setdefault(aid, {}).setdefault(use.query, use.refreshed_at)
-    if not by_artifact:
-        return sources
+            per_query = queries.setdefault(aid, {})
+            # Calls are in turn order: the latest refresh the turn saw wins;
+            # a call that reported none leaves the last known time alone.
+            if use.refreshed_at is not None or use.query not in per_query:
+                per_query[use.query] = use.refreshed_at
 
     derived: list[dict] = []
     for aid, res in by_artifact.items():
-        version = versions.get(aid)
-        derived.append(_artifact_claim(res, version=version, query=None, refreshed_at=None))
+        derived.append(_artifact_claim(res, version=versions.get(aid), query=None, refreshed_at=None))
         for name, refreshed_at in queries.get(aid, {}).items():
-            derived.append(_artifact_claim(res, version=version, query=name, refreshed_at=refreshed_at))
+            derived.append(_artifact_claim(res, version=None, query=name, refreshed_at=refreshed_at))
 
     names: set[str] = set()
     for res in by_artifact.values():
@@ -553,11 +593,24 @@ def attach_artifact_sources(
             value = res.get(key)
             if isinstance(value, str) and value:
                 names.add(value.strip().lower())
-    kept = [
-        c
-        for c in (sources.get("claims") or [])
-        if not (c.get("kind") == "artifact" and str(c.get("ref") or "").strip().lower() in names)
-    ]
+    kept: list[dict] = []
+    for c in claims:
+        if c.get("kind") != "artifact":
+            kept.append(c)
+            continue
+        ref = str(c.get("ref") or "").strip()
+        if ref.lower() in names:
+            continue  # the derived claim below says strictly more
+        res = resolve(ref)
+        if res is None or not res.get("artifact_id"):
+            continue  # not the viewer's to see — never show the model's id
+        kept.append(
+            {
+                **_artifact_claim(res, version=None, query=None, refreshed_at=None),
+                "ref": res["artifact_id"],
+                "verified": c.get("verified"),
+            }
+        )
     sources["claims"] = kept + derived
     return sources
 
