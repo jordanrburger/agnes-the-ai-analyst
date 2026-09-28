@@ -603,6 +603,17 @@ class WorkdirManager:
         # A profile owns .claude (copied, see below) and CLAUDE.md (persona) —
         # skip symlinking those two so we don't link-through to the workspace.
         profile_owned = {".claude", "CLAUDE.md"} if profile is not None else set()
+        if profile is None:
+            # The session dir is REUSED across respawns (resume, reconnect,
+            # or a Discuss session whose reader lost access mid-conversation
+            # so ``resolve_session_profile`` now returns None). A prior
+            # profiled call left ``.claude``/``CLAUDE.md`` as real files, not
+            # symlinks (see ``_materialize_profile``), and the symlink loop
+            # below only recreates a link when the path does not already
+            # exist — so without this the old persona and its knowledge
+            # skill would keep answering after access was revoked. No-op on
+            # a session that was never profiled (nothing to remove).
+            self._clear_profile_materialization(sdir)
         for entry in entries:
             if entry in profile_owned:
                 continue
@@ -632,6 +643,26 @@ class WorkdirManager:
             self._materialize_profile(sdir, ws, profile)
         (sdir / "work").mkdir(exist_ok=True)
         return sdir
+
+    @staticmethod
+    def _clear_profile_materialization(sdir: Path) -> None:
+        """Undo ``_materialize_profile`` on a session that is now unprofiled.
+
+        ``.claude`` and ``CLAUDE.md`` are the two entries a profile owns as
+        real files instead of symlinks; removing them here (only when they
+        are NOT already symlinks — a never-profiled session has nothing to
+        remove) lets the symlink loop right below treat both as missing and
+        re-link them to the shared workspace default, exactly as a session
+        that was never profiled would look.
+        """
+        import shutil
+
+        claude_dir = sdir / ".claude"
+        if claude_dir.exists() and not claude_dir.is_symlink():
+            shutil.rmtree(claude_dir)
+        claude_md = sdir / "CLAUDE.md"
+        if claude_md.exists() and not claude_md.is_symlink():
+            claude_md.unlink()
 
     @staticmethod
     def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:

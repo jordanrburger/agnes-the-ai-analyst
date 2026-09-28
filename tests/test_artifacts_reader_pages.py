@@ -268,7 +268,22 @@ def test_menu_js_offers_discuss_in_agnes_only_when_the_attribute_is_present():
     assert "data-discuss" in js
     # Defence in depth: only an http(s) URL from the attribute is ever used.
     assert 'discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0' in js
-    assert 'target = "_blank"' in js or 'target="_blank"' in js.replace(" ", "")
+
+
+def test_menu_js_discuss_link_has_no_target_blank():
+    """Regression: a link opened with ``target="_blank"`` from a sandboxed
+    artifact document (CSP ``sandbox allow-scripts allow-popups`` without
+    ``allow-popups-to-escape-sandbox``) inherits the sandbox in the new tab —
+    origin null — so the Agnes chat it points at loads nothing. Same-tab
+    navigation (no ``target`` at all) gives the new document its own headers
+    and no inherited sandbox, so "Discuss in Agnes" must navigate the top
+    document instead of opening a new tab."""
+    js = _code(STATIC / "reader-menu.js")
+    discuss_section = js[js.index('"Discuss in Agnes"') :]
+    end = discuss_section.index("item(")
+    discuss_section = discuss_section[:end]
+    assert "_blank" not in discuss_section
+    assert ".target" not in discuss_section
 
 
 def test_status_bar_tag_draft_attrs_name_owner():

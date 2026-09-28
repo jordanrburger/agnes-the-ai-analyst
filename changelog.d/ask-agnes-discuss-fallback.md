@@ -1,0 +1,8 @@
+### Fixed
+- **A Discuss conversation whose reader has lost access to the artifact now
+  falls back to the ordinary chat**, on both chat providers, instead of
+  keeping the previous persona and skill around. "Discuss in Agnes" uses the
+  same access check as the chat itself, including the Google-group resync
+  retry.
+- **Discuss in Agnes now opens in the same tab**, because a new tab opened
+  from an artifact inherits its sandbox and cannot load Agnes.

@@ -113,6 +113,30 @@ def test_prepare_session_dir_materializes_profile(workdir_mgr: WorkdirManager):
     assert not (ws / ".claude" / "skills" / "agnes-data-package").exists()
 
 
+def test_prepare_session_dir_respawn_drops_stale_profile_materialization(workdir_mgr: WorkdirManager):
+    """Regression: a session first prepared WITH a profile (e.g. Discuss on
+    an artifact), then re-prepared with ``profile=None`` (access revoked, so
+    ``resolve_session_profile`` falls back to no profile) must not keep the
+    stale profile CLAUDE.md and skill around — the session dir is reused,
+    not recreated, so the copied ``.claude`` and written ``CLAUDE.md`` from
+    the first call would otherwise survive untouched."""
+    from app.chat.profiles import get_profile
+
+    workdir_mgr.ensure_user_workdir("admin@x")
+    ws = workdir_mgr.user_workspace("admin@x")
+
+    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_respawn", profile=get_profile("data-package-builder"))
+    assert "Data Package Builder" in (sdir / "CLAUDE.md").read_text(encoding="utf-8")
+    assert (sdir / ".claude" / "skills" / "agnes-data-package").exists()
+
+    sdir2 = workdir_mgr.prepare_session_dir("admin@x", "chat_respawn", profile=None)
+    assert sdir2 == sdir
+    assert (sdir2 / "CLAUDE.md").is_symlink()
+    assert (sdir2 / "CLAUDE.md").read_text(encoding="utf-8") == (ws / "CLAUDE.md").read_text(encoding="utf-8")
+    assert not (sdir2 / ".claude" / "skills" / "agnes-data-package").exists()
+    assert (sdir2 / ".claude").is_symlink()
+
+
 def test_prepare_session_dir_without_profile_symlinks_claude_md(workdir_mgr: WorkdirManager):
     """Regression: with no profile the session still symlinks the workspace
     CLAUDE.md (unchanged behaviour)."""

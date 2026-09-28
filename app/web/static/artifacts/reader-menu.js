@@ -459,9 +459,13 @@ html.agnes-presenting .pubmenu { display: none; }
      public link as an anonymous visitor again. */
   if (signedIn) {
     if (discussUrl) {
+      // Deliberately no target="_blank": a new tab opened from this
+      // sandboxed artifact document (CSP `sandbox allow-scripts
+      // allow-popups` without `allow-popups-to-escape-sandbox`) inherits
+      // the sandbox — origin null — and the Agnes chat it points at loads
+      // nothing. Same-tab navigation gives the new document its own
+      // headers, so it navigates the top-level document instead.
       var discussLink = link(discussUrl, "Discuss in Agnes");
-      discussLink.target = "_blank";
-      discussLink.rel = "noopener";
       item(
         discussLink,
         "Opens this document in an Agnes chat, so you can ask about it or " +
