@@ -2819,11 +2819,12 @@ _EXEMPT: dict[str, str] = {
     # and sits in _COHORT above. What stays here is not an action a user
     # takes: the compare modal's frame credential and link resolution.
     "/api/artifacts/{artifact_id}/embed-codes": (
-        "UI-only helper for the compare modal's side-by-side frames: mints single-use "
-        "codes the reader host redeems instead of its session cookie, which a "
-        "cross-site frame never carries. Refused to agent principals by design; a CLI "
-        "or MCP caller reads a version through artifact show / the reader host with its "
-        "own credentials, so there is nothing to wrap"
+        "UI-only helper for the compare modal's side-by-side frames and the companion "
+        "page's ask frame (`purpose=ask`): mints single-use codes the reader host "
+        "redeems instead of its session cookie, which a cross-site frame never carries. "
+        "Refused to agent principals by design; a CLI or MCP caller reads a version "
+        "through artifact show / the reader host with its own credentials, so there is "
+        "nothing to wrap"
     ),
     "/api/artifacts/by-share/{share_id}": (
         "link resolution, not a feature of its own: every `agnes artifact ...` command and every "

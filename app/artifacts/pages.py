@@ -823,6 +823,18 @@ def present_script_tag(share_id: str, *, presentation: str = "available") -> str
     )
 
 
+def ask_helper_script_tag(origin: str) -> str:
+    """The selection helper the companion page's frame carries
+    (``/v/{n}/embed?ask=1`` with a code minted for ``ask``), appended like
+    the menu above.
+
+    ``origin`` is the MAIN Agnes origin, the only parent the helper posts
+    selections to — an empty origin (no public URL) leaves the helper silent
+    rather than broadcasting, the same rule as ``review-helper.js``.
+    """
+    return f'<script src="/_static/ask-helper.js"{_html_attr("data-origin", origin)}></script>'
+
+
 def read_notice_script_tag() -> str:
     """The readership disclosure alone, for a document with the menu off.
 

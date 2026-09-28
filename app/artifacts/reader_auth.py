@@ -1201,7 +1201,12 @@ def _binding_holds(claims: dict, subject: str) -> bool:
     account usable, sessions not revoked since, no view-as change since, the
     originating main-origin credential still live — plus the session's
     expiry and its not having been signed out (:func:`reader_session_ended`). ``pat``: the PAT row still exists for this
-    subject, unrevoked and unexpired. Anything else, including no binding at
+    subject, unrevoked and unexpired. ``code``: an embed code minted for
+    ``ask`` mode — exactly :func:`code_binding_user`'s rule on the claims
+    copy (``cms`` the code's issue time, ``cadm`` whose view-as governs it,
+    ``org`` the main-origin credential it was minted under), so the token
+    dies with the same logout, deactivation or view-as change that would
+    have refused the code itself. Anything else, including no binding at
     all, fails closed.
     """
     import time as _time
@@ -1228,6 +1233,16 @@ def _binding_holds(claims: dict, subject: str) -> bool:
         return live_session_user(subject, admin, issued_ms, origin=origin) is not None
     if kind == "pat":
         return _pat_live(str(binding.get("pjti") or ""), subject)
+    if kind == "code":
+        try:
+            issued_ms = int(binding.get("cms") or 0)
+        except (TypeError, ValueError):
+            return False
+        origin = binding.get("org")
+        if not issued_ms or not isinstance(origin, dict):
+            return False
+        admin = str(binding.get("cadm") or "") or None
+        return live_session_user(subject, admin, issued_ms, origin=origin) is not None
     return False
 
 

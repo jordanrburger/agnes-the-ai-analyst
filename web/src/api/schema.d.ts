@@ -12133,18 +12133,26 @@ export interface paths {
         put?: never;
         /**
          * Mint Embed Codes
-         * @description One-time codes that let the compare modal frame ``/v/{n}/embed``.
+         * @description One-time codes that let this origin frame ``/v/{n}/embed``.
          *
-         *     The modal lives on this origin and frames the READER host. A browser does
-         *     not send the reader host's ``pub_session`` cookie into a frame whose
-         *     top-level page is another site, so without this an instance-only artifact
-         *     could only ever show the embed gate there. Each code is:
+         *     The compare modal and the companion page live on this origin and frame
+         *     the READER host. A browser does not send the reader host's
+         *     ``pub_session`` cookie into a frame whose top-level page is another
+         *     site, so without this an instance-only artifact could only ever show the
+         *     embed gate there. Each code is:
          *
          *     * single-use (the reader host redeems it with a get-and-delete),
          *     * alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),
-         *     * bound to this artifact, ONE version, the caller and the reader host,
-         *       and read-only (the embed has no menu, no data token, no write route);
+         *     * bound to this artifact, ONE version, the caller, the reader host and
+         *       its ``purpose``, and read-only (no menu, no write route; a data token
+         *       only in ask mode, and a read-only one);
          *     * stored hashed (``embed_code_key``) and never logged.
+         *
+         *     ``purpose`` is ``embed`` (the compare modal's read-only preview, the
+         *     default) or ``ask``: the companion page's frame, which the reader host
+         *     renders with the reading page's live-data tail and the selection helper
+         *     — see ``version_embed``. An ``ask`` code names exactly one version and
+         *     passes ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).
          *
          *     The reader host re-checks the caller's CURRENT access and that the
          *     artifact is not trashed when the code is spent, so a code outlives
@@ -28972,6 +28980,12 @@ export interface components {
         };
         /** EmbedCodesBody */
         EmbedCodesBody: {
+            /**
+             * Purpose
+             * @default embed
+             * @enum {string}
+             */
+            purpose: "embed" | "ask";
             /** Versions */
             versions: number[];
         };

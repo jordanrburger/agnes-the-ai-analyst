@@ -811,6 +811,7 @@ def test_the_artifact_assets_exist_and_are_the_static_allowlist():
         "embed-gate.js",
         "embed-diff.js",
         "review-helper.js",
+        "ask-helper.js",
         "review.js",
         "review.css",
         "menu.css",
@@ -1313,3 +1314,88 @@ def test_menu_tail_offers_discuss_when_chat_runs_on_another_role(monkeypatch):
 
     tag = artifacts_reader._menu_tail(_granted_reader_ctx(), _chat_request(started=False)).decode()
     assert "data-discuss" in tag
+
+
+# ---------------------------------------------------------------------------
+# ask-helper.js — the selection helper the companion page's frame carries
+# ---------------------------------------------------------------------------
+
+
+def _function_body(js: str, name: str) -> str:
+    """The source of ``function <name>(...) { ... }`` (brace-balanced)."""
+    start = js.index(f"function {name}(")
+    depth = 0
+    for i in range(start, len(js)):
+        if js[i] == "{":
+            depth += 1
+        elif js[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return js[start : i + 1]
+    raise AssertionError(f"unterminated function {name}")
+
+
+def test_ask_helper_posts_only_to_its_data_origin():
+    js = _code(STATIC / "ask-helper.js")
+    assert 'getAttribute("data-origin")' in js
+    assert "parent.postMessage(message, ORIGIN)" in js
+    assert 'postMessage(message, "*")' not in js
+    assert "if (!ORIGIN) { return; }" in js
+
+
+def test_ask_helper_never_reads_a_credential_or_parses_markup():
+    js = _code(STATIC / "ask-helper.js")
+    for forbidden in (
+        "document.cookie",
+        "localStorage",
+        "sessionStorage",
+        "fetch(",
+        "XMLHttpRequest",
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+    ):
+        assert forbidden not in js, f"ask-helper.js must not touch {forbidden}"
+
+
+def test_ask_helper_sends_nothing_until_the_parent_turns_text_mode_on():
+    """Mode is ``"off"`` until the parent says otherwise, and only ``"text"``
+    is a mode this helper knows: a selection made in any other mode posts
+    nothing at all."""
+    js = _code(STATIC / "ask-helper.js")
+    assert 'var mode = "off";' in js
+    assert 'if (mode !== "text") { return; }' in js
+    assert 'data.type === "ask-mode"' in js
+    # The parent's mode message is shape-checked to the two known values.
+    assert 'next === "off" || next === "text"' in js
+
+
+def test_ask_helper_bounds_every_field_it_posts():
+    js = _code(STATIC / "ask-helper.js")
+    assert "var MAX_EXACT = 2000;" in js
+    assert "var CTX = 64;" in js
+    assert 'post({ type: "ask-select", exact: exact, prefix: prefix, suffix: suffix });' in js
+    # Nothing else goes out: ready + one selection kind.
+    assert js.count("post({") == 2
+    assert 'post({ type: "ask-ready" });' in js
+
+
+def test_ask_helper_shares_the_flatten_logic_with_review_helper():
+    """The quote is a slice of the same flattened text the review helper
+    builds, so the server's anchor check (``exact in text_of_html``) sees the
+    same string from both. The two copies must not drift."""
+    ask = _code(STATIC / "ask-helper.js")
+    review = _code(STATIC / "review-helper.js")
+    for name in ("flatten", "offsetOf", "post"):
+        assert _function_body(ask, name) == _function_body(review, name), name
+
+
+def test_ask_helper_script_tag_escapes_the_origin():
+    tag = pages.ask_helper_script_tag('https://agnes.example.com"><script>')
+    assert tag == (
+        '<script src="/_static/ask-helper.js" data-origin="https://agnes.example.com&quot;&gt;&lt;script&gt;"></script>'
+    )
+    assert pages.ask_helper_script_tag("") == '<script src="/_static/ask-helper.js" data-origin=""></script>'

@@ -1363,6 +1363,10 @@ loop, and the reader host's `/context` (`comments` and `roles` sections) and
   the older — and adds a pill that counts them and steps between them.
   Charts, images and data rendered at runtime are not compared (the pill
   says so when no text changed); a `vs` the viewer may not see is ignored.
+  The same mint takes `purpose: "ask"` (one version) for the companion
+  page's frame, which opens `…/embed?c=<code>&ask=1` in ask mode — see
+  *Security model* below for what that mode adds; a code carries its
+  purpose, so a compare code can never open ask mode.
   *Local stack:* the bundled e2e stack serves the reader host through Caddy
   with `tls internal` (a self-signed certificate — see
   `tests/e2e/artifacts/Caddyfile`), so the frames stay blank until the
@@ -2088,10 +2092,16 @@ in `src/artifacts/viewer_authors.py`.
   `tests/db_pg/test_artifacts_data_reader_pg.py`.
 - **ART-4 — Author content reaches no network but its own reader host.**
   Every reader response carrying author content is sandboxed (opaque origin,
-  no `allow-same-origin`) and its `connect-src` names only the artifact's own
-  reader host, for its `/data` routes; the read-only embed gets
-  `connect-src 'none'`. No other origin is reachable from author code.
-  *Check:* `tests/test_artifacts_headers.py`.
+  no `allow-same-origin`) and its `connect-src` names at most the artifact's
+  own reader host, for its `/data` routes. The one framable document,
+  `/p/{s}/v/{n}/embed`, has two modes: the compare modal's plain embed
+  carries no data token and gets `connect-src 'none'`; the companion page's
+  ask embed (a code minted with `purpose=ask`, opened with `ask=1`) carries
+  the reading page's read-only data token and therefore the reading page's
+  `connect-src` — the reader host and nothing else. In both, `frame-ancestors`
+  names exactly the main Agnes origin. No other origin is reachable from
+  author code in any mode. *Check:* `tests/test_artifacts_headers.py`,
+  `tests/test_artifacts_embed_codes.py`.
 
 ## Security model
 
@@ -2142,18 +2152,30 @@ Only `/p/{share_id}/review/frame` replaces `frame-ancestors 'none'` with
 document the same-host review page is allowed to embed.
 
 `/p/{share_id}/v/{number}/embed` is the one route the **main Agnes origin**
-may frame (the detail page's side-by-side comparison). Its policy is the
-content policy above with two changes: `frame-ancestors <main origin>` —
-exactly the scheme, host and port of `PUBLIC_URL` / `server.public_url`, the
-same setting the sign-in handoff uses, never `*` and never the reader host
-itself (`'none'` when no public URL is set) — and `connect-src 'none'`,
-because the embed is a read-only preview that carries no live-data token.
-It sends **no** `X-Frame-Options` (the header cannot name one other origin;
-the route marks itself so the app-wide security-header middleware does not
-default `DENY` onto it). The sandbox stays exactly as it is, access is the
-version view's (reader session or a one-time embed code from the main
-origin, live versions only), there is no reader menu, and it is not counted
-as a read. A signed-out or locked caller gets a
+may frame (the detail page's side-by-side comparison, and the companion
+page's "Ask Agnes" frame). Its policy is the content policy above with two
+changes: `frame-ancestors <main origin>` — exactly the scheme, host and port
+of `PUBLIC_URL` / `server.public_url`, the same setting the sign-in handoff
+uses, never `*` and never the reader host itself (`'none'` when no public
+URL is set) — and, in the plain embed, `connect-src 'none'`, because that
+embed is a read-only preview that carries no live-data token. In **ask
+mode** — `?ask=1` together with a code minted with `purpose: "ask"`; either
+half alone is the plain embed, never an error — the document is rendered
+the way the reading page is: the live-data helper and a **read-only** data
+token for this reader (bound to the code's own credential, so it dies with
+the same logout, deactivation or view-as change that would have refused the
+code; viewer-mode data stays behind the approved-author and code-review
+gates exactly as on `/p/{s}`), `connect-src` naming the reader host as on
+the reading page, and `/_static/ask-helper.js` bound to the main origin,
+which posts the reader's text selections (`ask-select`, at most 2 000 +
+64 + 64 characters) to the companion page and nothing else, and only once
+the page has turned text mode on (`ask-mode`). It sends **no**
+`X-Frame-Options` (the header cannot name one other origin; the route marks
+itself so the app-wide security-header middleware does not default `DENY`
+onto it). The sandbox stays exactly as it is, access is the version view's
+(reader session or a one-time embed code from the main origin, live
+versions only), there is no reader menu in either mode, and it is not
+counted as a read. A signed-out or locked caller gets a
 gate page framable by the same origin that only `postMessage`s its reason to
 that origin — never the sign-in page, whose handoff cannot run in a frame.
 Every other reader route keeps `frame-ancestors 'none'`/`'self'`. A reverse

@@ -863,22 +863,49 @@ def _diff(svc: Any, artifact_id: str, a: int, b: int, fmt: str, *, include_query
 
 class EmbedCodesBody(BaseModel):
     versions: list[int] = Field(min_length=1, max_length=2)
+    #: What the frame the code opens is for. ``embed`` is the compare modal's
+    #: read-only preview; ``ask`` is the companion page's frame, which the
+    #: reader host renders like the reading page (live-data token, selection
+    #: helper) when — and only when — the URL also says ``ask=1``.
+    purpose: Literal["embed", "ask"] = "embed"
+
+
+def _ask_embed_allowed(artifact: dict, user: Any) -> bool:
+    """May ``user`` mint an ``ask`` code for ``artifact``?
+
+    The ONE place the ask-mode gates live. Today: anyone who can read the
+    artifact as a signed-in person (the caller has passed ``_require_read``
+    and the restricted-principal refusal before this is asked). The chat
+    gates — the instance switch ``artifacts.chat.enabled`` and the
+    per-artifact ``chat_enabled`` setting — join here in PR C, so that a
+    code and the companion session are refused by the same rule.
+    """
+    del artifact, user
+    return True
 
 
 @router.post("/{artifact_id}/embed-codes", response_model=ArtifactEmbedCodesResponse, response_model_exclude_unset=True)
 def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
-    """One-time codes that let the compare modal frame ``/v/{n}/embed``.
+    """One-time codes that let this origin frame ``/v/{n}/embed``.
 
-    The modal lives on this origin and frames the READER host. A browser does
-    not send the reader host's ``pub_session`` cookie into a frame whose
-    top-level page is another site, so without this an instance-only artifact
-    could only ever show the embed gate there. Each code is:
+    The compare modal and the companion page live on this origin and frame
+    the READER host. A browser does not send the reader host's
+    ``pub_session`` cookie into a frame whose top-level page is another
+    site, so without this an instance-only artifact could only ever show the
+    embed gate there. Each code is:
 
     * single-use (the reader host redeems it with a get-and-delete),
     * alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),
-    * bound to this artifact, ONE version, the caller and the reader host,
-      and read-only (the embed has no menu, no data token, no write route);
+    * bound to this artifact, ONE version, the caller, the reader host and
+      its ``purpose``, and read-only (no menu, no write route; a data token
+      only in ask mode, and a read-only one);
     * stored hashed (``embed_code_key``) and never logged.
+
+    ``purpose`` is ``embed`` (the compare modal's read-only preview, the
+    default) or ``ask``: the companion page's frame, which the reader host
+    renders with the reading page's live-data tail and the selection helper
+    — see ``version_embed``. An ``ask`` code names exactly one version and
+    passes ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).
 
     The reader host re-checks the caller's CURRENT access and that the
     artifact is not trashed when the code is spent, so a code outlives
@@ -919,6 +946,11 @@ def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(
         raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
     repo = artifacts_repo()
     numbers = list(dict.fromkeys(int(n) for n in body.versions))
+    if body.purpose == "ask":
+        if len(numbers) != 1:
+            raise HTTPException(status_code=422, detail={"error": "ask_embed_one_version"})
+        if not _ask_embed_allowed(pub, user):
+            raise HTTPException(status_code=409, detail={"error": "artifact_chat_disabled"})
     for number in numbers:
         version = repo.get_version(pub["id"], number)
         if version is None or version["state"] != "live":
@@ -936,6 +968,7 @@ def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(
             "host": host,
             "read_only": True,
             "binding": binding,
+            "purpose": body.purpose,
         }
         backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
         codes[str(number)] = code
