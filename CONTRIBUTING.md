@@ -38,10 +38,19 @@ the worktree has its own source files but shares the local state.
 - When the work is merged, remove the worktree (`git worktree remove
   .worktrees/<branch-slug>`) and delete the branch (`git branch -d <branch>`).
 
-A worktree the Claude Code harness creates under `.claude/worktrees/` gets
-none of these links and has no `.venv`; create one with the install line in
-[Dependencies](#dependencies--uvlock-is-what-ships) before running a lane (see
-`.claude/skills/verify-agnes-change/SKILL.md`).
+Worktrees Claude Code creates on its own (`.claude/worktrees/<name>`, from the
+desktop app or `isolation: "worktree"`) get the same links: a `SessionStart`
+hook in `.claude/settings.json` runs `scripts/dev/worktree-link-shared.sh` on
+every session start (a no-op in the main checkout). The script is idempotent,
+links only what the worktree lacks and the main checkout has, and never
+replaces a real directory or file, so a worktree with its own `.venv` keeps it.
+Run it by hand to repair an older worktree:
+`scripts/dev/worktree-link-shared.sh <worktree-dir>`. A worktree that already
+holds a stub `.venv` (left by an earlier `uv run`, no `bin/` inside) is not
+relinked: `rm -rf .venv` in that worktree first. The links point at the same
+single-writer state as the main checkout, so the rules above apply to these
+worktrees too. Without a linked `.venv`, create one with the install line in
+[Dependencies](#dependencies--uvlock-is-what-ships).
 
 ## Shipped content
 
