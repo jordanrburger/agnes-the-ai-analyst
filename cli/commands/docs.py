@@ -17,15 +17,25 @@ from rich.markdown import Markdown
 docs_app = typer.Typer(help="Read in-app documentation from the terminal.")
 
 
-def _api_reference_path() -> Path:
-    """Resolve docs/api-reference.md relative to the source tree.
+def _api_reference_candidates() -> list[Path]:
+    """Where docs/api-reference.md can be, in lookup order.
 
-    Same resolution as ``app.web.router.documentation_api`` — the curated
-    Markdown lives at the repo root so it is browsable on the GitHub mirror
-    and shipped inside the source tree (not installed as package data,
-    which would pin it to wheel layout).
+    An installed CLI (the wheel from ``/cli/latest``) has no ``docs/``
+    directory, so the wheel force-includes the file as
+    ``cli/_docs/api-reference.md`` (pyproject.toml). A source checkout has
+    only the original, the same file ``app.web.router.documentation_api``
+    renders.
     """
-    return Path(__file__).resolve().parent.parent.parent / "docs" / "api-reference.md"
+    here = Path(__file__).resolve()
+    return [
+        here.parent.parent / "_docs" / "api-reference.md",
+        here.parent.parent.parent / "docs" / "api-reference.md",
+    ]
+
+
+def _api_reference_path() -> Path:
+    candidates = _api_reference_candidates()
+    return next((p for p in candidates if p.is_file()), candidates[-1])
 
 
 @docs_app.command("api")

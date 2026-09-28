@@ -48,7 +48,7 @@ jobs:
 
       - name: Measure the shards' suite (tests/ + connectors/, no db_pg)
         # `-n logical` is not a detail — it is the whole point of the file.
-        # pytest-split balances the eight `test-shard` jobs on these numbers,
+        # `scripts/ci/shard_files.py` balances the `test-shard` jobs on these numbers,
         # and those jobs run `-n logical` (2 workers on a 2-vCPU runner). Until
         # 2026-09-17 this step said `-n auto`, which xdist resolves to PHYSICAL
         # cores when psutil is installed — ONE worker here. ci.yml moved to
@@ -123,8 +123,8 @@ jobs:
           git commit -m "chore(ci): regenerate .test_durations"
           git push origin "$BRANCH"
           {
-            echo "Weekly automated refresh of \`.test_durations\` so pytest-split keeps the eight"
-            echo "\`test-shard\` jobs the same length. Measured on CI hardware the way \`ci.yml\`"
+            echo "Weekly automated refresh of \`.test_durations\` so the \`test-shard\` and"
+            echo "\`test-pg\` jobs stay the same length. Measured on CI hardware the way \`ci.yml\`"
             echo "runs the suite — same worker count, same extras, \`tests/db_pg\` in its own pass."
             echo
             echo "**Worth merging promptly.** Two refreshes closed unmerged in September 2026 and"

@@ -84,7 +84,7 @@ table for the visibility half, and forks in two for the row half:
   table has a per-row owner column. A crawl run is keyed on a data-source
   connection (an admin-managed entity with no per-user access model of its
   own); a fact-ingest run is keyed on a set of collections it touched, and
-  the route that creates the row (`POST /api/facts/ingest`) is itself
+  the route that creates the row (`POST /api/graph/ingest`) is itself
   admin-only. Inventing a per-user filter here would claim a scoping
   guarantee the columns cannot back up, so instead every non-admin caller
   gets an unconditional zero-row result — the query still succeeds (the
@@ -573,7 +573,7 @@ All subcommands authenticate via PAT and exit non-zero on API errors.
 | `/api/admin/groups/{id}` | PATCH / DELETE | rename / delete (system groups read-only) |
 | `/api/admin/groups/{id}/members` | GET / POST | list / add member |
 | `/api/admin/groups/{id}/members/{user_id}` | DELETE | remove (admin-source rows only) |
-| `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create |
+| `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create — `resource_type=artifact` is refused (`422 use_artifact_sharing`): artifacts are shared through `PUT /api/sharing/artifact/{id}` / `agnes artifact share` only ([artifacts.md](artifacts.md)); existing artifact rows still list and delete here |
 | `/api/admin/grants/{id}` | DELETE | delete |
 | `/api/admin/resource-types` | GET | enumerate the StrEnum |
 
@@ -629,7 +629,7 @@ stderr nudge on non-quiet commands once the token is within
 `AGNES_TOKEN_RENEW_DAYS` (default 7 days; `0` disables) of expiring, at
 most once per UTC day. `agnes auth whoami` shows the same expiry
 year-round; `agnes update`'s convergence report carries a `token` stage
-(status `ok` / `renew-soon` / `skipped`) for the same info without ever
+(status `ok` / `renew-soon` / `expired` / `skipped`) for the same info without ever
 prompting from the unattended SessionStart hook. Renewal is just
 `agnes auth login` again — it overwrites the stored token in place.
 

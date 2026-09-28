@@ -128,6 +128,63 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestArtifactsUsageTelemetrySmoke:
+    """Workspace usage telemetry admin surface. The auth-header vault row is
+    ``system_secrets`` (a frozen pre-A3 pair), so its round trip works on both
+    backends; status and Send test read the Postgres-only delivery state and
+    answer the typed ``501`` on DuckDB. Behaviour (rate limit, partial
+    success, header safety) is in tests/test_admin_artifacts_usage_telemetry.py."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/artifacts/usage-telemetry/headers",
+        "PUT /api/admin/artifacts/usage-telemetry/headers",
+        "DELETE /api/admin/artifacts/usage-telemetry/headers",
+        "GET /api/admin/artifacts/usage-telemetry/status",
+        "POST /api/admin/artifacts/usage-telemetry/test",
+    }
+    _BASE = "/api/admin/artifacts/usage-telemetry"
+
+    def test_headers_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = f"{self._BASE}/headers"
+            assert c.get(path, headers=h).json() == {"has_value": False}
+            assert c.put(path, json={"value": "authorization=Bearer smoke-tok"}, headers=h).status_code == 204
+            r = c.get(path, headers=h)
+            assert r.status_code == 200 and r.json() == {"has_value": True}
+            assert "smoke-tok" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.get(path, headers=h).json() == {"has_value": False}
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+    def test_status_and_send_test(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        status = c.get(f"{self._BASE}/status", headers=h)
+        sent = c.post(f"{self._BASE}/test", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (status, sent):
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert status.status_code == 200, status.text
+        assert {"enabled", "backlog", "paused", "rejected_records"} <= set(status.json())
+        # No endpoint configured: the answer is a failed test, never an error.
+        assert sent.status_code == 200, sent.text
+        assert sent.json()["ok"] is False
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get(f"{self._BASE}/headers", headers=h).status_code == 403
+        assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
+
+
 class TestKeboolaLoginProjectsSmoke:
     """Select-mode Keboola project import surface. Depth per this file's
     contract: status + top-level shape. The default mode is ``disabled``,
@@ -3106,6 +3163,16 @@ class TestAgentSessionAnswerRoutesSmoke:
 
 
 KNOWN_UNTESTED = {
+    # Chat-upload cross-chat attach (TEAG-212): GET needs a real caller with
+    # uploads to be meaningful (not parameter-free for this sweep in spirit —
+    # an empty list is a valid but uninteresting 200); POST needs a path
+    # param (upload_id). Both behaviorally covered in
+    # tests/test_chat_uploads_attach_endpoint.py (own-uploads listing, RBAC:
+    # cannot attach another user's upload or attach into another user's
+    # chat, unknown upload/chat 404s) and the repository semantics in
+    # tests/db_pg/test_chat_uploads_pg.py.
+    "GET /api/chat/uploads",
+    "POST /api/chat/uploads/{upload_id}/attach",
     # Admin agent governance (TCRD-282): both admin-gated, both need an agent
     # id, both behaviorally covered in tests/test_admin_agents_page.py (admin
     # gate, default-agent refusal, PAT revocation, grant cleanup, audit row).
@@ -4161,6 +4228,16 @@ KNOWN_UNTESTED = {
     "GET /api/chat/sessions/{chat_id}/files/preview",
     "GET /api/chat/sessions/{chat_id}/files/raw",
     "POST /api/chat/sessions/{chat_id}/files/save-artefact",
+    # Chat deck preview (2026-09-25 design) — the same owner-scoped read over
+    # the caller's own session dir, one call further: `.../files/deck` renders
+    # a `.pptx` to per-slide PNGs (in-process, on a thread, no worker job or
+    # repo of its own) and `.../files/deck/slide` streams one, gated on a key
+    # the caller resolved through the manifest call. No new repo
+    # methods/migration. Behaviour (ownership 404s, the 415 on a non-deck, the
+    # malformed-key 422, a rewritten deck getting a new key) covered in
+    # tests/test_chat_deck_preview_routes.py.
+    "GET /api/chat/sessions/{chat_id}/files/deck",
+    "GET /api/chat/sessions/{chat_id}/files/deck/slide",
     # Thumbs feedback on a chat turn (LLM observability design §3.5) — a
     # PG-only repo resolved as a dependency (typed 501 on DuckDB) rating a
     # live turn on the caller's own session, same class as the sibling
@@ -4186,6 +4263,11 @@ KNOWN_UNTESTED = {
     # tests/test_chat_next_actions_memory.py.
     "GET /api/chat/sessions/{chat_id}/next-actions/memory",
     "POST /api/chat/sessions/{chat_id}/ticket",
+    # Needs a companion session (PG-only binding, doubled artifact +
+    # switch): covered end to end — the 201 copy, the gates, owner-only,
+    # the audit row — in tests/db_pg/test_chat_companion_api_pg.py, and the
+    # DuckDB typed 501 in tests/test_chat_api_companion.py.
+    "POST /api/chat/sessions/{chat_id}/open-in-full-chat",
     # Ticket for the caller's OWN per-user session status stream — same
     # one-shot, coordination-backed ticket mechanism as the session ticket
     # above, no repo of its own. Covered end to end (201 shape, one-shot
@@ -4495,6 +4577,11 @@ KNOWN_UNTESTED = {
     # tests/db_pg/test_artifacts_list_api_pg.py; not duplicated here.
     "GET /api/artifacts/tags",
     "PUT /api/artifacts/{artifact_id}/tags",
+    # People search (spec 2026-09-25 Task 5) — PG-only; the repo query,
+    # the 422/401/429 gates and the DuckDB 501 fail-clean are all covered
+    # end to end by tests/db_pg/test_artifacts_people_search_pg.py; not
+    # duplicated here.
+    "GET /api/artifacts/people",
     # Link resolution — PG-only; needs a created artifact. Covered by
     # tests/db_pg/test_artifacts_api_pg.py.
     "GET /api/artifacts/by-share/{share_id}",
@@ -4727,15 +4814,15 @@ KNOWN_UNTESTED = {
     # tests/test_admin_sharepoint.py::TestFactsExtractionTrigger; not
     # duplicated in this PG smoke sweep.
     "POST /api/admin/sharepoint/connections/{connection_id}/facts-extract",
-    # Fact-graph collection-stats summary rebuild (TCRD-296 synthesis
-    # E.21) — NEW schema surface (fact_collection_stats/*_membership,
+    # Node-graph collection-stats summary rebuild (TCRD-296 synthesis
+    # E.21) — NEW schema surface (graph_collection_stats/*_membership,
     # PG-only, A3 ratchet), so unlike the "no new schema" admin/ops
     # triggers above it IS covered per-backend, just not in this file:
     # maintenance on ingest/purge/reassign/merge/split/consolidation,
     # rebuild idempotence, and reader parity between the fallback and
-    # summary paths are in tests/db_pg/test_fact_collection_stats_pg.py;
-    # auth matrix and the DuckDB typed-501 are in tests/test_admin_facts.py.
-    "POST /api/admin/facts/stats/rebuild",
+    # summary paths are in tests/db_pg/test_graph_collection_stats_pg.py;
+    # auth matrix and the DuckDB typed-501 are in tests/test_admin_graph.py.
+    "POST /api/admin/graph/stats/rebuild",
     # Split-a-large-site pair (bulk scope-add from folder paths + connection
     # clone): both write only `source_connections` (config_patch / insert), a
     # frozen pre-A3 pair present on BOTH backends, and both need a body — not
@@ -4755,7 +4842,7 @@ KNOWN_UNTESTED = {
     "PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk",
     "PATCH /api/admin/sharepoint/connections/{connection_id}/acl-site-group-map",
     # Collection consolidation — PG-only by construction (it touches
-    # corpus_file_sources/corpus_file_events/claims/fact_alias_sources,
+    # corpus_file_sources/corpus_file_events/claims/node_alias_sources,
     # themselves PG-only, A3 ratchet): the DuckDB side answers the typed
     # 501 the ratchet requires (asserted by
     # assert_pg_only_exemptions_fail_clean in the mutation-status parity
@@ -4815,15 +4902,15 @@ KNOWN_UNTESTED = {
     "POST /api/admin/ontology/drafts/{draft_id}/save",
     "POST /api/admin/ontology/dry-run",
     # Persisted ingest-run reports for the source card (spec §7.2/§13.2) —
-    # covered by tests/db_pg/test_facts_ingest_runs_pg.py + the source-card
-    # PG test; the write happens post-ingest in tests/db_pg/test_facts_ingest_pg.py.
-    "GET /api/facts/ingest-runs",
+    # covered by tests/db_pg/test_graph_ingest_runs_pg.py + the source-card
+    # PG test; the write happens post-ingest in tests/db_pg/test_graph_ingest_pg.py.
+    "GET /api/graph/ingest-runs",
     # Node-type counts for the Library's Knowledge tab (TCRD-250) — covered
-    # by tests/test_api_facts.py (flag-off 404, auth, DuckDB typed-501) and
-    # tests/db_pg/test_facts_read_pg.py (per-caller counts, a type the
+    # by tests/test_api_graph.py (flag-off 404, auth, DuckDB typed-501) and
+    # tests/db_pg/test_graph_read_pg.py (per-caller counts, a type the
     # caller cannot see is absent, agreement with search()); not duplicated
     # here.
-    "GET /api/facts/type-map",
+    "GET /api/graph/type-map",
     # The maintained digests a caller can read (TCRD-250) — covered by
     # tests/test_api_knowledge_digests_distribution.py::TestAnalystDigestList
     # (401, RBAC both ways, never-generated omitted, staleness, no markdown
@@ -4925,6 +5012,10 @@ KNOWN_UNTESTED = {
     # covered by tests/test_artifacts_summaries_admin.py.
     "GET /api/admin/artifacts/summaries",
     "PUT /api/admin/artifacts/summaries",
+    # Security-check model picker: instance config + a model call,
+    # backend-independent; covered by tests/test_artifacts_code_review_model_picker.py.
+    "GET /api/admin/artifacts/code-review/models",
+    "POST /api/admin/artifacts/code-review/test",
     "GET /api/design-systems",
     "POST /api/design-systems",
     "GET /api/design-systems/{ref}",
@@ -4938,8 +5029,21 @@ KNOWN_UNTESTED = {
     "GET /artifacts/design-systems",
     "GET /artifacts/handoff",
     "GET /artifacts/{artifact_id}",
+    # The "Ask Agnes" companion page — access matrix, refusal states and
+    # its per-page CSP in tests/test_artifacts_ask_page.py.
+    "GET /artifacts/{artifact_id}/ask",
     "POST /api/chat/sessions/{chat_id}/files/publish",
     "POST /api/collections/{collection_id}/files/{file_id}/publish",
+    # Ask Agnes in Artifacts, phase 1 — the agent read surface: both need a
+    # real artifact id and version/live-data state to be meaningful (not
+    # parameter-free-GET shaped for this smoke sweep), and both apply the
+    # SAME level/live-data gates a human reader gets, via
+    # src/artifacts/agent_access.py. Behaviorally covered in
+    # tests/test_artifacts_agent_routes.py (level gate, agent/source
+    # representation, paging, data_mode gates, viewer-mode compute-on-first-
+    # read, error field).
+    "GET /api/artifacts/{artifact_id}/content",
+    "GET /api/artifacts/{artifact_id}/data/{name}",
 }
 
 
@@ -5240,6 +5344,63 @@ class TestAgentPromptBindingSmoke:
             return
         assert r.status_code == 200, r.text
         assert "agents" in r.json()
+
+
+class TestDataPackageOverviewSmoke:
+    """The read model behind the package detail page, on both backends.
+
+    `tests/test_api_package_overview.py` covers 404, RBAC, the arrival lenses and
+    Jinja parity on DuckDB. This is the happy path on both, because the service
+    reconciles naive (DuckDB) and aware (Postgres) timestamps for a table's last
+    sync and a member's last pull, and a mismatch would raise, not differ."""
+
+    COVERED_ROUTES = {"GET /api/admin/data-packages/{pkg_id}/overview"}
+
+    def test_overview_with_a_synced_table_and_a_member_who_pulled(self, seeded_app_both, registered_table_both):
+        from datetime import UTC, datetime
+
+        from src.repositories import users_repo
+
+        s = seeded_app_both
+        client = s["client"]
+        headers = _admin_headers(s)
+        pkg = client.post(
+            "/api/admin/data-packages", json={"name": "Overview Smoke", "slug": "overview-smoke"}, headers=headers
+        )
+        assert pkg.status_code == 201, pkg.text
+        pkg_id = pkg.json()["id"]
+        rt = client.post(
+            f"/api/admin/data-packages/{pkg_id}/tables",
+            json={"table_id": registered_table_both["table_id"]},
+            headers=headers,
+        )
+        assert rt.status_code == 200, rt.text
+        grp = client.post("/api/admin/groups", json={"name": "OverviewSmokeGroup"}, headers=headers)
+        assert grp.status_code == 201, grp.text
+        group_id = grp.json()["id"]
+        client.post(f"/api/admin/groups/{group_id}/members", json={"email": "analyst@test.com"}, headers=headers)
+        rg = client.post(
+            "/api/admin/grants",
+            json={
+                "group_id": group_id,
+                "resource_type": "data_package",
+                "resource_id": pkg_id,
+                "requirement": "required",
+            },
+            headers=headers,
+        )
+        assert rg.status_code == 201, rg.text
+        users_repo().update(id="analyst1", last_pull_at=datetime.now(UTC))
+
+        r = client.get(f"/api/admin/data-packages/{pkg_id}/overview", headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert [t["missing"] for t in body["tables"]] == [False]
+        assert body["tables"][0]["last_sync"] is not None
+        assert body["tables"][0]["age_minutes"] >= 0
+        assert [g["group_name"] for g in body["sharing"]] == ["OverviewSmokeGroup"]
+        assert body["delivery"]["auto_people"] == 1
+        assert body["delivery"]["pulled"] == 1
 
 
 def _collect_covered_routes() -> set:

@@ -13,10 +13,11 @@ partial unique indexes created in migration 0015 (not by application code).
 
 from __future__ import annotations
 
+import json
 import secrets
 from collections.abc import Collection
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -55,7 +56,28 @@ def _row_to_session(row) -> ChatSession:
         # "not a builder session", not raise.
         profile=row.get("profile"),
         profile_subject_id=row.get("profile_subject_id"),
+        # 0171, same posture: absent on a database one revision behind.
+        profile_context=_binding_or_none(row.get("profile_context")),
     )
+
+
+def _binding_or_none(raw: Any) -> dict | None:
+    """The stored companion binding as a dict, or ``None``.
+
+    psycopg decodes ``jsonb`` to a Python value already; a value that is
+    not an object (a row hand-written wrong, a driver that hands the text
+    back) reads as ``None`` so the validator refuses it as *missing* rather
+    than the row mapping raising on every listing of the user's sessions.
+    """
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, (str, bytes)):
+        try:
+            decoded = json.loads(raw)
+        except ValueError:
+            return None
+        return decoded if isinstance(decoded, dict) else None
+    return None
 
 
 #: See ``app.chat.persistence._NULL_TS_SENTINEL`` — the same "below every
@@ -80,6 +102,7 @@ class ChatSessionPgRepository:
         session_id: Optional[str] = None,
         profile: Optional[str] = None,
         profile_subject_id: Optional[str] = None,
+        profile_context: Optional[dict] = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id — see the DuckDB sibling's
         docstring for why an external turn engine needs it. Omitted ⇒
@@ -87,7 +110,12 @@ class ChatSessionPgRepository:
 
         ``profile``/``profile_subject_id`` (0145) mark a builder conversation
         and what it is building, so the rail can leave it out and the builder
-        can find it again. The DuckDB sibling accepts and drops them."""
+        can find it again. The DuckDB sibling accepts and drops them.
+
+        ``profile_context`` (0171) is the companion binding — stored verbatim
+        as JSON, never interpreted here. The DuckDB sibling REFUSES it
+        (``RequiresPostgresBackend``) rather than dropping it: a companion
+        without its binding would spawn as a plain chat."""
         chat_id = session_id or _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
@@ -96,10 +124,10 @@ class ChatSessionPgRepository:
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
-                    "profile, profile_subject_id) "
+                    "profile, profile_subject_id, profile_context) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
-                    ":profile, :profile_subject_id)"
+                    ":profile, :profile_subject_id, CAST(:profile_context AS jsonb))"
                 ),
                 {
                     "id": chat_id,
@@ -112,6 +140,7 @@ class ChatSessionPgRepository:
                     "agent_id": agent_id,
                     "profile": profile,
                     "profile_subject_id": profile_subject_id,
+                    "profile_context": None if profile_context is None else json.dumps(profile_context),
                 },
             )
         fetched = self.get_session(chat_id)
@@ -159,6 +188,15 @@ class ChatSessionPgRepository:
             # nowhere else and stays in the rail (Devin Review, #2736).
             sql += " AND (profile IS NULL OR profile_subject_id IS NULL OR profile <> ALL(:resumable))"
             params["resumable"] = list(RESUMABLE_PROFILES)
+            # A companion conversation belongs to the artifact page it was
+            # opened from, never to the rail (spec 2026-09-27 §5.4 / the
+            # PR B addendum, B10) — its own predicate, independent of
+            # RESUMABLE_PROFILES, so the rail cannot become a second
+            # companion surface if that set ever changes.
+            from app.chat.profiles import ARTIFACT_COMPANION_SLUG
+
+            sql += " AND (profile IS NULL OR profile <> :companion)"
+            params["companion"] = ARTIFACT_COMPANION_SLUG
         if archived_only:
             sql += " AND archived = TRUE"
         elif not include_archived:
@@ -183,9 +221,14 @@ class ChatSessionPgRepository:
         return [_row_to_session(r) for r in rows]
 
     def find_profile_session(
-        self, user_email: str, profile: str, profile_subject_id: str
+        self, user_email: str, profile: str, profile_subject_id: str, *, version: Optional[int] = None
     ) -> Optional[ChatSession]:
         """The caller's live builder conversation for this subject, if any.
+
+        ``version`` (an ``artifact-companion`` lookup) keeps only the row
+        whose stored binding names that artifact version — a companion is
+        bound to ONE version, so a page showing an older version asks for
+        that version's conversation, not the newest one on the subject.
 
         Live, so an archived one is not resurrected under the reader — that is
         what archiving a builder conversation means here: start over.
@@ -197,16 +240,21 @@ class ChatSessionPgRepository:
         predating that rule, or written by another writer, still resolves to
         the most recent rather than an arbitrary one.
         """
+        params: dict = {"user_email": user_email, "profile": profile, "subject": profile_subject_id}
+        version_clause = ""
+        if version is not None:
+            version_clause = " AND (profile_context ->> 'version') = :version"
+            params["version"] = str(int(version))
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
                         "SELECT * FROM chat_sessions "
                         "WHERE user_email = :user_email AND profile = :profile "
-                        "AND profile_subject_id = :subject AND archived = FALSE "
+                        "AND profile_subject_id = :subject AND archived = FALSE" + version_clause + " "
                         "ORDER BY started_at DESC, id DESC LIMIT 1"
                     ),
-                    {"user_email": user_email, "profile": profile, "subject": profile_subject_id},
+                    params,
                 )
                 .mappings()
                 .first()

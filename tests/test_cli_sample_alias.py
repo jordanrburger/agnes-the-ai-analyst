@@ -11,9 +11,8 @@ from unittest.mock import patch
 
 def test_sample_command_is_registered_in_typer():
     """`sample` shows up in `agnes --help`."""
-    from typer.testing import CliRunner
-
     from cli.main import app
+    from tests._cli import CliRunner
 
     runner = CliRunner()
     result = runner.invoke(app, ["--help"])

@@ -149,7 +149,7 @@ class UploadEntry:
         return (self.size, self.mtime_ns, self.inode)
 
 
-def list_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
+def list_uploads(uploads_dir: Path | None, *, visible_names: frozenset[str] | None = None) -> list[UploadEntry]:
     """Every deliverable file in ``uploads_dir``, newest first.
 
     Top-level regular files only. A symlink is skipped whatever it points at
@@ -161,8 +161,19 @@ def list_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
     channel may carry, what the user just attached is what they are asking
     about. Ties break on name so the result is deterministic for a given
     directory state — the tarball's byte-stability promise depends on it.
+
+    ``visible_names`` is the per-chat scoping gate (TEAG-212): a user has ONE
+    flat uploads directory shared by every chat, and without this every file
+    in it would be delivered into every chat's sandbox, including a running
+    one unrelated to where the file was attached. ``None`` means "no scoping
+    known" (e.g. the PG-only visibility table is unavailable on a DuckDB
+    backend) and degrades to "list nothing" — never to "list everything" —
+    because failing OPEN here is exactly the leak this parameter exists to
+    close. Pass the empty frozenset explicitly for "this chat has no visible
+    uploads", which reads identically for this function but lets a caller
+    that computed the set at all still be told apart from one that could not.
     """
-    if uploads_dir is None:
+    if uploads_dir is None or not visible_names:
         return []
     try:
         children = sorted(uploads_dir.iterdir())
@@ -174,6 +185,8 @@ def list_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
     entries: list[UploadEntry] = []
     for child in children:
         if child.name in _DERIVED_NAMES:
+            continue
+        if child.name not in visible_names:
             continue
         try:
             if child.is_symlink() or not child.is_file():
@@ -210,7 +223,10 @@ def within_budget(entries: list[UploadEntry], budget_bytes: int) -> tuple[list[U
 
 
 def selected_archive_uploads(
-    uploads_dir: Path | None, *, budget_bytes: int = MAX_ARCHIVE_UPLOAD_BYTES
+    uploads_dir: Path | None,
+    *,
+    budget_bytes: int = MAX_ARCHIVE_UPLOAD_BYTES,
+    visible_names: frozenset[str] | None = None,
 ) -> list[UploadEntry]:
     """The uploads the workspace tarball may carry, under the archive budget.
 
@@ -218,8 +234,10 @@ def selected_archive_uploads(
     counted, so the caller passes the smaller of this module's ceiling and the
     engine's remaining extracted allowance. Uploads are the only member set
     here that a user grows without bound, so they are the ones that yield.
+
+    ``visible_names`` — see :func:`list_uploads`: the per-chat scoping gate.
     """
-    entries = list_uploads(uploads_dir)
+    entries = list_uploads(uploads_dir, visible_names=visible_names)
     fits, dropped = within_budget(entries, budget_bytes)
     if dropped:
         logger.warning(
@@ -237,9 +255,9 @@ def archive_arcname(entry: UploadEntry) -> str:
     return f"uploads/{entry.name}"
 
 
-def archive_members(uploads_dir: Path | None) -> dict[str, Path]:
+def archive_members(uploads_dir: Path | None, *, visible_names: frozenset[str] | None = None) -> dict[str, Path]:
     """``{arcname: path}`` for the workspace tarball, under the archive budget."""
-    return {archive_arcname(e): e.path for e in selected_archive_uploads(uploads_dir)}
+    return {archive_arcname(e): e.path for e in selected_archive_uploads(uploads_dir, visible_names=visible_names)}
 
 
 def _archive_record_key(chat_id: str) -> str:
@@ -312,6 +330,39 @@ def archive_uploads(chat_id: str) -> dict[str, tuple[int, int, int]] | None:
         return None
 
 
+def visible_upload_names(user_email: str, chat_id: str) -> frozenset[str]:
+    """Filenames of ``user_email``'s uploads visible in ``chat_id`` (TEAG-212).
+
+    The one place delivery decides "which files may this chat see" — every
+    caller in this module and ``app/api/kai.py`` goes through it rather than
+    re-resolving ``chat_uploads_repo()`` itself, so a future backend or
+    caching change can never leave one delivery path scoped and another wide
+    open.
+
+    Fails CLOSED: the PG-only visibility table is unavailable on a DuckDB
+    app-state backend (``RequiresPostgresBackend``) or any other repository
+    error, and both degrade to the empty set — no uploads delivered — rather
+    than falling back to "show everything", which is the exact leak this
+    function exists to close (a chat with a real visible upload and a chat
+    with none must never read alike as "show me the whole directory").
+    """
+    if not user_email or not chat_id:
+        return frozenset()
+    try:
+        from src.repositories import chat_uploads_repo
+
+        names = chat_uploads_repo().visible_filenames(user_email, chat_id)
+    except Exception:
+        logger.warning(
+            "sandbox_uploads: could not resolve upload visibility for %s/%s; delivering none",
+            user_email,
+            chat_id,
+            exc_info=True,
+        )
+        return frozenset()
+    return frozenset(names)
+
+
 def turn_upload_budget(text: str) -> int:
     """Raw attachment bytes this turn may carry, given the message it carries.
 
@@ -334,6 +385,7 @@ def pending_turn_uploads(
     delivered: dict[str, tuple[int, int, int]],
     *,
     budget_bytes: int = MAX_TURN_UPLOAD_BYTES,
+    visible_names: frozenset[str] | None = None,
 ) -> tuple[list[UploadEntry], list[UploadEntry]]:
     """``(ship_now, too_big)`` for one turn, given what this sandbox already has.
 
@@ -348,8 +400,10 @@ def pending_turn_uploads(
     announced as needing a new conversation: the caller turns ``too_big`` into
     :func:`undeliverable_note`, and that note would be a lie about a file
     arriving two turns from now.
+
+    ``visible_names`` — see :func:`list_uploads`: the per-chat scoping gate.
     """
-    fresh = [e for e in list_uploads(uploads_dir) if delivered.get(e.name) != e.stamp]
+    fresh = [e for e in list_uploads(uploads_dir, visible_names=visible_names) if delivered.get(e.name) != e.stamp]
     too_big = [e for e in fresh if e.size > MAX_TURN_UPLOAD_BYTES]
     ship, _deferred = within_budget([e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES], budget_bytes)
     return ship, too_big

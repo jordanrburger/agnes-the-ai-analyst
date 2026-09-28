@@ -6,10 +6,10 @@ import json
 from contextlib import contextmanager
 
 import typer
-from typer.testing import CliRunner
 
 import cli.commands.update as upd
 from cli.commands.update import update_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -716,6 +716,21 @@ def test_step_token_renew_soon_inside_window(monkeypatch):
     upd._step_token(_make_token(3), report)
     assert report == [{"stage": "token", "status": "renew-soon", "detail": report[0]["detail"]}]
     assert "valid until" in report[0]["detail"]
+
+
+def test_step_token_expired_is_its_own_status(monkeypatch):
+    monkeypatch.delenv("AGNES_TOKEN_RENEW_DAYS", raising=False)
+    report: list[dict] = []
+    upd._step_token(_make_token(-4), report)
+    assert report[0]["status"] == "expired"
+    assert report[0]["detail"].startswith("expired")
+
+
+def test_step_token_expired_even_when_renew_disabled(monkeypatch):
+    monkeypatch.setenv("AGNES_TOKEN_RENEW_DAYS", "0")
+    report: list[dict] = []
+    upd._step_token(_make_token(-1), report)
+    assert report[0]["status"] == "expired"  # the window governs the warning, not the fact
 
 
 def test_step_token_ok_when_renew_disabled(monkeypatch):

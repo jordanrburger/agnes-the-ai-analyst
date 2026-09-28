@@ -14,7 +14,7 @@ import uuid
 
 import pytest
 
-from tests._template_assertions import assert_element, ElementNotFound
+from tests._template_assertions import assert_element, SubjectNotFound
 
 
 @pytest.fixture(autouse=True)
@@ -128,7 +128,7 @@ def test_marketplace_guide_flea_page(fresh_db):
     # href before class.
     assert_element(body, "a", class_="btn btn-primary", href="/store/new")
     # No fast-path callout here — sanity check the asymmetry sticks.
-    with pytest.raises(ElementNotFound):
+    with pytest.raises(SubjectNotFound):
         assert_element(body, "div", class_="guide-fastpath")
 
 

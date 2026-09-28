@@ -86,6 +86,9 @@ Deploying, configuring, and running an Agnes instance.
 - [`kai-agent-local-dev.md`](kai-agent-local-dev.md) — exercising
   `chat.provider: kai-agent` on a laptop against the scripted stub engine (the
   real engine lives outside this repo); scenarios, compose profile, limits.
+- [`kai-agent-real-engine-local.md`](kai-agent-real-engine-local.md) — running
+  the real kai-agent engine from source against a local Agnes: hosted E2B
+  sandboxes, an ngrok tunnel, engine and Agnes env, teardown.
 
 ## For developers
 
@@ -103,6 +106,7 @@ Working on the Agnes codebase.
 - [`frontend-gates.md`](frontend-gates.md) — the frontend parity and accessibility gates (`web/gates/`): the rendering contract, `pages.json`, the shrink-only a11y allowlist, running them locally
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes
+- [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/spa-routes.json`, the `/_legacy` twin, adding or flipping a page.
 - [`marketplace.md`](marketplace.md) — Claude Code marketplace ingestion + re-serving internals
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)
 - [`superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md`](superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md) — PRD: developer-first desktop cockpit, agent-as-code, inspectable runs, and managed local sandbox

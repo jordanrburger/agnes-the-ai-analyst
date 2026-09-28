@@ -113,15 +113,25 @@
 
   /** The two lines of a notification. `title` is the conversation's name as
    *  the row shows it; anything blank falls back rather than rendering a
-   *  notification whose body is empty. */
-  function notificationCopy(status, title) {
+   *  notification whose body is empty.
+   *
+   *  `brand` is the instance's configurable product name (see
+   *  chat_errors.js's own `BRAND`); this module is a classic, non-module
+   *  script (see the file header), so it cannot `import` that export and
+   *  instead takes the same value as a parameter from the caller, which DOES
+   *  have `window` — this function stays inside the pure region below,
+   *  which the node harness runs with no `window` at all. Defaults to the
+   *  literal "Agnes" so every existing call in this file and its tests keeps
+   *  working unchanged. */
+  function notificationCopy(status, title, brand) {
     const name = (title && String(title).trim()) || "Untitled chat";
+    const brandName = (brand && String(brand).trim()) || "Agnes";
     const state = status && status.state;
     if (state === "awaiting_approval") {
-      return { title: "Agnes needs your input", body: name + ": approve a tool call" };
+      return { title: brandName + " needs your input", body: name + ": approve a tool call" };
     }
     if (state === "awaiting_answer") {
-      return { title: "Agnes needs your input", body: name + ": answer a question" };
+      return { title: brandName + " needs your input", body: name + ": answer a question" };
     }
     const outcome = status && status.outcome;
     if (outcome === "error" || outcome === "budget") return { title: "Turn failed", body: name };
@@ -382,7 +392,7 @@
     const key = String(status.state) + "|" + String(status.at || "");
     if (lastNotified.get(chatId) === key) return;
     lastNotified.set(chatId, key);
-    const copy = notificationCopy(status, rowTitle(chatId));
+    const copy = notificationCopy(status, rowTitle(chatId), window.AGNES_BRAND_SHORT);
     let n;
     try {
       n = new window.Notification(copy.title, {

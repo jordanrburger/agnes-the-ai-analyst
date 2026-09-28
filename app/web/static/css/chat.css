@@ -426,6 +426,42 @@ body.chat-page-body main { margin: 0; padding: 0; }
   .cloud-chat-thread-action span { display: none; }
 }
 
+/* "Discussing: <title> (vN)" — which artifact an artifact-discuss
+   conversation is about (chat.js _syncSubjectLine). One compact row: aligned
+   with the thread header's horizontal padding in a thread, and with the
+   centred dashboard column in the empty state (rule below). */
+.cloud-chat-subject {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: var(--space-2) var(--space-6);
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-subject[hidden] { display: none; }
+.cloud-chat-subject-label { flex: 0 0 auto; }
+.cloud-chat-subject-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+}
+a.cloud-chat-subject-link[href] { color: var(--ds-primary); }
+.cloud-chat-subject-version { flex: 0 0 auto; color: var(--ds-text-muted); }
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > .cloud-chat-subject {
+  align-self: center;
+  width: var(--rdb-col);
+  padding-left: 0;
+  padding-right: 0;
+  justify-content: center;
+}
+/* end cloud-chat-subject */
+
 /* Status banner. Tone reflects the kind set by setStatus() in
    chat.js: ok = success palette, warn = amber, error = danger, info
    = neutral. ``:empty`` hides the bar entirely so the chat area
@@ -737,6 +773,12 @@ body.chat-page-body main { margin: 0; padding: 0; }
   transition: opacity var(--transition-fast);
 }
 .msg-user .msg-actions { justify-content: flex-end; }
+/* A user row that carries a grounded artifact selection (a companion's
+   question copied by "Open in full chat"): the quote as a chip, the
+   reader's own words below it — both plain text. */
+.msg-selection-quote { display: block; margin: 0 0 6px; padding: 4px 8px; border-left: 3px solid var(--ds-border);
+  color: var(--ds-text-muted); font-size: var(--ds-text-xs, 0.78rem); white-space: pre-wrap; }
+.msg-selection-question { white-space: pre-wrap; }
 /* User turns: the row hangs BELOW the bubble (absolute, pinned to its right
    edge) instead of renting a second row inside it — in flow, the opacity-0
    row still kept a one-line bubble two rows tall, and revealed it sat inside
@@ -3620,6 +3662,64 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   line-height: 1.5;
 }
 
+/* TEAG-212: an upload is scoped to the conversation it lands in, not shared
+   across every chat the way the workspace directory once implied. */
+.cloud-chat-upload-scope-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--ds-text-tertiary, var(--ds-text-secondary));
+  line-height: 1.4;
+}
+
+/* TEAG-212: the "Choose from previous uploads" picker (Dialog 4). */
+.cloud-chat-existing-uploads-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.cloud-chat-existing-upload-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md, 8px);
+  background: var(--ds-surface-dim);
+}
+.cloud-chat-existing-upload-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cloud-chat-existing-upload-name {
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-chat-existing-upload-meta {
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+}
+.cloud-chat-existing-upload-use {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+#chat-existing-status,
+#chat-existing-empty {
+  text-align: center;
+  padding: var(--space-4) 0;
+}
+
 /* Drop zone — shared across data / image+doc / store dialogs. */
 .cloud-chat-drop-zone {
   border: 1.5px dashed var(--ds-border);
@@ -4852,6 +4952,9 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
   background: var(--ds-surface);
 }
 
+/* Deck preview island (ADR-FE-7): occupies the same track as the app preview pane. */
+.cloud-chat-shell > [data-agnes-island="deck-preview"] { min-width: 0; min-height: 0; overflow: hidden; }
+
 .cloud-chat-preview-head {
   flex: 0 0 auto;
   display: flex;
@@ -4922,7 +5025,8 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
    the 768px breakpoint below); overlay the preview pane full-screen
    there instead of fighting the stacked layout for space. */
 @media (max-width: 768px) {
-  .cloud-chat-preview-pane {
+  .cloud-chat-preview-pane,
+  .cloud-chat-shell > [data-agnes-island="deck-preview"] {
     position: fixed;
     inset: 72px 0 0 0;
     z-index: 1000;

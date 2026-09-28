@@ -580,9 +580,16 @@ def end_completion_span(
     cost_usd: float | None = None,
     summary: CompletionSummary | None = None,
     workload: str | None = None,
+    upstream_error_type: str | None = None,
 ) -> None:
     """Finish a completion span with whatever the forward produced. Never
     raises — the response has already been (or is being) delivered.
+
+    ``upstream_error_type`` is the provider's own classification of a refusal
+    (``overloaded_error``), read by the broker from the error envelope and
+    shared with its ``llm_calls`` row, so the span's ``error.type`` and the
+    ledger's ``error_type`` say the same thing for the same call. Absent, a
+    failing status falls back to the status code, as before.
 
     ``summary`` is the parse the caller already did (the broker describes
     the exchange once and builds its ledger row from the same object); when
@@ -647,7 +654,7 @@ def end_completion_span(
             span.set_attribute("error.type", type(error).__name__)
             span.set_status(StatusCode.ERROR, str(error)[:200])
         elif status_code is not None and status_code >= 400:
-            span.set_attribute("error.type", str(status_code))
+            span.set_attribute("error.type", upstream_error_type or str(status_code))
             span.set_status(StatusCode.ERROR, f"upstream {status_code}")
         else:
             span.set_status(StatusCode.OK)

@@ -119,11 +119,15 @@ else
     echo "  SKIP query (no PAT)"
 fi
 
-# 5. Catalog endpoint (requires PAT)
+# 5. Catalog endpoint (requires PAT). The route is /api/catalog/tables: the
+#    catalog router has no bare /api/catalog, which the web catch-all answers
+#    404 — and this check used to request that and accept 404, so it could not
+#    fail on a missing catalog route. Any valid bearer gets 200 (an empty list
+#    included), so 200 is the only pass.
 if [ -n "$AGNES_PAT" ]; then
-    CATALOG_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/api/catalog" \
+    CATALOG_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/api/catalog/tables" \
       -H "Authorization: Bearer $AGNES_PAT" 2>/dev/null || echo "000")
-    if [[ "$CATALOG_HTTP" =~ ^(200|404)$ ]]; then
+    if [ "$CATALOG_HTTP" = "200" ]; then
         check "catalog endpoint (HTTP $CATALOG_HTTP)" "true"
     else
         check "catalog endpoint (HTTP $CATALOG_HTTP)" "false"
@@ -132,11 +136,15 @@ else
     echo "  SKIP catalog (no PAT)"
 fi
 
-# 6. Marketplace.zip (requires PAT)
+# 6. Marketplace feed (requires PAT). The route is /marketplace.zip; there is no
+#    /api/marketplace.zip (the web catch-all answers it 404, which this check
+#    used to accept). Any valid bearer gets 200 — a fresh instance still serves
+#    the built-in bundle — and 304 needs an If-None-Match this request never
+#    sends, so 200 is the only pass.
 if [ -n "$AGNES_PAT" ]; then
-    MARKET_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/api/marketplace.zip" \
+    MARKET_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/marketplace.zip" \
       -H "Authorization: Bearer $AGNES_PAT" 2>/dev/null || echo "000")
-    if [[ "$MARKET_HTTP" =~ ^(200|204|304|404)$ ]]; then
+    if [ "$MARKET_HTTP" = "200" ]; then
         check "marketplace.zip (HTTP $MARKET_HTTP)" "true"
     else
         check "marketplace.zip (HTTP $MARKET_HTTP)" "false"

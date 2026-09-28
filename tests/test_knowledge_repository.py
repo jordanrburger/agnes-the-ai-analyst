@@ -2,18 +2,16 @@
 ``knowledge_item_domains`` junction; mandatory tier rides on the new
 ``knowledge_items.is_required`` boolean (status='mandatory' overload is gone)."""
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from src.repositories.knowledge import KnowledgeRepository
 from src.repositories.memory_domains import MemoryDomainsRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def conn():
-    c = duckdb.connect(":memory:")
-    _ensure_schema(c)
+    c = migrated_system_db()
     return c
 
 

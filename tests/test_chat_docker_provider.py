@@ -152,12 +152,69 @@ def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path):
         # Mount 1: session dir -> /work. Mount 2: the user's workspace at the
         # SAME absolute path the manager sees, so the session dir's symlinks
         # (.claude, CLAUDE.md, snapshots, ...) resolve inside the container.
+        # Mount 3: the per-chat-filtered uploads overlay — always present,
+        # even with no filtered uploads directory prepared (round 6 on
+        # #2869), so the whole-workspace mount above never exposes the
+        # unfiltered shared uploads pool.
         ws = tmp_path / "users" / "a@b.com" / "workspace"
         assert spec["mounts"] == [
             {"source": str(sdir), "target": "/work", "mode": "rw"},
             {"source": str(ws), "target": str(ws), "mode": "rw"},
+            {"source": str(sdir / "uploads"), "target": str(ws / "uploads"), "mode": "ro"},
         ]
         assert handle.sandbox_id == name
+
+    asyncio.run(_run())
+
+
+def test_uploads_dir_is_overlaid_on_top_of_the_workspace_mount(tmp_path: Path):
+    """The whole-workspace mount hands the container every upload the user
+    ever made, in every chat — WorkdirManager's per-chat-filtered `uploads/`
+    (TEAG-212's `_sync_visible_uploads`) must be mounted OVER it, read-only,
+    or a native Docker chat sees the unfiltered pool regardless (#2869)."""
+
+    async def _run():
+        sdir = _session_dir(tmp_path)
+        ws = tmp_path / "users" / "a@b.com" / "workspace"
+        (sdir / "uploads").mkdir()
+        (sdir / "uploads" / "report.csv").symlink_to(ws / "uploads" / "report.csv")
+
+        client = _fake_client()
+        prov = _provider(client)
+        await prov.spawn(workdir=sdir, env=dict(ENV), argv=list(ARGV))
+        _, spec = client.up.await_args.args
+        assert spec["mounts"][-1] == {
+            "source": str(sdir / "uploads"),
+            "target": str(ws / "uploads"),
+            "mode": "ro",
+        }
+
+    asyncio.run(_run())
+
+
+def test_a_missing_filtered_uploads_dir_still_gets_an_empty_overlay(tmp_path: Path):
+    """If the session's own filtered `uploads/` was never created (the
+    session wasn't prepared through `prepare_session_dir`, or the sync
+    failed), falling through here would leave the whole-workspace mount
+    above exposing every upload the user has ever made, unfiltered — the
+    exact leak the overlay exists to close (#2869, round 6). An empty overlay must still be mounted rather than none at
+    all."""
+
+    async def _run():
+        sdir = _session_dir(tmp_path)
+        ws = tmp_path / "users" / "a@b.com" / "workspace"
+        # Deliberately no `sdir / "uploads"` directory.
+
+        client = _fake_client()
+        prov = _provider(client)
+        await prov.spawn(workdir=sdir, env=dict(ENV), argv=list(ARGV))
+        _, spec = client.up.await_args.args
+        assert spec["mounts"][-1] == {
+            "source": str(sdir / "uploads"),
+            "target": str(ws / "uploads"),
+            "mode": "ro",
+        }
+        assert (sdir / "uploads").is_dir()
 
     asyncio.run(_run())
 
@@ -238,6 +295,37 @@ def test_profile_session_mounts_symlink_targets_not_the_workspace(tmp_path: Path
         assert by_source[str(ws / "snapshots")]["mode"] == "rw"
         assert by_source[str(ws / "scripts")]["mode"] == "ro"
         assert by_source[str(sdir)]["target"] == "/work"
+        await handle.kill(grace_sec=0.01)
+
+    asyncio.run(_run())
+
+
+def test_profile_session_mounts_the_sessions_own_filtered_uploads(tmp_path: Path):
+    """`uploads` in `_PROFILE_MOUNT_MODES` is not a symlink to verify like
+    the other allowlisted entries — WorkdirManager syncs it as a real
+    directory of per-file symlinks (TEAG-212). The profile session must get
+    its OWN filtered copy mounted at the workspace's uploads path, never the
+    workspace's unfiltered one (which this branch withholds for every other
+    entry already)."""
+
+    async def _run():
+        sdir = _session_dir(tmp_path)
+        ws = tmp_path / "users" / "a@b.com" / "workspace"
+        (sdir / ".claude").mkdir()
+        (sdir / "CLAUDE.md").write_text("persona")
+        (sdir / "uploads").mkdir()
+        (sdir / "uploads" / "report.csv").symlink_to(ws / "uploads" / "report.csv")
+
+        client = _fake_client(FakeStream(hold=True))
+        prov = _provider(client)
+        handle = await prov.spawn(workdir=sdir, env=dict(ENV), argv=list(ARGV))
+        _, spec = client.up.await_args.args
+        by_source = {m["source"]: m for m in spec["mounts"]}
+        assert by_source[str(sdir / "uploads")] == {
+            "source": str(sdir / "uploads"),
+            "target": str(ws / "uploads"),
+            "mode": "ro",
+        }
         await handle.kill(grace_sec=0.01)
 
     asyncio.run(_run())

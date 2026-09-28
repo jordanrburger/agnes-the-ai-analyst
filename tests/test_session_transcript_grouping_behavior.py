@@ -22,45 +22,22 @@ the index of a result that no longer has a card of its own.
 
 So run the SHIPPED function through node, the way
 tests/test_tour_pure_functions.py already does for tour.js. ``buildCards``
-touches no DOM, so it runs as-is. Skipped when node is absent rather than
+lives in static/js/session_transcript_model.js, which touches no DOM, so it
+runs as-is. Skipped when node is absent rather than
 silently passing.
 """
 
 from __future__ import annotations
 
-import json
-import shutil
-import subprocess
-from pathlib import Path
-
-import pytest
-
-TEMPLATE = Path("app/web/templates/admin_session_detail.html")
-
-
-def _build_cards_source() -> str:
-    """The shipped source of ``buildCards`` — never a copy."""
-    js = TEMPLATE.read_text(encoding="utf-8")
-    start = js.index("  function buildCards(events) {")
-    rest = js[start:]
-    end = rest.index("return cards;")
-    return rest[: end + len("return cards;")] + "\n  }\n"
+from tests._transcript_js import run_model
 
 
 def _group(events: list[dict]) -> list[dict]:
-    """Run the real ``buildCards`` over `events` and return its cards."""
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    script = (
-        _build_cards_source()
-        + "\nconsole.log(JSON.stringify(buildCards("
-        + json.dumps(events)
-        + ").map(c => ({group: c.group, callIdx: c.callIdx, resultIdx: c.resultIdx, idx: c.idx}))));"
+    """Run the real ``buildCards`` (static/js/session_transcript_model.js)."""
+    return run_model(
+        "M.buildCards(events).map(c => ({group: c.group, callIdx: c.callIdx, resultIdx: c.resultIdx, idx: c.idx}))",
+        events=events,
     )
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout)
 
 
 def _use(tuid: str | None = None) -> dict:

@@ -1069,7 +1069,7 @@ class TestRunTotalCostUsd:
 class TestFleetRowCost:
     """`_fleet_row_cost(run, facts_ingest_usage)` — combines the crawl
     run's own inline usage with a connection's attributable slice of the
-    `facts_ingest_runs` ledger into one honest figure (the fleet cost-truth
+    `graph_ingest_runs` ledger into one honest figure (the fleet cost-truth
     fix). Pure — no repo, no seeded app needed."""
 
     def test_no_usage_anywhere_is_none_never_a_fabricated_zero(self):

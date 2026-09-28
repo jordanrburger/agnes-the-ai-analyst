@@ -1,0 +1,218 @@
+<!doctype html>
+<!--
+  Manual verification fixture for the artifacts vendored visualization
+  libraries (#agnes artifacts "empty charts" fix). NOT shipped -- this file
+  lives under tests/fixtures so it never reaches the Docker image, and is
+  not referenced by any served route.
+
+  How to use: publish this file's body as an Agnes artifact (or open it
+  through /p/{share_id}/raw once published) so it runs under the real
+  reader-host CSP, then check the browser console for CSP violations and
+  confirm each section actually rendered. Every script tag below points at
+  the real `/_static/<name>` path the reader host serves -- swap the origin
+  if testing against a non-default host.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agnes artifacts vendor showcase</title>
+<link rel="stylesheet" href="/_static/tabulator.min.css">
+<link rel="stylesheet" href="/_static/katex.min.css">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; }
+  section { margin-bottom: 3rem; border-top: 1px solid #ccc; padding-top: 1rem; }
+  h2 { margin-top: 0; }
+  #chart, #echart, #cy, #katex-out { min-height: 320px; }
+  #echart, #cy { width: 100%; height: 360px; }
+  #three-canvas { width: 100%; height: 320px; display: block; }
+  table.data-table { border-collapse: collapse; margin-top: 0.5rem; }
+  table.data-table td, table.data-table th { border: 1px solid #ccc; padding: 0.25rem 0.5rem; }
+</style>
+</head>
+<body>
+
+<h1>Agnes artifacts vendor showcase</h1>
+<p>One small example per vendored library. Open the browser console: zero CSP
+errors is the pass condition for every section below.</p>
+
+<section>
+  <h2>Chart.js</h2>
+  <canvas id="chart" role="img" aria-label="Example bar chart" width="480" height="240"></canvas>
+</section>
+
+<section>
+  <h2>Apache ECharts</h2>
+  <div id="echart" role="img" aria-label="Example line chart with dataZoom"></div>
+</section>
+
+<section>
+  <h2>D3 + topojson-client + world-countries-110m (offline choropleth)</h2>
+  <svg id="map" viewBox="0 0 960 500" role="img" aria-label="World map" style="width:100%;height:auto;border:1px solid #ccc"></svg>
+</section>
+
+<section>
+  <h2>Tabulator</h2>
+  <div id="grid"></div>
+</section>
+
+<section>
+  <h2>Three.js (core + OrbitControls)</h2>
+  <canvas id="three-canvas" role="img" aria-label="Rotating 3D bar chart"></canvas>
+</section>
+
+<section>
+  <h2>KaTeX</h2>
+  <p id="katex-out"></p>
+</section>
+
+<section>
+  <h2>Cytoscape.js</h2>
+  <div id="cy" role="img" aria-label="Example dependency graph"></div>
+</section>
+
+<section>
+  <h2>anime.js</h2>
+  <div id="reveal" style="width:80px;height:80px;background:#4f46e5;opacity:0"></div>
+</section>
+
+<section>
+  <h2>Rough.js</h2>
+  <svg id="sketch" width="220" height="120"></svg>
+</section>
+
+<section>
+  <h2>Mermaid (classic script, not a module)</h2>
+  <pre class="mermaid">
+graph TD
+  A[Author] --> B[Agnes Artifacts]
+  B --> C[Reader]
+  </pre>
+</section>
+
+<!-- Chart.js -->
+<script src="/_static/chart.umd.min.js"></script>
+<script>
+  new Chart(document.getElementById("chart"), {
+    type: "bar",
+    data: { labels: ["Jan", "Feb", "Mar"], datasets: [{ label: "Revenue", data: [120, 150, 170], backgroundColor: "#4f46e5" }] },
+  });
+</script>
+
+<!-- ECharts -->
+<script src="/_static/echarts.min.js"></script>
+<script>
+  const echartInst = echarts.init(document.getElementById("echart"));
+  echartInst.setOption({
+    tooltip: { trigger: "axis" },
+    xAxis: { type: "category", data: ["Q1", "Q2", "Q3", "Q4"] },
+    yAxis: { type: "value" },
+    dataZoom: [{ type: "inside" }, { type: "slider" }],
+    series: [{ type: "line", data: [42, 55, 61, 70], areaStyle: {} }],
+  });
+</script>
+
+<!-- D3 + topojson-client + offline world topology -->
+<script src="/_static/d3.min.js"></script>
+<script src="/_static/topojson-client.min.js"></script>
+<script src="/_static/world-countries-110m.js"></script>
+<script>
+  const geo = topojson.feature(AGNES_WORLD_110M, AGNES_WORLD_110M.objects.countries);
+  const projection = d3.geoNaturalEarth1().fitSize([960, 500], { type: "Sphere" });
+  const path = d3.geoPath(projection);
+  d3.select("#map").selectAll("path").data(geo.features).join("path")
+    .attr("d", path).attr("fill", "#4f46e5").attr("stroke", "#333").attr("stroke-width", 0.3);
+</script>
+
+<!-- Tabulator -->
+<script src="/_static/tabulator.min.js"></script>
+<script>
+  new Tabulator("#grid", {
+    data: [
+      { name: "Alice", revenue: 1200 },
+      { name: "Bob", revenue: 980 },
+    ],
+    paginationMode: "local",
+    layout: "fitColumns",
+    columns: [
+      { title: "Name", field: "name" },
+      { title: "Revenue", field: "revenue", sorter: "number" },
+    ],
+  });
+</script>
+
+<!-- Three.js -->
+<script src="/_static/three.iife.min.js"></script>
+<script>
+  const canvas = document.getElementById("three-canvas");
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setSize(canvas.clientWidth || 480, 320, false);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, (canvas.clientWidth || 480) / 320, 0.1, 100);
+  camera.position.set(4, 4, 6);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  [42, 55, 61, 70].forEach((v, i) => {
+    const bar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.6, v / 20, 0.6),
+      new THREE.MeshStandardMaterial({ color: 0x4f46e5 }),
+    );
+    bar.position.set(i * 1.2 - 1.8, v / 40, 0);
+    scene.add(bar);
+  });
+  scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+  const dl = new THREE.DirectionalLight(0xffffff, 0.8);
+  dl.position.set(3, 5, 2);
+  scene.add(dl);
+  (function animate() {
+    requestAnimationFrame(animate);
+    controls.update();
+    renderer.render(scene, camera);
+  })();
+</script>
+
+<!-- KaTeX -->
+<script src="/_static/katex.min.js"></script>
+<script>
+  katex.render("E = mc^2", document.getElementById("katex-out"), { trust: false });
+</script>
+
+<!-- Cytoscape.js -->
+<script src="/_static/cytoscape.min.js"></script>
+<script>
+  cytoscape({
+    container: document.getElementById("cy"),
+    elements: [
+      { data: { id: "api" } },
+      { data: { id: "db" } },
+      { data: { id: "e1", source: "api", target: "db" } },
+    ],
+    style: [
+      { selector: "node", style: { "background-color": "#4f46e5", label: "data(id)" } },
+      { selector: "edge", style: { "line-color": "#999" } },
+    ],
+    layout: { name: "breadthfirst" },
+  });
+</script>
+
+<!-- anime.js -->
+<script src="/_static/anime.umd.min.js"></script>
+<script>
+  anime.animate("#reveal", { opacity: [0, 1], translateY: [12, 0], duration: 600, ease: "outQuad" });
+</script>
+
+<!-- Rough.js -->
+<script src="/_static/rough.min.js"></script>
+<script>
+  const rc = rough.svg(document.getElementById("sketch"));
+  document.getElementById("sketch").appendChild(
+    rc.rectangle(10, 10, 200, 90, { stroke: "#4f46e5", roughness: 2 }),
+  );
+</script>
+
+<!-- Mermaid: classic script, not type="module" -->
+<script src="/_static/mermaid.min.js"></script>
+<script>
+  mermaid.initialize({ startOnLoad: true, theme: "base" });
+</script>
+
+</body>
+</html>

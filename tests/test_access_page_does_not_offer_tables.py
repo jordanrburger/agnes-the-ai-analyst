@@ -44,14 +44,17 @@ def test_table_is_not_offered_in_the_access_picker():
         "data packages ARE how an analyst reaches a table; they must stay offered"
     )
     # `design_system` joined `table` as withheld (2026-09-15 Artifacts):
-    # its own type (`artifact`) is grantable directly, but the design
-    # tokens an artifact is authored against are an implementation detail
-    # underneath it, not something an admin hands a group on its own.
+    # the design tokens an artifact is authored against are an
+    # implementation detail underneath it, not something an admin hands a
+    # group on its own.
     assert ResourceType.DESIGN_SYSTEM not in offered, (
         "design systems are an implementation detail of artifacts, not independently grantable"
     )
-    assert len(offered) == len(enabled_resource_types()) - 2, (
-        "exactly two types (table, design_system) should be withheld from the picker"
+    # `artifact` too (PR #2969): an artifact is shared through the sharing
+    # API only, and `POST /api/admin/grants` refuses the type.
+    assert ResourceType.ARTIFACT not in offered, "artifacts are shared via /api/sharing/artifact, not the picker"
+    assert len(offered) == len(enabled_resource_types()) - 3, (
+        "exactly three types (table, design_system, artifact) should be withheld from the picker"
     )
 
 

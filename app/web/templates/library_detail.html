@@ -17,9 +17,9 @@
    when the container it targets exists (i.e. only when `?q=` is set). #}
 <script src="{{ static_url('js/library_content_search.js') }}" defer></script>
 {# The Facts section arrives after paint (see the placeholder further down and
-   `library_facts_section.html`) — deriving it inline cost 4.9s of a 6.2s
+   `library_graph_section.html`) — deriving it inline cost 4.9s of a 6.2s
    render on a large collection. #}
-<script src="{{ static_url('js/library_facts_section.js') }}" defer></script>
+<script src="{{ static_url('js/library_graph_section.js') }}" defer></script>
 {# The sharing badge in the rail IS the sharing control, so the page ships the
    dialog behind it. Only for a caller who may re-share this collection —
    otherwise the badge stays a read-out and there is nothing to load. #}
@@ -159,7 +159,7 @@
   }
   .cs-hit__snippet { margin: 4px 0 0; font-size: 0.8rem; line-height: 1.5; color: var(--ds-text-secondary); }
 </style>
-{% include "macros/_facts_styles.html" %}
+{% include "macros/_graph_styles.html" %}
 <style>
 </style>
 {% endblock %}
@@ -483,13 +483,13 @@
    collection has zero facts — the route (`library_detail` in app/web/router.py)
    never sets `facts_summary` in that case, so there is no empty shell to gate
    here. Caller-scoped by construction: the route passes the actual visitor
-   (never the collection owner) into `facts_repo().collection_facts_summary`,
+   (never the collection owner) into `graph_repo().collection_graph_summary`,
    so a grant-holder without the owner's full access sees only their own
    readable rows. Ungated by `detail.redesign` — like Files/Add files above,
    this is main-column state, not a redesign-wave restyle. #}
 {# Facts section — spec §13.2 "Collection detail": state, not settings.
    Fetched after paint from `GET /library/{slug}/facts` (rendered by
-   `library_facts_section.html`) rather than inline, because deriving it cost
+   `library_graph_section.html`) rather than inline, because deriving it cost
    4.9s of a 6.2s render on a large collection and blocked every other
    request on the way (single event loop). The reader gets the page at once
    and the graph a moment later.

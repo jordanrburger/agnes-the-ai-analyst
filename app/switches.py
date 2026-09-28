@@ -228,6 +228,38 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_stream_block_sealing",
+        config_keys=("features", "chat_stream_block_sealing"),
+        # No environment override: a NEW knob is changed by an admin on the
+        # running instance (CLAUDE.md → "New configuration values"), so the
+        # overlay and instance.yaml are its only sources. The resolver and
+        # the /admin flag list both skip an empty name.
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "How the web chat paints a streaming answer. ON (the default): a "
+            "markdown block that has closed — block structure ends at a blank "
+            "line outside a code fence — is rendered once and kept, and each "
+            "tick re-renders only the open tail, so a long answer costs linear "
+            "parse work and the finished part of the bubble is never rebuilt. "
+            "OFF: the pre-existing painter, which hands the whole accumulated "
+            "answer to the markdown renderer on every tick and replaces every "
+            "node of the bubble — quadratic in the answer's length, kept as a "
+            "kill switch in case a streamed answer renders wrongly under "
+            "sealing. Both paths go through the same sanitizing renderer and "
+            "the finished bubble is always repainted whole at the end of the "
+            "turn, so the switch changes WHEN a block is painted, never what. "
+            "The /chat route stamps the value on the page, so a flip reaches "
+            "every chat opened after the save without a restart; a tab that is "
+            "already open keeps the painter it loaded with until it reloads. "
+            "The gate is web/gates/chat-stream.spec.ts."
+        ),
+    ),
+    Switch(
         name="guardrails",
         config_keys=("guardrails", "enabled"),
         env_var="AGNES_GUARDRAILS_ENABLED",
@@ -824,16 +856,16 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="facts",
-        config_keys=("facts", "enabled"),
-        env_var="AGNES_FACTS_ENABLED",
+        name="graph",
+        config_keys=("graph", "enabled"),
+        env_var="AGNES_GRAPH_ENABLED",
         kind="bool",
         default=False,
         effect="live",
         category="product",
         editable=True,
         description=(
-            "Fact graph over Collections — typed subjects (facts/edges) extracted from "
+            "Node graph over Collections — typed subjects (facts/edges) extracted from "
             "Collections documents, each claim carrying its evidencing document, verbatim "
             "quote and date; visibility is enforced per-caller from readable collection "
             "grants. Postgres-only (A3 ratchet) — a DuckDB-backed instance answers a typed "
@@ -843,9 +875,9 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="facts_visibility_mode",
-        config_keys=("facts", "visibility_mode"),
-        env_var="AGNES_FACTS_VISIBILITY_MODE",
+        name="graph_visibility_mode",
+        config_keys=("graph", "visibility_mode"),
+        env_var="AGNES_GRAPH_VISIBILITY_MODE",
         kind="select",
         options=("any_evidence", "all_evidence"),
         default="any_evidence",
@@ -853,7 +885,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Fact-graph subject existence rule (design doc §4): `any_evidence` — a "
+            "Node-graph subject existence rule (design doc §4): `any_evidence` — a "
             "subject is visible if AT LEAST ONE of its claims is in a readable "
             "collection (default). `all_evidence` — visible only if ALL of its claims "
             "are readable; hides strictly more within one grant snapshot. Facts and "
@@ -890,13 +922,13 @@ SWITCHES: tuple[Switch, ...] = (
             "The LLM stage of the built-in extraction pipeline "
             "(connectors/sharepoint/facts_extraction.py) — after a successful crawl, read "
             "each newly ingested prose document and turn it into evidence-carrying graph "
-            "facts, shipped through the same POST /api/facts/ingest contract an external "
+            "facts, shipped through the same POST /api/graph/ingest contract an external "
             "producer would use. A COST switch, which is why it is off by default and "
             "separate from `sharepoint.enabled`: this is the only stage that spends model "
             "tokens per document — a live 187-document pass measured $0.0542/document on the "
             "default Haiku-class model, roughly 3x on Sonnet; re-measure rather than trust "
             "either figure blindly (see "
-            "config/instance.yaml.example next to this key). Needs `facts.enabled` too: with "
+            "config/instance.yaml.example next to this key). Needs `graph.enabled` too: with "
             "the fact-graph surface off the pass is skipped rather than writing claims no "
             "endpoint would serve. Spreadsheets and CSVs are never sent (deterministic "
             "converters own structured data), and a re-run re-extracts only documents whose "
@@ -1044,13 +1076,28 @@ def switch_value(name: str) -> Any:
     # `src/analytics_backend.py::resolve_analytics_backend_name`.
     import os
 
-    from app.instance_config import coerce_flag_value, get_value
+    from app.instance_config import (
+        LEGACY_ENV_VARS,
+        _warn_legacy_once,
+        coerce_flag_value,
+        get_value_with_legacy,
+    )
 
     raw: Any = None
     if switch.env_var:
         raw = os.environ.get(switch.env_var)
+        if raw is None and switch.env_var in LEGACY_ENV_VARS:
+            # Retired spelling — see app.instance_config.LEGACY_ENV_VARS. The
+            # YAML fallback below warns via `get_value_with_legacy`; this
+            # branch has to warn for itself, or an operator who exported ONLY
+            # the retired variable is never told to rename it before the
+            # compatibility window closes.
+            legacy_env = LEGACY_ENV_VARS[switch.env_var]
+            raw = os.environ.get(legacy_env)
+            if raw is not None:
+                _warn_legacy_once(legacy_env, switch.env_var)
     if raw is None and switch.config_keys:
-        raw = get_value(*switch.config_keys, default=None)
+        raw = get_value_with_legacy(*switch.config_keys, default=None)
     if raw is None:
         return switch.default
 

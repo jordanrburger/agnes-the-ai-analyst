@@ -46,6 +46,7 @@ from app.api.artifacts_models import (
 from app.artifacts.access import effective_level, human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
 from src.artifacts.errors import ArtifactError
+from src.artifacts.selectors import MAX_BODY_CHARS as _MAX_REPLY_CHARS
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
@@ -74,7 +75,9 @@ class CommentCreate(BaseModel):
 
 
 class ReplyCreate(BaseModel):
-    body: str = Field(max_length=8000)
+    # The service's own reply limit (``validate_body``), shared with the reader
+    # host's reply form, so the two surfaces can never disagree again.
+    body: str = Field(max_length=_MAX_REPLY_CHARS)
 
 
 class CommentStatusUpdate(BaseModel):

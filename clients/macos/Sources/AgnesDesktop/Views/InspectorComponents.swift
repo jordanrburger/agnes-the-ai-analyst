@@ -93,7 +93,7 @@ struct CodeBlock: View {
   var body: some View {
     ScrollView([.horizontal, .vertical]) {
       Text(text)
-        .font(.system(size: 11, design: .monospaced))
+        .font(AgnesTheme.monoFont(size: 11, relativeTo: .caption))
         .foregroundStyle(Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255))
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -107,9 +107,9 @@ struct CodeBlock: View {
 
 /// Formats a `TranscriptItem`'s raw payload lazily, off the main actor, the
 /// first time this view actually appears — not when the record landed.
-/// `TranscriptItem.raw` stores the payload
-/// untouched; this is the one place `JSONValue.prettyPrinted` gets called for
-/// it, and only once per item (the result is cached in `@State`).
+/// `TranscriptItem.raw` stores the payload untouched; this is the one place
+/// `JSONValue.prettyPrinted` gets called for it, and only once per item (the
+/// result is cached in `@State`).
 struct LazyRawJSONView: View {
   let raw: JSONValue
 
@@ -142,7 +142,7 @@ struct InspectorEmpty: View {
   var body: some View {
     VStack(spacing: 9) {
       Image(systemName: icon)
-        .font(.system(size: 25))
+        .font(AgnesTheme.font(size: 25, weight: .regular, relativeTo: .title))
         .foregroundStyle(AgnesTheme.textMuted)
       Text(title)
         .font(.headline)

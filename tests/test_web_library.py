@@ -1120,7 +1120,7 @@ def test_data_app_detail_shows_no_error_row_when_healthy(seeded_app, monkeypatch
 # The type map is NOT on this page. It counts what extraction pulled OUT of
 # documents — a setup question, asked by whoever configured the crawl — and it
 # now lives on /admin/ontology, beside the controls that fix a bad number. Its
-# new contract needs a graph, so it needs Postgres: tests/db_pg/test_facts_ui.py.
+# new contract needs a graph, so it needs Postgres: tests/db_pg/test_graph_ui.py.
 # ---------------------------------------------------------------------------
 
 

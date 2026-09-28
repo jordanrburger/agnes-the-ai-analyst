@@ -3,11 +3,11 @@ import XCTest
 
 @testable import AgnesDesktop
 
-/// `applicationShouldTerminate`'s two branches — no
-/// coordinator yet (`.terminateNow`) and a coordinator present
-/// (`.terminateLater`, deferring to `replySink`) — were previously
-/// untestable because `NSApplication.shared.reply` is hard-wired. The
-/// delegate's `replySink` seam makes both observable without touching
+/// `applicationShouldTerminate`'s two branches — no coordinator yet
+/// (`.terminateNow`) and a coordinator present (`.terminateLater`,
+/// deferring to `replySink`) — were previously untestable because
+/// `NSApplication.shared.reply` is hard-wired. The delegate's
+/// `replySink` seam makes both observable without touching
 /// `NSApplication`.
 @MainActor
 final class AgnesApplicationDelegateTests: XCTestCase {

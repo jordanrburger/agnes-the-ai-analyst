@@ -950,11 +950,11 @@ def _facts_listing(monkeypatch, flag: str) -> set[str]:
 
     from app.api.mcp.tools_generator import install_grant_filtered_list_tools
 
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", flag)
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", flag)
     mcp = FastMCP("Test", instructions="t")
 
     @mcp.tool(description="stand-in for the foundation tool of the same name")
-    def fact_search(q: str) -> dict:
+    def graph_search(q: str) -> dict:
         return {"q": q}
 
     @mcp.tool(description="unrelated")
@@ -973,16 +973,34 @@ def test_list_tools_hides_the_fact_tools_while_facts_are_off(seeded_app, monkeyp
 
 
 def test_list_tools_shows_the_fact_tools_once_facts_are_on(seeded_app, monkeypatch):
-    assert _facts_listing(monkeypatch, "1") == {"catalog", "fact_search"}
+    assert _facts_listing(monkeypatch, "1") == {"catalog", "graph_search"}
 
 
-def test_every_fact_foundation_tool_is_feature_gated():
-    """A new ``fact_*`` foundation tool must join the hidden set, or it is
-    offered (and 404s) on instances with facts off."""
-    from app.api.mcp.foundation_tools import FACT_TOOL_NAMES, FOUNDATION_TOOL_NAMES
+def test_every_graph_foundation_tool_is_feature_gated():
+    """A new ``graph_*`` foundation tool must join the hidden set, or it is
+    offered (and 404s) on instances with the graph off."""
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, GRAPH_TOOL_NAMES
 
-    fact_named = {n for n in FOUNDATION_TOOL_NAMES if n.startswith("fact_")}
-    assert fact_named == set(FACT_TOOL_NAMES)
+    graph_named = {n for n in FOUNDATION_TOOL_NAMES if n.startswith("graph_")}
+    assert graph_named == set(GRAPH_TOOL_NAMES)
+
+
+def test_retired_graph_tool_aliases_are_never_advertised():
+    """The retired ``fact_*`` names stay callable but must never reach
+    ``tools/list``. Hiding them is what stops anything teaching a caller the
+    spelling the 2026-09-22 alignment retired, and keeping them registered is
+    what stops an agent sandbox that learned the old name from breaking."""
+    from app.api.mcp.foundation_tools import (
+        FOUNDATION_TOOL_NAMES,
+        RETIRED_TOOL_ALIASES,
+        RETIRED_TOOL_NAMES,
+        feature_hidden_tool_names,
+    )
+
+    assert RETIRED_TOOL_NAMES <= feature_hidden_tool_names()
+    assert not RETIRED_TOOL_NAMES & set(FOUNDATION_TOOL_NAMES)
+    # Every alias forwards to a tool that actually exists.
+    assert set(RETIRED_TOOL_ALIASES.values()) <= set(FOUNDATION_TOOL_NAMES)
 
 
 def test_every_agent_profile_foundation_tool_is_feature_gated():

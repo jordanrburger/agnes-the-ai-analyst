@@ -31,13 +31,15 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Final
+from typing import Any, Final
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
+from starlette.routing import compile_path
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user, is_local_dev_mode
@@ -93,6 +95,7 @@ class SpaRoute:
     guard: str | None = None
     admin: bool = True
     stylesheets: tuple[str, ...] = ()
+    entity: str | None = None
 
 
 # Every field an entry may carry. A key outside this set is refused rather than
@@ -103,9 +106,34 @@ class SpaRoute:
 # gets the default behaviour while reading a file that says they asked for
 # something else, and the first symptom is somewhere downstream: the gates
 # visiting a twin the route no longer keeps, a stylesheet the page never loads.
-_ROUTE_KEYS: Final = frozenset(
-    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets"}
-)
+_ROUTE_KEYS: Final = frozenset({"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity"})
+
+# A `{name}` path parameter: FastAPI's own spelling, so the template a route
+# declares here is the exact string web/src/routePattern.ts translates to
+# TanStack's `$name`.
+_PARAM_RE: Final = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
+
+
+@dataclass(frozen=True)
+class EntityLookup:
+    """Server-side existence check for a parameterized SPA route: a missing id
+    must answer the same 404 the Jinja twin gives, not a 200 shell that renders
+    an error client-side."""
+
+    exists: Callable[[str], bool]
+    not_found: str
+
+
+def _data_package_exists(package_id: str) -> bool:
+    from src.repositories import data_packages_repo
+
+    return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
+
+
+# name in spa-routes.json "entity" -> lookup; a parameterized route must name one
+ENTITIES: dict[str, EntityLookup] = {
+    "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
+}
 
 
 def _typed(raw: dict[str, Any], key: str, kind: type, default: Any, where: str) -> Any:
@@ -119,9 +147,7 @@ def _typed(raw: dict[str, Any], key: str, kind: type, default: Any, where: str) 
         return default
     value = raw[key]
     if type(value) is not kind:
-        raise ValueError(
-            f"spa-routes.json: {where}: {key} must be {kind.__name__}, got {type(value).__name__}"
-        )
+        raise ValueError(f"spa-routes.json: {where}: {key} must be {kind.__name__}, got {type(value).__name__}")
     return value
 
 
@@ -141,18 +167,20 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
     for index, raw in enumerate(data.get("routes", [])):
         where = f"routes[{index}]"
         if not isinstance(raw, dict):
-            raise ValueError(f"spa-routes.json: {where}: entry must be an object")
+            raise ValueError(f"spa-routes.json: {where}: entry must be an object")  # noqa: TRY004
         if "path" not in raw:
             raise ValueError(f"spa-routes.json: {where}: missing 'path'")
         unknown = sorted(set(raw) - _ROUTE_KEYS)
         if unknown:
             raise ValueError(
-                f"spa-routes.json: {where}: unknown field(s) {unknown}; a route may carry "
-                f"{sorted(_ROUTE_KEYS)}"
+                f"spa-routes.json: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
             )
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
             raise ValueError(f"spa-routes.json: {where}: guard must be str or null")
+        entity = raw.get("entity")
+        if entity is not None and type(entity) is not str:
+            raise ValueError(f"spa-routes.json: {where}: entity must be str or null")
         stylesheets = _typed(raw, "stylesheets", list, [], where)
         if any(type(sheet) is not str for sheet in stylesheets):
             raise ValueError(f"spa-routes.json: {where}: stylesheets must be a list of str")
@@ -164,6 +192,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             guard=guard,
             admin=_typed(raw, "admin", bool, True, where),
             stylesheets=tuple(stylesheets),
+            entity=entity,
         )
         if not route.path.startswith("/"):
             raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
@@ -171,6 +200,20 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             raise ValueError(f"spa-routes.json: unknown chrome {route.chrome!r} for {route.path}")
         if route.guard is not None and route.guard not in GUARDS:
             raise ValueError(f"spa-routes.json: unknown guard {route.guard!r} for {route.path}")
+        params = _PARAM_RE.findall(route.path)
+        if len(params) > 1:
+            raise ValueError(
+                f"spa-routes.json: {where}: at most one path parameter per SPA route until a "
+                f"page needs two: {route.path!r}"
+            )
+        if params:
+            if route.entity is None or route.entity not in ENTITIES:
+                raise ValueError(
+                    f"spa-routes.json: {where}: a parameterized route needs a registered "
+                    f"'entity' (got {route.entity!r}) for {route.path!r}"
+                )
+        elif route.entity is not None:
+            raise ValueError(f"spa-routes.json: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
         if route.path in seen:
             raise ValueError(f"spa-routes.json: duplicate path {route.path!r}")
         seen.add(route.path)
@@ -289,7 +332,91 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
     return tags
 
 
-def build_bootstrap(user: dict, csrf_token: str, route: SpaRoute, routes: list[SpaRoute]) -> dict[str, Any]:
+# Widget islands (ADR-FE-7): React widgets mounted into pages that are still
+# Jinja. An entry not listed here cannot be emitted — the list is the
+# registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
+ISLAND_ENTRIES: Final = frozenset({"src/islands/deck-preview/main.tsx"})
+
+
+def island_tags(entry: str) -> Markup:
+    """Tags that load one island's bundle into a Jinja page — or nothing.
+
+    Unlike ``asset_tags`` a missing build is silent on the page: the host
+    page owns its fallback (ADR-FE-7 rule 4), and a missing-build banner in
+    the middle of a working legacy page would be the bigger regression.
+    """
+    if entry not in ISLAND_ENTRIES:
+        raise ValueError(f"not a registered island entry: {entry!r}")
+    tokens = brand_tokens_css()
+    style = Markup(f"<style data-agnes-island-tokens>{tokens}</style>") if tokens else Markup("")
+    dev_server = dev_server_from_env()
+    if dev_server:
+        base = _dev_server_base(dev_server)
+        if base is not None:
+            # A page may carry the shell's preamble already; injecting the
+            # refresh runtime twice is harmless, loading @vite/client twice is not.
+            return style + Markup(
+                '<script type="module">'
+                "if(!window.__vite_plugin_react_preamble_installed__){"
+                f"const m=await import('{base}@react-refresh');"
+                "m.default.injectIntoGlobalHook(window);"
+                "window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>(t)=>t;"
+                "window.__vite_plugin_react_preamble_installed__=true;}"
+                "</script>"
+                f'<script type="module" src="{base}@vite/client"></script>'
+                f'<script type="module" src="{base}{escape(entry)}"></script>'
+            )
+    tags = _entry_tags((read_manifest() or {}).get(entry))
+    if tags is None:
+        log.warning("SPA island bundle missing: no usable %s in %s", entry, MANIFEST_PATH)
+        return Markup("")
+    return style + tags
+
+
+# Registered here, not in app.web.router: this module already imports
+# `templates` from there (see the module docstring/import above), so router.py
+# importing `island_tags` back would cycle — app.web.spa would be mid-import
+# the moment router.py reached that line. Registering on the same `templates`
+# object from this side keeps the dependency one-directional.
+templates.env.globals["spa_island_tags"] = island_tags
+
+
+def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
+    """Literal GET paths the server answers that `template` would also match.
+
+    The server serves them ahead of the template (`anchor_param_routes`, and the
+    guard in tests/test_spa_shell.py that no literal sibling comes after it), so
+    `/admin/data-packages/new` is the builder, never package "new". The client
+    router has no view of the server's other routes, so the bootstrap carries
+    this list for it to honour the same precedence on a client-side transition.
+    """
+    regex = compile_path(template)[0]
+    return sorted(
+        {
+            path
+            for r in app_routes
+            if (path := getattr(r, "path", None))
+            and "{" not in path
+            and "GET" in (getattr(r, "methods", None) or ())
+            and regex.fullmatch(path)
+        }
+    )
+
+
+def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
+    entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
+    if "{" in route.path:
+        entry["literal_siblings"] = list(siblings.get(route.path, []))
+    return entry
+
+
+def build_bootstrap(
+    user: dict,
+    csrf_token: str,
+    route: SpaRoute,
+    routes: list[SpaRoute],
+    siblings: Mapping[str, list[str]] | None = None,
+) -> dict[str, Any]:
     uid = user.get("id")
     return {
         "user": {
@@ -301,7 +428,7 @@ def build_bootstrap(user: dict, csrf_token: str, route: SpaRoute, routes: list[S
         "csrf_token": csrf_token,
         "instance": {"name": get_instance_name()},
         "route": route.path,
-        "routes": [{"path": r.path, "spa": r.spa} for r in routes],
+        "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
 
 
@@ -341,11 +468,12 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     # one is ignored downstream, and skipping the read for it would hide a built
     # bundle behind the missing-build notice.
     dev_server = dev_server_from_env()
+    siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
-        spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes)),
+        spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes, siblings)),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
@@ -357,14 +485,56 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
     dependency = require_admin if route.admin else get_current_user
+    params = _PARAM_RE.findall(route.path)
+    param = params[0] if params else None
 
     async def handler(request: Request, user: dict = Depends(dependency)) -> Response:
         if route.guard and not GUARDS[route.guard]():
             return RedirectResponse("/", status_code=302)
+        if param is not None:
+            # Looked up live, not captured at build time: a test monkeypatches
+            # ENTITIES after the router is already built, and a real entity's
+            # existence can only be answered per-request anyway.
+            value = request.path_params[param]
+            lookup = ENTITIES[route.entity]
+            if not lookup.exists(value):
+                raise HTTPException(status_code=404, detail=lookup.not_found)
         return render_shell(request, user, route, routes)
 
-    handler.__name__ = "spa_" + route.path.strip("/").replace("/", "_").replace("-", "_")
+    # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
+    # left in place for a parameterized path — a name FastAPI accepts on a route
+    # but Python rejects as a function identifier.
+    handler.__name__ = re.sub(r"\W", "_", "spa_" + route.path.strip("/"))
     return handler
+
+
+def anchor_param_routes(app: FastAPI) -> None:
+    """Move every parameterized SPA route to just before the first NON-SPA route
+    with the same path template.
+
+    `spa_router` is included ahead of `web_router` so a flipped path beats its
+    Jinja handler; for `/x/{id}` that would also beat the literal `/x/new` that
+    `web_router` declares earlier. Anchoring next to the Jinja twin keeps
+    web_router's own literal-before-param order.
+    """
+    # A route with no `.path` (e.g. a `Mount`) or no `.name` (an anonymous
+    # route) still carries the attribute set to `None`, which `getattr`'s
+    # default does not catch — only a MISSING attribute would.
+    routes = app.router.routes
+    spa = [
+        r for r in routes if (getattr(r, "name", "") or "").startswith("spa:") and "{" in (getattr(r, "path", "") or "")
+    ]
+    for route in spa:
+        routes.remove(route)
+        twin = next(
+            (
+                i
+                for i, r in enumerate(routes)
+                if getattr(r, "path", None) == route.path and not (getattr(r, "name", "") or "").startswith("spa:")
+            ),
+            None,
+        )
+        routes.insert(twin if twin is not None else len(routes), route)
 
 
 def build_spa_router(routes: list[SpaRoute]) -> APIRouter:

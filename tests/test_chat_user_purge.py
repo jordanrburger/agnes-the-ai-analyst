@@ -17,12 +17,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.db import _ensure_schema
 from app.api.users import router as users_router, _purge_user_chat_data
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
+from tests._system_db import migrated_system_db
 
 
 ADMIN_USER = {"id": "admin1", "email": "admin@test.com", "is_admin": True}
@@ -177,8 +177,7 @@ def test_soft_delete_does_not_purge_chat(tmp_path: Path, monkeypatch):
 
 def test_purge_user_chat_data_no_sessions(tmp_path: Path):
     """_purge_user_chat_data is idempotent when user has no chat data."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
 
     bundled = tmp_path / "bundled"
     bundled.mkdir(parents=True, exist_ok=True)

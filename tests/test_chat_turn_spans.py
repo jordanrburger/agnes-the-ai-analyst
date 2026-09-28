@@ -16,7 +16,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
@@ -26,7 +25,7 @@ from app.chat.turn_context import read_turn
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 from tests.test_otel_export import otel_exporter  # noqa: F401
 
@@ -40,8 +39,7 @@ def _reset_coordination():
 
 @pytest.fixture
 def manager(tmp_path: Path) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -356,6 +354,17 @@ def test_assistant_persist_passes_the_turn_id_to_append_message(manager: ChatMan
         def append_message(self, **kwargs):
             self.calls.append(kwargs)
             return object()
+
+        def list_recent_messages(self, session_id, *, limit=500):
+            # TEAG-216: the assistant-persist branch now reads this chat's
+            # prior messages (via `self._repo.list_recent_messages`, which
+            # fully delegates here once `_messages_pg` is swapped in — not
+            # `list_messages`, whose oldest-first slice would miss a long
+            # chat's actual recent turns) to fold their tool activity into
+            # the sources verdict before persisting. This recorder tracks
+            # nothing to hand back, and the test only asserts on `turn_id`,
+            # so an empty list is the right stand-in.
+            return []
 
     recorder = _RecordingMessagesPg()
 
