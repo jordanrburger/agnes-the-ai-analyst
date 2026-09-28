@@ -13587,6 +13587,10 @@ export interface paths {
          *             it in-session.  Does NOT mutate the server admin table_registry.
          *         table_name: Optional name for the registered table.  Defaults to the
          *             filename stem (sanitized).
+         *         chat_id: The conversation this upload is destined for, when the
+         *             client already has one (TEAG-213). Never required — uploads
+         *             still land in the per-user workspace regardless — it only feeds
+         *             ``delivery_warning`` below.
          *
          *     Returns:
          *         workspace_path: Workspace-relative path of the uploaded file.
@@ -23684,6 +23688,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/library/{slug}/f/{file_id}/facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Library File Graph Section
+         * @description The file page's "What the knowledge graph learned from this file"
+         *     card, fetched after paint (TEAG-237). The file-scoped twin of
+         *     `library_graph_section`, with the same contract: an EMPTY body when the
+         *     graph is off, the backend is DuckDB, the read fails, or there is nothing
+         *     to say about this file (an uploaded file the graph never looks at), so
+         *     the client removes the placeholder and no empty shell is left behind.
+         *
+         *     Same gate as the page (`_resolve_library_file`). A caller who reached the
+         *     file through its own share rather than its collection is told so to the
+         *     repository, which then reads this file's evidence (and only this file's)
+         *     for them — the decision recorded on TEAG-237.
+         *
+         *     Plain `def`: blocking DB work, no awaits — it belongs in the thread pool
+         *     (`tests/test_event_loop_offload_guard.py`).
+         */
+        get: operations["library_file_graph_section_library__slug__f__file_id__facts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/library/{slug}/facts": {
         parameters: {
             query?: never;
@@ -26549,6 +26586,8 @@ export interface components {
         };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
+            /** Chat Id */
+            chat_id?: string | null;
             /** File */
             file: string;
             kind: components["schemas"]["UploadKind"];
@@ -77103,6 +77142,40 @@ export interface operations {
         };
     };
     library_file_detail_library__slug__f__file_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    library_file_graph_section_library__slug__f__file_id__facts_get: {
         parameters: {
             query?: never;
             header?: {
