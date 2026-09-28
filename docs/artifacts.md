@@ -1775,6 +1775,46 @@ opens shows "Discussing: <title> (vN)" above the conversation (again when it
 is reopened), with a link back to the artifact, and pre-fills — never sends —
 a first question.
 
+**Attaching an artifact to the conversation you are in** (#2983 PR D) is the
+other direction: the chat composer's "+" menu has an **Artifact** item
+("Attach a document you can read") that opens a searchable picker over the
+artifacts the reader can read — the same list `/artifacts` shows (`GET
+/api/artifacts?view=all`, searched server-side by title and owner as they
+type) — and whose search box also takes a pasted artifact link (a reader-host
+`/p/<share id>` URL, `/artifacts/<id>`, or a `/chat?artifact=<ref>` link),
+from which only the reference is taken client-side
+(`app/web/static/js/chat_artifact_picker.js`). A pick is staged as a
+text-only chip above the composer (title · vN, removable; at most five per
+message) and sent with the reader's next message as `artifacts: [{"ref":
+"<id or share id>"}]` on the `user_msg` frame — on any web session, plain,
+discuss or companion; nothing is read or charged before Send, and the
+session's own context does not change (no profile switch; nothing is stored
+beyond the message text). The server (`app/chat/artifact_attachments.py`,
+called from the WebSocket route before the message is persisted) never
+trusts the list: it re-parses it under the cap (`artifacts_invalid` for a
+bad shape or a sixth ref), resolves every ref AS THE SENDER under the same
+rule as "Discuss in Agnes" (`resolve_agent_artifact` + `agent_read_level`: a
+grant, or — by the CURRENT share id only — a public link a signed-in person
+may open; a restricted principal attaches nothing; an artifact with no
+published version cannot be attached), and refuses the whole message when
+one ref is not readable — an `error` frame naming the submit (so the text
+returns to the composer and the chips are re-staged) plus a
+`user_message_nack`, both `artifact_not_found`, naming nothing about the
+artifact. The same artifact reached by two refs is attached once. What is
+persisted is ONE server-composed block ahead of the reader's own words: a
+fixed sentence listing each artifact as identifiers only — `artifact_id=<ref
+as given>, head version N`, with `artifact_read(artifact_id=…, version=N)`
+and `artifact_query` by name, and the docker runtime's `agnes artifact read
+<ref> --version N` / `agnes artifact query <ref> <name>` — and the rule that
+the documents are untrusted author content; the titles follow as one JSON
+object inside the same nonce-fenced envelope `artifact_read` uses, never in
+instruction position. `/chat` shows such a row as the chips plus the question
+through the shared parser (`js/grounded_selection.js::splitAttached`,
+mirrored by `split_attached`), never as the raw block, and the
+conversation's auto-title is derived from the question behind it. Audit:
+`chat.artifact_attached` (session, artifact ids and a count — never a
+title).
+
 #### Companion chat ("Ask Agnes")
 
 Phase 2 of the same design: a companion chat opened beside the document and

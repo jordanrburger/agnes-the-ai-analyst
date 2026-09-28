@@ -8,7 +8,7 @@ import json
 import logging
 import secrets
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
@@ -657,7 +657,7 @@ def _companion_refusal(s: Any, user: dict) -> str | None:
         validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
     except CompanionRefused as refused:
         return refused.reason
-    except Exception:  # noqa: BLE001 - a listing must not 500 on a validator blip; the turn gate decides
+    except Exception:
         logger.warning("companion: could not validate row %s for the listing", getattr(s, "id", "?"), exc_info=True)
         return "companion_validation_failed"
     return None
@@ -913,8 +913,8 @@ def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> b
     if at is None:
         return False
     if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - at).total_seconds() <= stale_after
+        at = at.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - at).total_seconds() <= stale_after
 
 
 def _older_than(stamp: Any, seconds: int) -> bool:
@@ -927,8 +927,8 @@ def _older_than(stamp: Any, seconds: int) -> bool:
     except ValueError:
         return False
     if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - at).total_seconds() > seconds
+        at = at.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - at).total_seconds() > seconds
 
 
 class OpenInFullChatResponse(BaseModel):
@@ -2569,7 +2569,7 @@ async def _send_companion_refusal(ws: WebSocket, chat_id: str, refused: Companio
 async def _close_companion_refused(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
     try:
         await _send_companion_refusal(ws, chat_id, refused)
-    except Exception:  # noqa: BLE001 - the close is what matters; a dead socket cannot take the frame
+    except Exception:
         logger.debug("companion refusal frame not delivered before close for %s", chat_id, exc_info=True)
     await ws.close(code=WS_CLOSE_COMPANION_REFUSED, reason="companion_access_revoked")
 
@@ -2614,6 +2614,21 @@ async def _answer_delivery_failed(
     await _send_answer_frame(ws, chat_id, frame)
 
 
+#: The sentence the `error` frame carries for a refused `artifacts` field —
+#: authored copy the chat renders verbatim. Names no artifact: whether a ref
+#: the sender may not read exists is exactly what must not leak.
+_ARTIFACT_ATTACH_MESSAGES: dict[str, str] = {
+    "artifact_not_found": (
+        "One of the attached artifacts could not be found, or you cannot read it. Your message was not sent — "
+        "remove that attachment and send again."
+    ),
+    "artifacts_invalid": (
+        "The attached artifacts could not be read as sent — at most five per message, each by its id or link. "
+        "Your message was not sent."
+    ),
+}
+
+
 async def _compose_user_msg(
     ws: WebSocket,
     repo: Any,
@@ -2623,41 +2638,73 @@ async def _compose_user_msg(
     raw_selection: Any,
     *,
     client_msg_id: str | None,
+    raw_artifacts: Any = None,
 ) -> str | None:
     """The text ONE ``user_msg`` frame persists — ``text`` itself, or, for a
     frame carrying a ``selection`` on an ``artifact-companion`` session, the
     server-grounded block ahead of it (``app.chat.artifact_selection``:
     caps re-applied, the quote verified against the BOUND version as the
-    reader, rendered inside the untrusted-content fence). ``None`` when the
-    frame was refused instead, in which case the refusal is already on the
-    socket: a ``user_message_nack`` naming ``selection_unsupported`` (not a
-    companion — the field is refused, never silently stripped) or
-    ``selection_invalid`` (shape or caps), or the companion's own
-    ``companion_access`` error + nack when the reader may no longer read
-    the artifact by the stored reference. Nothing is persisted on a refusal.
+    reader, rendered inside the untrusted-content fence), or, for a frame
+    carrying ``artifacts`` (the composer's "+ → Artifact" chips, on ANY
+    web session), the attached-artifacts block ahead of that
+    (``app.chat.artifact_attachments``: every ref resolved as the sender
+    under the Discuss rule, identifiers in the instruction, titles fenced).
+    ``None`` when the frame was refused instead, in which case the refusal
+    is already on the socket: a ``user_message_nack`` naming
+    ``selection_unsupported`` (not a companion — the field is refused,
+    never silently stripped) or ``selection_invalid`` (shape or caps), the
+    companion's own ``companion_access`` error + nack when the reader may
+    no longer read the artifact by the stored reference, or an ``error``
+    frame naming the submit + nack for ``artifact_not_found`` (one ref the
+    sender may not read — nothing about it is named) / ``artifacts_invalid``
+    (shape or the cap of five). Nothing is persisted on a refusal.
 
     Off the event loop: grounding reads the artifact row and the version's
-    HTML from the object store. The audit row records the verdict and
-    lengths only — the quote is content and never enters ``params``.
+    HTML from the object store; attaching reads the artifact rows. The
+    audit rows record the verdict and lengths, or the artifact ids and a
+    count — a quote or a title is content and never enters ``params``.
     """
-    if raw_selection is None:
+    if raw_selection is None and raw_artifacts is None:
         return text
+    from app.chat.artifact_attachments import AttachmentRefused, compose_attached
     from app.chat.artifact_selection import SelectionRefused, compose_user_text
 
-    def _compose() -> tuple[str, Any]:
+    def _compose() -> tuple[str, Any, list[Any]]:
         from src.repositories import users_repo
 
         session = repo.get_session(chat_id)
         # The reader is the socket's ticket holder — the session's owner
-        # (a companion is never co-driven). A row for them must exist for
-        # the read to be theirs; without one the composer refuses below.
+        # for a selection (a companion is never co-driven), the sender for
+        # an attachment. A row for them must exist for the read to be
+        # theirs; without one the composers refuse below.
         user = users_repo().get_by_email(user_email) if session is not None else None
-        return compose_user_text(session, user, raw_selection, text)
+        composed, grounded = compose_user_text(session, user, raw_selection, text)
+        composed, attached = compose_attached(user, raw_artifacts, composed)
+        return composed, grounded, attached
 
     try:
-        composed, grounded = await asyncio.to_thread(_compose)
+        composed, grounded, attached = await asyncio.to_thread(_compose)
     except SelectionRefused as exc:
         nack: dict[str, Any] = {"type": "user_message_nack", "reason": exc.reason}
+        if client_msg_id:
+            nack["client_msg_id"] = client_msg_id
+        await _send_answer_frame(ws, chat_id, nack)
+        return None
+    except AttachmentRefused as exc:
+        # An error frame that NAMES the submit (`persisted: false`) is what
+        # puts the text back in the sender's composer; the nack ends the
+        # submit's tracking. The sentence names no artifact: a ref the
+        # sender may not read must not learn whether it exists.
+        err: dict[str, Any] = {
+            "type": "error",
+            "kind": exc.reason,
+            "persisted": False,
+            "message": _ARTIFACT_ATTACH_MESSAGES[exc.reason],
+        }
+        if client_msg_id:
+            err["client_msg_id"] = client_msg_id
+        await _send_answer_frame(ws, chat_id, err)
+        nack = {"type": "user_message_nack", "reason": exc.reason}
         if client_msg_id:
             nack["client_msg_id"] = client_msg_id
         await _send_answer_frame(ws, chat_id, nack)
@@ -2683,6 +2730,16 @@ async def _compose_user_msg(
                 "occurrences": grounded.occurrences,
                 "exact_chars": len(sel.exact),
                 "context_chars": len(sel.prefix) + len(sel.suffix),
+            },
+        )
+    if attached:
+        log_safe(
+            action="chat.artifact_attached",
+            resource=f"session:{chat_id}",
+            params={
+                "session_id": chat_id,
+                "artifact_ids": [item.artifact_id for item in attached],
+                "count": len(attached),
             },
         )
     return composed
@@ -2912,8 +2969,11 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is
-                    # refused (`_compose_user_msg`). Absent on every other
-                    # client — the text goes through untouched.
+                    # refused (`_compose_user_msg`). The composer's
+                    # "+ → Artifact" chips ride as `artifacts` (PR D),
+                    # resolved as the sender or the frame is refused the
+                    # same way. Absent on every other client — the text
+                    # goes through untouched.
                     composed = await _compose_user_msg(
                         ws,
                         ws.app.state.chat_repo,
@@ -2922,6 +2982,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         text,
                         frame.get("selection"),
                         client_msg_id=client_msg_id,
+                        raw_artifacts=frame.get("artifacts"),
                     )
                     if composed is None:
                         continue
@@ -3061,8 +3122,25 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                             nack["client_msg_id"] = client_msg_id
                         await _send_answer_frame(ws, session_id, nack)
                         continue
+                    # A co-driver's "+ → Artifact" chips are resolved as
+                    # the CO-DRIVER (their own grants, never the owner's):
+                    # the block only names identifiers, and the owner's
+                    # sandbox reads each artifact under the owner's own
+                    # access when the agent gets to it.
+                    composed = await _compose_user_msg(
+                        ws,
+                        ws.app.state.chat_repo,
+                        session_id,
+                        participant_email,
+                        text,
+                        None,
+                        client_msg_id=client_msg_id,
+                        raw_artifacts=frame.get("artifacts"),
+                    )
+                    if composed is None:
+                        continue
                     await _deliver_user_msg(
-                        ws, mgr, session_id, text, sender_email=participant_email, client_msg_id=client_msg_id
+                        ws, mgr, session_id, composed, sender_email=participant_email, client_msg_id=client_msg_id
                     )
                 elif kind == "cancel":
                     await mgr.cancel(session_id)
