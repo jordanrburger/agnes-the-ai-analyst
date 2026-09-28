@@ -1801,6 +1801,13 @@ def _build_workspace_archive(
     # the Workspace Prompt, exactly as `ChatManager._spawn_live` decides on
     # the native providers. Resolved through the one helper both paths share.
     profile_members = _profile_workspace_members(session, owner)
+    if companion and not profile_members:
+        # Fail closed: `_profile_workspace_members` degrades every OTHER
+        # failure to an empty overlay (a plain chat keeps its default agent's
+        # persona, which is fine there); for a companion that would ship the
+        # reader's default agent's persona and the full workspace under the
+        # companion's name. Any reason the overlay is missing is a refusal.
+        raise CompanionRefused("companion_persona_unavailable", 409)
     if profile_members:
         # ...except for a companion, which keeps NOTHING of the agent
         # overlay (B1): not the memories either. The session's agent is the

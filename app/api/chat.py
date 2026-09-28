@@ -18,6 +18,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
+from app.chat.artifact_companion import CompanionRefused
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
@@ -2272,6 +2273,32 @@ async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any])
     await ws.send_json(frame)
 
 
+#: WebSocket close code for an `artifact-companion` refused at the lifecycle
+#: boundary (attach/spawn/resume). In chat.js's `WS_CLOSE_REJECTED`, so the
+#: client neither retries nor reports a dropped connection.
+WS_CLOSE_COMPANION_REFUSED = 4409
+
+
+async def _send_companion_refusal(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
+    """The `companion_access` error frame — the same one the manager's
+    per-turn gate broadcasts — for a refusal raised outside that gate."""
+    from app.chat.manager import companion_refusal_message
+
+    await _send_answer_frame(
+        ws,
+        chat_id,
+        {"type": "error", "kind": "companion_access", "message": companion_refusal_message(refused.reason)},
+    )
+
+
+async def _close_companion_refused(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
+    try:
+        await _send_companion_refusal(ws, chat_id, refused)
+    except Exception:  # noqa: BLE001 - the close is what matters; a dead socket cannot take the frame
+        logger.debug("companion refusal frame not delivered before close for %s", chat_id, exc_info=True)
+    await ws.close(code=WS_CLOSE_COMPANION_REFUSED, reason="companion_access_revoked")
+
+
 async def _answer_delivery_failed(
     ws: WebSocket,
     chat_id: str,
@@ -2389,6 +2416,20 @@ async def _deliver_user_msg(
             await _answer_delivery_failed(
                 ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
             )
+            return
+        except CompanionRefused as refused:
+            # `send_user_message` may spawn/resume the session before its own
+            # per-turn gate runs, and THAT refusal is the lifecycle's typed
+            # one, not a RuntimeError. Nothing was persisted: same answer as
+            # the gate's — the companion frame, then a nack naming the submit
+            # — never a `delivery_failed` the client would retry into.
+            await _send_companion_refusal(ws, chat_id, refused)
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
+                )
             return
         except inbound.InboundPublishFailed as exc:
             # The forwarding producer marks the publish failure that came
@@ -2561,6 +2602,13 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await reader_loop()
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
+    except CompanionRefused as refused:
+        # An `artifact-companion` that cannot be made live (spawn, resume,
+        # takeover, reconnect — Ask Agnes phase 2, B6). Told on the socket
+        # first, then a DEDICATED close: chat.js lists this code with the
+        # rejections it never retries, so the reader sees "closed" instead
+        # of three silent reconnects into the same refusal (a generic 1011).
+        await _close_companion_refused(ws, chat_id_v, refused)
     except ChatShuttingDown:
         # The lifespan's session drain (#2480) has armed — at attach, or
         # re-raised from reader_loop's own send retry above. A dedicated
@@ -2698,6 +2746,10 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         await joiner_reader_loop()
     except PermissionError:
         await ws.close(code=4403, reason="not_a_live_participant")
+    except CompanionRefused as refused:
+        # Same dedicated close as ws_stream: the join route seats through
+        # the same spawn/resume tree.
+        await _close_companion_refused(ws, session_id, refused)
     except ChatShuttingDown:
         # Same dedicated close as ws_stream (TEAG-126): the drain refused a
         # co-driver's message; chat.js keeps the draft and skips the silent

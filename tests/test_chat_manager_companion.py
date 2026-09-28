@@ -13,6 +13,7 @@ only the artifact, agent and user lookups are doubled, the way
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -669,5 +670,172 @@ def test_an_unchanged_pin_never_respawns(manager, world):
             await manager.kill(s.id, reason="test_done")
             handles[0].emit_eof()
             await attach_task
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# Review round: forwarded continuations (1), kai pin refresh (3), resume (4)
+# ---------------------------------------------------------------------------
+
+
+async def _run_consumer_until(manager, live, publish, done):
+    """Start the real inbound consumer for ``live``, publish one control entry
+    the way a non-owning gateway does, and wait for ``done()``."""
+    task = asyncio.create_task(manager._inbound_consumer_loop(live))
+    try:
+        await _wait_until(lambda: live.inbound_last_seq >= 0 and task.done() is False, timeout=2)
+        await asyncio.sleep(0.05)  # let the loop seed its cursor before the publish
+        await publish()
+        assert await _wait_until(done, timeout=5), "the consumer never processed the forwarded control entry"
+        await asyncio.sleep(0.05)
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+@pytest.mark.parametrize(
+    ("decision", "sender", "lands"),
+    [("allow", OWNER["email"], False), ("deny", OWNER["email"], True), ("allow", "stranger@x", False)],
+)
+def test_a_forwarded_approval_is_gated_at_the_owning_consumer(manager, world, decision, sender, lands):
+    """A decision forwarded over ``chat-in:{id}`` from a non-owning gateway
+    reaches the runner through the consumer, which holds ``live`` — so the
+    gate runs THERE: an affirmative decision after revocation (or from a
+    non-owner) is dropped and audited; a deny lands."""
+    from app.chat import inbound
+
+    async def _run():
+        s = await _companion_session(manager)
+        live = _fake_live(manager, s.id, FakeWS())
+        live.pending_approvals["appr-1"] = {"type": "approval_request", "request_id": "appr-1"}
+        if sender == OWNER["email"]:
+            world["level"] = None
+
+        async def _publish():
+            await inbound.publish_control(
+                s.id, "approval", extra={"request_id": "appr-1", "decision": decision, "sender": sender}
+            )
+
+        await _run_consumer_until(
+            manager, live, _publish, lambda: bool(_approvals_written(live.handle)) or bool(_denials(world))
+        )
+        written = _approvals_written(live.handle)
+        if lands:
+            assert written == [{"type": "approval_decision", "request_id": "appr-1", "decision": "deny"}]
+            assert _denials(world) == []
+        else:
+            assert written == []
+            assert _denials(world)[-1]["params"]["stage"] == "continuation"
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(("dismissed", "lands"), [(False, False), (True, True)])
+def test_a_forwarded_question_answer_is_gated_at_the_owning_consumer(manager, world, dismissed, lands):
+    from app.chat import inbound
+
+    async def _run():
+        s = await _companion_session(manager)
+        live = _fake_live(manager, s.id, FakeWS())
+        live.pending_questions["q-1"] = {"type": "question_request", "request_id": "q-1"}
+        world["switch"] = False
+
+        async def _publish():
+            await inbound.publish_control(
+                s.id,
+                "question",
+                extra={
+                    "request_id": "q-1",
+                    "answers": None if dismissed else {"k": "v"},
+                    "dismissed": dismissed,
+                    "sender": OWNER["email"],
+                },
+            )
+
+        await _run_consumer_until(
+            manager, live, _publish, lambda: bool(_approvals_written(live.handle)) or bool(_denials(world))
+        )
+        written = _approvals_written(live.handle)
+        if lands:
+            assert written == [{"type": "question_answer", "request_id": "q-1", "dismissed": True}]
+        else:
+            assert written == [] and _denials(world)[-1]["params"]["stage"] == "continuation"
+
+    asyncio.run(_run())
+
+
+def test_on_the_kai_provider_a_pin_edit_refuses_the_turn_instead_of_pretending_to_refresh(manager, world):
+    """The kai-agent engine keeps its own SDK process; killing the local
+    handle restarts nothing upstream and the workspace tarball is only read
+    by a fresh process. So on that provider a moved pin fingerprint is a
+    typed refusal — before persist — never a "refreshed" runner that still
+    carries the old instructions."""
+    manager._provider.provides_own_credentials = True
+
+    async def _run():
+        s = await _companion_session(manager)
+        ws = FakeWS()
+        live = _fake_live(manager, s.id, ws)
+        live.companion_fingerprint = "fingerprint-of-the-old-instructions"
+        with pytest.raises(RuntimeError, match="companion_access_revoked"):
+            await manager.send_user_message(s.id, "hello", sender_email=OWNER["email"])
+        assert manager._repo.list_messages(s.id) == []
+        assert _user_msgs(live.handle) == []
+        assert manager._provider.spawn.await_count == 0
+        frames = [f for f in ws.sent if f.get("kind") == "companion_access"]
+        assert frames and "start a new conversation" in frames[0]["message"]
+        assert _denials(world)[-1]["params"]["reason"] == "companion_persona_changed"
+        # The stale fingerprint is NOT overwritten: the refusal repeats.
+        assert live.companion_fingerprint == "fingerprint-of-the-old-instructions"
+
+    asyncio.run(_run())
+
+
+def test_on_the_kai_provider_an_unchanged_pin_still_goes_through(manager, world):
+    manager._provider.provides_own_credentials = True
+
+    async def _run():
+        s = await _companion_session(manager)
+        live = _fake_live(manager, s.id, FakeWS())
+        live.companion_fingerprint = None
+        await manager.send_user_message(s.id, "first", sender_email=OWNER["email"])
+        await manager.send_user_message(s.id, "second", sender_email=OWNER["email"])
+        assert _user_msgs(live.handle) == ["first", "second"]
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_resume_from_row_materializes_the_companion_persona(manager, world, pinned):
+    """Post-restart resume used to prepare the directory WITHOUT a profile,
+    dropping the companion CLAUDE.md/skill — so a later exec-profile respawn
+    booted a plain runner from it. The overlay is materialized on resume,
+    pinned or not."""
+
+    async def _run():
+        binding = BINDING if pinned else {"artifact_id": "shr_cur", "version": 3, "agent_id": None}
+        if not pinned:
+            world["artifacts"] = _ArtifactsRepo(_pub(chat_agent_id=None))
+        s = await _companion_session(manager, binding)
+        manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-1", runner_pid=42)
+        manager._known_protocol_sessions.add(s.id)
+        manager._provider.resume = AsyncMock(return_value=FakeHandle())
+        live = await manager._resume_from_row(manager._repo.get_session(s.id))
+        try:
+            assert live is not None and live.profile == COMPANION
+            claude_md = (Path(live.session_dir) / "CLAUDE.md").read_text(encoding="utf-8")
+            from app.chat.artifact_companion import COMPANION_FIXED_RULES_HEADING
+
+            assert COMPANION_FIXED_RULES_HEADING in claude_md
+            assert (Path(live.session_dir) / ".claude" / "skills" / "agnes-artifact-companion" / "SKILL.md").exists()
+            if pinned:
+                assert PIN_PROMPT in claude_md
+                assert live.companion_fingerprint == "", "a pinned session still respawns on its first turn"
+            else:
+                assert live.companion_fingerprint == ""
+        finally:
+            await manager.kill(s.id, reason="test_done")
 
     asyncio.run(_run())

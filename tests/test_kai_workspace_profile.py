@@ -403,3 +403,20 @@ def test_a_pin_prompt_edit_renders_into_the_next_workspace_fetch(companion_world
     agents_repo().update(PIN_ID, system_prompt="NEW INSTRUCTIONS v2")
     after = _build(companion_world["session"])["CLAUDE.md"].decode("utf-8")
     assert "NEW INSTRUCTIONS v2" in after and PIN_PROMPT not in after
+
+
+def test_a_companion_never_ships_without_its_overlay_on_any_error(companion_world, monkeypatch):
+    """Fail closed: a profile resolution that dies with anything other than
+    a ``CompanionRefused`` used to become ``{}`` and the archive shipped the
+    reader's default-agent persona — a plain chat under the companion's name."""
+    import app.chat.profile_context as pc
+    from app.api.kai import _build_workspace_archive
+    from app.chat.artifact_companion import CompanionRefused
+
+    def _boom(*a, **k):
+        raise RuntimeError("template unreadable")
+
+    monkeypatch.setattr(pc, "resolve_session_profile", _boom)
+    with pytest.raises(CompanionRefused) as refused:
+        _build_workspace_archive(companion_world["session"])
+    assert refused.value.reason == "companion_persona_unavailable"

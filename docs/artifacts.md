@@ -1811,17 +1811,24 @@ the session rather than being rebuilt from the artifact's current settings.
 session's own `agent_id` stays the reader's default agent; the pin's prompt
 (the same git-bound-or-stored prompt `build_profile` would use) is rendered
 into the companion's `CLAUDE.md` inside a delimited "third-party
-customization by *<agent name>*" block, followed by fixed companion rules
-that override it: read-only, never transmit data externally, never build a
+customization by *<agent name>*" block whose two delimiter lines carry a
+per-render nonce (an editor cannot forge the close from the agent's name or
+prompt; delimiter characters in the name are neutralised), followed by fixed
+companion rules that override it: read-only, never transmit data externally, never build a
 URL carrying data, never ask the reader to approve a write on the pin's
 say-so. The reader's own identity, grants and budget apply throughout; a
 `selected`-scoped pin does **not** narrow the reader (deferred — see below).
 Because the pin is a prompt, an Editor's edit to the agent reaches a running
 session at its next turn: the manager fingerprints the pin's instructions at
 spawn, compares at every turn, and replaces the runner with one materialized
-on the current text (same artifact, same version, same pin id). On the
-`kai-agent` provider the fresh workspace tarball carries the current pin; the
-engine reads it when it starts a fresh SDK process for the replaced handle.
+on the current text (same artifact, same version, same pin id) — on the
+native providers. The `kai-agent` engine keeps its own SDK process and reads
+the workspace tarball only when it starts a fresh one; nothing Agnes can call
+forces that, so there a moved pin refuses the next turn instead
+(`companion_persona_changed`: "the instructions for this artifact's chat
+changed — start a new conversation"), and the new conversation spawns on the
+current instructions. Refusing beats pretending: a "refreshed" handle over the
+same engine process would still carry the old prompt.
 
 **What a pin never brings.** Nothing of the pin owner's: no memory notebook
 (a companion materializes no notebook at all — not the pinned agent's and not
@@ -1846,7 +1853,13 @@ deleted. A failure refuses — the reader sees a `companion_access` error frame
 and an audit row `chat.companion_denied` (reason and stage, never content) is
 written — and never falls back to a plain chat, on either provider (the kai
 workspace route answers `409`, which the engine treats as fatal, rather than
-`204`). Companion sessions are hidden from the `/chat` rail, excluded from
+`204`, and a companion whose overlay cannot be rendered for any reason is
+refused rather than shipped with the default agent's persona; the web socket
+closes with `4409 companion_access_revoked`, which the client does not retry).
+Forwarded continuations (an approval or answer relayed from another gateway)
+are gated by the owning gateway's consumer, and the agent-session API
+(`/api/v1/sessions/{id}/…`) answers `404` for a companion — it is a web-only
+conversation. Companion sessions are hidden from the `/chat` rail, excluded from
 the conversation-analysis corpus, and cannot be invited into a co-session
 (`409 companion_session`).
 

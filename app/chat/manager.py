@@ -2927,7 +2927,34 @@ class ChatManager:
                         logger.warning("companion refusal notice: sink send failed for %s", chat_id)
 
             on_limit = _notify
-        return await enforce_profile_access(self._repo, chat_id, sender, on_limit=on_limit, stage=stage)
+        resolution = await enforce_profile_access(self._repo, chat_id, sender, on_limit=on_limit, stage=stage)
+        if live is not None and resolution is not None and self._companion_persona_stale_on_engine(live, resolution):
+            # The kai-agent engine keeps its own SDK process: killing the local
+            # handle restarts nothing upstream, and the workspace tarball (which
+            # renders the CURRENT pin) is read only by a fresh process — there
+            # is no engine call that forces one. So a moved pin fingerprint is
+            # a typed refusal on that provider, never a "refreshed" runner still
+            # carrying the old instructions; the reader starts a new
+            # conversation, which spawns fresh. The native providers respawn
+            # instead (`_enforce_companion_turn`).
+            reason = "companion_persona_changed"
+            self._audit_companion_denied(self._repo.get_session(chat_id), reason, stage=stage)
+            if on_limit is not None:
+                await on_limit(
+                    {"type": "error", "kind": "companion_access", "message": companion_refusal_message(reason)}
+                )
+            raise CompanionTurnRefused(reason)
+        return resolution
+
+    def _companion_persona_stale_on_engine(self, live: LiveSession, resolution: CompanionResolution) -> bool:
+        """Whether ``live``'s runner was spawned on a pin fingerprint that has
+        since moved AND the provider cannot be given a fresh persona
+        (``provides_own_credentials`` — the embedded kai-agent engine)."""
+        if live.profile != ARTIFACT_COMPANION_SLUG or live.companion_fingerprint is None:
+            return False
+        if getattr(self._provider, "provides_own_credentials", False) is not True:
+            return False
+        return resolution.pin_fingerprint != live.companion_fingerprint
 
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
@@ -3676,8 +3703,14 @@ class ChatManager:
         starts a current-protocol runner and pushes its own ticket.
         """
         # Post-restart companion: validated BEFORE any reconnect (B6). On
-        # refusal nothing is resumed, nothing is registered.
-        await self._assert_companion_ok(session, stage="resume")
+        # refusal nothing is resumed, nothing is registered. The validated
+        # profile is kept to re-materialize the overlay into the resumed
+        # directory below — `prepare_session_dir` without it would strip the
+        # companion CLAUDE.md/skill, and a later exec-profile respawn would
+        # boot a plain runner from that directory.
+        companion_prof = None
+        if is_companion_session(session):
+            companion_prof, _ = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage="resume")
         if not self._is_current_protocol(session):
             # Force a fresh spawn rather than resume a possibly-legacy runner.
             # Destroy the old (paused, billable) sandbox BEFORE clearing its
@@ -3716,7 +3749,7 @@ class ChatManager:
         else:
             emails = []
             self._workdir_mgr.ensure_user_workdir(session.user_email)
-            session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, session.id)
+            session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, session.id, profile=companion_prof)
         live = LiveSession(
             chat_id=session.id,
             user_email=session.user_email,
@@ -6865,11 +6898,17 @@ class ChatManager:
                             # re-publish (that would loop).
                             if live.handle is not None:
                                 try:
-                                    await self._deliver_local_approval(
-                                        live,
-                                        str(entry.get("request_id", "")),
-                                        str(entry.get("decision", "deny")),
-                                    )
+                                    fwd_decision = str(entry.get("decision", "deny"))
+                                    # B5c at the CONSUMER — the one place on the
+                                    # forwarded path that holds `live`: an
+                                    # affirmative decision is gated against the
+                                    # forwarded sender; a deny always lands.
+                                    if fwd_decision == "deny" or await self._companion_continuation_allowed(
+                                        live, str(entry.get("sender") or "") or None
+                                    ):
+                                        await self._deliver_local_approval(
+                                            live, str(entry.get("request_id", "")), fwd_decision
+                                        )
                                 except Exception:
                                     logger.exception("inbound consumer: approval delivery failed for %s", chat_id)
                             else:
@@ -6883,12 +6922,18 @@ class ChatManager:
                             if live.handle is not None:
                                 try:
                                     entry_answers = entry.get("answers")
-                                    await self._deliver_local_question(
-                                        live,
-                                        str(entry.get("request_id", "")),
-                                        answers=entry_answers if isinstance(entry_answers, dict) else None,
-                                        dismissed=bool(entry.get("dismissed")),
-                                    )
+                                    fwd_dismissed = bool(entry.get("dismissed"))
+                                    # Same gate as the approval twin: an answer
+                                    # continues the turn, a dismissal does not.
+                                    if fwd_dismissed or await self._companion_continuation_allowed(
+                                        live, str(entry.get("sender") or "") or None
+                                    ):
+                                        await self._deliver_local_question(
+                                            live,
+                                            str(entry.get("request_id", "")),
+                                            answers=entry_answers if isinstance(entry_answers, dict) else None,
+                                            dismissed=fwd_dismissed,
+                                        )
                                 except Exception:
                                     logger.exception("inbound consumer: question delivery failed for %s", chat_id)
                             else:
@@ -8647,6 +8692,9 @@ _COMPANION_REFUSAL_COPY = {
         "Open Ask Agnes again to continue."
     ),
     "companion_version_unavailable": "The artifact version this conversation was about is no longer available.",
+    "companion_persona_changed": (
+        "The instructions for this artifact's chat changed — start a new conversation to continue."
+    ),
     "companion_sender_mismatch": "Only the reader who opened this conversation can continue it.",
 }
 

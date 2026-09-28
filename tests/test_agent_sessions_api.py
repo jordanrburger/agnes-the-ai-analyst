@@ -2797,3 +2797,60 @@ def test_an_audit_failure_does_not_fail_the_mutation(env, monkeypatch):
 
     assert r.status_code == 202, r.text
     assert manager.cancelled == [sid]
+
+
+# ---------------------------------------------------------------------------
+# artifact-companion sessions are web-only: the agent-session API never drives one
+# ---------------------------------------------------------------------------
+
+
+def _mark_companion(monkeypatch, session_id: str) -> None:
+    """Overlay the PG-only companion columns on the DuckDB harness's row."""
+    import dataclasses
+
+    from app.api import agent_sessions
+
+    real_repo = agent_sessions.chat_session_repo
+
+    class _Overlay:
+        def get_session(self, sid):
+            row = real_repo().get_session(sid)
+            if row is not None and sid == session_id:
+                return dataclasses.replace(
+                    row,
+                    profile="artifact-companion",
+                    profile_subject_id="shr_1",
+                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None},
+                )
+            return row
+
+        def __getattr__(self, name):
+            return getattr(real_repo(), name)
+
+    monkeypatch.setattr(agent_sessions, "chat_session_repo", lambda: _Overlay())
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "/messages", {"input": "hello"}),
+        ("post", "/approvals/appr-1", {"decision": "allow"}),
+        ("post", "/questions/q-1", {"answers": {"k": "v"}}),
+    ],
+)
+def test_a_companion_session_cannot_be_driven_by_the_agent_session_api(env, monkeypatch, method, path, body):
+    """Ask Agnes phase 2 (B4): a companion exists on the interactive web
+    surface only. Driving it by PAT/token through the agent-session API
+    would let a turn (or an affirmative continuation) bypass the companion's
+    human-in-the-loop posture — refused with the route's own non-leak 404."""
+    session_id = _create_session(env, monkeypatch)
+    manager = FakeManager()
+    _patch_manager(monkeypatch, manager)
+    _mark_companion(monkeypatch, session_id)
+
+    r = getattr(env["client"], method)(
+        f"/api/v1/sessions/{session_id}{path}", json=body, headers=_auth(env["owner_token"])
+    )
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"]["code"] == "session_not_found"
+    assert manager.attached == [] and manager.sent_messages == []
