@@ -373,6 +373,20 @@ scripts/dev/worktree-spawn.sh fix/auth-redirect origin/main
 cd .worktrees/fix-auth-redirect
 ```
 
+Worktrees Claude Code creates on its own (`.claude/worktrees/<name>`, from the
+desktop app or `isolation: "worktree"`) get the same links: a `SessionStart`
+hook in `.claude/settings.json` runs `scripts/dev/worktree-link-shared.sh` on
+every session start (a no-op in the main checkout). The script is idempotent,
+links only what the worktree lacks and the main checkout has, and never
+replaces a real directory or file, so a worktree with its own `.venv` keeps it.
+Run it by hand to repair an older worktree:
+`scripts/dev/worktree-link-shared.sh <worktree-dir>`. A worktree that already
+holds a stub `.venv` (left by an earlier `uv run` — no `bin/` inside) is not
+relinked, since the script never replaces an existing directory: `rm -rf .venv`
+in that worktree first. The links point at the
+same single-writer state as the main checkout, so the rule below applies to
+these worktrees too.
+
 Keep only one writer active for DuckDB-backed state at a time. Do not run
 `agnes pull`, `agnes push`, migrations, or other DuckDB-writing commands
 concurrently across worktrees. For parallel Docker Compose stacks, set a
