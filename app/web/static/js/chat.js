@@ -911,7 +911,7 @@ function _syncSubjectLine(subject) {
 }
 
 //: The first question a Discuss conversation is pre-filled with.
-const ARTIFACT_STARTER_PROMPT = "Summarise this artifact and its key numbers.";
+const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
 
 /** Pre-fill — never send — the composer of a conversation opened by
  *  `/chat?artifact=`, and focus it. A GET never sends a message on the

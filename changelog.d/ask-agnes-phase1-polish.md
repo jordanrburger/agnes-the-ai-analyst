@@ -2,7 +2,7 @@
 - **A chat opened with "Discuss in Agnes" now shows which artifact it is
   about.** A "Discussing: <title> (vN)" line with a link back to the artifact
   sits above the conversation, and comes back when the conversation is
-  reopened. The composer is pre-filled with "Summarise this artifact and its
+  reopened. The composer is pre-filled with "Summarize this artifact and its
   key numbers." but nothing is sent until you press send.
   `POST /api/chat/sessions` and each row of `GET /api/chat/sessions` carry a
   new nullable `subject` field (`{kind, title, version, url}`), which is

@@ -83,7 +83,7 @@ def test_leaving_a_conversation_clears_the_line():
 
 def test_the_deep_link_prefills_but_never_sends():
     prefill = _fn("_prefillArtifactStarter")
-    assert "Summarise this artifact and its key numbers." in _chat()
+    assert "Summarize this artifact and its key numbers." in _chat()
     assert "_setComposerText(" in prefill
     assert ".focus()" in prefill
     # A GET never auto-sends: no submit, no send call.
