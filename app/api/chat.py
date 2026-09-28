@@ -1027,6 +1027,10 @@ async def open_in_full_chat(
             profile_subject_id=ref,
             agent_id=_default_agent_id(user["id"]),
             profile_context=context_text,
+            # The source stays out of the create's empty-session sweep: an
+            # EMPTY companion whose runner the retry below released would
+            # otherwise be archived by the create that copies it.
+            keep_session_ids={chat_id},
         )
 
     try:

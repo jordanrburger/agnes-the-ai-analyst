@@ -545,8 +545,7 @@ def test_open_in_full_chat_releases_the_companions_runner_when_it_holds_the_last
     holding a slot. The companion's runner is released first (the row stays,
     never archived, so the page can resume it) and the create is retried.
     The companion carries a transcript, as one the page offers the button
-    on does — an EMPTY released conversation is the empty-session GC's to
-    archive on the next create, like any other."""
+    on does."""
     companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
     rows = _seed_transcript(api, companion_id)
     mgr = api["client"].app.state.chat_manager
@@ -632,3 +631,19 @@ def test_the_finder_prefers_the_newest_conversation_that_has_a_message(api):
     assert [r["id"] for r in _find(api, "shr_cur", 3).json()] == [fresh]
     # Neither row was archived or deleted by any of this.
     assert api["repo"].get_session(first).archived is False and api["repo"].get_session(fresh).archived is False
+
+
+def test_open_in_full_chat_does_not_let_the_empty_session_sweep_archive_a_released_empty_companion(api, monkeypatch):
+    """Devin: releasing an EMPTY companion and retrying the create let
+    `create_session`'s empty-session sweep archive the very session being
+    copied. The source is excluded from that sweep for this create
+    (`keep_session_ids`), so it stays resumable — with nothing copied."""
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    mgr = api["client"].app.state.chat_manager
+    kills = _cap_stub(monkeypatch, mgr, counted=(companion_id,), fits_after_release=True)
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["messages_copied"] == 0
+    assert kills == [(companion_id, "open_in_full_chat", False)]
+    row = api["repo"].get_session(companion_id)
+    assert row is not None and row.archived is False

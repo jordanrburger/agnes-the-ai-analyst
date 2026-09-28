@@ -1984,8 +1984,16 @@ class ChatManager:
         preview_skill: dict | None = None,
         profile_context: str | None = None,
         profile_context_json: dict | None = None,
+        keep_session_ids: set[str] | None = None,
     ) -> ChatSession:
-        """``profile_context`` is the RENDERED context text (spawn-time only,
+        """``keep_session_ids``: sessions the empty-session sweep below must
+        spare for THIS create even though they are neither live nor the
+        new row — open-in-full-chat names the companion it is copying,
+        whose runner it may just have released (an empty companion would
+        otherwise be archived under the reader by the very create that
+        copies it).
+
+        ``profile_context`` is the RENDERED context text (spawn-time only,
         shared through the KV); ``profile_context_json`` is the companion's
         durable binding, persisted on the row (0171) and authoritative over
         the former for that profile — see ``app/chat/artifact_companion.py``."""
@@ -2115,7 +2123,7 @@ class ChatManager:
                 self._repo.archive_empty_user_sessions(
                     user_email,
                     surface=Surface.WEB,
-                    exclude_ids={created.id, *open_ids},
+                    exclude_ids={created.id, *open_ids, *(keep_session_ids or ())},
                 )
             except Exception:
                 logger.exception(
