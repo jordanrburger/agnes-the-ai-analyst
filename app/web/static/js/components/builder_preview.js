@@ -98,6 +98,13 @@
     var msg = String(raw == null ? '' : raw).trim();
     var k = String(kind == null ? '' : kind).trim();
     var both = k + ' ' + msg;
+    /* A companion session (the artifact "Ask Agnes" page) is re-checked on
+       every turn against the reader's access and the artifact's chat
+       setting; the server refuses a turn — as a nack or an error — with
+       this kind when either is gone. Nothing to retry: say what changed. */
+    if (/companion_access/i.test(both)) {
+      return 'This conversation is closed — you no longer have access, or chat was turned off.';
+    }
     if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
       return who + ' needs a chat engine, and none is configured on this instance — ' +
         'an admin sets one up. Your work is saved either way.';
@@ -356,6 +363,15 @@
                 console.error(label + ': preview engine error', frame);
                 state.err = errorCopy(frame.message, frame.kind, opts.noun);
                 state.stream = ''; state.busy = false; onUpdate();
+              } else if (frame.type === 'user_message_nack') {
+                /* The server refused the turn before it ran (a companion
+                   session's access gate, a sender limit): the message the
+                   pane shows was never delivered, so unlock the composer and
+                   say why. `reason` is the nack's kind; `kind`/`message` are
+                   read too so a richer nack reads the same way an error does. */
+                console.error(label + ': message refused', frame);
+                state.err = errorCopy(frame.message, frame.reason || frame.kind, opts.noun);
+                state.stream = ''; state.busy = false; onUpdate();
               }
             };
             /* A socket that dies BEFORE it opens has to fail the open, not
@@ -421,7 +437,12 @@
        with the open error (its `status`/`kind` set, see above) when no
        session could be started. A caller that only renders can ignore it —
        the pane state already says what happened. */
-    function send(text) {
+    /* `extra`, when given, is spread into the frame beside `text` — the
+       companion page adds a `selection` this way ({exact, prefix, suffix},
+       the quote the reader staged from the framed document, which the
+       server re-verifies). A call without it sends exactly the frame it
+       always did. */
+    function send(text, extra) {
       if (!text || state.busy) return Promise.resolve(false);
       return new Promise(function (resolve, reject) {
         open(function () {
@@ -432,7 +453,7 @@
           }
           // Frame shape is the web-chat protocol's, not this module's — see
           // app/api/notifications_ws.py and the chat page's own sender.
-          state.socket.send(JSON.stringify({ type: 'user_msg', text: text }));
+          state.socket.send(JSON.stringify(Object.assign({ type: 'user_msg', text: text }, extra || {})));
           state.msgs.push({ role: 'user', text: text });
           state.draft = ''; state.busy = true; state.err = null; state.stream = '';
           onUpdate();

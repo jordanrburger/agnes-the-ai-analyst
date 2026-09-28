@@ -2007,6 +2007,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
+    "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --

@@ -22523,6 +22523,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/artifacts/{artifact_id}/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifact Ask Page
+         * @description `/artifacts/{ref}/ask` — the "Ask Agnes" companion page (design
+         *     spec 2026-09-27 §5.7): the artifact framed on the left, a companion chat
+         *     grounded in it docked on the right.
+         *
+         *     ``ref`` is the artifact's internal id or its share id, resolved and
+         *     gated exactly as "Discuss in Agnes" is (``resolve_agent_artifact`` +
+         *     ``agent_read_level``): a grant, or — by the CURRENT share id only — a
+         *     public link a signed-in person may open on the reader host, so a rotated
+         *     link cuts the companion off with the link. Unreadable is the ordinary
+         *     404 page, never a 403 (the existence non-leak every artifact surface
+         *     keeps). Readable but not askable — the instance switch off, the artifact
+         *     not opted in, or a caller who may not start a chat (a restricted
+         *     principal, a user without the chat grant) — renders a plain refusal
+         *     with the way back, never the chat.
+         */
+        get: operations["artifact_ask_page_artifacts__artifact_id__ask_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/admin/tokens": {
         parameters: {
             query?: never;
@@ -76550,6 +76583,42 @@ export interface operations {
     artifact_detail_page_artifacts__artifact_id__get: {
         parameters: {
             query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifact_ask_page_artifacts__artifact_id__ask_get: {
+        parameters: {
+            query?: {
+                /** @description A published version to ask about (default: the head) */
+                v?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

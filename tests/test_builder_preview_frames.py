@@ -311,3 +311,64 @@ def test_a_session_the_server_no_longer_has_is_replaced_by_a_fresh_one():
 """
     )
     assert out["sid"] == "s2" and out["sockets"] == 2
+
+
+def test_send_without_extras_sends_exactly_the_frame_it_always_did():
+    """`send(text, extra)` grew a second argument for the artifact companion
+    page; a caller that passes none must put the byte-identical frame on the
+    socket — the two builder pages and their tests depend on it."""
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  console.log(JSON.stringify({ raw: JSON.stringify(ws.sent[0]), keys: Object.keys(ws.sent[0]) }));
+})();
+"""
+    )
+    assert out["raw"] == '{"type":"user_msg","text":"hello"}'
+    assert out["keys"] == ["type", "text"]
+
+
+def test_send_with_a_selection_puts_it_on_the_user_msg_frame():
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  const sel = { exact: 'US revenue', prefix: 'the ', suffix: ' bar' };
+  const sent = p.send('why so high?', { selection: sel }); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  console.log(JSON.stringify({ frame: ws.sent[0], shown: p.state.msgs.map((m) => m.text) }));
+})();
+"""
+    )
+    assert out["frame"] == {
+        "type": "user_msg",
+        "text": "why so high?",
+        "selection": {"exact": "US revenue", "prefix": "the ", "suffix": " bar"},
+    }
+    assert out["shown"] == ["why so high?"]
+
+
+def test_a_companion_access_refusal_reads_as_a_closed_conversation():
+    """The server re-checks a companion session's access on every turn and
+    refuses with kind `companion_access` — as a nack before the turn runs,
+    or as an error. Both unlock the composer and say what changed."""
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '', noun: 'The companion' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'user_message_nack', client_msg_id: null, reason: 'companion_access' });
+  const afterNack = { busy: p.state.busy, err: p.state.err };
+  const sent2 = p.send('again'); await tick(); await tick(); await sent2; await tick();
+  ws.frame({ type: 'error', kind: 'companion_access', message: '' });
+  console.log(JSON.stringify({ afterNack, afterError: { busy: p.state.busy, err: p.state.err } }));
+})();
+"""
+    )
+    closed = "This conversation is closed — you no longer have access, or chat was turned off."
+    assert out["afterNack"] == {"busy": False, "err": closed}
+    assert out["afterError"] == {"busy": False, "err": closed}

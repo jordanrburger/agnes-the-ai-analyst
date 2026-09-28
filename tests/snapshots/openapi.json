@@ -87343,6 +87343,83 @@
         ]
       }
     },
+    "/artifacts/{artifact_id}/ask": {
+      "get": {
+        "description": "`/artifacts/{ref}/ask` \u2014 the \"Ask Agnes\" companion page (design\nspec 2026-09-27 \u00a75.7): the artifact framed on the left, a companion chat\ngrounded in it docked on the right.\n\n``ref`` is the artifact's internal id or its share id, resolved and\ngated exactly as \"Discuss in Agnes\" is (``resolve_agent_artifact`` +\n``agent_read_level``): a grant, or \u2014 by the CURRENT share id only \u2014 a\npublic link a signed-in person may open on the reader host, so a rotated\nlink cuts the companion off with the link. Unreadable is the ordinary\n404 page, never a 403 (the existence non-leak every artifact surface\nkeeps). Readable but not askable \u2014 the instance switch off, the artifact\nnot opted in, or a caller who may not start a chat (a restricted\nprincipal, a user without the chat grant) \u2014 renders a plain refusal\nwith the way back, never the chat.",
+        "operationId": "artifact_ask_page_artifacts__artifact_id__ask_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A published version to ask about (default: the head)",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A published version to ask about (default: the head)",
+              "title": "V"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifact Ask Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/auth/admin/tokens": {
       "get": {
         "operationId": "admin_list_tokens_auth_admin_tokens_get",

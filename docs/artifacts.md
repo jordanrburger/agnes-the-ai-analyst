@@ -1912,6 +1912,73 @@ through approval cards); narrowing the reader by a `selected`-scoped pin's
 scope (reader ∩ agent scope); resuming a companion from the artifact page
 (`RESUMABLE_PROFILES` does not include it yet).
 
+**The companion page** (`GET /artifacts/<ref>/ask`, `app/web/router.py::
+artifact_ask_page`, template `artifact_ask.html`, script
+`js/artifact_ask.js`) is what both entry points open: the artifact framed on
+the left, the companion chat docked on the right, stacked on narrow screens.
+
+- *Access.* `<ref>` is the internal id or the share id, resolved and gated
+  exactly as "Discuss in Agnes" (`resolve_agent_artifact` +
+  `agent_read_level`): a grant, or — by the CURRENT share id only — a public
+  link a signed-in person may open on the reader host. Anything unreadable
+  is the ordinary 404 page (never a 403). Readable but not askable — the
+  instance switch off, `chat_enabled` off, or a reader who may not start a
+  chat (a restricted principal, a user without the chat grant,
+  `user_may_start_chat`) — renders a plain refusal with the way back to the
+  artifact (and "Discuss in Agnes" when the reader could use it), never the
+  chat. `?v=N` opens a published version the reader can read (an unpublished
+  number is a 404); the default is the head. The route is
+  `exempt:ui_support` in `READ_POSTURE`.
+- *The frame.* The page mints a one-time ask code (`POST
+  /api/artifacts/{id}/embed-codes`, `purpose: "ask"`, one version) and sets
+  the iframe to `<reader url>/v/<n>/embed?c=<code>&ask=1`, the way the
+  compare modal builds its frames; a reload mints afresh, and a `409
+  artifact_chat_disabled` from the mint turns the page into the refusal in
+  place. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
+  the author's document runs in an opaque origin.
+- *Selection.* The toolbar's *Select* mode is Off (default) or Text (pick
+  and region are phase 3). The page tells the frame the mode with a
+  `postMessage` to target origin `"*"` — the sandboxed frame's origin is
+  `null`, no named origin can address it, and the message carries only the
+  mode. A frame message is accepted only when `event.source` is the frame's
+  window AND `event.origin` is the literal `"null"` (what an opaque origin
+  serialises to) or the reader host's origin; then the shape is checked and
+  every field re-capped (`exact` ≤ 2000, `prefix`/`suffix` ≤ 64 — over the
+  cap is dropped, never trimmed). A selection is only staged, as a
+  text-only chip above the composer with a remove button; it is sent with
+  the reader's next message as `selection` on the `user_msg` frame
+  (`BuilderPreview.send(text, {selection})`) and nothing runs or is charged
+  until Send. Later versions of this page may reuse the same server-side
+  verification the comment anchor uses.
+- *The chat.* A `BuilderPreview` session created with
+  `{profile: "artifact-companion", profile_context: {artifact_id: <ref as
+  given>, version: <n>}}` on the web surface, no `agent_slug` (a pinned
+  agent is applied server-side). Assistant Markdown is rendered by
+  `AgnesIssueMarkdown.render` — an AST built with `createElement`, never an
+  HTML string — and every link shows its full URL beside its label. A turn
+  the server refuses with kind `companion_access` (a nack or an error) reads
+  "This conversation is closed — you no longer have access, or chat was
+  turned off". On load the page looks for the reader's live companion
+  session on this artifact (`GET /api/chat/sessions?profile=artifact-
+  companion&subject=<ref>`) and adopts it with its transcript only when the
+  row reports the version it is bound to (`profile_context.version`) and
+  that is this page's version — a companion session is pinned to one
+  version, and *Switch to latest* (`?v=<head>`) starts a new one. The
+  listing does not project `profile_context` yet, so a page load currently
+  starts a fresh session.
+- *Headers.* The page sends its own Content-Security-Policy — the site
+  default's three clauses restated (`frame-ancestors 'none'; object-src
+  'none'; base-uri 'self'`) plus `img-src 'self' data:` (an assistant answer
+  is model output; a Markdown image in it must never fetch a remote URL from
+  the reader's browser) and `frame-src <reader host origin>` (the one frame
+  the page may open). Under that image policy the rail shows the reader's
+  initials instead of an OAuth avatar and an externally hosted
+  `instance_favicon` falls back to the built-in icon; operator
+  `custom_scripts` that load remote images do not load on this page.
+- *"Open in full chat"* is a reserved slot in the toolbar (`#ask-open-full`)
+  until the endpoint that copies the conversation into a full-policy session
+  lands.
+
 ### `artifact-publisher` skill
 
 Ported from the Hub's own skill, bundled in the built-in marketplace

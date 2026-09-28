@@ -5024,6 +5024,9 @@ KNOWN_UNTESTED = {
     "GET /artifacts/design-systems",
     "GET /artifacts/handoff",
     "GET /artifacts/{artifact_id}",
+    # The "Ask Agnes" companion page — access matrix, refusal states and
+    # its per-page CSP in tests/test_artifacts_ask_page.py.
+    "GET /artifacts/{artifact_id}/ask",
     "POST /api/chat/sessions/{chat_id}/files/publish",
     "POST /api/collections/{collection_id}/files/{file_id}/publish",
     # Ask Agnes in Artifacts, phase 1 — the agent read surface: both need a

@@ -15,3 +15,21 @@
   the "Discuss in Agnes" guard whenever the artifact's chat is available —
   same tab, linking the companion page `/artifacts/<share id>/ask`
   (`docs/artifacts.md` → *Companion chat ("Ask Agnes")*).
+- **The companion page, `/artifacts/<ref>/ask`.** The artifact framed on
+  the left (the reader host's ask-mode embed, opened with a one-time code
+  the page mints), a companion chat on the `artifact-companion` profile
+  docked on the right, stacked on narrow screens. Toolbar: a *Select* mode
+  (Off / Text — highlight a passage in the document and it is staged as a
+  text-only chip that rides along with the next question; nothing is sent
+  until Send), the version chip with *Switch to latest* when an older
+  version is open (`?v=N`, a new conversation per version), and the way
+  back to the artifact. The page is gated like "Discuss in Agnes" (a
+  public link opens by its current share id only; anything unreadable is
+  the ordinary 404) and shows a plain refusal — never the chat — when the
+  instance switch is off, the artifact has not opted in, or the reader may
+  not start a chat. It sends its own Content-Security-Policy
+  (`img-src 'self' data:` plus `frame-src <reader host>`), so an assistant
+  answer can never load a remote image; the rail avatar shows initials
+  there. `BuilderPreview.send(text, extra)` can now carry a `selection`
+  on the `user_msg` frame; every existing caller sends the same frame it
+  always did.

@@ -15679,6 +15679,122 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     )
 
 
+#: The companion page's Content-Security-Policy. It REPLACES the middleware's
+#: default (`app/middleware/security_headers.py` applies its `_CSP` with
+#: `setdefault`), so the three clauses that default would have carried are
+#: restated first, then the two this page adds: `img-src 'self' data:` — an
+#: assistant answer is model output, and a Markdown image in it must never
+#: fetch a remote URL from the reader's browser (a tracking pixel needs no
+#: click) — and `frame-src <reader host>`, the one origin the page may frame.
+#: What the image policy costs on this page is the rail's OAuth avatar and an
+#: externally hosted favicon; both degrade to their built-in fallbacks in the
+#: route below rather than the policy widening for them.
+_ASK_PAGE_CSP_BASE = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; img-src 'self' data:"
+
+
+def _ask_page_csp(reader_origin: str) -> str:
+    return f"{_ASK_PAGE_CSP_BASE}; frame-src {reader_origin or "'none'"}"
+
+
+@router.get("/artifacts/{artifact_id}/ask", response_class=HTMLResponse)
+async def artifact_ask_page(
+    artifact_id: str,
+    request: Request,
+    v: str | None = Query(None, description="A published version to ask about (default: the head)"),
+    user: dict = Depends(get_current_user),
+):
+    """`/artifacts/{ref}/ask` — the "Ask Agnes" companion page (design
+    spec 2026-09-27 §5.7): the artifact framed on the left, a companion chat
+    grounded in it docked on the right.
+
+    ``ref`` is the artifact's internal id or its share id, resolved and
+    gated exactly as "Discuss in Agnes" is (``resolve_agent_artifact`` +
+    ``agent_read_level``): a grant, or — by the CURRENT share id only — a
+    public link a signed-in person may open on the reader host, so a rotated
+    link cuts the companion off with the link. Unreadable is the ordinary
+    404 page, never a 403 (the existence non-leak every artifact surface
+    keeps). Readable but not askable — the instance switch off, the artifact
+    not opted in, or a caller who may not start a chat (a restricted
+    principal, a user without the chat grant) — renders a plain refusal
+    with the way back, never the chat.
+    """
+    from app.instance_config import artifacts_config
+
+    cfg = artifacts_config()
+    if not cfg.get("enabled"):
+        return RedirectResponse(url="/", status_code=302)
+
+    from app.api.artifacts import _service
+    from app.api.chat import user_may_start_chat
+    from app.artifacts import pages as artifact_pages
+    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+    from app.instance_config import artifact_chat_enabled
+
+    pub = resolve_agent_artifact(artifact_id)
+    level = agent_read_level(user, pub, artifact_id) if pub else None
+    if pub is None or level is None or not at_least(level, "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    svc = _service()
+
+    versions = svc.repo.list_versions(pub["id"])
+    live = {int(row["number"]) for row in versions}
+    head = pub.get("head_version")
+    # `?v=N` must name a PUBLISHED version the reader can read; anything
+    # else — an unpublished number, a deleted one, garbage — is the same 404
+    # an unknown artifact gets. No `v` is the head.
+    if v is None:
+        number = int(head) if head is not None else None
+    else:
+        try:
+            number = int(v)
+        except ValueError:
+            number = None
+        if number is None or number not in live:
+            raise HTTPException(status_code=404, detail={"error": "version_not_found"})
+
+    host = (cfg.get("host") or "").strip().lower().rstrip(".")
+    reader_origin = f"https://{host}" if host else ""
+    decorated = svc._decorated(pub)
+    may_chat = user_may_start_chat(request.app, user)
+    ask_available = bool(artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and number is not None)
+
+    chrome = _chrome_ctx(request, user)
+    favicon = chrome.get("instance_favicon")
+    resp = templates.TemplateResponse(
+        request,
+        "artifact_ask.html",
+        {
+            **chrome,
+            # `img-src 'self' data:` (see `_ASK_PAGE_CSP_BASE`): an externally
+            # hosted favicon and the rail's OAuth avatar would render broken,
+            # so this page shows the built-in icon and initials instead.
+            "instance_favicon": favicon if isinstance(favicon, str) and favicon.startswith("/") else None,
+            "avatar_initials_only": True,
+            "pub": decorated,
+            "ref": artifact_id,
+            "level": level,
+            "version": number,
+            "head_version": head,
+            "ask_available": ask_available,
+            "reader_url": decorated.get("url") or "",
+            "reader_origin": reader_origin,
+            "latest_url": (
+                f"{artifact_pages.ask_page_path(artifact_id)}?v={int(head)}"
+                if head is not None and number is not None and int(head) != number
+                else None
+            ),
+            # The full-chat door, offered on the refusal state to a reader who
+            # could use it — the same link the reader menu's "Discuss in
+            # Agnes" carries, by share id.
+            "discuss_url": (
+                f"/chat?artifact={quote(str(pub['share_id']), safe='')}" if may_chat and pub.get("share_id") else None
+            ),
+        },
+    )
+    resp.headers["content-security-policy"] = _ask_page_csp(reader_origin)
+    return resp
+
+
 @router.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)
 async def _catch_all_404(request: Request, full_path: str):
     """Catch-all 404 for unmatched routes.

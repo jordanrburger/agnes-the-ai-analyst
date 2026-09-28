@@ -74,6 +74,13 @@ user sees there, and when to send them.
   default (`artifacts.enabled`); the rail entry is hidden and these pages
   redirect home when the feature is off. A `.html` or `.md` chat file or
   Library file also has its own *Publish* action that lands here.
+- `/artifacts/{id}/ask` — "Ask Agnes" for one artifact: the document
+  framed on the left, a companion chat grounded in it on the right. Opened
+  from the artifact's *Ask* button or the reader menu's *Ask Agnes*; only
+  offered when the instance switch `artifacts.chat.enabled` is on and an
+  Editor turned chat on for that artifact. *Select: Text* stages a
+  highlighted passage as a chip that rides along with the next question;
+  `?v=N` asks about an older version (a new conversation per version).
 - `/me/artifact-watches` — the artifacts the user watches and the delivery
   channels (their URL or their agent) change digests go to: test, pause or
   remove a channel, add a new one, and stop watching an artifact.

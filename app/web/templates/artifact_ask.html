@@ -1,0 +1,156 @@
+{% extends "base_ds.html" %}
+{#
+  The "Ask Agnes" companion page (design spec 2026-09-27 §5.7): the artifact
+  framed on the left, a companion chat grounded in it docked on the right,
+  stacked on narrow screens. Route: `artifact_ask_page` in app/web/router.py.
+
+  Trust boundary. The frame is the reader host's ask-mode embed, sandboxed
+  with `allow-scripts` only, so the author's document runs in an opaque
+  origin and reaches this page through `postMessage` alone. Everything it
+  posts is a CLAIM: js/artifact_ask.js checks `event.source`, the origin,
+  the shape and the caps, and renders a selection as a text-only chip. The
+  chat is a `BuilderPreview` session on the `artifact-companion` profile;
+  assistant Markdown goes through `AgnesIssueMarkdown.render` (an AST built
+  with createElement — no HTML string, no innerHTML). The page's own CSP
+  (router: `_ask_page_csp`) keeps remote images out of the transcript.
+#}
+{% block title %}Ask {{ instance_brand_short or 'Agnes' }} — {{ pub.title }} — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block container_modifier %}container--wide{% endblock %}
+{% block head_extra %}
+<style>
+  .ask-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .ask-head .page-title { margin: 0; }
+  .ask-head__doc { color: var(--ds-text-muted); font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+  .ask-back { font-size: 13px; color: var(--ds-text-muted); text-decoration: none; }
+  .ask-back:hover { color: var(--ds-text-primary); text-decoration: underline; }
+  .ask-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 8px 12px;
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); margin-bottom: 12px; }
+  .ask-mode { display: flex; align-items: center; gap: 10px; margin: 0; padding: 0; border: 0; }
+  .ask-mode legend { float: left; font-size: 13px; color: var(--ds-text-muted); padding: 0; margin-right: 4px; }
+  .ask-mode label { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; cursor: pointer; min-height: 24px; }
+  .ask-version { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+  .ask-version__chip { display: inline-block; padding: 2px 9px; border-radius: var(--ds-radius-pill);
+    background: var(--ds-assistant-soft); color: var(--ds-assistant-dark); font-weight: 600; }
+  .ask-toolbar__spacer { flex: 1; }
+  .ask-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 14px; min-height: 70vh; }
+  .ask-frame-pane { position: relative; display: flex; flex-direction: column; min-height: 60vh;
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); overflow: hidden; background: var(--ds-surface); }
+  .ask-frame-pane iframe { flex: 1; width: 100%; min-height: 60vh; border: 0; background: var(--ds-surface); }
+  .ask-frame-status { padding: 12px 14px; font-size: 13px; color: var(--ds-text-muted);
+    border-bottom: 1px solid var(--ds-border); background: var(--ds-bg); }
+  .ask-chat-pane { display: flex; flex-direction: column; min-height: 60vh; border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-btn); background: var(--ds-surface); overflow: hidden; }
+  .ask-transcript { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .ask-empty { color: var(--ds-text-muted); font-size: 13.5px; line-height: 1.5; }
+  .ask-msg { display: flex; gap: 10px; font-size: 14px; line-height: 1.55; }
+  .ask-msg__dot { width: 18px; height: 18px; border-radius: 6px; background: var(--ds-assistant); flex-shrink: 0; margin-top: 3px; }
+  .ask-msg__text { min-width: 0; color: var(--ds-text-primary); overflow-wrap: anywhere; }
+  .ask-msg__text > :first-child { margin-top: 0; }
+  .ask-msg__text > :last-child { margin-bottom: 0; }
+  .ask-msg__text pre { white-space: pre-wrap; }
+  .ask-msg--me { justify-content: flex-end; }
+  .ask-msg--me .ask-msg__text { background: var(--ds-primary-light); border: 1px solid var(--ds-primary-line, var(--ds-border));
+    border-radius: 12px 12px 4px 12px; padding: 8px 12px; max-width: 85%; white-space: pre-wrap; }
+  .ask-msg--busy .ask-msg__text { color: var(--ds-text-muted); white-space: pre-wrap; }
+  .ask-msg__quote { display: block; margin: 0 0 6px; padding: 4px 8px; border-left: 3px solid var(--ds-assistant-line, var(--ds-border));
+    color: var(--ds-text-muted); font-size: 12.5px; white-space: pre-wrap; }
+  .ask-card { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 10px 12px; font-size: 13.5px; }
+  .ask-card__head { font-weight: 600; margin-bottom: 6px; }
+  .ask-card__cmd { white-space: pre-wrap; font-size: 12.5px; margin: 6px 0; }
+  .ask-card__acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .ask-card__opt { margin: 0 6px 6px 0; }
+  .ask-card__opt.is-on { outline: 2px solid var(--ds-primary); }
+  .ask-error { padding: 8px 14px; font-size: 13px; color: var(--ds-accent-danger-ink);
+    background: var(--ds-accent-danger-bg); border-top: 1px solid var(--ds-accent-danger-line); }
+  .ask-selection { display: flex; align-items: flex-start; gap: 8px; padding: 8px 14px; font-size: 12.5px;
+    border-top: 1px solid var(--ds-border); background: var(--ds-bg); }
+  .ask-selection__label { flex-shrink: 0; font-weight: 600; color: var(--ds-text-muted); }
+  .ask-selection__text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text-primary);
+    max-height: 4.5em; overflow: hidden; }
+  .ask-selection__clear { flex-shrink: 0; min-width: 24px; min-height: 24px; }
+  .ask-composer { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--ds-border); }
+  .ask-composer textarea { flex: 1; min-height: 44px; max-height: 160px; resize: vertical; font: inherit; padding: 8px 10px;
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-primary); }
+  .ask-refusal { max-width: 560px; }
+  .ask-refusal__acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
+  @media (max-width: 900px) {
+    .ask-layout { grid-template-columns: minmax(0, 1fr); }
+    .ask-frame-pane, .ask-frame-pane iframe { min-height: 50vh; }
+    .ask-chat-pane { min-height: 50vh; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="ask-head">
+  <a class="ask-back" href="/artifacts/{{ pub.id }}">← Back to the artifact</a>
+  <h1 class="page-title">Ask {{ instance_brand_short or 'Agnes' }}</h1>
+  <span class="ask-head__doc">{{ pub.title }}</span>
+</div>
+
+{% if not ask_available %}
+{# Readable, but not askable here: the instance switch is off, the artifact
+   has not opted in, or this reader may not start a chat. Never the chat. #}
+<div class="empty-state ask-refusal">
+  <p>Ask {{ instance_brand_short or 'Agnes' }} is not enabled for this artifact.</p>
+  <p class="ask-empty">An Editor turns it on in the artifact's <em>Ask {{ instance_brand_short or 'Agnes' }}</em> panel once the instance offers it.</p>
+  <div class="ask-refusal__acts">
+    <a class="btn btn-secondary" href="/artifacts/{{ pub.id }}">Back to the artifact</a>
+    {% if discuss_url %}
+    <a class="btn btn-secondary" href="{{ discuss_url }}">Discuss in {{ instance_brand_short or 'Agnes' }}</a>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<div id="ask-page" class="ask-page"
+     data-artifact-id="{{ pub.id }}" data-ref="{{ ref }}" data-share-id="{{ pub.share_id }}"
+     data-version="{{ version }}" data-head-version="{{ head_version or '' }}"
+     data-reader-url="{{ reader_url }}" data-reader-origin="{{ reader_origin }}"
+     data-brand="{{ instance_brand_short or 'Agnes' }}">
+  <div class="ask-toolbar" role="toolbar" aria-label="Companion controls">
+    <fieldset class="ask-mode" id="ask-mode">
+      <legend>Select</legend>
+      <label><input type="radio" name="ask-mode" value="off" checked> Off</label>
+      <label><input type="radio" name="ask-mode" value="text"> Text</label>
+    </fieldset>
+    <span class="ask-version">
+      <span class="ask-version__chip">v{{ version }}</span>
+      {% if latest_url %}<a href="{{ latest_url }}">Switch to latest</a>{% endif %}
+    </span>
+    <span class="ask-toolbar__spacer"></span>
+    {# Slot for "Open in full chat" — the next step adds the endpoint and
+       the button that copies this conversation into a full-policy session. #}
+    <span id="ask-open-full" class="ask-toolbar__slot" hidden></span>
+  </div>
+
+  <div class="ask-layout">
+    <section class="ask-frame-pane" aria-label="The artifact">
+      <div id="ask-frame-status" class="ask-frame-status" hidden></div>
+      {# No src: the page script mints a one-time ask code and sets it. #}
+      <iframe id="ask-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="{{ pub.title }}"></iframe>
+    </section>
+    <section class="ask-chat-pane" id="ask-chat" aria-label="Companion chat">
+      <div id="ask-transcript" class="ask-transcript" aria-live="polite">
+        <p class="ask-empty">Ask about what you see. Turn on <b>Select: Text</b>, highlight a passage in the document, and it rides along with your next question.</p>
+      </div>
+      <div id="ask-error" class="ask-error" role="alert" hidden></div>
+      <div id="ask-selection" class="ask-selection" hidden>
+        <span class="ask-selection__label">Selected</span>
+        <span id="ask-selection-text" class="ask-selection__text"></span>
+        <button type="button" class="btn btn-secondary btn-sm ask-selection__clear" id="ask-selection-clear" aria-label="Remove the selection">×</button>
+      </div>
+      <form id="ask-form" class="ask-composer">
+        <textarea id="ask-composer" rows="2" placeholder="Ask about this document…" aria-label="Your question"></textarea>
+        <button type="submit" class="btn btn-primary" id="ask-send">Send</button>
+      </form>
+    </section>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if ask_available %}
+<script src="{{ static_url('js/issue_markdown.js') }}" defer></script>
+<script src="{{ static_url('js/components/builder_preview.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_ask.js') }}" defer></script>
+{% endif %}
+{% endblock %}
