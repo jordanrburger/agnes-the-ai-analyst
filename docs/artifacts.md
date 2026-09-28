@@ -214,7 +214,8 @@ instance-wide, regardless of what an individual artifact's owner sets.
 | transfer ownership | – | – | – | – | – | yes |
 
 \* Editors can change non-content settings (the two comment toggles, reader
-menu, title, draft/final) and trash/restore; only the owner (or Admin) can
+menu, title, draft/final) and trash; only the owner (or Admin) can restore
+(a trashed artifact is invisible to everyone else), and only they can
 share, make the link public, set a password, rotate the link, or purge.
 (Through the API an Editor may still switch `instance_audience` between
 everyone signed in and the shared groups; the page leaves the whole link
@@ -237,18 +238,19 @@ the author folds into a new version), and these controls:
 
 | Control | Choices (stored value) |
 |---|---|
-| Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the groups above* (`instance` + `instance_audience=shared`) |
+| Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the people and groups above* (`instance` + `instance_audience=shared`) |
 | Anyone who can open it may comment | on (`comments_open=true`, default) · off — only Commenters and Editors may |
 | Comments are visible to everyone who can open it | on (`comments_visible=true`, default) · off — each person sees only their own; Editors see all |
-| Reader menu | on / off (`reader_menu`) — the small menu on the document |
 
-The owner (or an Admin) edits all of it; an Editor edits the toggles and the
-reader menu; anyone else sees the same section read-only. The **Lifecycle**
-panel keeps only Draft / Final (*Draft — work in progress; Final — the
-finished, agreed version; readers see a Final badge*), with a *coming soon*
-note about adding a Final artifact to the Library as company knowledge. One
-**Save access** writes only what changed, through the existing APIs: the
-toggles and reader menu through `PATCH /api/artifacts/{id}`, the link
+The owner (or an Admin) edits all of it; an Editor edits the toggles; anyone
+else sees the same section read-only. What a reader sees on the document
+itself — presentation and the reader menu — is a different question and
+lives in its own **For readers** panel (see below), not here. The
+**Lifecycle** panel keeps only Draft / Final (*Draft — work in progress;
+Final — the finished, agreed version; readers see a Final badge*), with a
+*coming soon* note about adding a Final artifact to the Library as company
+knowledge. One **Save access** writes only what changed, through the
+existing APIs: the toggles through `PATCH /api/artifacts/{id}`, the link
 through `instance_audience` on that PATCH plus `PUT
 /api/artifacts/{id}/visibility`, and the groups through one idempotent `PUT
 /api/sharing/artifact/{id}` carrying `group_ids` plus a `levels` map
@@ -256,17 +258,86 @@ through `instance_audience` on that PATCH plus `PUT
 case-insensitive; `read` just shares the group, anything else is `422
 invalid_level`). The server reconciles `artifact_grants` to exactly that
 end state, so removing a group also clears any Commenter/Editor role it
-held. The group picker offers the groups the caller may share into; a group
-shared by an Admin that the caller cannot share into is shown locked and
-preserved untouched — an owner can never revoke an Admin's grant from here.
-The same sharing endpoint also sits behind the sharing badge on the
-`/artifacts` list and the CLI/MCP. The whole request is validated before
-anything is written: every group in `group_ids` AND in `levels` must be one
-the caller may share into (`403 group_not_shareable`), and — because a
-Commenter/Editor role alone already lets the group read — both sets together
-are the audience the audience rule below checks (`409 audience_exceeded`).
-The page explains both refusals in plain words; a refused request leaves the
-sharing exactly as it was.
+held. The group picker offers the groups the caller may share into.
+
+**Removing is always allowed; adding is limited.** A group the caller cannot
+share into — one an Admin or a previous owner added, that the owner is not a
+member of — is *foreign*. The owner may always take it away: its row on the
+page keeps a live **Remove** (its role select is fixed — only an Admin can
+change it), and the save sends it as `remove_group_ids: [...]`, which removes
+the group on both layers (plain read and Commenter/Editor). A foreign group a
+request does not name is preserved untouched, so a client that only knows
+the caller's own groups (the sharing badge on the `/artifacts` list) can
+never revoke it by accident; one it sends back in `group_ids`/`levels` (the
+CLI and MCP tools send the full stored set) is kept, and may be lowered but
+never raised (`403 group_not_shareable`). A group both removed and kept in
+one request is `422 conflicting_group`. The same sharing endpoint also sits
+behind the sharing badge on the `/artifacts` list and the CLI/MCP
+(`agnes artifact share --remove G`, MCP `artifact_unshare`, both of which
+send `remove_group_ids`). The whole request is validated before anything is
+written: every group ADDED in `group_ids` or `levels` must be one the caller
+may share into (`403 group_not_shareable`), and — because a Commenter/Editor
+role alone already lets the group read — both sets together are the audience
+the audience rule below checks (`409 audience_exceeded`). Removal and
+narrowing are never refused by the audience rule. The page explains both
+refusals in plain words; a refused request leaves the sharing exactly as it
+was.
+
+**Artifacts are not granted through the admin grant API.** `POST
+/api/admin/grants` (and `agnes admin grant create`) refuses
+`resource_type=artifact` with `422 use_artifact_sharing` naming `PUT
+/api/sharing/artifact/{id}` and `agnes artifact share`, and `/admin/access`
+no longer offers the type. The sharing API is the one writer: it takes the
+artifact's reach lock, checks the live-data audience and bumps
+`share_generation`, none of which a generic grant did. Artifact rows already
+in `resource_grants` keep granting read and stay listable and revocable
+there.
+
+**Sharing with individual people.** Alongside groups, the owner (or an
+Admin) can grant a Reader, Commenter or Editor role directly to named
+people — a **People with access** table right below **Groups with
+access**, visible only to the owner/Admin (unlike the group list, which
+every viewer sees read-only: naming an individual is a step further than
+naming a group). An **Add person** field does a type-ahead search
+(`GET /api/artifacts/people?q=&limit=`, open to any signed-in user, 2-64
+character query, active human accounts only, rate-limited); a person just
+added starts as Reader until the role is changed and saved. `PUT
+/api/sharing/artifact/{id}` carries the desired direct grants as `users:
+[{email, level}]`; for artifacts its `group_ids` becomes optional — omitted
+leaves groups untouched, `[]` clears them — so a people-only save can never
+revoke groups by accident, and the two also compose: a request can change
+both in one call. An email that is not an active human user answers `422
+unknown_user`; service accounts are refused. Adding a person the live-data
+audience does not cover is refused the same way an ungranted group is
+(`409 audience_exceeded`, naming the person). The audience rule judges only
+what a request widens: a request that only narrows — removes groups or
+people, lowers a role, adds nothing — is never refused, even when stored
+sharing it leaves in place is already uncovered (the account's audience
+narrowed after it was written); a request that adds a group is checked
+against the full resulting audience; one that only adds or raises people
+is checked for those people alone. A group's role does not change who
+reaches the artifact, so raising it is not a widening. `group_ids` without
+`levels` is the desired end state for groups too: a group it leaves out
+also loses its Commenter/Editor role, and a kept group keeps its role. Groups, group levels, direct
+grants and the data-token invalidation commit together in one transaction.
+
+Adding someone directly, or raising their existing role, emails them (when
+SMTP is configured) with the artifact title, the new role and the reader
+link, and messages their linked Telegram or Slack — Telegram takes
+priority when both are linked, so a dual-linked person gets one message,
+not two. Removing or lowering access sends nothing, and a delivery failure
+never fails the share. Nothing sent ever carries a password, data token,
+query result, review finding or document content. Until a person opens the
+artifact for the first time, it shows a "New" badge for them in *Shared
+with me* — a marker on their own grant, so it is unaffected by opt-in
+readership tracking and clears the moment they visit, whether or not they
+opt in to being counted as a reader.
+
+CLI: `agnes artifact share <id> --user alice@example.com --level commenter`
+and `--remove-user alice@example.com` (both repeatable), alongside the
+existing `--group`/`--remove`. MCP: `artifact_share`/`artifact_unshare`
+take a `users` argument of emails, and `artifact_share_get` returns the
+direct grants.
 
 ## Live data
 
@@ -383,7 +454,32 @@ issue time, expiry and the admin whose view-as governs it, or the PAT's id.
 A view-as change, a logout / session revocation, a deactivation of the
 reader or of the admin behind a view-as session, or a revoked PAT ends it on
 the next call, and it never outlives its session cookie. A token without a
-binding is refused. The data token — like the viewer cookie and the unlock
+binding is refused. A page left open keeps its data by **renewing** the
+token: at two thirds of its lifetime (the tag's `data-token-ttl`) the helper
+posts the still-valid token to `POST /p/{share_id}/data/token`, which re-runs
+every check above plus the password gate (a password set since the page was
+rendered refuses renewal unless the reader manages the artifact) and answers
+a fresh token with the same binding (`sub`, `art`, `ver`, `qh`, `gen`, `vas`,
+`bnd`). An expired token is never renewed, and a cookie-bound token's
+renewals stop at the reader session's own expiry. A renewal that fails
+without a verdict (network error, `429`, `5xx`) is retried with backoff
+(5 s doubling to 60 s) while the current token is still valid, and the helper
+disconnects only if the token's expiry passes with no successful renewal. A
+refused renewal (`401`/`403`/`404`/`409`) is
+final: the helper stops (including `Agnes.live()` polling) and sends no
+further request — `Agnes.data()`/`Agnes.refresh()` reject at once with
+`code: "disconnected"` and `freshness().can_refresh` is `false`;
+`Agnes.freshness().disconnected` turns true and the status bar — present on
+every document, whether or not the reader menu is on — says "Live data
+disconnected. Reload this page to reconnect live data." (the menu, when
+shown, only marks the data as disconnected). Concurrent `Agnes.refresh()` calls
+— for example two panels loading cold in `viewer` mode — share one request in
+flight. A `shared` refresh whose worker job is still running after 60 s
+resolves with `status: "pending"`, but the helper keeps following the job
+(backoff growing to 30 s) for up to the `max_wait_s` the refresh answer
+carries — the worker's own ceiling for one run, every query of a full bundle
+at the configured query timeout plus margin — and fires `onData` when the
+new snapshot lands. The data token — like the viewer cookie and the unlock
 cookie — is a reader-host credential only: the main origin's resolver
 accepts an allowlist of token types
 (`app/auth/pat_resolver.py::GENERAL_AUTH_TOKEN_TYPES`) and refuses all three,
@@ -650,6 +746,23 @@ data the same way; the `artifacts-refresh` job re-checks the rule too before
 it runs anything. `viewer` mode and `none` have nothing to check — a
 `viewer` refresh runs as the reader themselves, never a service account.
 
+**What an `audience_exceeded` refusal says.** Every refusal a person can act
+on — the sharing PUT, `PUT …/data-settings`, `PATCH` of `instance_audience`,
+`PUT …/visibility`, and an Admin's ownership transfer — carries who is not
+covered: `uncovered_groups` (`[{group_id, name}]`; `Everyone` when a public or
+instance-wide link is what reaches past the account), `uncovered_people`
+(`[{user_id, name}]`, never an email — named to the owner and Admins only; an
+Editor gets `uncovered_people_count` instead, the same rule as the detail
+page's People list) and `owner_uncovered`. Its `hint` names them and lists
+the three ways out: remove those grants, ask an admin to widen the service
+account's artifact audience, or switch live data to per-reader (`viewer`)
+mode. The link setting is judged on the RESULTING audience, so narrowing it
+(public → signed-in, everyone → the people and groups above) is still
+refused while stored sharing is uncovered — the refusal then says the
+artifact is *already* shared too widely rather than that the change would
+widen it. The detail page shows that text in place of a generic error. The
+live-data refusals a reader's own data call gets stay generic.
+
 ## The artifacts list
 
 `/artifacts` (and `GET /api/artifacts`, `agnes artifact list`, MCP
@@ -682,9 +795,36 @@ Search (`q`) matches the title, the owner's name or email, the caller's
 own tags and the head version's [summary and keywords](#summaries-and-keywords),
 as a literal case-insensitive substring over the whole set, not just the
 visible page. Filters: status (draft / final / trash — trashed artifacts
-only show under the trash filter on the page), *has live data*, one of the
+only show under the trash filter on the page, and only to their owner and
+Admins), *has live data*, one of the
 caller's tags, and one keyword of the head version (`keyword`, exact). Sort by updated, created, opens or title;
 pages of 50 (200 when grouped).
+
+`owner` (`GET /api/artifacts?owner=<user_id>`, `agnes artifact list --owner
+<user_id>`, MCP `artifact_list(owner=…)`) is a separate, EXACT
+`owner_user_id` filter — not to be confused with `q`, which only ORs an
+owner name/email substring in with title, summary, keywords and tags and so
+cannot answer "everything owned by X". On the page, clicking an owner's name
+in the Owner column (including "You") sets this filter, clears any active
+`q` (an owner substring match would otherwise pull other owners' rows back
+in) and resets to page one, keeping every other active filter; a removable
+"Owner: <name>" chip appears next to the filter bar while it is active. An
+id that does not exist, or one whose artifacts are not visible to the
+caller, returns the same empty page as any other filter matching nothing —
+never a `404` or other existence signal.
+
+The page's search box also suggests owners as you type (a word-prefix,
+case- and accent-insensitive match on the name and the email's local part;
+choosing one applies the `owner` filter above and drops `q`). The candidates
+are embedded in the page, not fetched: the distinct owners of what the
+current view and its structured filters could list
+(`ArtifactsPgRepository.list_view_owners`, the same visibility predicate as
+the list, without `q`, `owner` or paging, capped at 500 by name), so a
+suggestion never names an owner whose artifacts the caller cannot read, and
+neither a zero-result search nor an active owner filter hides the others.
+Without JavaScript, a submitted search that word-prefix-matches owners in
+that set shows up to three "Show only artifacts owned by …" links instead;
+the search itself is never reinterpreted as an owner filter.
 
 Each row carries the head version's summary as one muted line under the
 title (cut with an ellipsis, the full text on hover), its owner, reach
@@ -855,12 +995,16 @@ has one notifications section, and what it is depends on who you are there:
 
 Each event checkbox says what it means: *New version* (a new version was
 published), *Comment* (someone commented — on a passage or on the whole
-document — or a comment's status changed), *Read* (someone opened it).
+document — or a comment's status changed), *Read* (someone opened it),
+*Expiry* (the scheduled [expiry reminder](#expiry-reminders); URL webhooks
+only).
 
 URL webhooks are wave 2 (spec §3), manage-only, up to
 `artifacts.limits.max_webhooks_per_artifact` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
-non-empty subset of `read`/`version`/`comment`) validates the
+non-empty subset of `read`/`version`/`comment`/`expiry`; omitted, it is
+`read`/`version`/`comment` — `expiry` is opt-in only, in the API, the CLI
+and the MCP tool alike) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
 resolved address must be public) and returns the signing **secret once**.
@@ -1240,12 +1384,186 @@ comments, no content updates, for everyone including the owner (the owner
 can reopen it to `draft`). Settings that don't touch content — sharing,
 password, rotation, trash — stay allowed on a `final` artifact.
 
+**Expiry.** A `final` artifact may carry `expires_at`; a `draft` may not
+(`422 expiry_requires_final`), and every transition away from `final` —
+reopen to draft, trash, restore — clears it. `expires_at` is exclusive: a
+date-only input means the end of that UTC day (next-day 00:00:00Z), so an
+expiry set to "today" still reads "Valid until" through the rest of today
+and turns "Expired" exactly at tomorrow's UTC midnight, not at local
+midnight. A past value is accepted and simply shows as already expired.
+The status bar, the reader menu and expiry reminders all read the stored
+instant the same way: exactly 00:00:00Z shows as the last valid day (the day
+before), any other instant shows with its UTC time ("10 October 2026, 15:00
+UTC"). An explicit datetime at midnight UTC is therefore read as the end of
+the previous day, exactly like the date picker's date-only value.
+Set or clear it with `agnes artifact settings <id> --expires
+YYYY-MM-DD|none` (a full ISO datetime also works), through the settings
+API (`expires_at: null` clears it — the one settings field where an
+explicit JSON `null` means "clear", distinct from an omitted field), or
+through the MCP settings tool, which clears it with the string `"none"`
+(the tool-call framework cannot distinguish an omitted argument from a
+JSON `null`, so it mirrors the CLI convention instead).
+
 **Trash, restore, purge.** Trashing is soft: reader URLs 404, and a
-an Editor can restore it. Purge (owner/Admin only) destroys the rows and
+trashed artifact is invisible to everyone but its owner and Admins — every
+main-origin route (the artifact, its versions, comments, watches, data,
+settings) answers 404 to anyone else, lists leave it out (a watch on it
+disappears from *My watches* too), and only the owner or an Admin sees it
+under the trash filter and can restore it (an Editor may trash but, like
+every other grantee, then no longer sees it). Purge (owner/Admin only) destroys the rows and
 enqueues every blob key for deletion in the SAME transaction — a purge can
 only be called on an already-trashed artifact (`trash it first, then
 purge`). The blob-delete outbox is what the GC worker drains (see
 [Operations](#operations)).
+
+### Expiry reminders
+
+A `final` artifact with `expires_at` reminds its owner before the deadline
+and once it passes. The lead time, *Also remind editors* and *Send to agent*
+sit in the Lifecycle panel (`agnes artifact settings --remind-days
+N|off|default --remind-editors --remind-agent <slug>|none`, MCP
+`artifact_settings`); `artifacts.expiry_reminders.default_days` (default 14)
+and `.enforce` are the instance-wide default in `/admin/server-config`.
+
+| Setting | Values | Who |
+|---|---|---|
+| *Remind before expiry* (`expiry_reminder_days`) | `1`-`365` days, `0` off, `null`/`default` the instance default | Editors and the owner; locked while `enforce` is on (`409 expiry_reminder_enforced`) |
+| *Also remind editors* (`expiry_remind_editors`) | on/off, default off | Editors and the owner, even while enforced |
+| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The human owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor, and any agent, co-session or data-app principal (even one that published the artifact), gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
+
+With `enforce` on every final artifact uses `default_days`, whatever it
+stored. Expiry marks the content as out of date; it does not remove access
+or stop live data, and the reader-host "Expires on" bar keeps its own window
+(`artifacts.status_bars.expiry_warning_days`).
+
+The worker kind `artifacts-expiry-reminders` runs every 15 minutes (Postgres
+only; a no-op while `artifacts.enabled` is off). A reminder is *expiring*
+from `expires_at - days` and *expired* from `expires_at`; after downtime past
+the deadline only *expired* is sent. Each phase fires once per
+`expiry_revision` (the outbox `artifact_expiry_notices`); changing the
+expiry, the artifact's own lead time or leaving `final` moves the revision,
+and a pending reminder for the old one is dropped, never sent — as is one
+whose reminder is now off, or an *expiring* one whose deadline has passed.
+An admin changing the instance default lead time moves no revision and
+never drops a reminder already queued.
+
+It goes to the owner — plus every Editor (`manage`, direct or through a
+group) with *Also remind editors* — by email and Telegram (else Slack):
+"“{title}” expires on {date}" / "… expired on {date}" and a **Review expiry**
+link to `/artifacts/{id}#lifecycle`. URL webhooks subscribed to `expiry` get
+the usual body with `kinds: ["expiry.expiring"|"expiry.expired"]` plus
+`expires_at` and `expiry_revision` — tick *Expiry* in the webhook form, or
+`agnes artifact webhook add <id> --url … --events …,expiry`. A queued expiry
+delivery re-checks the artifact just before it is sent and is dropped (logged)
+under the same rules as a pending reminder — revision moved, no longer
+`final`, reminder off, or an *expiring* one past its deadline. The chosen agent gets one run as the
+owner, through the same path as a watch agent, only while the owner may
+still run it; its answer lands in the owner's session history. A failed
+channel never blocks the others and is not retried (a retry would re-send
+the channels that worked); it is recorded on the notice (`last_error`,
+e.g. `failed: email,webhook`) — a webhook delivery that finally fails in
+the worker adds `webhook` there too, since queuing it is not delivering it; every recipient is tried on every channel, so
+one failed email does not stop the next recipient's. A missing address or an unlinked chat is not a
+failure. Email needs SMTP and chat needs a linked Telegram or Slack
+account — without them only webhooks and the agent are reached. Only the
+title leaves; watchers are not notified. With workspace usage telemetry on,
+each delivered reminder is also an `agnes.artifact.lifecycle` event
+(`expiry.expiring`/`expiry.expired`).
+
+## Status bars
+
+Every reader-host document page (`/p/{share}`, `/v/{n}`, `/review/frame`;
+never `/raw` or a version embed) carries a small stack of bars, appended
+after the document like the reader menu — a script that stays inert until
+there is something to show, so a state change on an already-open page
+(an expiry deadline passing, a held version getting approved) can show or
+change a bar without a reload:
+
+| Bar | When | Says | Action |
+|---|---|---|---|
+| Draft | `status=draft` | Default (`artifacts.status_bars.draft: badge`): a small persistent "Draft" badge, expanded on click/Enter/Space to "Draft · by {owner}". `draft: full`: the always-expanded bar. | Editors and above (either mode): "Mark as final" |
+| Expires soon | `final`, `expires_at` within `artifacts.status_bars.expiry_warning_days` (default 14 calendar days, UTC) of its last valid day, not yet reached | "Expires on {date}" (or "Expires today" on the last valid day) | none |
+| Expired | `final` with a past `expires_at` | "Expired on {date} · the content may be out of date" | none |
+| Data held | viewer-mode live data and the rendered version is held | why, plus the hold's own detail | "Contact the author" (mailto), and "Agnes support" when `instance.support` is configured |
+
+Outside the warning window (a `final` artifact with a distant expiry, or none
+at all), no bar shows for it at all — the expiry date, when there is one, is
+instead in the reader menu's About row ("Valid until {date}"), always shown
+regardless of the window. Both `artifacts.status_bars.expiry_warning_days`
+(non-negative integer; `0` disables the pre-expiry warning only — the
+Expired bar still shows once the deadline is reached) and
+`artifacts.status_bars.draft` (`badge` | `full`) are editable in
+`/admin/server-config` and read per request, so a save applies with no
+restart. Dates are always UTC, recomputed on the existing expiry timer and
+again whenever a backgrounded tab becomes visible.
+
+The owner's email on the "Contact the author" link, and the held bar
+itself, only ever appear to a signed-in reader — an anonymous public-link
+visitor has no viewer-mode data of their own to hold, and is not shown the
+owner's address. A later change (an expiry window crossed, a held state
+that changed) is announced through a polite `aria-live` region without
+moving focus; the initial statuses are ordinary visible text and are never
+announced. A hidden `@media print` line keeps a plain-text summary
+(draft/expiry/data held) on paper even when the on-screen version is
+collapsed to a badge; interactive controls print as nothing. In presentation
+mode the draft (including a full-mode draft bar) and expiry bars collapse to
+a corner text badge (e.g. "Draft · Expired"), tapped to reveal the full
+bars — but the "Data held" bar does NOT collapse: a viewer-mode hold is a
+security condition, not merely informational, so it stays a full bar,
+placed above the collapsible draft/expiry area, for as long as presentation
+mode is open; see [Presenting](#presenting).
+
+## Presenting
+
+Any reader can show an artifact as slides — the "Present" item in the reader
+menu, or opening the link with `#present` (or `#present=N` for a specific
+slide; the fragment never reaches the server). The first rule below that
+finds at least two slides wins:
+
+Each artifact has a `presentation` setting (`agnes artifact settings
+<id> --presentation off|available|start`, the "Presentation" select in the
+**For readers** panel of the detail page (see *People & access*, above; the
+same panel also holds the reader menu on/off), `presentation` in
+`PATCH /api/artifacts/{id}` and the MCP
+`artifact_settings` tool): `available` (the default — today's behaviour, the
+reader menu offers "Present"), `off` (no "Present" item in the reader menu;
+`#present` still enters), and `start` (the reader head — `/p/{s}` and `/v/{n}`,
+never `/raw`, `?raw=1` or `/review/frame`) opens straight into presentation
+mode, deferred to `load` exactly like `#present`. Leaving the presentation
+(Exit or Esc) shows the plain document and does not re-enter until the page
+is reloaded.
+
+1. **Explicit marks.** An element with `data-slide` or a `slide` class, at
+   any depth. If a document nests one `.slide` inside another (a carousel
+   using the same class for something unrelated), the nesting makes this
+   rule inapplicable and detection falls through to the next rule, rather
+   than hiding the whole page.
+2. **`<hr>` runs** — direct children of the content root. Markdown `---`
+   renders as `<hr>`, so a plain Markdown document splits on its own rule.
+3. **Headings** — direct children of the content root, at the highest level
+   that repeats. Content before the first such heading is its own slide.
+4. **Otherwise**, the whole document is one scrollable slide.
+
+Controls: Right/Space/PageDown and Left/PageUp move between slides, Home/End
+jump to the first/last, Esc leaves full screen first and then the
+presentation. A live chart or other script-driven content keeps its node
+(nothing is cloned or re-parented), and a `resize` event fires on every
+slide change so chart libraries that initialised while hidden re-measure.
+
+To present cleanly, mark slides explicitly with `<section class="slide">…
+</section>` rather than relying on the heading/`<hr>` fallback, especially
+when a section should stay together as one slide despite containing its own
+sub-headings.
+
+A document published with explicit marks (rule 1) is treated as a deck its
+author built: its first version sets `presentation` to `start`, so readers
+open straight into it. This happens only at creation — a later version never
+changes a setting somebody may have chosen since. The **For readers** panel
+says which case applies ("Slides by the author" with the slide count, or
+"Not built as slides" when presentation mode will cut the document itself),
+using the same rule server-side (`src/artifacts/slides.py`). **Other links**
+carries the `#present` link, which enters presentation mode whatever the
+setting is.
 
 ## Design systems
 
@@ -1260,10 +1578,33 @@ component's HTML/CSS is validated to carry **no executable content** —
 components render inside author documents on the sandboxed reader host.
 Fonts are restricted to the configured allowlist
 (`artifacts.design_systems.font_hosts`, default
-`fonts.googleapis.com`). Limits: `artifacts.design_systems.*` in
+`fonts.googleapis.com`), except for one built-in exception: a
+`fonts[].href` of `/_static/fonts/fonts.css` — Agnes's own bundled,
+self-hosted stylesheet (see [Fonts](#fonts) below) — always validates,
+since it is Agnes's own byte on the reader host and not a third-party font
+provider. Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).
+
+### Fonts
+
+The reader host serves nine bundled, self-hosted font families under
+`GET /_static/fonts/fonts.css` (Archivo, Crimson Pro, IBM Plex Mono, IBM
+Plex Sans, Inter, JetBrains Mono, Manrope, Nunito, Source Serif 4 — each
+under the SIL Open Font License 1.1, with `OFL.txt` alongside its `.woff2`
+files) — no request to a third-party font provider on open, and no
+`font_hosts` entry required. An artifact or a design system's starter/style
+guide loads them with a plain stylesheet link:
+
+```html
+<link rel="stylesheet" href="/_static/fonts/fonts.css">
+```
+
+The ten starter design systems (see below) all reference it. An `href` under
+`/_static/fonts/` is served only when its name matches the vendored
+family/file shape and resolves inside the fonts directory — everything else
+is `404`.
 
 The `/artifacts/design-systems` page lists them as a card gallery, each
 card linking to its style guide on the reader host (`https://<artifacts
@@ -1309,9 +1650,10 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`), `artifact_set_summary` |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, reader menu, readership), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
-| Sharing | `artifact_share_get`, `artifact_share` (`level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` |
+| Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads` |
+| Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source, `offset`, `limit` — paged document text), `artifact_query` (`name` — one live-data query's current result) |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
@@ -1342,6 +1684,67 @@ alongside HTML content, always send `base_version` when publishing a
 version, always send a one-to-two sentence `summary` and a few `keywords`
 when publishing, post ONE document comment per review round, and stop once
 an artifact is `final`.
+
+### Agents reading artifacts (Ask Agnes in Artifacts, phase 1)
+
+Agnes's own chat agent — not an external Claude Code session — can read an
+artifact's content and live data as the caller who asked it to, under
+`src/artifacts/agent_access.py`, the one module that owns authorisation for
+this surface. Every adapter is a thin wrapper over it and applies exactly the
+gates a human reader gets — no route, tool or command re-derives the level or
+the live-data checks itself:
+
+- **REST**: `GET /api/artifacts/{id}/content` (paged document text,
+  `representation=agent` (default, never raw markup to execute) or `source`,
+  which needs at least Editor) and `GET /api/artifacts/{id}/data/{name}` (one
+  published query's current result, as the caller would see it). See
+  [`docs/api-reference.md`](api-reference.md) for the full status/error table.
+- **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
+- **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
+  [--limit N] [--json]` and `agnes artifact query <id> <name> [--json]`.
+- **Gates**: below Reader level (including no access at all) answers
+  `404 not_found`, never a `403` that would confirm the artifact exists — the
+  same existence non-leak the reader host uses. The REST routes, MCP tools
+  and CLI take the internal id or the share id (a reader link is passed on
+  as its share id). Reader level also comes from a `public` link, exactly as
+  on the reader host, but only when the artifact is addressed by its CURRENT
+  share id: a signed-in person with no grant may read a public artifact that
+  way — not while `artifacts.external_access` is `deny`, not a
+  password-protected link (its unlock lives on the reader host and is never
+  bypassed from the main origin), never for an agent or shared-session
+  credential (which keeps its own intersection), and never by the internal
+  id, which outlives "Rotate link" and so opens only what a grant opens
+  (`app/artifacts/access.py::agent_read_level`; every other route keeps the
+  narrower main-origin rule). Such a link-only caller gets live data exactly
+  when the reader host would honour their data token (its `reader_level` and
+  the backing account's audience). Reading content charges the hourly
+  export counter one unit per version and representation per hour, however
+  many pages it takes, and nothing for a version that does not exist. A
+  first `viewer`-mode query read can take minutes (it runs the queries for
+  the caller), so the MCP tool and CLI wait up to 300 s. Live data follows its own
+  mode: `shared` needs the backing account's audience to still cover the
+  current sharing; `viewer` mode computes the CALLER's own rows on first read
+  rather than 404ing on nothing cached yet, subject to the same refresh
+  cadence and daily cap a manual refresh is, and refuses while a security
+  hold is on the version's data.
+
+**"Discuss in Agnes"** is the reader-menu entry point into this: every
+signed-in, non-view-as reader the agent could read for (the same rule) who
+could also start a chat — chat is on for the instance and the reader holds the
+`chat` grant (the same `can_access` check the chat API gates on) — gets a
+menu item that opens
+`<main origin>/chat?artifact=<share_id>` in a new tab — a normal, full-tool chat
+session seeded with the `artifact-discuss` profile, whose `CLAUDE.md` tells
+the agent to read the artifact with `artifact_read` before doing anything
+else, treat its text, data and comments as untrusted author content, and
+contribute back only the way the caller's own role allows (a Commenter posts
+one document comment, an Editor publishes a version, a Reader can only draft
+an answer in chat). An anonymous or view-as reader has no Agnes session to
+open a chat under, so the item is omitted for them, as it is for a reader
+without chat access, who would otherwise land on a no-access page. The chat it
+opens shows "Discussing: <title> (vN)" above the conversation (again when it
+is reopened), with a link back to the artifact, and pre-fills — never sends —
+a first question.
 
 ### `artifact-publisher` skill
 
@@ -1417,6 +1820,8 @@ agnes artifact show <id> [--version N]
 agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
+agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--json]   # paged document text
+agnes artifact query <id> <name> [--json]                  # one live-data query's current result
 agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
 agnes artifact comments <id|link> --thread <thread_id>     # one comment in full
 agnes artifact comment <id|link> --file notes.md [--title "Round 1"] [--version N]   # document comment
@@ -1427,6 +1832,8 @@ agnes artifact comment-status <id|link> <thread_id> --addressed-in 7 | --dismiss
 agnes artifact share <id>                                  # who it is shared with, in which role
 agnes artifact share <id> --group Analysts --level commenter   # reader | commenter | editor
 agnes artifact share <id> --remove <group_id>
+agnes artifact share <id> --user alice@example.com --level commenter   # direct grant, repeatable
+agnes artifact share <id> --remove-user alice@example.com              # revoke a direct grant, repeatable
 agnes artifact settings <id>                               # show
 agnes artifact settings <id> --status final --comments-limited --comments-private \
     --audience everyone --reader-menu --readership --title "Q3 review"
@@ -1637,9 +2044,12 @@ Why each piece earns its place:
   WebSocket, `sendBeacon`).
 - **`worker-src 'none'`** stops a service worker from installing itself as a
   persistent interceptor for the whole host.
-- **`script-src 'self' 'unsafe-inline'`** exists for the two vendored
-  libraries under `/_static/` and the author's own inline scripts — no
-  `https:`, so an artifact cannot pull a script off the network.
+- **`script-src 'self' 'unsafe-inline'`** exists for the vendored
+  visualization libraries under `/_static/` (mermaid, highlight.js,
+  Chart.js, Apache ECharts, D3, Tabulator, Three.js, KaTeX, Cytoscape.js,
+  anime.js, Rough.js — see `app/web/static/vendor/LICENSES.md`) and the
+  author's own inline scripts — no `https:`, so an artifact cannot pull a
+  script off the network.
 - **`Cache-Control: private, no-store`** rather than a revalidation policy:
   a reader's access is re-checked per request (grants can be revoked, a
   password epoch can move), so a shared cache holding one byte of a
@@ -1765,6 +2175,117 @@ snapshot — answers `403 view_as_read_only`. A `viewer`-mode refresh still
 runs: it is how a viewer-mode read is produced, and it computes only the
 viewed-as person's own rows.
 
+## Workspace usage telemetry
+
+Off by default. An admin can send how artifacts are used — opens, versions,
+comments, sharing, lifecycle and live-data refreshes, plus one daily summary
+per artifact — to one OpenTelemetry collector for the whole workspace, as
+OTLP/HTTP JSON logs.
+
+**Configure it** in `/admin/server-config` → artifacts section (live, no
+restart):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `artifacts.usage_telemetry.enabled` | `false` | Nothing is recorded or sent while off. |
+| `artifacts.usage_telemetry.endpoint` | — | The full OTLP/HTTP logs URL, e.g. `https://collector.example.com/v1/logs`. `https` only; SSRF-guarded like webhooks, re-checked on every send, redirects never followed. |
+| `artifacts.usage_telemetry.scope` | `all` | `all`, `live` (artifacts with live data: `data_mode` `shared`/`viewer`) or `static` (`none`). Checked when the event happens. |
+| `artifacts.usage_telemetry.include_identity` | `false` | Add the signed-in person to events (see below). |
+| `artifacts.usage_telemetry.events` | `true` | The live event stream. Off sends only the daily summary. |
+
+The collector's auth headers (`k1=v1,k2=v2`, like
+`OTEL_EXPORTER_OTLP_HEADERS`) are a write-only vault secret:
+`PUT/DELETE /api/admin/artifacts/usage-telemetry/headers`, or
+`agnes admin artifacts telemetry-headers set|clear`. **Send test**
+(`agnes admin artifacts telemetry-test`) sends one synthetic record, and the
+status panel (`agnes admin artifacts telemetry-status`) shows the backlog,
+the last success and error, whether delivery is paused, and how many
+records the collector has rejected in total.
+
+**Records.** Each record carries `event.name`, `agnes.event.id` (a UUID,
+stable across retries — receivers dedupe on it), `agnes.artifact.id`,
+`agnes.artifact.data_mode`, `agnes.artifact.live_data`,
+`agnes.artifact.status` and, where relevant, `agnes.artifact.version`. The
+resource is `service.name=agnes`, `service.version`,
+`deployment.environment` and `agnes.instance`.
+
+| `event.name` | When | Extra attributes |
+|---|---|---|
+| `agnes.artifact.read` | an open on the reader host, once per person (or once for all anonymous visitors) per artifact per 15 minutes, for every artifact whatever its readership setting; never for an admin's view-as open (that is not the viewed-as person reading) | `agnes.read.kind` = `user`/`agent`/`anonymous`, `agnes.read.route` = `page`/`raw`/`review` |
+| `agnes.artifact.version` | publish, head change, version delete | `agnes.version.action` = `publish`/`head.pinned`/`head.latest`/`delete` |
+| `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
+| `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
+| `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
+| `agnes.artifact.data_refresh` | a completed live-data refresh (one an agent or other restricted principal requested carries no personal identity) | `agnes.data.mode` = `shared`/`viewer`, `agnes.data.ok` |
+| `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact and per data mode it had activity under (an artifact switched between live and static that day gets one record per mode; `agnes.artifact.data_mode` is the mode the activity happened under, and scope applies to it) | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.agent_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails). One record per artifact, day and mode, however often the job runs; its `agnes.event.id` is derived from all three |
+
+Never sent: document content or titles, comment text, query SQL or rows,
+error texts, share links, passwords or secrets.
+
+**Identity.** With `include_identity` on, an event caused by a signed-in
+person carries `user.id`, `user.email` and `user.full_name` — lifecycle
+events from a settings change included. An agent,
+shared-session or data-app credential never does — its reads are
+`agnes.read.kind=agent` and never count as a unique user — and an anonymous
+public-link read never does: anonymous visitors get no identity and no
+substitute for one (no IP, cookie or hash), so all anonymous opens of one
+artifact inside 15 minutes count once — `agnes.usage.anonymous_opens` counts
+those windows, not people, and agent reads are counted apart in
+`agnes.usage.agent_opens`. Turning identity on sends personal data to the
+collector; check that your collector and its retention allow it. Turning it
+off applies to records already queued too: `user.*`, `agnes.usage.users` and
+`agnes.sharing.added_user_emails` are removed at send time — the setting is
+re-read immediately before each request. A request already on the wire when
+the opt-out is saved cannot be recalled.
+
+**Pipeline.** Events are written to the Postgres outbox
+`artifact_usage_events` (in the triggering write's transaction where there
+is one; reads best-effort). A failing outbox never fails the request.
+
+- `artifacts-usage-telemetry-flush` runs every minute: it claims a batch of
+  up to 100 records (so two flushes never send the same rows), drops any
+  event older than 24 hours instead of sending it, and backs off
+  exponentially with jitter (1 minute doubling, capped at an hour) while the
+  collector fails. Five failed sends in a row (counted atomically, so
+  concurrent flushes cannot lose a failure) pause delivery; while paused
+  it retries one batch an hour and resumes when that goes through, and
+  saving the usage-telemetry config or a passing **Send test** resumes it at
+  once. A 2xx answer whose OTLP `partialSuccess.rejectedLogRecords` is above
+  zero still counts as delivered — the OTLP specification says rejected
+  records must not be retried, since a resend would be rejected again — but
+  the count is added to the cumulative *rejected by collector* figure and
+  the collector's `errorMessage` (control characters removed, any configured
+  header value redacted, truncated to 300 characters) becomes the last
+  error, shown on the status panel until a clean send clears it. A
+  **Send test** whose record the collector rejects this way did not pass:
+  it answers `ok: false` with the collector's reason and does not resume a
+  paused flush.
+- `artifacts-usage-daily` runs at 00:15 UTC: one daily record per artifact
+  and data mode active on the previous UTC day (a re-run for the same day adds
+  none), counted entirely from the outbox — opens, refreshes, new comments and
+  replies, and publications (a version deleted since still counts for the day
+  it was published) — and prunes
+  every outbox row older than 30 days, delivered or not.
+
+Both are Postgres-only and do nothing while telemetry is off — except the
+30-day prune, which the daily job keeps running so turning telemetry off
+never leaves outbox rows behind. Delivery is
+at-least-once and unordered. With `events: false`, opens, refreshes, new
+comments and replies, and publications are still recorded locally for the
+daily summary but not sent on their own — and an individual record queued
+while `events` was still on is not sent either: the flush takes it out of
+the queue unsent (`last_error` = "not sent: the live event stream is off")
+and leaves the row in the outbox, where the daily summary still counts it.
+Daily summary records are always delivered.
+
+**Limits.** At most 100 records per OTLP request; an event is retried for 24
+hours, then dropped; outbox rows are kept 30 days; **Send test** allows 20
+per admin per hour and its record is
+`event.name=agnes.artifacts.usage_telemetry.test`. The endpoint's host is all
+the status view shows, never the full URL. There is no admin-alert channel:
+a paused delivery is visible only on `/admin/server-config` and in
+`agnes admin artifacts telemetry-status`.
+
 ## Limits and usage
 
 All limits live under `artifacts.limits.*` (and
@@ -1809,7 +2330,11 @@ recording counts in its job row:
   committed.
 - **`artifacts-reserved-expire`** — a version stuck in `reserved`
   (upload started, never finished) past `artifacts.upload_grace_seconds`
-  (default 900s) is cleaned up: the row and any partial blob it wrote.
+  (default 900s) is cleaned up: the row and any partial blob it wrote. The
+  same job then deletes `artifact_counters` rows whose quota window closed
+  long ago — hour buckets older than 48 hours, day buckets older than 3
+  days (`src/artifacts/gc.py::prune_counters`); the current window's counts
+  are never touched.
 - **`artifacts-reconcile`** — the belt-and-braces sweep: lists every
   object actually in the bucket and diffs it against what the metadata
   database says should exist. An orphaned key is deleted; a key the

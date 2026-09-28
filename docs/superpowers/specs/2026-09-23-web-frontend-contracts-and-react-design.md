@@ -28,7 +28,7 @@ linter, no JS tests. Measured on `main` at 7ab7f1c0a:
 | Templates | 164 files (census); the rendering split (80 pure server-rendered, 61 fetch JSON client-side) covers the 141 page templates of the analysis snapshot, i.e. excluding `_*` partials and `macros/` |
 | `innerHTML` assignments | 797 |
 | Duplicated helpers | `esc` ×30, `toast` ×18, `api` ×15, `escapeHtml` ×12, `openModal`/`closeModal` ×10 |
-| Chat client | `chat.js`, ~4 600 lines over a WebSocket |
+| Chat client | `chat.js`, ~12 800 lines over a WebSocket |
 | Tests asserting on template internals | 75 files reference `app/web/templates` |
 | HTML page weight | 99 pages, average 138 KB, max 534 KB, `Cache-Control: no-store` |
 
@@ -110,7 +110,7 @@ Alternatives weighed and rejected:
 | Option | Why not |
 |---|---|
 | Keep Jinja2 + vanilla JS, add ESLint/TS via JSDoc | Fixes tooling, not contracts. 797 `innerHTML` sites stay hand-escaped; state bugs stay. |
-| Jinja2 + htmx / Alpine | Server-driven partials fit list pages but not chat (streaming, optimistic UI, 4 600 lines of client state). Two mental models forever. |
+| Jinja2 + htmx / Alpine | Server-driven partials fit list pages but not chat (streaming, optimistic UI, 12 800 lines of client state). Two mental models forever. |
 | Next.js / Remix (SSR) | Second runtime in prod; duplicates auth/CSRF; no benefit for authenticated, `no-store` pages. |
 | Flutter / KMP for web + desktop | Web Flutter is canvas-rendered (a11y, text selection, SEO of docs pages suffer); the native SwiftUI client already wins on UX. Agents make per-head feature work cheap; contracts make it safe. |
 | Own design system from scratch | The company already maintains one with a11y, theming and a validation CLI. Consuming it costs a `package.json`; building one costs a team. |
@@ -189,6 +189,25 @@ page and the "later" pass is a second migration nobody schedules; *a style
 guide with no component* — the guide exists (`design-system.md`) and the
 inventory is what agents built beside it; *one generic `Page` with every
 option* — it moves the reinvention into props. See §7.3 and the inventory.
+
+**ADR-FE-7 — A self-contained new widget may be a React island inside a
+page that is still Jinja.**
+ADR-FE-5 keeps a change to an unmigrated page in Jinja. The exception is a
+widget whose whole UI is new — nothing on the legacy page to mirror — and
+that the page's own migration would otherwise have to port from vanilla JS.
+Such a widget is built once, in React, as an *island*, under five rules:
+(1) it is another `input` of the one Vite build and is listed in
+`app/web/spa.py::ISLAND_ENTRIES` — an entry not listed there cannot be
+emitted; (2) the host page talks to it through documented DOM events only,
+never through globals or shared module state; (3) it mounts into an element
+carrying `data-agnes-island="<name>"`, `data-agnes-spa-portal` and the
+`tailwindcss-preflight` class, which is what scopes the design-system and
+brand tokens to it; (4) the host page works without it — a missing bundle
+emits nothing, and the host falls back to its existing behaviour when the
+mount never reports `data-ready`; (5) when the host page flips, the React
+page imports the island's component directly and the entry, the events and
+the `ISLAND_ENTRIES` row are deleted in that flip. An island is not a mirror
+(ADR-FE-4): it has no legacy twin to register.
 
 ## 5. Architecture: thin heads, thick contracts
 
@@ -326,6 +345,7 @@ set by whoever filed the last request.
 | A change to an already-flipped page | Both heads, in one change | parity gate + the hook's twin notice |
 | A change to a page still on Jinja | Jinja. It does **not** trigger that page's migration | the existing gates for a Jinja page |
 | A feature that needs a page migrated first | flip the page as its own change, then build the feature on the React head | the flip carries the parity gate; the feature carries the new-page gates |
+| A new, self-contained widget on a page still on Jinja | a React island (ADR-FE-7): second Vite `input`, `ISLAND_ENTRIES` row, DOM-event contract, working fallback | the host page's existing gates, unchanged while the island is closed + the widget's own tests |
 
 Two rules make this hold rather than merely describe it:
 

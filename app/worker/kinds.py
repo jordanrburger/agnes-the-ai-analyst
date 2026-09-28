@@ -1432,6 +1432,20 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     if webhook is None or not webhook.get("active", True):
         logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
         return
+    # An expiry reminder's delivery carries what it was queued for; if the
+    # artifact's expiry settings changed since, it is dropped, never sent.
+    expiry = payload.get("expiry")
+    if expiry:
+        from app.worker.kinds_artifact_expiry import expiry_webhook_is_stale
+
+        if expiry_webhook_is_stale(expiry):
+            logger.info(
+                "artifact-webhook-deliver %s: expiry %s for artifact %s is stale — dropped",
+                webhook_id,
+                expiry.get("phase"),
+                expiry.get("artifact_id"),
+            )
+            return
 
     from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve, webhook_max_failures
 
@@ -1529,17 +1543,25 @@ def _run_artifacts_blob_delete(payload: dict) -> dict:
 
 def _run_artifacts_reserved_expire(payload: dict) -> dict:
     """``artifacts-reserved-expire`` — drop ``'reserved'`` versions whose
-    upload never landed (Task 8, spec §6). See
-    ``src.artifacts.gc.expire_reserved``."""
-    from src.artifacts.gc import expire_reserved
+    upload never landed (Task 8, spec §6), then delete quota-counter rows
+    whose bucket closed long ago. The two database-only sweeps of the daily
+    artifacts GC. See ``src.artifacts.gc.expire_reserved`` and
+    ``.prune_counters``."""
+    from src.artifacts.gc import expire_reserved, prune_counters
     from src.artifacts.store import artifacts_object_store
     from src.repositories import artifacts_repo
 
+    repo = artifacts_repo()
     result = expire_reserved(
-        repo=artifacts_repo(),
+        repo=repo,
         store=artifacts_object_store(),
         grace_seconds=_artifacts_grace_seconds(payload),
     )
+    try:
+        result.update(prune_counters(repo=repo))
+    except Exception:  # noqa: BLE001 - the expiry above already committed; record it regardless
+        logger.warning("artifacts-reserved-expire: counter prune failed; retrying on the next run", exc_info=True)
+        result["counters_error"] = True
     log_safe(
         user_id=None,
         action="artifact.gc",
@@ -1560,7 +1582,7 @@ def _run_artifacts_reconcile(payload: dict) -> dict:
     from src.artifacts.gc import reconcile
     from src.artifacts.queries import MAX_QUERIES
     from src.artifacts.store import artifacts_object_store
-    from src.repositories import design_systems_repo, artifacts_repo
+    from src.repositories import artifacts_repo, design_systems_repo
 
     grace = _artifacts_grace_seconds(payload)
     result = reconcile(
@@ -1655,7 +1677,11 @@ def _run_artifacts_refresh(payload: dict) -> dict:
         if artifact is None or artifact.get("status") == "trashed":
             logger.info("artifacts-refresh: %s no longer exists/is trashed — skipping", artifact_id)
             return {"skipped": "not_found"}
-        result = live_data_service().refresh_shared(artifact, actor_user_id=payload.get("requested_by"))
+        result = live_data_service().refresh_shared(
+            artifact,
+            actor_user_id=payload.get("requested_by"),
+            by_principal=bool(payload.get("requested_by_principal")),
+        )
         log_safe(
             user_id=payload.get("requested_by"),
             action="artifact.data.refresh",
@@ -2128,6 +2154,27 @@ def dispatch_job(job: dict) -> dict | None:
     return result
 
 
+def _run_artifacts_expiry_reminders(payload: dict) -> dict:
+    """``artifacts-expiry-reminders`` — see ``app.worker.kinds_artifact_expiry``."""
+    from app.worker.kinds_artifact_expiry import run_expiry_reminders
+
+    return run_expiry_reminders(payload)
+
+
+def _run_artifacts_usage_telemetry_flush(payload: dict) -> dict:
+    """``artifacts-usage-telemetry-flush`` — see ``src.artifacts.usage_telemetry.flush``."""
+    from src.artifacts.usage_telemetry import flush
+
+    return flush()
+
+
+def _run_artifacts_usage_daily(payload: dict) -> dict:
+    """``artifacts-usage-daily`` — see ``src.artifacts.usage_telemetry.run_daily``."""
+    from src.artifacts.usage_telemetry import run_daily
+
+    return run_daily()
+
+
 def _run_support_sync(payload: dict) -> dict | None:
     """Retry half of the outbound support mirror.
 
@@ -2415,6 +2462,41 @@ def register_all_kinds() -> None:
             # the same artifact overlapping.
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-expiry-reminders",
+            handler=_run_artifacts_expiry_reminders,
+            lane=LIGHT_LANE,
+            # A scan query plus a bounded batch of sends (email, chat, job
+            # enqueues) — the same cost class as the other artifacts sweeps.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            # No retry: the next 15-minute tick picks up whatever is still
+            # pending, and a notice is claimed once whatever happens here.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-usage-telemetry-flush",
+            handler=_run_artifacts_usage_telemetry_flush,
+            lane=LIGHT_LANE,
+            # One bounded HTTP POST (<= 100 records) plus outbox updates.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            # No job-level retry: the per-event backoff lives in the outbox,
+            # and the next one-minute tick picks up whatever is due.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-usage-daily",
+            handler=_run_artifacts_usage_daily,
+            lane=LIGHT_LANE,
+            # One aggregate query, one insert per active artifact, one prune.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

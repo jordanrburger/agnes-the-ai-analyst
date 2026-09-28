@@ -14,8 +14,39 @@ models:
     checkpoint: fastino/gliner2.5-multi-v1
     entity_confidence: 0.5
     attr_confidence: 0.5
+  # DECLARED BUT NEVER RUN END-TO-END. The registry test proves every entry
+  # here instantiates, with the checkpoint load stubbed; only gliner25 has
+  # real-model coverage. NuNER is a different checkpoint family on the same
+  # adapter, so whether it supports every extraction call this adapter makes
+  # is unverified. Treat a first nuner run as a bring-up, not a measurement.
   nuner:
     adapter: span
     checkpoint: numind/NuNER_Zero
     entity_confidence: 0.5
     attr_confidence: 0.5
+
+  # --- Jev stages -----------------------------------------------------------
+  # Jev (TypeSafe AI) is a JUDGE, not an extractor: each entry wraps a `base`
+  # model and rules on what it produced. Needs  uv pip install '.[jev]'  and
+  # TYPESAFE_API_KEY. See scripts/bench_extraction/stages/README.md for what
+  # these were measured to do before relying on them.
+  #
+  # Two design decisions are made here, visibly, rather than as defaults:
+  #   - The gate asks whether the cited document STATES an edge -- an explicit-
+  #     statement bar, stricter than an answer key that credits inference.
+  #   - Adjudication must declare `linkage`. Single linkage chains two distinct
+  #     entities through one ambiguous id; complete linkage does not.
+  haiku+jev-gate:
+    adapter: jev
+    base: haiku
+    stages: [gate]
+  haiku+jev-adjudicate:
+    adapter: jev
+    base: haiku
+    stages: [adjudicate]
+    linkage: complete
+  haiku+jev:
+    adapter: jev
+    base: haiku
+    stages: [gate, adjudicate]
+    linkage: complete

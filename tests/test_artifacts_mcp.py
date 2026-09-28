@@ -406,6 +406,56 @@ class TestArtifactShareTool:
             with pytest.raises(ValueError):
                 _run(mod.artifact_share("pub1", "Nonexistent", level="read"))
 
+    def test_mcp_share_users(self):
+        """users= adds direct grants without touching group_ids/levels."""
+        mod = _import_mod()
+        current_state = {"visibility": "private", "group_ids": [], "levels": {}, "users": []}
+        new_state = {
+            "visibility": "shared",
+            "group_ids": [],
+            "levels": {},
+            "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+        }
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            # First GET is the tool's link resolution (``pub1`` is not a
+            # share id -> 404 -> used as the id), then the share-state GET.
+            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(current_state)])
+            client.put = AsyncMock(return_value=_mock_resp(new_state))
+            result = _run(mod.artifact_share("pub1", users=["a@x.com"], level="read"))
+
+        assert result == new_state
+        assert client.put.call_args[1]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
+
+    def test_mcp_share_user_re_level_different_case_does_not_duplicate(self):
+        """Re-granting the same person via a different email case must
+        overwrite their one entry, never add a second one (final-review
+        finding B6)."""
+        mod = _import_mod()
+        current_state = {
+            "visibility": "shared",
+            "group_ids": [],
+            "levels": {},
+            "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "read"}],
+        }
+        new_state = {
+            "visibility": "shared",
+            "group_ids": [],
+            "levels": {},
+            "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "manage"}],
+        }
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(current_state)])
+            client.put = AsyncMock(return_value=_mock_resp(new_state))
+            _run(mod.artifact_share("pub1", users=["Bob@x.com"], level="manage"))
+
+        assert client.put.call_args[1]["json"] == {"users": [{"email": "bob@x.com", "level": "manage"}]}
+
 
 # ── design_system_list / design_system_get ──────────────────────────────────
 
@@ -499,6 +549,30 @@ class TestArtifactQueriesBundle:
 
         posted = mock_post.call_args[1]["json"]
         assert posted["queries"] == queries
+
+    def test_update_sends_design_system(self):
+        """A version without ``design_system`` clears the artifact's
+        provenance, so the MCP path must be able to carry it like REST/CLI."""
+        mod = _import_mod()
+        data = {"number": 2, "state": "live"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", design_system="corp@2"))
+
+        assert mock_post.call_args[1]["json"]["design_system"] == "corp@2"
+
+    def test_update_omits_design_system_when_not_given(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2"))
+
+        assert "design_system" not in mock_post.call_args[1]["json"]
 
 
 # ── artifact_data / artifact_refresh ─────────────────────────────────────────
@@ -600,7 +674,7 @@ class TestArtifactReadsTool:
 
 
 class TestArtifactWebhookAddTool:
-    def test_defaults_to_all_events(self):
+    def test_defaults_exclude_the_opt_in_expiry_event(self):
         mod = _import_mod()
         data = {"id": "wh1", "secret": "s3cr3t"}
 
@@ -616,6 +690,7 @@ class TestArtifactWebhookAddTool:
             "url": "https://receiver.example.com/hook",
             "events": ["read", "version", "comment"],
         }
+        assert "expiry" not in posted["events"]
 
     def test_never_returns_the_signing_key(self):
         mod = _import_mod()
@@ -864,6 +939,17 @@ class TestArtifactSummaryTools:
             _run(mod.artifact_list(keyword="revenue"))
 
         assert mock_get.call_args[1]["params"]["keyword"] == "revenue"
+
+    def test_list_forwards_owner(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp({"data": []}))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            _run(mod.artifact_list(owner="u2"))
+
+        assert mock_get.call_args[1]["params"]["owner"] == "u2"
 
 
 # ── feedback (wave 3) + link resolution ─────────────────────────────────────
@@ -1174,6 +1260,82 @@ def test_settings_without_changes_reads_the_artifact():
     assert result["status"] == "draft"
 
 
+def test_settings_expires_sets_the_date():
+    result, client = _call(
+        "artifact_settings",
+        REF,
+        status="final",
+        expires_at="2026-12-31",
+        responses={"patch": {"id": "P1", "status": "final"}},
+    )
+    assert client.patch.call_args[1]["json"] == {"status": "final", "expires_at": "2026-12-31"}
+    assert result == {"id": "P1", "status": "final"}
+
+
+def test_mcp_expires_null_clears():
+    result, client = _call(
+        "artifact_settings", REF, expires_at="none", responses={"patch": {"id": "P1", "expires_at": None}}
+    )
+    assert client.patch.call_args[1]["json"] == {"expires_at": None}
+    assert result == {"id": "P1", "expires_at": None}
+
+
+def test_settings_presentation_sets_the_mode():
+    result, client = _call(
+        "artifact_settings",
+        REF,
+        presentation="start",
+        responses={"patch": {"id": "P1", "presentation": "start"}},
+    )
+    assert client.patch.call_args[1]["json"] == {"presentation": "start"}
+    assert result == {"id": "P1", "presentation": "start"}
+
+
+def test_settings_remind_days_sets_a_number():
+    result, client = _call("artifact_settings", REF, expiry_reminder_days="5", responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": 5}
+
+
+def test_settings_remind_days_accepts_a_json_integer():
+    # An MCP client sends a number as a JSON integer, not a string.
+    result, client = _call("artifact_settings", REF, expiry_reminder_days=7, responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": 7}
+
+
+def test_settings_remind_days_schema_accepts_integer_and_string():
+    import typing
+
+    hint = typing.get_type_hints(_import_mod().artifact_settings)["expiry_reminder_days"]
+    assert set(typing.get_args(hint)) == {int, str, type(None)}
+
+
+def test_settings_remind_days_off_is_zero_and_default_is_null():
+    result, client = _call("artifact_settings", REF, expiry_reminder_days="off", responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": 0}
+
+    result, client = _call("artifact_settings", REF, expiry_reminder_days="default", responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_days": None}
+
+
+def test_settings_remind_editors_and_agent():
+    result, client = _call(
+        "artifact_settings",
+        REF,
+        expiry_remind_editors=True,
+        expiry_reminder_agent_id="reminder-bot",
+        responses={"patch": {"id": "P1"}},
+    )
+    assert client.patch.call_args[1]["json"] == {
+        "expiry_remind_editors": True,
+        "expiry_reminder_agent_id": "reminder-bot",
+    }
+
+
+def test_settings_remind_agent_none_clears():
+    result, client = _call("artifact_settings", REF, expiry_reminder_agent_id="none", responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"expiry_reminder_agent_id": None}
+
+
 def test_share_get_resolves_group_names():
     state = {"visibility": "shared", "group_ids": ["g1"], "levels": {"g1": "manage"}}
     groups = [{"id": "g1", "name": "Finance", "is_everyone": False}]
@@ -1183,12 +1345,63 @@ def test_share_get_resolves_group_names():
     assert result["levels"] == {"g1": "manage"}
 
 
+def test_mcp_share_get_lists_users():
+    state = {
+        "visibility": "shared",
+        "group_ids": [],
+        "levels": {},
+        "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+    }
+    groups: list[dict] = []
+    result, _client = _call("artifact_share_get", REF, responses={"get": [state, groups]})
+    assert result["users"] == [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}]
+
+
 def test_unshare_drops_the_group_and_its_level():
     state = {"group_ids": ["g1", "g2"], "levels": {"g1": "manage", "g2": "contribute"}}
     groups = [{"id": "g1", "name": "Finance"}, {"id": "g2", "name": "Sales"}]
-    _result, client = _call("artifact_unshare", REF, "finance", responses={"get": [groups, state]})
+    _result, client = _call("artifact_unshare", REF, "finance", responses={"get": [state, groups]})
     assert client.put.call_args[0][0].endswith("/api/sharing/artifact/P1")
-    assert client.put.call_args[1]["json"] == {"group_ids": ["g2"], "levels": {"g2": "contribute"}}
+    assert client.put.call_args[1]["json"] == {
+        "group_ids": ["g2"],
+        "levels": {"g2": "contribute"},
+        "remove_group_ids": ["g1"],
+    }
+
+
+def test_unshare_removes_a_foreign_group_by_id():
+    """A group an Admin added that the caller is not in is not among the
+    caller's share targets; its id, already shared with, is enough — and it
+    goes out as ``remove_group_ids`` so the server removes it rather than
+    preserving it (PR #2969 decision 2)."""
+    state = {"group_ids": ["g1", "g9"], "levels": {"g9": "manage"}}
+    _result, client = _call("artifact_unshare", REF, "g9", responses={"get": state})
+    assert client.put.call_args[1]["json"] == {"group_ids": ["g1"], "levels": {}, "remove_group_ids": ["g9"]}
+
+
+def test_mcp_unshare_users():
+    state = {
+        "group_ids": [],
+        "levels": {},
+        "users": [
+            {"user_id": "u1", "email": "a@x.com", "level": "read"},
+            {"user_id": "u2", "email": "b@x.com", "level": "manage"},
+        ],
+    }
+    _result, client = _call("artifact_unshare", REF, users=["a@x.com"], responses={"get": state})
+    assert client.put.call_args[1]["json"] == {"users": [{"email": "b@x.com", "level": "manage"}]}
+
+
+def test_mcp_unshare_users_is_case_insensitive():
+    """The stored grant is "bob@x.com"; ``users=["Bob@x.com"]`` must still
+    find and remove it (final-review finding B6)."""
+    state = {
+        "group_ids": [],
+        "levels": {},
+        "users": [{"user_id": "u1", "email": "bob@x.com", "level": "read"}],
+    }
+    _result, client = _call("artifact_unshare", REF, users=["Bob@x.com"], responses={"get": state})
+    assert client.put.call_args[1]["json"] == {"users": []}
 
 
 def test_versions_with_number_reads_one_version():
@@ -1228,3 +1441,140 @@ def test_design_system_create_with_bundle_pushes_version_one():
     assert urls[0].endswith("/api/design-systems")
     assert urls[1].endswith("/api/design-systems/ds_1/versions")
     assert client.post.call_args_list[1][1]["json"] == {"bundle": {"tokens": {}}}
+
+
+# ── artifact_read / artifact_query (Ask Agnes phase 1, Task 3) ──────────────
+
+
+def test_artifact_read_and_query_are_foundation_tools():
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    assert {"artifact_read", "artifact_query"} <= set(FOUNDATION_TOOL_NAMES)
+
+
+def test_artifact_read_and_query_are_read_only():
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+
+    tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
+    for name in ("artifact_read", "artifact_query"):
+        assert tools[name].annotations.readOnlyHint is True
+
+
+def test_artifact_read_calls_the_content_route():
+    mod = _import_mod()
+    data = {
+        "artifact_id": "pub1",
+        "version": 3,
+        "representation": "agent",
+        "sha256": "abc",
+        "total_chars": 100,
+        "offset": 0,
+        "truncated": False,
+        "content": "hello",
+    }
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp(data))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        result = _run(mod.artifact_read("pub1", version=3, offset=10, limit=500))
+
+    assert result == data
+    assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/content")
+    params = mock_get.call_args[1]["params"]
+    assert params == {"version": 3, "representation": "agent", "offset": 10, "limit": 500}
+
+
+def test_artifact_read_source_representation():
+    mod = _import_mod()
+    data = {"content": "raw"}
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp(data))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        _run(mod.artifact_read("pub1", representation="source"))
+
+    params = mock_get.call_args[1]["params"]
+    assert params["representation"] == "source"
+    assert "version" not in params
+
+
+def test_artifact_read_omits_version_param_when_not_given():
+    """httpx 0.28 sends `?version=` for a None-valued param, and FastAPI's
+    `int | None = Query(ge=1)` answers 422 to that — omit the key entirely."""
+    mod = _import_mod()
+    data = {"content": "hello", "truncated": False}
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp(data))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        _run(mod.artifact_read("pub1"))
+
+    params = mock_get.call_args[1]["params"]
+    assert "version" not in params
+
+
+def test_artifact_query_calls_the_data_by_name_route():
+    mod = _import_mod()
+    data = {
+        "name": "revenue",
+        "mode": "shared",
+        "columns": ["month", "value"],
+        "rows": [["2026-01", 100]],
+        "row_count": 1,
+        "truncated": False,
+        "refreshed_at": "2026-09-27T00:00:00Z",
+        "description": "Monthly revenue",
+        "error": None,
+    }
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp(data))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        result = _run(mod.artifact_query("pub1", "revenue"))
+
+    assert result == data
+    assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/data/revenue")
+
+
+def test_artifact_read_and_query_pass_a_reader_link_through_as_the_share_id():
+    """Only the current share id opens a public link on the agent read
+    routes, so these two tools never trade it for the internal id (no
+    ``by-share`` lookup) — the route resolves either form itself."""
+    mod = _import_mod()
+    link = "https://hub.agnes.example.com/p/shr_abc"
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp({"content": "x", "truncated": False}))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        _run(mod.artifact_read(link))
+        _run(mod.artifact_query(link, "q1"))
+
+    urls = [c[0][0] for c in mock_get.call_args_list]
+    assert len(urls) == 2
+    assert urls[0].endswith("/api/artifacts/shr_abc/content")
+    assert urls[1].endswith("/api/artifacts/shr_abc/data/q1")
+
+
+def test_artifact_query_waits_long_enough_for_a_first_viewer_read():
+    mod = _import_mod()
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        mock_get = AsyncMock(return_value=_mock_resp({"rows": []}))
+        MC.return_value.__aenter__.return_value.get = mock_get
+        _run(mod.artifact_query("pub1", "q1"))
+
+    assert mock_get.call_args[1]["timeout"] == 300
+
+
+def test_artifact_read_and_query_stay_off_the_stdio_server():
+    import cli.mcp.server as stdio
+
+    assert not hasattr(stdio, "artifact_read")
+    assert not hasattr(stdio, "artifact_query")

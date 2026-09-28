@@ -674,6 +674,10 @@ def reader_menu_script_tag(
     signed_in: bool = False,
     view_as: bool = False,
     may_comment: bool = False,
+    presentation: str = "available",
+    status: str | None = None,
+    expires_at: str | None = None,
+    discuss_url: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -695,15 +699,127 @@ def reader_menu_script_tag(
     from the same rule as the review page's composer (``_may_comment_now``
     in ``app/api/artifacts_reader.py``), so the menu never offers what the
     review page would then refuse.
+
+    ``data-presentation`` (fix round 2) is ``off`` / ``available`` / ``start``
+    (spec §3 Entry): ``reader-menu.js`` drops the "Present" item only for
+    ``off`` — the ``#present`` URL fragment still works either way, and
+    ``start`` still shows the item so a reader who left the presentation can
+    return to it.
+
+    ``status``/``expires_at`` (status bars design §2) let the About row show
+    "Valid until {date}" for a `final` artifact with an expiry — the ONE
+    place that date is shown outside the status bars' own warning/expired
+    window, so a reader can always find it, not only inside the last 14
+    days. Both are omitted from the tag (and the row says nothing extra)
+    when there is no expiry to report.
+
+    ``discuss_url`` (Task 6) is the ``<main origin>/chat?artifact=<id>`` link
+    the menu's "Discuss in Agnes" item opens in a new tab, passed only for a
+    signed-in, non-view-as reader (``_menu_tail`` in
+    ``app/api/artifacts_reader.py``) — an anonymous or view-as reader has no
+    Agnes session to open a chat under. Omitted entirely (no attribute) when
+    there is no URL to offer.
     """
-    return (
+    attrs = (
         '<script src="/_static/reader-menu.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-readership="{"1" if readership_enabled else "0"}"'
         f' data-signed-in="{"1" if signed_in else "0"}"'
         f' data-view-as="{"1" if view_as else "0"}"'
         f' data-may-comment="{"1" if may_comment else "0"}"'
-        "></script>"
+        f' data-presentation="{html.escape(presentation, quote=True)}"'
+    )
+    if status:
+        attrs += f' data-status="{html.escape(status, quote=True)}"'
+    if expires_at:
+        attrs += f' data-expires-at="{html.escape(expires_at, quote=True)}"'
+    if discuss_url:
+        attrs += f' data-discuss="{html.escape(discuss_url, quote=True)}"'
+    return attrs + "></script>"
+
+
+def _html_attr(name: str, value: str) -> str:
+    """`` name="value"`` with the value escaped for the attribute context
+    (leading space included, ready to append inside a tag)."""
+    return " " + name + '="' + html.escape(value, quote=True) + '"'
+
+
+def status_bar_script_tag(
+    *,
+    status: str,
+    owner_name: str,
+    owner_email: str | None,
+    may_finalize: bool,
+    detail_url: str,
+    expires_at: str | None,
+    hold_state: str | None,
+    hold_message: str | None,
+    support_url: str | None,
+    expiry_warning_days: int = 14,
+    draft_mode: str = "badge",
+) -> str:
+    """The status-bar tag (design spec §2), appended like the reader menu.
+
+    Every value rides in an escaped ``data-*`` attribute -- ``owner_name``
+    and ``hold_message`` in particular are text a person chose (a display
+    name, a security-check finding), never markup, and ``status-bar.js``
+    renders everything with ``textContent``.
+
+    ``owner_email`` is included only for a SIGNED-IN reader (an anonymous
+    link holder is not entitled to it, even to *contact* the owner).
+    ``hold_state``/``hold_message`` are included only when the artifact's
+    data is ``viewer``-mode, the reader is signed in, and the rendered
+    version is currently held (``src/artifacts/code_review.py::viewer_hold``)
+    -- an anonymous reader has no viewer-mode data to hold in the first
+    place, so the bar never appears for one.
+
+    ``expiry_warning_days``/``draft_mode`` come from the instance's
+    ``artifacts.status_bars.*`` (``app/instance_config.py::artifacts_config``),
+    read per request so an admin's save applies without a restart.
+    """
+    attrs = [
+        ("data-status", status),
+        ("data-owner-name", owner_name),
+        ("data-may-finalize", "1" if may_finalize else "0"),
+        ("data-expiry-warning-days", str(max(0, int(expiry_warning_days)))),
+        ("data-draft-mode", draft_mode if draft_mode in ("badge", "full") else "badge"),
+    ]
+    if detail_url:
+        attrs.append(("data-detail-url", detail_url))
+    if owner_email:
+        attrs.append(("data-owner-email", owner_email))
+    if expires_at:
+        attrs.append(("data-expires-at", expires_at))
+    if hold_state:
+        attrs.append(("data-hold-state", hold_state))
+    if hold_message:
+        attrs.append(("data-hold-message", hold_message))
+    if support_url:
+        attrs.append(("data-support-url", support_url))
+    rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
+    return f'<script src="/_static/status-bar.js"{rendered}></script>'
+
+
+def present_script_tag(share_id: str, *, presentation: str = "available") -> str:
+    """The presenter tags (design spec §3), appended like the menu above.
+
+    Two ``<script src>`` tags, slide-model.js before present.js: the model
+    is the DOM-free half present.js calls into, loaded first so it is ready
+    by the time present.js's own top-level code runs. Appended on ``/p/{s}``
+    and ``/v/{n}`` only (never ``/raw``, ``?raw=1`` or ``/review/frame`` —
+    the route matrix in the spec), independent of the reader-menu setting:
+    entry is also possible via the ``#present`` URL fragment, which never
+    reaches the server.
+
+    ``data-presentation`` (fix round 2) rides only on ``present.js`` — the
+    only one of the two that reads it. ``start`` makes ``present.js`` enter
+    presentation mode on load, exactly like the ``#present`` fragment; the
+    other two values change nothing about this tag's own behaviour.
+    """
+    share_attr = _html_attr("data-share", share_id)
+    return (
+        f'<script src="/_static/slide-model.js"{share_attr}></script>'
+        f'<script src="/_static/present.js"{share_attr}{_html_attr("data-presentation", presentation)}></script>'
     )
 
 
@@ -718,7 +834,7 @@ def read_notice_script_tag() -> str:
     return '<script src="/_static/read-notice.js"></script>'
 
 
-def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False) -> str:
+def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False, ttl_s: int | None = None) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
     The token rides on the ELEMENT, not in a cookie and not in the URL: it is
@@ -729,11 +845,17 @@ def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = F
     ``public_snapshot`` marks an anonymous reader of an artifact that
     publishes its stored snapshot: no token, and the helper reads without
     one (the read routes answer it; refresh stays refused).
+
+    ``ttl_s`` is how many seconds the token has left, relative rather than an
+    absolute time so the helper's renewal schedule does not depend on the
+    reader's clock agreeing with the server's.
     """
+    ttl_text = str(int(ttl_s)) if ttl_s else ""
     return (
         '<script src="/_static/agnes-artifact.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-token="{html.escape(token, quote=True)}"'
+        + (f' data-token-ttl="{html.escape(ttl_text, quote=True)}"' if ttl_s else "")
         + (' data-public-snapshot="1"' if public_snapshot else "")
         + "></script>"
     )
@@ -1220,6 +1342,7 @@ __all__ = [
     "design_system_page",
     "design_systems_page",
     "embed_gate_page",
+    "present_script_tag",
     "read_notice_script_tag",
     "reader_menu_script_tag",
     "review_page",

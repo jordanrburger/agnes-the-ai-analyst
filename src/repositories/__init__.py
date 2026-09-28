@@ -206,6 +206,8 @@ __all__ = [
     "semantic_feedback_repo",
     # Muted semantic-layer health checks (F4.3) — Postgres-only
     "semantic_health_mutes_repo",
+    # Per-chat upload visibility (TEAG-212) — Postgres-only
+    "chat_uploads_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
@@ -775,6 +777,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "semantic_health_mutes": {
         PG: ("src.repositories.semantic_health_mutes_pg", "SemanticHealthMutesPgRepository"),
     },
+    # Per-chat upload visibility (TEAG-212) — POSTGRES-ONLY. Scopes which
+    # chat(s) an uploaded file is delivered into; see
+    # src/repositories/chat_uploads_pg.py.
+    "chat_uploads": {
+        PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
+    },
     # Per-assistant-turn token usage — POSTGRES-ONLY, same reasoning. Note
     # the neighbour: "usage" above is the frozen session-grain pair; this is
     # a separate, finer-grained table, not a second backend for it.
@@ -861,7 +869,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.export_watermarks_pg", "ExportWatermarksPgRepository"),
     },
     # Per-user Google Workspace group sync clock (migration
-    # 0166_google_group_sync_state) — POSTGRES-ONLY, A3 ratchet. The only
+    # 0170_google_group_sync_state) — POSTGRES-ONLY, A3 ratchet. The only
     # caller, ``app/auth/group_resync.py``, swallows RequiresPostgresBackend:
     # on DuckDB the background resync is a no-op.
     "google_group_sync_state": {
@@ -1445,6 +1453,14 @@ def semantic_feedback_repo() -> Any:
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def semantic_health_mutes_repo() -> Any:
     return _build("semantic_health_mutes")
+
+
+# Per-chat upload visibility (TEAG-212) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; callers that must not
+# 500 on that backend (the upload endpoint's delivery-scoping reads) catch it
+# and degrade rather than letting it propagate.
+def chat_uploads_repo() -> Any:
+    return _build("chat_uploads")
 
 
 # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY.

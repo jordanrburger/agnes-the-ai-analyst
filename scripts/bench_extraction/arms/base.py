@@ -26,6 +26,13 @@ class ArmResult:
 
 
 class Arm(Protocol):
+    """One model configuration under test: `run(doc) -> ArmResult`, per document.
+
+    An arm may also define `finalize(results, docs) -> results`, called once by
+    the runner after every document has run, for work that needs the whole
+    corpus. It must return one result per input result, in order.
+    """
+
     name: str
 
     def run(self, doc: Document) -> ArmResult: ...

@@ -12,6 +12,8 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -39,14 +41,13 @@ def _make_duckdb_repos(tmp_path):
 
 def _make_pg_repos(pg_engine, monkeypatch):
     from pathlib import Path
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     import sqlalchemy as sa
 
@@ -270,6 +271,50 @@ def test_ensure_grant_creates_then_idempotent(rbac_repos):
     # path — no error, no duplicate, still reports the grant present.
     assert grants.ensure_grant(grp["id"], "marketplace_plugin", "agnes-builtin/agnes-analyst", "system") is True
     assert grants.has_grant([grp["id"]], "marketplace_plugin", "agnes-builtin/agnes-analyst") is True
+
+
+def test_grant_writes_in_a_caller_transaction(rbac_repos):
+    """``ensure_grant`` / ``delete`` take a caller's connection on Postgres
+    (the artifact sharing PUT writes every grant layer in one transaction),
+    and a rollback there undoes them. The frozen DuckDB sibling accepts the
+    keyword but refuses a connection rather than silently dropping the
+    atomicity the caller asked for."""
+    repos, _, backend = rbac_repos
+    groups, grants = repos["groups"], repos["grants"]
+    grp = groups.create(name="tx-grp", created_by="admin@x.com")
+    # `conn=None` is the ordinary path on both backends.
+    assert grants.ensure_grant(grp["id"], "artifact", "a-1", "u", conn=None) is True
+    row = next(g for g in grants.list_all(resource_type="artifact") if g["resource_id"] == "a-1")
+    if backend == "duckdb":
+        from src.repository_errors import RequiresPostgresBackend
+
+        with pytest.raises(RequiresPostgresBackend):
+            grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=object())
+        with pytest.raises(RequiresPostgresBackend):
+            grants.delete(row["id"], conn=object())
+        assert grants.delete(row["id"], conn=None) is True
+        return
+
+    import src.db_pg as db_pg
+
+    engine = db_pg.get_engine()
+
+    class _Rollback(Exception):
+        pass
+
+    with pytest.raises(_Rollback):
+        with engine.begin() as conn:
+            grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
+            assert grants.delete(row["id"], conn=conn) is True
+            raise _Rollback
+    ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
+    assert ids == {"a-1"}  # the insert and the delete both rolled back
+
+    with engine.begin() as conn:
+        grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
+        assert grants.delete(row["id"], conn=conn) is True
+    ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
+    assert ids == {"a-2"}
 
 
 def test_grant_source_accepted_by_both_backends_and_surfaced_by_pg(rbac_repos):
@@ -658,14 +703,13 @@ def test_an_everyone_scope_survives_the_authorization_path_for_a_groupless_accou
     from pathlib import Path
 
     import sqlalchemy as sa
-    from alembic import command
     from alembic.config import Config
 
     repo_root = Path(__file__).resolve().parents[2]
     cfg = Config(str(repo_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     carrier_id = _uuid.uuid4().hex
     user_id = "u-" + _uuid.uuid4().hex[:8]

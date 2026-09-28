@@ -197,7 +197,7 @@ PR into a stack base or a `claude/*` branch gets **no workflow run at all**
 and shows a **green rollup that asserted nothing**, which reads exactly like a
 passing run. Stack work that needs CI targets `integration`, or lives on a
 `feature/**` branch (the `push` trigger covers those). When you check a PR's
-status, confirm the check NAMES are present (`test-shard (1..8)`,
+status, confirm the check NAMES are present (`test-shard (1..12)`,
 `test-pg (1..16)`) — "no red" is not the same as "tested". Stack bases are
 also unprotected, so `gh pr merge --auto` on one merges immediately rather
 than waiting for anything.
@@ -237,6 +237,7 @@ mirror is missing.
 | A template or JS string that renders a cover `<img>` for a grid card or page hero | carries the perf contract for its layout: a grid card (`width:100%` of its column) carries `loading="lazy" decoding="async" width height srcset sizes`; a page hero (fixed-size tile) is eager with `fetchpriority="high"`, never lazy, fetches the fixed 480-px variant directly, and never carries a srcset. Exempt: an external (non-mirrored) cover URL never gets a srcset — there's no `?w=` variant to request for it; a one-off admin upload preview/thumbnail (e.g. `admin_corporate_memory.html`'s `onCoverFilePickedCmd`) isn't a repeated card layout and carries none of this contract | BLOCKING | `tests/test_cover_image_perf_contract.py` (partial — the JS string sites aren't pinned by tests) |
 | New/renamed/removed user-facing web page or admin-nav entry | the chat agent's web-UI guide `app/initial_workspace_default/.claude/skills/agnes-web-guide/` — add/update/remove the page's entry so the agent describes the same product the user sees | BLOCKING | `tests/test_web_guide_skill_sync.py` (both directions: unmentioned live page, mentioned dead path) |
 | New/changed CLI or MCP read/find command | command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md`): default scope = auto/everywhere, origin labeled, `--scope` (never a new boolean scope flag), positional term + `--limit` + `--json`, "not found" hints the next step | BLOCKING | `scripts/verify_syncmap.py` (new boolean scope flag only — the rest is review) |
+| API change that refreshes `tests/snapshots/openapi.json` | `web/src/api/schema.d.ts`, which is GENERATED from that snapshot — `make update-openapi-snapshot` regenerates both, or `pnpm --dir web gen:api` on its own. A snapshot refreshed alone lands on `main` already drifted, and CI's `web` job then fails on the merge-queue build of the NEXT, unrelated PR | BLOCKING | `scripts/verify_syncmap.py` (the two paths must move together in one diff) + the `web` job's generated-files guard in `.github/workflows/ci.yml` (exact, but only once the tree is merged) |
 | New MCP foundation tool | defined in `app/api/mcp/foundation_tools.py` + name appended to `FOUNDATION_TOOL_NAMES` — never hand-added to a single transport module | BLOCKING | `tests/test_mcp_tool_parity.py` |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: `CLAUDE.md` → "New configuration values and secrets" | BLOCKING | none — review only |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
@@ -249,6 +250,9 @@ mirror is missing.
 | Parameter-free GET HTML route added/removed under `app/web/` | `web/gates/pages.json` (`.venv/bin/python scripts/list_web_routes.py --write`) — a new page is gated or the manifest test fails | BLOCKING | `tests/test_web_pages_manifest.py` |
 | Template or design-system CSS change under `app/web/templates/`, `app/web/static/css/` | the parity selftest stays green (mask a live element, never widen `maxDiffRatio`), the a11y allowlist `web/gates/a11y-allowlist.json` only shrinks | BLOCKING | `frontend-gates` workflow (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts`) + `tests/test_design_system_contract.py` via the post-edit hook |
 | New state-panel kind in `macros/_state.html`, new AG-UI event type in `app/api/agent_sse.py`, new `nav_style` option, or new `data-theme` palette | `config/schemas/ui-vocabulary.json` enum + the design spec that owns the vocabulary | BLOCKING | `tests/test_ui_vocabulary_contract.py` |
+| A `web/spa-routes.json` entry is added, or its `spa` flag flips | the file route under `web/src/routes/`; `src/audit_posture.py` GET entries for BOTH `<path>` and `/_legacy<path>`; the page test (`tests/test_admin_*_page.py`) re-pointed to `/_legacy<path>` for its server-rendered assertions, plus a shell test. A flip additionally turns the parity and a11y gates on for that path (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts` skip while nothing is `spa: true`), so it lands only with `frontend-gates` green | BLOCKING | partial — `tests/test_spa_shell.py` + `tests/test_audit_read_posture.py` |
+| A `response_model` is added or changed on a route the SPA consumes | `tests/snapshots/openapi.json` via `make update-openapi-snapshot`; `web/src/api/schema.d.ts` via `pnpm --dir web gen:api`; both committed | BLOCKING | `tests/test_openapi_snapshot.py` + the `web` CI job's `git diff --exit-code` drift guard |
+| A page `<style>` block is extracted to `app/web/static/css/<page>.css` | the `<link>` in the Jinja template AND the `stylesheets` list of that route's `web/spa-routes.json` entry | BLOCKING | `tests/test_web_asset_reachability.py` + `tests/test_spa_shell.py` |
 
 ### Parity enforcement reality
 
@@ -313,3 +317,17 @@ endpoint is neither classified as triple-surface (`_COHORT`, CLI + MCP verified)
 nor consciously REST-only (`_EXEMPT`). Existing endpoints are grandfathered. The
 review check below catches wiring *quality* the gates can't see (e.g. a CLI
 command that exists but calls the wrong endpoint).
+
+### Frontend toolchain (web/)
+
+Only needed if your change touches `web/`. Node >= 22 with corepack
+(`corepack enable && corepack prepare pnpm@11.9.0 --activate`), then
+`pnpm --dir web install`. The one command that mirrors CI is
+`pnpm --dir web check` (eslint, prettier check, tsc, vitest, vite build).
+The post-edit hook runs eslint `--fix` + prettier on every edited
+`web/src/**/*.ts(x)` when `web/node_modules` exists; without it the hook
+prints a one-line install hint and exits 0, so a checkout that has only ever
+run the Python side never fails an edit over a missing optional toolchain. Two files are generated and must be committed current, never
+hand-edited: `web/src/api/schema.d.ts` (`pnpm --dir web gen:api`) and
+`web/src/routeTree.gen.ts` (any `pnpm --dir web build`/`dev`/`test`). Full
+recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md).

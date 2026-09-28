@@ -21,7 +21,13 @@ export default defineConfig({
     manifest: true,
     outDir: '../app/web/static/spa',
     emptyOutDir: true,
-    rollupOptions: { input: 'src/main.tsx' },
+    rollupOptions: {
+      input: {
+        main: 'src/main.tsx',
+        // Widget islands (ADR-FE-7) — each also listed in app/web/spa.py::ISLAND_ENTRIES.
+        'deck-preview': 'src/islands/deck-preview/main.tsx',
+      },
+    },
   },
   server: { port: 5173, strictPort: true, origin: 'http://localhost:5173' },
   test: {

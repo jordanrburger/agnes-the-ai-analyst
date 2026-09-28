@@ -360,6 +360,14 @@ extraction = [
     "markitdown[all]>=0.1.5,<0.2",
     "pypdfium2>=5.13.0,<6",
 ]
+# Jev (TypeSafe AI) judge stages for the extraction bench only
+# (scripts/bench_extraction/adapters/jev.py). Deliberately its own extra and
+# NOT part of `dev`: the SDK pulls in httpx2, which Starlette's TestClient
+# picks up when present, and that must not silently change how the API suite
+# runs. Pinned exactly -- a judge model's SDK moving is a benchmark change.
+jev = [
+    "typesafe-sdk==0.7.1",
+]
 dev = [
     "pytest>=9.0.0",
     "pytest-timeout>=2.0.0",

@@ -1298,8 +1298,13 @@ async def add_comment(
     inbound push and is never one of these.
     """
     row = _owned_or_admin(repo, issue_id, user)
-    text = _clean(body.body)
-    if not text:
+    # **The text may be empty when files are announced.** A reply that is only
+    # a PDF is a message: the file is the answer. `attachment_count` is all
+    # this route sees of the files, since they arrive on later requests, and it
+    # is already what holds the send for them. Blank text is stored as `""`,
+    # never as the whitespace that arrived.
+    text = _clean(body.body) or ""
+    if not text and not body.attachment_count:
         raise _err(400, "missing_body", "comment body is required")
     author_id, author_email = _reporter(user)
     kind = "reporter" if row["created_by"] == author_id else "admin"

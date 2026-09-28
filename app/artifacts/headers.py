@@ -19,10 +19,11 @@ Why each piece earns its place:
 * ``worker-src 'none'`` stops a service worker from installing itself as a
   persistent interceptor for the whole host — the one capability that would
   outlive the document that asked for it.
-* ``script-src 'self' 'unsafe-inline'`` exists for the two vendored libraries
-  under ``/_static/`` and for the author's own inline scripts. Note what is
-  NOT there: no ``https:``, so an artifact cannot pull a script off the
-  network, and no ``'strict-dynamic'``.
+* ``script-src 'self' 'unsafe-inline'`` exists for the vendored visualization
+  libraries under ``/_static/`` (see ``app/web/static/vendor/LICENSES.md``)
+  and for the author's own inline scripts. Note what is NOT there: no
+  ``https:``, so an artifact cannot pull a script off the network, and no
+  ``'strict-dynamic'``.
 * ``frame-ancestors 'none'`` everywhere except ``/review/frame``
   (:data:`FRAME_CSP`), the one document the same-host review page embeds,
   and ``/v/{n}/embed`` (:func:`embed_csp`), the read-only preview the MAIN
@@ -97,7 +98,7 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
     ``sandbox`` (without ``allow-same-origin``) gives the document an opaque
     origin. CSP's ``'self'`` keyword is specified as a match against the
     document's ORIGIN, and an engine that takes that literally matches
-    nothing under this very policy, refusing the two vendored libraries and
+    nothing under this very policy, refusing the vendored libraries and
     the reader menu. A host source (``https://hub.example.com``) is matched
     against the request URL, which the sandbox does not touch — so the
     reader host is named explicitly and ``'self'`` stays only for engines
@@ -113,6 +114,10 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
         # host; naming the origin (rather than `'self'`, inert under
         # `sandbox`) keeps every other destination unreachable.
         .replace("connect-src 'none'", f"connect-src {asset_origin}")
+        # The bundled design-system fonts (`/_static/fonts/*.woff2`) load
+        # from this same host; `data:` stays for an author's own inlined
+        # font.
+        .replace("font-src data:", f"font-src data: {asset_origin}")
     )
 
 
@@ -274,14 +279,22 @@ def apply_chrome_headers(response: Response) -> None:
 
 
 def apply_static_headers(response: Response) -> None:
-    """Immutable caching for ``/_static/`` — the one reader-host asset class
-    that is Agnes's own bytes and therefore safe (and worth) caching.
+    """Caching for ``/_static/`` — the one reader-host asset class that is
+    Agnes's own bytes and therefore safe (and worth) caching.
 
     ``public`` deliberately: these files hold no reader-specific anything, and
     a shared cache in front of the host should keep them.
+
+    A day, not a year and not ``immutable``: the names are stable
+    (``chart.umd.min.js`` is what artifacts and the skill reference), so a
+    release that upgrades a vendored library changes the bytes behind the
+    SAME URL. An immutable year would keep readers on the old library; a day
+    bounds that. The route answers no conditional request (no ``304``), so a
+    daily refetch is a full download of a few hundred KB compressed — an
+    accepted cost for a reader who returns after a day.
     """
     h = response.headers
-    h["cache-control"] = "public, max-age=31536000, immutable"
+    h["cache-control"] = "public, max-age=86400"
     h["x-content-type-options"] = "nosniff"
     h["referrer-policy"] = "no-referrer"
     h["x-robots-tag"] = ROBOTS

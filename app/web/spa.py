@@ -289,6 +289,55 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
     return tags
 
 
+# Widget islands (ADR-FE-7): React widgets mounted into pages that are still
+# Jinja. An entry not listed here cannot be emitted — the list is the
+# registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
+ISLAND_ENTRIES: Final = frozenset({"src/islands/deck-preview/main.tsx"})
+
+
+def island_tags(entry: str) -> Markup:
+    """Tags that load one island's bundle into a Jinja page — or nothing.
+
+    Unlike ``asset_tags`` a missing build is silent on the page: the host
+    page owns its fallback (ADR-FE-7 rule 4), and a missing-build banner in
+    the middle of a working legacy page would be the bigger regression.
+    """
+    if entry not in ISLAND_ENTRIES:
+        raise ValueError(f"not a registered island entry: {entry!r}")
+    tokens = brand_tokens_css()
+    style = Markup(f"<style data-agnes-island-tokens>{tokens}</style>") if tokens else Markup("")
+    dev_server = dev_server_from_env()
+    if dev_server:
+        base = _dev_server_base(dev_server)
+        if base is not None:
+            # A page may carry the shell's preamble already; injecting the
+            # refresh runtime twice is harmless, loading @vite/client twice is not.
+            return style + Markup(
+                '<script type="module">'
+                "if(!window.__vite_plugin_react_preamble_installed__){"
+                f"const m=await import('{base}@react-refresh');"
+                "m.default.injectIntoGlobalHook(window);"
+                "window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>(t)=>t;"
+                "window.__vite_plugin_react_preamble_installed__=true;}"
+                "</script>"
+                f'<script type="module" src="{base}@vite/client"></script>'
+                f'<script type="module" src="{base}{escape(entry)}"></script>'
+            )
+    tags = _entry_tags((read_manifest() or {}).get(entry))
+    if tags is None:
+        log.warning("SPA island bundle missing: no usable %s in %s", entry, MANIFEST_PATH)
+        return Markup("")
+    return style + tags
+
+
+# Registered here, not in app.web.router: this module already imports
+# `templates` from there (see the module docstring/import above), so router.py
+# importing `island_tags` back would cycle — app.web.spa would be mid-import
+# the moment router.py reached that line. Registering on the same `templates`
+# object from this side keeps the dependency one-directional.
+templates.env.globals["spa_island_tags"] = island_tags
+
+
 def build_bootstrap(user: dict, csrf_token: str, route: SpaRoute, routes: list[SpaRoute]) -> dict[str, Any]:
     uid = user.get("id")
     return {

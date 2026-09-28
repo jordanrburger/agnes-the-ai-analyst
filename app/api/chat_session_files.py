@@ -66,10 +66,11 @@ import asyncio
 import logging
 import mimetypes
 import os
+import time
 from collections import OrderedDict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -92,6 +93,7 @@ from app.chat.kai_engine_files import (
 from app.chat.workdir import WORKSPACE_LINK_ENTRIES, _safe_email_dir
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
+from src import deck_preview
 from src.audit_helpers import log_safe
 from src.object_store import object_store
 from src.repositories import agent_artifacts_repo
@@ -287,6 +289,106 @@ _PREVIEW_MAX_BYTES = 25 * 1024 * 1024
 #: Characters returned for a textual preview.
 _PREVIEW_MAX_CHARS = 20_000
 
+_DECK_SUFFIXES = frozenset({"pptx"})
+_DECK_POLL_MS = 1500
+# key -> the render task, while it runs. Holding the task also keeps it
+# from being garbage-collected mid-render.
+_DECK_INFLIGHT: dict[str, asyncio.Task] = {}
+# Renders queued or running at once. LibreOffice and PDFium are serialised
+# anyway; this bounds the deck buffers held while they wait. Past it the
+# answer is "rendering" and the client's next poll tries to schedule again.
+_DECK_INFLIGHT_MAX = 4
+# key -> (when, result) for a failure that was NOT published to the cache (the
+# host, not the deck, failed), so a poll can report it instead of re-rendering
+# forever. It expires, so the deck is retried once the host recovers.
+_DECK_RECENT: dict[str, tuple[float, deck_preview.DeckRender]] = {}
+_DECK_RECENT_MAX = 256
+_DECK_RECENT_TTL_S = 60.0
+_DECK_REASONS = {
+    "timeout": "The deck took too long to render.",
+    "missing_dependency": "Slide rendering is not available on this server.",
+    "memory_kill": "The deck is too large to render.",
+    "empty_deck": "The deck has no slides.",
+}
+
+
+def _remember_deck_result(key: str, result: deck_preview.DeckRender) -> None:
+    if len(_DECK_RECENT) >= _DECK_RECENT_MAX:
+        _DECK_RECENT.pop(next(iter(_DECK_RECENT)))
+    _DECK_RECENT[key] = (time.monotonic(), result)
+
+
+def _recent_deck_result(key: str) -> deck_preview.DeckRender | None:
+    entry = _DECK_RECENT.get(key)
+    if entry is None:
+        return None
+    if time.monotonic() - entry[0] > _DECK_RECENT_TTL_S:
+        _DECK_RECENT.pop(key, None)
+        return None
+    return entry[1]
+
+
+def _schedule_deck_render(key: str, data: bytes, name: str) -> None:
+    if key in _DECK_INFLIGHT or len(_DECK_INFLIGHT) >= _DECK_INFLIGHT_MAX:
+        return
+    task = asyncio.get_running_loop().create_task(asyncio.to_thread(deck_preview.render_deck, data, name))
+    _DECK_INFLIGHT[key] = task
+
+    def _done(t: asyncio.Task) -> None:
+        _DECK_INFLIGHT.pop(key, None)
+        if t.cancelled():
+            return
+        exc = t.exception()
+        if exc is not None:
+            logger.warning("deck preview render crashed for %s", name, exc_info=exc)
+            return
+        if deck_preview.load_render(key) is None:
+            _remember_deck_result(key, t.result())
+
+    task.add_done_callback(_done)
+
+
+def _deck_response(chat_id: str, rel: str, name: str, render: deck_preview.DeckRender) -> DeckPreviewResponse:
+    if render.status == "failed":
+        return DeckPreviewResponse(
+            status="failed",
+            path=rel,
+            name=name,
+            key=render.key,
+            reason=_DECK_REASONS.get(render.error_class or "", "This deck could not be rendered."),
+        )
+    base = "/api/chat/sessions/" + quote(chat_id, safe="") + "/files/deck/slide?path=" + quote(rel, safe="")
+    return DeckPreviewResponse(
+        status="ready",
+        path=rel,
+        name=name,
+        key=render.key,
+        slide_total=render.slide_total,
+        truncated=render.truncated,
+        slides=[
+            DeckSlide(
+                index=s.index,
+                width=s.width,
+                height=s.height,
+                image_url=f"{base}&key={render.key}&n={s.index}",
+            )
+            for s in render.slides
+        ],
+    )
+
+
+def _deck_state(chat_id: str, rel: str, name: str, key: str) -> DeckPreviewResponse | None:
+    """The answer for a known key, or None when it must be (re)computed from the file."""
+    cached = deck_preview.load_render(key)
+    if cached is not None:
+        return _deck_response(chat_id, rel, name, cached)
+    if key in _DECK_INFLIGHT:
+        return DeckPreviewResponse(status="rendering", path=rel, name=name, key=key, retry_after_ms=_DECK_POLL_MS)
+    recent = _recent_deck_result(key)
+    if recent is not None:
+        return _deck_response(chat_id, rel, name, recent)
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Provider gating
@@ -442,6 +544,37 @@ class SessionFilePreview(BaseModel):
     #: pulled the words out of a container format (a deck, a document).
     source: str | None = None
     reason: str | None = None
+
+
+class DeckSlide(BaseModel):
+    index: int
+    width: int
+    height: int
+    image_url: str
+
+
+class DeckPreviewResponse(BaseModel):
+    """A rendered deck, or where its render stands.
+
+    ``rendering`` carries ``key`` and ``retry_after_ms``: poll again with
+    ``key`` and the server answers from its cache without re-reading the
+    file. ``failed`` carries a human ``reason``; the client offers the text
+    preview (``…/files/preview``) instead.
+    """
+
+    status: Literal["rendering", "ready", "failed", "too_large"]
+    path: str
+    name: str
+    key: str | None = None
+    slides: list[DeckSlide] = []
+    slide_total: int = 0
+    truncated: bool = False
+    reason: str | None = None
+    retry_after_ms: int | None = None
+
+
+class _PngResponse(Response):
+    media_type = "image/png"
 
 
 # ---------------------------------------------------------------------------
@@ -649,20 +782,26 @@ def _harvested_entries(chat_id: str) -> list[dict]:
     what lets the two lists merge on ``path`` without ever showing a file
     twice — and what makes a download of a listed path resolvable from either
     side.
+
+    A name saved more than once is listed once, as its newest copy — the one
+    ``_harvested_row_for_path`` serves for that path.
     """
-    entries: list[dict] = []
+    by_path: dict[str, dict] = {}
     for row in _harvested_rows(chat_id):
         name = sanitize_filename(str(row.get("filename") or ""))
         created = row.get("created_at")
-        entries.append(
-            {
-                "path": f"{_OUTPUTS_PREFIX}{name}",
-                "name": name,
-                "size_bytes": int(row.get("size_bytes") or 0),
-                "modified_at": created.isoformat() if hasattr(created, "isoformat") else created,
-            }
-        )
-    return entries
+        path = f"{_OUTPUTS_PREFIX}{name}"
+        # Rows arrive oldest first: a later row replaces an earlier one AND
+        # moves to the end, so the listing stays in save order — the turn-end
+        # deck pick takes the last listed deck as the newest.
+        by_path.pop(path, None)
+        by_path[path] = {
+            "path": path,
+            "name": name,
+            "size_bytes": int(row.get("size_bytes") or 0),
+            "modified_at": created.isoformat() if hasattr(created, "isoformat") else created,
+        }
+    return list(by_path.values())
 
 
 def _harvested_row_for_path(chat_id: str, rel: str) -> dict | None:
@@ -677,7 +816,9 @@ def _harvested_row_for_path(chat_id: str, rel: str) -> dict | None:
     name = rel[len(_OUTPUTS_PREFIX) :]
     if not name or "/" in name:
         return None
-    for row in _harvested_rows(chat_id):
+    # Newest first: a deliverable re-saved under the same name must win over
+    # the copy it replaced (rows arrive ordered created_at, id ascending).
+    for row in reversed(_harvested_rows(chat_id)):
         if sanitize_filename(str(row.get("filename") or "")) == name:
             return row
     return None
@@ -733,14 +874,22 @@ def _merge_harvested(live: SessionFilesResponse, harvested: list[dict]) -> Sessi
     that was rewritten after its harvest, and its entry carries the mtime the
     harvested one cannot. Deliverables stay first (a stable sort, so each
     group keeps the order its source produced) and the whole thing stays
-    capped at ``_MAX_LIST_FILES``.
+    capped at ``_MAX_LIST_FILES``. When the harvested files do not all fit,
+    the cap drops the OLDEST ones: they arrive in save order, and the newest
+    saves are the ones a reader (and the turn-end deck pick) is looking for.
     """
     if not harvested:
         return live
     known = {f.path for f in live.files}
-    merged = list(live.files) + [SessionFileEntry(**h) for h in harvested if h["path"] not in known]
+    extra = [SessionFileEntry(**h) for h in harvested if h["path"] not in known]
+    # Harvested files sort right after the live deliverables, so that is the
+    # room the cap leaves them.
+    room = max(0, _MAX_LIST_FILES - sum(f.path.startswith(_OUTPUTS_PREFIX) for f in live.files))
+    dropped = len(extra) > room
+    extra = extra[len(extra) - room :] if dropped else extra
+    merged = list(live.files) + extra
     merged.sort(key=lambda f: not f.path.startswith(_OUTPUTS_PREFIX))
-    truncated = live.truncated or len(merged) > _MAX_LIST_FILES
+    truncated = live.truncated or dropped or len(merged) > _MAX_LIST_FILES
     return SessionFilesResponse(
         files=merged[:_MAX_LIST_FILES],
         truncated=truncated,
@@ -1259,6 +1408,97 @@ async def raw_session_file(
         media_type=media,
         headers=_inline_headers(resolved.name),
     )
+
+
+@router.get("/sessions/{chat_id}/files/deck", response_model=DeckPreviewResponse)
+async def deck_preview_manifest(
+    chat_id: str,
+    request: Request,
+    path: str = Query(..., description="Session-relative file path, as returned by the listing."),
+    key: str | None = Query(
+        None,
+        pattern=r"^[0-9a-f]{64}$",
+        description="The key a previous call returned; lets a poll skip re-reading the file while it renders.",
+    ),
+    user: dict = Depends(require_chat_access),
+) -> DeckPreviewResponse:
+    """Render a deck's slides to images, or report the render's progress.
+
+    The first call reads the file, hashes it, and starts a background render;
+    polls that pass the returned ``key`` skip the read while it is rendering.
+    """
+    user = _owned_session_or_404(request, chat_id, user)
+    rel = _validate_rel_path(path)
+    name = rel.rsplit("/", 1)[-1]
+    if _preview_ext(name) not in _DECK_SUFFIXES:
+        raise HTTPException(status_code=415, detail=f"'{name}' is not a deck this preview can render")
+    email = str(user.get("email") or "")
+
+    # Only an in-progress poll skips the read: a finished answer re-reads the
+    # file, so a deck deleted since the render stops serving its slides.
+    if key is not None and deck_preview.read_ref(email, chat_id, rel) == key:
+        known = _deck_state(chat_id, rel, name, key)
+        if known is not None and known.status == "rendering":
+            return known
+
+    try:
+        data = await _preview_bytes(user, chat_id, rel, _chat_config(request))
+    except _TooLargeToPreview:
+        return DeckPreviewResponse(
+            status="too_large",
+            path=rel,
+            name=name,
+            reason="The deck is larger than the preview limit.",
+        )
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            await asyncio.to_thread(deck_preview.drop_ref, email, chat_id, rel)
+        raise
+    if data is None:
+        await asyncio.to_thread(deck_preview.drop_ref, email, chat_id, rel)
+        raise HTTPException(status_code=404, detail="file not found")
+
+    new_key = deck_preview.deck_key(data)
+    await asyncio.to_thread(deck_preview.write_ref, email, chat_id, rel, new_key)
+    known = _deck_state(chat_id, rel, name, new_key)
+    if known is not None:
+        return known
+    _schedule_deck_render(new_key, data, name)
+    return _deck_state(chat_id, rel, name, new_key) or DeckPreviewResponse(
+        status="rendering", path=rel, name=name, key=new_key, retry_after_ms=_DECK_POLL_MS
+    )
+
+
+@router.get(
+    "/sessions/{chat_id}/files/deck/slide",
+    response_class=_PngResponse,
+    responses={200: {"content": {"image/png": {}}, "description": "One rendered slide."}},
+)
+async def deck_preview_slide(
+    chat_id: str,
+    request: Request,
+    path: str = Query(..., description="Session-relative file path of the deck."),
+    key: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+    n: int = Query(..., ge=1, le=deck_preview.MAX_SLIDES),
+    user: dict = Depends(require_chat_access),
+) -> Response:
+    """One rendered slide. Only for a key the caller resolved through a deck they own."""
+    user = _owned_session_or_404(request, chat_id, user)
+    rel = _validate_rel_path(path)
+    if deck_preview.read_ref(str(user.get("email") or ""), chat_id, rel) != key:
+        raise HTTPException(status_code=404, detail="slide not found")
+    png = deck_preview.slide_path(key, n)
+    if png is None:
+        raise HTTPException(status_code=404, detail="slide not found")
+    try:
+        data = await asyncio.to_thread(png.read_bytes)
+    except OSError:
+        # The cache pruned this deck between the lookup and the read.
+        raise HTTPException(status_code=404, detail="slide not found") from None
+    headers = _inline_headers(f"slide-{n}.png")
+    # Content-addressed: this URL can only ever mean these bytes.
+    headers["Cache-Control"] = "private, max-age=86400, immutable"
+    return _PngResponse(content=data, headers=headers)
 
 
 @router.post("/sessions/{chat_id}/files/save-artefact", response_model=SaveArtefactResponse)

@@ -193,6 +193,16 @@ def test_charts_diagrams_fonts(limits):
     assert _err(good(), small)[0]["path"] == "/bundle/fonts"
 
 
+def test_bundled_fonts_stylesheet_bypasses_the_font_hosts_allowlist(limits):
+    """``/_static/fonts/fonts.css`` is Agnes's own byte on the reader host,
+    not a third-party font provider -- it validates even though it is
+    neither ``https`` nor a ``font_hosts`` member."""
+    raw = good()
+    raw["fonts"] = [{"href": "/_static/fonts/fonts.css"}]
+    out, _warnings = validate_bundle(raw, limits=limits)
+    assert out["fonts"] == [{"href": "/_static/fonts/fonts.css"}]
+
+
 def test_whole_bundle_size_limit(limits):
     small = dataclasses.replace(limits, max_bundle_bytes=200)
     assert _err(good(), small) == [{"path": "/bundle", "message": "bundle exceeds 200 bytes after normalisation"}]

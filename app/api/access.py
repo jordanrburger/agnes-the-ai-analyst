@@ -1340,6 +1340,23 @@ async def create_grant(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     rt = _validate_resource_type(payload.resource_type)
+    if rt.value == "artifact":
+        # Artifact sharing has ONE writer, the sharing API: it takes the
+        # artifact's reach lock, checks the live-data audience and bumps
+        # `share_generation` so data tokens minted under the old reach die.
+        # A grant minted here did none of that (formal/artifact_sharing,
+        # PR #2969 decision 3). Existing rows keep working and stay
+        # listable/deletable here.
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "use_artifact_sharing",
+                "message": (
+                    "Artifacts are shared through the sharing API, not the generic grant API: "
+                    "PUT /api/sharing/artifact/{id} or `agnes artifact share ARTIFACT --group G --level reader`."
+                ),
+            },
+        )
     # Feature gate: refuse to mint grants for a resource type disabled by
     # `is_resource_type_enabled` (all types are enabled unconditionally as of
     # v19 — this exists for a future type whose runtime enforcement isn't

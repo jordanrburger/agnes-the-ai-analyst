@@ -53,6 +53,16 @@ def backdate(issue_id: str, when: datetime) -> None:
         conn.execute(sa.text("UPDATE issue_reports SET created_at = :t WHERE id = :id"), {"t": when, "id": issue_id})
 
 
+def backdate_comment(comment_id: str, when: datetime) -> None:
+    """Move a comment's ``created_at``: what the upload window is measured from."""
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_comments SET created_at = :t WHERE id = :id"), {"t": when, "id": comment_id})
+
+
 def ids(rows) -> list[str]:
     return [r["id"] for r in rows]
 

@@ -22,20 +22,23 @@ from __future__ import annotations
 
 import json
 import secrets
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.artifacts.grants import GrantDiff
+
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
     "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
-    "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, "
+    "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
+    "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "created_at, updated_at"
 )
 
@@ -79,12 +82,21 @@ _SETTINGS_WHITELIST = frozenset(
         "password_hash",
         "trashed_at",
         "owner_user_id",
+        "expires_at",
+        "presentation",
         # Wave 2 Task 5: readership is toggled through the generic settings
         # PATCH (spec §3), unlike the other wave-2 columns in
         # ``_DATA_SETTINGS_WHITELIST`` above — it carries no extra
         # authority precondition (no audience check like `data_mode="shared"`
         # does), so there is no separate-route reason to keep it out of here.
         "readership_enabled",
+        # Expiry-reminder settings (migration 0168). ``expiry_revision`` is
+        # deliberately absent: it is bumped by the service itself whenever
+        # ``expires_at`` or ``expiry_reminder_days`` moves, never set directly
+        # by a settings write.
+        "expiry_reminder_days",
+        "expiry_remind_editors",
+        "expiry_reminder_agent_id",
     }
 )
 
@@ -105,11 +117,16 @@ _LIST_SORTS = {
 #: Who may see an artifact's open counts in the list: readership must be on,
 #: and the caller must be the owner, hold ``manage`` through a group, or be an
 #: admin — the audience of ``GET /api/artifacts/{id}/reads``.
-#: The caller is an Editor of the row: admin, owner, or a ``manage`` grant.
+#: The caller is an Editor of the row: admin, owner, a ``manage`` group
+#: grant, or a direct ``manage`` grant (``artifact_user_grants``, spec §1) —
+#: a person shared with directly at Editor counts exactly like a group
+#: Editor for the "may see every open thread" check.
 _EDITS = (
     "(:is_admin OR p.owner_user_id = :uid OR EXISTS ("
     "SELECT 1 FROM artifact_grants mg WHERE mg.artifact_id = p.id "
-    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage'))"
+    "AND mg.group_id = ANY(:groups) AND mg.level = 'manage') OR EXISTS ("
+    "SELECT 1 FROM artifact_user_grants mug WHERE mug.artifact_id = p.id "
+    "AND mug.user_id = :uid AND mug.level = 'manage'))"
 )
 _OPENS_VISIBLE = f"(p.readership_enabled AND {_EDITS})"
 
@@ -136,6 +153,10 @@ def _escape_like(value: str) -> str:
 
 #: Ordering for "the strongest level these groups give me".
 _LEVEL_RANK = {"contribute": 1, "manage": 2}
+
+#: Ordering for a direct user grant's three stored levels — whether
+#: ``replace_user_grants`` reports a level change as a raise or a lowering.
+_USER_LEVEL_RANK = {"read": 1, "contribute": 2, "manage": 3}
 
 
 def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
@@ -177,6 +198,16 @@ def _keywords(value: Any) -> list[str]:
 
 def _json(value: Any) -> str | None:
     return json.dumps(value) if value is not None else None
+
+
+def _json_row(mapping: Any) -> dict[str, Any]:
+    """A usage-event row with ``attributes`` decoded (the driver may hand it
+    back as text)."""
+    row = dict(mapping)
+    attrs = row.get("attributes")
+    if isinstance(attrs, str):
+        row["attributes"] = json.loads(attrs)
+    return row
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:
@@ -333,6 +364,7 @@ class ArtifactsPgRepository:
         offset: int = 0,
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
+        owner: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -381,68 +413,33 @@ class ArtifactsPgRepository:
         substring (``%``/``_`` escaped). ``tag`` must already be normalized;
         ``keyword`` (normalized too) keeps rows whose head version carries
         exactly that keyword. ``watching`` keeps only rows the caller watches
-        (``artifact_watches``), and every row carries ``i_watch``. Returns
-        ``(rows, total)``.
+        (``artifact_watches``), and every row carries ``i_watch``. ``owner``
+        is an exact ``owner_user_id`` filter, applied on top of the
+        visibility predicate above -- it never widens what the caller may
+        see, only narrows it, exactly like ``view``/``status``/``tag``.
+        Returns ``(rows, total)``.
         """
-        if view not in ("mine", "shared", "all", "instance"):
-            raise ValueError(f"unknown view: {view!r}")
         if sort not in _LIST_SORTS:
             raise ValueError(f"unknown sort: {sort!r}")
-        params: dict[str, Any] = {
-            "uid": user_id,
-            "groups": list(group_ids),
-            "is_admin": bool(is_admin),
-            "limit": max(1, min(int(limit), 1000)),
-            "offset": max(0, int(offset)),
-        }
-        own = "p.owner_user_id = :uid"
-        reachable = (
-            "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
-            "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
-            "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
-            "AND pg.group_id = ANY(:groups)) "
-            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone'))"
+        where, params, personal = self._list_view_where(
+            user_id,
+            group_ids=group_ids,
+            view=view,
+            is_admin=is_admin,
+            tag=tag,
+            keyword=keyword,
+            status=status,
+            include_trashed=include_trashed,
+            has_live_data=has_live_data,
+            watching=watching,
+            principal_ids=principal_ids,
+            principal_agent_id=principal_agent_id,
         )
-        where = {
-            "mine": own,
-            "shared": f"(NOT ({own}) AND {reachable})",
-            "all": f"({own} OR {reachable})",
-            "instance": "TRUE",
-        }[view]
-        if principal_ids is not None:
-            # A restricted principal: never wider than its live intersection,
-            # plus the artifacts that very agent published for this user.
-            where += " AND (p.id = ANY(:principal_ids)"
-            params["principal_ids"] = list(principal_ids)
-            if principal_agent_id:
-                where += " OR (p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
-                params["principal_agent_id"] = principal_agent_id
-            where += ")"
-        if status:
-            where += " AND p.status = :status"
-            params["status"] = status
-        elif not include_trashed:
-            where += " AND p.status <> 'trashed'"
-        if has_live_data is not None:
-            where += " AND p.data_mode <> 'none'" if has_live_data else " AND p.data_mode = 'none'"
-        # A restricted principal never sees the person's private tags, so
-        # they take no part in its filtering, search, total or projection —
-        # any of those would let it probe a label it cannot read.
-        personal = principal_ids is None
-        if tag:
-            if not personal:
-                where += " AND FALSE"
-            else:
-                where += (
-                    " AND EXISTS (SELECT 1 FROM artifact_user_tags ut WHERE ut.user_id = :uid "
-                    "AND ut.artifact_id = p.id AND ut.tag = :tag)"
-                )
-                params["tag"] = tag
-        if watching:
-            where += f" AND {_I_WATCH}"
-        if keyword:
-            where += " AND COALESCE(hv.keywords, '[]'::jsonb) @> CAST(:keyword AS jsonb)"
-            params["keyword"] = json.dumps([keyword])
+        params["limit"] = max(1, min(int(limit), 1000))
+        params["offset"] = max(0, int(offset))
+        if owner:
+            where += " AND p.owner_user_id = :owner"
+            params["owner"] = owner
         if q and q.strip():
             tag_match = (
                 "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
@@ -474,9 +471,24 @@ class ArtifactsPgRepository:
                        SELECT 'everyone' WHERE p.visibility = 'instance' AND p.instance_audience = 'everyone'
                      ) via ORDER BY x
                    ) AS via_group_ids,
+                   EXISTS (
+                     SELECT 1 FROM artifact_user_grants ug
+                      WHERE ug.artifact_id = p.id AND ug.user_id = :uid
+                   ) AS shared_directly,
+                   EXISTS (
+                     SELECT 1 FROM artifact_user_grants ug
+                      WHERE ug.artifact_id = p.id AND ug.user_id = :uid AND ug.seen_at IS NULL
+                   ) AS new_for_me,
+                   EXISTS (
+                     SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id
+                   ) AS has_user_grants,
+                   ARRAY(
+                     SELECT ag.group_id FROM artifact_grants ag WHERE ag.artifact_id = p.id
+                   ) AS role_group_ids,
                    (SELECT COUNT(*) FROM artifact_comment_threads t
                      WHERE t.artifact_id = p.id AND t.status = 'open'
                        AND (p.comments_visible OR t.author_user_id = :uid OR {_EDITS})) AS open_comments,
+                   {_EDITS} AS caller_edits,
                    CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_total END AS opens_total,
                    CASE WHEN {_OPENS_VISIBLE} THEN rd.opens_unique END AS opens_unique,
                    ARRAY(
@@ -510,10 +522,15 @@ class ArtifactsPgRepository:
             row = _row(r) or {}
             total = int(row.pop("total_count") or 0)
             row["open_comments"] = int(row["open_comments"] or 0)
+            row["shared_directly"] = bool(row.get("shared_directly"))
+            row["new_for_me"] = bool(row.get("new_for_me"))
+            row["has_user_grants"] = bool(row.get("has_user_grants"))
+            row["caller_edits"] = bool(row.get("caller_edits"))
             for key in ("opens_total", "opens_unique"):
                 if row[key] is not None:
                     row[key] = int(row[key])
             row["via_group_ids"] = list(row["via_group_ids"] or [])
+            row["role_group_ids"] = list(row.get("role_group_ids") or [])
             row["my_tags"] = list(row["my_tags"] or [])
             row["head_keywords"] = _keywords(row["head_keywords"])
             out.append(row)
@@ -531,6 +548,162 @@ class ArtifactsPgRepository:
                     ).scalar_one()
                 )
         return out, total
+
+    def list_view_owners(
+        self,
+        user_id: str,
+        *,
+        group_ids: list[str],
+        view: str = "all",
+        is_admin: bool = False,
+        tag: str | None = None,
+        keyword: str | None = None,
+        status: str | None = None,
+        include_trashed: bool = True,
+        has_live_data: bool | None = None,
+        watching: bool = False,
+        principal_ids: Collection[str] | None = None,
+        principal_agent_id: str | None = None,
+        limit: int = 500,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """The distinct owners of the rows :meth:`list_view` would show.
+
+        Feeds the list page's owner typeahead: the SAME visibility predicate
+        and structured filters (view, principal restriction, status/trash,
+        live data, watching, tag, keyword) as :meth:`list_view`, so it never
+        names an owner whose artifacts the caller cannot read. It takes no
+        ``q``, ``owner`` or paging on purpose — a text search that matched
+        nothing, or an owner filter already in place, must not stop the
+        person switching to another owner. Each entry is ``owner_user_id``,
+        ``owner_name``, ``owner_email``, ordered by name; at most ``limit``
+        entries, and the flag says whether more were cut off. Returns
+        ``(owners, truncated)``.
+        """
+        where, params, _personal = self._list_view_where(
+            user_id,
+            group_ids=group_ids,
+            view=view,
+            is_admin=is_admin,
+            tag=tag,
+            keyword=keyword,
+            status=status,
+            include_trashed=include_trashed,
+            has_live_data=has_live_data,
+            watching=watching,
+            principal_ids=principal_ids,
+            principal_agent_id=principal_agent_id,
+        )
+        cap = max(1, min(int(limit), 1000))
+        params["limit"] = cap + 1
+        sql = f"""
+            SELECT p.owner_user_id, u.name AS owner_name, u.email AS owner_email
+              FROM artifacts p
+              LEFT JOIN users u ON u.id = p.owner_user_id
+              {_HEAD_VERSION_JOIN}
+             WHERE {where}
+             GROUP BY p.owner_user_id, u.name, u.email
+             ORDER BY lower(COALESCE(u.name, u.email, p.owner_user_id)), p.owner_user_id
+             LIMIT :limit
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        owners = [
+            {"owner_user_id": r["owner_user_id"], "owner_name": r["owner_name"], "owner_email": r["owner_email"]}
+            for r in rows[:cap]
+        ]
+        return owners, len(rows) > cap
+
+    @staticmethod
+    def _list_view_where(
+        user_id: str,
+        *,
+        group_ids: list[str],
+        view: str,
+        is_admin: bool,
+        tag: str | None,
+        keyword: str | None,
+        status: str | None,
+        include_trashed: bool,
+        has_live_data: bool | None,
+        watching: bool,
+        principal_ids: Collection[str] | None,
+        principal_agent_id: str | None,
+    ) -> tuple[str, dict[str, Any], bool]:
+        """The list's visibility predicate plus its structured filters.
+
+        Shared by :meth:`list_view` and :meth:`list_view_owners` so the
+        owner typeahead can never offer an owner the list itself would not
+        show. The SQL expects ``p`` (artifacts), ``u`` (users) and ``hv``
+        (``_HEAD_VERSION_JOIN``). Returns ``(where, params, personal)`` —
+        ``personal`` is false for a restricted principal, whose person's
+        private tags take no part in anything.
+        """
+        if view not in ("mine", "shared", "all", "instance"):
+            raise ValueError(f"unknown view: {view!r}")
+        params: dict[str, Any] = {
+            "uid": user_id,
+            "groups": list(group_ids),
+            "is_admin": bool(is_admin),
+        }
+        own = "p.owner_user_id = :uid"
+        reachable = (
+            "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
+            "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
+            "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
+            "AND pg.group_id = ANY(:groups)) "
+            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') "
+            "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id "
+            "AND ug.user_id = :uid))"
+        )
+        where = {
+            "mine": own,
+            "shared": f"(NOT ({own}) AND {reachable})",
+            "all": f"({own} OR {reachable})",
+            "instance": "TRUE",
+        }[view]
+        if principal_ids is not None:
+            # A restricted principal: never wider than its live intersection,
+            # plus the artifacts that very agent published for this user.
+            where += " AND (p.id = ANY(:principal_ids)"
+            params["principal_ids"] = list(principal_ids)
+            if principal_agent_id:
+                where += " OR (p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
+                params["principal_agent_id"] = principal_agent_id
+            where += ")"
+        # A trashed artifact is listed for its owner and Admins only — the
+        # same rule `app.artifacts.access.effective_level` applies to every
+        # read (PR #2969 decision 4). For a restricted principal "owner"
+        # means an artifact that very agent published.
+        trash_owner = "FALSE" if principal_ids is not None else own
+        if principal_ids is not None and principal_agent_id:
+            trash_owner = f"({own} AND p.created_by_agent_id = :principal_agent_id)"
+        where += f" AND (p.status <> 'trashed' OR :is_admin OR {trash_owner})"
+        if status:
+            where += " AND p.status = :status"
+            params["status"] = status
+        elif not include_trashed:
+            where += " AND p.status <> 'trashed'"
+        if has_live_data is not None:
+            where += " AND p.data_mode <> 'none'" if has_live_data else " AND p.data_mode = 'none'"
+        # A restricted principal never sees the person's private tags, so
+        # they take no part in its filtering, search, total or projection —
+        # any of those would let it probe a label it cannot read.
+        personal = principal_ids is None
+        if tag:
+            if not personal:
+                where += " AND FALSE"
+            else:
+                where += (
+                    " AND EXISTS (SELECT 1 FROM artifact_user_tags ut WHERE ut.user_id = :uid "
+                    "AND ut.artifact_id = p.id AND ut.tag = :tag)"
+                )
+                params["tag"] = tag
+        if watching:
+            where += f" AND {_I_WATCH}"
+        if keyword:
+            where += " AND COALESCE(hv.keywords, '[]'::jsonb) @> CAST(:keyword AS jsonb)"
+            params["keyword"] = json.dumps([keyword])
+        return where, params, personal
 
     def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:
         return self._list("TRUE", {}, status=status, q=q, limit=limit)
@@ -628,6 +801,30 @@ class ArtifactsPgRepository:
                 sa.text(
                     "UPDATE artifacts SET share_generation = share_generation + 1, "
                     "updated_at = current_timestamp WHERE id = :id RETURNING share_generation"
+                ),
+                {"id": artifact_id},
+            ).scalar_one()
+        )
+
+    def bump_expiry_revision(self, conn: Connection, artifact_id: str) -> int:
+        """Move ``expiry_revision`` in the caller's transaction; returns the
+        new value.
+
+        Called by :meth:`ArtifactsService._write_settings` whenever
+        ``expires_at`` changes, the artifact moves to or from ``final``, or
+        ``expiry_reminder_days`` changes (migration 0168) — never directly
+        through :meth:`update_settings_in`, which keeps it out of
+        ``_SETTINGS_WHITELIST`` on purpose so a generic settings patch can
+        never set it to an arbitrary value. The scheduler's reminder outbox
+        keys on ``(artifact_id, expiry_revision, phase)``, so a stale
+        revision is what would make a changed expiry silently keep firing
+        the OLD reminder.
+        """
+        return int(
+            conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET expiry_revision = expiry_revision + 1, "
+                    "updated_at = current_timestamp WHERE id = :id RETURNING expiry_revision"
                 ),
                 {"id": artifact_id},
             ).scalar_one()
@@ -1251,46 +1448,57 @@ class ArtifactsPgRepository:
         }
 
     # -- above-read grants ---------------------------------------------
-    def grants_for(self, artifact_id: str) -> list[dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text("SELECT * FROM artifact_grants WHERE artifact_id = :pid ORDER BY group_id"),
-                    {"pid": artifact_id},
-                )
-                .mappings()
-                .all()
-            )
+    def grants_for(self, artifact_id: str, *, conn: Connection | None = None) -> list[dict[str, Any]]:
+        """Every above-read group level. ``conn`` reads inside the caller's
+        transaction, so a sharing write sees its own uncommitted levels."""
+        statement = sa.text("SELECT * FROM artifact_grants WHERE artifact_id = :pid ORDER BY group_id")
+        if conn is not None:
+            return [dict(r) for r in conn.execute(statement, {"pid": artifact_id}).mappings().all()]
+        with self._engine.connect() as own:
+            rows = own.execute(statement, {"pid": artifact_id}).mappings().all()
         return [dict(r) for r in rows]
 
-    def set_grant(self, artifact_id: str, group_id: str, level: str, *, assigned_by: str | None = None) -> None:
+    def set_grant(
+        self,
+        artifact_id: str,
+        group_id: str,
+        level: str,
+        *,
+        assigned_by: str | None = None,
+        conn: Connection | None = None,
+    ) -> None:
         """Upsert one above-read level.
 
         This writes ``artifact_grants`` only. The matching plain-read
         ``resource_grants`` row that makes the artifact visible at all is
         the access layer's job, so that ``/admin/access`` stays the single
-        place a read grant is created and revoked.
+        place a read grant is created and revoked. ``conn`` writes in the
+        caller's transaction (the sharing PUT, spec §1 Atomicity).
         """
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO artifact_grants (artifact_id, group_id, level, assigned_by)
-                    VALUES (:pid, :gid, :level, :by)
-                    ON CONFLICT (artifact_id, group_id)
-                    DO UPDATE SET level = EXCLUDED.level, assigned_by = EXCLUDED.assigned_by,
-                                  assigned_at = current_timestamp
-                    """
-                ),
-                {"pid": artifact_id, "gid": group_id, "level": level, "by": assigned_by},
-            )
+        statement = sa.text(
+            """
+            INSERT INTO artifact_grants (artifact_id, group_id, level, assigned_by)
+            VALUES (:pid, :gid, :level, :by)
+            ON CONFLICT (artifact_id, group_id)
+            DO UPDATE SET level = EXCLUDED.level, assigned_by = EXCLUDED.assigned_by,
+                          assigned_at = current_timestamp
+            """
+        )
+        params = {"pid": artifact_id, "gid": group_id, "level": level, "by": assigned_by}
+        if conn is not None:
+            conn.execute(statement, params)
+            return
+        with self._engine.begin() as own:
+            own.execute(statement, params)
 
-    def remove_grant(self, artifact_id: str, group_id: str) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("DELETE FROM artifact_grants WHERE artifact_id = :pid AND group_id = :gid"),
-                {"pid": artifact_id, "gid": group_id},
-            )
+    def remove_grant(self, artifact_id: str, group_id: str, *, conn: Connection | None = None) -> None:
+        statement = sa.text("DELETE FROM artifact_grants WHERE artifact_id = :pid AND group_id = :gid")
+        params = {"pid": artifact_id, "gid": group_id}
+        if conn is not None:
+            conn.execute(statement, params)
+            return
+        with self._engine.begin() as own:
+            own.execute(statement, params)
 
     def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
         """The STRONGEST level these groups give, or ``None``.
@@ -1308,6 +1516,134 @@ class ArtifactsPgRepository:
             ).scalars()
             best = max((lv for lv in levels), key=lambda lv: _LEVEL_RANK.get(lv, 0), default=None)
         return best
+
+    # -- direct, per-user grants (migration 0167, spec §1 Data) --------
+    def user_grants_for(self, artifact_id: str) -> list[dict[str, Any]]:
+        """Every direct grant on this artifact, joined to ``users`` for
+        ``email``/``name`` — what the Share dialog's people list shows."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT g.user_id, u.email, u.name, g.level, g.assigned_by, g.assigned_at, g.seen_at "
+                        "FROM artifact_user_grants g JOIN users u ON u.id = g.user_id "
+                        "WHERE g.artifact_id = :pid ORDER BY g.assigned_at"
+                    ),
+                    {"pid": artifact_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def user_level(self, artifact_id: str, user_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT level FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid"),
+                {"pid": artifact_id, "uid": user_id},
+            ).scalar()
+
+    def share_user_ids(self, artifact_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text("SELECT user_id FROM artifact_user_grants WHERE artifact_id = :pid"),
+                    {"pid": artifact_id},
+                ).scalars()
+            )
+
+    def mark_user_grant_seen(self, artifact_id: str, user_id: str) -> bool:
+        """Clear the "New" badge on this user's direct grant, the first
+        time they open the artifact (fix round 1, CRITICAL 1).
+
+        Independent of ``readership_enabled`` — ``seen_at`` is not a
+        readership metric, so a reader route calls this unconditionally,
+        the same way ``artifact_reads`` recording is unconditional at the
+        call site even though the repository below it may no-op. A no-op
+        (returns ``False``) when the grant does not exist or was already
+        seen; the caller (``app/api/artifacts_reader.py::_record_read``) is
+        best-effort and never surfaces this either way.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE artifact_user_grants SET seen_at = current_timestamp "
+                    "WHERE artifact_id = :pid AND user_id = :uid AND seen_at IS NULL RETURNING 1"
+                ),
+                {"pid": artifact_id, "uid": user_id},
+            )
+            return result.first() is not None
+
+    def remove_user_grant(self, conn: Connection, artifact_id: str, user_id: str) -> bool:
+        """Drop one person's direct grant, in the caller's transaction.
+
+        Ownership transfer uses it: the new owner's grant is superseded by
+        ownership and must not outlive a later transfer away from them."""
+        return (
+            conn.execute(
+                sa.text("DELETE FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid RETURNING 1"),
+                {"pid": artifact_id, "uid": user_id},
+            ).first()
+            is not None
+        )
+
+    def replace_user_grants(
+        self, conn: Connection, artifact_id: str, grants: dict[str, str], *, actor_id: str
+    ) -> GrantDiff:
+        """Write the desired end state ``{user_id: level}`` and report the diff.
+
+        Runs in the CALLER's transaction (``conn``), never its own — the
+        sharing PUT writes group grants, direct grants and the
+        ``share_generation`` bump together (spec §1 API, Atomicity). Only the
+        rows that actually change are written, so ``assigned_at`` (the "New"
+        badge clock) is untouched for a user whose level did not move.
+        """
+        current = {
+            r["user_id"]: r["level"]
+            for r in conn.execute(
+                sa.text("SELECT user_id, level FROM artifact_user_grants WHERE artifact_id = :pid"),
+                {"pid": artifact_id},
+            )
+            .mappings()
+            .all()
+        }
+        added: list[tuple[str, str]] = []
+        raised: list[tuple[str, str]] = []
+        lowered: list[tuple[str, str]] = []
+        removed: list[tuple[str, str]] = []
+
+        for user_id, level in grants.items():
+            before = current.get(user_id)
+            if before is None:
+                added.append((user_id, level))
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_user_grants (artifact_id, user_id, level, assigned_by, assigned_at) "
+                        "VALUES (:pid, :uid, :level, :by, current_timestamp)"
+                    ),
+                    {"pid": artifact_id, "uid": user_id, "level": level, "by": actor_id},
+                )
+            elif before != level:
+                rank_before = _USER_LEVEL_RANK.get(before, 0)
+                rank_after = _USER_LEVEL_RANK.get(level, 0)
+                (raised if rank_after > rank_before else lowered).append((user_id, level))
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_user_grants SET level = :level, assigned_by = :by, "
+                        "assigned_at = current_timestamp WHERE artifact_id = :pid AND user_id = :uid"
+                    ),
+                    {"pid": artifact_id, "uid": user_id, "level": level, "by": actor_id},
+                )
+
+        for user_id, level in current.items():
+            if user_id not in grants:
+                removed.append((user_id, level))
+                conn.execute(
+                    sa.text("DELETE FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid"),
+                    {"pid": artifact_id, "uid": user_id},
+                )
+
+        return GrantDiff(added=added, raised=raised, lowered=lowered, removed=removed)
 
     # -- quota counters ------------------------------------------------
     def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str) -> int:
@@ -1332,6 +1668,24 @@ class ArtifactsPgRepository:
                 {"s": scope, "k": key, "b": bucket},
             ).scalar()
         return int(value or 0)
+
+    def delete_expired_counters(self, *, hour_before: str, day_before: str) -> int:
+        """Delete the counter rows whose time bucket has closed for good:
+        an hour bucket (``YYYY-MM-DDTHH``) older than ``hour_before``, a day
+        bucket (``YYYY-MM-DD``) older than ``day_before`` — both compared in
+        the bucket's own fixed-width, lexicographically ordered format. A
+        bucket of any other shape is left alone: this pass knows only the two
+        formats the quota writers use. Returns the number deleted."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_counters WHERE "
+                    "(bucket ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}$' AND bucket < :h) "
+                    "OR (bucket ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND bucket < :d)"
+                ),
+                {"h": hour_before, "d": day_before},
+            )
+        return int(result.rowcount or 0)
 
     # -- blob-deletion outbox ------------------------------------------
     def enqueue_blob_deletions(self, conn: Connection, artifact_id: str | None, keys: list[str]) -> None:
@@ -1378,6 +1732,683 @@ class ArtifactsPgRepository:
                 ),
                 {"err": error, "done": done, "id": deletion_id},
             )
+
+    # -- expiry-reminder outbox (migration 0168) ------------------------
+    def insert_expiry_notice(self, conn: Connection, artifact_id: str, revision: int, phase: str) -> bool:
+        """Claim one (artifact, revision, phase) reminder; ``False`` on
+        conflict — the idempotency gate a reminder pass inserts through
+        before it sends anything, so a worker that races itself (or reruns
+        after a crash) sends the same reminder at most once."""
+        result = conn.execute(
+            sa.text(
+                "INSERT INTO artifact_expiry_notices (id, artifact_id, expiry_revision, phase) "
+                "VALUES (:id, :pid, :rev, :phase) "
+                "ON CONFLICT (artifact_id, expiry_revision, phase) DO NOTHING"
+            ),
+            {"id": f"aen_{uuid4().hex[:16]}", "pid": artifact_id, "rev": revision, "phase": phase},
+        )
+        return bool(result.rowcount)
+
+    def pending_expiry_notices(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Notices written by the scan but not yet taken for delivery
+        (``delivered_at`` NULL), oldest first. Delivery is at-most-once: a
+        notice leaves this list the moment :meth:`claim_expiry_notice` takes
+        it, so a failed send is recorded in ``last_error``, never retried."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_expiry_notices WHERE delivered_at IS NULL "
+                        "ORDER BY created_at, id LIMIT :limit"
+                    ),
+                    {"limit": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def claim_expiry_notice(self, notice_id: str) -> bool:
+        """Take one pending notice for delivery: stamps ``delivered_at``
+        BEFORE anything is sent. ``False`` when another run already took it —
+        the gate that keeps two overlapping ticks from sending the same
+        reminder twice (at-most-once: a crash after the claim loses it)."""
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE artifact_expiry_notices SET delivered_at = current_timestamp "
+                    "WHERE id = :id AND delivered_at IS NULL RETURNING id"
+                ),
+                {"id": notice_id},
+            ).first()
+        return row is not None
+
+    def mark_expiry_notice(self, conn: Connection, notice_id: str, *, delivered: bool, error: str | None) -> None:
+        """Record the outcome of the one delivery attempt. ``last_error`` is
+        cleared on success and holds the failed channels otherwise. The claim
+        already stamped ``delivered_at``; ``delivered=True`` only refreshes it
+        to the completion time, and ``delivered=False`` leaves it as is — it
+        never returns a notice to :meth:`pending_expiry_notices`
+        (at-most-once)."""
+        # A queued ``expiry`` webhook delivery can finally fail BEFORE this
+        # records the tick's outcome (``append_expiry_notice_failure``); the
+        # only thing that can have written ``last_error`` by then is that, so
+        # it is kept rather than overwritten.
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_expiry_notices "
+                "SET last_error = CASE "
+                "      WHEN last_error = 'failed: webhook' AND CAST(:err AS TEXT) IS NULL THEN last_error "
+                "      WHEN last_error = 'failed: webhook' AND CAST(:err AS TEXT) LIKE 'failed: %' "
+                "        THEN CAST(:err AS TEXT) || ',webhook' "
+                "      ELSE CAST(:err AS TEXT) END, "
+                "    delivered_at = CASE WHEN :delivered THEN current_timestamp ELSE delivered_at END "
+                "WHERE id = :id"
+            ),
+            {"err": error, "delivered": delivered, "id": notice_id},
+        )
+
+    def append_expiry_notice_failure(self, notice_id: str, channel: str) -> None:
+        """Add ``channel`` to a notice's ``failed: a,b`` list, once — for a
+        channel whose outcome is only known after the tick (a queued webhook
+        delivery that finally failed). A ``stale`` notice sent nothing and is
+        left alone."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_expiry_notices SET last_error = CASE "
+                    "  WHEN last_error IS NULL OR last_error = '' THEN 'failed: ' || CAST(:ch AS TEXT) "
+                    "  WHEN last_error LIKE 'failed: %' "
+                    "   AND (',' || substr(last_error, 9) || ',') NOT LIKE ('%,' || CAST(:ch AS TEXT) || ',%') "
+                    "    THEN last_error || ',' || CAST(:ch AS TEXT) "
+                    "  ELSE last_error END "
+                    "WHERE id = :id"
+                ),
+                {"ch": channel, "id": notice_id},
+            )
+
+    def expiry_reminder_candidates(self, *, horizon: datetime, enforced: bool) -> list[dict[str, Any]]:
+        """Final artifacts with an ``expires_at`` at or before ``horizon``
+        whose CURRENT revision has not yet claimed its ``expired`` notice —
+        what the reminder scan considers. An artifact fully reminded for its
+        revision drops out, and so — unless the instance ``enforced`` its
+        default — does one whose reminder is off (``0``), so the scan stays
+        bounded by what can still send. The effective lead time itself is
+        resolved by the caller."""
+        off = "" if enforced else "AND (a.expiry_reminder_days IS NULL OR a.expiry_reminder_days > 0) "
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT a.id, a.expires_at, a.expiry_revision, a.expiry_reminder_days FROM artifacts a "
+                        "WHERE a.status = 'final' AND a.expires_at IS NOT NULL AND a.expires_at <= :horizon "
+                        f"{off}"
+                        "AND NOT EXISTS (SELECT 1 FROM artifact_expiry_notices n WHERE n.artifact_id = a.id "
+                        "AND n.expiry_revision = a.expiry_revision AND n.phase = 'expired') "
+                        "ORDER BY a.expires_at, a.id"
+                    ),
+                    {"horizon": horizon},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def expiry_reminder_recipients(self, artifact_id: str, *, include_editors: bool) -> list[dict[str, Any]]:
+        """Who an expiry reminder goes to, resolved NOW: the owner, plus —
+        when ``include_editors`` — every user holding ``manage`` directly
+        or through a group. Active users only, each once, owner first."""
+        editors = (
+            "UNION SELECT g.user_id, 1 FROM artifact_user_grants g "
+            "WHERE g.artifact_id = :pid AND g.level = 'manage' "
+            "UNION SELECT m.user_id, 1 FROM artifact_grants ag "
+            "JOIN user_group_members m ON m.group_id = ag.group_id "
+            "WHERE ag.artifact_id = :pid AND ag.level = 'manage' "
+            if include_editors
+            else ""
+        )
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT u.id, u.email, u.name, MIN(r.rank) AS rank FROM ("
+                        "SELECT owner_user_id AS user_id, 0 AS rank FROM artifacts WHERE id = :pid "
+                        f"{editors}"
+                        ") r JOIN users u ON u.id = r.user_id WHERE u.active IS NOT FALSE "
+                        "GROUP BY u.id, u.email, u.name ORDER BY MIN(r.rank), u.id"
+                    ),
+                    {"pid": artifact_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [{"id": r["id"], "email": r["email"], "name": r["name"]} for r in rows]
+
+    # -- usage-telemetry outbox (migration 0168) -------------------------
+    def append_usage_event(
+        self,
+        conn: Connection | None,
+        *,
+        event_name: str,
+        artifact_id: str | None,
+        data_mode: str | None,
+        occurred_at: datetime,
+        attributes: dict[str, Any] | None,
+        record_only: bool = False,
+    ) -> str:
+        """Queue one usage-telemetry event; returns its id.
+
+        ``conn`` writes in the caller's transaction when the event is
+        recorded alongside another write (e.g. the read that produced it);
+        otherwise this opens its own — the request path must never block on
+        the telemetry sink, only on this one durable insert.
+
+        ``record_only`` stores the event already marked sent: it feeds the
+        daily summary while the live event stream is turned off, and is
+        never delivered on its own.
+        """
+        event_id = f"aue_{uuid4().hex[:16]}"
+        statement = sa.text(
+            "INSERT INTO artifact_usage_events "
+            "(id, event_name, artifact_id, data_mode, occurred_at, attributes, sent_at) "
+            "VALUES (:id, :name, :pid, :mode, :occurred, CAST(:attrs AS jsonb), "
+            "CASE WHEN :record_only THEN current_timestamp END)"
+        )
+        params = {
+            "record_only": bool(record_only),
+            "id": event_id,
+            "name": event_name,
+            "pid": artifact_id,
+            "mode": data_mode,
+            "occurred": occurred_at,
+            "attrs": _json(attributes),
+        }
+        if conn is not None:
+            conn.execute(statement, params)
+        else:
+            with self._engine.begin() as own:
+                own.execute(statement, params)
+        return event_id
+
+    def append_usage_event_once(
+        self,
+        *,
+        event_name: str,
+        artifact_id: str,
+        data_mode: str | None,
+        occurred_at: datetime,
+        attributes: dict[str, Any],
+    ) -> str | None:
+        """Queue an event unless one with the same ``event_name``,
+        ``artifact_id`` and ``agnes.event.id`` is already in the outbox;
+        returns the new id, or ``None`` when it was already there.
+
+        The daily summary's event id is deterministic per (artifact, day), so
+        this is what makes a re-run of the daily job for the same day a
+        no-op. The check and the insert run under a transaction-scoped
+        advisory lock on that id, so two overlapping runs cannot both insert.
+        """
+        dedupe_id = str(attributes.get("agnes.event.id") or "")
+        if not dedupe_id:
+            raise ValueError("append_usage_event_once needs an agnes.event.id")
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                {"k": f"artifact_usage_event_once:{dedupe_id}"},
+            )
+            exists = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM artifact_usage_events WHERE artifact_id = :pid AND event_name = :name "
+                    "AND attributes->>'agnes.event.id' = :eid LIMIT 1"
+                ),
+                {"pid": artifact_id, "name": event_name, "eid": dedupe_id},
+            ).first()
+            if exists is not None:
+                return None
+            return self.append_usage_event(
+                conn,
+                event_name=event_name,
+                artifact_id=artifact_id,
+                data_mode=data_mode,
+                occurred_at=occurred_at,
+                attributes=attributes,
+            )
+
+    def due_usage_events(self, *, limit: int = 200, now: datetime) -> list[dict[str, Any]]:
+        """Unsent events whose retry backoff (if any) has elapsed, oldest
+        ``occurred_at`` first."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_usage_events "
+                        "WHERE sent_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= :now) "
+                        "ORDER BY occurred_at, id LIMIT :limit"
+                    ),
+                    {"now": now, "limit": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return [_json_row(r) for r in rows]
+
+    def claim_usage_events(self, *, limit: int, now: datetime, lease_s: int) -> list[dict[str, Any]]:
+        """Claim up to ``limit`` due events for one delivery attempt, oldest
+        first: in ONE statement the rows are locked (``SKIP LOCKED``) and
+        their ``next_attempt_at`` pushed ``lease_s`` ahead, so a concurrent
+        flush neither waits on nor re-sends them. The caller then marks them
+        sent, deferred or dropped; a claim whose worker died becomes due
+        again when the lease lapses."""
+        with self._engine.begin() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_usage_events SET next_attempt_at = :lease "
+                        "WHERE id IN (SELECT id FROM artifact_usage_events "
+                        "WHERE sent_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= :now) "
+                        "ORDER BY occurred_at, id LIMIT :limit FOR UPDATE SKIP LOCKED) "
+                        "RETURNING *"
+                    ),
+                    {"now": now, "lease": now + timedelta(seconds=int(lease_s)), "limit": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return sorted((_json_row(r) for r in rows), key=lambda r: (r["occurred_at"], r["id"]))
+
+    def has_due_usage_events(self, *, now: datetime) -> bool:
+        """Whether any unsent event is due for delivery at ``now`` — the
+        same predicate :meth:`claim_usage_events` claims by, without claiming."""
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM artifact_usage_events "
+                    "WHERE sent_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= :now) LIMIT 1"
+                ),
+                {"now": now},
+            ).first()
+        return row is not None
+
+    def mark_usage_events_sent(self, ids: Collection[str]) -> None:
+        ids = list(ids)
+        if not ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_usage_events SET sent_at = current_timestamp WHERE id = ANY(:ids)"),
+                {"ids": ids},
+            )
+
+    def defer_usage_events(self, ids: Collection[str], *, error: str, next_at: datetime) -> None:
+        """Bump the retry counter and push the next attempt out, for every
+        id in ``ids`` — one failed delivery batch, recorded together."""
+        ids = list(ids)
+        if not ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_usage_events "
+                    "SET attempts = attempts + 1, last_error = :err, next_attempt_at = :next "
+                    "WHERE id = ANY(:ids)"
+                ),
+                {"err": error, "next": next_at, "ids": ids},
+            )
+
+    def drop_usage_events(self, ids: Collection[str], *, error: str) -> None:
+        """Give up on events whose retry window ran out: ``sent_at`` is set
+        so they leave the queue (and are pruned with the rest), and
+        ``last_error`` records that they were never delivered."""
+        ids = list(ids)
+        if not ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_usage_events "
+                    "SET sent_at = current_timestamp, attempts = attempts + 1, last_error = :err "
+                    "WHERE id = ANY(:ids)"
+                ),
+                {"err": error, "ids": ids},
+            )
+
+    def prune_usage_events(self, *, before: datetime) -> int:
+        """Delete every event that occurred before ``before``, sent or not.
+        An unsent event that old is past the flush's retry window and would
+        be dropped rather than delivered anyway, and keeping it would let a
+        paused flush grow the outbox without bound."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("DELETE FROM artifact_usage_events WHERE occurred_at < :before"),
+                {"before": before},
+            )
+        return int(result.rowcount or 0)
+
+    def append_read_event_deduped(
+        self,
+        *,
+        reader_key: str,
+        window_s: int,
+        event_name: str,
+        artifact_id: str,
+        data_mode: str | None,
+        occurred_at: datetime,
+        attributes: dict[str, Any] | Callable[[], dict[str, Any]] | None,
+        record_only: bool = False,
+    ) -> str | None:
+        """Queue one read event unless the same reader of the same artifact
+        already has one within ``window_s`` under the same ``data_mode``;
+        returns the new id or ``None``. The mode is part of the key because
+        the daily rollup counts reads per event-time mode: a mode change
+        inside the window must not swallow the first open under the new one.
+
+        ``attributes`` may be a zero-argument callable: it is called only
+        once the window check passed, so a duplicate read (the common case
+        on the reader's hot path) never pays for building them (e.g. an
+        identity lookup).
+
+        The reader key is stored in the internal ``_reader`` attribute (the
+        flush strips every ``_``-prefixed key before sending). Serialised per
+        ``(artifact, reader)`` by a transaction-scoped advisory lock, the same
+        way ``artifact_reads`` dedupes, so two concurrent opens cannot both
+        pass the window check.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "SELECT pg_advisory_xact_lock(hashtext('usage-read:' || CAST(:pid AS TEXT) || ':' || :rk "
+                    "|| ':' || COALESCE(CAST(:mode AS TEXT), '')))"
+                ),
+                {"pid": artifact_id, "rk": reader_key, "mode": data_mode},
+            )
+            seen = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM artifact_usage_events WHERE artifact_id = :pid AND event_name = :name "
+                    "AND attributes->>'_reader' = :rk AND data_mode IS NOT DISTINCT FROM CAST(:mode AS TEXT) "
+                    "AND occurred_at > :since LIMIT 1"
+                ),
+                {
+                    "mode": data_mode,
+                    "pid": artifact_id,
+                    "name": event_name,
+                    "rk": reader_key,
+                    "since": occurred_at - timedelta(seconds=int(window_s)),
+                },
+            ).first()
+            if seen is not None:
+                return None
+            resolved = attributes() if callable(attributes) else attributes
+            attrs = {**(resolved or {}), "_reader": reader_key}
+            return self.append_usage_event(
+                conn,
+                event_name=event_name,
+                artifact_id=artifact_id,
+                data_mode=data_mode,
+                occurred_at=occurred_at,
+                attributes=attrs,
+                record_only=record_only,
+            )
+
+    def usage_counts_for_day(self, day: Any) -> list[dict[str, Any]]:
+        """The daily usage-telemetry rollup for one UTC calendar day: one row
+        per (artifact, event-time ``data_mode``) with any activity that day.
+
+        The day is an explicit ``[00:00Z, next 00:00Z)`` range, never
+        ``occurred_at::date`` — that cast follows the SESSION time zone, so
+        a connection outside UTC would count the wrong day.
+
+        Everything is counted from the outbox, grouped by the ``data_mode``
+        each event was recorded under — never the artifact's CURRENT mode, so
+        a mode change after the fact neither moves nor drops activity that
+        already happened. ``_user`` is the internal reader id a signed-in
+        read carries; ``agnes.read.kind`` splits the rest into ``anonymous``
+        and ``agent`` reads. Comments are the ``create``/``reply`` comment
+        events and versions the ``publish`` version events — a publication
+        still counts after its version row is deleted. ``user_emails`` is
+        always returned; the caller decides whether identity may leave the
+        instance.
+        """
+        start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+        params = {
+            "start": start,
+            "end": start + timedelta(days=1),
+            "read": "agnes.artifact.read",
+            "refresh": "agnes.artifact.data_refresh",
+            "comment": "agnes.artifact.comment",
+            "version": "agnes.artifact.version",
+            # The summary's own records are not activity: counting them would
+            # keep every artifact that was ever active "active" forever.
+            "daily": "agnes.artifact.usage.daily",
+        }
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """
+                        WITH ev AS (
+                            SELECT artifact_id,
+                                   COALESCE(data_mode, 'none') AS data_mode,
+                                   COUNT(*) FILTER (WHERE event_name = :read) AS opens,
+                                   COUNT(DISTINCT attributes->>'_user') FILTER (WHERE event_name = :read)
+                                       AS unique_users,
+                                   COUNT(*) FILTER (
+                                       WHERE event_name = :read AND attributes->>'agnes.read.kind' = 'anonymous'
+                                   ) AS anonymous_opens,
+                                   COUNT(*) FILTER (
+                                       WHERE event_name = :read AND attributes->>'agnes.read.kind' = 'agent'
+                                   ) AS agent_opens,
+                                   COUNT(*) FILTER (WHERE event_name = :refresh) AS data_refreshes,
+                                   COUNT(*) FILTER (
+                                       WHERE event_name = :comment
+                                         AND attributes->>'agnes.comment.action' IN ('create', 'reply')
+                                   ) AS comments,
+                                   COUNT(*) FILTER (
+                                       WHERE event_name = :version AND attributes->>'agnes.version.action' = 'publish'
+                                   ) AS versions,
+                                   ARRAY_AGG(DISTINCT attributes->>'_user')
+                                       FILTER (WHERE event_name = :read AND attributes->>'_user' IS NOT NULL)
+                                       AS user_ids
+                              FROM artifact_usage_events
+                             WHERE occurred_at >= :start AND occurred_at < :end AND artifact_id IS NOT NULL
+                               AND event_name <> :daily
+                             GROUP BY artifact_id, COALESCE(data_mode, 'none')
+                        )
+                        SELECT ev.artifact_id, ev.data_mode, a.status,
+                               ev.opens, ev.unique_users, ev.anonymous_opens, ev.agent_opens,
+                               ev.data_refreshes, ev.comments, ev.versions,
+                               ARRAY(SELECT u.email FROM users u WHERE u.id = ANY(ev.user_ids) ORDER BY u.email)
+                                   AS user_emails
+                          FROM ev
+                          LEFT JOIN artifacts a ON a.id = ev.artifact_id
+                         ORDER BY ev.artifact_id, ev.data_mode
+                        """
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        counts = ("opens", "unique_users", "anonymous_opens", "agent_opens", "data_refreshes", "comments", "versions")
+        return [
+            {
+                "artifact_id": r["artifact_id"],
+                "data_mode": r["data_mode"],
+                "status": r["status"],
+                **{k: int(r[k]) for k in counts},
+                "user_emails": [e for e in (r["user_emails"] or []) if e],
+            }
+            for r in rows
+        ]
+
+    def usage_events_backlog(self) -> dict[str, Any]:
+        """``{count, oldest_pending_at}`` over unsent
+        ``artifact_usage_events`` rows — the numbers behind ``GET
+        /api/admin/artifacts/usage-telemetry/status``'s ``backlog`` /
+        ``oldest_pending_at``. ``oldest_pending_at`` is ``None`` when the
+        outbox is empty."""
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) AS count, MIN(occurred_at) AS oldest "
+                        "FROM artifact_usage_events WHERE sent_at IS NULL"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        return {"count": int(row["count"] or 0), "oldest_pending_at": row["oldest"]}
+
+    _USAGE_TELEMETRY_STATE_ID = "default"
+
+    def usage_telemetry_state(self) -> dict[str, Any]:
+        """The singleton delivery-health row (migration ``0169``). Always
+        returns a row: the migration seeds it, so a missing row here means
+        the migration has not run rather than "nothing to report" —
+        surfaced as a plain default rather than raising, since the status
+        endpoint must still answer something."""
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT last_success_at, last_error, paused, consecutive_exhausted_batches, "
+                        "rejected_records FROM artifact_usage_telemetry_state WHERE id = :id"
+                    ),
+                    {"id": self._USAGE_TELEMETRY_STATE_ID},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return {
+                "last_success_at": None,
+                "last_error": None,
+                "paused": False,
+                "consecutive_exhausted_batches": 0,
+                "rejected_records": 0,
+            }
+        return dict(row)
+
+    def set_usage_telemetry_state(
+        self,
+        *,
+        last_success_at: datetime | None = None,
+        last_error: str | None = None,
+        paused: bool | None = None,
+        consecutive_exhausted_batches: int | None = None,
+        clear_error: bool = False,
+    ) -> dict[str, Any]:
+        """Partially update the singleton row — only the keyword args
+        actually passed change; the rest keep their current value. A
+        successful send (test or flush) passes ``last_success_at`` and
+        ``clear_error=True`` together, which is what makes a passing test
+        the one thing (besides a config save, Task 5) that resumes a
+        paused flush."""
+        # column -> bind value; an upsert (not a bare UPDATE) so a missing
+        # singleton row is recreated rather than the write silently dropped.
+        values: dict[str, Any] = {}
+        if last_success_at is not None:
+            values["last_success_at"] = last_success_at
+        if clear_error:
+            values["last_error"] = None
+        elif last_error is not None:
+            values["last_error"] = last_error
+        if paused is not None:
+            values["paused"] = paused
+        if consecutive_exhausted_batches is not None:
+            values["consecutive_exhausted_batches"] = consecutive_exhausted_batches
+        if not values:
+            return self.usage_telemetry_state()
+        cols = ", ".join(["id", *values])
+        binds = ", ".join([":id", *(f":{c}" for c in values)])
+        # Never moved backwards: a paused flush's hourly probe
+        # (``claim_usage_telemetry_probe``) stamps it, and the probe's own
+        # outcome written here must not re-open the hour it just used.
+        sets = ", ".join(
+            [
+                *(f"{c} = EXCLUDED.{c}" for c in values),
+                "updated_at = GREATEST(artifact_usage_telemetry_state.updated_at, current_timestamp)",
+            ]
+        )
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    f"INSERT INTO artifact_usage_telemetry_state ({cols}) VALUES ({binds}) "
+                    f"ON CONFLICT (id) DO UPDATE SET {sets}"
+                ),
+                {"id": self._USAGE_TELEMETRY_STATE_ID, **values},
+            )
+        return self.usage_telemetry_state()
+
+    def record_usage_telemetry_rejected(self, *, count: int, error: str) -> dict[str, Any]:
+        """Add ``count`` records the collector rejected through an OTLP
+        ``partialSuccess`` to the cumulative total and keep its message as
+        ``last_error``. Incremented in SQL, like the failure count, so two
+        concurrent flushes never lose one another's rejections."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_usage_telemetry_state (id, last_error, rejected_records) "
+                    "VALUES (:id, :error, :count) "
+                    "ON CONFLICT (id) DO UPDATE SET "
+                    "last_error = EXCLUDED.last_error, "
+                    "rejected_records = artifact_usage_telemetry_state.rejected_records + EXCLUDED.rejected_records, "
+                    "updated_at = GREATEST(artifact_usage_telemetry_state.updated_at, current_timestamp)"
+                ),
+                {"id": self._USAGE_TELEMETRY_STATE_ID, "error": error, "count": int(count)},
+            )
+        return self.usage_telemetry_state()
+
+    def record_usage_telemetry_failure(self, *, error: str, pause_after: int) -> dict[str, Any]:
+        """Count one failed send, atomically: the increment happens in SQL
+        (never read-then-write), so concurrent flushes that fail together
+        each advance the count, and the flush pauses once it reaches
+        ``pause_after``. Returns ``{consecutive_exhausted_batches, paused}``
+        as stored — the caller decides from THIS value, not a snapshot it
+        read earlier."""
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_usage_telemetry_state "
+                        "(id, last_error, consecutive_exhausted_batches, paused) "
+                        "VALUES (:id, :error, 1, :pause_now) "
+                        "ON CONFLICT (id) DO UPDATE SET "
+                        "last_error = EXCLUDED.last_error, "
+                        "consecutive_exhausted_batches = "
+                        "artifact_usage_telemetry_state.consecutive_exhausted_batches + 1, "
+                        "paused = artifact_usage_telemetry_state.paused "
+                        "OR artifact_usage_telemetry_state.consecutive_exhausted_batches + 1 >= :pause_after, "
+                        "updated_at = GREATEST(artifact_usage_telemetry_state.updated_at, current_timestamp) "
+                        "RETURNING consecutive_exhausted_batches, paused"
+                    ),
+                    {
+                        "id": self._USAGE_TELEMETRY_STATE_ID,
+                        "error": error,
+                        "pause_now": pause_after <= 1,
+                        "pause_after": pause_after,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+        return dict(row)
+
+    def claim_usage_telemetry_probe(self, *, now: datetime, interval_s: int) -> bool:
+        """Claim the one retry a PAUSED flush makes per ``interval_s``:
+        ``True`` (and ``updated_at`` stamped to ``now``) when the flush is
+        paused and the row has not been written for ``interval_s``; ``False``
+        otherwise. A conditional UPDATE, so overlapping flushes claim it at
+        most once per interval."""
+        with self._engine.begin() as conn:
+            claimed = conn.execute(
+                sa.text(
+                    "UPDATE artifact_usage_telemetry_state SET updated_at = :now "
+                    "WHERE id = :id AND paused AND updated_at <= :due"
+                ),
+                {"id": self._USAGE_TELEMETRY_STATE_ID, "now": now, "due": now - timedelta(seconds=interval_s)},
+            ).rowcount
+        return bool(claimed)
 
     # -- helpers --------------------------------------------------------
     def _one(self, where: str, value: str) -> dict[str, Any] | None:

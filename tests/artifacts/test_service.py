@@ -458,6 +458,55 @@ def test_html_without_a_markdown_source_stores_no_second_copy(svc, store):
 # -- settings, visibility, password, rotation ----------------------------
 
 
+@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+def test_a_restricted_principal_never_chooses_the_reminder_agent_even_as_owner(svc, monkeypatch, kind):
+    """Devin 4113370452: the reminder agent later runs as the HUMAN owner, so
+    only that person (or an admin) may set or change it. A restricted
+    principal — even one at ``owner`` level on an artifact it published —
+    gets ``403 agent_owner_only``; re-sending the stored value stays open."""
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from src.artifacts.service import ArtifactsService
+
+    monkeypatch.setattr(ArtifactsService, "_resolve_reminder_agent", staticmethod(lambda owner, ref: f"agt-{ref}"))
+    pub = _create(svc)
+    principal = {
+        "agent": lambda: AgentPrincipal(
+            session_id="s1",
+            agent_id="a1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+            caller_user_id="u1",
+            caller_email="u1@example.com",
+        ),
+        "co-session": lambda: SessionPrincipal(
+            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
+        ),
+        "viewer": lambda: DataAppViewerPrincipal(
+            slug="app",
+            app_id="app-1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            viewer_user_id="u1",
+            viewer_email="u1@example.com",
+            intersection={},
+        ),
+    }[kind]()
+    actor = {"id": "u1", "agent_id": "a1", "principal": principal, "level": "owner"}
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id="bot")
+    assert exc.value.code == "agent_owner_only" and exc.value.status == 403
+    # The human owner may; afterwards the principal may re-send, not clear.
+    assert (
+        svc.update_settings(actor=U1, artifact_id=pub["id"], expiry_reminder_agent_id="bot")["expiry_reminder_agent_id"]
+        == "agt-bot"
+    )
+    svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id="bot")
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id=None)
+    assert exc.value.code == "agent_owner_only"
+
+
 def test_update_settings_validates_and_refuses_unknown_fields(svc):
     pub = _create(svc)
     updated = svc.update_settings(
@@ -579,6 +628,106 @@ def test_trash_restore_round_trip(svc):
     with pytest.raises(ArtifactError) as exc:
         svc.restore(actor=U1, artifact_id=pub["id"])
     assert exc.value.code == "invalid_state"
+
+
+# -- expiry lifecycle (Task 10) ------------------------------------------
+
+
+def test_expiry_refused_on_draft(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], expires_at="2026-12-31")
+    assert exc.value.code == "expiry_requires_final" and exc.value.status == 422
+
+
+def test_final_and_expiry_in_one_request(svc):
+    from datetime import UTC
+
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    assert updated["status"] == "final"
+    assert updated["expires_at"].astimezone(UTC).isoformat() == "2027-01-01T00:00:00+00:00"
+
+
+def test_reopen_clears_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    reopened = svc.update_settings(actor=U1, artifact_id=pub["id"], status="draft")
+    assert reopened["status"] == "draft" and reopened["expires_at"] is None
+
+
+def test_trash_clears_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    trashed = svc.trash(actor=U1, artifact_id=pub["id"])
+    assert trashed["status"] == "trashed" and trashed["expires_at"] is None
+
+
+def test_restore_leaves_no_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    restored = svc.restore(actor=U1, artifact_id=pub["id"])
+    assert restored["status"] == "draft" and restored["expires_at"] is None
+
+
+def test_parse_expiry_date_only_is_next_day_utc():
+    from src.artifacts.service import parse_expiry
+
+    assert parse_expiry("2026-12-31").isoformat() == "2027-01-01T00:00:00+00:00"
+
+
+def test_explicit_none_clears_omitted_keeps(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    kept = svc.update_settings(actor=U1, artifact_id=pub["id"], title="Still final")
+    assert kept["expires_at"] is not None
+    cleared = svc.update_settings(actor=U1, artifact_id=pub["id"], expires_at=None)
+    assert cleared["expires_at"] is None
+    assert cleared["status"] == "final"
+
+
+# -- presentation mode (fix round 2) -------------------------------------
+
+
+def test_presentation_defaults_to_available(svc):
+    pub = _create(svc)
+    assert pub["presentation"] == "available"
+
+
+def test_an_author_deck_opens_as_a_presentation_by_default(svc):
+    deck = '<section class="slide"><h1>A</h1></section><section class="slide"><h1>B</h1></section>'
+    pub = _create(svc, content={"html": deck})
+    assert pub["presentation"] == "start"
+
+
+def test_a_later_version_never_changes_the_presentation_setting(svc):
+    pub = _create(svc)
+    deck = '<section class="slide">A</section><section class="slide">B</section>'
+    svc.submit_version(
+        actor=U1,
+        artifact_id=pub["id"],
+        content={"html": deck},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    assert svc.repo.get(pub["id"])["presentation"] == "available"
+
+
+@pytest.mark.parametrize("mode", ["off", "available", "start"])
+def test_presentation_set_each_value(svc, mode):
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], presentation=mode)
+    assert updated["presentation"] == mode
+
+
+def test_presentation_invalid_value_is_422(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], presentation="weird")
+    assert exc.value.code == "invalid_presentation" and exc.value.status == 422
 
 
 def test_purge_deletes_the_rows_and_queues_every_blob_in_one_go(svc, store):
@@ -964,6 +1113,32 @@ def test_the_export_counter_is_charged_only_for_a_named_client(make_svc):
     assert exc.value.code == "quota_exceeded"
     svc.export_markdown(pub["id"], client_key="5.6.7.8")
     svc.export_markdown(pub["id"])  # unmetered without a client key
+
+
+def test_charge_export_shares_the_export_counter(make_svc):
+    """``charge_export`` is the counter ``export_markdown`` charges — one
+    budget per artifact per client, whichever surface spends it."""
+    svc = make_svc(limits=_limits(max_exports_per_hour=1))
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    svc.charge_export(pub["id"], "u-9")
+    with pytest.raises(ArtifactError) as exc:
+        svc.export_markdown(pub["id"], client_key="u-9")
+    assert exc.value.code == "quota_exceeded"
+
+
+def test_charge_export_once_per_key_charges_one_unit_per_key_per_hour(make_svc):
+    svc = make_svc(limits=_limits(max_exports_per_hour=2))
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    svc.charge_export(pub["id"], "u-9", once_per="v1:agent")
+    svc.charge_export(pub["id"], "u-9", once_per="v1:agent")  # a second page: free
+    svc.charge_export(pub["id"], "u-9", once_per="v2:agent")  # another version: charged
+    with pytest.raises(ArtifactError) as exc:
+        svc.charge_export(pub["id"], "u-9", once_per="v1:source")
+    assert exc.value.code == "quota_exceeded"
+    # A refused charge leaves no dedup mark behind: the same read is refused
+    # again, never served free on the retry.
+    with pytest.raises(ArtifactError):
+        svc.charge_export(pub["id"], "u-9", once_per="v1:source")
 
 
 # -- design-system provenance -------------------------------------------

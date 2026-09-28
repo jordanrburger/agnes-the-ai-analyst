@@ -73,6 +73,7 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "chat_broker_tickets": ["token"],
+    "artifact_user_grants": ["artifact_id", "user_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
@@ -168,7 +169,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # conversation-corpus push sink resume point (0118) — PG-only with no
     # DuckDB source; keyed by the sink's name, not "id".
     "export_watermarks": ["name"],
-    # Per-user Google group sync clock (PG-only, migration 0166)
+    # Per-user Google group sync clock (PG-only, migration 0170)
     "google_group_sync_state": ["user_id"],
     # artifacts (0122) — PG-only with no DuckDB source; a version is keyed
     # by (artifact, number), a grant by (artifact, group), and a quota

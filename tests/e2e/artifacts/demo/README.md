@@ -128,9 +128,12 @@ configure.
 
 Agnes delivers artifact webhooks only to a **public `https`** URL: every
 resolved address must be public (`app/chat/webhook_delivery.py::validate_and_resolve`,
-the same SSRF guard as agent webhooks). There is no dev bypass, and this kit
-does not add one. So `http://host.docker.internal:8765` is refused; the seed
-shows that refusal when `DEMO_WEBHOOK_URL` is not set.
+the same SSRF guard as agent webhooks). There is no dev bypass in Agnes.
+So `http://host.docker.internal:8765` is refused; the seed shows that refusal
+when `DEMO_WEBHOOK_URL` is not set. The one exception is the stack's own
+`otlp-sink` service: the E2E harness lets `https://otlp-sink:4318/<path>`
+through (see `../README.md` → "The OTLP sink"), so a webhook pointed there is
+received and shown at `http://localhost:4318/received` with no tunnel.
 
 To receive real deliveries, put any HTTPS tunnel (for example `cloudflared
 tunnel --url http://localhost:8765` or `ngrok http 8765`) in front of the

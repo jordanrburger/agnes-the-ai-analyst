@@ -80,8 +80,10 @@ from app.artifacts.reader_auth import (
     PasswordChallenge,
     ReaderContext,
     csrf_ok,
+    data_token_ttl,
     mint_csrf,
     mint_data_token,
+    renew_data_token,
     resolve_reader_context,
     safe_return_path,
     set_csrf_cookie,
@@ -90,6 +92,7 @@ from app.artifacts.reader_auth import (
     verify_data_token_or_public_snapshot,
     view_as_refresh_refused,
 )
+from src.artifacts import usage_telemetry
 from src.artifacts.errors import ArtifactError, NotFound
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -112,6 +115,20 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "mermaid.min.js": ("vendor/mermaid.min.js", "application/javascript; charset=utf-8"),
     "highlight.min.js": ("vendor/highlight.min.js", "application/javascript; charset=utf-8"),
     "highlight.min.css": ("vendor/highlight.min.css", "text/css; charset=utf-8"),
+    "chart.umd.min.js": ("vendor/chart.umd.min.js", "application/javascript; charset=utf-8"),
+    "echarts.min.js": ("vendor/echarts.min.js", "application/javascript; charset=utf-8"),
+    "d3.min.js": ("vendor/d3.min.js", "application/javascript; charset=utf-8"),
+    "topojson-client.min.js": ("vendor/topojson-client.min.js", "application/javascript; charset=utf-8"),
+    "world-countries-110m.js": ("vendor/world-countries-110m.js", "application/javascript; charset=utf-8"),
+    "tabulator.min.js": ("vendor/tabulator.min.js", "application/javascript; charset=utf-8"),
+    "tabulator.min.css": ("vendor/tabulator.min.css", "text/css; charset=utf-8"),
+    "three.iife.min.js": ("vendor/three.iife.min.js", "application/javascript; charset=utf-8"),
+    "katex.min.js": ("vendor/katex.min.js", "application/javascript; charset=utf-8"),
+    "katex-auto-render.min.js": ("vendor/katex-auto-render.min.js", "application/javascript; charset=utf-8"),
+    "katex.min.css": ("vendor/katex.min.css", "text/css; charset=utf-8"),
+    "cytoscape.min.js": ("vendor/cytoscape.min.js", "application/javascript; charset=utf-8"),
+    "anime.umd.min.js": ("vendor/anime.umd.min.js", "application/javascript; charset=utf-8"),
+    "rough.min.js": ("vendor/rough.min.js", "application/javascript; charset=utf-8"),
     "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
@@ -122,9 +139,24 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "embed-diff.js": ("artifacts/embed-diff.js", "application/javascript; charset=utf-8"),
     "review.css": ("artifacts/review.css", "text/css; charset=utf-8"),
     "menu.css": ("artifacts/menu.css", "text/css; charset=utf-8"),
+    "slide-model.js": ("artifacts/slide-model.js", "application/javascript; charset=utf-8"),
+    "present.js": ("artifacts/present.js", "application/javascript; charset=utf-8"),
+    "present.css": ("artifacts/present.css", "text/css; charset=utf-8"),
+    "status-bar.js": ("artifacts/status-bar.js", "application/javascript; charset=utf-8"),
+    "status-bar.css": ("artifacts/status-bar.css", "text/css; charset=utf-8"),
 }
 
 _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
+
+#: The bundled design-system fonts directory and the name pattern served out
+#: of it: the generated ``fonts.css`` stylesheet, plus ``<family>/<file>.woff2``
+#: -- lowercase, hyphenated names only, matching how the fonts were vendored.
+#: An allowlist by PATTERN rather than a hand-listed dict, because there are
+#: 30+ files across 9 families and a new family should not need a code
+#: change here; still realpath-contained below so a name that matches the
+#: pattern cannot escape the directory.
+_FONTS_ROOT = _STATIC_ROOT / "artifacts" / "fonts"
+_FONT_WOFF2_RE = re.compile(r"^[a-z0-9-]+/[a-z0-9-]+\.woff2$")
 
 #: ``{a}..{b}`` — the diff spec, as one path segment so a reader can type it.
 _DIFF_RE = re.compile(r"^(?P<a>\d{1,9})\.\.(?P<b>\d{1,9})$")
@@ -680,6 +712,8 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "comments_visible": bool(pub.get("comments_visible", True)),
         "design_system": pub.get("design_system_ref"),
         "protected": password_active(pub),
+        "expires_at": _iso_expiry(pub.get("expires_at")),
+        "presentation": pub.get("presentation") or "available",
         "updated_at": str(pub.get("updated_at") or ""),
         "your_level": ctx.level,
         "your_role": role_name(ctx.level) if ctx.actor is not None else None,
@@ -1012,6 +1046,7 @@ def context() -> Response:
                 "/p/{share_id}/data/{name}",
                 "/p/{share_id}/data/refresh",
                 "/p/{share_id}/data/jobs/{job_id}",
+                "/p/{share_id}/data/token",
             ],
             "helper": "/_static/agnes-artifact.js",
             "helper_api": [
@@ -1207,6 +1242,45 @@ def static_asset(name: str) -> Response:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     response = FileResponse(path, media_type=media_type)
     apply_static_headers(response)
+    return response
+
+
+@router.get("/_static/fonts/{path:path}", dependencies=[Depends(_require_host_scope)])
+def static_font_asset(path: str) -> Response:
+    """Serve the bundled design-system font stylesheet and its woff2 files.
+
+    Two shapes are allowed: exactly ``fonts.css``, and ``family/file.woff2``
+    matching :data:`_FONT_WOFF2_RE`. Either way the candidate path is
+    resolved and checked against the real (symlink-free) fonts directory
+    before it is served -- pattern-matching the *name* is not by itself a
+    containment proof.
+
+    ``Access-Control-Allow-Origin: *`` is set on the woff2 files (and is
+    harmless on the stylesheet): the document that references them is
+    ``sandbox``ed without ``allow-same-origin``, so its origin is opaque
+    (``null``) and a font fetch from it is a cross-origin request no
+    same-origin response header can satisfy.
+    """
+    if path == "fonts.css":
+        candidate = _FONTS_ROOT / "fonts.css"
+        media_type = "text/css; charset=utf-8"
+    elif _FONT_WOFF2_RE.match(path):
+        candidate = _FONTS_ROOT / path
+        media_type = "font/woff2"
+    else:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    try:
+        resolved = candidate.resolve(strict=True)
+        fonts_root = _FONTS_ROOT.resolve(strict=True)
+    except OSError:
+        raise HTTPException(status_code=404, detail={"error": "not_found"}) from None
+    if fonts_root != resolved and fonts_root not in resolved.parents:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    if not resolved.is_file():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    response = FileResponse(resolved, media_type=media_type)
+    apply_static_headers(response)
+    response.headers["access-control-allow-origin"] = "*"
     return response
 
 
@@ -1425,7 +1499,21 @@ def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form(""))
 # ---------------------------------------------------------------------------
 
 
-def _menu_tail(ctx: ReaderContext) -> bytes | None:
+def _agent_may_read(ctx: ReaderContext) -> bool:
+    from app.artifacts.access import agent_read_level, at_least
+
+    if ctx.user is None:
+        return False
+    return at_least(agent_read_level(ctx.user, ctx.artifact, str(ctx.artifact.get("share_id") or "")), "read")
+
+
+def _reader_may_chat(ctx: ReaderContext, request: Request) -> bool:
+    from app.api.chat import user_may_start_chat
+
+    return user_may_start_chat(request.app, ctx.user)
+
+
+def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
     """The reader-menu tag, when this artifact has the menu on.
 
     Appended to the RESPONSE, after the last byte. Browsers execute a trailing
@@ -1442,12 +1530,32 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
         if pub.get("readership_enabled"):
             return ("\n" + pages.read_notice_script_tag()).encode("utf-8")
         return None
+    discuss_url = None
+    # Offered only where the chat it opens can actually read the artifact —
+    # the same ``agent_read_level`` the discuss context and the agent read
+    # routes resolve through (a password-protected public link without a
+    # grant would otherwise show a dead link).
+    #
+    # ...and only to a reader who could start that chat at all (chat on for
+    # the instance, the `chat` grant through the same check the chat API
+    # gates on) — otherwise the link lands on a no-access page.
+    if ctx.actor is not None and not ctx.read_only and _agent_may_read(ctx) and _reader_may_chat(ctx, request):
+        origin = main_origin()
+        if origin:
+            # The share id, never the internal id: only the share id opens a
+            # public link (``agent_read_level``), so a "Rotate link" cuts the
+            # chat off together with the link.
+            discuss_url = f"{origin}/chat?artifact={quote(str(pub['share_id']), safe='')}"
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
         signed_in=ctx.actor is not None,
         view_as=ctx.read_only,
         may_comment=_may_comment_now(ctx),
+        presentation=str(pub.get("presentation") or "available"),
+        status=str(pub.get("status") or "draft"),
+        expires_at=_iso_expiry(pub.get("expires_at")),
+        discuss_url=discuss_url,
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -1469,6 +1577,50 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
         )
     except Exception:
         log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    # Usage telemetry (spec 2026-09-26 §2): its own 15-minute dedupe, for
+    # every artifact while telemetry is on, whatever `readership_enabled`
+    # says. `emit` never raises. Never for a view-as open (`read_only`): an
+    # admin looking AS someone is not that person reading, so exporting the
+    # viewed-as identity (or counting the read) would be false.
+    if not ctx.read_only:
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_READ,
+            ctx.artifact,
+            actor=ctx.actor,
+            attributes={"agnes.read.route": source, "agnes.artifact.version": version_number},
+        )
+    _mark_user_grant_seen(ctx)
+
+
+def _mark_user_grant_seen(ctx: ReaderContext) -> None:
+    """Clear a signed-in direct grantee's "New" badge on their first open
+    (fix round 1, CRITICAL 1).
+
+    Deliberately NOT gated on ``readership_enabled`` — that switch is off by
+    default (spec §3), so a badge that only cleared through
+    ``record_read``/``artifact_reads`` would never clear on most artifacts.
+    ``seen_at`` is its own, always-on marker. Best-effort, same as the
+    readership call above: an anonymous public-link reader has no grant to
+    clear, and a repository failure here must never fail the document
+    response it rides on.
+
+    ``ctx.read_only`` means an admin "view as" open — not the grantee's own
+    read — so it must never clear the grantee's badge on the grantee's
+    behalf (final-review finding B5).
+    """
+    if ctx.read_only:
+        return
+    if ctx.actor is None:
+        return
+    user_id = ctx.actor.get("id")
+    if not user_id:
+        return
+    try:
+        from src.repositories import artifacts_repo
+
+        artifacts_repo().mark_user_grant_seen(ctx.artifact_id, user_id)
+    except Exception:
+        log.exception("marking artifact_user_grants.seen_at failed for artifact=%s", ctx.artifact_id)
 
 
 class _Primed:
@@ -1553,7 +1705,8 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
         read_only=ctx.read_only,
         binding=ctx.binding,
     )
-    return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token)).encode("utf-8")
+    ttl = data_token_ttl(ctx.binding)
+    return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl)).encode("utf-8")
 
 
 def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
@@ -1576,9 +1729,134 @@ def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
         return None
 
 
-def _tail(ctx: ReaderContext, number: int | None = None) -> bytes | None:
-    """Everything appended to a document response, in one place."""
-    parts = [part for part in (_menu_tail(ctx), _data_tail(ctx, number)) if part]
+def _present_tail(ctx: ReaderContext, *, head: bool = False) -> bytes:
+    """The presenter tags (spec §3), appended on every route `_tail` covers.
+
+    Independent of the reader-menu setting: entry is also possible via the
+    ``#present`` URL fragment, which never reaches the server, so the
+    scripts must be on the page whether or not the menu is.
+
+    ``start`` auto-enters only on the head route (``head=True``): a numbered
+    version link is read as a document, so there it is sent as
+    ``available`` -- the menu item and ``#present`` still work.
+    """
+    presentation = str(ctx.artifact.get("presentation") or "available")
+    if presentation == "start" and not head:
+        presentation = "available"
+    tag = pages.present_script_tag(str(ctx.artifact["share_id"]), presentation=presentation)
+    return ("\n" + tag).encode("utf-8")
+
+
+def _iso_expiry(value: Any) -> str | None:
+    """``expires_at`` as a T-separated ISO-8601 string, or ``None``.
+
+    ``.isoformat()`` rather than ``str()``: a Postgres ``timestamptz`` comes
+    back as a ``datetime`` whose ``str()`` is space-separated
+    (``2027-01-01 00:00:00+00:00``), which Safari's ``Date`` constructor
+    fails to parse -- the one form every engine agrees on is the ``T`` form
+    both the status bar's ``data-expires-at`` and ``/meta`` now emit.
+    """
+    if not value:
+        return None
+    isoformat = getattr(value, "isoformat", None)
+    return isoformat() if callable(isoformat) else str(value)
+
+
+def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
+    """The status-bar tag (design spec §2), appended on every route
+    :func:`_tail` covers, and separately by ``/review/frame``.
+
+    Always appended, even when no bar applies yet: the script stays inert
+    until ``status``/``expires_at``/a viewer-mode hold say otherwise, and it
+    can then show a bar without a reload when state changes (Task 12's
+    ``AgnesStatusBar.collapse`` also depends on the script being on every
+    such route).
+    """
+    pub = ctx.artifact
+    owner_id = pub.get("owner_user_id")
+    owner_name = "the owner"
+    owner_email: str | None = None
+    signed_in = ctx.actor is not None
+    if owner_id:
+        from src.repositories import users_repo
+
+        row = users_repo().get_by_id(str(owner_id))
+        if row:
+            name = row.get("name")
+            if name:
+                owner_name = str(name)
+            elif signed_in and row.get("email"):
+                # The email fallback is itself something an anonymous reader
+                # is not entitled to see -- an owner with no display name
+                # would otherwise leak it through data-owner-name.
+                owner_name = str(row["email"])
+            if signed_in:
+                owner_email = row.get("email")
+
+    from app.artifacts.access import at_least
+
+    may_finalize = ctx.actor is not None and at_least(ctx.level, "manage")
+
+    hold_state: str | None = None
+    hold_message: str | None = None
+    if (pub.get("data_mode") or "none") == "viewer" and ctx.actor is not None and ctx.actor.get("id"):
+        version_number = number if number is not None else pub.get("head_version")
+        if version_number is not None:
+            from src.artifacts.code_review import viewer_hold
+
+            # Read-only: this runs on a document GET, which must never
+            # queue a review; the live-data routes schedule it instead.
+            hold = viewer_hold(pub, version_number, schedule=False)
+            if hold:
+                hold_state = hold["state"]
+                hold_message = hold["message"]
+
+    support_url: str | None = None
+    from app.instance_config import get_instance_support
+
+    if get_instance_support():
+        origin = main_origin()
+        if origin:
+            support_url = origin + "/"
+
+    origin_for_detail = main_origin()
+    detail_url = origin_for_detail + "/artifacts/" + str(pub.get("id") or "") if origin_for_detail else ""
+
+    from app.instance_config import artifacts_config
+
+    status_bars_cfg = artifacts_config()
+    tag = pages.status_bar_script_tag(
+        status=str(pub.get("status") or "draft"),
+        owner_name=owner_name,
+        owner_email=owner_email,
+        may_finalize=may_finalize,
+        detail_url=detail_url,
+        expires_at=_iso_expiry(pub.get("expires_at")),
+        hold_state=hold_state,
+        hold_message=hold_message,
+        support_url=support_url,
+        expiry_warning_days=status_bars_cfg.get("status_bars_expiry_warning_days", 14),
+        draft_mode=status_bars_cfg.get("status_bars_draft_mode", "badge"),
+    )
+    return ("\n" + tag).encode("utf-8")
+
+
+def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, head: bool = False) -> bytes | None:
+    """Everything appended to a document response, in one place.
+
+    ``head`` marks the head route ``/p/{s}``, the only one where
+    ``presentation="start"`` auto-enters.
+    """
+    parts = [
+        part
+        for part in (
+            _menu_tail(ctx, request),
+            _present_tail(ctx, head=head),
+            _status_tail(ctx, number),
+            _data_tail(ctx, number),
+        )
+        if part
+    ]
     return b"".join(parts) if parts else None
 
 
@@ -1593,7 +1871,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     return _document_response(
         stream,
         request=request,
-        tail=_tail(ctx, pub["head_version"]),
+        tail=_tail(ctx, request, pub["head_version"], head=True),
         head=_ai_snippet(ctx, pub["head_version"]),
     )
 
@@ -1636,7 +1914,7 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     stream = _open_document(ctx, number, source="raw" if raw else "page")
     if raw:
         return _document_response(stream, request=request)
-    return _document_response(stream, request=request, tail=_tail(ctx, number), head=_ai_snippet(ctx, number))
+    return _document_response(stream, request=request, tail=_tail(ctx, request, number), head=_ai_snippet(ctx, number))
 
 
 @router.get("/p/{share_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
@@ -1839,7 +2117,11 @@ def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _R
     )
     stream = _open_document(ctx, int(number), source="review")
     return _document_response(
-        stream, request=request, tail=tag.encode("utf-8"), frame=True, head=_ai_snippet(ctx, int(number))
+        stream,
+        request=request,
+        tail=tag.encode("utf-8") + _status_tail(ctx, int(number)),
+        frame=True,
+        head=_ai_snippet(ctx, int(number)),
     )
 
 
@@ -2372,6 +2654,20 @@ def data_job(job_id: str, ctx: DataContext = _DATA) -> Response:
     )
 
 
+@router.post("/p/{share_id}/data/token", dependencies=[Depends(_require_host_scope)])
+def data_token_renew(request: Request, share_id: str) -> Response:
+    """Trade a still-valid data token for a fresh one (``{token, expires_in}``).
+
+    The helper calls this before its token runs out, so a page left open
+    keeps its live data. Every access rule is re-taken, not extended
+    (:func:`app.artifacts.reader_auth.renew_data_token`); an expired token
+    is refused and the page has to be reloaded. Declared before
+    ``/data/{name}`` for the same reason as ``/data/jobs``.
+    """
+    token, expires_in = renew_data_token(request, share_id)
+    return _data_json({"token": token, "expires_in": expires_in})
+
+
 @router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
 def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """One query's current result.
@@ -2440,11 +2736,17 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
         resource=f"artifact:{ctx.artifact['share_id']}",
         params={"job": job_id, "mode": mode, "surface": "reader_host"},
     )
+    # How long the helper keeps following this job: the worker's own ceiling
+    # for one run (every query of a full bundle at the configured query
+    # timeout, plus margin) -- past it, the run is no longer expected to land.
+    from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+
     return _data_json(
         {
             "job_id": job_id,
             "generation": manifest.get("generation"),
             "next_allowed_at": manifest.get("next_allowed_at"),
+            "max_wait_s": _artifacts_refresh_lease_ttl_s(),
         },
         status_code=202,
     )
@@ -2644,7 +2946,7 @@ def design_system(ref: str, v: int | None = None) -> Response:
         bundle,
         base,
         dark,
-        chartjs_url="",
+        chartjs_url="/_static/chart.umd.min.js",
         mermaid_url="/_static/mermaid.min.js",
         render_markdown=_render_markdown_body,
     )
@@ -2731,7 +3033,9 @@ def design_system_starter(ref: str, v: int | None = None) -> Response:
 
     _meta, _version, bundle = _design_bundle(ref, v)
     base, dark = _token_sets(bundle)
-    body = starter_html(bundle, base, dark, chartjs_url="", mermaid_url="/_static/mermaid.min.js")
+    body = starter_html(
+        bundle, base, dark, chartjs_url="/_static/chart.umd.min.js", mermaid_url="/_static/mermaid.min.js"
+    )
     response = PlainTextResponse(body, media_type="text/plain; charset=utf-8")
     apply_chrome_headers(response)
     return response

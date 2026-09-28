@@ -1,16 +1,20 @@
-"""``artifacts.code_review.model`` in /admin/server-config.
+"""``artifacts.code_review.model`` and ``artifacts.status_bars.*`` in
+/admin/server-config.
 
 Behaviour contract:
-  - ``artifacts`` is an editable section for exactly one leaf,
+  - ``artifacts`` is an editable section for two leaf groups:
     ``code_review.model`` — the model the security check for per-reader live
-    data uses.
-  - A save is read by the check on its very next run, no restart, and the
-    section is classified ``live``.
+    data uses — and ``status_bars.expiry_warning_days`` / ``status_bars.draft``
+    — the reader-host status bars (design 2026-09-25 §2).
+  - A save is read on the very next review job / reader-host request, no
+    restart, and the section is classified ``live``.
   - Every other ``artifacts`` key is refused with a 422 and nothing is
     written: above all ``enabled`` (the ``artifacts`` switch, deliberately
     locked — turning the feature on needs a reader host, a bucket and a
     restart), and the deployment-owned ``host`` / ``object_store``.
   - An empty model clears it; the check then falls back to the ``ai:`` model.
+  - ``status_bars.expiry_warning_days`` must be a non-negative integer;
+    ``status_bars.draft`` must be ``"badge"`` or ``"full"``.
 
 ``seeded_app`` sets DATA_DIR to a fresh tmp dir.
 """
@@ -19,6 +23,17 @@ from __future__ import annotations
 
 import pytest
 import yaml
+
+
+@pytest.fixture(autouse=True)
+def _model_probe_passes(monkeypatch):
+    """A new model is probed before it is saved (a real model call); these
+    tests are about which keys are writable, so every probe passes here —
+    tests/test_artifacts_code_review_model_picker.py covers the probe."""
+    monkeypatch.setattr(
+        "src.artifacts.code_review.probe_model",
+        lambda model: {"ok": True, "provider": "anthropic", "model": model, "latency_ms": 1, "detail": "ok"},
+    )
 
 
 def _auth(token: str) -> dict:
@@ -41,15 +56,150 @@ def _overlay(seeded_app) -> dict:
     return (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
 
 
-def test_artifacts_is_editable_for_the_review_model_only(seeded_app):
+def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     r = seeded_app["client"].get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text
     body = r.json()
     assert "artifacts" in body["editable_sections"]
     fields = body["known_fields"]["artifacts"]
-    assert set(fields) == {"code_review"}
+    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry"}
     assert set(fields["code_review"]["fields"]) == {"model"}
+    assert set(fields["status_bars"]["fields"]) == {"expiry_warning_days", "draft"}
+    assert set(fields["expiry_reminders"]["fields"]) == {"default_days", "enforce"}
+    assert set(fields["usage_telemetry"]["fields"]) == {
+        "enabled",
+        "endpoint",
+        "scope",
+        "include_identity",
+        "events",
+    }
     assert "enabled" not in fields
+
+
+def test_a_saved_status_bars_setting_is_used_by_the_next_request_without_a_restart(seeded_app):
+    from app.instance_config import artifacts_config
+
+    r = _post(seeded_app, {"status_bars": {"expiry_warning_days": 7, "draft": "full"}})
+    assert r.status_code == 200, r.text
+    assert r.json()["sections_effect"]["artifacts"] == "live"
+    cfg = artifacts_config()
+    assert cfg["status_bars_expiry_warning_days"] == 7
+    assert cfg["status_bars_draft_mode"] == "full"
+    assert _overlay(seeded_app)["artifacts"]["status_bars"] == {"expiry_warning_days": 7, "draft": "full"}
+
+
+def test_a_saved_usage_telemetry_setting_is_used_by_the_next_send_without_a_restart(seeded_app):
+    from app.instance_config import artifacts_config
+
+    r = _post(
+        seeded_app,
+        {
+            "usage_telemetry": {
+                "enabled": True,
+                "endpoint": "https://collector.example.com/v1/logs",
+                "scope": "live",
+                "include_identity": True,
+                "events": False,
+            }
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["sections_effect"]["artifacts"] == "live"
+    cfg = artifacts_config()
+    assert cfg["usage_telemetry"] == {
+        "enabled": True,
+        "endpoint": "https://collector.example.com/v1/logs",
+        "scope": "live",
+        "include_identity": True,
+        "events": False,
+    }
+    assert _overlay(seeded_app)["artifacts"]["usage_telemetry"]["endpoint"] == "https://collector.example.com/v1/logs"
+
+
+def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
+    """Spec 2026-09-26 §2 "Pipeline": a config save resumes the paused
+    flush; a save that does not touch usage_telemetry does not."""
+    calls: list[int] = []
+    monkeypatch.setattr("src.artifacts.usage_telemetry.resume", lambda: calls.append(1))
+    assert _post(seeded_app, {"status_bars": {"draft": "badge"}}).status_code == 200
+    assert calls == []
+    assert _post(seeded_app, {"usage_telemetry": {"scope": "live"}}).status_code == 200
+    assert calls == [1]
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"usage_telemetry": {"enabled": "yes"}},
+        {"usage_telemetry": {"endpoint": "http://collector.example.com/v1/logs"}},
+        {"usage_telemetry": {"endpoint": 42}},
+        {"usage_telemetry": {"scope": "everything"}},
+        {"usage_telemetry": {"include_identity": "on"}},
+        {"usage_telemetry": {"events": "no"}},
+        {"usage_telemetry": {"unknown_key": 1}},
+        {"usage_telemetry": None},
+    ],
+)
+def test_an_invalid_usage_telemetry_value_is_refused_and_nothing_is_written(seeded_app, patch):
+    r = _post(seeded_app, patch)
+    assert r.status_code == 422, r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_usage_telemetry_endpoint_may_be_cleared_with_an_empty_string(seeded_app):
+    _post(seeded_app, {"usage_telemetry": {"endpoint": "https://collector.example.com/v1/logs"}})
+    r = _post(seeded_app, {"usage_telemetry": {"endpoint": ""}})
+    assert r.status_code == 200, r.text
+    from app.instance_config import artifacts_config
+
+    assert artifacts_config()["usage_telemetry"]["endpoint"] == ""
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"status_bars": {"expiry_warning_days": -1}},
+        {"status_bars": {"expiry_warning_days": "seven"}},
+        {"status_bars": {"expiry_warning_days": 7.5}},
+        {"status_bars": {"draft": "always"}},
+        {"status_bars": {"unknown_key": 1}},
+        {"status_bars": None},
+    ],
+)
+def test_an_invalid_status_bars_value_is_refused_and_nothing_is_written(seeded_app, patch):
+    r = _post(seeded_app, patch)
+    assert r.status_code == 422, r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_a_saved_expiry_reminders_setting_is_used_by_the_next_call_without_a_restart(seeded_app):
+    from app.instance_config import artifacts_config
+
+    r = _post(seeded_app, {"expiry_reminders": {"default_days": 30, "enforce": True}})
+    assert r.status_code == 200, r.text
+    assert r.json()["sections_effect"]["artifacts"] == "live"
+    cfg = artifacts_config()
+    assert cfg["expiry_reminders_default_days"] == 30
+    assert cfg["expiry_reminders_enforce"] is True
+    assert _overlay(seeded_app)["artifacts"]["expiry_reminders"] == {"default_days": 30, "enforce": True}
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"expiry_reminders": {"default_days": 0}},
+        {"expiry_reminders": {"default_days": 366}},
+        {"expiry_reminders": {"default_days": "seven"}},
+        {"expiry_reminders": {"default_days": 7.5}},
+        {"expiry_reminders": {"enforce": "yes"}},
+        {"expiry_reminders": {"unknown_key": 1}},
+        {"expiry_reminders": None},
+    ],
+)
+def test_an_invalid_expiry_reminders_value_is_refused_and_nothing_is_written(seeded_app, patch):
+    r = _post(seeded_app, patch)
+    assert r.status_code == 422, r.text
+    assert "artifacts" not in _overlay(seeded_app)
 
 
 def test_a_saved_model_is_used_by_the_next_check_without_a_restart(seeded_app):
@@ -113,6 +263,15 @@ _POPULATED = {
     "object_store": {"bucket": "agnes-artifacts", "prefix": "agnes/artifacts", "region": "auto"},
     "summaries": {"llm_enabled": True},
     "code_review": {"model": "claude-sonnet-5", "timeout_seconds": 90},
+    "status_bars": {"expiry_warning_days": 7, "draft": "full"},
+    "expiry_reminders": {"default_days": 21, "enforce": True},
+    "usage_telemetry": {
+        "enabled": True,
+        "endpoint": "https://collector.example.com/v1/logs",
+        "scope": "live",
+        "include_identity": True,
+        "events": False,
+    },
 }
 
 
@@ -134,7 +293,12 @@ def test_the_form_gets_only_the_editable_leaf_of_a_populated_section(seeded_app)
     assert r.status_code == 200, r.text
     # The form posts back every key it renders, so it must render nothing the
     # save would refuse.
-    assert r.json()["sections"]["artifacts"] == {"code_review": {"model": "claude-sonnet-5"}}
+    assert r.json()["sections"]["artifacts"] == {
+        "code_review": {"model": "claude-sonnet-5"},
+        "status_bars": {"expiry_warning_days": 7, "draft": "full"},
+        "expiry_reminders": {"default_days": 21, "enforce": True},
+        "usage_telemetry": _POPULATED["usage_telemetry"],
+    }
 
 
 def test_saving_what_the_form_shows_succeeds_and_keeps_every_other_key(seeded_app):
@@ -147,6 +311,9 @@ def test_saving_what_the_form_shows_succeeds_and_keeps_every_other_key(seeded_ap
     assert r.status_code == 200, r.text
     on_disk = _overlay(seeded_app)["artifacts"]
     assert on_disk["code_review"] == {"model": "claude-opus-5-5", "timeout_seconds": 90}
+    assert on_disk["status_bars"] == {"expiry_warning_days": 7, "draft": "full"}
+    assert on_disk["expiry_reminders"] == {"default_days": 21, "enforce": True}
+    assert on_disk["usage_telemetry"] == _POPULATED["usage_telemetry"]
     for key in ("enabled", "host", "external_access", "object_store", "summaries"):
         assert on_disk[key] == _POPULATED[key], key
 
@@ -156,7 +323,12 @@ def test_an_export_of_a_populated_section_applies_back_cleanly(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     exported = c.get("/api/admin/server-config/overlay", headers=_auth(token)).json()["sections"]
-    assert exported["artifacts"] == {"code_review": {"model": "claude-sonnet-5"}}
+    assert exported["artifacts"] == {
+        "code_review": {"model": "claude-sonnet-5"},
+        "status_bars": {"expiry_warning_days": 7, "draft": "full"},
+        "expiry_reminders": {"default_days": 21, "enforce": True},
+        "usage_telemetry": _POPULATED["usage_telemetry"],
+    }
     r = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
     assert r.status_code == 200, r.text
     assert _overlay(seeded_app)["artifacts"] == _POPULATED

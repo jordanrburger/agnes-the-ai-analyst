@@ -17,12 +17,12 @@ import json
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 import cli.commands.admin_artifacts as admin_artifacts_mod
 import cli.commands.artifact as artifact_mod
 import cli.commands.design_system as design_system_mod
 from cli.main import app
+from tests._cli import CliRunner
 
 
 class FakeAPI:
@@ -349,6 +349,154 @@ def test_share_accepts_the_role_names(runner, api, role, stored):
 def test_share_refuses_an_unknown_role(runner, api):
     result = runner.invoke(app, ["artifact", "share", "p1", "--group", "g1", "--level", "owner"])
     assert result.exit_code == 2
+
+
+def test_cli_share_user_adds_without_touching_groups(runner, api):
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": ["g1"], "levels": {}, "users": []}),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": ["g1"],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "a@x.com", "--level", "reader"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
+
+
+def test_cli_remove_user(runner, api):
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+            },
+        ),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--remove-user", "a@x.com"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": []}
+
+
+def test_cli_remove_group_sends_remove_group_ids(runner, api):
+    """``--remove G`` names the group explicitly, so a group an Admin added
+    outside the caller's own groups is removed, not preserved (PR #2969)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": ["g1", "g9"], "levels": {"g9": "manage"}, "users": []}),
+    )
+    api.route("PUT", "/api/sharing/artifact/p1", httpx.Response(200, json={"group_ids": ["g1"], "levels": {}}))
+    result = runner.invoke(app, ["artifact", "share", "p1", "--remove", "g9"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"group_ids": ["g1"], "levels": {}, "remove_group_ids": ["g9"]}
+
+
+def test_cli_remove_user_is_case_insensitive(runner, api):
+    """The existing grant is stored as ``a@x.com``; ``--remove-user
+    Bob@x.com``-style case must still find it (final-review finding B6)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "read"}],
+            },
+        ),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--remove-user", "Bob@x.com"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": []}
+
+
+def test_cli_share_user_re_level_different_case_does_not_duplicate(runner, api):
+    """Re-granting the same person at a different case must overwrite their
+    one entry, never add a second one keyed by the different case
+    (final-review finding B6)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "read"}],
+            },
+        ),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "manage"}],
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "Bob@x.com", "--level", "editor"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "bob@x.com", "level": "manage"}]}
+
+
+def test_cli_share_user_without_level_defaults_to_reader(runner, api):
+    """``--user`` with no ``--level`` grants Reader, matching the docs/MCP
+    default (final-review finding B7)."""
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
+    )
+    api.route(
+        "PUT",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={"group_ids": [], "levels": {}, "users": [{"user_id": "u1", "email": "a@x.com", "level": "read"}]},
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1", "--user", "a@x.com"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
+
+
+def test_cli_share_bare_level_without_group_or_user_errors(runner, api):
+    """A bare ``--level`` with neither ``--group`` nor ``--user`` must error,
+    not silently fall through to the listing view (final-review finding
+    B8)."""
+    result = runner.invoke(app, ["artifact", "share", "p1", "--level", "reader"])
+    assert result.exit_code == 2
+    assert "--group" in result.output or "--user" in result.output
 
 
 def test_purge_requires_yes(runner, api):
@@ -977,6 +1125,17 @@ def test_list_forwards_keyword_and_prints_the_summary_line(runner, api):
     assert "How to restart the stack." in result.output
 
 
+def test_list_forwards_owner(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts",
+        httpx.Response(200, json={"data": [{"id": "p1", "title": "Runbook", "status": "draft"}], "total": 1}),
+    )
+    result = runner.invoke(app, ["artifact", "list", "--owner", "u2"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["owner"] == "u2"
+
+
 # ---------------------------------------------------------------------------
 # wave 3 item 3: every Artifacts UI action in the CLI
 # ---------------------------------------------------------------------------
@@ -1053,6 +1212,74 @@ def test_settings_rejects_an_unknown_status(runner, api):
     assert result.exit_code == 2
 
 
+def test_settings_presentation_sets_the_mode(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "presentation": "start"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--presentation", "start"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"presentation": "start"}
+
+
+def test_settings_rejects_an_unknown_presentation(runner, api):
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--presentation", "everyone"])
+    assert result.exit_code == 2
+
+
+def test_settings_expires_sets_the_date(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "status": "final"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--status", "final", "--expires", "2026-12-31"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"status": "final", "expires_at": "2026-12-31"}
+
+
+def test_cli_expires_none_clears(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "expires_at": None}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--expires", "none"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"expires_at": None}
+
+
+def test_settings_remind_days_number_off_and_default(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-days", "5"])
+    assert result.exit_code == 0, result.output
+    assert next(c for c in api.calls if c[0] == "PATCH")[2]["json"] == {"expiry_reminder_days": 5}
+
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-days", "off"])
+    assert result.exit_code == 0, result.output
+    assert next(c for c in reversed(api.calls) if c[0] == "PATCH")[2]["json"] == {"expiry_reminder_days": 0}
+
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-days", "default"])
+    assert result.exit_code == 0, result.output
+    assert next(c for c in reversed(api.calls) if c[0] == "PATCH")[2]["json"] == {"expiry_reminder_days": None}
+
+
+def test_settings_remind_days_rejects_nonsense(runner, api):
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-days", "soon"])
+    assert result.exit_code == 2
+
+
+def test_settings_remind_editors_and_agent(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
+    result = runner.invoke(
+        app,
+        ["artifact", "settings", "p1", "--remind-editors", "--remind-agent", "reminder-bot"],
+    )
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"expiry_remind_editors": True, "expiry_reminder_agent_id": "reminder-bot"}
+
+
+def test_settings_remind_agent_none_clears(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-agent", "none"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"expiry_reminder_agent_id": None}
+
+
 def test_links_prints_every_reader_url(runner, api):
     api.route(
         "GET",
@@ -1088,6 +1315,25 @@ def test_share_without_flags_shows_the_current_sharing(runner, api):
     assert "g1  Reader" in result.output
     assert "g2  Editor" in result.output
     assert not [c for c in api.calls if c[0] == "PUT"]
+
+
+def test_share_without_flags_shows_people_too(runner, api):
+    api.route(
+        "GET",
+        "/api/sharing/artifact/p1",
+        httpx.Response(
+            200,
+            json={
+                "visibility": "shared",
+                "group_ids": [],
+                "levels": {},
+                "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "manage"}],
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "share", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "a@x.com  Editor" in result.output
 
 
 def test_list_live_filter(runner, api):
@@ -1129,3 +1375,189 @@ def test_admin_audience_without_flags_reads(runner, api):
     assert result.exit_code == 0, result.output
     assert "g1" in result.output
     assert not [c for c in api.calls if c[0] == "PUT"]
+
+
+# ---------------------------------------------------------------------------
+# read / query (Ask Agnes phase 1, Task 4)
+# ---------------------------------------------------------------------------
+def test_read_prints_content(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/content",
+        httpx.Response(
+            200,
+            json={
+                "artifact_id": "p1",
+                "version": 3,
+                "representation": "agent",
+                "sha256": "abc",
+                "total_chars": 5,
+                "offset": 0,
+                "truncated": False,
+                "content": "hello",
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    # Byte-exact: `agnes artifact read ... > file` must reproduce the
+    # artifact's content verbatim, with no trailing newline Agnes added.
+    assert result.output == "hello"
+
+
+def test_read_truncated_hints_next_offset(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/content",
+        httpx.Response(
+            200,
+            json={"offset": 0, "truncated": True, "content": "hello"},
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "[truncated: next --offset 5]" in result.output
+
+
+def test_read_source_sends_representation_source(runner, api):
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json={"content": "raw", "truncated": False}))
+    result = runner.invoke(app, ["artifact", "read", "p1", "--source"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["representation"] == "source"
+
+
+def test_read_omits_version_param_when_not_given(runner, api):
+    """httpx 0.28 sends `?version=` for a None-valued param, and FastAPI's
+    `int | None = Query(ge=1)` answers 422 to that — omit the key entirely."""
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json={"content": "hello", "truncated": False}))
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "version" not in api.calls[-1][2]["params"]
+
+
+def test_read_sends_version_param_when_given(runner, api):
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json={"content": "hello", "truncated": False}))
+    result = runner.invoke(app, ["artifact", "read", "p1", "--version", "3"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["version"] == 3
+
+
+def test_read_not_found_hints(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/nope/content",
+        httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such artifact"}}),
+    )
+    result = runner.invoke(app, ["artifact", "read", "nope"])
+    assert result.exit_code == 1
+    assert "agnes artifact list" in result.output
+
+
+def test_query_renders_table_with_header(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/revenue",
+        httpx.Response(
+            200,
+            json={
+                "name": "revenue",
+                "columns": ["month", "value"],
+                "rows": [["2026-01", 100]],
+                "row_count": 1,
+                "truncated": False,
+                "refreshed_at": "2026-09-27T00:00:00Z",
+                "error": None,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "revenue"])
+    assert result.exit_code == 0, result.output
+    assert "month" in result.output and "value" in result.output
+    assert "2026-01" in result.output
+
+
+def test_query_url_quotes_a_name_containing_a_slash(runner, api):
+    """A query name that itself contains `/` must not be interpolated
+    unquoted into the URL path — it would otherwise be read as an extra
+    path segment."""
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/rev%2Fq",
+        httpx.Response(
+            200,
+            json={
+                "name": "rev/q",
+                "columns": ["n"],
+                "rows": [[1]],
+                "row_count": 1,
+                "truncated": False,
+                "refreshed_at": "2026-09-27T00:00:00Z",
+                "error": None,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "rev/q"])
+    assert result.exit_code == 0, result.output
+    assert "n" in result.output
+    assert "as of 2026-09-27T00:00:00Z" in result.output
+
+
+def test_query_json_prints_body(runner, api):
+    body = {"columns": ["a"], "rows": [[1]], "error": None}
+    api.route("GET", "/api/artifacts/p1/data/q1", httpx.Response(200, json=body))
+    result = runner.invoke(app, ["artifact", "query", "p1", "q1", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == body
+
+
+def test_query_error_with_no_rows_exits_nonzero(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/q1",
+        httpx.Response(200, json={"columns": [], "rows": [], "error": "query failed"}),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "q1"])
+    assert result.exit_code == 1
+    assert "query failed" in result.output
+
+
+def test_query_non_200_exits_nonzero(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/nope/data/q1",
+        httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such artifact"}}),
+    )
+    result = runner.invoke(app, ["artifact", "query", "nope", "q1"])
+    assert result.exit_code == 1
+
+
+def test_read_and_query_pass_a_reader_link_through_as_the_share_id(runner, api):
+    """Only the current share id opens a public link on the agent read
+    routes, so `read`/`query` never trade it for the internal id."""
+    api.route("GET", "/api/artifacts/shr_abc/content", httpx.Response(200, json={"content": "hi", "truncated": False}))
+    api.route(
+        "GET",
+        "/api/artifacts/shr_abc/data/q1",
+        httpx.Response(200, json={"columns": ["a"], "rows": [[1]], "error": None}),
+    )
+    link = "https://hub.agnes.example.com/p/shr_abc"
+    assert runner.invoke(app, ["artifact", "read", link]).exit_code == 0
+    assert runner.invoke(app, ["artifact", "query", link, "q1"]).exit_code == 0
+    assert [c[1] for c in api.calls] == ["/api/artifacts/shr_abc/content", "/api/artifacts/shr_abc/data/q1"]
+
+
+def test_query_waits_long_enough_for_a_first_viewer_read(runner, api):
+    api.route("GET", "/api/artifacts/p1/data/q1", httpx.Response(200, json={"columns": ["a"], "rows": [[1]]}))
+    assert runner.invoke(app, ["artifact", "query", "p1", "q1"]).exit_code == 0
+    assert api.calls[-1][2]["timeout"] == 300
+
+
+def test_query_with_no_rows_still_prints_the_header(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data/q1",
+        httpx.Response(200, json={"columns": ["month", "value"], "rows": [], "row_count": 0, "error": None}),
+    )
+    result = runner.invoke(app, ["artifact", "query", "p1", "q1"])
+    assert result.exit_code == 0, result.output
+    assert "month\tvalue" in result.output
