@@ -116,7 +116,7 @@ def test_open_session_writes_the_url_from_session_has_turns():
 
 def test_delete_session_clears_the_url_when_deleting_the_open_conversation():
     js = _chat_js()
-    body = _slice(js, "async function deleteSession(chatId) {", "function markActiveSidebar(chatId) {")
+    body = _slice(js, "async function archiveSession(chatId) {", "function markActiveSidebar(chatId) {")
     assert "currentChatId === chatId" in body
     reset = body[body.index("currentChatId === chatId") :]
     assert "currentChatId = null;" in reset
